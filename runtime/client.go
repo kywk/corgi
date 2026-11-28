@@ -1,4 +1,4 @@
-// Package runtime runs Agent Gateway tasks against its versioned node API.
+// Package runtime runs Corgi tasks against its versioned node API.
 package runtime
 
 import (

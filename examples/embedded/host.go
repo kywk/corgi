@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/whippet/agent-gateway"
-	"github.com/whippet/agent-gateway/runtime"
+	"github.com/whippet/corgi"
+	"github.com/whippet/corgi/runtime"
 )
 
 const (

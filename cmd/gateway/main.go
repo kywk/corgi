@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whippet/agent-gateway"
+	"github.com/whippet/corgi"
 )
 
 func main() {

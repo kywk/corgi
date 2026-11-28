@@ -58,7 +58,7 @@ def run(browser, url, admin_token, screenshots):
 
     call("GET", "/admin/projects", status=401)
     page.goto(url)
-    expect(page.get_by_role("heading", name="登入 Agent Gateway")).to_be_visible()
+    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
     page.get_by_label("管理權杖").fill("invalid-synthetic-login")
     button("登入管理台").click()
     expect(page.get_by_role("alert")).to_contain_text("管理身分無效")
@@ -242,7 +242,7 @@ def run(browser, url, admin_token, screenshots):
                for request in browser_requests), "Browser used an unauthorized consumer transport"
     assert not errors, "Browser raised a JavaScript error"
     button("登出").click()
-    expect(page.get_by_role("heading", name="登入 Agent Gateway")).to_be_visible()
+    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
     assert not any(item["name"] == "gateway_admin_session" for item in context.cookies())
     print(f"Gateway UI smoke passed for {project_id}")
 

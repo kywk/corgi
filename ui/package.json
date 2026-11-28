@@ -1,5 +1,5 @@
 {
-  "name": "agent-gateway-frontend",
+  "name": "corgi-frontend",
   "private": true,
   "engines": { "node": ">=22.12.0" },
   "workspaces": ["packages/design-system", "admin", "starter"],

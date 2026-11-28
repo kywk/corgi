@@ -2,7 +2,7 @@
 
 範例宿主從 Go 程式呼叫 `gateway.Open`，用 `Config.Identity` 提供本機管理者和任務使用者。節點用自己的 token 跑 Gateway 的正常節點流程。自訂工具 `notes.read` 使用宿主的 Project key 消費 grant，只允許讀取本機 `welcome` 筆記。
 
-從 `agent-gateway/` 在 Linux 或 macOS 執行。指定一個本機 PostgreSQL 資料庫及一個專用狀態目錄。Gateway 啟動時套用 migration。狀態目錄保存加密金鑰、宿主憑證與任務輸出，資料庫保存任務、租約與配額。
+從 `corgi/` 在 Linux 或 macOS 執行。指定一個本機 PostgreSQL 資料庫及一個專用狀態目錄。Gateway 啟動時套用 migration。狀態目錄保存加密金鑰、宿主憑證與任務輸出，資料庫保存任務、租約與配額。
 
 ```sh
 export GATEWAY_DATABASE_URL='postgres://postgres@127.0.0.1:54330/postgres?sslmode=disable'

@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/whippet/agent-gateway/runtime"
+	"github.com/whippet/corgi/runtime"
 )
 
 type config struct {

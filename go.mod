@@ -1,4 +1,4 @@
-module github.com/whippet/agent-gateway
+module github.com/whippet/corgi
 
 go 1.23.0
 

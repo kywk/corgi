@@ -32,7 +32,7 @@ function GatewayAdmin() {
   return <main className="ag-ui ag-entry">
     <div className="ag-panel admin-login">
       <div className="ag-panel-body ag-stack">
-        <h1>登入 Agent Gateway</h1>
+        <h1>登入 Corgi</h1>
         {session === 'checking' ? <Loading text="正在確認管理登入…" /> :
           session === 'anonymous' ? <Login client={client} onAuthenticated={() => setSession({ role: 'platform_admin' })} /> :
             <Notice message={session.error} retry={() => { setSession('checking'); setProbe(value => value + 1); }} />}
@@ -44,7 +44,7 @@ function GatewayAdmin() {
 function Login({ client, onAuthenticated }: { client: AdminClient; onAuthenticated: () => void }) {
   const { busy, error, run } = useAdminAction();
   const formId = useId();
-  return <form action="/v1/admin/session" method="post" className="ag-stack" aria-describedby={formId}
+  return <form action="./v1/admin/session" method="post" className="ag-stack" aria-describedby={formId}
     onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -66,7 +66,7 @@ function AdminPages({ client, role, onLogout }: { client: AdminClient; role: Adm
   const { busy, error, run } = useAdminAction();
   const platformAdmin = role === 'platform_admin';
   const page = route.page === 'nodes' && !platformAdmin ? 'projects' : route.page;
-  return <ConsoleShell brand={<a href="#projects">Agent Gateway</a>}
+  return <ConsoleShell brand={<a href="#projects">Corgi</a>}
     navigation={menu.filter(([id]) => platformAdmin || id !== 'nodes').map(([id, label]) =>
       <a href={`#${id}`} key={id} aria-current={page === id ? 'page' : undefined}>{label}</a>)}
     identity={<div className="admin-identity"><span>{platformAdmin ? '平台管理者' : 'Project 管理者'}</span><button type="button" disabled={busy} onClick={() => {

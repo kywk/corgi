@@ -137,7 +137,7 @@ export function createAdminClient(onUnauthorized: () => void) {
   let sessionGeneration = 0;
   async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const generation = sessionGeneration;
-    const response = await fetch(`/v1/admin${path}`, {
+    const response = await fetch(`./v1/admin${path}`, {
       ...options,
       credentials: 'same-origin',
       cache: 'no-store',

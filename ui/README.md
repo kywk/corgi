@@ -1,10 +1,10 @@
-# Agent Gateway 前端
+# Corgi 前端
 
 前端工作區使用 Node.js 22.12 以上版本。管理台、獨立樣板及 Whippet 使用同一版 `@agent-gateway/ui`。
 
 ## 安裝與啟動
 
-在 `agent-gateway/ui` 執行。
+在 `corgi/ui` 執行。
 
 ```sh
 npm ci
@@ -48,7 +48,7 @@ import '@agent-gateway/ui/styles.css';
 
 ### 建置版本化套件
 
-從 `agent-gateway/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、兩個使用端的版本號及此工作區的 lockfile。
+從 `corgi/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、兩個使用端的版本號及此工作區的 lockfile。
 
 ```sh
 # 在獨立 Gateway 的 ui/ 目錄執行，消費端路徑依本機 checkout 設定
@@ -63,7 +63,7 @@ Whippet 的 Web 映像會從自己的 Docker build context 安裝該套件檔。
 
 ## 真 API 瀏覽器 smoke
 
-在隔離的 Gateway 測試資料庫啟動核心並準備 Python Playwright 與 Chromium。從 `agent-gateway/ui` 建置並啟動正式產物的同源預覽。
+在隔離的 Gateway 測試資料庫啟動核心並準備 Python Playwright 與 Chromium。從 `corgi/ui` 建置並啟動正式產物的同源預覽。
 
 ```sh
 npm run build

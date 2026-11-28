@@ -1,4 +1,4 @@
-# Agent Gateway Runtime
+# Corgi Runtime
 
 `runtime.Manager` 使用節點憑證註冊能力與模型 ID，依 Gateway 回傳的間隔發送心跳。Manager 可執行管理端建立的 `manager` 或 `worker` 節點。每組節點憑證由單一程序使用，`capacity` 對應本機可同時執行的 Worker 數量。Gateway 另外核對實體與 Project 席位。[HTTP v1 節點契約](../contracts/http-v1.md#節點與租約)
 

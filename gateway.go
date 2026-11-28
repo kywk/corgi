@@ -1,4 +1,4 @@
-// Package gateway runs the Agent Gateway HTTP API with a host-owned database.
+// Package gateway runs the Corgi HTTP API with a host-owned database.
 package gateway
 
 import (
