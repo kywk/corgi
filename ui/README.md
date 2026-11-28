@@ -51,8 +51,10 @@ import '@agent-gateway/ui/styles.css';
 從 `agent-gateway/ui` 建立套件檔，再從使用端執行 `npm install` 並提交 lockfile。版本更新時同步調整 `packages/design-system/package.json`、兩個使用端的版本號及此工作區的 lockfile。
 
 ```sh
-npm pack --workspace @agent-gateway/ui --pack-destination ../../apps/web/vendor
-cd ../../apps/web
+# 在獨立 Gateway 的 ui/ 目錄執行，消費端路徑依本機 checkout 設定
+whippet_web="$(cd ../../whippet/apps/web && pwd)"
+npm pack --workspace @agent-gateway/ui --pack-destination "$whippet_web/vendor"
+cd "$whippet_web"
 npm install --save-exact ./vendor/agent-gateway-ui-0.1.0.tgz
 npm run build
 ```
