@@ -1,0 +1,28 @@
+name: corgi-lab
+services:
+  corgi:
+    image: corgi:${CORGI_RELEASE:?}
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    env_file: [/nfs/src/corgi/secrets/service.env]
+    environment:
+      GATEWAY_ADMIN_ORIGIN: https://lab-masa.nanshan.com.tw
+    networks:
+      ingress:
+        aliases: [corgi-lab-server]
+      database: {}
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, http://127.0.0.1:8080/healthz]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+networks:
+  ingress:
+    external: true
+    name: lab-masa_default
+  database:
+    external: true
+    name: lab-postgres-net
