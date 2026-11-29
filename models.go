@@ -81,12 +81,17 @@ func putModel(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
+	createOnly := op.request.Header.Get("If-None-Match") == "*"
 	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT (project_id,id) DO UPDATE SET
 			name=excluded.name,endpoint=excluded.endpoint,model=excluded.model,enabled=excluded.enabled,
 			credential=CASE WHEN $8 THEN excluded.credential ELSE gateway_models.credential END,
-			version=gateway_models.version+1 RETURNING `+modelFields,
-		id, p.ID, body.Name, body.Endpoint, body.Model, *body.Enabled, encrypted, replaceCredential))
+			version=gateway_models.version+1
+		WHERE NOT $9 RETURNING `+modelFields,
+		id, p.ID, body.Name, body.Endpoint, body.Model, *body.Enabled, encrypted, replaceCredential, createOnly))
+	if createOnly && err == errNotFound {
+		return reply{}, errAlreadyExists
+	}
 	if err != nil {
 		return reply{}, err
 	}
