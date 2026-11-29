@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from './api';
 import type { AdminClient, Policy, Project, Workspace } from './api';
@@ -7,9 +7,32 @@ import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
 import { projectHref } from './routes';
 
+const number = new Intl.NumberFormat('zh-TW');
+
+function ProjectQuota({ project }: { project: Project }) {
+  const used = project.model_requests_used;
+  const reserved = project.model_requests_reserved;
+  const budget = project.policy.model_request_budget;
+  const description = `已使用 ${number.format(used)} 次、已預留 ${number.format(reserved)} 次，額度 ${number.format(budget)} 次`;
+  return <div className="project-quota">
+    <span>{number.format(used)}／{number.format(budget)} 次</span>
+    {budget > 0 ? <meter min={0} max={budget} value={Math.min(used + reserved, budget)}
+      aria-label={`${project.name} 模型請求額度`} aria-valuetext={description} /> : null}
+    {reserved > 0 ? <small>另預留 {number.format(reserved)} 次</small> : null}
+  </div>;
+}
+
 export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; platformAdmin: boolean }) {
   const resource = useAdminRead(client.projects);
   const [creating, setCreating] = useState(false);
+  const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const projects = resource.data ?? [];
+  const term = query.trim().toLowerCase();
+  const visible = projects.filter(project =>
+    project.name.toLowerCase().includes(term) || project.id.toLowerCase().includes(term));
+  const enabled = projects.filter(project => project.policy.max_concurrency > 0).length;
+  const totalUsed = projects.reduce((sum, project) => sum + project.model_requests_used, 0);
   return <>
     <PageHeader title="Projects" description="管理各產品的 Workspace、任務政策與服務憑證。"
       actions={platformAdmin ? <Button variant="primary" onClick={() => setCreating(!creating)} aria-expanded={creating}>新增 Project</Button> : undefined} />
@@ -24,17 +47,34 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
       </AdminForm>
     </Panel> : null}
     <ReadFeedback resource={resource} label="Projects" />
-    {resource.data ? <Panel title="Project 清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
-      {resource.data.length ? <DataTable caption="Project 清單">
-        <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
-        <tbody>{resource.data.map(project => <tr key={project.id}>
-          <td><a className="admin-row-link" href={projectHref(project.id)}>{project.name}</a><code className="admin-subline">{project.id}</code></td>
-          <td>{project.policy_version}</td>
-          <td>{project.policy.max_concurrency || <StatusBadge>暫停派工</StatusBadge>}</td>
-          <td>{project.model_requests_used}／{project.policy.model_request_budget}</td>
-        </tr>)}</tbody>
-      </DataTable> : <EmptyState title="尚無 Project" text={platformAdmin ? '新增 Project 後即可綁定 Workspace 並設定任務政策。' : '請向平台管理者確認 Project 授權。'} heading="h3" />}
-    </Panel> : null}
+    {resource.data ? <>
+      <dl className="project-summary" aria-label="Project 總覽">
+        <div><dt>Project 總數</dt><dd>{number.format(projects.length)}</dd></div>
+        <div><dt>已開放派工</dt><dd>{number.format(enabled)}</dd></div>
+        <div><dt>已使用模型請求</dt><dd>{number.format(totalUsed)} <small>次</small></dd></div>
+      </dl>
+      <Panel title="Project 清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
+        {projects.length ? <>
+          <div className="project-toolbar">
+            <label className="project-search"><span className="ag-sr-only">搜尋 Project 名稱或 ID</span>
+              <input type="search" ref={searchInput} placeholder="搜尋名稱或 ID" value={query}
+                onChange={event => setQuery(event.target.value)} />
+            </label>
+            <span className="project-results" role="status">{term ? `符合 ${number.format(visible.length)}／${number.format(projects.length)} 個 Project` : `共 ${number.format(projects.length)} 個 Project`}</span>
+          </div>
+          {visible.length ? <DataTable caption="Project 清單" className="project-table">
+            <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
+            <tbody>{visible.map(project => <tr key={project.id}>
+              <td><a className="admin-row-link" href={projectHref(project.id)}>{project.name}</a><code className="admin-subline">{project.id}</code></td>
+              <td>v{project.policy_version}</td>
+              <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
+              <td><ProjectQuota project={project} /></td>
+            </tr>)}</tbody>
+          </DataTable> : <EmptyState title="找不到符合的 Project" text="請試試其他名稱或 ID。" heading="h3"
+            action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}
+        </> : <EmptyState title="尚無 Project" text={platformAdmin ? '新增 Project 後即可綁定 Workspace 並設定任務政策。' : '請向平台管理者確認 Project 授權。'} heading="h3" />}
+      </Panel>
+    </> : null}
   </>;
 }
 

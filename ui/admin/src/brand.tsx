@@ -1,0 +1,20 @@
+export function CorgiMark() {
+  return <svg className="corgi-mark" viewBox="0 0 48 48" aria-hidden="true">
+    <rect width="48" height="48" rx="12" fill="#E5AD68"/>
+    <path d="M9 27 8 8q6 0 12 9 4-2 8 0 6-9 12-9l-1 19q0 11-15 15Q9 38 9 27Z" fill="#FFF4D9"/>
+    <path d="m10 11 8 8-6 4Zm28 0-2 12-6-4Z" fill="#94592F"/>
+    <path d="M11 24q4-8 10-6l3 8 3-8q6-2 10 6l-5 6-8 6-8-6Z" fill="#CE864A"/>
+    <g fill="#193F35"><circle cx="16.5" cy="25" r="1.7"/><circle cx="31.5" cy="25" r="1.7"/><path d="M20 31q4-3 8 0l-4 4Z"/></g>
+  </svg>;
+}
+
+const paths = {
+  projects: 'M3 7h6l2 2h10v10H3z M3 7V5h7l2 2h8v2',
+  nodes: 'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3',
+  tasks: 'M2 12h5l3-8 4 16 3-8h5',
+  audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
+};
+
+export function NavIcon({ name }: { name: keyof typeof paths }) {
+  return <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
+}
