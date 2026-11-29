@@ -1,6 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import { AdminError } from './api';
 import type { AdminClient, Policy, Project, Workspace } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
@@ -120,10 +119,10 @@ function ProjectSettings({ client, project, onSaved, platformAdmin }: {
       {editing ? <div className="ag-panel-body admin-inline-editor">
         <WorkspaceForm key={editing === 'new' ? 'new' : editing.id} workspace={editing === 'new' ? undefined : editing}
           onCancel={() => setEditing(undefined)} onSave={async (id, values) => {
-            if (editing === 'new' && resource.data?.some(item => item.id === id)) throw new AdminError(409);
-            const saved = await client.saveWorkspace(project.id, id, values);
+            const createOnly = editing === 'new';
+            const saved = await client.saveWorkspace(project.id, id, values, createOnly);
             const workspaces = resource.data ?? [];
-            resource.replace(editing === 'new' ? [...workspaces, saved] : workspaces.map(item => item.id === saved.id ? saved : item));
+            resource.replace(createOnly ? [...workspaces, saved] : workspaces.map(item => item.id === saved.id ? saved : item));
             setEditing(undefined);
             setMessage(`已儲存 Workspace「${saved.name}」。`);
           }} />

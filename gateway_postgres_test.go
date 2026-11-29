@@ -95,7 +95,7 @@ type wireResponse struct {
 	body []byte
 }
 
-func (f fixture) exchange(method, path, token, user string, body any) (wireResponse, error) {
+func (f fixture) exchange(method, path, token, user string, body any, configure ...func(*http.Request)) (wireResponse, error) {
 	var data []byte
 	if body != nil {
 		var err error
@@ -117,6 +117,9 @@ func (f fixture) exchange(method, path, token, user string, body any) (wireRespo
 		request.Header.Set("X-Gateway-User-ID", user)
 	}
 	request.Header.Set("Content-Type", "application/json")
+	for _, configureRequest := range configure {
+		configureRequest(request)
+	}
 	client := &http.Client{Timeout: 5 * time.Second}
 	response, err := client.Do(request)
 	if err != nil {
@@ -228,6 +231,83 @@ func basicPolicy(workspaces ...string) Policy {
 
 func taskInput(key string) submitTask {
 	return submitTask{WorkspaceID: "qa", Capability: "work", Input: json.RawMessage(`{"x":"synthetic-task","y":1}`), IdempotencyKey: key}
+}
+
+func TestPostgresAdminPutCreateOnly(t *testing.T) {
+	f := postgresFixture(t)
+	f.project("alpha", Policy{}, Policy{})
+	createOnly := func(request *http.Request) { request.Header.Set("If-None-Match", "*") }
+
+	type settings struct {
+		Name       string  `json:"name"`
+		Enabled    bool    `json:"enabled"`
+		Endpoint   string  `json:"endpoint,omitempty"`
+		Model      string  `json:"model,omitempty"`
+		Credential *string `json:"credential,omitempty"`
+	}
+	type storedResource struct {
+		ID                   string `json:"id"`
+		Name                 string `json:"name"`
+		Enabled              bool   `json:"enabled"`
+		Endpoint             string `json:"endpoint"`
+		Model                string `json:"model"`
+		Version              int64  `json:"version"`
+		CredentialConfigured bool   `json:"credential_configured"`
+	}
+	credential := "test-model-credential"
+	for _, test := range []struct {
+		collection string
+		body       settings
+	}{
+		{"workspaces", settings{}},
+		{"models", settings{Endpoint: "https://example.test/chat/completions", Model: "assist", Credential: &credential}},
+	} {
+		t.Run(test.collection, func(t *testing.T) {
+			f := f
+			f.t = t
+			collection := "/admin/projects/alpha/" + test.collection
+			path := collection + "/shared"
+			start := make(chan struct{})
+			responses := make(chan wireResponse, 2)
+			for i, name := range []string{"First", "Second"} {
+				body := test.body
+				body.Name, body.Enabled = name, i == 0
+				go func() {
+					<-start
+					response, err := f.exchange(http.MethodPut, path, testAdmin, "", body, createOnly)
+					if err != nil {
+						t.Error(err)
+					}
+					responses <- response
+				}()
+			}
+			close(start)
+			created, rejected := <-responses, <-responses
+			if rejected.code == http.StatusOK {
+				created, rejected = rejected, created
+			}
+			if created.code != http.StatusOK || rejected.code != http.StatusPreconditionFailed {
+				t.Fatalf("concurrent create statuses: got %d and %d, want 200 and 412", created.code, rejected.code)
+			}
+			checkFault(t, rejected, "already_exists")
+			winner := unpack[storedResource](t, created)
+			listed := unpack[map[string][]storedResource](t, f.want(200, "GET", collection, testAdmin, "", nil))[test.collection]
+			if len(listed) != 1 || listed[0] != winner {
+				t.Fatalf("stored resources = %+v, want only the successful creation %+v", listed, winner)
+			}
+
+			update := test.body
+			update.Name, update.Enabled, update.Credential = "Updated", !winner.Enabled, nil
+			updated := unpack[storedResource](t, f.want(200, "PUT", path, testAdmin, "", update))
+			if updated.Name != update.Name || updated.Enabled != update.Enabled {
+				t.Fatalf("unconditional PUT did not update the resource: %+v", updated)
+			}
+			if test.collection == "models" && (winner.Version != 1 || updated.Version != 2 || !updated.CredentialConfigured) {
+				t.Fatalf("model upsert did not preserve the credential or increment the version: %+v", updated)
+			}
+			f.want(200, "PUT", collection+"/legacy", testAdmin, "", update)
+		})
+	}
 }
 
 func TestPostgresProjectBoundary(t *testing.T) {
