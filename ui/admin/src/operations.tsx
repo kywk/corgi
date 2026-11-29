@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, TaskProgress, TaskStatusBadge } from '@agent-gateway/ui';
+import { AdminError } from './api';
 import type { AdminClient, GatewayTask, Project } from './api';
 import { DateTime, Panel, ReadFeedback, TextField, useAdminRead } from './components';
 import { projectHref } from './routes';
@@ -41,24 +42,60 @@ function ProjectFilter({ projects, value, onChange }: {
   </select>}</Field>;
 }
 
+const taskPageSize = 50;
+const taskRefreshMs = 3000;
+
 export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
   const [project, setProject] = useState('');
-  const projects = useAdminRead(client.projects);
-  const resource = useAdminRead(useCallback(signal => client.tasks(project, signal), [client, project]), 3000);
+  const [status, setStatus] = useState<GatewayTask['status'] | ''>('');
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('');
-  const tasks = resource.data?.filter(task => (!status || task.status === status) && matchesQuery(query, [
-    task.task_id, task.capability, task.workspace_id, task.project_id, task.attempt?.node_id, task.reason_code,
-  ]));
-  const selected = id ? resource.data?.find(task => task.task_id === id) : undefined;
+  const [search, setSearch] = useState('');
+  const [cursors, setCursors] = useState<string[]>([]);
+  const keyword = query.trim().toLowerCase();
+  const cursor = cursors[cursors.length - 1];
+  useEffect(() => {
+    if (keyword === search) return;
+    const timer = setTimeout(() => {
+      setSearch(keyword);
+      setCursors([]);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [keyword, search]);
+
+  const projects = useAdminRead(client.projects);
+  const readPage = useCallback((signal: AbortSignal) => client.tasks({ project, status, query: search, cursor, limit: taskPageSize }, signal),
+    [client, project, status, search, cursor]);
+  const resource = useAdminRead(readPage, taskRefreshMs);
+  const readTask = useCallback(async (signal: AbortSignal) => {
+    try {
+      return await client.task(id, signal);
+    } catch (error) {
+      if (error instanceof AdminError && error.status === 404) return null;
+      throw error;
+    }
+  }, [client, id]);
+  const detail = useAdminRead(readTask, taskRefreshMs, Boolean(id));
+  const selected = detail.data;
+  const tasks = resource.data?.tasks;
+  const nextCursor = resource.data?.next_cursor;
+  const canChangePage = !resource.loading && keyword === search;
+  const hasFilter = Boolean(project || status || search);
+
   return <>
     <PageHeader title="Agent 任務" description="查看任務進度、等待原因及派工紀錄。"
-      actions={<Button disabled={resource.loading} onClick={resource.reload}>重新整理任務</Button>} />
+      actions={<Button disabled={resource.loading} onClick={() => {
+        resource.reload();
+        if (id) detail.reload();
+      }}>重新整理任務</Button>} />
     <div className="admin-filter admin-filter-bar"><ProjectFilter projects={projects.data ?? []} value={project} onChange={value => {
       setProject(value);
+      setCursors([]);
       if (id) window.location.hash = 'tasks';
     }} />
-      <Field label="任務狀態">{control => <select {...control} value={status} onChange={event => setStatus(event.currentTarget.value)}>
+      <Field label="任務狀態">{control => <select {...control} value={status} onChange={event => {
+        setStatus(event.currentTarget.value as GatewayTask['status'] | '');
+        setCursors([]);
+      }}>
         <option value="">所有狀態</option>
         {Object.entries(taskStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>}</Field>
@@ -66,14 +103,16 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
         onChange={event => setQuery(event.currentTarget.value)} />
     </div>
     {projects.error ? <ReadFeedback resource={projects} label="Project 篩選選項" /> : null}
-    <ReadFeedback resource={resource} label="任務" />
+    {id && selected !== null ? <ReadFeedback resource={detail} label="任務進度" /> : null}
     {selected ? <TaskProgress task={{
       id: selected.task_id, status: selected.status, reason: describeReason(selected),
       attempt: selected.attempt?.attempt_id, updatedAt: selected.updated_at,
     }} actions={<><a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><a href="#tasks">關閉進度</a></>} /> : null}
-    {id && resource.data && !selected ? <EmptyState title="此清單找不到該任務" text="確認篩選條件，或重新整理清單。" heading="h2" /> : null}
-    {tasks ? <Panel title="任務清單" flush actions={<span className="admin-result-count" role="status">{tasks.length} 筆</span>}>
-      {tasks.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
+    {selected === null ? <EmptyState title="找不到這筆任務" text="確認任務 ID 或目前的 Project 存取權限。"
+      action={<a href="#tasks">關閉進度</a>} /> : null}
+    <Panel title="任務清單" flush>
+      {resource.error || (resource.loading && !tasks) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="任務" /></div> : null}
+      {tasks?.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
         <thead><tr><th scope="col">任務</th><th scope="col">狀態</th><th scope="col">Project／Workspace</th><th scope="col">最後更新</th></tr></thead>
         <tbody>{tasks.map(task => <tr key={task.task_id} className={id === task.task_id ? 'admin-row-selected' : undefined}>
           <th scope="row"><a className="admin-row-link" href={`#tasks/${encodeURIComponent(task.task_id)}`} aria-current={task.task_id === id ? 'true' : undefined}>{task.capability}</a>
@@ -82,8 +121,17 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
           <td><code>{task.project_id}</code><code className="admin-subline">{task.workspace_id}</code></td>
           <td><DateTime value={task.updated_at} /></td>
         </tr>)}</tbody>
-      </DataTable> : <EmptyState title={status || query.trim() ? '沒有符合條件的任務' : '尚無任務'} text={status || query.trim() ? '調整任務狀態或搜尋文字。' : '宿主服務送出任務後，進度會在此更新。'} heading="h3" />}
-    </Panel> : null}
+      </DataTable> : tasks ? <EmptyState title={hasFilter ? '沒有符合條件的任務' : '尚無任務'}
+        text={hasFilter ? '調整 Project、任務狀態或搜尋文字。' : '宿主服務送出任務後，進度會在此更新。'} heading="h3" /> : null}
+      <div className="ag-panel-body admin-pagination">
+        <p className="ag-hint" role="status">第 {cursors.length + 1} 頁{tasks ? ` · 本頁 ${tasks.length} 筆` : ''}</p>
+        <div className="ag-actions">
+          <Button compact disabled={!cursors.length || !canChangePage} onClick={() => setCursors(previous => previous.slice(0, -1))}>上一頁</Button>
+          <Button compact disabled={!nextCursor || !canChangePage}
+            onClick={() => { if (nextCursor) setCursors(previous => [...previous, nextCursor]); }}>下一頁</Button>
+        </div>
+      </div>
+    </Panel>
   </>;
 }
 
