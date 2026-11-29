@@ -448,43 +448,99 @@ func claimTask(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if node.Status == "online" {
-		rows, err := op.rows(taskSelect+` WHERE t.status='queued' AND t.project_id=ANY($1)
-			AND t.capability=ANY($2) AND ($3='' OR t.id=$3) ORDER BY t.queue_order`,
-			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID)
+		selectedID, modelVersion, err := op.nextClaimableTask(node, requestedTaskID)
 		if err != nil {
 			return reply{}, err
 		}
-		tasks, err := collect(rows, scanTask)
-		if err != nil {
-			return reply{}, err
-		}
-		for _, t := range tasks {
-			p, err := op.project(t.ProjectID)
+		if selectedID != "" {
+			t, err := op.task(selectedID)
 			if err != nil {
 				return reply{}, err
-			}
-			if !node.eligible(p, t) || !budgetFits(p, t.ModelRequests) {
-				continue
-			}
-			occupied, err := op.projectOccupied(p.ID)
-			if err != nil {
-				return reply{}, err
-			}
-			if occupied >= p.Policy.MaxConcurrency {
-				continue
-			}
-			modelVersion, err := op.readyModelVersion(p.ID, t.ModelID)
-			if err != nil {
-				return reply{}, err
-			}
-			if !node.canRunModel(t.ModelID, modelVersion) {
-				continue
 			}
 			return op.assign(t, node, body.RequestID, modelVersion)
 		}
 	}
 	op.event.Action = ""
 	return respond(204, nil), nil
+}
+
+const claimCandidatePageSize = 64
+
+type claimCandidate struct {
+	id, projectID, modelID    string
+	modelRequests, queueOrder int64
+}
+
+func scanClaimCandidate(row scanner) (claimCandidate, error) {
+	var c claimCandidate
+	err := row.Scan(&c.id, &c.projectID, &c.modelID, &c.modelRequests, &c.queueOrder)
+	return c, err
+}
+
+func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (string, int64, error) {
+	// The transaction's scheduling lock keeps these values valid across pages.
+	projects := make(map[string]Project)
+	projectOccupancy := make(map[string]int)
+	type modelKey struct{ projectID, modelID string }
+	modelVersions := make(map[modelKey]int64)
+	after := claimCandidate{queueOrder: math.MinInt64}
+	for {
+		rows, err := op.rows(`SELECT t.id,t.project_id,t.model_id,t.model_requests,t.queue_order
+			FROM gateway_tasks t
+			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
+			WHERE t.status='queued' AND t.project_id=ANY($1) AND t.capability=ANY($2)
+			AND ($3='' OR t.id=$3) AND v.policy->'resource_pools' ? $4
+			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
+			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
+			after.queueOrder, after.id, claimCandidatePageSize)
+		if err != nil {
+			return "", 0, err
+		}
+		candidates, err := collect(rows, scanClaimCandidate)
+		if err != nil {
+			return "", 0, err
+		}
+		for _, c := range candidates {
+			p, ok := projects[c.projectID]
+			if !ok {
+				p, err = op.project(c.projectID)
+				if err != nil {
+					return "", 0, err
+				}
+				projects[c.projectID] = p
+			}
+			if !slices.Contains(p.Policy.ResourcePools, node.PoolID) || !budgetFits(p, c.modelRequests) {
+				continue
+			}
+			occupied, ok := projectOccupancy[p.ID]
+			if !ok {
+				occupied, err = op.projectOccupied(p.ID)
+				if err != nil {
+					return "", 0, err
+				}
+				projectOccupancy[p.ID] = occupied
+			}
+			if occupied >= p.Policy.MaxConcurrency {
+				continue
+			}
+			key := modelKey{projectID: p.ID, modelID: c.modelID}
+			modelVersion, ok := modelVersions[key]
+			if !ok {
+				modelVersion, err = op.readyModelVersion(p.ID, c.modelID)
+				if err != nil {
+					return "", 0, err
+				}
+				modelVersions[key] = modelVersion
+			}
+			if node.canRunModel(c.modelID, modelVersion) {
+				return c.id, modelVersion, nil
+			}
+		}
+		if len(candidates) < claimCandidatePageSize {
+			return "", 0, nil
+		}
+		after = candidates[len(candidates)-1]
+	}
 }
 
 func claimed(t taskState) reply {
