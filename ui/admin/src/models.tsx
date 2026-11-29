@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
-import { AdminError } from './api';
 import type { AdminClient, Model, ModelSettings } from './api';
 import { AdminForm, field, idHint, identifier, Panel, ReadFeedback, TextField, useAdminRead } from './components';
 
@@ -17,10 +16,10 @@ export function ProjectModels({ client, projectId }: { client: AdminClient; proj
       {message ? <p className="admin-success" role="status">{message}</p> : null}
       {editing ? <ModelForm key={editing === 'new' ? 'new' : editing.id} model={editing === 'new' ? undefined : editing}
         onCancel={() => setEditing(undefined)} onSave={async (id, settings) => {
-          if (editing === 'new' && resource.data?.some(item => item.id === id)) throw new AdminError(409);
-          const saved = await client.saveModel(projectId, id, settings);
+          const createOnly = editing === 'new';
+          const saved = await client.saveModel(projectId, id, settings, createOnly);
           const models = resource.data ?? [];
-          resource.replace(editing === 'new' ? [...models, saved] : models.map(item => item.id === id ? saved : item));
+          resource.replace(createOnly ? [...models, saved] : models.map(item => item.id === id ? saved : item));
           setEditing(undefined);
           setMessage(`已儲存模型「${saved.name}」。`);
         }} /> : null}
@@ -41,16 +40,14 @@ export function ProjectModels({ client, projectId }: { client: AdminClient; proj
 function ModelForm({ model, onCancel, onSave }: { model?: Model; onCancel: () => void; onSave: (id: string, values: ModelSettings) => Promise<void> }) {
   const [credentialMode, setCredentialMode] = useState('keep');
   return <AdminForm title={model ? `編輯 ${model.id}` : '新增模型設定'} submit="儲存模型" onCancel={onCancel}
-    onSave={async (data, form) => {
+    onSave={data => {
       const settings: ModelSettings = {
         name: field(data, 'name').trim(), endpoint: field(data, 'endpoint'), model: field(data, 'model').trim(), enabled: data.has('enabled'),
       };
       const credential = field(data, 'credential');
       if (model && credentialMode === 'clear') settings.credential = '';
       else if (credential) settings.credential = credential;
-      const input = form.elements.namedItem('credential');
-      if (input instanceof HTMLInputElement) input.value = '';
-      await onSave(model?.id ?? field(data, 'id'), settings);
+      return onSave(model?.id ?? field(data, 'id'), settings);
     }}>
     {model ? null : <TextField label="模型 ID" name="id" required hint={idHint} {...identifier} />}
     <TextField label="名稱" name="name" required defaultValue={model?.name} />
