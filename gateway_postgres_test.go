@@ -643,6 +643,25 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	}
 }
 
+func TestPostgresClaimScansLaterPage(t *testing.T) {
+	f := postgresFixture(t)
+	policy := basicPolicy("qa")
+	policy.ModelRequestBudget = 1
+	f.project("alpha", policy, policy)
+	key := f.key("alpha", RoleProject, "qa").Token
+	for i := range claimCandidatePageSize {
+		blocked := taskInput(fmt.Sprintf("missing-model-%d", i))
+		blocked.ModelID, blocked.ModelRequests = "assist", 1
+		f.submit(key, blocked)
+	}
+	first := f.submit(key, taskInput("first-eligible"))
+	f.submit(key, taskInput("second-eligible"))
+	node := f.node("paged-node", "managed", "alpha")
+	if got := f.claim(200, "paged-node", node, "after-blocked-page"); got.TaskID != first {
+		t.Fatalf("expected the first eligible task %s after a full blocked page, got %s", first, got.TaskID)
+	}
+}
+
 func TestPostgresClaimByTask(t *testing.T) {
 	f := postgresFixture(t)
 	other := f
