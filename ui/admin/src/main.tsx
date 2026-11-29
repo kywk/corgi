@@ -9,6 +9,7 @@ import { AuditPage, TasksPage } from './operations';
 import { ProjectPage, ProjectsPage } from './projects';
 import { useRoute } from './routes';
 import '@agent-gateway/ui/styles.css';
+import { CorgiMark, NavIcon } from './brand';
 import './styles.css';
 
 type Session = 'checking' | 'anonymous' | { role: AdminRole } | { error: string };
@@ -32,6 +33,7 @@ function GatewayAdmin() {
   return <main className="ag-ui ag-entry">
     <div className="ag-panel admin-login">
       <div className="ag-panel-body ag-stack">
+        <div className="login-mast"><CorgiMark /><span>Corgi</span></div>
         <h1>登入 Corgi</h1>
         {session === 'checking' ? <Loading text="正在確認管理登入…" /> :
           session === 'anonymous' ? <Login client={client} onAuthenticated={() => setSession({ role: 'platform_admin' })} /> :
@@ -44,16 +46,22 @@ function GatewayAdmin() {
 function Login({ client, onAuthenticated }: { client: AdminClient; onAuthenticated: () => void }) {
   const { busy, error, run } = useAdminAction();
   const formId = useId();
+  const [visible, setVisible] = useState(false);
   return <form action="./v1/admin/session" method="post" className="ag-stack" aria-describedby={formId}
     onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
       const token = field(new FormData(form), 'admin_token');
       form.reset();
+      setVisible(false);
       void run(async () => { await client.login(token); onAuthenticated(); });
     }}>
     <p id={formId} className="ag-hint">使用部署時設定的平台管理權杖登入。</p>
-    <TextField label="管理權杖" name="admin_token" type="password" autoComplete="off" required disabled={busy} />
+    <div className="login-secret">
+      <TextField label="管理權杖" name="admin_token" type={visible ? 'text' : 'password'} autoComplete="off" autoCapitalize="none" spellCheck={false} required disabled={busy} />
+      <button type="button" aria-label="顯示管理權杖" aria-pressed={visible} disabled={busy}
+        onClick={() => setVisible(value => !value)}>{visible ? '隱藏' : '顯示'}</button>
+    </div>
     <Button variant="primary" type="submit" disabled={busy}>{busy ? '登入中…' : '登入管理台'}</Button>
     {error ? <Notice message={error} /> : null}
   </form>;
@@ -66,9 +74,14 @@ function AdminPages({ client, role, onLogout }: { client: AdminClient; role: Adm
   const { busy, error, run } = useAdminAction();
   const platformAdmin = role === 'platform_admin';
   const page = route.page === 'nodes' && !platformAdmin ? 'projects' : route.page;
-  return <ConsoleShell brand={<a href="#projects">Corgi</a>}
+  useEffect(() => {
+    const section = menu.find(([id]) => id === page)?.[1] ?? 'Projects';
+    document.title = `${section} · Corgi 管理台`;
+    return () => { document.title = 'Corgi 管理台'; };
+  }, [page]);
+  return <ConsoleShell brand={<a href="#projects" className="corgi-brand"><CorgiMark /><span>Corgi<small>Agent Gateway</small></span></a>}
     navigation={menu.filter(([id]) => platformAdmin || id !== 'nodes').map(([id, label]) =>
-      <a href={`#${id}`} key={id} aria-current={page === id ? 'page' : undefined}>{label}</a>)}
+      <a href={`#${id}`} key={id} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>)}
     identity={<div className="admin-identity"><span>{platformAdmin ? '平台管理者' : 'Project 管理者'}</span><button type="button" disabled={busy} onClick={() => {
       void run(async () => {
         try {

@@ -18,6 +18,10 @@ export function NodesPage({ client }: { client: AdminClient }) {
   const [editing, setEditing] = useState<GatewayNode | 'new'>();
   const [issued, setIssued] = useState<{ node: GatewayNode; token: string }>();
   const [message, setMessage] = useState('');
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const nodes = resource.data?.filter(node => [node.node_id, node.name, node.pool_id, ...(node.project_ids ?? []),
+    ...(node.capabilities ?? []), ...(node.ready_model_ids ?? [])].some(value => value.toLowerCase().includes(keyword)));
   const locked = Boolean(issued || editing || resource.loading || resource.error);
   return <>
     <PageHeader title="執行節點" description="配置 Manager 與 Worker 的資源池、席位及 Project 授權。"
@@ -38,28 +42,33 @@ export function NodesPage({ client }: { client: AdminClient }) {
     </Panel> : null}
     <ResourcePoolPanel client={client} poolIds={[...new Set(resource.data?.map(node => node.pool_id))].sort()} onSaved={resource.reload} />
     <ReadFeedback resource={resource} label="執行節點" />
-    {resource.data ? <Panel title="節點清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
-      {resource.data.length ? <DataTable caption="執行節點清單">
-        <thead><tr><th scope="col">節點</th><th scope="col">資源池／Project</th><th scope="col">狀態</th><th scope="col">有效席位／節點上限</th>
+    {nodes ? <Panel title="節點清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
+      <div className="admin-list-tools">
+        <TextField label="搜尋節點" type="search" placeholder="節點、資源池、能力或模型" value={query}
+          onChange={event => setQuery(event.currentTarget.value)} />
+        <span className="admin-result-count" role="status">{nodes.length} 個節點</span>
+      </div>
+      {nodes.length ? <DataTable caption="執行節點清單">
+        <thead><tr><th scope="col">節點</th><th scope="col">資源池／Project</th><th scope="col">狀態</th><th scope="col">可用席位／節點上限</th>
           <th scope="col">最後心跳</th><th scope="col">操作</th></tr></thead>
-        <tbody>{resource.data.map(node => {
+        <tbody>{nodes.map(node => {
           const state = node.enabled ? health[node.status] : { label: '已停用', tone: 'neutral' as const };
           return <tr key={node.node_id}>
-            <td><strong>{node.name}</strong><code className="admin-subline">{node.node_id}</code>
+            <th scope="row"><strong>{node.name}</strong><code className="admin-subline">{node.node_id}</code>
               <span className="admin-subline ag-hint">{node.kind === 'manager' ? 'Manager' : 'Worker'} · {node.mode === 'managed' ? '受管' : '自管'}</span>
               {node.ready_model_ids?.length || node.capabilities?.length ? <details className="admin-details">
                 <summary>能力與就緒模型</summary>
                 <dl><div><dt>能力</dt><dd><IdentifierList values={node.capabilities} /></dd></div>
                   <div><dt>就緒模型</dt><dd><IdentifierList values={node.ready_model_ids} /></dd></div></dl>
-              </details> : null}</td>
+              </details> : null}</th>
             <td><code>{node.pool_id}</code><IdentifierList values={node.project_ids} /></td>
             <td><StatusBadge tone={state.tone}>{state.label}</StatusBadge></td>
-            <td>{node.available_slots}／{node.capacity}</td>
+            <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}</td>
             <td><DateTime value={node.last_heartbeat_at} /></td>
             <td><Button compact disabled={locked} aria-label={`編輯節點 ${node.node_id}`} onClick={() => { setEditing(node); setMessage(''); }}>編輯</Button></td>
           </tr>;
         })}</tbody>
-      </DataTable> : <EmptyState title="尚無執行節點" text="登錄節點後，將憑證部署到執行環境完成報到。" heading="h3" />}
+      </DataTable> : <EmptyState title={keyword ? '沒有符合條件的節點' : '尚無執行節點'} text={keyword ? '調整搜尋文字，或清除搜尋以查看全部節點。' : '登錄節點後，將憑證部署到執行環境完成報到。'} heading="h3" />}
     </Panel> : null}
   </>;
 }
@@ -100,6 +109,13 @@ function ResourcePoolEditor({ client, lookup, onSaved }: {
         <code>{pool.pool_id}</code>
         {pool.capacity === 0 ? <StatusBadge tone="active">暫停新派工</StatusBadge> : null}
       </div>
+      {pool.capacity !== null && pool.capacity > 0 ? <div className="admin-pool-usage">
+        <label>席位使用量 <strong>{pool.occupied_slots}／{pool.capacity}</strong>
+          <meter min={0} max={pool.capacity} value={Math.min(pool.capacity, pool.occupied_slots)}
+            aria-valuetext={`已用 ${pool.occupied_slots} 席，上限 ${pool.capacity} 席`} />
+        </label>
+        {pool.occupied_slots > pool.capacity ? <p className="ag-hint">已用席位超過目前上限，待任務釋放席位後才能繼續派工。</p> : null}
+      </div> : null}
       <dl className="admin-pool-stats">
         <div><dt>池總容量</dt><dd>{pool.capacity ?? '未設上限'}</dd></div>
         <div><dt>已用席位</dt><dd>{pool.occupied_slots}</dd></div>
