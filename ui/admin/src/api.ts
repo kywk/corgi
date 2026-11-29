@@ -89,6 +89,19 @@ export interface GatewayTask {
   attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string };
 }
 
+interface TaskPageQuery {
+  project: string;
+  status: GatewayTask['status'] | '';
+  query: string;
+  cursor?: string;
+  limit: number;
+}
+
+interface TaskPage {
+  tasks: GatewayTask[];
+  next_cursor?: string;
+}
+
 export interface AuditEvent {
   id: number;
   at: string;
@@ -197,10 +210,15 @@ export function createAdminClient(onUnauthorized: () => void) {
     resourcePool: (id: string, signal: AbortSignal) => request<ResourcePool>(`/resource-pools/${pathPart(id)}`, { signal }),
     saveResourcePool: (id: string, capacity: ResourcePool['capacity']) =>
       request<ResourcePool>(`/resource-pools/${pathPart(id)}`, json('PUT', { capacity })),
-    tasks: async (project: string, signal: AbortSignal) => {
-      const filter = project ? `?project_id=${pathPart(project)}` : '';
-      return (await request<{ tasks: GatewayTask[] }>(`/tasks${filter}`, { signal })).tasks;
+    tasks: ({ project, status, query, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (project) params.set('project_id', project);
+      if (status) params.set('status', status);
+      if (query) params.set('q', query);
+      if (cursor) params.set('cursor', cursor);
+      return request<TaskPage>(`/tasks?${params}`, { signal });
     },
+    task: (id: string, signal: AbortSignal) => request<GatewayTask>(`/tasks/${pathPart(id)}`, { signal }),
     audit: async (project: string, after: number, limit: number, signal: AbortSignal) => {
       const params = new URLSearchParams({ after_id: String(after), limit: String(limit) });
       if (project) params.set('project_id', project);
