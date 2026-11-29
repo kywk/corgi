@@ -6,13 +6,18 @@ import { describeAdminError } from './api';
 type Reader<T> = (signal: AbortSignal) => Promise<T>;
 type Snapshot<T> = { read: Reader<T>; version: number; data?: T; error?: string };
 
-export function useAdminRead<T>(read: Reader<T>, pollMs?: number) {
+export function useAdminRead<T>(read: Reader<T>, pollMs?: number, enabled = true) {
   const [snapshot, setSnapshot] = useState<Snapshot<T>>();
   const [version, setVersion] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
+    if (!enabled) return;
+    let active: AbortController | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    async function refresh() {
+    const refresh = async () => {
+      if (active || (pollMs !== undefined && document.hidden)) return;
+      clearTimeout(timer);
+      const controller = new AbortController();
+      active = controller;
       try {
         const data = await read(controller.signal);
         if (!controller.signal.aborted) setSnapshot({ read, version, data });
@@ -20,21 +25,35 @@ export function useAdminRead<T>(read: Reader<T>, pollMs?: number) {
         if (!controller.signal.aborted) setSnapshot(previous => ({
           read, version, data: previous?.read === read ? previous.data : undefined, error: describeAdminError(error),
         }));
+      } finally {
+        if (!controller.signal.aborted) {
+          active = undefined;
+          if (pollMs !== undefined && !document.hidden) timer = setTimeout(refresh, pollMs);
+        }
       }
-      if (!controller.signal.aborted && pollMs !== undefined) timer = setTimeout(refresh, pollMs);
+    };
+    function stop() {
+      clearTimeout(timer);
+      active?.abort();
+      active = undefined;
     }
+    function onVisibilityChange() {
+      if (document.hidden) stop();
+      else void refresh();
+    }
+    if (pollMs !== undefined) document.addEventListener('visibilitychange', onVisibilityChange);
     void refresh();
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      if (pollMs !== undefined) document.removeEventListener('visibilitychange', onVisibilityChange);
+      stop();
     };
-  }, [read, version, pollMs]);
+  }, [read, version, pollMs, enabled]);
 
-  const current = snapshot?.read === read ? snapshot : undefined;
+  const current = enabled && snapshot?.read === read ? snapshot : undefined;
   return {
     data: current?.data,
     error: current?.version === version ? current.error : undefined,
-    loading: current?.version !== version,
+    loading: enabled && current?.version !== version,
     reload: () => setVersion(value => value + 1),
     replace: (data: T) => setSnapshot({ read, version, data }),
   };
