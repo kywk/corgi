@@ -100,7 +100,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 
 // Pull only the public Task fields and the data needed to explain a queued task.
 const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capability,t.status,
-	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id,a.node_id,a.lease_version,a.expires_at,
+	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
 	t.model_id,t.model_requests,
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END
 	FROM gateway_tasks t
@@ -211,23 +211,26 @@ func listTasks(op *operation) (reply, error) {
 }
 
 func (op *operation) adminTaskCandidates(project string, opts adminTaskQuery, limit int) ([]taskState, error) {
-	var createdAt *time.Time
-	var id string
-	if opts.position != nil {
-		createdAt, id = &opts.position.createdAt, opts.position.id
-	}
+	const orderAndLimit = ` ORDER BY created_at DESC,id ASC LIMIT NULLIF($5::integer, 0)`
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
-	rows, err := op.rows(adminTaskSelect+` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
-		AND ($3::timestamptz IS NULL OR (t.created_at <= $3 AND (t.created_at < $3 OR t.id > $4)))
-		AND ($5='' OR ($6 AND t.status='queued')
-			OR strpos(lower(t.id COLLATE "C"), $5)>0
-			OR strpos(lower(t.capability COLLATE "C"), $5)>0
-			OR strpos(lower(t.workspace_id COLLATE "C"), $5)>0
-			OR strpos(lower(t.project_id COLLATE "C"), $5)>0
-			OR strpos(lower(a.node_id COLLATE "C"), $5)>0
-			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $5)>0))
-		ORDER BY t.created_at DESC,t.id LIMIT NULLIF($7::integer, 0)`,
-		project, opts.status, createdAt, id, opts.keyword, opts.canMatchQueueReason, limit)
+	filtered := adminTaskSelect + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
+		AND ($3='' OR ($4 AND t.status='queued')
+			OR strpos(lower(t.id COLLATE "C"), $3)>0
+			OR strpos(lower(t.capability COLLATE "C"), $3)>0
+			OR strpos(lower(t.workspace_id COLLATE "C"), $3)>0
+			OR strpos(lower(t.project_id COLLATE "C"), $3)>0
+			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
+			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
+	args := []any{project, opts.status, opts.keyword, opts.canMatchQueueReason, limit}
+	query := filtered + orderAndLimit
+	if cursor := opts.position; cursor != nil {
+		// Use separate index ranges so a page can seek past earlier IDs at the same timestamp.
+		sameTime := filtered + ` AND t.created_at=$6 AND t.id>$7` + orderAndLimit
+		older := filtered + ` AND t.created_at<$6` + orderAndLimit
+		query = `SELECT * FROM ((` + sameTime + `) UNION ALL (` + older + `)) AS page` + orderAndLimit
+		args = append(args, cursor.createdAt, cursor.id)
+	}
+	rows, err := op.rows(query, args...)
 	if err != nil {
 		return nil, err
 	}
