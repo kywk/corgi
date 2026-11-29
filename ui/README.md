@@ -22,14 +22,18 @@ GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 
 管理台預設位於 `http://127.0.0.1:5174`。登入使用部署時設定的平台管理權杖，後續管理請求使用 HttpOnly session cookie。Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
-正式環境可將 `admin/dist/` 掛入現有靜態站台，同源轉送 `/v1/` 至 Gateway 並保留完整 API 路徑。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為使用者開啟管理台的公開 origin，讓 Gateway 正確驗證 origin 並發出 Secure cookie。
+正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將管理台部署目錄下的 `./v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
 ### 管理流程
 
 1. 新增 Project 並綁定 Workspace。
 2. 在「政策與配額」設定平台上限及啟用政策。消費端 Key 至少需要一個已綁定且列入平台上限的 Workspace。
 3. 依需求設定模型、登錄執行節點，再核發消費端 Key。輪替後先部署新 Key，再撤銷舊 Key。
-4. 使用「Agent 任務」及「稽核紀錄」追蹤 Gateway 實際處理結果。
+4. 在「Agent 任務」依 Project、狀態或關鍵字篩選，每頁 50 筆。從清單或「稽核紀錄」開啟任務時，管理台依任務 ID 獨立載入明細。切換 Project 篩選會關閉明細。
+
+「綁定 Workspace」與「新增模型」會送出 `If-None-Match: *`。收到 412 `already_exists` 時，表單會提示更換識別碼。
+
+任務清單與明細的輪詢間隔為 3 秒，執行節點與資源池為 5 秒。瀏覽器分頁隱藏時，管理台暫停輪詢並取消進行中的輪詢請求，分頁恢復顯示時立即更新。
 
 ## 在宿主使用 UI 套件
 

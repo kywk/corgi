@@ -98,7 +98,7 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 ## 管理登入與設定
 
-同源瀏覽器可用 `POST /admin/session` 與 `{"admin_token":"…" }` 登入。回 200 `{"role":"platform_admin"}` 與 HttpOnly、SameSite=Strict 的 `gateway_admin_session` cookie（HTTPS 下加 Secure），session 存續 8 小時。可設定 `GATEWAY_ADMIN_ORIGIN` 為可信管理頁 origin。GET 同路徑確認登入，DELETE 登出回 204。管理 cookie 只供管理路徑。CLI 及宿主後端可使用管理 Bearer。
+同源瀏覽器可用 `POST /admin/session` 與 `{"admin_token":"…" }` 登入。回 200 `{"role":"platform_admin"}` 與 HttpOnly、SameSite=Strict 的 `gateway_admin_session` cookie（HTTPS 下加 Secure），session 存續 8 小時。`GATEWAY_ADMIN_ORIGIN` 可指定管理頁在瀏覽器中的 origin，格式為 `scheme://host[:port]`。GET 同路徑確認登入，DELETE 登出回 204。管理 cookie 只供管理路徑。CLI 及宿主後端可使用管理 Bearer。
 
 管理路徑皆以 `/admin` 開頭。
 
@@ -121,8 +121,11 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 | PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`, `project_ids`, optional `enabled` | 200 Node |
 | GET `/resource-pools/{pool_id}` | 平台管理專用 | 200 ResourcePool |
 | PUT `/resource-pools/{pool_id}` | `{"capacity":1}`，平台管理專用 | 200 ResourcePool |
-| GET `/tasks?project_id=…` | Project 篩選可省略 | 200 `{"tasks":[Task]}`，結果參照由原使用者查詢 |
+| GET `/tasks` | 選用 `project_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[Task],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
+| GET `/tasks/{id}` | 選用 `project_id` | 200 Task |
 | GET `/audit?project_id=…&after_id=…&limit=…` | 游標為前頁最後一筆的數字 ID，limit 預設 50、上限 200 | 200 `{"events":[AuditEvent]}` |
+
+Workspace 與模型的 PUT 可加上 `If-None-Match: *` 限定只新增。建立成功回 200，同一 Project 內的目標已存在時回 412 `already_exists`。省略此標頭時，PUT 可依 ID 新增或更新。
 
 Project 為 `{id,name,background,policy_version,limits,policy,model_requests_used,model_requests_reserved}`。Policy 與 limits 的共用形狀如下。預設空陣列／零，`max_concurrency:0` 暫停派工。每個 allowlist 精確比對識別碼。`expected_version` 落後回 409 `version_conflict`。只有平台管理者可給 Project 管理角色。Project 管理者可管理自己名下的 consumer keys，使用範圍必須在已分配 Workspace 內。
 
@@ -139,6 +142,14 @@ Project 為 `{id,name,background,policy_version,limits,policy,model_requests_use
 ```
 
 Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID。Key 為 `{id,project_id,name,role,workspace_ids,created_at,revoked_at}`，revoked_at 可為 null。輪替發新 key，舊 key 於撤銷前可並行使用。模型 Model 為 `{id,project_id,name,endpoint,model,enabled,credential_configured,version}`。Node 包含 Agent 欄位，加上 `capacity`, `project_ids`, `enabled`。AuditEvent 為 `{id,at,action,outcome,project_id?,workspace_id?,user_id?,task_id?,attempt_id?,node_id?,tool_id?,policy_version?}`，省略無關欄位。稽核僅保存範圍識別碼與結果碼。
+
+### 管理任務查詢
+
+傳入 `limit`、`cursor`、`status` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。四者皆省略時，沿用 v1 的完整清單 `{"tasks":[Task]}`，可單用 `project_id` 篩選。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
+
+`status` 精確比對任務狀態。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status` 或 `q` 回 400 `invalid_request`。
+
+清單與明細皆依 Project 授權。平台管理者可跨 Project 查詢或用 `project_id` 限縮範圍，Project 管理者限所屬 Project。明細依任務 ID 查單筆，查無或超出 Project 範圍回 404 `not_found`。清單與明細僅回傳任務中繼資料，`result_ref` 由原使用者透過消費端 API 查詢。
 
 ### 實體資源池上限
 
