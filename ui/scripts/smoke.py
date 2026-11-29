@@ -59,11 +59,11 @@ def run(browser, url, admin_token, screenshots):
     call("GET", "/admin/projects", status=401)
     page.goto(url)
     expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
-    page.get_by_label("管理權杖").fill("invalid-synthetic-login")
+    page.locator("input[name=admin_token]").fill("invalid-synthetic-login")
     button("登入管理台").click()
     expect(page.get_by_role("alert")).to_contain_text("管理身分無效")
     try:
-        page.get_by_label("管理權杖").fill(admin_token)
+        page.locator("input[name=admin_token]").fill(admin_token)
     except PlaywrightError:
         raise RuntimeError("Unable to enter the isolated admin token") from None
     with page.expect_response(lambda response: response.url.endswith("/admin/session") and response.request.method == "POST") as session:
