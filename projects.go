@@ -297,7 +297,7 @@ func putWorkspace(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	w := Workspace{ID: op.request.PathValue("workspace_id"), ProjectID: p.ID}
+	id := op.request.PathValue("workspace_id")
 	var body struct {
 		Name    string `json:"name"`
 		Enabled *bool  `json:"enabled"`
@@ -305,17 +305,21 @@ func putWorkspace(op *operation) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(w.ID) || !validLabel(body.Name, 256) || body.Enabled == nil {
+	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
 		return reply{}, invalid("Invalid workspace id, name or enabled state")
 	}
-	if op.actor.Role != RolePlatformAdmin && !slices.Contains(p.Limits.WorkspaceIDs, w.ID) {
+	if op.actor.Role != RolePlatformAdmin && !slices.Contains(p.Limits.WorkspaceIDs, id) {
 		return reply{}, errNotFound
 	}
-	w.Name, w.Enabled = body.Name, *body.Enabled
-	op.event.WorkspaceID = w.ID
-	if _, err := op.exec(`INSERT INTO gateway_workspaces (id,project_id,name,enabled) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (project_id,id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled`,
-		w.ID, w.ProjectID, w.Name, w.Enabled); err != nil {
+	op.event.WorkspaceID = id
+	createOnly := op.request.Header.Get("If-None-Match") == "*"
+	w, err := scanWorkspace(op.row(`INSERT INTO gateway_workspaces (id,project_id,name,enabled) VALUES ($1,$2,$3,$4)
+		ON CONFLICT (project_id,id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled
+		WHERE NOT $5 RETURNING id,project_id,name,enabled`, id, p.ID, body.Name, *body.Enabled, createOnly))
+	if createOnly && err == errNotFound {
+		return reply{}, errAlreadyExists
+	}
+	if err != nil {
 		return reply{}, err
 	}
 	return respond(200, w), op.expire()

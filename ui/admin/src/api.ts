@@ -118,6 +118,7 @@ const errors: Record<string, string> = {
   policy_denied: '啟用政策超過平台上限，請檢查識別碼與額度。',
   version_conflict: '政策已被更新。請載入目前版本，再確認要套用的變更。',
   conflict: '此識別碼已存在或資料狀態已變更。',
+  already_exists: '此識別碼已存在。請更換識別碼後再試。',
   invalid_state: '資料目前無法執行這項操作。請重新載入後再確認。',
 };
 
@@ -131,17 +132,20 @@ export function describeAdminError(error: unknown): string {
 
 const pathPart = encodeURIComponent;
 const projectPath = (id: string) => `/projects/${pathPart(id)}`;
-const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
+const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
+const createOnlyHeaders = { 'If-None-Match': '*' };
 
 export function createAdminClient(onUnauthorized: () => void) {
   let sessionGeneration = 0;
   async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const generation = sessionGeneration;
+    const headers = new Headers(options.headers);
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
     const response = await fetch(`./v1/admin${path}`, {
       ...options,
       credentials: 'same-origin',
       cache: 'no-store',
-      headers: options.body === undefined ? undefined : { 'Content-Type': 'application/json' },
+      headers,
     });
     if (!response.ok) {
       if (response.status === 401 && path !== '/session' && generation === sessionGeneration && !options.signal?.aborted) {
@@ -169,8 +173,9 @@ export function createAdminClient(onUnauthorized: () => void) {
     updateProject: (id: string, body: Pick<Project, 'name' | 'background'>) => request<Project>(projectPath(id), json('PATCH', body)),
     workspaces: async (id: string, signal: AbortSignal) =>
       (await request<{ workspaces: Workspace[] }>(`${projectPath(id)}/workspaces`, { signal })).workspaces,
-    saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>) =>
-      request<Workspace>(`${projectPath(project)}/workspaces/${pathPart(workspace)}`, json('PUT', body)),
+    saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>, createOnly = false) =>
+      request<Workspace>(`${projectPath(project)}/workspaces/${pathPart(workspace)}`,
+        json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
     savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Policy }) =>
       request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
     keys: async (id: string, signal: AbortSignal) =>
@@ -183,8 +188,9 @@ export function createAdminClient(onUnauthorized: () => void) {
       request<void>(`${projectPath(project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
     models: async (id: string, signal: AbortSignal) =>
       (await request<{ models: Model[] }>(`${projectPath(id)}/models`, { signal })).models,
-    saveModel: (project: string, model: string, body: ModelSettings) =>
-      request<Model>(`${projectPath(project)}/models/${pathPart(model)}`, json('PUT', body)),
+    saveModel: (project: string, model: string, body: ModelSettings, createOnly = false) =>
+      request<Model>(`${projectPath(project)}/models/${pathPart(model)}`,
+        json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
     nodes: async (signal: AbortSignal) => (await request<{ nodes: GatewayNode[] }>('/nodes', { signal })).nodes,
     createNode: (body: NodeSettings & { id: string }) => request<{ node: GatewayNode; token: string }>('/nodes', json('POST', body)),
     updateNode: (id: string, body: NodeSettings & { enabled: boolean }) => request<GatewayNode>(`/nodes/${pathPart(id)}`, json('PUT', body)),

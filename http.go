@@ -38,6 +38,7 @@ var (
 	errVersion         = &apiError{409, "version_conflict", "Policy version differs"}
 	errCapacity        = &apiError{409, "capacity_exhausted", "Resource capacity is unavailable"}
 	errBudget          = &apiError{409, "model_budget_exhausted", "Model request budget exhausted"}
+	errAlreadyExists   = &apiError{http.StatusPreconditionFailed, "already_exists", "Resource already exists"}
 	errInternal        = &apiError{500, "internal_error", "Gateway operation failed"}
 )
 
