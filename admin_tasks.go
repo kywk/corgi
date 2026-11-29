@@ -1,0 +1,248 @@
+package gateway
+
+import (
+	"encoding/base64"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/lib/pq"
+)
+
+const (
+	defaultTaskPageLimit = 50
+	maxTaskPageLimit     = 200
+)
+
+type adminTaskPage struct {
+	Tasks      []Task `json:"tasks"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
+type taskCursor struct {
+	createdAt time.Time
+	id        string
+}
+
+func encodeTaskCursor(t Task) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(t.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + t.ID))
+}
+
+func decodeTaskCursor(raw string) (*taskCursor, error) {
+	if len(raw) > 256 {
+		return nil, invalid("Invalid task cursor")
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, invalid("Invalid task cursor")
+	}
+	stamp, id, ok := strings.Cut(string(decoded), "|")
+	createdAt, err := time.Parse(time.RFC3339Nano, stamp)
+	if !ok || err != nil || !validID(id) {
+		return nil, invalid("Invalid task cursor")
+	}
+	return &taskCursor{createdAt: createdAt, id: id}, nil
+}
+
+type adminTaskQuery struct {
+	status              string
+	keyword             string
+	canMatchQueueReason bool
+	limit               int
+	position            *taskCursor
+}
+
+func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
+	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") {
+		return opts, nil
+	}
+	opts.limit = defaultTaskPageLimit
+	if query.Has("limit") {
+		opts.limit, err = strconv.Atoi(query.Get("limit"))
+		if err != nil || opts.limit < 1 || opts.limit > maxTaskPageLimit {
+			return opts, invalid("Invalid task limit")
+		}
+	}
+	if raw := query.Get("cursor"); raw != "" {
+		opts.position, err = decodeTaskCursor(raw)
+		if err != nil {
+			return opts, err
+		}
+	}
+	opts.status = query.Get("status")
+	switch opts.status {
+	case "", "queued", "running", "waiting_input", "cancelling", "succeeded", "failed", "cancelled":
+	default:
+		return opts, invalid("Invalid task status")
+	}
+	keyword := query.Get("q")
+	if !utf8.ValidString(keyword) || strings.ContainsRune(keyword, 0) {
+		return opts, invalid("Invalid task search")
+	}
+	// Match JavaScript's trim and preserve dotted I's combining dot when lowercasing.
+	keyword = strings.TrimFunc(keyword, func(r rune) bool {
+		return (unicode.IsSpace(r) && r != '\u0085') || r == '\uFEFF'
+	})
+	opts.keyword = strings.ToLower(strings.ReplaceAll(keyword, "\u0130", "i\u0307"))
+	if opts.keyword != "" && (opts.status == "" || opts.status == "queued") {
+		for _, reason := range [...]string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity} {
+			if strings.Contains(reason, opts.keyword) {
+				opts.canMatchQueueReason = true
+				break
+			}
+		}
+	}
+	return opts, nil
+}
+
+// Pull only the public Task fields and the data needed to explain a queued task.
+const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capability,t.status,
+	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id,a.node_id,a.lease_version,a.expires_at,
+	t.model_id,t.model_requests,
+	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END
+	FROM gateway_tasks t
+	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
+	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
+
+func scanAdminTask(row scanner) (taskState, error) {
+	var t taskState
+	var attemptID, nodeID *string
+	var version *int64
+	var expiry *time.Time
+	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.Capability, &t.Status,
+		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
+		&t.ModelID, &t.ModelRequests, pq.Array(&t.ResourcePools))
+	if err != nil {
+		return t, missing(err)
+	}
+	asUTC(&t.CreatedAt)
+	asUTC(&t.UpdatedAt)
+	if attemptID != nil {
+		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC()}
+	}
+	return t, nil
+}
+
+type adminTaskViews map[string]*taskViewProject
+
+func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
+	if t.Status != "queued" {
+		return t.Task, nil
+	}
+	view := views[t.ProjectID]
+	if view == nil {
+		project, err := op.project(t.ProjectID)
+		if err != nil {
+			return Task{}, err
+		}
+		view = &taskViewProject{project: project}
+		views[t.ProjectID] = view
+	}
+	return view.taskView(op, t)
+}
+
+func getAdminTask(op *operation) (reply, error) {
+	project, err := op.projectFilter()
+	if err != nil {
+		return reply{}, err
+	}
+	id := op.request.PathValue("id")
+	if !validID(id) {
+		return reply{}, errNotFound
+	}
+	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)`, id, project))
+	if err != nil {
+		return reply{}, err
+	}
+	view, err := make(adminTaskViews).taskView(op, t)
+	return respond(200, view), err
+}
+
+func listTasks(op *operation) (reply, error) {
+	project, err := op.projectFilter()
+	if err != nil {
+		return reply{}, err
+	}
+	query, err := url.ParseQuery(op.request.URL.RawQuery)
+	if err != nil {
+		return reply{}, invalid("Invalid task query")
+	}
+	opts, err := parseAdminTaskQuery(query)
+	if err != nil {
+		return reply{}, err
+	}
+	page := adminTaskPage{Tasks: make([]Task, 0, opts.limit)}
+	views := make(adminTaskViews)
+	batchSize := 0 // An omitted page size keeps the original v1 list behavior.
+	if opts.limit != 0 {
+		batchSize = opts.limit + 1
+		if opts.canMatchQueueReason {
+			batchSize = max(batchSize, defaultTaskPageLimit+1)
+		}
+	}
+	for {
+		batch, err := op.adminTaskCandidates(project, opts, batchSize)
+		if err != nil {
+			return reply{}, err
+		}
+		for _, candidate := range batch {
+			task, err := views.taskView(op, candidate)
+			if err != nil {
+				return reply{}, err
+			}
+			if opts.canMatchQueueReason && task.Status == "queued" && !matchesAdminTask(task, opts.keyword) {
+				continue
+			}
+			if opts.limit != 0 && len(page.Tasks) == opts.limit {
+				page.NextCursor = encodeTaskCursor(page.Tasks[len(page.Tasks)-1])
+				return respond(200, page), nil
+			}
+			page.Tasks = append(page.Tasks, task)
+		}
+		if batchSize == 0 || len(batch) < batchSize {
+			return respond(200, page), nil
+		}
+		last := batch[len(batch)-1]
+		opts.position = &taskCursor{createdAt: last.CreatedAt, id: last.ID}
+	}
+}
+
+func (op *operation) adminTaskCandidates(project string, opts adminTaskQuery, limit int) ([]taskState, error) {
+	var createdAt *time.Time
+	var id string
+	if opts.position != nil {
+		createdAt, id = &opts.position.createdAt, opts.position.id
+	}
+	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
+	rows, err := op.rows(adminTaskSelect+` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
+		AND ($3::timestamptz IS NULL OR (t.created_at <= $3 AND (t.created_at < $3 OR t.id > $4)))
+		AND ($5='' OR ($6 AND t.status='queued')
+			OR strpos(lower(t.id COLLATE "C"), $5)>0
+			OR strpos(lower(t.capability COLLATE "C"), $5)>0
+			OR strpos(lower(t.workspace_id COLLATE "C"), $5)>0
+			OR strpos(lower(t.project_id COLLATE "C"), $5)>0
+			OR strpos(lower(a.node_id COLLATE "C"), $5)>0
+			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $5)>0))
+		ORDER BY t.created_at DESC,t.id LIMIT NULLIF($7::integer, 0)`,
+		project, opts.status, createdAt, id, opts.keyword, opts.canMatchQueueReason, limit)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, scanAdminTask)
+}
+
+func matchesAdminTask(task Task, keyword string) bool {
+	values := []string{task.ID, task.Capability, task.WorkspaceID, task.ProjectID, task.ReasonCode}
+	if task.Attempt != nil {
+		values = append(values, task.Attempt.NodeID)
+	}
+	for _, value := range values {
+		if strings.Contains(strings.ToLower(value), keyword) {
+			return true
+		}
+	}
+	return false
+}

@@ -81,6 +81,7 @@ func (g *Gateway) taskRoutes() {
 	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
 	g.route("POST /v1/tasks/{id}/resume", RoleProject, "task.resume", resumeTask)
 	g.route("GET /v1/admin/tasks", RoleProjectAdmin, "", listTasks)
+	g.route("GET /v1/admin/tasks/{id}", RoleProjectAdmin, "", getAdminTask)
 	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
 }
 
@@ -188,7 +189,8 @@ func getTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	view, err := op.taskView(t, p)
+	project := taskViewProject{project: p}
+	view, err := project.taskView(op, t)
 	return respond(200, view), err
 }
 
@@ -259,79 +261,79 @@ func resumeTask(op *operation) (reply, error) {
 	return accepted(t.ID), err
 }
 
-func listTasks(op *operation) (reply, error) {
-	p, err := op.projectFilter()
-	if err != nil {
-		return reply{}, err
-	}
-	rows, err := op.rows(taskSelect+` WHERE ($1='' OR t.project_id=$1) ORDER BY t.created_at DESC,t.id`, p)
-	if err != nil {
-		return reply{}, err
-	}
-	states, err := collect(rows, scanTask)
-	if err != nil {
-		return reply{}, err
-	}
-	tasks := make([]Task, 0, len(states))
-	for _, t := range states {
-		t.ResultRef = ""
-		if t.Status == "queued" {
-			project, err := op.project(t.ProjectID)
-			if err != nil {
-				return reply{}, err
-			}
-			t.Task, err = op.taskView(t, project)
-			if err != nil {
-				return reply{}, err
-			}
-		}
-		tasks = append(tasks, t.Task)
-	}
-	return respond(200, map[string][]Task{"tasks": tasks}), nil
+// taskViewProject keeps live scheduling data within one read operation.
+type taskViewProject struct {
+	project       Project
+	occupied      *int
+	nodes         []Node
+	modelVersions map[string]int64
 }
 
-func (op *operation) taskView(t taskState, p Project) (Task, error) {
+const (
+	reasonProjectConcurrency = "project_concurrency_exhausted"
+	reasonModelBudget        = "model_budget_exhausted"
+	reasonNoNode             = "no_eligible_node"
+	reasonModelNotReady      = "model_not_ready"
+	reasonCapacity           = "capacity_exhausted"
+)
+
+func (v *taskViewProject) taskView(op *operation, t taskState) (Task, error) {
 	if t.Status != "queued" {
 		return t.Task, nil
 	}
+	p := v.project
 	t.ReasonCode = ""
 	if p.Policy.MaxConcurrency == 0 {
-		t.ReasonCode = "project_concurrency_exhausted"
+		t.ReasonCode = reasonProjectConcurrency
 		return t.Task, nil
 	}
-	occupied, err := op.projectOccupied(p.ID)
-	if err != nil {
-		return t.Task, err
+	if v.occupied == nil {
+		occupied, err := op.projectOccupied(p.ID)
+		if err != nil {
+			return t.Task, err
+		}
+		v.occupied = &occupied
 	}
-	if occupied >= p.Policy.MaxConcurrency {
-		t.ReasonCode = "project_concurrency_exhausted"
+	if *v.occupied >= p.Policy.MaxConcurrency {
+		t.ReasonCode = reasonProjectConcurrency
 		return t.Task, nil
 	}
 	if !budgetFits(p, t.ModelRequests) {
-		t.ReasonCode = "model_budget_exhausted"
+		t.ReasonCode = reasonModelBudget
 		return t.Task, nil
 	}
-	nodes, err := op.nodesForProject(p.ID)
-	if err != nil {
-		return t.Task, err
+	if v.nodes == nil {
+		nodes, err := op.nodesForProject(p.ID)
+		if err != nil {
+			return t.Task, err
+		}
+		v.nodes = nodes
 	}
-	modelVersion, err := op.readyModelVersion(p.ID, t.ModelID)
-	if err != nil {
-		return t.Task, err
+	modelVersion, cached := v.modelVersions[t.ModelID]
+	if t.ModelID != "" && !cached {
+		version, err := op.readyModelVersion(p.ID, t.ModelID)
+		if err != nil {
+			return t.Task, err
+		}
+		if v.modelVersions == nil {
+			v.modelVersions = make(map[string]int64)
+		}
+		v.modelVersions[t.ModelID] = version
+		modelVersion = version
 	}
-	t.ReasonCode = "no_eligible_node"
-	for _, node := range nodes {
+	t.ReasonCode = reasonNoNode
+	for _, node := range v.nodes {
 		if !node.eligible(p, t) {
 			continue
 		}
 		if t.ModelID != "" && !node.canRunModel(t.ModelID, modelVersion) {
-			if t.ReasonCode == "no_eligible_node" {
-				t.ReasonCode = "model_not_ready"
+			if t.ReasonCode == reasonNoNode {
+				t.ReasonCode = reasonModelNotReady
 			}
 			continue
 		}
 		if node.AvailableSlots == 0 {
-			t.ReasonCode = "capacity_exhausted"
+			t.ReasonCode = reasonCapacity
 			continue
 		}
 		t.ReasonCode = ""
