@@ -79,7 +79,7 @@
 }
 
 .agent-inspector-header { display: grid; justify-items: start; gap: 12px; }
-.agent-inspector-header h2 { font-size: 1.375rem; }
+.agent-inspector-header h2 { font-size: 1.25rem; }
 .agent-inspector-back { display: inline-flex; align-items: center; min-block-size: 44px; }
 .agent-inspector-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
 .agent-inspector-header .enterprise-values { grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); inline-size: 100%; }
