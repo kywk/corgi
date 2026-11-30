@@ -97,13 +97,17 @@ export function Panel({ title, actions, flush, children }: {
   </section>;
 }
 
-export function AdminForm({ title, submit, children, onSave, onCancel, success, className }: {
+export function AdminForm({ title, submit, children, onSave, onCancel, success, className, danger, focusOnMount }: {
   title: string; submit: string; children: ReactNode;
   onSave: (data: FormData, element: HTMLFormElement) => Promise<void>;
-  onCancel?: () => void; success?: string; className?: string;
+  onCancel?: () => void; success?: string; className?: string; danger?: boolean; focusOnMount?: boolean;
 }) {
   const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
   const { busy, error, run } = useAdminAction();
+  useEffect(() => {
+    if (focusOnMount) heading.current?.focus();
+  }, [focusOnMount]);
   return <form method="post" className={`ag-stack admin-form${className ? ` ${className}` : ''}`} aria-labelledby={id}
     onSubmit={event => {
       event.preventDefault();
@@ -111,12 +115,12 @@ export function AdminForm({ title, submit, children, onSave, onCancel, success, 
       const values = new FormData(form);
       void run(() => onSave(values, form));
     }}>
-    <h3 id={id}>{title}</h3>
+    <h3 id={id} ref={heading} tabIndex={focusOnMount ? -1 : undefined}>{title}</h3>
     {error ? <Notice message={error} /> : null}
     <fieldset className="ag-stack admin-fields" disabled={busy} aria-labelledby={id}>
       {children}
       <div className="ag-actions">
-        <Button type="submit" variant="primary">{busy ? '送出中…' : submit}</Button>
+        <Button type="submit" variant={danger ? 'danger-outline' : 'primary'}>{busy ? '送出中…' : submit}</Button>
         {onCancel ? <Button onClick={onCancel}>取消</Button> : null}
       </div>
     </fieldset>
