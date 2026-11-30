@@ -13,7 +13,7 @@
       },
       "text": {
         "contrast": 5.68,
-        "samples": 175,
+        "samples": 176,
         "element": "span"
       }
     },
@@ -39,7 +39,7 @@
     },
     "text": {
       "contrast": 5.41,
-      "samples": 138,
+      "samples": 137,
       "element": "code"
     }
   },
@@ -51,10 +51,10 @@
     },
     "text": {
       "contrast": 5.41,
-      "samples": 184,
+      "samples": 178,
       "element": "span"
     },
-    "draft": "draft-YsYmwB2iuJPWBWCZESlJc5XBi39Y7OG37P9nuVINge4",
+    "draft": "draft-q0fLw6YUdzDWaF4B_flQ2B-d2P85ArMsFFvGAaqwGuc",
     "approval_button_bottom_css_px": 827,
     "company_revision": 2,
     "assignment_revision": 1,

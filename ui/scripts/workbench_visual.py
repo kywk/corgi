@@ -440,15 +440,15 @@ def overview_states(browser, base):
         expect(page.get_by_text(re.compile("無比較基準")).first).to_be_visible()
 
         # Hold one scoped read until the UI displays its loading state.
-        pending = []
-        page.route(endpoint, lambda route: pending.append(route))
-        page.goto(base + scoped)
-        expect(page.get_by_text("正在載入公司概況…", exact=True)).to_be_visible()
-        expect(kpi).to_have_count(0)
-        assert len(pending) == 1
-        pending.pop().continue_()
+        def verify_loading(route):
+            expect(page.get_by_text("正在載入公司概況…", exact=True)).to_be_visible()
+            expect(kpi).to_have_count(0)
+            route.continue_()
+
+        page.route(endpoint, verify_loading, times=1)
+        with page.expect_response(lambda response: "/v1/admin/statistics?" in response.url and response.ok):
+            page.goto(base + scoped)
         missing_wait()
-        page.unroute(endpoint)
 
         old_time = page.locator(".overview-context time").get_attribute("datetime")
         page.route(endpoint, lambda route: route.fulfill(status=503, json={"error": {"code": "unavailable"}}))

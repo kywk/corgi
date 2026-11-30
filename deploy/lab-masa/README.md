@@ -34,6 +34,8 @@ Corgi 在 `/nfs/src/corgi/` 保存 Compose 與設定，使用共用 PostgreSQL �
 
 兩名測試管理者各自從 `/corgi/` 的「使用企業帳號登入」入口登入。透過 `GET /corgi/v1/admin/session` 核對不同的具名 actor ID 與各自的有效 grant。既有權杖仍可進相容管理台。發布治理的全域與 Project 開關保存在 PostgreSQL。具名平台管理者可用 `GET /corgi/v1/admin/release-governance` 或 `GET /corgi/v1/admin/projects/{project_id}/release-governance` 核對生效範圍，經核准後以對應的 `PUT` 開啟試行 Project。擴權及改價草稿由另一名具備目標範圍權限、未參與編輯的具名管理者核准。 [管理登入與設定](../../contracts/http-v1.md#管理登入與設定) · [配置治理與版本](../../contracts/http-v1.md#配置治理與版本)
 
+要啟用責任人與用途，在已核准的群組 grant 加入 `agent.lifecycle.read`，編輯者另需 `agent.lifecycle.edit`。版本試跑由具名全域平台管理者進入，在核准的目標範圍授予 `agent.evaluation.read`，可保存案例、預估與送出者另需 `agent.evaluation.run`。在同一個 `admin-config.json` 的頂層 `evaluation_scopes` 列出專用 Project 與 Workspace，以該 Project 的評測模型帳戶、費率與 token 上限執行。 [版本試跑契約](../../contracts/http-v1.md#agent-版本試跑)
+
 ## 本機直連節點
 
 1. 先升級共用資料庫的 Gateway 實例。從工作站確認 `curl --fail https://lab-masa.nanshan.com.tw/corgi/healthz` 成功。若入口使用私有 CA，安裝信任根或依 Worker 指南設定 `gateway_ca_file`。
