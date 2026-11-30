@@ -1,6 +1,6 @@
 # 企業 Agent Gateway 需求與驗收
 
-狀態為提案，基線為 Corgi `ecbd571`。首個企業版本要讓專案負責人安全上架 Agent，讓值班人員解釋任務卡在哪裡，讓稽核人員重建誰在何時核准了實際生效的設定。以現有公司共用平台下的 Project／Workspace 為隔離單位。跨法人獨立金鑰、獨立資料庫部署及跨區域容災另行評估。
+E0–E7 與 U1 已通過本機隔離驗收，正式企業試行待實機簽認。既有功能基線為 Corgi `ecbd571`，規劃基線為 `4472eac`。首個企業版本要讓專案負責人安全上架 Agent，讓值班人員解釋任務卡在哪裡，讓稽核人員重建誰在何時核准了實際生效的設定。以現有公司共用平台下的 Project／Workspace 為隔離單位。跨法人獨立金鑰、獨立資料庫部署及跨區域容災另行評估。
 
 [E0 契約與 fixtures](../../../contracts/enterprise-e0.md) · [資料保存表](retention.md) · [實作計畫](../../tracking/implementation.md#企業-agent-gateway) · [分工任務](../../tracking/delegation.md#企業-agent-gateway) · [後台設計與產品參考](admin-ux.md)
 

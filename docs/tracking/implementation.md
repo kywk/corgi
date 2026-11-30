@@ -76,6 +76,8 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | 敏感資料分類、任務／稽核等保存期間、匯出權限、備份與可補送窗口 | 平台、資安、宿主 | 待簽認 |
 | 部署拓撲、預期 Project／Workspace 數、尖峰流量、容量與延遲門檻、值班調查目標 | 平台、SRE、宿主 | 待簽認 |
 | 復原目標 RPO／RTO、備份及金鑰備援流程 | 平台、資安、SRE | 待簽認 |
+| 價目、預算及供應商可保證的計費上界、核准備援的能力與資料區域 | 平台、SRE、宿主 | 待簽認 |
+| 正式工作流案例、主管授權、資料分類及副作用對帳證據 | 平台、資安、宿主 | 待簽認 |
 
 ### 各波合併與驗收
 
@@ -91,6 +93,8 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | U1 後台 | `c1c42ceda9ab37b7a6836bdeb65d22e1a86f2b9b`、`8175e4eda485ef40ed069ad0df383bc69abb7f43`（t162） | `1b5074c4bb299d2581244b2df29adc33e05d1541`，相容修正合併 `ad269d6d1fd995442c39270b333c2bcf2c430699` | 真 Gateway EA8 與既有權杖流程通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
 | E4 維運與升級 | `e6cf04c88b470d754284e37dda577de3b73b268b`（t15x） | `7122f6d3f09d387ade1e94f57082aca8705bbf4e` | 隔離 EA4 雙實例升級、資料還原、解密與告警通過。首波合併版通過 PostgreSQL race、雙 Chrome smoke、真 EA8 及離線 A2／A4。 |
 | E5 預算與成本 | `d54cf64c9f5cb2487f73a8d5f4f53fc7741618ba`（t164） | `ecd66a916abddfe0db0e0e1b5e3265c6c14bef78`，測試映像修正 `3e733d3f3d4020f2248e34fe4ba68a925629a7f7` | 隔離 EA5 及合成成本頁檢查通過。整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
+| E6 模型備援 | `aedc7bbea60f0e6ba42d10d98708e6c6836e4c38`（t165） | `1eba5bc78d9f3e141221f91b42fc573d7ce6b5fa` | 隔離 EA6、E5 用量對帳與既有節點相容通過。整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
+| E7 工作流試點 | `c3b178dc0a2f7abf69b3cf9909682120d9cd30b0`（t166） | `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` | 合成 EA7、流程追蹤 Chromium、整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
@@ -160,4 +164,18 @@ promtool test rules integration/baseline/alerts.test.yml
 以隔離 PostgreSQL 執行 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA5'`。兩個實例競爭同一預算最後一席時只預留一筆。涵蓋重送、取消、送出後失聯、跨週期對回原價目、歷史收據、用量缺漏及 `external` 未知。成本 API 分列各幣別、成功任務費、實測 token、估計成本及未決預留。Chrome 合成成本頁驗證作用域切換、硬上限警示、實測零與未知、鍵盤明細及幣別篩選。[HTTP v1 成本契約](../../contracts/http-v1.md) · [受管模型帳務](../../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
 
 `3e733d3` 把新用量套件納入離線整合及升級演練映像。正式價目、幣別、預算週期、硬上限與供應商模型綁定能保證的計費上界待實機簽認。
+
+#### E6 模型備援驗收
+
+以隔離 PostgreSQL 執行 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA6'`。Gateway 和 `node_direct` 測試供應商連線建立失敗、送出後逾時、熔斷及探測。連線前確認未送出的嘗試先釋放預留，備援限作用域、能力與資料區域相符的核准端點。送出後逾時保留未決收據，嘗試依同一邏輯請求與實體序號對回 E5。`node_direct` 憑證留在節點。正式端點、資料區域、能力及價目待實機簽認。[受管模型備援](../../contracts/http-v1.md#受管模型備援) · [節點帳務與備援契約](../../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
+#### E7 工作流試點驗收
+
+試點以合成文件摘要、主管核准及產出交接草稿為例。隔離 PostgreSQL 上的 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA7'` 驗證重播只建立一件子任務、等待核准時重啟可續行、限域具名核准、父任務取消、期限、E5 帳務額度及未知副作用對帳。用建置版管理台、Playwright 和本機 Chrome 在 `/corgi/` 操作 run 明細、狀態及限域。正式宿主案例、主管身分對應、資料分類和對帳證據待實機簽認。[宿主試點與驗收指令](../../examples/workflow-pilot/README.md) · [固定兩步工作流契約](../../contracts/http-v1.md#固定兩步工作流試點)
+
+#### 完整程式整合驗證
+
+在 `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` 使用 Go 1.23.12、隔離 PostgreSQL 16、合成 IdP 與本機 Chrome 驗證。`go test -race -count=1 ./...` 通過，含根路徑與 `/corgi/` OIDC、EA2、EA3、EA5、EA6、EA7、指標及舊資料相容。設定 Playwright Python 與建置後的管理台目錄，確保 EA7 Chromium 案例執行。`npm --prefix ui run build`、兩條既有 Chrome smoke、真 Gateway EA8 及 `./integration/run.sh` 的離線 A2／A4 通過。OpenAPI 路由、JSON 鍵唯一性、1,883 個本地參照及文件連結一致。[瀏覽器驗收入口](../../ui/README.md) · [離線整合入口](../../integration/README.md)
+
+t15x 以相同 20 秒負載重跑完整程式版 EA4。從 `ecbd571` 排空一台升到 `f6df078` 並套用 `009`–`014`。280 件成功且逐件入帳，跨實例重送只入帳一次。舊節點在新版提交 26 次，小 Project 在積壓期間領件 20 次，限域匯出積壓為 2 筆。大小 Project 混跑送件 p95 為 25.72／39.63 ms、佇列 p95 為 5.723／5.669 秒、續租 p95 為 39.82 ms、鎖等待取樣 p95 為 15.471 ms。隔離還原查回兩筆歷史並驗證模型解密，RPO 0.598 秒、RTO 4.791 秒。正式容量、值班及復原門檻待實機簽認。[EA4 重跑方式](../../deploy/enterprise-e4.md#本機雙實例升級與隔離還原)
 
