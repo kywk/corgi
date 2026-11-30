@@ -4,7 +4,7 @@
 
 ## 執行
 
-需已合併 Gateway 核心、runtime 與 `cmd/worker-mcp`，並備妥可用的 Docker Engine 與 Docker Compose。首次建置會取得 Go 與 PostgreSQL 等映像及 Go 相依套件。從儲存庫根目錄執行：
+需已合併 Gateway 核心、runtime 與 `cmd/worker-mcp`，並備妥可用的 Docker Engine 與 Docker Compose。首次建置會取得 Go 與 PostgreSQL 等映像及 Go 相依套件。從儲存庫根目錄執行以下指令。
 
 ```sh
 ./integration/run.sh
@@ -14,7 +14,7 @@
 
 每次執行都建立獨立的 Compose project 和 PostgreSQL，結束時清除容器與 volumes。成功時退出碼為 `0`，驗收失敗會輸出失敗案例並傳回非零退出碼。合併後的驗收紀錄可保留提交 SHA、執行指令及 `A2`／`A4` 的測試輸出，其中包含合成的 task、attempt、模型收據狀態及領域側計數。
 
-只檢查 Go 編譯及 Compose 設定時，在根目錄執行：
+以下指令可從儲存庫根目錄檢查 Go 編譯與 Compose 設定。
 
 ```sh
 go test ./integration/...
