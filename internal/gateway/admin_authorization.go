@@ -260,3 +260,19 @@ func (op *operation) queryScope() (Scope, error) {
 	}
 	return scope, nil
 }
+
+func (op *operation) requireExistingScope(scope Scope) error {
+	if scope.ProjectID == "" {
+		return nil
+	}
+	var exists bool
+	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_projects p WHERE p.id=$1 AND
+		($2='' OR EXISTS (SELECT 1 FROM gateway_workspaces w WHERE w.project_id=p.id AND w.id=$2)))`,
+		scope.ProjectID, scope.WorkspaceID).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return errNotFound
+	}
+	return nil
+}

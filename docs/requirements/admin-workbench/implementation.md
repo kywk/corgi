@@ -1,6 +1,6 @@
 # 管理工作台實作與交付計畫
 
-定案於 2026-12-01。本文件供 PM 分派工作、開發者交付變更、QA 核對證據。需求與驗收行為以[功能規格](spec.md)為準。以下均為待實作工作，階段完成以交付證據判定。
+定案於 2026-12-01。本文件供 PM 分派工作、開發者交付變更、QA 核對證據。階段完成以交付證據判定。 [功能規格](spec.md)
 
 ## 交付順序與責任
 
@@ -11,12 +11,25 @@
 | W1 · 設計系統與導覽／前端整合 | 設計定案 | 負責 ui/admin/src/styles.css、routes.ts、main.tsx、enterprise/console.tsx。實作共用外框、角色入口、選取狀態、桌機雙欄與手機詳情頁。共用套件異動須同步檢查 Starter。 | 四角色與 legacy 憑證入口矩陣；1440px、1280px 和 390px 導覽截圖；未授權深連結與重新整理結果。 |
 | W2 · Agent 工作台／治理前端 | W1 確認選取 Agent 與範圍在 URL 的表示方式 | 接手公司目錄、company-agents.tsx 與 assignment-form.tsx。沿用既有欄位驗證，顯示設定來源、選取 Agent 與 Workspace 的上下文；草稿入口交給 W3。 | 同一 Agent 在兩個 Workspace 有不同覆寫的 fixture；切換、返回、重新載入結果；長名稱與唯讀狀態。 |
 | W3 · 發布審閱／發布前端 | W1 路由契約；可與 W2 並行 | 負責 enterprise/releases.tsx 的發布工作區與 release-api.ts。以後端預檢、基準版本、核准條件及結果驅動 C；公司版本與分配各自發布。若 W2 需調整同檔目錄，由 W3 整合其新目錄入口。 | 雙人核准、修改草稿後核准失效、基準版本衝突、異步失敗後重讀、分配獨立生效的操作紀錄。 |
-| W4 · 公司統計契約／Gateway 與資料工程 | 指標定義與可見範圍確認；可與 W1–W3 並行 | 核對 internal/gateway/costs.go、admin_tasks.go 及診斷資料，執行資料可得性與查詢計畫檢查。產出期間、範圍、分組、幣別、可用性、資料更新時間的讀取契約、fixture 及測試；更新 contracts/http-v1.md 與 openapi-v1.json。 | 用有重試、取消、缺歷史、跨 Workspace 與雙幣別的資料核對預期值；檢查角色隔離與代表性資料量的查詢計畫。 |
+| W4 · 公司統計契約／Gateway 與資料工程 | 指標定義與可見範圍確認，可與 W1–W3 並行 | `GET /v1/admin/statistics`、任務與成本下鑽、HTTP／OpenAPI 契約及共用回應 fixture。 | 用有重試、取消、缺歷史、跨 Workspace 與雙幣別的資料核對預期值，並檢查角色隔離與代表性資料量的查詢計畫。 |
 | W5 · 公司統計頁／分析前端 | W1 外框與 W4 fixture 可用即起工，真實資料接線依賴 W4 | 建立統計頁，與 enterprise/costs.tsx 共用期間、幣別與成本口徑。圖表下鑽傳遞上下文；獨立顯示延遲、無資料、無權限與錯誤。 | fixture 與真實 Gateway 使用相同契約通過驗收；金額和圖表總計可追溯；下鑽返回後期間與篩選一致。 |
 | W6 · Agent 治理擴充／產品與治理工程 | W2 就位；各能力先有獨立資料契約 | 責任人與用途、停用影響清單、版本試跑分批開單。設計方提供含範例值的展示；後端方分別定義權限、版本化、保存與稽核，再由治理前端接線。 | 每一能力獨立標示「展示／已接線」。測試未支援、已支援、越權三種狀態；試跑與正式執行資料可區分。 |
 | W7 · 整合與驗收／QA、發布負責人 | 每批接線後執行，先跑 W1–W3，再跑 W4–W6 各批 | 維護 ui/scripts/ 互動案例與跨角色驗收紀錄；發布負責人保留通過測試的前一版產物。 | 版本、環境、資料集、指令結果、截圖與殘留問題可重現。以該批次的測試清單決定試行或退回。 |
 
 W1 是導覽與共用樣式的單一整合窗口。W4 管理新增統計資料型別；W5 以該型別接收 fixture 或真實回應。開發單需註明依賴任務、修改路徑、測試帳號角色及預期結果。發現共用檔案衝突時由其主責整合。角色與交易規則依 Gateway 契約執行，正式環境連線能力須經授權才能顯示內容。
+
+## W4　資料來源與查詢效能
+
+| 項目 | 實作與檢查 |
+|---|---|
+| 任務與首次等待 | 以日期及有效 grant 先限縮 `gateway_tasks`，使用 `(task_id, lease_version)` 唯一索引對應第一個 attempt。遷移 `011` 前的 `claimed_at` 可能為空。任務保留政策會保存任務、首次領取時間與帳務中繼資料。 |
+| 成本與預算 | 沿用成本明細的列集合及金額聚合。使用 `charged_at`、`reserved_at` 或歷史參考時間，獨立於任務建立期間。查詢一次涵蓋兩期成本，依同一分界分組。Project 當期預算使用原預算查詢。 |
+| 查詢邊界 | 以唯讀的 `REPEATABLE READ` 快照完成統計。憑證驗證後釋放排程交易鎖，長查詢不占用該鎖。請求逾時 5 秒，每期上限 90 日，Agent 每頁最多 200 列。完整任務總計、日趨勢及成本彙總獨立於排行分頁。 |
+| 查詢計畫 | `TestPostgresAdminStatisticsPlan` 在兩個 Project、各兩個 Workspace 產生 24,000 筆跨期任務，以 `EXPLAIN (ANALYZE, BUFFERS)` 檢查全域 7 日及單一 Workspace 90 日的任務與成本查詢。試行時核對日期篩選、授權後筆數、暫存區磁碟使用與資料庫讀取量。 |
+
+任務區間可使用既有建立時間與 Project／建立時間索引。首次等待精確排序與 Workspace 去重需要處理期間內的全數樣本，排行分頁只限制回傳筆數。帳務的歷史備援時間跨任務與 attempt 欄位，會增加長歷史部署的掃描量。試行以 7 日與 90 日分別評估。若限域主要成本是掃描同 Project 的其他 Workspace，評估 `(project_id, workspace_id, created_at)` 索引。若全域帳務主要成本是掃描受管模型帳本，再量測 `reserved_at` 索引的效益與寫入成本。
+
+W5 使用與正式 API 同形的回應 fixture。對照下鑽時以回應的 `from`、`before` 及選定分組組裝請求，分頁沿用原篩選。規格列出零成功分母、歷史缺樣本與異幣別的顯示方式。 [回應 fixture](../../../contracts/fixtures/admin-workbench/statistics.json) · [HTTP v1 下鑽參數](../../../contracts/http-v1.md#公司營運統計)
 
 ## 驗收環境與指令
 
@@ -27,6 +40,7 @@ W1 是導覽與共用樣式的單一整合窗口。W4 管理新增統計資料�
 | 套件、型別及兩個前端的正式建置 | 首次執行 `npm --prefix ui ci`，再執行 `npm --prefix ui run build`。 |
 | fixture 流程 | 首次執行 `npm --prefix ui run e2e:install`。執行 `VITE_ENTERPRISE_FIXTURES=1 npm --prefix ui run dev:admin`，另開終端執行 `PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python ui/scripts/enterprise_fixture.py --url http://127.0.0.1:5174/`。把新增流程納入同一套瀏覽器驗證。 |
 | 資料契約、治理及統計真實資料 | 設定測試資料庫後執行 `go test ./contracts ./internal/gateway -count=1`。檢查 PostgreSQL 案例實際執行；無測試資料庫的結果僅計為單元測試。 |
+| W4 聚焦驗證 | 設定 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test ./contracts ./internal/gateway -run '^(TestOpenAPIV1MatchesRoutes|TestAdminTaskQuery|TestAdminStatistics(Query|Fixture)|TestPostgresAdminStatistics(Plan)?)$' -count=1 -v`。查看 `TestPostgresAdminStatisticsPlan` 的查詢計畫。 |
 | OIDC 與部署路徑驗收 | 建置前端後執行 `go build -o /tmp/corgi-workbench-gateway ./cmd/gateway`。設定 EA8 資料庫後執行 `PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" ui/.venv/bin/python ui/scripts/enterprise_ea8.py --gateway-bin /tmp/corgi-workbench-gateway --auditor`。 |
 | 舊版登入與 Agent 管理 | 啟動專用測試 Gateway 後，沿用[同源管理台 smoke 說明](../../../ui/README.md)執行 smoke.py、company_agents.py。保留既有管理憑證、深連結及掛載子路徑的案例。 |
 
