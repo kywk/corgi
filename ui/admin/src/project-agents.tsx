@@ -144,7 +144,7 @@ function CustomizeAgentForm({ assignment, onSave, onCancel }: {
     onCancel={onCancel} onSave={data => onSave({
       domain_instructions: field(data, 'domain_instructions'), skills: inherit ? null : data.getAll('skills').map(String),
     })}>
-    <TextAreaField label="領域指示" name="domain_instructions" rows={5} defaultValue={customization.domain_instructions}
+    <TextAreaField label="領域指示" name="domain_instructions" rows={5} maxLength={32768} defaultValue={customization.domain_instructions}
       hint="領域指示與平台 Harness 一同生效。" />
     <Field label="Skill 設定">{control => <select {...control} value={inherit ? 'inherit' : 'select'}
       onChange={event => setInherit(event.currentTarget.value === 'inherit')}>

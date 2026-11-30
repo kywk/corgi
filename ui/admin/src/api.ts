@@ -55,7 +55,7 @@ export type AgentModelRoute = 'none' | 'gateway' | 'node_direct' | 'external';
 
 export interface AgentPricing {
   kind: 'free' | 'fixed';
-  amount_minor: number;
+  amount_minor: string;
   currency: string;
 }
 
@@ -65,7 +65,7 @@ export interface CompanyAgentSettings {
   capability: string;
   model_id: string;
   model_route: AgentModelRoute;
-  model_requests: number;
+  model_requests: string;
   tools: string[];
   harness: string;
   skills: string[];
@@ -190,6 +190,16 @@ const companyAgentPath = (id: string) => `/company-agents/${pathPart(id)}`;
 const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
 const createOnlyHeaders = { 'If-None-Match': '*' };
 
+// The catalog uses JSON integers with an int64 range. Keep both quantities exact in the editor.
+function agentConfigJSON(method: string, body: Partial<CompanyAgentSettings> | CompanyAgent) {
+  return { method, body: JSON.stringify(body).replace(/("(?:model_requests|amount_minor)":)"(\d+)"/g, '$1$2') };
+}
+
+async function readAgentConfig<T>(response: Response): Promise<T> {
+  const body = await response.text();
+  return JSON.parse(body.replace(/("(?:model_requests|amount_minor)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'));
+}
+
 export function createAdminClient(onUnauthorized: () => void) {
   let sessionGeneration = 0;
   let projectAdminKey: string | undefined;
@@ -199,7 +209,7 @@ export function createAdminClient(onUnauthorized: () => void) {
     sessionGeneration += 1;
   }
 
-  async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  async function request<T>(path: string, options: RequestInit = {}, read = (response: Response): Promise<T> => response.json()): Promise<T> {
     const generation = sessionGeneration;
     const headers = new Headers(options.headers);
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
@@ -218,7 +228,7 @@ export function createAdminClient(onUnauthorized: () => void) {
       const failure = await response.json().catch(() => undefined);
       throw new AdminError(response.status, failure?.error?.code);
     }
-    return response.status === 204 ? undefined as T : response.json();
+    return response.status === 204 ? undefined as T : read(response);
   }
 
   return {
@@ -250,16 +260,17 @@ export function createAdminClient(onUnauthorized: () => void) {
       request<Workspace>(workspacePath(project, workspace),
         json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
     companyAgents: async (signal: AbortSignal) =>
-      (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal })).agents,
-    createCompanyAgent: (body: CompanyAgent) => request<CompanyAgent>('/company-agents', json('POST', body)),
-    updateCompanyAgent: (id: string, body: Partial<CompanyAgentSettings>) => request<CompanyAgent>(companyAgentPath(id), json('PATCH', body)),
+      (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal }, readAgentConfig)).agents,
+    createCompanyAgent: (body: CompanyAgent) => request<CompanyAgent>('/company-agents', agentConfigJSON('POST', body), readAgentConfig),
+    updateCompanyAgent: (id: string, body: Partial<CompanyAgentSettings>) =>
+      request<CompanyAgent>(companyAgentPath(id), agentConfigJSON('PATCH', body), readAgentConfig),
     deleteCompanyAgent: (id: string) => request<void>(companyAgentPath(id), { method: 'DELETE' }),
     workspaceAgents: async (project: string, workspace: string, signal: AbortSignal) =>
-      (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${workspacePath(project, workspace)}/agents`, { signal })).assignments,
+      (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${workspacePath(project, workspace)}/agents`, { signal }, readAgentConfig)).assignments,
     assignCompanyAgent: (project: string, workspace: string, agent: string, allow: boolean) =>
-      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PUT', { allow_project_customization: allow })),
+      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PUT', { allow_project_customization: allow }), readAgentConfig),
     customizeCompanyAgent: (project: string, workspace: string, agent: string, body: AgentCustomization) =>
-      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body)),
+      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body), readAgentConfig),
     revokeCompanyAgent: (project: string, workspace: string, agent: string) =>
       request<void>(assignmentPath(project, workspace, agent), { method: 'DELETE' }),
     savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Policy }) =>
