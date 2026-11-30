@@ -6057,7 +6057,7 @@
           "permissions": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"type": "string", "enum": ["audit.export", "workflow.approve"]}
+            "items": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit"]}
           }
         }
       },
@@ -6068,7 +6068,7 @@
         "properties": {
           "role": {"$ref": "#/components/schemas/AdminRole"},
           "scope": {"$ref": "#/components/schemas/AdminScope"},
-          "permission": {"type": "string", "enum": ["audit.export", "workflow.approve"]},
+          "permission": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit"]},
           "revoked": {"type": "boolean"}
         }
       },
@@ -6731,6 +6731,8 @@
         "required": ["id", "name", "enabled", "capability", "model_id", "model_route", "model_requests", "tools", "harness", "skills", "pricing"],
         "properties": {
           "revision": {"$ref": "#/components/schemas/PositiveInteger", "readOnly": true},
+          "lifecycle_supported": {"type": "boolean", "readOnly": true, "description": "單筆公司 Agent 查詢回報支援責任人與用途。"},
+          "lifecycle": {"$ref": "#/components/schemas/AgentLifecycle", "readOnly": true},
           "id": {"$ref": "#/components/schemas/Identifier"},
           "name": {"$ref": "#/components/schemas/Label"},
           "enabled": {"type": "boolean"},
@@ -6824,6 +6826,27 @@
           "agent": {"$ref": "#/components/schemas/CompanyAgent"}
         }
       },
+      "AgentLifecycleInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner_actor_id": {
+            "anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"type": "null"}],
+            "description": "Gateway 從經驗證企業登入建立的穩定 actor ID。"
+          },
+          "purpose": {
+            "type": ["string", "null"], "minLength": 1, "maxLength": 1000,
+            "description": "非空白文字，最多 1,000 個 UTF-16 碼元。"
+          }
+        },
+        "description": "省略欄位保留原值。null 清除個別欄位。"
+      },
+      "AgentLifecycle": {
+        "allOf": [
+          {"$ref": "#/components/schemas/AgentLifecycleInput"},
+          {"required": ["owner_actor_id", "purpose"]}
+        ]
+      },
       "CatalogReleaseSettingsInput": {
         "type": "object",
         "additionalProperties": false,
@@ -6838,7 +6861,8 @@
           "tools": {"$ref": "#/components/schemas/NullableIdentifierList"},
           "harness": {"anyOf": [{"$ref": "#/components/schemas/AgentInstructions"}, {"type": "null"}]},
           "skills": {"$ref": "#/components/schemas/NullableIdentifierList"},
-          "pricing": {"$ref": "#/components/schemas/AgentPricingInput"}
+          "pricing": {"$ref": "#/components/schemas/AgentPricingInput"},
+          "lifecycle": {"$ref": "#/components/schemas/AgentLifecycleInput"}
         },
         "if": {"properties": {"model_route": {"enum": ["gateway", "node_direct"]}}},
         "then": {
@@ -6878,7 +6902,8 @@
           "tools": {"$ref": "#/components/schemas/IdentifierList"},
           "harness": {"$ref": "#/components/schemas/AgentInstructions"},
           "skills": {"$ref": "#/components/schemas/IdentifierList"},
-          "pricing": {"$ref": "#/components/schemas/AgentPricing"}
+          "pricing": {"$ref": "#/components/schemas/AgentPricing"},
+          "lifecycle": {"$ref": "#/components/schemas/AgentLifecycle"}
         }
       },
       "AssignmentReleaseSettingsInput": {
@@ -7066,6 +7091,17 @@
         "required": ["field", "before", "after"],
         "properties": {"field": {"type": "string"}, "before": {}, "after": {}}
       },
+      "AgentLifecycleChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "base_revision", "changes"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "changes": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ReleaseChange"}}
+        },
+        "description": "有欄位讀取權時回傳所用的 grant 範圍、基準版本、責任人與用途前後值。"
+      },
       "ReleaseWorkspaceScope": {
         "type": "object",
         "additionalProperties": false,
@@ -7182,6 +7218,7 @@
           "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
           "deleted": {"type": "boolean"},
+          "lifecycle": {"$ref": "#/components/schemas/AgentLifecycle", "description": "有欄位讀權但無完整設定讀權時的公司版本投影。"},
           "settings": {
             "oneOf": [
               {"$ref": "#/components/schemas/CatalogReleaseSettings"},
@@ -7312,6 +7349,7 @@
           "revision": {"$ref": "#/components/schemas/PositiveInteger"},
           "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
           "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lifecycle_change": {"$ref": "#/components/schemas/AgentLifecycleChange"},
           "retention_class": {"type":"string","enum":["task_payload","audit_event","audit_export"]},
           "batch_id": {"$ref": "#/components/schemas/Identifier"},
           "cutoff_at": {"$ref": "#/components/schemas/Timestamp"},
@@ -7513,6 +7551,7 @@
           "revision": {"$ref": "#/components/schemas/PositiveInteger"},
           "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
           "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lifecycle_change": {"$ref": "#/components/schemas/AgentLifecycleChange"},
           "reason_code": {"type": "string"},
           "reason": {"type": "string", "description": "緊急登入理由，供有權查閱此事件的全域平台管理者讀取。"}
         }

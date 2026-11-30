@@ -31,6 +31,8 @@ type (
 
 	Agent                    = core.Agent
 	AgentPricing             = core.AgentPricing
+	AgentLifecycle           = core.AgentLifecycle
+	AgentLifecycleChange     = core.AgentLifecycleChange
 	CompanyAgent             = core.CompanyAgent
 	CompanyAgentSummary      = core.CompanyAgentSummary
 	CompanyAgentSnapshot     = core.CompanyAgentSnapshot
@@ -48,15 +50,17 @@ type (
 )
 
 const (
-	RolePlatformAdmin         = core.RolePlatformAdmin
-	RoleProjectAdmin          = core.RoleProjectAdmin
-	RoleProject               = core.RoleProject
-	RoleOperator              = core.RoleOperator
-	RoleAuditor               = core.RoleAuditor
-	PermissionAuditExport     = core.PermissionAuditExport
-	PermissionWorkflowApprove = core.PermissionWorkflowApprove
-	A2APath                   = core.A2APath
-	A2AAgentCardPath          = core.A2AAgentCardPath
+	RolePlatformAdmin            = core.RolePlatformAdmin
+	RoleProjectAdmin             = core.RoleProjectAdmin
+	RoleProject                  = core.RoleProject
+	RoleOperator                 = core.RoleOperator
+	RoleAuditor                  = core.RoleAuditor
+	PermissionAuditExport        = core.PermissionAuditExport
+	PermissionWorkflowApprove    = core.PermissionWorkflowApprove
+	PermissionAgentLifecycleRead = core.PermissionAgentLifecycleRead
+	PermissionAgentLifecycleEdit = core.PermissionAgentLifecycleEdit
+	A2APath                      = core.A2APath
+	A2AAgentCardPath             = core.A2AAgentCardPath
 )
 
 // Open migrates the configured database and starts lease expiration.

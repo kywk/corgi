@@ -316,8 +316,9 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   const summary = resources.releaseInbox && !route.id && !route.agentId
     ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
-  if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
-    return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
+  const lifecycleRead = hasGrant(session.grants, platformRoles, {}, 'agent.lifecycle.read');
+  if ((mode.data !== false || route.id || lifecycleRead) && resources.governance && resources.companyAgents) {
+    return <GovernedCatalog catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
       session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}

@@ -320,6 +320,15 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 草稿版本、基準版本或預檢依賴變動回 409 `version_conflict`。重讀目前設定與草稿後可重設基準或再次預檢。缺少目前預檢、有效核准，或遭駁回回 409 `invalid_state`。角色不足、自核或匿名審查回 403 `forbidden`，超出授權範圍回 404 `not_found`。
 
+##### 公司 Agent 責任人與用途
+
+- 公司草稿的 `settings.lifecycle` 接受 `owner_actor_id` 與 `purpose`。責任人使用 Gateway 以驗證過的 OIDC `(iss, sub)` 建立的穩定 actor ID。新指派須用登錄過的企業 actor ID。用途是非空白文字，上限 1,000 個 UTF-16 碼元。
+- 寫入需要具名全域 `platform_admin` 的 `agent.lifecycle.edit`。建立草稿時，省略的欄位繼承生效版本，無版本時使用 `null`。更新草稿時，省略的欄位繼承該草稿。個別欄位可傳 `null` 清除。設定沿用草稿版本檢查、預檢、發布及回復流程。回復舊版或重設基準若會改變責任人或用途，同樣須具編輯權限。相容的目錄 PATCH 保留兩欄，移除含有這些資料的 Agent 須走草稿。
+- 單筆公司 Agent 以 `lifecycle_supported: true` 回報支援。須具覆蓋公司範圍的 `platform_admin` 或 `auditor` grant，且帶 `agent.lifecycle.read`，才可在有資源權限的讀取回應查到欄位。單筆目錄回傳 `lifecycle`，可讀完整設定的草稿與發布版本回傳 `settings.lifecycle`。只有欄位讀權的歷史查詢在版本物件加上 `lifecycle`。授權投影一律使用 `{owner_actor_id, purpose}`，單欄 `null` 代表未設定。讀權撤回後，回應省略欄位與預檢差異。
+- 草稿、發布及回復的稽核事件包含 Agent、草稿版本、適用的生效版本、操作者、時間及變更原因。具 `agent.lifecycle.read` 的讀者可在稽核查詢或有權匯出的事件收到 `lifecycle_change`，其中包含基準版本、實際授權範圍，以及 `lifecycle.owner_actor_id` 和 `lifecycle.purpose` 的原值與新值。讀取與編輯權限可透過既有 grant 撤權入口獨立撤銷。
+
+#### 執行與費率快照
+
 送件時保存 `agent_revision`、`assignment_revision`、`policy_version`、執行設定與費率快照。已接受任務沿用快照結算；仍符合送件授權的相同請求重送會取得原任務。政策、金鑰、Workspace 及節點撤權沿用現有檢查點。新快照的分配撤銷或目錄停用會在既有撤權檢查點生效；工具簽發與消費也會檢查目前目錄的工具授權。
 
 ### 管理任務查詢

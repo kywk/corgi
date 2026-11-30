@@ -4,7 +4,7 @@ import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway
 import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
 import { AdminError } from './api';
-import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
+import type { AdminClient, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref } from './routes';
@@ -139,8 +139,8 @@ function readPositiveInteger(data: FormData, name: string) {
 }
 
 export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
-  agent?: CompanyAgent; onSave: (id: string, settings: CompanyAgentSettings, reason: string) => Promise<void>; onCancel: () => void;
-  release?: { reason?: string };
+  agent?: CompanyAgent; onSave: (id: string, settings: CompanyReleaseSettings, reason: string) => Promise<void>; onCancel: () => void;
+  release?: { reason?: string; editLifecycle?: boolean };
 }) {
   const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'none');
   const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
@@ -161,6 +161,7 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
         kind: priceKind, amount_minor: !fixed ? '0' : release ? readPriceMinor(field(data, 'amount'), currency) : readPositiveInteger(data, 'amount_minor'),
         currency: fixed ? currency : '',
       },
+      ...lifecycleEdits(data, agent?.lifecycle),
     }, field(data, 'change_reason_code'))}>
     {release ? <TextField label="變更原因代碼" name="change_reason_code" required {...identifier}
       defaultValue={release.reason} hint="填入可供稽核的代碼，例如 initial_release。" /> : null}
@@ -190,6 +191,13 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
         <TextAreaField label="核准 Skill" name="skills" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.skills?.join('\n')} />
       </fieldset>
     </div>
+    {release?.editLifecycle ? <fieldset className="admin-policy-side ag-stack">
+      <legend>責任人與用途</legend>
+      <TextField label="責任人識別碼" name="owner_actor_id" {...identifier} autoCorrect="off" autoComplete="off"
+        defaultValue={agent?.lifecycle?.owner_actor_id ?? ''} hint="使用已登入過 Gateway 的企業帳戶識別碼。留空可清除。" />
+      <TextAreaField label="用途" name="purpose" rows={3} maxLength={1000} defaultValue={agent?.lifecycle?.purpose ?? ''}
+        hint="說明此 Agent 的用途，最多 1,000 字元。留空可清除。" />
+    </fieldset> : null}
     <fieldset className="admin-policy-side ag-stack admin-form">
       <legend>任務計價</legend>
       <Field label="計價方式">{control => <select {...control} name="pricing_kind" value={priceKind}
@@ -209,4 +217,14 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
       </fieldset>
     </fieldset>
   </AdminForm>;
+}
+
+function lifecycleEdits(data: FormData, initial?: Partial<AgentLifecycleSettings>) {
+  const lifecycle: Partial<AgentLifecycleSettings> = {};
+  for (const key of ['owner_actor_id', 'purpose'] as const) {
+    if (!data.has(key)) continue;
+    const value = field(data, key);
+    if (value !== (initial?.[key] ?? '')) lifecycle[key] = value.trim() ? value : null;
+  }
+  return Object.keys(lifecycle).length ? { lifecycle } : {};
 }

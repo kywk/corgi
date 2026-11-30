@@ -158,7 +158,8 @@ def await_health(process, origin):
 
 
 @contextmanager
-def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo", base_path="/corgi", extra_admin=None):
+def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo", base_path="/corgi", extra_admin=None,
+                  group_permissions=None):
     with tempfile.TemporaryDirectory(prefix="corgi-ea8-") as path:
         key = Path(path) / "issuer.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", str(key)], capture_output=True, check=True)
@@ -191,6 +192,9 @@ def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo"
                 },
                 **(extra_admin or {}),
             }
+            for group, permissions in (group_permissions or {}).items():
+                for grant in config["oidc"]["group_grants"][group]:
+                    grant["permissions"] = permissions
             env = {**os.environ, "GATEWAY_DATABASE_URL": database_url, "GATEWAY_ADMIN_TOKEN": bootstrap,
                    "GATEWAY_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
                    "GATEWAY_ADMIN_CONFIG": json.dumps(config), "GATEWAY_ADMIN_DIR": str(admin_dir),
