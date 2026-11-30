@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,9 +9,8 @@ import (
 )
 
 const (
-	statisticsDay          = 24 * time.Hour
-	statisticsMaxPeriod    = 90 * statisticsDay
-	statisticsQueryTimeout = 5 * time.Second
+	statisticsDay       = 24 * time.Hour
+	statisticsMaxPeriod = 90 * statisticsDay
 )
 
 type statisticsWindow struct {
@@ -145,39 +142,11 @@ func parseStatisticsQuery(query url.Values, now time.Time) (out statisticsQuery,
 }
 
 func (g *Gateway) getAdminStatistics(r *http.Request) (reply, error) {
-	ctx, cancel := context.WithTimeout(r.Context(), statisticsQueryTimeout)
-	defer cancel()
-	r = r.WithContext(ctx)
-	host, err := g.hostIdentity(r, adminCostRead)
-	if err != nil {
-		return reply{}, err
-	}
-	// Credential authentication may update last_used_at. Release the scheduling lock
-	// before reading the report, and use a single snapshot for all of its aggregates.
-	auth, now, err := g.transaction(ctx)
-	if err != nil {
-		return reply{}, err
-	}
-	defer auth.Rollback()
-	op := operation{ctx: ctx, tx: auth, now: now, request: r, gateway: g, host: host, gate: adminCostRead}
-	op.actor, err = op.authenticate(adminCostRead)
-	if err != nil {
-		return reply{}, err
-	}
-	if err := auth.Commit(); err != nil {
-		return reply{}, err
-	}
-	read, err := g.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return reply{}, err
-	}
-	defer read.Rollback()
-	op.tx = read
-	if err := op.row(`SELECT statement_timestamp()`).Scan(&op.now); err != nil {
-		return reply{}, err
-	}
-	asUTC(&op.now)
-	query, err := eventQueryValues(r.URL.RawQuery, "project_id", "workspace_id", "agent_id", "currency", "from", "before", "agent_limit", "agent_offset")
+	return g.readAdminSnapshot(r, adminCostRead, getAdminStatistics)
+}
+
+func getAdminStatistics(op *operation) (reply, error) {
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "agent_id", "currency", "from", "before", "agent_limit", "agent_offset")
 	if err != nil {
 		return reply{}, err
 	}
@@ -193,10 +162,7 @@ func (g *Gateway) getAdminStatistics(r *http.Request) (reply, error) {
 		return reply{}, err
 	}
 	out, err := op.readAdminStatistics(filters)
-	if err != nil {
-		return reply{}, err
-	}
-	return respond(http.StatusOK, out), read.Commit()
+	return respond(http.StatusOK, out), err
 }
 
 func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatistics, error) {

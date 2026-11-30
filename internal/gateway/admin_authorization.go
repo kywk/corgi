@@ -210,9 +210,9 @@ func (op *operation) authorizeAdminPath() error {
 // scopeFilter restricts rows before search, pagination or aggregation. Column
 // names are SQL expressions owned by the caller. Scope values are parameters.
 // An empty workspace column selects projects visible through any of their workspaces.
-func (op *operation) scopeFilter(projectColumn, workspaceColumn string, args *[]any) string {
+func (op *operation) scopeFilter(projectColumn, workspaceColumn string, args *[]any, roles ...Role) string {
 	projects, workspaces := []string{}, []string{}
-	for _, g := range op.adminGrants("") {
+	for _, g := range op.adminGrants("", roles...) {
 		if g.Scope.ProjectID == "" {
 			return "TRUE"
 		}
