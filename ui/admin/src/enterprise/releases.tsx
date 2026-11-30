@@ -8,7 +8,9 @@ import { CompanyAgentForm, CompanyAgentStatus, modelRoutes } from '../company-ag
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
-import { auditRoles, hasGrant, managementRoles, platformRoles } from './model';
+import { AgentLifecycle } from './agent-lifecycle';
+import type { AgentLifecycleSource } from './agent-lifecycle';
+import { auditRoles, hasGrant, managementRoles, platformRoles, releaseReadinessLabel } from './model';
 import type {
   EnterpriseResources, Governance, ReleaseDraft, ReleaseEditor, ReleasePreflight, ReleaseTarget, ReleaseVersions, ScopedSession,
 } from './model';
@@ -111,9 +113,10 @@ type EditorProps = {
 };
 type Editor = (props: EditorProps) => ReactNode;
 
-export function GovernedCatalog({ catalog, governance, route, session, onAccessLost }: {
+export function GovernedCatalog({ catalog, governance, route, session, lifecycleFixtures, onAccessLost }: {
   catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
   route: AdminRoute; session: ScopedSession; onAccessLost: () => void;
+  lifecycleFixtures?: EnterpriseResources['lifecycleFixtures'];
 }) {
   const agents = useAdminRead(catalog);
   const denied = useAccessRecovery(agents.failure, onAccessLost);
@@ -126,13 +129,15 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
   const matches = agents.data?.filter(item => [item.id, item.name].some(value => value.toLowerCase().includes(term)));
   const agent = agents.data?.find(candidate => candidate.id === route.id);
   const target = { agent_id: route.id };
+  const lifecycle: AgentLifecycleSource = lifecycleFixtures
+    ? { kind: 'fixture', data: lifecycleFixtures.get(route.id) } : { kind: 'live' };
 
   if (denied) return null;
   if (route.id) return <>
     <a className="admin-back" href="#company-agents">返回公司 Agent 目錄</a>
     <PageHeader title={agent?.name ?? 'Agent 版本'} description={route.id} />
     {agent ? <AgentEffective agent={agent} /> : <ReadFeedback resource={agents} label="公司 Agent" />}
-    <ReleaseWorkbench key={route.id} target={target} governance={governance} session={session}
+    <ReleaseWorkbench key={route.id} target={target} governance={governance} session={session} lifecycle={agent ? lifecycle : undefined}
       route={route} writable edit={agent || route.query.has('draft_id') ? props => {
         const settings = props.draft?.settings;
         const values = settings && 'capability' in settings ? { id: route.id, ...settings } : agent;
@@ -278,9 +283,9 @@ function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: E
   </AdminForm>;
 }
 
-function ReleaseWorkbench({ target, governance, session, route, writable, edit, onChanged, onAccessLost }: {
+function ReleaseWorkbench({ target, governance, session, route, writable, edit, lifecycle, onChanged, onAccessLost }: {
   target: ReleaseTarget; governance: Governance; session: ScopedSession; route: AdminRoute;
-  writable: boolean; edit?: Editor; onChanged: () => void; onAccessLost?: () => void;
+  writable: boolean; edit?: Editor; lifecycle?: AgentLifecycleSource; onChanged: () => void; onAccessLost?: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
   const [creating, setCreating] = useState<'edit' | 'remove'>();
@@ -291,9 +296,13 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
     [governance, agent, project, workspace]);
   const loadDrafts = useCallback((signal: AbortSignal) => governance.drafts({ agent_id: agent, project_id: project, workspace_id: workspace }, signal),
     [governance, agent, project, workspace]);
+  const loadDraft = useCallback((signal: AbortSignal) => governance.draft({ agent_id: agent, project_id: project, workspace_id: workspace }, selectedDraft!, signal),
+    [governance, agent, project, workspace, selectedDraft]);
   const versions = useAdminRead(loadVersions);
   const drafts = useAdminRead(loadDrafts, undefined, writable);
+  const draft = useAdminRead(loadDraft, undefined, writable && Boolean(selectedDraft));
   const denied = useAccessRecovery(versions.failure ?? drafts.failure, onAccessLost);
+  const draftDenied = useAccessRecovery(draft.failure, onAccessLost);
   const restore = useReleaseAction(onAccessLost);
   const older = useReleaseAction(onAccessLost);
   const [olderVersions, setOlderVersions] = useState<ReleaseVersions>();
@@ -304,6 +313,8 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
   const canEdit = Boolean(canWrite && edit);
   const platform = hasGrant(session.grants, platformRoles, target);
   const canRemove = Boolean(active && !history?.find(version => version.revision === active)?.deleted && platform);
+  const impactRead = selectedDraft && (draft.error || versions.error) ? 'failed'
+    : selectedDraft && (draft.loading || versions.loading) ? 'loading' : undefined;
 
   function changed() {
     onChanged();
@@ -312,8 +323,9 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
     drafts.reload();
   }
 
-  if (denied && onAccessLost) return null;
+  if ((denied || draftDenied) && onAccessLost) return null;
   return <>
+    {lifecycle ? <AgentLifecycle source={lifecycle} draft={draft.data} currentRevision={versions.data?.current_revision} impactRead={impactRead} /> : null}
     <Panel title="發布草稿" actions={canEdit && history && !versions.error && !creating && !selectedDraft ?
       <div className="ag-actions">
         <Button compact variant="primary" onClick={() => setCreating('edit')}>建立變更草稿</Button>
@@ -328,7 +340,7 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
             <span>{draftLabels[draft.state]} · 草稿第 {draft.draft_version} 版</span>
           </li>)}
         </ul> : drafts.data && !creating && !selectedDraft ? <p className="ag-hint">尚無草稿。</p> : null}
-        {writable && (selectedDraft || creating) ? <DraftFlow key={selectedDraft ?? creating} id={selectedDraft}
+        {writable && (selectedDraft || creating) ? <DraftFlow key={selectedDraft ?? creating} id={selectedDraft} resource={draft}
           target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove} canWrite={canWrite}
           baseRevision={versions.data ? active : undefined} onChanged={changed} onAccessLost={onAccessLost}
           onClose={() => { setCreating(undefined); if (selectedDraft) window.location.hash = releaseHref(target); }} /> : null}
@@ -381,24 +393,19 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
   </>;
 }
 
-function DraftFlow({ id, target, governance, session, edit, remove, canRemove, canWrite, baseRevision, onChanged, onClose, onAccessLost }: {
+function DraftFlow({ id, resource, target, governance, session, edit, remove, canRemove, canWrite, baseRevision, onChanged, onClose, onAccessLost }: {
   id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor;
+  resource: ReturnType<typeof useAdminRead<ReleaseDraft>>;
   remove: boolean; canRemove: boolean; canWrite: boolean; baseRevision?: number;
   onChanged: () => void; onClose: () => void; onAccessLost?: () => void;
 }) {
-  const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
-  const read = useCallback((signal: AbortSignal) => governance.draft({ agent_id: agent, project_id: project, workspace_id: workspace }, id!, signal),
-    [governance, agent, project, workspace, id]);
-  const resource = useAdminRead(read, undefined, Boolean(id));
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
+  const { project_id: project } = target;
   const operation = useReleaseAction(onAccessLost);
   const [editing, setEditing] = useState(!id);
   const [editedByActor, setEditedByActor] = useState(false);
-  const [preflight, setPreflight] = useState<ReleasePreflight>();
   const [notice, setNotice] = useState('');
   const draft = resource.data;
-  const candidate = preflight ?? draft?.preflight;
-  const proof = candidate?.draft_version === draft?.draft_version ? candidate : undefined;
+  const proof = draft && draft.preflight?.draft_version === draft.draft_version ? draft.preflight : undefined;
   const author = Boolean(session.actor && session.actor.id === draft?.author_id);
   const reviewable = Boolean(session.actor?.kind === 'human' && !author && !editedByActor &&
     hasGrant(session.grants, project ? managementRoles : platformRoles, target));
@@ -417,7 +424,6 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, c
       else {
         resource.replace(result);
         setEditedByActor(true);
-        setPreflight(undefined);
         setEditing(false);
         setNotice('已儲存草稿。');
       }
@@ -429,7 +435,6 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, c
       id ? governance.draft(target, id, signal) : governance.drafts(target, signal),
       governance.versions(target, signal),
     ]);
-    setPreflight(undefined);
     onChanged();
     if (!Array.isArray(latest)) {
       resource.replace(latest);
@@ -441,7 +446,6 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, c
     setNotice('已讀取 Gateway 的最新發布狀態。');
   }
 
-  if (denied && onAccessLost) return null;
   const removal = remove || draft?.settings === null;
   const authoring = canWrite && (removal ? canRemove : Boolean(edit));
   const reviewer = draft?.review?.actor_id ?? draft?.reviewer_id;
@@ -464,7 +468,6 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, c
       <Button compact disabled={locked} onClick={() => { void operation.run(async signal => {
         resource.replace(await governance.rebase(target, draft, baseRevision, signal));
         setEditedByActor(true);
-        setPreflight(undefined);
         setNotice('已更新草稿基準，請重新預檢。');
         onChanged();
       }); }}>更新草稿基準</Button>
@@ -475,8 +478,9 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, c
         {authoring ? <Button compact disabled={locked} onClick={() => { setEditing(true); setNotice(''); }}>編輯草稿</Button> : null}
         <Button compact disabled={locked || draft.state === 'rejected' || !currentBase} onClick={() => { void operation.run(async signal => {
           const result = await governance.preflight(target, draft, signal);
-          if (result.draft_version !== draft.draft_version) resource.replace(await governance.draft(target, draft.draft_id, signal));
-          setPreflight(result);
+          const updated = result.draft_version === draft.draft_version ? { ...draft, preflight: result }
+            : await governance.draft(target, draft.draft_id, signal);
+          resource.replace(updated);
           setNotice(result.draft_version === draft.draft_version ? '預檢完成。' : `預檢已更新為草稿第 ${result.draft_version} 版。`);
         }, false); }}>預檢差異</Button>
       </div>
@@ -537,20 +541,16 @@ function diffValue(value: unknown, field: string): ReactNode {
   return '設定已變更';
 }
 
-const readinessLabels: Record<string, string> = {
-  ready: '就緒', removed: '移除', agent_disabled: 'Agent 已停用', workspace_disabled: 'Workspace 已停用',
-  policy_denied: '政策未授權', model_not_ready: '模型尚未就緒', skill_not_allowed: 'Skill 未核准',
-};
-
 function Preflight({ result, historical }: { result: ReleasePreflight; historical?: boolean }) {
-  const affected = result.affected_workspaces ?? [];
+  const affected = result.affected_workspaces;
   const changes = (result.changes ?? []).filter(change => Object.hasOwn(diffLabels, change.field) || Object.hasOwn(privateDiffs, change.field));
   return <div className="enterprise-preflight ag-stack">
     <h3>預檢差異</h3>
     <p>比較基準版本 {result.base_revision} 與草稿第 {result.draft_version} 版。</p>
-    <p>影響 {new Set(affected.map(scope => scope.project_id)).size} 個 Project、{affected.length} 個 Workspace
+    {Array.isArray(affected) ? <p>影響 {new Set(affected.map(scope => scope.project_id)).size} 個 Project、{affected.length} 個 Workspace
       {affected.length ? <> · {affected.map(scope => <code
         key={`${scope.project_id}/${scope.workspace_id}`}>{scope.project_id}/{scope.workspace_id} </code>)}</> : null}</p>
+      : <p>預檢未回報受影響的 Workspace。</p>}
     {result.blocked ? <Notice message="預檢發現會阻擋發布的設定。請處理下列 Workspace 檢查結果後重新預檢。" />
       : <p>{result.approval_required ? '發布前需要另一位具名管理者核准。' : '預檢允許直接發布。'}</p>}
     {historical ? null : <p>新送件採用發布版本，進行中的任務保留送件時的快照。撤權於後續授權檢查生效。</p>}
@@ -560,7 +560,7 @@ function Preflight({ result, historical }: { result: ReleasePreflight; historica
         <strong><code>{check.project_id}/{check.workspace_id}</code></strong>
         <dl className="enterprise-values">
           {([['目前版本', check.before], ['草稿版本', check.after]] as const).map(([label, value]) => <div key={label}>
-            <dt>{label}</dt><dd>{readinessLabels[value.reason_code] ?? value.reason_code}</dd>
+            <dt>{label}</dt><dd>{releaseReadinessLabel(value.reason_code)}</dd>
             {value.model_id ? <dd>模型 <code>{value.model_id}</code>{value.model_route ? <> · <code>{value.model_route}</code></> : null}
               {value.model_version != null ? <> · 版本 {value.model_version}</> : null}</dd> : null}
             {value.tools?.length ? <dd>工具 <code>{value.tools.join('、')}</code></dd> : null}
