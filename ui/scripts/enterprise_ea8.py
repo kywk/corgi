@@ -199,6 +199,8 @@ def verify_project(page, base, project, other, fragment, agent):
     expect(effective).to_contain_text("Project 可自訂")
     expect(link(page, "公司 Agent")).to_have_count(0)
     expect(link(page, "執行節點")).to_have_count(0)
+    expect(link(page, "政策與配額")).to_have_count(0)
+    expect(link(page, "API Keys")).to_have_count(0)
     expect(button(page, "分配公司 Agent")).to_have_count(0)
     path = f"/admin/projects/{project}/workspaces/qa/agents/{agent}"
     assignment = call(page.context, base, "GET", path)
@@ -213,6 +215,9 @@ def verify_project(page, base, project, other, fragment, agent):
     expect(page.get_by_role("heading", name="選擇授權範圍")).to_be_visible()
     expect(effective).to_have_count(0)
     call(page.context, base, "GET", f"/admin/projects/{other}/workspaces/qa/agents", status=404)
+    page.goto(base + f"#projects/{project}/keys")
+    expect(page).to_have_url(base + "#scope")
+    call(page.context, base, "GET", f"/admin/projects/{project}/keys", status=404)
 
 
 def fixture_queue(platform, base, project, other, agent, node):

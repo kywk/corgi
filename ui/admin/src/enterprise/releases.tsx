@@ -120,7 +120,8 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
   const action = useReleaseAction(onAccessLost);
   const [pendingCreate, setPendingCreate] = useState<{ target: ReleaseTarget; reason: string }>();
   const [keyword, setKeyword] = useState('');
-  const create = route.query.has('create') && !route.id;
+  const named = session.actor?.kind === 'human';
+  const create = named && route.query.has('create') && !route.id;
   const term = keyword.trim().toLowerCase();
   const agent = agents.data?.find(candidate => candidate.id === route.id);
   const target = { agent_id: route.id };
@@ -140,7 +141,8 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
   </>;
   return <>
     <PageHeader title="公司 Agent" description="管理 Agent 目錄、發布版本與 Workspace 分配。"
-      actions={<a className="button primary" href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a>} />
+      actions={named ? <a className="button primary" href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined} />
+    {named ? null : <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p>}
     {create ? <Panel title="建立公司 Agent">
       {action.issue ? <Notice message={action.issue.message} /> : null}
       {action.issue?.refresh && pendingCreate ? <Button disabled={action.busy} onClick={() => { void action.run(async signal => {
@@ -191,6 +193,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const governance = resources.governance!;
   const scope = { project_id: project, workspace_id: workspace };
   const platform = hasGrant(session.grants, platformRoles, scope);
+  const canAssign = platform && session.actor?.kind === 'human';
   const selectedId = route.query.get('agent_id') ?? '';
   const selected = resource.data?.find(assignment => assignment.agent_id === selectedId);
   const [choosing, setChoosing] = useState(false);
@@ -212,9 +215,9 @@ export function GovernedAssignments({ resources, project, workspace, session, on
             settings: { allow_project_customization: selected.allow_project_customization, customization }, change_reason_code: reason,
           })} /> : undefined} /> :
         resource.data && !knownDraft ? <EmptyState title="找不到這筆 Agent 分配" /> : null}
-    </> : <Panel title="Agent 分配" flush actions={platform ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
+    </> : <Panel title="Agent 分配" flush actions={canAssign ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
       aria-expanded={choosing}>分配公司 Agent</Button> : undefined}>
-      {choosing && platform ? <div className="ag-panel-body">
+      {choosing && canAssign ? <div className="ag-panel-body">
         <AdminForm title="選擇要分配的公司 Agent" submit="開啟分配草稿" focusOnMount onCancel={() => setChoosing(false)}
           onSave={async values => {
             setChoosing(false);
@@ -296,7 +299,8 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
   const history = versions.data ? [...versions.data.revisions, ...(olderVersions?.revisions ?? [])] : undefined;
   const nextBefore = olderVersions ? olderVersions.next_before_revision : versions.data?.next_before_revision;
   const active = versions.data?.current_revision ?? 0;
-  const canEdit = Boolean(writable && edit);
+  const canWrite = writable && session.actor?.kind === 'human';
+  const canEdit = Boolean(canWrite && edit);
   const platform = hasGrant(session.grants, platformRoles, target);
   const canRemove = Boolean(active && !history?.find(version => version.revision === active)?.deleted && platform);
 
@@ -316,6 +320,7 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
       </div> : undefined}>
       <div className="ag-stack">
         {writable ? <ReadFeedback resource={drafts} label="發布草稿" /> : <p>此分配的發布由有權管理的角色處理。</p>}
+        {writable && !canWrite ? <p className="ag-hint">請使用具名管理身分調整或發布草稿。</p> : null}
         {drafts.data?.length ? <ul className="enterprise-entry-links">
           {drafts.data.map(draft => <li key={draft.draft_id}>
             <a href={releaseHref(target, draft.draft_id)} onClick={() => setCreating(undefined)}>{draft.draft_id}</a>
@@ -323,7 +328,7 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
           </li>)}
         </ul> : drafts.data && !creating && !selectedDraft ? <p className="ag-hint">尚無草稿。</p> : null}
         {writable && (selectedDraft || creating) ? <DraftFlow key={selectedDraft ?? creating} id={selectedDraft}
-          target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove}
+          target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove} canWrite={canWrite}
           baseRevision={versions.data ? active : undefined} onChanged={changed} onAccessLost={onAccessLost}
           onClose={() => { setCreating(undefined); if (selectedDraft) window.location.hash = releaseHref(target); }} /> : null}
       </div>
@@ -350,7 +355,7 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
             {revision.published_by || revision.change_reason_code ? <p>
               <code>{revision.published_by}</code> <code>{revision.change_reason_code}</code>
             </p> : null}
-            {writable && !revision.deleted && active !== revision.revision && (platform ||
+            {canWrite && !revision.deleted && active !== revision.revision && (platform ||
               revision.settings && 'customization' in revision.settings && revision.settings.allow_project_customization)
               ? <Button compact disabled={restore.busy || Boolean(restore.issue?.refresh)}
               onClick={() => {
@@ -375,9 +380,9 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
   </>;
 }
 
-function DraftFlow({ id, target, governance, session, edit, remove, canRemove, baseRevision, onChanged, onClose, onAccessLost }: {
+function DraftFlow({ id, target, governance, session, edit, remove, canRemove, canWrite, baseRevision, onChanged, onClose, onAccessLost }: {
   id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor;
-  remove: boolean; canRemove: boolean; baseRevision?: number;
+  remove: boolean; canRemove: boolean; canWrite: boolean; baseRevision?: number;
   onChanged: () => void; onClose: () => void; onAccessLost?: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
@@ -437,7 +442,7 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, b
 
   if (denied && onAccessLost) return null;
   const removal = remove || draft?.settings === null;
-  const authoring = removal ? canRemove : Boolean(edit);
+  const authoring = canWrite && (removal ? canRemove : Boolean(edit));
   const reviewer = draft?.review?.actor_id ?? draft?.reviewer_id;
   return <section className="enterprise-draft ag-stack">
     <ReadFeedback resource={resource} label="草稿" />
@@ -463,7 +468,8 @@ function DraftFlow({ id, target, governance, session, edit, remove, canRemove, b
         onChanged();
       }); }}>更新草稿基準</Button>
     </div> : null}
-    {draft && !editing && !released ? <>
+    {!canWrite && proof ? <Preflight result={proof} historical /> : null}
+    {canWrite && draft && !editing && !released ? <>
       <div className="ag-actions">
         {authoring ? <Button compact disabled={locked} onClick={() => { setEditing(true); setNotice(''); }}>編輯草稿</Button> : null}
         <Button compact disabled={locked || draft.state === 'rejected' || !currentBase} onClick={() => { void operation.run(async signal => {
