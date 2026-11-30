@@ -485,7 +485,7 @@
         "tags": ["執行節點"],
         "summary": "呼叫 Gateway 受管模型",
         "operationId": "callModel",
-        "description": "限綁定 gateway 路由的受管 attempt。Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。 價目啟用時先預留最壞成本，核發許可後送出。可能已送出的逾時與未回報用量保留原預留待對帳。",
+        "description": "限綁定 gateway 路由的受管 attempt。依 attempt 與 request_id 去重，每個邏輯請求占一個模型請求額度。每次核准路由嘗試獨立預留與結算。只有已證明未送出時才在總時限內繼續核准備援。可能已送出的請求保留原預留待對帳。供應商呼叫拒絕重新導向。工具執行須透過工具授權流程。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -529,7 +529,7 @@
         "tags": ["執行節點"],
         "summary": "預留節點直連模型請求",
         "operationId": "reserveModelCall",
-        "description": "限 node_direct 路由。v1 首次預留同時回 dispatch:true。支援帳務的節點帶版本標頭，獲得 accounting_version:1 時改用 /start 取得一次性許可。相同 ID 和摘要重送只讀既有收據。",
+        "description": "限 node_direct 路由。v1 首次預留同時回 dispatch:true。支援帳務的節點帶版本標頭，獲得 accounting_version:1 時改用 /start 取得一次性許可。符合備援政策時另回核准路由鍵與共用總時限。後續預留沿用邏輯摘要，以遞增路由序號及核准綁定申請。相同三元組和摘要重送只讀既有收據。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -563,7 +563,8 @@
         },
         "parameters": [
           {"$ref": "#/components/parameters/ModelAccountingHeader"},
-          {"$ref": "#/components/parameters/ModelBindingHeader"}
+          {"$ref": "#/components/parameters/ModelBindingHeader"},
+          {"$ref": "#/components/parameters/ModelFallbackHeader"}
         ]
       }
     },
@@ -576,7 +577,7 @@
         "tags": ["執行節點"],
         "summary": "結算節點直連模型收據",
         "operationId": "settleModelCall",
-        "description": "使用原租約及 request_id 對帳。已知的用量事實保持不變，新證據可補充未知結果或缺少的 token。新版可回報有證據的 not_sent，可能已送出或缺少用量時保留原週期。",
+        "description": "使用原租約及該次嘗試的 request_id、route_attempt、route_key 對帳。既有 v1 與 E5 保留原欄位。新證據可補充未知結果或缺少的 token。備援需以送出許可證明取得該次授權，並回報經傳輸證明的 not_sent。可能已送出或缺少用量時保留原週期。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -2541,7 +2542,7 @@
         "tags": ["Project 管理"],
         "summary": "新增或更新受管模型",
         "operationId": "putModel",
-        "description": "模型依 routes 授權 Gateway 轉送或節點直連，派工仍須符合 Project 政策。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。",
+        "description": "模型依 routes 授權 Gateway 轉送或節點直連。選用 fallback 限同 Project、模型版本、出口、相容能力及資料區域的管理者核准目標。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。",
         "security": [
           {"PlatformAdminBearer": []},
           {"AdminSessionCookie": []}
@@ -2887,7 +2888,7 @@
         "tags": ["執行節點"],
         "summary": "核發一次性直連送出許可",
         "operationId": "startModelCall",
-        "description": "使用預留識別與實際送出的 JSON 摘要。僅首次提交有效租約的許可回 dispatch:true。重送、取消及過期釋放只回收據。",
+        "description": "使用預留識別與實際送出的 JSON 摘要。備援協定須提供已綁定的 route_key。首次提交有效許可才回 dispatch:true。處於冷卻的目標回已釋放的收據及 model_route_cooldown，重送不會重新核發許可。",
         "security": [{"NodeBearer": []}],
         "parameters": [
           {
@@ -2973,7 +2974,7 @@
       "post": {
         "tags": ["Project 管理"],
         "summary": "登錄不可變的模型價目",
-        "description": "生效時間與模型版本綁定核准的 provider／model。相同版本與內容可重送。",
+        "description": "生效時間與模型版本、出口及 route_key 綁定核准的供應商模型。省略 route_key 採用 primary。相同版本與內容可重送。",
         "operationId": "createModelPrice",
         "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
         "requestBody": {
@@ -3504,6 +3505,12 @@
         "name": "X-Gateway-Model-Binding-SHA256",
         "description": "直連已核准端點字串、換行及供應商模型名稱之 SHA-256。",
         "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "ModelFallbackHeader": {
+        "in": "header",
+        "name": "X-Gateway-Model-Fallback",
+        "description": "宣告支援直連備援及本次請求所需的能力。須搭配分階段帳務。",
+        "schema": {"$ref": "#/components/schemas/ModelFallbackProfile"}
       },
       "NodeId": {
         "name": "node_id",
@@ -5018,15 +5025,19 @@
         "properties": {
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "route_attempt": {"$ref": "#/components/schemas/ModelRouteAttemptNumber"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"},
           "request_sha256": {
             "type": "string",
             "minLength": 64,
             "maxLength": 64,
             "pattern": "^[0-9a-f]{64}$",
-            "description": "v1 為實際送出的 JSON。帳務協定預留時為套用限制前的 JSON。"
+            "description": "v1 為實際送出的 JSON。分階段帳務使用第一筆主綁定套用限制前的請求摘要，後續路由沿用。"
           }
-        }
+        },
+        "dependentRequired": {"route_attempt": ["route_key"], "route_key": ["route_attempt"]}
       },
+      "ModelRouteAttemptNumber": {"type": "integer", "minimum": 1, "maximum": 3},
       "ReserveModelCallResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -5035,15 +5046,26 @@
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "status": {
             "type": "string",
-            "enum": ["reserved", "succeeded", "failed", "unknown"]
+            "enum": ["reserved", "succeeded", "failed", "unknown", "not_sent"],
+            "description": "備援協定回該次路由嘗試的狀態。not_sent 僅適用備援協定。"
           },
           "dispatch": {"type": "boolean"},
           "dispatch_before": {
             "$ref": "#/components/schemas/Timestamp",
-            "description": "首次放行時的租約到期時間。"
+            "description": "首次放行的截止時間。備援協定採租約到期及總時限較早者。"
           },
           "accounting_version": {"type": "integer", "const": 1},
-          "route_attempt": {"type": "integer", "const": 1},
+          "route_attempt": {"$ref": "#/components/schemas/ModelRouteAttemptNumber"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"},
+          "route_deadline": {"$ref": "#/components/schemas/Timestamp", "description": "同一邏輯請求共用的總時限。"},
+          "next_route_keys": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Identifier"},
+            "maxItems": 2,
+            "uniqueItems": true,
+            "description": "核准且在目前路由之後的直連備援，僅在預留回應提供。"
+          },
+          "route_failure": {"type": "string", "enum": ["provider_connect_failed", "model_route_cooldown"]},
           "ledger_state": {"$ref": "#/components/schemas/ManagedModelLedgerState"},
           "limits": {"$ref": "#/components/schemas/ManagedModelLimits"},
           "dispatch_token": {"type": "string", "description": "新版首次取得送出許可時簽發，用於證明已核發但未送出。"}
@@ -5067,10 +5089,15 @@
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "status": {"$ref": "#/components/schemas/SettledModelStatus"},
-          "route_attempt": {"type": "integer", "const": 1},
+          "route_attempt": {"$ref": "#/components/schemas/ModelRouteAttemptNumber"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"},
+          "route_failure": {"type": "string", "const": "provider_connect_failed"},
           "dispatch_token": {"type": "string"},
           "usage": {"$ref": "#/components/schemas/ManagedModelUsage"}
-        }
+        },
+        "dependentRequired": {"route_key": ["route_attempt"], "route_failure": ["route_key", "dispatch_token"]},
+        "if": {"required": ["route_failure"]},
+        "then": {"properties": {"status": {"const": "not_sent"}}}
       },
       "SettleModelCallResponse": {
         "type": "object",
@@ -5078,7 +5105,9 @@
         "required": ["request_id", "status"],
         "properties": {
           "request_id": {"$ref": "#/components/schemas/Identifier"},
-          "status": {"$ref": "#/components/schemas/SettledModelStatus"}
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"},
+          "route_attempt": {"$ref": "#/components/schemas/ModelRouteAttemptNumber"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"}
         }
       },
       "StartModelCallRequest": {
@@ -5089,8 +5118,11 @@
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "request_sha256": {"type": "string", "description": "實際送出的 JSON 位元組摘要。", "pattern": "^[0-9a-f]{64}$"},
-          "route_attempt": {"type": "integer", "const": 1}
-        }
+          "route_attempt": {"$ref": "#/components/schemas/ModelRouteAttemptNumber"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"}
+        },
+        "if": {"properties": {"route_attempt": {"minimum": 2}}},
+        "then": {"required": ["route_key"]}
       },
       "ManagedModelLimits": {
         "type": "object",
@@ -5133,6 +5165,7 @@
         "properties": {
           "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "model_route": {"type": "string", "enum": ["gateway", "node_direct"]},
+          "route_key": {"$ref": "#/components/schemas/Identifier", "default": "primary"},
           "version": {"$ref": "#/components/schemas/PositiveInteger"},
           "effective_at": {"$ref": "#/components/schemas/Timestamp"},
           "currency": {"$ref": "#/components/schemas/CostCurrency"},
@@ -5913,6 +5946,99 @@
         "maxItems": 2,
         "uniqueItems": true
       },
+      "ModelFallbackProfile": {
+        "type": "string",
+        "enum": ["chat", "chat_tools"],
+        "description": "單一非串流文字 completion。chat_tools 另支援 function tool 宣告及訊息。"
+      },
+      "ModelFallbackTimeout": {"type": "integer", "minimum": 100, "maximum": 60000},
+      "ModelFallbackCooldown": {"type": "integer", "minimum": 1000, "maximum": 300000},
+      "ModelFallbackTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["route_key", "model_route", "data_region", "profile"],
+        "properties": {
+          "route_key": {"$ref": "#/components/schemas/Identifier", "not": {"const": "primary"}},
+          "model_route": {"type": "string", "enum": ["gateway", "node_direct"]},
+          "data_region": {"$ref": "#/components/schemas/Identifier"},
+          "profile": {"$ref": "#/components/schemas/ModelFallbackProfile"}
+        }
+      },
+      "ModelFallback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data_region", "profile", "total_timeout_ms", "cooldown_ms", "targets"],
+        "properties": {
+          "data_region": {"$ref": "#/components/schemas/Identifier"},
+          "profile": {"$ref": "#/components/schemas/ModelFallbackProfile"},
+          "total_timeout_ms": {"$ref": "#/components/schemas/ModelFallbackTimeout"},
+          "cooldown_ms": {"$ref": "#/components/schemas/ModelFallbackCooldown"},
+          "targets": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"$ref": "#/components/schemas/ModelFallbackTarget"}}
+        }
+      },
+      "PutModelFallbackTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["route_key", "model_route", "data_region", "profile"],
+        "properties": {
+          "route_key": {"$ref": "#/components/schemas/Identifier", "not": {"const": "primary"}},
+          "model_route": {"type": "string", "enum": ["gateway", "node_direct"]},
+          "data_region": {"$ref": "#/components/schemas/Identifier"},
+          "profile": {"$ref": "#/components/schemas/ModelFallbackProfile"},
+          "endpoint": {
+            "anyOf": [{"$ref": "#/components/schemas/ModelEndpoint"}, {"const": ""}],
+            "description": "Gateway 備援使用 HTTPS 或 loopback HTTP。",
+            "writeOnly": true
+          },
+          "model": {"anyOf": [{"$ref": "#/components/schemas/Label"}, {"const": ""}], "writeOnly": true},
+          "credential": {"type": "string", "maxLength": 8192, "pattern": "^[^ \\t\\r\\n\\u0000]*$", "writeOnly": true},
+          "binding_sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$", "writeOnly": true}
+        },
+        "if": {"properties": {"model_route": {"const": "gateway"}}},
+        "then": {
+          "required": ["endpoint", "model", "credential"],
+          "properties": {
+            "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
+            "model": {"$ref": "#/components/schemas/Label"},
+            "credential": {"minLength": 1},
+            "binding_sha256": {"const": ""}
+          }
+        },
+        "else": {
+          "required": ["binding_sha256"],
+          "properties": {
+            "binding_sha256": {"minLength": 64},
+            "endpoint": {"const": ""},
+            "model": {"const": ""},
+            "credential": {"const": ""}
+          }
+        }
+      },
+      "PutModelFallback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data_region", "profile", "total_timeout_ms", "cooldown_ms", "targets"],
+        "properties": {
+          "data_region": {"$ref": "#/components/schemas/Identifier"},
+          "profile": {"$ref": "#/components/schemas/ModelFallbackProfile"},
+          "total_timeout_ms": {"$ref": "#/components/schemas/ModelFallbackTimeout"},
+          "cooldown_ms": {"$ref": "#/components/schemas/ModelFallbackCooldown"},
+          "node_direct_primary_binding_sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$", "writeOnly": true},
+          "targets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "items": {"$ref": "#/components/schemas/PutModelFallbackTarget"},
+            "description": "按優先順序排列。每個出口最多兩個目標，路由鍵唯一，地區與能力須與主綁定一致。"
+          }
+        },
+        "if": {"properties": {"targets": {"contains": {"properties": {"model_route": {"const": "node_direct"}}}}}},
+        "then": {
+          "required": ["node_direct_primary_binding_sha256"],
+          "properties": {"node_direct_primary_binding_sha256": {"minLength": 64}}
+        },
+        "else": {"properties": {"node_direct_primary_binding_sha256": {"const": ""}}}
+      },
       "Model": {
         "type": "object",
         "additionalProperties": false,
@@ -5926,7 +6052,8 @@
           "enabled": {"type": "boolean"},
           "credential_configured": {"type": "boolean"},
           "version": {"$ref": "#/components/schemas/PositiveInteger"},
-          "routes": {"$ref": "#/components/schemas/ModelRoutes"}
+          "routes": {"$ref": "#/components/schemas/ModelRoutes"},
+          "fallback": {"$ref": "#/components/schemas/ModelFallback"}
         }
       },
       "Models": {
@@ -5952,6 +6079,10 @@
             "description": "供應商的模型名稱。"
           },
           "enabled": {"type": "boolean"},
+          "fallback": {
+            "anyOf": [{"$ref": "#/components/schemas/PutModelFallback"}, {"type": "null"}],
+            "description": "省略沿用目前設定，null 清除。變更主綁定或受管出口時須重新核准備援或明確清除。"
+          },
           "routes": {
             "$ref": "#/components/schemas/ModelRoutes",
             "description": "建立時省略採用 gateway，更新時省略沿用。含 gateway 時須提供 endpoint、model，且具備憑證才可派工。僅含 node_direct 時，三個 Gateway 綁定欄位須省略或傳空字串，原設定會清除。"

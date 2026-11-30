@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -27,23 +28,28 @@ const (
 )
 
 type Model struct {
-	ID                   string   `json:"id"`
-	ProjectID            string   `json:"project_id"`
-	Name                 string   `json:"name"`
-	Endpoint             string   `json:"endpoint"`
-	Model                string   `json:"model"`
-	Enabled              bool     `json:"enabled"`
-	CredentialConfigured bool     `json:"credential_configured"`
-	Version              int64    `json:"version"`
-	Routes               []string `json:"routes"`
+	ID                   string             `json:"id"`
+	ProjectID            string             `json:"project_id"`
+	Name                 string             `json:"name"`
+	Endpoint             string             `json:"endpoint"`
+	Model                string             `json:"model"`
+	Enabled              bool               `json:"enabled"`
+	CredentialConfigured bool               `json:"credential_configured"`
+	Version              int64              `json:"version"`
+	Routes               []string           `json:"routes"`
+	Fallback             *modelFallbackInfo `json:"fallback,omitempty"`
 }
 
-const modelFields = `id,project_id,name,endpoint,model,enabled,credential IS NOT NULL,version,routes`
+const modelFields = `id,project_id,name,endpoint,model,enabled,credential IS NOT NULL,version,routes,` + currentModelFallback
 
 func scanModel(row scanner) (Model, error) {
 	var m Model
+	var raw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Endpoint, &m.Model, &m.Enabled,
-		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes))
+		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes), &raw)
+	if err == nil && raw != nil {
+		err = json.Unmarshal(raw, &m.Fallback)
+	}
 	return m, missing(err)
 }
 
@@ -73,6 +79,7 @@ func putModel(op *operation) (reply, error) {
 		Enabled    *bool           `json:"enabled"`
 		Credential json.RawMessage `json:"credential"`
 		Routes     json.RawMessage `json:"routes"`
+		Fallback   json.RawMessage `json:"fallback"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -118,18 +125,27 @@ func putModel(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
+	fallback, err := op.fallbackForPut(p.ID, id, endpoint, providerModel, routes, replaceCredential, body.Fallback)
+	if err != nil {
+		return reply{}, err
+	}
 	createOnly := op.request.Header.Get("If-None-Match") == "*"
-	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version,routes)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,1,$10) ON CONFLICT (project_id,id) DO UPDATE SET
+	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version,routes,fallback,fallback_version)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,1,$10,$11,CASE WHEN $11::jsonb IS NULL THEN 0 ELSE 1 END)
+	ON CONFLICT (project_id,id) DO UPDATE SET
 			name=excluded.name,endpoint=excluded.endpoint,model=excluded.model,enabled=excluded.enabled,
 			credential=CASE WHEN $8 THEN excluded.credential ELSE gateway_models.credential END,
-			version=gateway_models.version+1,routes=excluded.routes
+			version=gateway_models.version+1,routes=excluded.routes,fallback=excluded.fallback,
+			fallback_version=CASE WHEN excluded.fallback IS NULL THEN 0 ELSE gateway_models.version+1 END
 		WHERE NOT $9 RETURNING `+modelFields,
-		id, p.ID, body.Name, endpoint, providerModel, *body.Enabled, encrypted, replaceCredential, createOnly, pq.Array(routes)))
+		id, p.ID, body.Name, endpoint, providerModel, *body.Enabled, encrypted, replaceCredential, createOnly, pq.Array(routes), fallback))
 	if createOnly && err == errNotFound {
 		return reply{}, errAlreadyExists
 	}
 	if err != nil {
+		return reply{}, err
+	}
+	if _, err := op.exec("DELETE FROM gateway_model_circuits WHERE project_id=$1 AND model_id=$2", p.ID, id); err != nil {
 		return reply{}, err
 	}
 	return respond(200, m), op.expire()
@@ -215,6 +231,10 @@ type modelDispatch struct {
 	credential string
 	body       []byte
 	key        modelRouteAttempt
+	fallback   *modelFallback
+	deadline   *time.Time
+	payload    map[string]json.RawMessage
+	hash       []byte
 }
 
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -247,23 +267,69 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch *modelDispatch, actor principal) (reply, error) {
+	if dispatch.deadline != nil {
+		ctx, cancel := context.WithDeadline(r.Context(), *dispatch.deadline)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
+	for {
+		out, retry, err := g.dispatchModelRoute(r, call, dispatch, actor)
+		if err != nil || !retry || dispatch.fallback == nil || r.Context().Err() != nil ||
+			dispatch.key.Sequence >= maxModelRouteAttempts {
+			return out, err
+		}
+		keys := dispatch.fallback.nextKeys(routeGateway, dispatch.key.RouteKey)
+		if len(keys) == 0 {
+			return out, nil
+		}
+		next := modelRouteAttempt{RequestID: call.RequestID, Sequence: dispatch.key.Sequence + 1, RouteKey: keys[0]}
+		_, err = g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
+			if err != nil {
+				return reply{}, err
+			}
+			deadline, err := op.nextModelDeadline(a, next, dispatch.fallback)
+			if err != nil {
+				return reply{}, err
+			}
+			dispatch, err = op.prepareGatewayRoute(a, t, next, dispatch.payload, dispatch.hash, dispatch.fallback, deadline)
+			return reply{}, err
+		})
+		if r.Context().Err() != nil {
+			return out, nil
+		}
+		if err != nil {
+			return reply{}, err
+		}
+	}
+}
+
+func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *modelDispatch, actor principal) (reply, bool, error) {
 	var token string
 	var dispatchBefore time.Time
+	var coolingDown bool
 	_, startErr := g.execute(r, roleNode, "model.start", func(op *operation) (reply, error) {
 		a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 		if err != nil {
 			return reply{}, err
 		}
 		var entry modelLedgerEntry
-		entry, token, err = op.startManagedModel(a, t, dispatch.key, tokenHash(string(dispatch.body)))
+		entry, token, err = op.startRoutedModel(a, t, dispatch.key, tokenHash(string(dispatch.body)))
 		dispatchBefore = a.ExpiresAt
 		if err == nil && entry.State == ledgerReleased {
-			err = errStale
+			coolingDown = entry.Reason == modelmeter.RouteCoolingDown
+			if !coolingDown {
+				return reply{}, errStale
+			}
+			op.event.Outcome, op.taskEvent.reason = entry.Outcome, entry.Reason
 		}
 		return reply{}, err
 	})
 	if startErr == nil && token == "" {
-		return reply{}, errModelPending
+		if coolingDown {
+			return respond(errModelProvider.status, map[string]*apiError{"error": errModelProvider}), true, nil
+		}
+		return reply{}, false, errModelPending
 	}
 
 	started := time.Now()
@@ -275,6 +341,7 @@ func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch
 	elapsed := time.Since(started).Milliseconds()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 	defer cancel()
+	var retry bool
 	out, err := g.execute(r.Clone(ctx), "", "model.result", func(op *operation) (reply, error) {
 		// Evidence belongs to the original dispatch even if access was revoked
 		// or the task was cancelled while the provider was running.
@@ -289,13 +356,15 @@ func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch
 		if policyErr != nil {
 			response = nil
 		}
-		entry, err := op.reconcileManagedModel(a.ID, dispatch.key, observation, response, token, true)
+		entry, err := op.reconcileRoutedModel(a, t, dispatch.key, observation, response, token, true)
 		if err != nil {
 			return reply{}, err
 		}
-		op.event.Outcome = entry.Outcome
+		op.event.Outcome, retry = entry.Outcome, entry.State == ledgerReleased && fallbackReason(entry.Reason) && policyErr == nil
 		op.taskEvent.durationMS = &elapsed
-		if observation.Status == modelUnknown {
+		if policyErr == nil && fallbackReason(entry.Reason) {
+			op.taskEvent.reason = entry.Reason
+		} else if observation.Status == modelUnknown && policyErr == nil {
 			op.taskEvent.reason = modelUnknown
 		}
 		if policyErr != nil {
@@ -308,9 +377,9 @@ func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch
 		return respond(200, response), nil
 	})
 	if startErr != nil {
-		return reply{}, startErr
+		return reply{}, false, startErr
 	}
-	return out, err
+	return out, retry, err
 }
 
 func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error) {
@@ -353,33 +422,74 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, nil, err
 	}
-	var dispatch modelDispatch
+	fallback, err := op.attemptFallback(a, t)
+	if err != nil {
+		return reply{}, nil, err
+	}
+	key := primaryRouteAttempt(call.RequestID)
+	var deadline *time.Time
+	if fallback != nil && len(fallback.nextKeys(routeGateway, key.RouteKey)) != 0 &&
+		modelmeter.SupportsProfile(fallback.Profile, modelmeter.FallbackProfile(payload)) {
+		deadline, err = op.nextModelDeadline(a, key, fallback)
+		if err != nil {
+			return reply{}, nil, err
+		}
+	} else {
+		fallback = nil
+	}
+	dispatch, err := op.prepareGatewayRoute(a, t, key, payload, hash, fallback, deadline)
+	return reply{}, dispatch, err
+}
+
+func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelRouteAttempt, payload map[string]json.RawMessage,
+	hash []byte, fallback *modelFallback, deadline *time.Time) (*modelDispatch, error) {
+	if err := op.checkAttemptPolicy(a, t); err != nil {
+		return nil, err
+	}
+	dispatch := modelDispatch{key: key, fallback: fallback, deadline: deadline, payload: payload, hash: hash}
 	var model string
 	var encrypted []byte
-	if err := op.row(`SELECT endpoint,model,credential FROM gateway_models
-		WHERE project_id=$1 AND id=$2 AND enabled AND version=$3`,
-		t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted); err != nil {
-		return reply{}, nil, missing(err)
+	credentialID := t.ModelID
+	if key.RouteKey == primaryModelRoute {
+		if err := op.row(`SELECT endpoint,model,credential FROM gateway_models
+			WHERE project_id=$1 AND id=$2 AND enabled AND version=$3`,
+			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted); err != nil {
+			return nil, missing(err)
+		}
+	} else {
+		target := fallback.target(routeGateway, key.RouteKey)
+		if target == nil {
+			return nil, errPolicy
+		}
+		dispatch.endpoint, model, encrypted = target.Endpoint, target.Model, target.EncryptedCredential
+		credentialID = fallbackCredentialID(t.ModelID, key.RouteKey)
 	}
-	dispatch.credential, err = op.gateway.openCredential(t.ProjectID, t.ModelID, encrypted)
+	var err error
+	dispatch.credential, err = op.gateway.openCredential(t.ProjectID, credentialID, encrypted)
 	if err != nil {
-		return reply{}, nil, err
+		return nil, err
 	}
 	maxOutput, bounded := modelmeter.BoundedChat(payload)
-	dispatch.key = primaryRouteAttempt(call.RequestID)
-	entry, _, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
-		requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded,
+	entry, created, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
+		requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded, routeDeadline: deadline,
 	})
 	if err != nil {
-		return reply{}, nil, err
+		return nil, err
 	}
-	payload["model"], _ = json.Marshal(model)
+	if !created {
+		return nil, errModelPending
+	}
+	wire := maps.Clone(payload)
+	wire["model"], _ = json.Marshal(model)
+	if deadline != nil {
+		wire["stream"], wire["store"] = json.RawMessage("false"), json.RawMessage("false")
+	}
 	if entry.Price != nil {
-		entry.Price.Limits.Apply(payload)
+		entry.Price.Limits.Apply(wire)
 	}
-	dispatch.body, _ = json.Marshal(payload)
+	dispatch.body, _ = json.Marshal(wire)
 	op.taskEvent.reason = "reserved"
-	return reply{}, &dispatch, nil
+	return &dispatch, nil
 }
 
 func validateChatRequest(payload map[string]json.RawMessage) error {
@@ -412,15 +522,15 @@ func validateChatRequest(payload map[string]json.RawMessage) error {
 }
 
 func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (json.RawMessage, modelObservation) {
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, dispatch.endpoint, bytes.NewReader(dispatch.body))
-	if err != nil || ctx.Err() != nil {
-		return nil, modelObservation{Status: modelNotSent}
-	}
-	r.GetBody = nil
-	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Authorization", "Bearer "+dispatch.credential)
-	resp, err := g.modelHTTP.Do(r)
-	if err != nil {
+	resp, fault := modelmeter.PostProvider(ctx, g.modelHTTP, dispatch.endpoint, dispatch.credential, dispatch.body)
+	if fault != "" {
+		if modelmeter.BeforeSend(fault) {
+			observation := modelObservation{Status: modelNotSent}
+			if fault == modelmeter.ProviderConnectFailed {
+				observation.Failure = fault
+			}
+			return nil, observation
+		}
 		return nil, modelObservation{Status: modelUnknown}
 	}
 	defer resp.Body.Close()

@@ -9,6 +9,25 @@
 - `gateway` 使用 `NewChatWorker` 或 `NewMCPChatWorker`。供應商端點、模型名稱與憑證由 Gateway 配置，節點以 `ready_model_ids` 回報可用模型。
 - `node_direct` 使用 `NewDirectModels` 載入 Project 的端點、供應商模型名稱與本機憑證，並用同一物件產生 `ManagerConfig.ReadyModels` 及設定 `NewDirectChatWorker`。Gateway 先按租約與額度放行，節點才呼叫綁定的供應商。節點以同一 `request_id` 對帳及重送結算，在 finish 前處理待確認收據。新版 Gateway 支援分階段帳務。節點先取得預留，再以套用上限的請求摘要取得一次送出許可，並帶回供應商已回報的 token。程序中斷時，未核發許可的預留會釋放，可能已送出的呼叫保留待對帳。連線至舊版 Gateway 時沿用 v1 一次放行。[直連模型契約](../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
 
+直連備援使用 `NewConfiguredDirectModels`。獨立節點在 `projects.<project_id>.models.<model_id>` 加上 `fallbacks`，以管理者核准的 `route_key` 索引各自的本機綁定。
+
+```json
+{
+  "endpoint": "https://primary.example/v1/chat/completions",
+  "model": "assistant-primary",
+  "credential_env": "ASSISTANT_PRIMARY_TOKEN",
+  "fallbacks": {
+    "tw-backup": {
+      "endpoint": "https://backup.example/v1/chat/completions",
+      "model": "assistant-backup",
+      "credential_env": "ASSISTANT_BACKUP_TOKEN"
+    }
+  }
+}
+```
+
+主綁定決定 `ready_models`。Gateway 核准目標鍵及綁定摘要，每次嘗試仍須取得一次性許可。節點按核准順序使用已部署的備援，憑證由各自的環境變數讀入，僅用於對應本機綁定。只有已確認未送出且收到釋放收據時才能繼續。控制請求以同一組路由嘗試識別碼重送，供應商呼叫拒絕重新導向。對帳使用該次識別碼，與 finish 前的原有確認流程共用。[受管模型備援](../contracts/http-v1.md#受管模型備援)
+
 ## 獨立節點
 
 按角色選擇啟動入口。兩者共用 `corgi-node` 執行檔，分別載入各自的設定與 `GATEWAY_NODE_TOKEN`。

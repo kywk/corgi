@@ -87,11 +87,11 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 {"lease_version":1,"call_id":"read-1","tool_id":"records.read","arguments":{"record_id":"synthetic-1"}}
 ```
 
-上述請求在該 attempt 快照及現行政策皆允許 `records.read` 時回 200。改為未授權的 `records.write` 回 403，使用新 attempt 的版本替舊 attempt 提交結果回 409。模型請求由 Gateway 使用設定的憑證送出；每次實際放行最多佔一個額度，同 request_id 不重送供應商。達上限回 409 `model_budget_exhausted`。只有宣告模型就緒的 managed 節點可接需要 Gateway 計量的任務。
+上述請求在該 attempt 快照及現行政策皆允許 `records.read` 時回 200。改為未授權的 `records.write` 回 403，使用新 attempt 的版本替舊 attempt 提交結果回 409。Gateway 使用核准的供應商憑證送出模型請求。同一 `request_id` 占用一個模型請求額度，重送控制請求只讀收據。達上限回 409 `model_budget_exhausted`。只有宣告模型就緒的 managed 節點可接需要 Gateway 計量的任務。
 
 模型額度單位是一次供應商請求。每個 attempt 預留 `model_requests`，已放行的請求包含供應商失敗，皆在回收時結算一次並釋放未使用的預留。供應商失敗回 502 `model_provider_failed`，進行中相同請求回 409 `model_request_pending`。模型設定更新以新版本提供給後續 attempt，現有該模型 attempt 走取消與回收。模型請求支援單一非串流 completion 與 function tool 宣告，工具實際執行走授權流程。
 
-受管呼叫先預留本次最壞成本，經送出許可才聯絡供應商。取消或租約過期會釋放尚未核發許可的預留。已可能送出且結果或用量未知時，維持原預留週期待對帳。新版節點直連的 `/model/reserve`、`/model/start`、`/model/settle` 沿用 v1 路徑前綴。[節點直連與 E6 介面](agent-nodes-v1.md#受管模型帳務與路由嘗試) · [管理端成本與預算](#模型成本預算與對帳)
+受管呼叫的每次路由嘗試先預留本次最壞成本，取得送出許可才聯絡供應商。取消或租約過期會釋放尚未核發許可的預留。已可能送出且結果或用量未知時，維持該筆原預留週期待對帳。新版節點直連的 `/model/reserve`、`/model/start`、`/model/settle` 沿用 v1 路徑前綴。[節點直連與 E6 介面](agent-nodes-v1.md#受管模型帳務與路由嘗試) · [管理端成本與預算](#模型成本預算與對帳)
 
 ## 外部資源租約
 
@@ -170,7 +170,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | POST `/projects/{project_id}/keys/{key_id}/rotate` | 可省略 body，或提供 `expires_at` | 201 `{"key":Key,"token":"…"}` |
 | DELETE `/projects/{project_id}/keys/{key_id}` | | 204 |
 | GET `/projects/{project_id}/models` | | 200 `{"models":[Model]}` |
-| PUT `/projects/{project_id}/models/{model_id}` | `name`, `endpoint` (Chat Completions URL), `model` (供應商名稱), `enabled`, optional `credential` (更新時省略則沿用，空字串清除) | 200 Model |
+| PUT `/projects/{project_id}/models/{model_id}` | `name`、`enabled`、選用 `routes`。含 Gateway 出口時提供 `endpoint`、`model` 及選用 `credential`。選用 `fallback` 啟用[受管模型備援](#受管模型備援) | 200 Model |
 | GET `/nodes` | | 200 `{"nodes":[Node]}` |
 | POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `project_ids`（預設空陣列）、`enabled`（預設 `true`）、`expires_at` | 201 `{"node":Node,"token":"…","credential":NodeCredential}` |
 | PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`，選用 `project_ids`（省略時清空）、`enabled`（省略時維持原設定）與 `id`（非空時須與 `node_id` 相同） | 200 Node |
@@ -202,7 +202,7 @@ Project 為 `{id,name,background,policy_version,limits,policy,model_requests_use
 }
 ```
 
-Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID。明確指定 `view=menu` 或當筆資料只有選單權限時，僅回傳 ID、名稱及適用的 Project ID。查詢指定 `workspace_id` 時也須提供 `project_id`。模型 Model 為 `{id,project_id,name,endpoint,model,enabled,credential_configured,version}`。Node 包含 NodeStatus 欄位，加上 `capacity`、`project_ids`、`enabled`。AuditEvent 保留 v1 識別碼及關聯欄位，可含 `actor`、`credential_id`、`target_actor_id` 與 `reason_code`。全域平台管理者可查閱緊急登入理由。
+Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID。明確指定 `view=menu` 或當筆資料只有選單權限時，僅回傳 ID、名稱及適用的 Project ID。查詢指定 `workspace_id` 時也須提供 `project_id`。模型 Model 為 `{id,project_id,name,endpoint,model,enabled,credential_configured,version,routes,fallback?}`。Node 包含 NodeStatus 欄位，加上 `capacity`、`project_ids`、`enabled`。AuditEvent 保留 v1 識別碼及關聯欄位，可含 `actor`、`credential_id`、`target_actor_id` 與 `reason_code`。全域平台管理者可查閱緊急登入理由。
 
 ### 機器憑證期限與輪替
 
@@ -330,6 +330,25 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
 
+### 受管模型備援
+
+平台管理者在 Project 模型的 PUT body 送出 `fallback`。該次設定綁定模型版本，以及該模型在 Project 已啟用的 `gateway` 或 `node_direct` 出口。每個出口最多配置兩個備援目標，按陣列順序選擇。每個邏輯請求最多三次路由嘗試，包含 `primary`。切換沿用租約、模型、工具授權和 Project，並在每次預留與送出放行時重查目前政策。
+
+| 欄位 | 規則 |
+| --- | --- |
+| `data_region`、`profile` | 宣告 primary 綁定的資料區域和能力。每個目標須填相同值，管理者須核對實際供應商與資料落點。 `chat` 適用單一非串流文字 completion。 `chat_tools` 另允許目前契約的 function tool 宣告及訊息。備援只接受上述格式與選用的 token 上限。 |
+| `total_timeout_ms`、`cooldown_ms` | 總時限為 100–60,000 毫秒，自第一次預留起算。冷卻為 1,000–300,000 毫秒。 |
+| `targets` | 每筆含唯一的 `route_key`、`model_route`、`data_region` 與 `profile`。 `primary` 保留給主端點。 Gateway 目標另提供 `endpoint`、`model`、`credential`。主端點及備援端點需使用 HTTPS，loopback HTTP 可供測試。 |
+| `node_direct_primary_binding_sha256` | 配置直連備援時必填。各直連目標提供自己的 `binding_sha256`。摘要為本機端點字串、換行及供應商模型名稱串接後的 SHA-256。端點、名稱與憑證由部署者配置於節點。 |
+
+省略 `fallback` 會沿用適用於當前模型版本的設定。變更主端點、主模型、Gateway 憑證或受管出口時，須同時送出完整的重新核准設定，或用 `fallback: null` 清除。模型回應的 `fallback` 僅列政策和各目標的識別碼、出口、資料區域及能力。成本和稽核使用同一組請求識別碼。管理端維持 v1 主綁定回應格式，備援端點及憑證屬寫入欄位。
+
+只有 DNS／TCP 建立失敗且傳輸可證明尚未取得可寫入的連線，或在送出放行前被冷卻閘門擋下時，才自動選後續目標。連線後發生錯誤、部分寫入、回應逾時或斷線一律停止切換，可能已送出的請求保留待對帳。HTTP 回應、TLS 錯誤及投遞狀態不明的請求均不觸發切換。受管模型 HTTP 呼叫拒絕重新導向。
+
+冷卻依 Project、模型版本、模型出口與目標識別碼持久化，直連另依 node ID 隔離。冷卻到期後，一筆新請求取得探測權。探測確認收到 HTTP 回應即恢復正常放行，連線建立失敗重新冷卻。探測失聯時，下次探測須等該次總時限及冷卻期屆滿。帳本以 `provider_connect_failed` 或 `model_route_cooldown` 說明已釋放的 `not_sent`，以 `outcome_unknown` 辨識仍待對帳的嘗試。對帳可於總時限屆滿後完成。
+
+直連備援需要支援 E6 的 Gateway 與節點。舊節點及 E5 直連節點維持一次主路由放行，依原協定對帳。 `external` 由宿主持有模型與供應商行為。[直連協定與版本相容](agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
 ### 模型成本、預算與對帳
 
 以下路徑以 `/v1/admin` 開頭。成本讀取開放平台與 Project 管理者，清單、分頁與彙總套用同一組有效 Project／Workspace 授權。整個 Project 的警示需要 Project 層級以上的 grant，指定 Workspace 時只回明細及該 Workspace 的彙總。價目、預算設定與人工對帳限對應 Project 有授權的平台管理者。
@@ -337,11 +356,11 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 | 方法與後綴 | 參數或用途 | 200 回應 |
 | --- | --- | --- |
 | GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`currency`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
-| POST `/projects/{project_id}/models/{model_id}/prices` | 新增不可變的價目版本 | 已登錄的價目 |
+| POST `/projects/{project_id}/models/{model_id}/prices` | 新增不可變的價目版本。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
 | PUT `/projects/{project_id}/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
 | POST `/projects/{project_id}/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 
-價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。Gateway 路由綁定模型所配置的端點及版本。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。首次呼叫採目前時間已生效且時間最新的價目，並保存該版本、幣別、換算費率與本次生效上界。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
+價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。價目依模型版本、出口及 `route_key` 指向核准綁定，省略 `route_key` 時為 `primary`。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。每次路由嘗試在預留時選當下最新生效的該路由價目，保存該版本、幣別、費率、上界及原計費週期。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
 
 預算以 Project、幣別分開，`period` 為 UTC 日 `day` 或曆月 `month`。金額以十進位字串的 `*_micros` 表示。警示比較當前週期的已估成本與尚未對帳的預留。狀態為 `normal`、`warning`、`shadow_limit_reached` 或 `hard_limit_reached`。影子模式可觀測預算門檻並繼續放行 v1 相容的路由。含硬上限的 Project 僅允許可以預留及結算的受管路由，每個啟用的幣別須配置 `hard` 或明確的 `shadow` 預算。預留以同一交易核對現有結算、保留額與新呼叫的最壞成本，跨實例共用資料庫額度。額度不足回 409 `model_cost_budget_exhausted`，路由、協定或請求無法證明成本上界時回 403 `model_cost_route_unavailable`。沒有模型的本機任務可照常派工。
 

@@ -33,11 +33,11 @@ type config struct {
 }
 
 type project struct {
-	ResultURL string                                `json:"result_url"`
-	ToolURLs  map[string]string                     `json:"tool_urls"`
-	TokenEnv  string                                `json:"token_env"`
-	MCP       *mcpConfig                            `json:"mcp"`
-	Models    map[string]runtime.DirectModelBinding `json:"models"`
+	ResultURL string                               `json:"result_url"`
+	ToolURLs  map[string]string                    `json:"tool_urls"`
+	TokenEnv  string                               `json:"token_env"`
+	MCP       *mcpConfig                           `json:"mcp"`
+	Models    map[string]runtime.DirectModelConfig `json:"models"`
 }
 
 type mcpConfig struct {
@@ -70,7 +70,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 	if expectedKind != "" && cfg.Kind != expectedKind {
 		return errors.New("configured node kind does not match the launch role")
 	}
-	directProjects := make(map[string]map[string]runtime.DirectModelBinding)
+	directProjects := make(map[string]map[string]runtime.DirectModelConfig)
 	mcpProjects := make(map[string]runtime.MCPConfig)
 	for id, p := range cfg.Projects {
 		if len(p.Models) != 0 {
@@ -114,7 +114,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 	var worker runtime.Worker
 	var readyModels map[string][]string
 	if cfg.ModelRoute == runtime.ModelRouteNodeDirect {
-		models, bindingErr := runtime.NewDirectModels(directProjects)
+		models, bindingErr := runtime.NewConfiguredDirectModels(directProjects)
 		if bindingErr != nil {
 			return bindingErr
 		}

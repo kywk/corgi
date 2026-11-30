@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -10,7 +11,7 @@ import (
 )
 
 const (
-	primaryModelRoute = "primary"
+	primaryModelRoute = modelmeter.PrimaryRoute
 	maxRateMicros     = 100_000_000_000
 )
 
@@ -60,6 +61,7 @@ func createModelPrice(op *operation) (reply, error) {
 	var body struct {
 		ModelVersion  int64     `json:"model_version"`
 		Route         string    `json:"model_route"`
+		RouteKey      string    `json:"route_key,omitempty"`
 		Version       int64     `json:"version"`
 		EffectiveAt   time.Time `json:"effective_at"`
 		Currency      string    `json:"currency"`
@@ -76,6 +78,13 @@ func createModelPrice(op *operation) (reply, error) {
 		body.OutputRate == nil || *body.OutputRate < 0 || *body.OutputRate > maxRateMicros {
 		return reply{}, invalid("Invalid model price, effective time or token limits")
 	}
+	routeKey := body.RouteKey
+	if routeKey == "" {
+		routeKey = primaryModelRoute
+	}
+	if !validID(routeKey) {
+		return reply{}, invalid("Invalid model price route key")
+	}
 	p := modelPrice{Version: body.Version, EffectiveAt: body.EffectiveAt, Currency: body.Currency,
 		InputRate: *body.InputRate, OutputRate: *body.OutputRate, BindingDigest: body.BindingDigest, Limits: body.Limits}
 	switch body.Route {
@@ -91,18 +100,34 @@ func createModelPrice(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid managed model route")
 	}
 	var current, routeEnabled bool
-	err = op.row(`SELECT version=$3,$4=ANY(routes) FROM gateway_models WHERE project_id=$1 AND id=$2`,
-		project.ID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled)
+	var fallback []byte
+	err = op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_models WHERE project_id=$1 AND id=$2`,
+		project.ID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled, &fallback)
 	if err != nil {
 		return reply{}, missing(err)
 	}
 	if !current || !routeEnabled {
 		return reply{}, errVersion
 	}
+	var policy *modelFallback
+	if fallback != nil {
+		if err := json.Unmarshal(fallback, &policy); err != nil {
+			return reply{}, err
+		}
+	}
+	if routeKey != primaryModelRoute {
+		target := policy.target(body.Route, routeKey)
+		if target == nil || target.BindingDigest != p.BindingDigest {
+			return reply{}, invalid("Price requires the approved route binding")
+		}
+	} else if body.Route == routeNodeDirect && policy != nil && policy.DirectPrimaryBinding != "" &&
+		policy.DirectPrimaryBinding != p.BindingDigest {
+		return reply{}, invalid("Price requires the approved primary binding")
+	}
 	p.EffectiveAt = p.EffectiveAt.UTC().Truncate(time.Microsecond)
 	result, err := op.exec(`INSERT INTO gateway_model_prices (project_id,model_id,model_version,model_route,route_key,`+
 		modelPriceFields+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
-		project.ID, model, body.ModelVersion, body.Route, primaryModelRoute, p.Version, p.EffectiveAt,
+		project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version, p.EffectiveAt,
 		p.Currency, p.InputRate, p.OutputRate, p.BindingDigest, p.InputTokens, p.OutputTokens, p.OutputField)
 	if err != nil {
 		return reply{}, err
@@ -114,7 +139,7 @@ func createModelPrice(op *operation) (reply, error) {
 	if created == 0 {
 		prior, err := scanModelPrice(op.row(`SELECT `+modelPriceFields+` FROM gateway_model_prices
 			WHERE project_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND version=$6`,
-			project.ID, model, body.ModelVersion, body.Route, primaryModelRoute, p.Version))
+			project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version))
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (*prior != p) {
 			return reply{}, errConflict
 		}
