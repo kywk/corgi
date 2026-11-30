@@ -18,6 +18,7 @@ import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace 
 import { OverviewPage } from './overview';
 import { overviewScopeFilters } from './overview-links';
 import { releaseTargetEnabled } from './release-api';
+import { ReleaseInboxPage, ReleaseInboxSummary } from './release-inbox';
 import { AuditRevision, GovernedCatalog } from './releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './scoped-client';
 import { WorkflowPage } from './workflows';
@@ -27,7 +28,8 @@ const roles = Object.keys(roleLabels) as AdminRole[];
 function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope) {
   switch (page) {
     case 'scope': return true;
-    case 'overview': return canList(session.grants, managementRoles, scope);
+    case 'overview':
+    case 'release-inbox': return canList(session.grants, managementRoles, scope);
     case 'company-agents':
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
     case 'projects':
@@ -123,8 +125,9 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   const readProjects = useCallback((signal: AbortSignal) => resources.projects(signal), [resources, requestedProject]);
   const projects = useAdminRead(readProjects, undefined, session.grants.length > 0);
   const companyOnly = route.page === 'company-agents' || route.page === 'nodes';
+  const aggregatePage = route.page === 'overview' || route.page === 'release-inbox';
   const project = companyOnly ? undefined : requestedProject ||
-    (!route.query.has('all') && route.page !== 'projects' && route.page !== 'overview' && projects.data?.length === 1 ? projects.data[0].id : undefined);
+    (!route.query.has('all') && route.page !== 'projects' && !aggregatePage && projects.data?.length === 1 ? projects.data[0].id : undefined);
   const workspace = companyOnly ? undefined : route.scope.workspace_id;
   const scope = { project_id: project, workspace_id: workspace };
   const invalidScope = Boolean(route.scope.workspace_id && (!requestedProject || companyOnly) ||
@@ -151,7 +154,7 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   const visibleRoles = roles.filter(role => session.grants.some(grant => grant.role === role));
   const needsScope = inaccessible || route.page === 'scope';
   const loadingScope = Boolean(workspace && !workspaces.data ||
-    (!companyOnly && route.page !== 'overview' && !project && !route.query.has('all') && projects.loading));
+    (!companyOnly && !aggregatePage && !project && !route.query.has('all') && projects.loading));
 
   function changeScope(next: AdminScope) {
     setAccessMessage('');
@@ -174,9 +177,9 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
 
   const headerScope = inaccessible ? {} : scope;
   const projectOptions = (projects.data ?? []).filter(item =>
-    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: item.id }));
+    !aggregatePage || canList(session.grants, managementRoles, { project_id: item.id }));
   const workspaceOptions = (workspaces.data ?? []).filter(item =>
-    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: project, workspace_id: item.id }));
+    !aggregatePage || canList(session.grants, managementRoles, { project_id: project, workspace_id: item.id }));
   const grantScopeKey = JSON.stringify([scope.project_id, scope.workspace_id]);
   return <WorkbenchShell page={needsScope ? 'scope' : route.page} home={home} canNavigate={page => pageAllowed(page, session, {})}
     href={page => pageAllowed(page, session, headerScope) ? entryHref(page, headerScope, session) : adminHref(page, { query: { all: '1' } })}
@@ -261,6 +264,8 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
   if (denied) return null;
   if (route.page === 'overview') return <OverviewPage resources={resources} route={route} scope={scope} session={session}
     onAccessLost={onAccessLost} />;
+  if (route.page === 'release-inbox') return <ReleaseInboxPage read={resources.releaseInbox} route={route} scope={scope}
+    onAccessLost={onAccessLost} />;
   if (route.page === 'costs') return resources.costs
     ? <CostPage read={resources.costs} route={route} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前無成本資料" />;
@@ -308,12 +313,14 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   const denied = useAccessRecovery(mode.failure, onAccessLost);
   if (denied) return null;
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
+  const summary = resources.releaseInbox && !route.id && !route.agentId
+    ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
   if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
-      session={session} lifecycleFixtures={resources.lifecycleFixtures} onAccessLost={onAccessLost} />;
+      session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}
-    selectedId={route.agentId} onAccessLost={onAccessLost} /> : null;
+    selectedId={route.agentId} summary={summary} onAccessLost={onAccessLost} /> : null;
 }
 
 function AuthorizedProjects({ resources, session }: { resources: EnterpriseResources; session: ScopedSession }) {

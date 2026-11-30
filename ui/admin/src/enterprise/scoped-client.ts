@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { AdminError, adminResources } from '../api';
 import type { AdminConnection, AdminRequest } from '../api';
-import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics, WorkflowRunView } from './model';
+import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ReleaseInbox, ScopeWorkspace, TaskDiagnostics, WorkflowRunView } from './model';
 import type { OverviewReport } from './overview-model';
 import { releaseEnabled, releaseGovernance } from './release-api';
 
@@ -52,6 +52,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     task: client.task,
     companyAgents: client.companyAgents,
     workspaceAgents: client.workspaceAgents,
+    releaseInbox: (query, signal) => request<ReleaseInbox>(`/release-inbox?${parameters({ ...query })}`, { signal }),
     governance: releaseGovernance(request),
     releaseEnabled: (project, signal) => releaseEnabled(request, project, signal),
     diagnostics: (id, scope, cursor, signal) => request<TaskDiagnostics>(

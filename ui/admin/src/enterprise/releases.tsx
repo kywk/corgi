@@ -23,9 +23,9 @@ const draftLabels: Record<ReleaseDraft['state'], string> = {
   draft: '草稿', approved: '已核准', rejected: '已駁回', published: '已發布',
 };
 
-function releaseHref(target: ReleaseTarget, draft?: string, revision?: number) {
+export function releaseHref(target: ReleaseTarget, draft?: string, revision?: number, returnTo?: string) {
   const { project_id: project, workspace_id: workspace, agent_id: id } = target;
-  const query = { draft_id: draft, revision: revision?.toString() };
+  const query = { draft_id: draft, revision: revision?.toString(), return_to: returnTo };
   return project ? adminHref('projects', { id: project, detail: 'agents', query: {
     workspace_id: workspace, agent_id: id, ...query, view: draft || query.revision ? undefined : 'release',
   } }) : adminHref('company-agents', { id, query });
@@ -243,10 +243,10 @@ function useWorkbenchRecovery(onAccessLost?: () => void) {
   }, [onAccessLost]);
 }
 
-export function GovernedCatalog({ catalog, governance, route, session, lifecycleFixtures, onAccessLost }: {
+export function GovernedCatalog({ catalog, governance, route, session, lifecycleFixtures, summary, onAccessLost }: {
   catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
   lifecycleFixtures?: EnterpriseResources['lifecycleFixtures'];
-  route: AdminRoute; session: ScopedSession; onAccessLost: () => void;
+  route: AdminRoute; session: ScopedSession; summary?: ReactNode; onAccessLost: () => void;
 }) {
   const agents = useAdminRead(catalog);
   const recover = useWorkbenchRecovery(onAccessLost);
@@ -266,6 +266,7 @@ export function GovernedCatalog({ catalog, governance, route, session, lifecycle
   return <>
     <PageHeader title="公司 Agent" description={selectedId ? undefined : '管理 Agent 目錄、發布版本與 Workspace 分配。'}
       actions={!releaseKey && agents.data?.length !== 0 ? createAction : undefined} />
+    {summary}
     {!named && !releaseKey ? <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p> : null}
     {create ? <CreateCompanyDraft governance={governance} session={session} onAccessLost={recover} /> : null}
     <ReadFeedback resource={agents} label="公司 Agent" />
@@ -401,6 +402,8 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
   const [olderVersions, setOlderVersions] = useState<ReleaseVersions>();
   const [olderDrafts, setOlderDrafts] = useState<ReleaseDrafts>();
   const selectedDraft = route.query.get('draft_id') || undefined;
+  const returnTo = route.query.get('return_to');
+  const inbox = returnTo === '#release-inbox' || returnTo?.startsWith('#release-inbox?') ? returnTo : undefined;
   const selectedRevision = Number(route.query.get('revision'));
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -472,6 +475,7 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
 
   if (denied) return onAccessLost ? null : <Notice message={releaseAccessMessage} />;
   return <div className="release-workbench">
+    {inbox ? <a className="admin-back" href={inbox}>返回待審收件匣</a> : null}
     <header className="release-target">
       <h2>{project ? 'Workspace 分配發布' : '公司 Agent 發布'}</h2>
       <ReleaseScope target={target} />

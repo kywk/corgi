@@ -10,7 +10,7 @@ export const adminNavigation: readonly {
   label?: string; pages: readonly (readonly [NavigationPage, string])[];
 }[] = [
   { pages: [['overview', '公司概況']] },
-  { label: '治理', pages: [['company-agents', '公司 Agent'], ['projects', 'Projects']] },
+  { label: '治理', pages: [['company-agents', '公司 Agent'], ['projects', 'Projects'], ['release-inbox', '待審收件匣']] },
   { label: '維運', pages: [['tasks', 'Agent 任務'], ['nodes', '執行節點'], ['workflows', '工作流程']] },
   { label: '查證', pages: [['audit', '稽核紀錄'], ['costs', '成本與預算']] },
 ];

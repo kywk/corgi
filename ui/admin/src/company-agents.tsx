@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
 import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
@@ -22,9 +23,9 @@ const positiveInteger = { inputMode: 'numeric', pattern: '[0-9]{1,19}', maxLengt
 
 type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
 
-export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLost }: {
+export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, onAccessLost }: {
   client: AdminClient; checkRelease?: (id: string, signal: AbortSignal) => Promise<boolean>;
-  selectedId?: string; onAccessLost?: () => void;
+  selectedId?: string; summary?: ReactNode; onAccessLost?: () => void;
 }) {
   const resource = useAdminRead(client.companyAgents);
   const selectedAgent = resource.data?.find(agent => agent.id === selectedId);
@@ -58,6 +59,7 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLo
   return <>
     <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
       actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} />
+    {summary}
     {needsCheck && !editor ? <ReadFeedback resource={mode} label="Agent 發布治理設定" /> : null}
     {needsCheck && mode.error ? <Button onClick={() => setEditor(undefined)}>取消操作</Button> : null}
     {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
