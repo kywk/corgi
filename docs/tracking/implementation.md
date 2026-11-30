@@ -77,3 +77,37 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | 部署拓撲、預期 Project／Workspace 數、尖峰流量、容量與延遲門檻、值班調查目標 | 平台、SRE、宿主 | 待簽認 |
 | 復原目標 RPO／RTO、備份及金鑰備援流程 | 平台、資安、SRE | 待簽認 |
 
+### 各波合併與驗收
+
+原始 `develop` 為 `ecbd5717ba697b076797ecc3f6e9249b530f3e77`，規劃基線為 `4472eac242b376f3e8f1c99ea80552d1b5e37ebd`。各波合入 `feature/enterprise-agent-gateway` 後驗收。以下結果來自本機隔離環境與合成資料。
+
+| 工作 | 來源提交 | Feature 合併提交 | 驗收結果 |
+| --- | --- | --- | --- |
+| E0 契約 | `a93e77c6b4b1927321f2c1f5ff8b94b4edfdd687`（t15w） | `247b5d5feeb0d71c59936320aa6ceee34efb8ef7` | 管理路由矩陣、版本與事件 fixture、PostgreSQL race 回歸通過。 |
+| E0 容量基線 | `4aac0f6299c1bd40327c080e3abc121cbb6051da`（t15x） | `38ae7d1c23d13e046fcd3ce4b33bec4961333803` | 單／雙實例量測、PostgreSQL race 及離線 A2／A4 整合通過。試行門檻待實機簽認。 |
+
+規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
+
+#### E0 容量量測
+
+t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Linux arm64、Go 1.23.12、PostgreSQL 16.16，runner 可用 15 CPU。兩次皆使用以下負載。 [容量量測指南](../guides/enterprise-capacity-baseline.md)
+
+```sh
+./integration/baseline/run.sh 1 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+./integration/baseline/run.sh 2 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+```
+
+| 指標 | 單實例 | 雙實例 |
+| --- | ---: | ---: |
+| 大／小 Project 成功件數 | 64／8 | 64／8 |
+| 負載任務入帳筆數 | 72 | 72 |
+| 領件 API p95（ms） | 26.17 | 28.20 |
+| 大／小 Project 佇列 p95（ms，含排空） | 4,110.04／3,943.70 | 4,268.17／3,889.33 |
+| 大 Project 積壓時小 Project 領件數 | 3 | 4 |
+| API 錯誤／租約逾期 | 0／0 | 0／0 |
+| 續租探測成功數 | 3／3 | 3／3 |
+
+雙實例以另一台重送同一筆探測任務完成請求，該任務維持一筆結算。值班調查耗時、RPO／RTO 與現場容量門檻留待 EA4 演練及正式簽認。
+
