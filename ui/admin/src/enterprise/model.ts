@@ -286,6 +286,43 @@ export interface CostReport {
   next_offset?: number;
 }
 
+export interface WorkflowStepView {
+  step: 1 | 2;
+  status: 'undispatched' | GatewayTask['status'];
+  agent_id: string;
+  agent_revision: number;
+  assignment_revision: number;
+  task_id?: string;
+  attempt_id?: string;
+}
+
+export interface WorkflowRunView {
+  run_id: string;
+  scope: Required<AdminScope>;
+  workflow_id: string;
+  workflow_version: number;
+  parent_task_id: string;
+  policy_version: number;
+  status: 'ready' | 'summarizing' | 'waiting_input' | 'waiting_approval' | 'approved' | 'drafting'
+    | 'succeeded' | 'failed' | 'cancelled' | 'expired';
+  reason_code?: string;
+  approval: {
+    status: 'not_ready' | 'waiting' | 'approved' | 'expired' | 'closed';
+    deadline: string;
+    version?: number;
+    approved_at?: string;
+  };
+  steps: [WorkflowStepView, WorkflowStepView];
+  reconciliation: 'not_dispatched' | 'pending_host' | 'unknown' | 'applied' | 'not_applied';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowReads {
+  list: (scope: AdminScope, signal: AbortSignal) => Promise<WorkflowRunView[]>;
+  detail: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<WorkflowRunView>;
+}
+
 export interface EnterpriseResources {
   projects: (signal: AbortSignal) => Promise<ProjectOption[]>;
   workspaces: (project: string, signal: AbortSignal) => Promise<ScopeWorkspace[]>;
@@ -294,6 +331,7 @@ export interface EnterpriseResources {
   diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
   costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
+  workflows?: WorkflowReads;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;

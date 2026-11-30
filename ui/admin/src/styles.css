@@ -249,6 +249,13 @@ body { margin: 0; min-width: 320px; }
 .enterprise-revisions .button { margin-block-start: 6px; }
 .enterprise-audit-table .ag-table { min-width: 41rem; }
 .enterprise-diff-table .ag-table { min-width: 24rem; }
+.workflow-run-table { max-block-size: min(58vh, 32rem); }
+.workflow-run-table .ag-table { min-inline-size: 38rem; border-collapse: separate; border-spacing: 0; }
+.workflow-run-table thead { position: sticky; inset-block-start: 0; z-index: 2; }
+.workflow-run-table :is(thead th:first-child, tbody th) { position: sticky; inset-inline-start: 0; z-index: 1; }
+.workflow-run-table tbody th { max-inline-size: 12rem; white-space: normal; overflow-wrap: anywhere; }
+.workflow-step-table .ag-table { min-inline-size: 30rem; }
+.workflow-id { display: block; margin-block-start: .25rem; overflow-wrap: anywhere; }
 
 @media (max-width: 1040px) {
   .enterprise-diagnostics { grid-template-columns: minmax(0, 1fr); }
