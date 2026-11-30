@@ -23,11 +23,19 @@ interface InspectorProps {
 export function AgentInspector({ id, agent, assignment, backHref, backLabel, releaseHref, releaseOpen, readDrafts = true,
   scope, sourceHref, taskHistoryHref, children }: InspectorProps) {
   const headingId = useId();
-  const releaseLabel = releaseOpen ? '返回 Agent 設定' : readDrafts ? '查看版本與草稿' : '查看發布歷程';
+  const heading = <h2 id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</h2>;
+  if (releaseOpen) return <section className="agent-inspector" aria-labelledby={headingId}>
+    <header className="agent-inspector-header">
+      <a className="agent-inspector-back" href={releaseHref ?? backHref} data-agent-release-link>返回 Agent 設定</a>
+      {heading}
+    </header>
+  </section>;
+
+  const releaseLabel = readDrafts ? '查看版本與草稿' : '查看發布歷程';
   return <section className="agent-inspector ag-stack" aria-labelledby={headingId}>
     <header className="agent-inspector-header">
       <a className="agent-inspector-back" href={backHref}>{backLabel}</a>
-      <h2 id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</h2>
+      {heading}
       {agent ? <p className="agent-inspector-id"><code>{id}</code> <CompanyAgentStatus enabled={agent.enabled} /></p> : null}
       <dl className="enterprise-values">
         {scope ? <>
@@ -38,7 +46,7 @@ export function AgentInspector({ id, agent, assignment, backHref, backLabel, rel
         {assignment ? <div><dt>分配版本</dt><dd>{assignment.revision || '未回報'}</dd></div> : null}
       </dl>
       <div className="ag-actions agent-inspector-actions">
-        {releaseHref ? <a className={releaseOpen ? 'button secondary' : 'button primary'} href={releaseHref}
+        {releaseHref ? <a className="button primary" href={releaseHref}
           data-agent-release-link>{releaseLabel}</a> : null}
         {sourceHref ? <a href={sourceHref}>查看公司版本</a> : null}
         {taskHistoryHref ? <a href={taskHistoryHref}>查看任務快照</a> : null}

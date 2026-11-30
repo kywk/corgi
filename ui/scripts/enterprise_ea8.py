@@ -148,6 +148,7 @@ def release_agent(platform, reviewer, base, project, agent):
     save_draft(platform)
     preflight(platform)
     review_and_publish(platform, reviewer, base)
+    press(link(platform, "返回 Agent 設定"))
     expect(platform.get_by_role("heading", name="生效分配")).to_be_visible()
     return fragment + "&agent_id=" + agent
 
