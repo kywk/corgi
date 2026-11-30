@@ -100,6 +100,7 @@ func (g *Gateway) routes() {
 	g.route("GET /v1/admin/session", RoleProjectAdmin, "", session)
 	g.route("DELETE /v1/admin/session", RoleProjectAdmin, "session.logout", logout)
 	g.projectRoutes()
+	g.companyAgentRoutes()
 	g.taskRoutes()
 	g.nodeRoutes()
 	g.resourceRoutes()
