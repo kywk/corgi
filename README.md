@@ -4,7 +4,7 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 
 - Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)
 - 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
-- 公司 Agent 上線與回復：[消費端切換指南](contracts/http-v1.md#升級與回復)
+- 公司 Agent 上線與回復：[消費端切換指南](docs/company-agent-cutover.md)
 
 ## 消費端快速入門
 
