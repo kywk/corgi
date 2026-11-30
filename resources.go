@@ -132,7 +132,8 @@ func reserveResource(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if !slices.Contains(node.ProjectIDs, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) {
+	if !slices.Contains(node.ProjectIDs, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) ||
+		!node.allowsWorkspace(body.WorkspaceID) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
@@ -229,6 +230,7 @@ func (op *operation) expireResources() error {
 	_, err := op.exec(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
 			WHEN NOT w.enabled OR NOT n.enabled OR NOT (l.project_id=ANY(n.project_ids))
+				OR (n.model_route='external' AND NOT (l.workspace_id=ANY(n.workspace_ids)))
 				OR NOT (p.policy->'workspace_ids' ? l.workspace_id) OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN l.expires_at <= $1 OR n.heartbeat_at <= $2 THEN 'lease_expired'

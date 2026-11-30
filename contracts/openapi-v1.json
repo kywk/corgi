@@ -229,7 +229,7 @@
         "tags": ["消費端"],
         "summary": "列出 Workspace 授權範圍內的執行節點",
         "operationId": "listAgents",
-        "description": "依 Project 的資源池與能力政策呈現節點及就緒模型。可用席位同時受節點、實體資源池與 Project 剩餘席位限制。",
+        "description": "依 Project 政策與外部節點的 Workspace 範圍呈現節點。ready_model_ids 為該 Project 的允許模型、路由與節點回報的交集。可用席位同時受節點、實體資源池與 Project 剩餘席位限制。",
         "security": [
           {"ProjectBearer": [], "GatewayUserID": []}
         ],
@@ -307,6 +307,7 @@
         "tags": ["執行節點"],
         "summary": "登錄節點能力與就緒模型",
         "operationId": "registerNode",
+        "description": "node_direct 與 external 須提供與核發值一致的 kind 和 model_route。其他路由可使用原格式。node_direct 的 ready_models 依 Project 回報。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -335,6 +336,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -347,7 +349,7 @@
         "tags": ["執行節點"],
         "summary": "更新節點心跳與續租",
         "operationId": "heartbeatNode",
-        "description": "尚未登錄的節點收到 invalid_state。回傳對帳資料，續租沿用原 lease_version。",
+        "description": "尚未登錄的節點收到 invalid_state。回傳對帳資料，續租核對現行政策、節點範圍及原 lease_version。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -390,7 +392,7 @@
         "tags": ["執行節點"],
         "summary": "領取排隊任務",
         "operationId": "claimTask",
-        "description": "依 Workspace、政策、節點能力、模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
+        "description": "依 Workspace、政策、節點能力、允許的模型路由、Project 模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -493,7 +495,7 @@
         "tags": ["執行節點"],
         "summary": "呼叫 Gateway 受管模型",
         "operationId": "callModel",
-        "description": "Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。",
+        "description": "限綁定 gateway 路由的受管 attempt。Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -528,6 +530,92 @@
         }
       }
     },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/model/reserve": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/AttemptId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "放行一次節點直連模型請求",
+        "operationId": "reserveModelCall",
+        "description": "限綁定 node_direct 路由的受管 attempt。初次放行扣一次額度並回傳送出時限，dispatch 欄位為 true。以相同 ID 與摘要重送可在租約結束後查詢收據。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ReserveModelCallRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "直連放行或既有收據狀態。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ReserveModelCallResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ModelReserveConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/model/settle": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/AttemptId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "結算節點直連模型收據",
+        "operationId": "settleModelCall",
+        "description": "節點可用原租約版本結算已放行的直連呼叫，包含取消或過期後的對帳。相同終態重送回原收據，變更終態回 idempotency_conflict。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SettleModelCallRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已結算的直連收據。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/SettleModelCallResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/AttemptInteractionConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/nodes/{node_id}/attempts/{attempt_id}/finish": {
       "parameters": [
         {"$ref": "#/components/parameters/NodeId"},
@@ -537,7 +625,7 @@
         "tags": ["執行節點"],
         "summary": "回報 attempt 完成與資源回收",
         "operationId": "finishAttempt",
-        "description": "節點停止工作並確實回收資源後送出回報。正在取消的租約僅接受 cancelled。成功回報以相同內容重送，可取得先前結果。",
+        "description": "節點停止工作並確實回收資源後送出回報。正在取消的租約僅接受 cancelled。回收會以 unknown 結算未確認的模型收據，並釋放已預留的額度。成功回報以相同內容重送，可取得先前結果。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -1280,7 +1368,7 @@
         "tags": ["Project 管理"],
         "summary": "新增或更新受管模型",
         "operationId": "putModel",
-        "description": "更新時啟用新版本供後續 attempt 使用，執行中且使用舊版本的 attempt 會進入取消與回收。條件式建立成功也回 200。",
+        "description": "模型依 routes 授權 Gateway 轉送或節點直連，派工仍須符合 Project 政策。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。",
         "security": [
           {"PlatformAdminBearer": []},
           {"AdminSessionCookie": []}
@@ -1352,7 +1440,7 @@
         "tags": ["節點與資源池管理"],
         "summary": "建立執行節點並核發憑證",
         "operationId": "createNode",
-        "description": "指定的 Project 須已存在。節點 ID 重複時回 invalid_state。",
+        "description": "指定的 Project 須已存在。node_direct 須搭配 managed。external 須為 self_managed worker、容量為 1、隸屬單一 Project，並指定該 Project 的 Workspace。節點 ID 重複時回 invalid_state。",
         "security": [
           {"PlatformAdminBearer": []},
           {"AdminSessionCookie": []}
@@ -1396,6 +1484,7 @@
         "tags": ["節點與資源池管理"],
         "summary": "更新執行節點設定",
         "operationId": "updateNode",
+        "description": "node_direct 與 external 保留原 kind、mode 與 model_route。這兩條路由須使用新節點 ID 及憑證啟用。縮小外部節點的 Workspace 範圍會取消超出範圍的執行中任務。",
         "security": [
           {"PlatformAdminBearer": []},
           {"AdminSessionCookie": []}
@@ -1425,6 +1514,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -2149,6 +2239,31 @@
           }
         }
       },
+      "ModelReserveConflict": {
+        "description": "同一請求 ID 的摘要不符、租約已失效，或模型請求額度用盡。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"enum": ["idempotency_conflict", "stale_lease", "model_budget_exhausted"]}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
       "ReserveResourceConflict": {
         "description": "原冪等識別碼的請求內容不同，或無可用席位。",
         "headers": {
@@ -2561,6 +2676,16 @@
         "type": "string",
         "enum": ["managed", "self_managed"]
       },
+      "NodeModelRoute": {
+        "type": "string",
+        "enum": ["gateway", "node_direct", "none", "external"]
+      },
+      "ProjectReadyModels": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/components/schemas/Identifier"},
+        "additionalProperties": {"$ref": "#/components/schemas/IdentifierList"},
+        "description": "依節點核發的 Project ID 回報各 Project 的就緒模型。"
+      },
       "Agent": {
         "type": "object",
         "additionalProperties": false,
@@ -2581,6 +2706,10 @@
           "name": {"$ref": "#/components/schemas/Label"},
           "kind": {"$ref": "#/components/schemas/NodeKind"},
           "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "model_route": {
+            "$ref": "#/components/schemas/NodeModelRoute",
+            "description": "節點登錄與心跳回應確認的核發路由。"
+          },
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capabilities": {"$ref": "#/components/schemas/IdentifierList"},
           "ready_model_ids": {"$ref": "#/components/schemas/IdentifierList"},
@@ -2611,6 +2740,7 @@
           "name",
           "kind",
           "mode",
+          "model_route",
           "pool_id",
           "capabilities",
           "ready_model_ids",
@@ -2626,6 +2756,7 @@
           "name": {"$ref": "#/components/schemas/Label"},
           "kind": {"$ref": "#/components/schemas/NodeKind"},
           "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capabilities": {"$ref": "#/components/schemas/IdentifierList"},
           "ready_model_ids": {"$ref": "#/components/schemas/IdentifierList"},
@@ -2642,8 +2773,26 @@
             "maximum": 2147483647
           },
           "project_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "workspace_ids": {
+            "$ref": "#/components/schemas/IdentifierList",
+            "minItems": 1,
+            "description": "external 節點核發的 Workspace 範圍。"
+          },
+          "ready_models": {"$ref": "#/components/schemas/ProjectReadyModels"},
           "enabled": {"type": "boolean"}
-        }
+        },
+        "allOf": [
+          {
+            "if": {"properties": {"model_route": {"const": "node_direct"}}},
+            "then": {"required": ["ready_models"]},
+            "else": {"not": {"required": ["ready_models"]}}
+          },
+          {
+            "if": {"properties": {"model_route": {"const": "external"}}},
+            "then": {"required": ["workspace_ids"]},
+            "else": {"not": {"required": ["workspace_ids"]}}
+          }
+        ]
       },
       "Nodes": {
         "type": "object",
@@ -2665,6 +2814,10 @@
           "name": {"$ref": "#/components/schemas/Label"},
           "kind": {"$ref": "#/components/schemas/NodeKind"},
           "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "model_route": {
+            "$ref": "#/components/schemas/NodeModelRoute",
+            "description": "省略時 managed 使用 gateway，self_managed 使用 none。node_direct 與 external 須明確指定。"
+          },
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capacity": {
             "type": "integer",
@@ -2675,6 +2828,11 @@
           "project_ids": {
             "$ref": "#/components/schemas/NullableIdentifierList",
             "description": "允許使用節點的 Project。省略、null 或空陣列皆表示未分配 Project。"
+          },
+          "workspace_ids": {
+            "$ref": "#/components/schemas/IdentifierList",
+            "minItems": 1,
+            "description": "external 節點必填，清單內的 Workspace 須隸屬指定的單一 Project。"
           },
           "enabled": {
             "type": ["boolean", "null"],
@@ -2699,6 +2857,10 @@
           "name": {"$ref": "#/components/schemas/Label"},
           "kind": {"$ref": "#/components/schemas/NodeKind"},
           "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "model_route": {
+            "$ref": "#/components/schemas/NodeModelRoute",
+            "description": "node_direct 與 external 省略時沿用原路由，提供時須一致。gateway 與 none 依 mode 決定。"
+          },
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capacity": {
             "type": "integer",
@@ -2709,6 +2871,11 @@
           "project_ids": {
             "$ref": "#/components/schemas/NullableIdentifierList",
             "description": "允許使用節點的 Project。省略、null 或空陣列皆表示未分配 Project。"
+          },
+          "workspace_ids": {
+            "$ref": "#/components/schemas/IdentifierList",
+            "minItems": 1,
+            "description": "external 節點的 Workspace 範圍。省略時沿用原清單。"
           },
           "enabled": {
             "type": ["boolean", "null"],
@@ -2733,13 +2900,19 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "kind": {"$ref": "#/components/schemas/NodeKind"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
           "capabilities": {
             "$ref": "#/components/schemas/NullableIdentifierList",
             "description": "省略或為 null 時清空能力清單。"
           },
           "ready_model_ids": {
             "$ref": "#/components/schemas/NullableIdentifierList",
-            "description": "省略或為 null 時清空就緒模型清單。"
+            "description": "省略時清空。舊路由傳 null 也會清空。node_direct 與 external 只接受省略或空陣列。"
+          },
+          "ready_models": {
+            "$ref": "#/components/schemas/ProjectReadyModels",
+            "description": "node_direct 省略時清空。external 僅接受空物件。"
           },
           "draining": {
             "type": ["boolean", "null"],
@@ -2757,7 +2930,11 @@
           },
           "ready_model_ids": {
             "$ref": "#/components/schemas/NullableIdentifierList",
-            "description": "省略或為 null 時沿用既有清單。傳入空陣列可清空。"
+            "description": "省略時沿用，空陣列清空。舊路由傳 null 也會沿用。node_direct 與 external 只接受省略或空陣列。"
+          },
+          "ready_models": {
+            "$ref": "#/components/schemas/ProjectReadyModels",
+            "description": "node_direct 省略時沿用，空物件清空。external 僅接受空物件。"
           },
           "leases": {
             "type": ["array", "null"],
@@ -2809,6 +2986,11 @@
           "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "resume_input": {"$ref": "#/components/schemas/JSONValue"},
           "prior_result_ref": {"$ref": "#/components/schemas/ResultRef"},
+          "model_route": {
+            "type": "string",
+            "enum": ["gateway", "node_direct", "external"],
+            "description": "node_direct 與 external 指派明確回傳路由。受管任務省略時沿用 gateway。"
+          },
           "model_id": {"$ref": "#/components/schemas/Identifier"},
           "model_requests": {"$ref": "#/components/schemas/PositiveInteger"}
         },
@@ -2872,7 +3054,12 @@
         "additionalProperties": false,
         "required": ["agent", "assignments", "heartbeat_interval_seconds", "lease_ttl_seconds"],
         "properties": {
-          "agent": {"$ref": "#/components/schemas/Agent"},
+          "agent": {
+            "allOf": [
+              {"$ref": "#/components/schemas/Agent"},
+              {"required": ["model_route"]}
+            ]
+          },
           "assignments": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/Assignment"}
@@ -2950,6 +3137,68 @@
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "request": {"$ref": "#/components/schemas/ChatCompletionsRequest"}
+        }
+      },
+      "ReserveModelCallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "request_id", "request_sha256"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "節點送往供應商的原始 JSON body 位元組之 SHA-256 十六進位摘要。"
+          }
+        }
+      },
+      "ReserveModelCallResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request_id", "status", "dispatch"],
+        "properties": {
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {
+            "type": "string",
+            "enum": ["reserved", "succeeded", "failed", "unknown"]
+          },
+          "dispatch": {"type": "boolean"},
+          "dispatch_before": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "首次放行時的租約到期時間。"
+          }
+        },
+        "if": {"properties": {"dispatch": {"const": true}}},
+        "then": {
+          "required": ["dispatch_before"],
+          "properties": {"status": {"const": "reserved"}}
+        },
+        "else": {"not": {"required": ["dispatch_before"]}}
+      },
+      "SettledModelStatus": {
+        "type": "string",
+        "enum": ["succeeded", "failed", "unknown"]
+      },
+      "SettleModelCallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "request_id", "status"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"}
+        }
+      },
+      "SettleModelCallResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request_id", "status"],
+        "properties": {
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"}
         }
       },
       "ChatCompletionsRequest": {
@@ -3407,19 +3656,27 @@
         "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:][^/?#@]*(?:/[^?#]*)?#?$",
         "description": "供應商的完整 Chat Completions HTTP(S) 端點，最多 2,048 個 UTF-8 位元組。須有主機名稱，不可含帳密、查詢參數或非空的片段。"
       },
+      "ModelRoutes": {
+        "type": "array",
+        "items": {"type": "string", "enum": ["gateway", "node_direct"]},
+        "minItems": 1,
+        "maxItems": 2,
+        "uniqueItems": true
+      },
       "Model": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "project_id", "name", "endpoint", "model", "enabled", "credential_configured", "version"],
+        "required": ["id", "project_id", "name", "endpoint", "model", "enabled", "credential_configured", "version", "routes"],
         "properties": {
           "id": {"$ref": "#/components/schemas/Identifier"},
           "project_id": {"$ref": "#/components/schemas/Identifier"},
           "name": {"$ref": "#/components/schemas/Label"},
-          "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
-          "model": {"$ref": "#/components/schemas/Label"},
+          "endpoint": {"anyOf": [{"$ref": "#/components/schemas/ModelEndpoint"}, {"const": ""}]},
+          "model": {"anyOf": [{"$ref": "#/components/schemas/Label"}, {"const": ""}]},
           "enabled": {"type": "boolean"},
           "credential_configured": {"type": "boolean"},
-          "version": {"$ref": "#/components/schemas/PositiveInteger"}
+          "version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "routes": {"$ref": "#/components/schemas/ModelRoutes"}
         }
       },
       "Models": {
@@ -3436,21 +3693,43 @@
       "PutModelRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "endpoint", "model", "enabled"],
+        "required": ["name", "enabled"],
         "properties": {
           "name": {"$ref": "#/components/schemas/Label"},
-          "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
+          "endpoint": {"anyOf": [{"$ref": "#/components/schemas/ModelEndpoint"}, {"const": ""}]},
           "model": {
-            "$ref": "#/components/schemas/Label",
+            "anyOf": [{"$ref": "#/components/schemas/Label"}, {"const": ""}],
             "description": "供應商的模型名稱。"
           },
           "enabled": {"type": "boolean"},
+          "routes": {
+            "$ref": "#/components/schemas/ModelRoutes",
+            "description": "建立時省略採用 gateway，更新時省略沿用。含 gateway 時須提供 endpoint、model，且具備憑證才可派工。僅含 node_direct 時，三個 Gateway 綁定欄位須省略或傳空字串，原設定會清除。"
+          },
           "credential": {
             "type": ["string", "null"],
             "maxLength": 8192,
             "pattern": "^[^ \\t\\r\\n\\u0000]*$",
             "writeOnly": true,
-            "description": "最多 8,192 個 UTF-8 位元組，不可含空格、Tab、CR、LF 或 NUL。省略或 null 時沿用既有憑證，空字串會清除。"
+            "description": "最多 8,192 個 UTF-8 位元組，不可含空格、Tab、CR、LF 或 NUL。含 gateway 時，省略或 null 沿用既有憑證，空字串會清除。"
+          }
+        },
+        "if": {"required": ["routes"], "properties": {"routes": {"contains": {"const": "gateway"}}}},
+        "then": {
+          "required": ["endpoint", "model"],
+          "properties": {
+            "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
+            "model": {"$ref": "#/components/schemas/Label"}
+          }
+        },
+        "else": {
+          "if": {"required": ["routes"]},
+          "then": {
+            "properties": {
+              "endpoint": {"const": ""},
+              "model": {"const": ""},
+              "credential": {"const": ""}
+            }
           }
         }
       },
@@ -3489,6 +3768,8 @@
           "attempt_id": {"$ref": "#/components/schemas/Identifier"},
           "node_id": {"$ref": "#/components/schemas/Identifier"},
           "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
           "policy_version": {"$ref": "#/components/schemas/PositiveInteger"}
         }
       },

@@ -18,14 +18,17 @@ type AuditEvent struct {
 	NodeID        string    `json:"node_id,omitempty"`
 	ToolID        string    `json:"tool_id,omitempty"`
 	PolicyVersion int64     `json:"policy_version,omitempty"`
+	RequestID     string    `json:"request_id,omitempty"`
+	ModelRoute    string    `json:"model_route,omitempty"`
 }
 
 const auditFields = `at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version`
+const modelAuditFields = auditFields + `,request_id,model_route`
 
 func (op *operation) audit(e AuditEvent) error {
-	_, err := op.exec("INSERT INTO gateway_audit ("+auditFields+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+	_, err := op.exec("INSERT INTO gateway_audit ("+modelAuditFields+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",
 		e.At, e.Action, e.Outcome, e.ProjectID, e.WorkspaceID, e.UserID, e.TaskID, e.AttemptID,
-		e.NodeID, e.ToolID, e.PolicyVersion)
+		e.NodeID, e.ToolID, e.PolicyVersion, e.RequestID, e.ModelRoute)
 	return err
 }
 
@@ -49,7 +52,7 @@ func listAudit(op *operation) (reply, error) {
 			return reply{}, invalid("Invalid limit")
 		}
 	}
-	rows, err := op.rows("SELECT id,"+auditFields+` FROM gateway_audit
+	rows, err := op.rows("SELECT id,"+modelAuditFields+` FROM gateway_audit
 		WHERE id>$1 AND ($2='' OR project_id=$2) ORDER BY id LIMIT $3`, after, p, limit)
 	if err != nil {
 		return reply{}, err
@@ -57,7 +60,7 @@ func listAudit(op *operation) (reply, error) {
 	events, err := collect(rows, func(row scanner) (AuditEvent, error) {
 		var e AuditEvent
 		err := row.Scan(&e.ID, &e.At, &e.Action, &e.Outcome, &e.ProjectID, &e.WorkspaceID, &e.UserID,
-			&e.TaskID, &e.AttemptID, &e.NodeID, &e.ToolID, &e.PolicyVersion)
+			&e.TaskID, &e.AttemptID, &e.NodeID, &e.ToolID, &e.PolicyVersion, &e.RequestID, &e.ModelRoute)
 		asUTC(&e.At)
 		return e, err
 	})
