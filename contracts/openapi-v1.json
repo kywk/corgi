@@ -3083,31 +3083,63 @@
         }
       }
     },
+    "/v1/admin/statistics": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "彙總授權範圍內的營運統計",
+        "operationId": "getAdminStatistics",
+        "description": "平台與 Project 管理者依有效 Workspace／Project grant 查詢。預設最近七個完整 UTC 日。自訂 from 和 before 須成對，區間最長 90 日，不超過觀測時間，精確到微秒。前期緊鄰且等長。任務依建立時間，成本依帳務時間。幣別只篩選成本及預算。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"$ref": "#/components/parameters/AdminAgentFilter"},
+          {"in": "query", "name": "currency", "schema": {"$ref": "#/components/schemas/CostCurrency"}},
+          {"$ref": "#/components/parameters/AdminFrom"},
+          {"$ref": "#/components/parameters/AdminBefore"},
+          {"in": "query", "name": "agent_limit", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+          {"in": "query", "name": "agent_offset", "schema": {"type": "integer", "minimum": 0, "maximum": 1000000000, "default": 0}}
+        ],
+        "responses": {
+          "200": {
+            "description": "同一資料庫快照的本期與前期彙總、當期預算及本期分組。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {
+              "schema": {"$ref": "#/components/schemas/AdminStatistics"},
+              "examples": {"comparison": {"externalValue": "fixtures/admin-workbench/statistics.json"}}
+            }}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/costs": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
       "get": {
         "tags": ["任務與稽核管理"],
         "summary": "查詢授權範圍的成本、用量與預算",
         "operationId": "listCosts",
-        "description": "先按有效 Project／Workspace 授權過濾明細與彙總。Project 警示僅供具整個 Project 授權的管理者於 Project 檢視讀取。預設取 UTC 當月。",
+        "description": "先按有效 Project／Workspace 授權過濾明細與彙總。Project 警示僅供具整個 Project 授權的管理者讀取。預設取 UTC 當月。Agent、來源與時間基準篩選適用於明細與彙總。",
         "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
         "parameters": [
           {"$ref": "#/components/parameters/ProjectFilter"},
           {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"$ref": "#/components/parameters/AdminAgentFilter"},
           {"in": "query", "name": "task_id", "schema": {"$ref": "#/components/schemas/Identifier"}},
-          {"in": "query", "name": "currency", "schema": {"$ref": "#/components/schemas/CostCurrency"}},
-          {
-            "in": "query",
-            "name": "from",
-            "description": "起始時間，含邊界。",
-            "schema": {"$ref": "#/components/schemas/Timestamp"}
-          },
-          {
-            "in": "query",
-            "name": "before",
-            "description": "結束時間，不含邊界。",
-            "schema": {"$ref": "#/components/schemas/Timestamp"}
-          },
+          {"in": "query", "name": "currency", "description": "unknown 選取無法歸入幣別的帳務資料。",
+            "schema": {"anyOf": [{"$ref": "#/components/schemas/CostCurrency"}, {"const": "unknown"}]}},
+          {"in": "query", "name": "source", "schema": {"$ref": "#/components/schemas/CostSource"}},
+          {"in": "query", "name": "at_basis", "schema": {"$ref": "#/components/schemas/CostAtBasis"}},
+          {"$ref": "#/components/parameters/AdminFrom"},
+          {"$ref": "#/components/parameters/AdminBefore"},
           {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
           {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "maximum": 1000000000}}
         ],
@@ -3233,7 +3265,7 @@
         "tags": ["任務與稽核管理"],
         "summary": "列出管理範圍內的任務",
         "operationId": "listAdminTasks",
-        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status、reason_code 或 q 任一參數即啟用分頁。值班者預設分頁。既有管理者可省略這些參數取得完整清單。",
+        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status、reason_code、q、agent_id、from、before 或 view=statistics 即啟用分頁。值班者預設分頁。既有管理者可省略這些參數取得完整清單。",
         "security": [
           {"ProjectAdminBearer": []},
           {"PlatformAdminBearer": []},
@@ -3242,6 +3274,11 @@
         "parameters": [
           {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
           {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminAgentFilter"},
+          {"$ref": "#/components/parameters/AdminFrom"},
+          {"$ref": "#/components/parameters/AdminBefore"},
+          {"in": "query", "name": "view", "description": "統計下鑽只使用平台與 Project 管理 grant。",
+            "schema": {"type": "string", "const": "statistics"}},
           {"$ref": "#/components/parameters/TaskStatus"},
           {"name": "reason_code", "in": "query", "description": "精確比對任務原因，排隊原因採即時判定。", "schema": {"$ref": "#/components/schemas/TaskReason"}},
           {"$ref": "#/components/parameters/TaskSearch"},
@@ -3797,6 +3834,25 @@
         "in": "query",
         "description": "限制在指定 Workspace。須同時指定 project_id。",
         "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "AdminAgentFilter": {
+        "name": "agent_id",
+        "in": "query",
+        "description": "依送件時的公司 Agent ID 精確篩選。省略取所有任務，空值只取未記錄公司 Agent 的舊任務。",
+        "allowEmptyValue": true,
+        "schema": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"const": ""}]}
+      },
+      "AdminFrom": {
+        "name": "from",
+        "in": "query",
+        "description": "RFC 3339 起點，包含邊界。",
+        "schema": {"type": "string", "format": "date-time"}
+      },
+      "AdminBefore": {
+        "name": "before",
+        "in": "query",
+        "description": "RFC 3339 終點，不包含邊界。",
+        "schema": {"type": "string", "format": "date-time"}
       },
       "AdminOrigin": {
         "name": "Origin",
@@ -5440,6 +5496,8 @@
         }
       },
       "CostCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+      "CostSource": {"type": "string", "enum": ["task_fee", "managed_model", "legacy_model", "external"]},
+      "CostAtBasis": {"type": "string", "enum": ["charged", "reserved", "attempt_claimed", "task_created"]},
       "CostUnsigned": {"type": "string", "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。", "pattern": "^[0-9]+$"},
       "ManagedModelPrice": {
         "type": "object",
@@ -5525,9 +5583,9 @@
           "held_micros"
         ],
         "properties": {
-          "source": {"type": "string", "enum": ["task_fee", "managed_model", "legacy_model", "external"]},
+          "source": {"$ref": "#/components/schemas/CostSource"},
           "at": {"$ref": "#/components/schemas/Timestamp"},
-          "at_basis": {"type": "string", "enum": ["charged", "reserved", "attempt_claimed", "task_created"]},
+          "at_basis": {"$ref": "#/components/schemas/CostAtBasis"},
           "project_id": {"$ref": "#/components/schemas/Identifier"},
           "workspace_id": {"$ref": "#/components/schemas/Identifier"},
           "agent_id": {"$ref": "#/components/schemas/Identifier"},
@@ -5623,6 +5681,115 @@
           "from": {"$ref": "#/components/schemas/Timestamp"},
           "before": {"$ref": "#/components/schemas/Timestamp"},
           "next_offset": {"type": "integer", "minimum": 0}
+        }
+      },
+      "AdminStatistics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "time_zone", "observed_at", "available_groupings", "current", "previous", "by_day", "by_agent", "budgets"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope", "description": "請求的範圍篩選。空物件查詢所有有效管理 grant 所涵蓋的資料。"},
+          "agent_id": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"const": ""}]},
+          "currency": {"$ref": "#/components/schemas/CostCurrency"},
+          "time_zone": {"const": "UTC"},
+          "observed_at": {"$ref": "#/components/schemas/Timestamp", "description": "查詢 PostgreSQL 快照的觀測時間。"},
+          "available_groupings": {"const": ["day", "agent"]},
+          "current": {"$ref": "#/components/schemas/AdminStatisticsPeriod"},
+          "previous": {"$ref": "#/components/schemas/AdminStatisticsPeriod"},
+          "by_day": {"type": "array", "items": {"$ref": "#/components/schemas/AdminStatisticsDay"}},
+          "by_agent": {"type": "array", "items": {"$ref": "#/components/schemas/AdminStatisticsAgent"}},
+          "next_agent_offset": {"type": "integer", "minimum": 1, "description": "本期 Agent 排行仍有下一頁時才回傳。"},
+          "budgets": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostBudgetAlert"}}
+        }
+      },
+      "AdminStatisticsPeriod": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["from", "before", "tasks", "costs", "availability"],
+        "properties": {
+          "from": {"$ref": "#/components/schemas/Timestamp"},
+          "before": {"$ref": "#/components/schemas/Timestamp"},
+          "tasks": {"$ref": "#/components/schemas/AdminStatisticsTasks"},
+          "costs": {"type": "array", "items": {"$ref": "#/components/schemas/AdminStatisticsCost"}},
+          "availability": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["tasks", "first_wait", "costs"],
+            "properties": {
+              "tasks": {"enum": ["available", "empty"]},
+              "first_wait": {"enum": ["available", "partial", "unavailable", "empty"]},
+              "costs": {"enum": ["available", "partial", "empty"]}
+            }
+          }
+        }
+      },
+      "AdminStatisticsTasks": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_count", "succeeded", "failed", "cancelled", "running", "queued", "waiting_input", "cancelling",
+          "success_rate", "active_workspaces", "first_wait", "oldest_queued_ms"],
+        "properties": {
+          "task_count": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "succeeded": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "failed": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "cancelled": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "running": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "queued": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "waiting_input": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "cancelling": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "success_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "成功除以成功加失敗，分母為零時回 null。"},
+          "active_workspaces": {"$ref": "#/components/schemas/NonNegativeInteger", "description": "有任務的相異 Project 與 Workspace 組合數。"},
+          "first_wait": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["p95_ms", "sample_count", "missing_sample_count"],
+            "properties": {
+              "p95_ms": {"type": ["integer", "null"], "format": "int64", "minimum": 0, "description": "首次領取等待的最近秩 P95，無有效樣本時回 null。"},
+              "sample_count": {"$ref": "#/components/schemas/NonNegativeInteger"},
+              "missing_sample_count": {"$ref": "#/components/schemas/NonNegativeInteger", "description": "領取過且首次領取時間缺失或無效的任務數。"}
+            }
+          },
+          "oldest_queued_ms": {"type": ["integer", "null"], "format": "int64", "minimum": 0, "description": "目前排隊最久的當次等待時間，無排隊時回 null。"}
+        }
+      },
+      "AdminStatisticsDay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["day", "from", "before", "task_count"],
+        "properties": {
+          "day": {"type": "string", "format": "date", "description": "UTC 日期。"},
+          "from": {"$ref": "#/components/schemas/Timestamp"},
+          "before": {"$ref": "#/components/schemas/Timestamp"},
+          "task_count": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "AdminStatisticsAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agent_id", "tasks"],
+        "properties": {
+          "agent_id": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"type": "null"}]},
+          "tasks": {"$ref": "#/components/schemas/AdminStatisticsTasks"}
+        }
+      },
+      "AdminStatisticsCost": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "at_basis", "entry_count", "currency", "successful_task_fees_minor", "input_tokens", "output_tokens",
+          "estimated_cost_micros", "held_micros", "unresolved_model_attempts", "incomplete_usage_attempts", "external_attempts"],
+        "properties": {
+          "source": {"$ref": "#/components/schemas/CostSource"},
+          "at_basis": {"$ref": "#/components/schemas/CostAtBasis"},
+          "entry_count": {"$ref": "#/components/schemas/PositiveInteger"},
+          "currency": {"$ref": "#/components/schemas/AdminCostTotal/properties/currency"},
+          "successful_task_fees_minor": {"$ref": "#/components/schemas/AdminCostTotal/properties/successful_task_fees_minor"},
+          "input_tokens": {"$ref": "#/components/schemas/AdminCostTotal/properties/input_tokens"},
+          "output_tokens": {"$ref": "#/components/schemas/AdminCostTotal/properties/output_tokens"},
+          "estimated_cost_micros": {"$ref": "#/components/schemas/AdminCostTotal/properties/estimated_cost_micros"},
+          "held_micros": {"$ref": "#/components/schemas/AdminCostTotal/properties/held_micros"},
+          "unresolved_model_attempts": {"$ref": "#/components/schemas/AdminCostTotal/properties/unresolved_model_attempts"},
+          "incomplete_usage_attempts": {"$ref": "#/components/schemas/AdminCostTotal/properties/incomplete_usage_attempts"},
+          "external_attempts": {"$ref": "#/components/schemas/AdminCostTotal/properties/external_attempts"}
         }
       },
       "ChatCompletionsRequest": {

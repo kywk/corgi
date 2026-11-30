@@ -209,7 +209,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | DELETE `/bootstrap-credentials/{credential_id}` | 全域平台管理專用 | 204 |
 | GET `/resource-pools/{pool_id}` | 平台管理專用 | 200 ResourcePool |
 | PUT `/resource-pools/{pool_id}` | `{"capacity":1}`，平台管理專用 | 200 ResourcePool |
-| GET `/tasks` | 選用 `project_id`、`workspace_id`、`status`、`reason_code`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
+| GET `/tasks` | 選用 `project_id`、`workspace_id`、`agent_id`、`from`、`before`、`view`、`status`、`reason_code`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
 | GET `/tasks/{id}` | 選用 `project_id`、`workspace_id` | 200 AdminTask |
 | GET `/audit` | 選用 `project_id`、`workspace_id`、`after_id`（前頁最後一筆 ID）、`limit`（預設 50、上限 200） | 200 `{"events":[AuditEvent]}` |
 
@@ -317,9 +317,11 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 ### 管理任務查詢
 
-傳入 `limit`、`cursor`、`status`、`reason_code` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這些參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
+傳入 `limit`、`cursor`、`status`、`reason_code`、`q`、`agent_id`、`from`、`before` 或 `view=statistics` 即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這些參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
 
 `status` 與 `reason_code` 分別精確比對任務狀態與原因。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status`、`reason_code` 或 `q` 回 400 `invalid_request`。
+
+`from`（含）與 `before`（不含）為 RFC 3339 時間，依任務建立時間篩選。`agent_id` 比對送件時的公司 Agent ID，省略涵蓋所有任務，`agent_id=` 只取沒有公司 Agent ID 的歷史任務。`view=statistics` 使用與統計相同的管理 grant，回傳 403 或 404 的條件與統計相同。[公司營運統計](#公司營運統計)
 
 清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
@@ -390,7 +392,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 | 方法與後綴 | 參數或用途 | 200 回應 |
 | --- | --- | --- |
-| GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`currency`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
+| GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`agent_id`、`currency`、`source`、`at_basis`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
 | POST `/projects/{project_id}/models/{model_id}/prices` | 新增不可變的價目版本。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
 | PUT `/projects/{project_id}/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
 | POST `/projects/{project_id}/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
@@ -405,7 +407,36 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 明細依 UTC `at` 遞減排序。同一時間依 task、來源、attempt、request 與路由序號排列。 `at_basis` 為成功費的 `charged`、帳本的 `reserved`、歷史或外部紀錄的 `attempt_claimed` 或 `task_created`。後兩者僅作參考時間。任一幣別篩選會保留可歸入該幣別的資料，省略以取得無幣別的歷史與外部紀錄。預設取 UTC 當月截至查詢時，換頁可沿用回傳的 `from` 和 `before`。 `totals` 按幣別彙總全部符合條件的紀錄，包含成功費、已回報 token、估計成本、預留、待對帳、缺失用量與外部 attempt 筆數。 `budgets` 提供目前週期的 Project、幣別、週期、估計成本、預留、門檻與警示狀態。成本投影只含帳務中繼資料。
 
+`agent_id`、`source` 與 `at_basis` 精確篩選 `entries` 和 `totals`。`agent_id=` 只取無公司 Agent ID 的歷史任務。`currency=unknown` 只取 `currency:null` 的帳務資料。預算依範圍、幣別及當期週期查詢。省略 `currency` 涵蓋全部幣別及未知資料。
+
 正式啟用硬上限前由宿主簽認價目、幣別、週期、門檻及每個 provider／model binding 的計費行為，確認供應商的計費上界涵蓋完整輸入（含工具宣告及訊息封裝），超界拒絕也符合該上界。核准的輸出欄位須限制所有會計價的輸出 token。硬上限計入帶價目快照的預留與結算，歷史未定價及外部收據保持未知。宿主先比對影子帳本和供應商用量並核對當期未決，再於舊版 Gateway 排空後切換硬上限。
+
+### 公司營運統計
+
+`GET /v1/admin/statistics` 使用管理 cookie、平台／Project 管理 Bearer 或可信內嵌管理身分。資料取有效管理 grant 的聯集，再與 `project_id`、`workspace_id` 篩選交集。Workspace 需同時指定 Project。只有 Workspace grant 的管理者可指定其 Project，結果涵蓋該 Project 內已授權的 Workspace。憑證無效回 401 `unauthenticated`，缺管理 grant 回 403 `forbidden`，查無或逾越範圍回 404 `not_found`，不合法的查詢參數回 400 `invalid_request`。
+
+| 查詢參數 | 語意 |
+| --- | --- |
+| `from`、`before` | 選填成對的 RFC 3339 起訖時間，含起點、不含終點，可帶時區偏移且精確至微秒。區間最長 90 日，終點須在 `observed_at` 以前或與其相同。省略時取最近七個完整 UTC 日。 |
+| `project_id`、`workspace_id` | 選填的授權範圍篩選。 |
+| `agent_id` | 選填的送件 Agent ID。帶 `agent_id=` 選取未記錄公司的歷史任務。 |
+| `currency` | 選填三碼大寫幣別，只篩選兩期帳務及當期預算。 |
+| `agent_limit`、`agent_offset` | 本期 Agent 排行頁長 1–200，預設 50。位移預設 0，最大 1000000000。後續頁沿用原篩選及回應的實際 `from`、`before`。 |
+
+`current` 與 `previous` 各回 `from`、`before`、`tasks`、`costs` 與 `availability`。前期緊鄰且等長。`scope` 回傳請求的範圍篩選，`{}` 表示使用所有有效管理 grant。`time_zone` 固定為 `UTC`，`observed_at` 為資料庫快照的觀測時間。每期金額與狀態皆依當次快照，可反映跨日領取、結案或後續對帳。
+
+- `tasks` 依 `created_at` 選取，每個 task ID 計一次。`success_rate` 為 `succeeded / (succeeded + failed)`，分母為零回 `null`。`active_workspaces` 去重後計算 `(project_id, workspace_id)`。
+- `first_wait` 用任務的首個 attempt（`lease_version=1`）計算領取減建立的毫秒數，以最近秩 `ceil(0.95 × sample_count)` 取 `p95_ms`。已領取但時間缺失或無效時增加 `missing_sample_count`，無樣本時 P95 回 `null`。`queued` 與 `oldest_queued_ms` 描述目前排隊件數與自上次進入排隊狀態起最長的等待時間，無排隊時回 `null`。
+- `costs` 按帳務 `at` 落入期間，並依 `currency`、`source`、`at_basis` 排序與分組。`entry_count` 與各金額、用量、待對帳件數採成本明細口徑。未知金額或用量回 `null`。`budgets` 依當期預算週期，在未選定 Workspace 且管理 grant 涵蓋整個 Project 時回傳。
+- `availability.tasks` 為 `available` 或 `empty`。`availability.first_wait` 依有效樣本及缺樣本區分 `available`（僅有有效）、`partial`（兩者皆有）、`unavailable`（只有缺樣本）、`empty`（皆無）。`availability.costs` 為 `empty`、`partial`（有未知幣別、缺用量或待對帳列）或 `available`。資料從 Gateway 持久層即時讀取，任務內容清除後仍可被彙總。
+- `available_groupings` 為 `day` 與 `agent`。`by_day` 依本期 UTC 日期遞增並填補零件數，起訖時間裁切至選取區間。`by_agent` 依本期件數遞減，再按 Agent ID 遞增，未記錄 Agent 的 `null` 同分時排在最後。僅有下一頁時回 `next_agent_offset`，分頁適用於 `by_agent`。
+
+| 下鑽目標 | 傳遞條件 |
+| --- | --- |
+| `GET /v1/admin/tasks` | 帶 `view=statistics`、原 `project_id`／`workspace_id`，以及點選期間或日期桶的 `from`／`before`。Agent 列使用該列 `agent_id`，`null` 使用空值。狀態圖可帶 `status`。 |
+| `GET /v1/admin/costs` | 帶原範圍、期間和 Agent 篩選。點選成本列時帶該列 `source`、`at_basis` 與 `currency`，`null` 幣別使用 `currency=unknown`。 |
+
+下鑽會重新驗證當前 grant。從明細回到統計時沿用原期間和篩選。 [回應 fixture](fixtures/admin-workbench/statistics.json) · [OpenAPI](openapi-v1.json)
 
 ### 實體資源池上限
 

@@ -127,6 +127,7 @@ func (g *Gateway) routes() {
 	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
+	g.mux.HandleFunc("GET /v1/admin/statistics", routeHandler(g.getAdminStatistics))
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
@@ -136,19 +137,25 @@ func (g *Gateway) routes() {
 }
 
 func (g *Gateway) route(pattern string, role Role, action string, handle endpoint) {
-	g.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		out, err := g.execute(r, role, action, handle)
+	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
+		return g.execute(r, role, action, handle)
+	}))
+}
+
+func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, err := handle(r)
 		if err != nil {
 			var fault *apiError
 			if !errors.As(err, &fault) {
-				log.Printf("gateway: %s failed (%T)", pattern, err)
+				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
 				fault = errInternal
 			}
 			writeError(w, fault)
 			return
 		}
 		writeReply(w, out)
-	})
+	}
 }
 
 func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint) (reply, error) {
