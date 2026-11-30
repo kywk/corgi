@@ -1,0 +1,420 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/whippet/corgi/runtime"
+)
+
+type bridge struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	cfg     config
+	gateway gatewayClient
+	store   *journalStore
+
+	mu            sync.Mutex // serializes Gateway control and changes to the journal
+	heartbeats    sync.WaitGroup
+	state         journal
+	stateFailed   bool
+	ready         bool
+	interval      time.Duration
+	remoteRunning bool
+	guard         *leaseGuard
+	assignment    *assignment
+	tools         *boundTools
+	discovering   bool
+	storing       bool
+	activeCalls   map[string]bool
+}
+
+func newBridge(parent context.Context, cfg config, store *journalStore, state journal) *bridge {
+	ctx, cancel := context.WithCancel(parent)
+	return &bridge{ctx: ctx, cancel: cancel, cfg: cfg, gateway: newGatewayClient(cfg), store: store,
+		state: state, activeCalls: make(map[string]bool)}
+}
+
+func (b *bridge) close() {
+	b.cancel()
+	b.heartbeats.Wait()
+	if b.guard != nil {
+		b.guard.stop()
+	}
+	if b.tools != nil && b.tools.mcp != nil {
+		b.tools.mcp.close(b.ctx)
+	}
+}
+
+func (b *bridge) save() fault {
+	if b.stateFailed {
+		return reclaimPending
+	}
+	if b.store.write(b.state) {
+		return ""
+	}
+	b.stateFailed = true
+	if b.guard != nil {
+		b.guard.stop()
+	}
+	return reclaimPending
+}
+
+func (b *bridge) checkIn(ctx context.Context) (any, fault) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stateFailed || b.storing {
+		return nil, reclaimPending
+	}
+	if b.ready {
+		if !b.done() {
+			if code := b.pulse(ctx); code != "" {
+				return nil, code
+			}
+		}
+		return b.readiness(), ""
+	}
+	beat, code := b.gateway.register(ctx, b.cfg.Capabilities)
+	if code == invalidRequest {
+		return nil, invalidState // A Gateway without the external registration contract.
+	}
+	if code != "" {
+		return nil, code
+	}
+	remote, code := b.checkBeat(beat)
+	if code != "" {
+		return nil, code
+	}
+	if code := b.recover(ctx, remote); code != "" {
+		return nil, code
+	}
+	b.ready = true
+	if code := b.pulse(ctx); code != "" {
+		b.ready = false
+		return nil, code
+	}
+	b.heartbeats.Add(1)
+	go b.heartbeatLoop(b.interval)
+	return b.readiness(), ""
+}
+
+func (b *bridge) readiness() any {
+	return map[string]any{"status": "ready", "node_id": b.cfg.NodeID, "contract_version": 1}
+}
+
+func (b *bridge) done() bool {
+	return b.state.Empty || b.state.Finish != nil && b.state.Finish.Confirmed
+}
+
+func (b *bridge) heartbeatLoop(interval time.Duration) {
+	defer b.heartbeats.Done()
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	for {
+		select {
+		case <-b.ctx.Done():
+			return
+		case <-timer.C:
+		}
+		b.mu.Lock()
+		if b.done() || b.stateFailed || b.ctx.Err() != nil {
+			b.mu.Unlock()
+			return
+		}
+		_ = b.pulse(b.ctx)
+		interval = b.interval
+		b.mu.Unlock()
+		timer.Reset(interval)
+	}
+}
+
+func (b *bridge) checkBeat(beat nodeBeat) (*assignment, fault) {
+	if beat.Agent.NodeID != b.cfg.NodeID || beat.Agent.Kind != "worker" ||
+		beat.Agent.Mode != "self_managed" || beat.Agent.ModelRoute != "external" {
+		return nil, invalidState
+	}
+	if !validHeartbeatInterval(beat.Interval) || len(beat.Assignments) > 1 {
+		return nil, gatewayUnavailable
+	}
+	b.interval = time.Duration(beat.Interval) * time.Second
+	if len(beat.Assignments) == 0 {
+		return nil, ""
+	}
+	a := &beat.Assignments[0]
+	if !validReceiptLease(*a) {
+		return nil, gatewayUnavailable
+	}
+	return a, ""
+}
+
+func (b *bridge) pulse(ctx context.Context) fault {
+	if code := b.expire(); code != "" {
+		return code
+	}
+	var leases []runtime.Lease
+	if b.active() {
+		leases = []runtime.Lease{b.state.Lease.Lease}
+	}
+	beat, code := b.gateway.heartbeat(ctx, leases, !b.ready)
+	if code != "" {
+		return code
+	}
+	remote, code := b.checkBeat(beat)
+	if code != "" {
+		return code
+	}
+	if b.state.Lease == nil {
+		if remote != nil && b.state.ClaimID == "" {
+			return reclaimPending
+		}
+		return ""
+	}
+	if remote != nil && !b.matchesLease(*remote) {
+		if code := b.stopWork("stale_lease"); code != "" {
+			return code
+		}
+		return reclaimPending
+	}
+	return b.observe(remote)
+}
+
+func (b *bridge) active() bool {
+	return b.guard != nil && b.state.StopReason == "" && b.guard.live()
+}
+
+func (b *bridge) matchesLease(a assignment) bool {
+	return b.state.Lease != nil && b.state.Lease.Lease == a.Lease && b.state.Lease.TaskID == a.TaskID
+}
+
+func (b *bridge) observe(remote *assignment) fault {
+	b.remoteRunning = remote != nil && !remote.CancelRequested && remote.ExpiresAt.After(time.Now())
+	switch {
+	case remote == nil:
+		return b.stopWork("stale_lease")
+	case remote.CancelRequested:
+		return b.stopWork(cancellationReason(remote.ReasonCode))
+	case !b.remoteRunning:
+		return b.stopWork("lease_expired")
+	}
+	if code := b.expire(); code != "" || b.state.StopReason != "" {
+		return code
+	}
+	if !b.validWork(*remote) || b.state.Lease.ProjectID != remote.ProjectID ||
+		b.state.Lease.WorkspaceID != remote.WorkspaceID || b.state.Lease.UserID != remote.UserID {
+		if code := b.stopWork("policy_revoked"); code != "" {
+			return code
+		}
+		return invalidState
+	}
+	if b.state.Lease.ExpiresAt.Equal(remote.ExpiresAt) {
+		return ""
+	}
+	b.guard.renew(remote.ExpiresAt)
+	if !b.guard.live() {
+		return b.stopWork("lease_expired")
+	}
+	b.state.Lease.ExpiresAt = remote.ExpiresAt.UTC()
+	return b.save()
+}
+
+func cancellationReason(reason string) string {
+	switch reason {
+	case "cancelled", "policy_revoked", "lease_expired":
+		return reason
+	default:
+		return "cancelled"
+	}
+}
+
+func (b *bridge) expire() fault {
+	if b.guard != nil && !b.guard.live() && b.state.StopReason == "" {
+		return b.stopWork("lease_expired")
+	}
+	return ""
+}
+
+func (b *bridge) stopWork(reason string) fault {
+	if b.guard != nil {
+		b.guard.stop()
+	}
+	if b.state.StopReason != "" {
+		return ""
+	}
+	b.state.StopReason = reason
+	return b.save()
+}
+
+func (b *bridge) validWork(a assignment) bool {
+	_, projectAllowed := b.cfg.Projects[a.ProjectID]
+	return validReceiptLease(a) && a.ModelRoute == "external" && !a.CancelRequested && a.ModelID == "" &&
+		a.ModelRequests == 0 && projectAllowed && identifier.MatchString(a.WorkspaceID) && identifier.MatchString(a.UserID) &&
+		slices.Contains(b.cfg.Capabilities, a.Capability) && a.Input != nil
+}
+
+func (b *bridge) recordLease(a assignment) fault {
+	lease := leaseOf(a)
+	b.state.Lease = &lease
+	b.guard = newLeaseGuard(b.ctx, lease.ExpiresAt)
+	b.remoteRunning = !a.CancelRequested && a.ExpiresAt.After(time.Now())
+	return b.save()
+}
+
+func (b *bridge) claim(ctx context.Context) (any, fault) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stateFailed {
+		return nil, reclaimPending
+	}
+	if !b.ready || b.state.Finish != nil {
+		return nil, invalidState
+	}
+	if b.state.Empty {
+		return map[string]string{"status": "empty"}, ""
+	}
+	if code := b.pulse(ctx); code != "" {
+		return nil, code
+	}
+	if b.state.StopReason != "" {
+		return nil, staleLease
+	}
+	if b.assignment == nil {
+		if code := b.acquire(ctx); code != "" {
+			return nil, code
+		}
+		if b.state.Empty {
+			return map[string]string{"status": "empty"}, ""
+		}
+	}
+	if code := b.prepareAssignment(ctx); code != "" {
+		return nil, code
+	}
+	if !b.active() {
+		return nil, staleLease
+	}
+	if !b.state.Offered {
+		b.state.Offered = true
+		if code := b.save(); code != "" {
+			return nil, code
+		}
+	}
+	a := b.assignment
+	return map[string]any{"status": "assigned", "assignment": publicAssignment{
+		TaskID: a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
+		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, Capability: a.Capability, Input: a.Input,
+		Background: a.Background, Tools: b.tools.specs, ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
+	}}, ""
+}
+
+func (b *bridge) acquire(ctx context.Context) fault {
+	if b.state.ClaimID == "" {
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return invalidState
+		}
+		b.state.ClaimID = "worker-" + hex.EncodeToString(random[:])
+		if code := b.save(); code != "" {
+			return code
+		}
+	}
+	a, code := b.gateway.claim(ctx, b.state.ClaimID)
+	if code != "" {
+		return code
+	}
+	if a == nil {
+		b.state.Empty = true
+		return b.save()
+	}
+	if !b.validWork(*a) {
+		return invalidState
+	}
+	b.assignment = a
+	return b.recordLease(*a)
+}
+
+func (b *bridge) prepareAssignment(ctx context.Context) fault {
+	if !b.active() {
+		return staleLease
+	}
+	if b.tools != nil {
+		return ""
+	}
+	if b.discovering {
+		return reclaimPending
+	}
+	b.discovering = true
+	a := *b.assignment
+	work, release := b.guard.bind(ctx)
+	b.mu.Unlock()
+	tools, code := discoverTools(work, b.cfg, a)
+	release()
+	b.mu.Lock()
+	b.discovering = false
+	b.tools = tools
+	if !b.active() {
+		return staleLease
+	}
+	if code == "" && tools.mcp != nil {
+		return b.pulse(ctx)
+	}
+	return code
+}
+
+type publicAssignment struct {
+	TaskID         string          `json:"task_id"`
+	AttemptID      string          `json:"attempt_id"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	ProjectID      string          `json:"project_id"`
+	WorkspaceID    string          `json:"workspace_id"`
+	Capability     string          `json:"capability"`
+	Input          json.RawMessage `json:"input"`
+	Background     string          `json:"background"`
+	Tools          []toolSpec      `json:"tools"`
+	ResumeInput    json.RawMessage `json:"resume_input,omitempty"`
+	PriorResultRef string          `json:"prior_result_ref,omitempty"`
+}
+
+func (b *bridge) ownedAttempt(id string) fault {
+	if b.stateFailed {
+		return reclaimPending
+	}
+	if !b.ready || !b.state.Offered || b.state.Lease == nil || b.state.Lease.AttemptID != id {
+		return notFound
+	}
+	return ""
+}
+
+func (b *bridge) status(ctx context.Context, id string) (any, fault) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if code := b.ownedAttempt(id); code != "" {
+		return nil, code
+	}
+	if b.done() {
+		return b.terminal(), ""
+	}
+	code := b.pulse(ctx)
+	if disk := b.expire(); disk != "" {
+		return nil, disk
+	}
+	if code == "" && b.state.StopReason == "stale_lease" && b.canReplayFinish() {
+		if code = b.submit(ctx); code == "" {
+			return b.terminal(), ""
+		}
+	}
+	if reason := b.state.StopReason; reason != "" {
+		return map[string]any{"attempt_id": id, "status": "cancelling", "reason_code": reason, "expires_at": b.state.Lease.ExpiresAt}, ""
+	}
+	if code != "" {
+		return nil, code
+	}
+	return map[string]any{"attempt_id": id, "status": "running", "expires_at": b.state.Lease.ExpiresAt}, ""
+}
+
+func (b *bridge) terminal() any {
+	return map[string]string{"attempt_id": b.state.Lease.AttemptID, "status": b.state.Finish.Status}
+}
