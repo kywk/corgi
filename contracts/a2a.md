@@ -49,6 +49,8 @@ mux.Handle(gateway.A2AAgentCardPath, app.Handler())
 
 RPC 使用 `Content-Type: application/json` 與 `A2A-Version: 1.0`。請求攜帶 `Authorization: Bearer <project_key>`。持有 Project key 的後端須先驗證使用者，再以 `X-Gateway-User-ID` 傳入其身分。內嵌宿主可在沒有 `Authorization` 標頭時以 `Config.Identity` 提供已驗證的 `RoleProject`、Project、Workspace 與使用者。
 
+RPC `params` 接受 camelCase 與 protobuf 原始的 snake_case 欄位名稱。同一物件內重複提供同一欄位會回 `-32602`，例如同時送出 `contextId` 和 `context_id`。回應使用 camelCase。`data` 與 `metadata` 內的自訂鍵按原名解析。 [ProtoJSON 欄位名稱](https://protobuf.dev/programming-guides/json/#field-names-as-json-keys)
+
 任務與對話識別碼的查詢受設定的 Project、Workspace、能力及目前使用者限制。A2A 僅查詢透過 A2A 建立的任務。查無任務或超出範圍時，直接操作回 JSON-RPC `-32001`。缺少或撤銷憑證回 HTTP `401`，角色或政策拒絕操作回 HTTP `403`。節點資訊與租約由既有 Gateway 流程管理，Agent Card 和 RPC 僅提供能力、任務狀態與結果參照。
 
 ## 呼叫方式

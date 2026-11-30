@@ -217,15 +217,3 @@ func a2aCallError(method string, err error) (int, *a2aRPCError) {
 	}
 	return status, &a2aRPCError{code, message}
 }
-
-func decodeA2AParams(raw json.RawMessage, dst any) error {
-	if len(raw) == 0 {
-		return nil
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if raw[0] != '{' || d.Decode(dst) != nil {
-		return invalid("Expected a valid params object")
-	}
-	return nil
-}
