@@ -67,6 +67,59 @@ func ea3Exec(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
+// Compare diagnostics and targeted claims while all scheduling facts are fixed.
+func TestPostgresSchedulingEligibility(t *testing.T) {
+	f := newPostgresFixture(t)
+	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
+	f.base = f.start()
+	policy := basicPolicy("qa")
+	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 10
+	f.project("alpha", policy, policy)
+	f.gatewayModel("alpha", true)
+	f.addAgent(testAgent, "work", routeGateway, 1)
+	f.assignAgent("alpha", "qa", testAgent)
+	key := f.key("alpha", RoleProject, "qa").Token
+	first := f.node("first", "managed", "alpha")
+	report := func(id, token string, ready []string) {
+		t.Helper()
+		f.want(200, "POST", "/nodes/"+id+"/heartbeat", token, "", map[string]any{"ready_model_ids": ready})
+	}
+	checkQueue := func(task, wantReason string) {
+		t.Helper()
+		response := f.want(200, "GET", "/admin/tasks/"+task+"/diagnostics", testAdmin, "", nil)
+		got := unpack[taskDiagnostic](t, response)
+		if got.Queue == nil || got.Queue.ReasonCode != wantReason {
+			t.Fatalf("queue for %s: got %+v, want reason %q", task, got.Queue, wantReason)
+		}
+	}
+	target := func(code int, node, token, requestID, task string) wireResponse {
+		t.Helper()
+		return f.want(code, "POST", "/nodes/"+node+"/claim", token, "",
+			map[string]string{"request_id": requestID, "task_id": task})
+	}
+
+	task := f.submit(key, taskInput("eligibility"))
+	report("first", first, []string{})
+	checkQueue(task, reasonModelNotReady)
+	target(204, "first", first, "not-ready", task)
+
+	report("first", first, []string{"assist"})
+	checkQueue(task, "")
+	claimed := unpack[map[string]assignment](t, target(200, "first", first, "ready", task))["assignment"]
+	if claimed.TaskID != task {
+		t.Fatalf("claimed %s, want %s", claimed.TaskID, task)
+	}
+
+	// The first node has no free slot and the second has no ready model.
+	// Capacity takes precedence even though the project still has a slot.
+	second := f.node("second", "managed", "alpha")
+	report("second", second, []string{})
+	queued := f.submit(key, taskInput("mixed-blockers"))
+	checkQueue(queued, reasonCapacity)
+	target(204, "first", first, "full", queued)
+	target(204, "second", second, "still-not-ready", queued)
+}
+
 func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy("qa")

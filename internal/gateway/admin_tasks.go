@@ -140,7 +140,7 @@ func scanAdminTask(row scanner) (taskState, error) {
 	return t, nil
 }
 
-type adminTaskViews map[string]*taskViewProject
+type adminTaskViews map[string]*schedulingProject
 
 func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
 	if op.authorize(Scope{t.ProjectID, t.WorkspaceID}, RolePlatformAdmin, RoleProjectAdmin) != nil {
@@ -155,7 +155,7 @@ func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
 		if err != nil {
 			return Task{}, err
 		}
-		view = &taskViewProject{project: project}
+		view = &schedulingProject{project: project}
 		views[t.ProjectID] = view
 	}
 	return view.taskView(op, t)
