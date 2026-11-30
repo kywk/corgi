@@ -61,7 +61,7 @@ func TestOpenAPIV1MatchesRoutes(t *testing.T) {
 
 func registeredV1Routes(t *testing.T) map[string]struct{} {
 	t.Helper()
-	packages, err := parser.ParseDir(token.NewFileSet(), "..", func(info fs.FileInfo) bool {
+	packages, err := parser.ParseDir(token.NewFileSet(), "../internal/gateway", func(info fs.FileInfo) bool {
 		return !strings.HasSuffix(info.Name(), "_test.go")
 	}, parser.SkipObjectResolution)
 	if err != nil {

@@ -6,6 +6,19 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 - 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
 - 公司 Agent 上線與回復：[消費端切換指南](docs/company-agent-cutover.md)
 
+## 原始碼導覽
+
+| 目錄或檔案 | 內容 |
+| --- | --- |
+| `gateway.go` | 宿主內嵌用的公開 Go API |
+| `internal/gateway/` | Gateway HTTP 路由、排程、資料存取、套件測試及 `migrations/` SQL 遷移 |
+| `cmd/` | 可執行程式入口：`gateway`、`node`、`worker-mcp` |
+| `runtime/` | 節點、Manager、Worker 與 MCP 用戶端共用的 Go 套件 |
+| `ui/` | 管理前台、Starter 與共用設計元件 |
+| `contracts/`、`integration/` | 對外協定與 OpenAPI 契約測試、跨程序整合測試 |
+| `docs/`、`deploy/` | 設計與操作文件、部署設定與腳本 |
+| `examples/`、`skills/` | 宿主與 Worker 整合範例、Worker 技能 |
+
 ## 消費端快速入門
 
 先由平台管理者建立 `notes-summary`、分配給目標 Project 的 `qa` Workspace，並為該 Workspace 核發 Project key。受管 Agent 另需完成 Project 模型設定及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-workspace-分配)
