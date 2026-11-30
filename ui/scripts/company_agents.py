@@ -188,7 +188,10 @@ def run(browser, url, admin_token, screenshots):
     expect(project_row).to_contain_text("平台設定")
     expect(button(project, customize_button)).to_have_count(0)
     project_row.get_by_text("檢視設定", exact=True).click()
-    expect(project_row.get_by_text("沿用平台 Skill", exact=True)).to_be_visible()
+    skill_sources = project_row.get_by_role("region", name="Skill", exact=True)
+    expect(skill_sources.get_by_text("委派已關閉", exact=True)).to_be_visible()
+    effective = skill_sources.locator("dt").filter(has_text="目前生效").locator("+ dd")
+    expect(effective.get_by_role("listitem")).to_have_text(["screen", "summarize"])
     expect(project_row.get_by_text("Follow the platform workflow.", exact=True)).to_be_visible()
 
     link(platform, "公司 Agent").click()
