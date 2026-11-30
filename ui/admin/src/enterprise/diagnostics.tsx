@@ -9,6 +9,7 @@ import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import { auditRoles, hasGrant, taskRoles } from './model';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
+import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 
 const pageSize = 50;
@@ -97,6 +98,11 @@ function taskQuery(query: URLSearchParams) {
     q: metadata(query.get('q')),
     status: status && Object.hasOwn(taskStatusLabels, status) ? status as GatewayTask['status'] : undefined,
     reason_code: metadata(query.get('reason_code')),
+    ...agentFilterQuery(agentFilter(query)),
+    from: query.get('from') || undefined,
+    before: query.get('before') || undefined,
+    view: query.get('view') === 'statistics' ? 'statistics' as const : undefined,
+    return_to: overviewReturn(query),
   };
 }
 
@@ -121,10 +127,11 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
   project?: string; workspace?: string; resources: EnterpriseResources; filters: ReturnType<typeof taskQuery>;
   cursor?: string; focusTask: RefObject<string | null>; onAccessLost: () => void;
 }) {
-  const { q, status, reason_code: reason } = filters;
+  const { q, status, reason_code: reason, agent_id: agent, unassigned, from, before, view, return_to: returnTo } = filters;
+  const agentId = unassigned ? '' : agent;
   const read = useCallback((signal: AbortSignal) => resources.tasks({
-    project: project ?? '', workspace, status: status ?? '', query: q ?? '', reason, cursor, limit: pageSize,
-  }, signal), [resources, project, workspace, status, q, reason, cursor]);
+    project: project ?? '', workspace, status: status ?? '', query: q ?? '', reason, agentId, from, before, view, cursor, limit: pageSize,
+  }, signal), [resources, project, workspace, status, q, reason, agentId, from, before, view, cursor]);
   const result = useAdminRead(read, pollMs);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const scope = { project_id: project, workspace_id: workspace };
@@ -133,13 +140,18 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     window.location.hash = adminHref('tasks', { query: {
-      ...scopedQuery(scope), q: metadata(field(values, 'q')), status: field(values, 'status'), reason_code: field(values, 'reason_code'),
+      ...shared, q: metadata(field(values, 'q')), status: field(values, 'status'), reason_code: field(values, 'reason_code'),
     } });
   }
   if (denied) return null;
   return <>
+    <OverviewBackLink href={returnTo} />
     <PageHeader title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。"
       actions={<Button disabled={result.loading} onClick={result.reload}>重新整理任務</Button>} />
+    {view === 'statistics' ? <p className="ag-hint">
+      依 UTC 建立時間篩選{from ? `，自 ${utcBoundary(from)}（含）` : ''}{before ? ` 至 ${utcBoundary(before)}（不含）` : ''}
+      {agentId !== undefined ? <> · Agent <code>{agentId || '未指定'}</code></> : null}
+    </p> : null}
     <search><form aria-label="任務篩選" className="admin-filter-bar enterprise-filters" method="get" action="#tasks" onSubmit={apply}>
       <TextField label="搜尋任務" type="search" name="q" defaultValue={q} placeholder="任務 ID、能力或 Workspace" {...metadataField} />
       <Field label="任務狀態">{control => <select {...control} name="status" defaultValue={status ?? ''}>
@@ -166,8 +178,8 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
           <td><code>{task.project_id}</code><code className="admin-subline">{task.workspace_id}</code></td>
           <td><DateTime value={task.updated_at} /></td>
         </tr>)}</tbody>
-      </DataTable> : result.data ? <EmptyState title={q || status || reason ? '沒有符合條件的任務' : '此範圍尚無任務'}
-        text={q || status || reason ? '調整篩選條件或選擇其他已授權範圍。' : '宿主送出任務後，進度會在此更新。'} heading="h3" /> : null}
+      </DataTable> : result.data ? <EmptyState title={q || status || reason || view ? '沒有符合條件的任務' : '此範圍尚無任務'}
+        text={q || status || reason || view ? '調整篩選條件或選擇其他已授權範圍。' : '宿主送出任務後，進度會在此更新。'} heading="h3" /> : null}
       <CursorLinks cursor={cursor} next={result.data?.next_cursor} loading={result.loading} failure={result.failure}
         count={result.data?.tasks.length} href={next => adminHref('tasks', { query: { ...shared, cursor: next } })} />
     </Panel>

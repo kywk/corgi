@@ -1,0 +1,384 @@
+.company-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  min-inline-size: 0;
+}
+
+.company-overview .ag-panel {
+  min-inline-size: 0;
+}
+
+.overview-query {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.overview-query .ag-field {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  max-inline-size: 20rem;
+}
+
+.overview-query .ag-input,
+.overview-query .button {
+  min-block-size: 44px;
+}
+
+.overview-reset,
+.overview-back {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+}
+
+.overview-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-context > * {
+  overflow-wrap: anywhere;
+}
+
+.overview-section-note,
+.overview-availability {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-availability {
+  color: var(--ink);
+  background: var(--subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+}
+
+.overview-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.overview-kpis > div {
+  min-inline-size: 0;
+  padding: 16px 20px;
+}
+
+.overview-kpis > div + div {
+  border-inline-start: 1px solid var(--line);
+}
+
+.overview-kpis dt {
+  font-weight: 650;
+}
+
+.overview-kpis dd {
+  margin: 0;
+}
+
+.overview-kpi-value {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-size: 2.5rem;
+  font-weight: 720;
+  line-height: 1.2;
+  margin-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.overview-kpi-value[data-text] {
+  font-size: 1.25rem;
+  margin-block: 12px;
+}
+
+.overview-kpis small {
+  display: block;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-drill {
+  text-underline-offset: .16em;
+}
+
+.overview-trend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.overview-trend-row.with-pending {
+  grid-template-columns: minmax(0, 2.5fr) minmax(15rem, 1fr);
+}
+
+.overview-trend {
+  margin: 0;
+}
+
+.overview-trend figcaption {
+  max-inline-size: 65ch;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-trend figcaption span {
+  display: block;
+}
+
+.overview-legend {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 8px;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-key {
+  inline-size: 16px;
+  block-size: 12px;
+}
+
+.overview-bar {
+  background: var(--blue);
+  border: 1px solid var(--blue);
+}
+
+.overview-chart {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: auto clamp(9rem, 18vw, 14rem) auto;
+  gap: 8px 12px;
+  margin-block-start: 12px;
+  color: var(--muted);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-axis-unit,
+.overview-scale {
+  text-align: end;
+}
+
+.overview-axis-unit {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.overview-scale,
+.overview-plot {
+  position: relative;
+}
+
+.overview-gridline {
+  position: absolute;
+  inset-inline: 0;
+  border-block-end: 1px solid var(--line);
+}
+
+.overview-scale {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: space-between;
+  margin-block: -.75em;
+  min-inline-size: 3ch;
+}
+
+.overview-bars,
+.overview-chart-dates {
+  display: grid;
+}
+
+.overview-bars {
+  position: absolute;
+  inset: 0;
+}
+
+.overview-bar-slot {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  padding-inline: min(.25vw, 3px);
+}
+
+.overview-bar {
+  flex: 0 1 2rem;
+  min-inline-size: 0;
+  min-block-size: 1px;
+  border-radius: 2px 2px 0 0;
+}
+
+.overview-chart .overview-bar[data-value="zero"] {
+  min-block-size: 2px;
+}
+
+.overview-chart .overview-bar[data-value="unknown"],
+.overview-key {
+  background: transparent;
+  border: 0;
+  border-block-end: 2px dashed var(--muted);
+  border-radius: 0;
+}
+
+.overview-chart-dates {
+  grid-column: 2;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.overview-chart-dates[data-dense] [data-edge="first"] {
+  justify-self: start;
+}
+
+.overview-chart-dates[data-dense] [data-edge="last"] {
+  justify-self: end;
+}
+
+.overview-daily {
+  margin-block-start: 12px;
+  border-block-start: 1px solid var(--line);
+}
+
+.overview-daily summary {
+  align-content: center;
+  min-block-size: 44px;
+  inline-size: fit-content;
+  color: var(--blue);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.overview-table .ag-table :is(th, td).overview-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview-ranking .ag-table {
+  min-inline-size: 40rem;
+}
+
+.overview-ranking .ag-table th:first-child {
+  min-inline-size: 8rem;
+}
+
+.overview-costs .ag-table {
+  min-inline-size: 62rem;
+}
+
+.overview-costs .ag-table td:nth-child(2) {
+  white-space: nowrap;
+}
+
+.overview-budget .ag-table {
+  min-inline-size: 50rem;
+}
+
+.overview-table :is(code, small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.overview-table small,
+.overview-pending small {
+  display: block;
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.overview-pending {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.overview-pending li {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.overview-pending li + li {
+  margin-block-start: 12px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--line);
+}
+
+@media (max-width: 1160px) {
+  .overview-trend-row.with-pending {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 840px) {
+  .overview-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .overview-kpis > div:nth-child(n+3) {
+    border-block-start: 1px solid var(--line);
+  }
+
+  .overview-kpis > div:nth-child(odd) {
+    border-inline-start: 0;
+  }
+
+  .overview-kpi-value {
+    font-size: 2rem;
+  }
+}
+
+@media (max-width: 500px) {
+  .company-overview {
+    gap: 16px;
+  }
+
+  .overview-query .ag-field {
+    max-inline-size: none;
+  }
+
+  .overview-kpis > div {
+    padding: 12px;
+  }
+
+  .overview-drill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: end;
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .overview-kpi-value .overview-drill,
+  .overview-pending .overview-drill {
+    justify-content: start;
+  }
+
+  .overview-chart-dates span:not([data-edge]) {
+    visibility: hidden;
+  }
+}
+
+@media (forced-colors: active) {
+  .overview-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border-color: CanvasText;
+  }
+
+  .overview-chart .overview-bar[data-value="unknown"] {
+    border-block-end-color: CanvasText;
+  }
+}

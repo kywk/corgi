@@ -6,16 +6,17 @@ import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '.
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import type { CostBudgetAlert, CostEntry, CostQuery, CostReport, CostTotals } from './model';
+import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 
 const numbers = new Intl.NumberFormat('zh-TW');
 const microsPerMinor = 1_000_000n;
 
-function count(value: string | null) {
+export function count(value: string | null) {
   return value === null ? '未知' : numbers.format(BigInt(value));
 }
 
-function money(value: string | null, currency: string | null, micros = false) {
+export function money(value: string | null, currency: string | null, micros = false) {
   if (value === null || currency === null) return '未知';
   if (!micros) return `${currency} ${count(value)}`;
   const amount = BigInt(value);
@@ -24,18 +25,21 @@ function money(value: string | null, currency: string | null, micros = false) {
 }
 
 const dates = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'medium', timeZone: 'UTC' });
-function period(start: string, end: string) {
+export function period(start: string, end: string) {
   return `${dates.format(new Date(start))} 至 ${dates.format(new Date(end))}`;
 }
 
-const budgetLabels: Record<CostBudgetAlert['status'], [string, BadgeTone]> = {
+export const budgetLabels: Record<CostBudgetAlert['status'], [string, BadgeTone]> = {
   normal: ['正常', 'success'],
   warning: ['達警示門檻', 'active'],
   shadow_limit_reached: ['影子模式已達上限', 'active'],
   hard_limit_reached: ['已達硬上限', 'danger'],
 };
-const sourceLabels: Record<CostEntry['source'], string> = {
+export const sourceLabels: Record<CostEntry['source'], string> = {
   task_fee: '成功任務費', managed_model: '受管模型', legacy_model: '歷史模型收據', external: '外部出口',
+};
+export const atBasisLabels: Record<CostEntry['at_basis'], string> = {
+  charged: '收費時間', reserved: '預留時間', attempt_claimed: '領取時間（參考）', task_created: '建立時間（參考）',
 };
 const reasonLabels: Record<string, string> = {
   usage_unreported: '供應商未回報完整 token',
@@ -56,7 +60,7 @@ const stateLabels: Record<CostEntry['state'], [string, BadgeTone]> = {
   unknown: ['未知', 'neutral'],
 };
 
-function BudgetAlerts({ budgets }: { budgets: CostBudgetAlert[] }) {
+export function BudgetAlerts({ budgets }: { budgets: CostBudgetAlert[] }) {
   return <Panel title="目前 Project 預算" flush>
     <DataTable caption="目前 Project 預算與警示">
       <thead><tr>
@@ -116,7 +120,7 @@ function CostDetails({ entries }: { entries: CostEntry[] }) {
         <td>
           <strong>{sourceLabels[row.source]}</strong>
           <small className="admin-subline"><DateTime value={row.at} />
-            {row.at_basis === 'attempt_claimed' || row.at_basis === 'task_created' ? '（參考時間）' : ''}</small>
+            {row.at_basis ? ` · ${atBasisLabels[row.at_basis]}` : null}</small>
           {row.attempt_id ? <small className="admin-subline">{row.attempt_id}</small> : null}
           {row.request_id ? <small className="admin-subline">{row.request_id}
             {row.route_attempt ? ` · 第 ${row.route_attempt} 次 ${row.route_key}` : ''}</small> : null}
@@ -139,7 +143,7 @@ function CostDetails({ entries }: { entries: CostEntry[] }) {
   </DataTable>;
 }
 
-function queryDate(date: string) {
+export function queryDate(date: string) {
   return date.length === 10 ? `${date}T00:00:00Z` : date || undefined;
 }
 
@@ -155,18 +159,26 @@ export function CostPage({ read, route, scope, onAccessLost }: {
   const before = route.query.get('before') ?? '';
   const offset = route.query.get('offset') ?? '';
   const windowEnd = route.query.get('window_end') ?? '';
+  const agentId = agentFilter(route.query);
+  const source = route.query.get('source') as CostQuery['source'] | null;
+  const atBasis = route.query.get('at_basis') as CostQuery['at_basis'] | null;
+  const returnTo = overviewReturn(route.query);
+  const all = route.query.has('all') ? '1' : undefined;
+  const shared = { ...scopeQuery(scope), all, ...agentFilterQuery(agentId), source: source ?? undefined,
+    at_basis: atBasis ?? undefined, return_to: returnTo };
   const readReport = useCallback((signal: AbortSignal) => read({
-    project_id, workspace_id, currency: currency || undefined, from: queryDate(from),
-    before: queryDate(windowEnd || before), offset: offset || undefined,
-  }, signal), [read, project_id, workspace_id, currency, from, before, offset, windowEnd]);
+    project_id, workspace_id, agent_id: agentId, currency: currency || undefined, from: queryDate(from),
+    before: queryDate(windowEnd || before), source: source ?? undefined, at_basis: atBasis ?? undefined, offset: offset || undefined,
+  }, signal), [read, project_id, workspace_id, agentId, currency, from, before, source, atBasis, offset, windowEnd]);
   const result = useAdminRead(readReport);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const report = result.data;
   const page = (position: number) => adminHref('costs', {
-    query: { ...scopeQuery(scope), currency, from, before, offset: String(position), window_end: report?.before },
+    query: { ...shared, currency, from, before, offset: String(position), window_end: report?.before },
   });
   if (denied) return null;
   return <>
+    <OverviewBackLink href={returnTo} />
     <PageHeader title="成本與預算" description="金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。" />
     <Panel title="查詢期間">
       <form className="admin-pool-lookup enterprise-filters" key={JSON.stringify([currency, from, before])}
@@ -174,15 +186,21 @@ export function CostPage({ read, route, scope, onAccessLost }: {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
           window.location.hash = adminHref('costs', { query: {
-            ...scopeQuery(scope), currency: field(values, 'currency').toUpperCase(), from: field(values, 'from'), before: field(values, 'before'),
+            ...shared, currency: currency === 'unknown' ? currency : field(values, 'currency').toUpperCase(),
+            from: field(values, 'from'), before: field(values, 'before'),
           } });
         }}>
         <TextField label="起始日（UTC）" type="date" name="from" defaultValue={from.slice(0, 10)} />
         <TextField label="結束日（UTC，不含）" type="date" name="before" defaultValue={before.slice(0, 10)} />
-        <TextField label="幣別" name="currency" placeholder="全部" pattern="[A-Za-z]{3}" maxLength={3} defaultValue={currency} />
+        {currency === 'unknown' ? <p>幣別未記錄</p>
+          : <TextField label="幣別" name="currency" placeholder="全部" pattern="[A-Za-z]{3}" maxLength={3} defaultValue={currency} />}
         <Button type="submit">查詢</Button>
       </form>
-      {report ? <p className="ag-hint">資料期間 {period(report.from, report.before)}（UTC）</p> : null}
+      {agentId !== undefined || source || atBasis ? <p className="ag-hint">
+        {[agentId !== undefined ? `Agent ${agentId || '未指定'}` : null, source && Object.hasOwn(sourceLabels, source) && sourceLabels[source],
+          atBasis && Object.hasOwn(atBasisLabels, atBasis) && atBasisLabels[atBasis]].filter(Boolean).join(' · ')}
+      </p> : null}
+      {report ? <p className="ag-hint">資料期間 {utcBoundary(report.from)} 至 {utcBoundary(report.before)}（UTC，含起點、至終點前）</p> : null}
       <ReadFeedback resource={result} label="成本與預算" />
     </Panel>
     {report?.budgets.length ? <BudgetAlerts budgets={report.budgets} /> : null}

@@ -15,6 +15,8 @@ import { CostPage } from './costs';
 import { AuditSearchPage, DiagnosticsPage } from './diagnostics';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabels, sessionKey, taskRoles } from './model';
 import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace } from './model';
+import { OverviewPage } from './overview';
+import { overviewScopeFilters } from './overview-links';
 import { releaseTargetEnabled } from './release-api';
 import { AuditRevision, GovernedCatalog } from './releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './scoped-client';
@@ -22,7 +24,7 @@ import { WorkflowPage } from './workflows';
 
 type MenuPage = Exclude<AdminPage, 'scope'>;
 const menu: readonly { label: string; pages: readonly (readonly [MenuPage, string])[] }[] = [
-  { label: '治理', pages: [['projects', 'Projects'], ['company-agents', '公司 Agent']] },
+  { label: '治理', pages: [['overview', '公司概況'], ['projects', 'Projects'], ['company-agents', '公司 Agent']] },
   { label: '維運', pages: [['nodes', '執行節點'], ['tasks', 'Agent 任務'], ['workflows', '工作流程']] },
   { label: '查證', pages: [['audit', '稽核紀錄'], ['costs', '成本與預算']] },
 ] as const;
@@ -34,6 +36,7 @@ function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope)
     case 'scope': return true;
     case 'company-agents':
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
+    case 'overview':
     case 'projects':
     case 'costs': return canList(session.grants, managementRoles, scope);
     case 'tasks':
@@ -100,7 +103,7 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   const projects = useAdminRead(readProjects);
   const isGlobalPage = route.page === 'company-agents' || route.page === 'nodes';
   const project = isGlobalPage ? undefined : requestedProject ||
-    (!route.query.has('all') && route.page !== 'projects' && projects.data?.length === 1 ? projects.data[0].id : undefined);
+    (!route.query.has('all') && route.page !== 'projects' && route.page !== 'overview' && projects.data?.length === 1 ? projects.data[0].id : undefined);
   const workspace = isGlobalPage ? undefined : route.scope.workspace_id;
   const scope = { project_id: project, workspace_id: workspace };
   const readWorkspaces = useCallback((signal: AbortSignal) => resources.workspaces(project!, signal), [resources, project, workspace]);
@@ -136,23 +139,31 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
     const current = route.page;
     const nextPage = current === 'company-agents' || current === 'nodes' ? 'projects' : current;
     const page = pageAllowed(nextPage, session, next) ? nextPage : 'scope';
+    if (page === 'overview') {
+      window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...overviewScopeFilters(route.query) } });
+      return;
+    }
     window.location.hash = next.project_id ? entryHref(page, next, session) : adminHref(page, { query: { all: '1' } });
   }
 
   const headerScope = invalidScope ? {} : scope;
+  const projectOptions = (projects.data ?? []).filter(item =>
+    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: item.id }));
+  const workspaceOptions = (workspaces.data ?? []).filter(item =>
+    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: project, workspace_id: item.id }));
   const grantScopeKey = JSON.stringify([scope.project_id, scope.workspace_id]);
   return <ConsoleShell className="enterprise-console"
     brand={<a href={adminHref('scope', { query: scopeQuery(headerScope) })} className="corgi-brand"><CorgiMark /><span>Corgi<small>Agent Gateway</small></span></a>}
     navigation={visibleMenu.map(group => <div key={group.label} className="enterprise-nav-group">
       <span>{group.label}</span>
       {group.pages.map(([page, label]) => <a key={page} href={entryHref(page, headerScope, session)}
-        aria-current={route.page === page && !needsScope ? 'page' : undefined}><NavIcon name={page} />{label}</a>)}
+        aria-current={route.page === page && !needsScope ? 'page' : undefined}><NavIcon name={page === 'overview' ? 'costs' : page} />{label}</a>)}
     </div>)}>
     <header className="enterprise-header">
       <div className="enterprise-deployment"><span className="ag-hint">目前部署</span>
         <strong>{mode ?? `${window.location.host}${new URL('.', window.location.href).pathname}`}</strong>
       </div>
-      <ScopePicker scope={headerScope} projects={projects.data ?? []} workspaces={workspaces.data ?? []}
+      <ScopePicker scope={headerScope} projects={projectOptions} workspaces={workspaceOptions}
         workspaceLoading={workspaces.loading} onChange={changeScope} />
       <div className="enterprise-identity">
         <div><strong>{visibleRoles.map(role => roleLabels[role]).join('、') || roleLabels[session.role]}</strong>
@@ -230,6 +241,8 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     (!fullProject || (route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
+  if (route.page === 'overview') return <OverviewPage resources={resources} route={route} scope={scope} session={session}
+    onAccessLost={onAccessLost} />;
   if (route.page === 'costs') return resources.costs
     ? <CostPage read={resources.costs} route={route} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前無成本資料" />;
