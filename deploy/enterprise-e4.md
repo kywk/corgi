@@ -4,7 +4,7 @@
 
 ## 監控與告警
 
-獨立 Gateway 預設關閉監控。經簽認後，在核准的監控網路設定 `GATEWAY_METRICS_ADDR` 與 `GATEWAY_METRICS_TOKEN`。權杖與管理權杖分開，長度至少 32 bytes 且不含空白。收集器以 Bearer 權杖讀取獨立監聽器的 `GET /metrics`。同主機可綁定 loopback，跨主機由私用 TLS 入口轉送。公開 Gateway 的 HTTP 入口維持原路由，監控入口與權杖由維運人員管理。內嵌宿主可啟用 `Config.Metrics`，在受保護的監聽器掛載 `MetricsHandler()`。
+獨立 Gateway 預設關閉監控。經簽認後，在核准的監控網路設定 `GATEWAY_METRICS_ADDR` 與 `GATEWAY_METRICS_TOKEN`。權杖與管理憑證分開，長度至少 32 bytes 且不含空白。收集器以 Bearer 權杖讀取獨立監聽器的 `GET /metrics`。同主機可綁定 loopback，跨主機由私用 TLS 入口轉送。監控入口與權杖由維運人員管理。內嵌宿主可用 `OpenWithMetrics(ctx, cfg, admin)` 啟用收集，在受保護的監聽器掛載 `MetricsHandler()`。
 
 ```yaml
 rule_files: [enterprise-e4-alerts.example.yml]
@@ -29,14 +29,15 @@ scrape_configs:
 | `http_requests_total`、`http_request_duration_seconds` | 以狀態類別計算 HTTP 錯誤率，並以路由直方圖算 p95。HTTP 5xx 為服務錯誤，204 領件為正常空佇列回應。A2A 的 HTTP 統計採傳輸層狀態。 |
 | `db_connections`、`db_connection_limit`、`db_pool_wait_total`、`db_pool_wait_seconds_total` | 每個 Gateway 的 Go 連線池狀態與累計等待。觀察飽和時一起查看使用中連線及等待增量。 |
 | `db_advisory_lock_acquire_duration_seconds`、`db_advisory_lock_errors_total` | 取得共用交易鎖的延遲包含 PostgreSQL 往返。與 Go 連線池等待及 E0 的 PostgreSQL 端鎖等待取樣對照。 |
-| `export_backlog_available`、`export_backlog_events` | 使用 E3 持久 checkpoint 後尚未確認的事件數。來源未接上或讀取失敗時 availability 為 `0`，實際取得事件數時才輸出 backlog gauge。 |
+| `export_backlog_available`、`export_backlog_events` | 加總各有效 E3 checkpoint 的待送事件數。讀取失敗時 availability 為 `0`。快照可讀且沒有待送事件時，backlog 為 `0`。 |
 
-E1–E3 合入後，將 `MetricsConfig.ExportBacklog` 接到 E3 的持久外送介面。依有效 checkpoint 的 Project／Workspace 與篩選條件計算 `acknowledged_id` 後真正待送的事件，並加總為全域筆數。計算時沿用 E3 的保存與過期行為，事件 ID 的差值會包含缺號及其他範圍事件。
+佇列與外送積壓是共用資料庫的全域快照，跨實例取最大值。每個 checkpoint 依自身的 Project／Workspace 與事件篩選條件，計數 `acknowledged_id` 之後仍在外送保存期內的事件。已交付但尚未 ACK 的事件仍計入。同一事件屬於兩個訂閱時各計一次。
 
 範例規則使用合成門檻，涵蓋佇列、派工、租約、HTTP、資料庫及匯出。正式上線前，用簽認過的負載、p95、接收者與通知時程替換範例值，再驗證整合環境可觸發及解除告警。[告警規則範例](enterprise-e4-alerts.example.yml) · [Prometheus 規則文件](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 
 ```sh
 promtool check rules deploy/enterprise-e4-alerts.example.yml
+promtool test rules integration/baseline/alerts.test.yml
 ```
 
 ## 本機雙實例升級與隔離還原
@@ -46,7 +47,7 @@ promtool check rules deploy/enterprise-e4-alerts.example.yml
 ```sh
 reports=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
 ./integration/baseline/run.sh ea4 "$reports/rehearsal" \
-  -duration 16s -large-rate 12 -small-rate 2 -workers 2 \
+  -duration 20s -large-rate 12 -small-rate 2 -workers 2 \
   -work-time 150ms -drain-timeout 25s
 ```
 
@@ -55,13 +56,13 @@ reports=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
 3. 清空負載後，用 `pg_dump` 保留合成資料。送出一筆備份後檢查點並記下模擬故障時間，停止來源容器。將備份在另一個內部網路用 `pg_restore` 還原到新 PostgreSQL cluster 與 volume。
 4. 使用與備份對應的合成加密金鑰開啟還原後的 Gateway。經 HTTP 讀取兩筆已結算歷史，再執行新的受管模型請求，由內部合成 provider 驗證解密取得的憑證。驗證備份後檢查點未出現在還原庫。所有資源、備份暫存檔與本次映像隨流程清理。
 
-查閱 `upgrade.json` 的來源／候選 SHA、`workload`、`upgrade.http` 各階段 p95、`upgrade.mixed_small_claims_while_large_queued`、`probe_settlement_verified` 與 `issues`。命令失敗時查 `upgrade.log` 及 stderr。`restore.json` 記錄最後一筆可復原的合成檢查點與模擬故障時間差（RPO），以及從模擬故障到歷史與模型驗證完成的時間（RTO）。時間包含受控停止及還原環境啟動。保存報告和實際指令，以同規格主機及 Docker 資源重跑。
+查閱 `upgrade.json` 的來源／候選 SHA、`workload`、`upgrade.http` 各階段 p95、`upgrade.mixed_small_claims_while_large_queued`、`upgrade.export_backlog_events`、`probe_settlement_verified` 與 `issues`。積壓驗證使用隔離測試庫中一筆限域 checkpoint。命令失敗時查 `upgrade.log` 及 stderr。`restore.json` 記錄最後一筆可復原的合成檢查點與模擬故障時間差（RPO），以及從模擬故障到歷史與模型驗證完成的時間（RTO）。時間包含受控停止及還原環境啟動。保存報告和實際指令，以同規格主機及 Docker 資源重跑。
 
 ## 正式演練待簽認
 
 | 項目 | 簽認內容 |
 | --- | --- |
 | 容量與告警 | 平台與 SRE 確認負載、服務目標、樣本視窗、各項門檻及通知對象。 |
-| 雙版本升級 | 整合後選定 E1–E3 SHA，確認遷移向後相容。舊實例退出後，再另案移除舊欄位。先摘除單台入口，等待在途 HTTP 完成。驗證仍在運作的 Worker 可由剩餘實例續租、領件與結算。 |
+| 雙版本升級 | 以待上線版本核對遷移向後相容。舊實例退出後，再另案移除舊欄位。先摘除單台入口，等待在途 HTTP 完成。驗證仍在運作的 Worker 可由剩餘實例續租、領件與結算。 |
 | 備份與還原 | 資安、平台與 SRE 簽認備份、對應加密金鑰與實測 RPO／RTO。核對可復原的歷史、模型及帳務。 |
 | 站點主機 | 由獲授權的操作者安排變更時段、入口調整、分批升級及復原步驟。 |

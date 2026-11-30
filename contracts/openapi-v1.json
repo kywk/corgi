@@ -808,7 +808,7 @@
         "tags": ["管理登入"],
         "summary": "建立管理 session",
         "operationId": "loginAdminSession",
-        "description": "以部署時設定的平台管理者 token 登入，供同源瀏覽器使用。",
+        "description": "同源瀏覽器可使用原平台 token，或使用具名緊急憑證及理由登入。",
         "security": [],
         "requestBody": {
           "required": true,
@@ -849,7 +849,7 @@
         ],
         "responses": {
           "200": {
-            "description": "目前驗證通過的管理角色。",
+            "description": "目前已驗證的 actor、有效授權及前端顯示用角色。",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -886,6 +886,188 @@
           },
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/session/oidc": {
+      "get": {
+        "tags": ["管理登入"],
+        "summary": "導向企業登入",
+        "description": "瀏覽器整頁導向此入口。由 Gateway 開始 Authorization Code 與 S256 PKCE 流程。",
+        "operationId": "startAdminOIDC",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/AdminOrigin"},
+          {
+            "name": "return_to",
+            "in": "query",
+            "required": false,
+            "description": "URL 編碼的管理頁 hash，可省略。",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "導向設定的 IdP。",
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {"type": "string", "format": "uri-reference"}
+              },
+              "Set-Cookie": {
+                "required": true,
+                "description": "HttpOnly、SameSite=Lax 的一次性瀏覽器綁定 cookie。",
+                "schema": {"type": "string"}
+              },
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"}
+        }
+      }
+    },
+    "/v1/admin/session/oidc/callback": {
+      "get": {
+        "tags": ["管理登入"],
+        "summary": "完成企業登入",
+        "description": "由 IdP 以查詢參數回呼。驗證瀏覽器綁定、state、ID Token 與核准群組。",
+        "operationId": "finishAdminOIDC",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/AdminOrigin"},
+          {
+            "name": "state",
+            "in": "query",
+            "required": true,
+            "description": "Gateway 發給 IdP 的一次性 state。",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "code",
+            "in": "query",
+            "required": false,
+            "description": "IdP 核發的 Authorization Code。",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "iss",
+            "in": "query",
+            "required": false,
+            "description": "IdP 回傳的 issuer，提供時須精確相符。",
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "error",
+            "in": "query",
+            "required": false,
+            "description": "IdP 拒絕授權時的代碼。",
+            "schema": {"type": "string"}
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "設定具名管理 cookie，返回公開部署根與原 hash。",
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {"type": "string", "format": "uri-reference"}
+              },
+              "Set-Cookie": {"$ref": "#/components/headers/SessionCookie"},
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/actors/{actor_id}/grant-revocations": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/ActorId"}],
+      "put": {
+        "tags": ["管理登入"],
+        "summary": "撤銷或恢復 OIDC 授權",
+        "operationId": "setAdminGrantRevocation",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/GrantRevocationRequest"}
+            }
+          }
+        },
+        "responses": {
+          "204": {"description": "撤權紀錄已更新，下次操作即重查。"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/actors/{actor_id}/sessions": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/ActorId"}],
+      "delete": {
+        "tags": ["管理登入"],
+        "summary": "撤銷具名管理會話",
+        "operationId": "revokeActorSessions",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "204": {"description": "該操作者目前的會話已撤銷。"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/bootstrap-credentials": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["管理登入"],
+        "summary": "列出部署管理憑證中繼資料",
+        "operationId": "listBootstrapCredentials",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "平台 Bearer 及緊急憑證中繼資料。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/BootstrapCredentials"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/bootstrap-credentials/{credential_id}": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/CredentialId"}],
+      "delete": {
+        "tags": ["管理登入"],
+        "summary": "撤銷部署管理憑證",
+        "operationId": "revokeBootstrapCredential",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "204": {"description": "已撤銷該憑證及其衍生的管理會話。"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -988,6 +1170,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       },
@@ -1003,6 +1186,766 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/release-governance": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取全域配置治理",
+        "operationId": "getGlobalReleaseGovernance",
+        "description": "回傳全域舊寫入的治理狀態。",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取全域配置治理。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseGovernance"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "設定全域配置治理",
+        "operationId": "putGlobalReleaseGovernance",
+        "description": "需有目的範圍的平台管理 grant 與具名身分。啟用後受影響的直接寫入回 409 invalid_state。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PutReleaseGovernanceRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "設定全域配置治理。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseGovernance"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/release-governance": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/ProjectId"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取 Project 配置治理",
+        "operationId": "getProjectReleaseGovernance",
+        "description": "回傳舊寫入的目前治理狀態。Project 查詢需要整個 Project 的授權。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取 Project 配置治理。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseGovernance"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "設定 Project 配置治理",
+        "operationId": "putProjectReleaseGovernance",
+        "description": "需有目的範圍的平台管理 grant 與具名身分。啟用後受影響的直接寫入回 409 invalid_state。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PutReleaseGovernanceRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "設定 Project 配置治理。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseGovernance"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/CompanyAgentId"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置草稿",
+        "operationId": "listCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。先依授權篩選，再由新到舊分頁。",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeDraftId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "列出配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraftPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "建立配置草稿",
+        "operationId": "createCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。從未建立的目標使用 base_revision:0。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateReleaseDraftRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "建立配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts/{draft_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置草稿",
+        "operationId": "getCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "patch": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "編輯或重設草稿基準",
+        "operationId": "updateCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。成功時遞增草稿版本。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateReleaseDraftRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "編輯或重設草稿基準。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts/{draft_id}/preflight": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "預檢配置草稿",
+        "operationId": "preflightCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。預檢依賴變動時遞增 draft_version。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "預檢配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleasePreflight"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts/{draft_id}/approve": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "核准目前草稿版本",
+        "operationId": "approveCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。限具名具權且未參與撰寫的管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "核准目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts/{draft_id}/reject": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "駁回目前草稿版本",
+        "operationId": "rejectCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。限具名具權且未參與撰寫的管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "駁回目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/drafts/{draft_id}/publish": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "發布目前草稿版本",
+        "operationId": "publishCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。同一交易重查基準、核准與預檢依賴，並寫入版本與稽核。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "發布目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/revisions": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/CompanyAgentId"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置版本",
+        "operationId": "listCompanyAgentRevisions",
+        "description": "稽核依範圍讀取歷程中繼資料。完整設定依配置治理權限回傳。",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeRevision"}
+        ],
+        "responses": {
+          "200": {
+            "description": "列出配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevisionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/revisions/{revision}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置版本",
+        "operationId": "getCompanyAgentRevision",
+        "description": "稽核依範圍讀取歷程中繼資料。完整設定依配置治理權限回傳。",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/company-agents/{agent_id}/revisions/{revision}/restore": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "以歷史版建立回復草稿",
+        "operationId": "restoreCompanyAgentDraft",
+        "description": "需要全域平台管理 grant。回復草稿經預檢與審查流程後發布為新版本。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreReleaseRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "以歷史版建立回復草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置草稿",
+        "operationId": "listWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。先依授權篩選，再由新到舊分頁。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeDraftId"}
+        ],
+        "responses": {
+          "200": {
+            "description": "列出配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraftPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "建立配置草稿",
+        "operationId": "createWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。從未建立的目標使用 base_revision:0。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateReleaseDraftRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "建立配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置草稿",
+        "operationId": "getWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "patch": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "編輯或重設草稿基準",
+        "operationId": "updateWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。成功時遞增草稿版本。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateReleaseDraftRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "編輯或重設草稿基準。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/preflight": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "預檢配置草稿",
+        "operationId": "preflightWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。預檢依賴變動時遞增 draft_version。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "預檢配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleasePreflight"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/approve": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "核准目前草稿版本",
+        "operationId": "approveWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。限具名具權且未參與撰寫的管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "核准目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/reject": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "駁回目前草稿版本",
+        "operationId": "rejectWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。限具名具權且未參與撰寫的管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "駁回目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/publish": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "發布目前草稿版本",
+        "operationId": "publishWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。同一交易重查基準、核准與預檢依賴，並寫入版本與稽核。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "發布目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置版本",
+        "operationId": "listWorkspaceAgentRevisions",
+        "description": "稽核依範圍讀取歷程中繼資料。完整設定依配置治理權限回傳。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeRevision"}
+        ],
+        "responses": {
+          "200": {
+            "description": "列出配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevisionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置版本",
+        "operationId": "getWorkspaceAgentRevision",
+        "description": "稽核依範圍讀取歷程中繼資料。完整設定依配置治理權限回傳。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}/restore": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "以歷史版建立回復草稿",
+        "operationId": "restoreWorkspaceAgentDraft",
+        "description": "分配的設定治理依各筆 grant 與目前委派判定。回復草稿經預檢與審查流程後發布為新版本。須為具名管理者。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreReleaseRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "以歷史版建立回復草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出分配的目錄關聯版本",
+        "operationId": "listWorkspaceLinkedAgentRevisions",
+        "description": "依目前授權查詢與此分配相關的目錄版本，影響範圍限此 Workspace。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeRevision"}
+        ],
+        "responses": {
+          "200": {
+            "description": "列出分配的目錄關聯版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevisionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions/{revision}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取分配的目錄關聯版本",
+        "operationId": "getWorkspaceLinkedAgentRevision",
+        "description": "依目前授權查詢與此分配相關的目錄版本，影響範圍限此 Workspace。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "讀取分配的目錄關聯版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -1013,7 +1956,7 @@
       ],
       "get": {
         "tags": ["Project 管理"],
-        "summary": "列出可管理的 Project",
+        "summary": "列出可存取的 Project",
         "operationId": "listProjects",
         "security": [
           {"ProjectAdminBearer": []},
@@ -1021,11 +1964,12 @@
           {"AdminSessionCookie": []}
         ],
         "parameters": [
-          {"$ref": "#/components/parameters/ProjectFilter"}
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/MenuView"}
         ],
         "responses": {
           "200": {
-            "description": "Project 清單。平台管理者可透過 project_id 限縮範圍。",
+            "description": "使用授權範圍過濾 Project。選單與唯讀角色只取得名稱及 ID。",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -1161,6 +2105,7 @@
         "tags": ["Project 管理"],
         "summary": "列出 Project 的 Workspace",
         "operationId": "listWorkspaces",
+        "parameters": [{"$ref": "#/components/parameters/MenuView"}],
         "security": [
           {"ProjectAdminBearer": []},
           {"PlatformAdminBearer": []},
@@ -1168,7 +2113,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Workspace 清單，包含停用項目。",
+            "description": "可見範圍內的 Workspace，包含停用項目。選單投影只含名稱、ID 與 Project ID。",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -1306,6 +2251,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       },
@@ -1330,6 +2276,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       },
@@ -1344,6 +2291,7 @@
           "401": {"$ref": "#/components/responses/Unauthenticated"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -1474,7 +2422,7 @@
         "tags": ["Project 管理"],
         "summary": "輪替 Project key",
         "operationId": "rotateProjectKey",
-        "description": "沿用金鑰中繼資料的授權範圍並發出新金鑰。舊金鑰可使用到撤銷為止。管理角色金鑰限平台管理者輪替。",
+        "description": "沿用金鑰中繼資料的授權範圍並發出新金鑰。舊金鑰在到期或撤銷前可並行使用。管理角色金鑰限平台管理者輪替。",
         "security": [
           {"ProjectAdminBearer": []},
           {"PlatformAdminBearer": []},
@@ -1482,10 +2430,10 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "可省略請求本文，或傳入空 JSON 物件。",
+          "description": "可省略或在 JSON 物件中指定 expires_at。",
           "content": {
             "application/json": {
-              "schema": {"$ref": "#/components/schemas/EmptyObject"}
+              "schema": {"$ref": "#/components/schemas/CredentialLifetime"}
             }
           }
         },
@@ -1804,6 +2752,127 @@
         }
       }
     },
+    "/v1/admin/nodes/{node_id}/credentials": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/NodeId"}],
+      "get": {
+        "tags": ["節點與資源池管理"],
+        "summary": "列出節點憑證中繼資料",
+        "operationId": "listNodeCredentials",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "節點憑證清單。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/NodeCredentials"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["節點與資源池管理"],
+        "summary": "核發節點憑證",
+        "operationId": "issueNodeCredential",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CredentialLifetime"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新憑證與只回傳一次的 token。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/IssuedNodeCredential"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/nodes/{node_id}/credentials/{credential_id}/rotate": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/CredentialId"}
+      ],
+      "post": {
+        "tags": ["節點與資源池管理"],
+        "summary": "輪替節點憑證",
+        "operationId": "rotateNodeCredential",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CredentialLifetime"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "同一節點的新憑證與只回傳一次的 token。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/IssuedNodeCredential"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/nodes/{node_id}/credentials/{credential_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/CredentialId"}
+      ],
+      "delete": {
+        "tags": ["節點與資源池管理"],
+        "summary": "撤銷節點憑證",
+        "operationId": "revokeNodeCredential",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "responses": {
+          "204": {"description": "已撤銷該節點的指定憑證。"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/tasks": {
       "parameters": [
         {"$ref": "#/components/parameters/AdminOrigin"}
@@ -1812,15 +2881,17 @@
         "tags": ["任務與稽核管理"],
         "summary": "列出管理範圍內的任務",
         "operationId": "listAdminTasks",
-        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status 或 q 任一參數即啟用分頁。四者皆省略時回傳完整清單。",
+        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status、reason_code 或 q 任一參數即啟用分頁。值班者預設分頁。既有管理者可省略這些參數取得完整清單。",
         "security": [
           {"ProjectAdminBearer": []},
           {"PlatformAdminBearer": []},
           {"AdminSessionCookie": []}
         ],
         "parameters": [
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
           {"$ref": "#/components/parameters/ProjectFilter"},
           {"$ref": "#/components/parameters/TaskStatus"},
+          {"name": "reason_code", "in": "query", "description": "精確比對任務原因，排隊原因採即時判定。", "schema": {"$ref": "#/components/schemas/TaskReason"}},
           {"$ref": "#/components/parameters/TaskSearch"},
           {"$ref": "#/components/parameters/TaskLimit"},
           {"$ref": "#/components/parameters/TaskCursor"}
@@ -1861,6 +2932,7 @@
           {"AdminSessionCookie": []}
         ],
         "parameters": [
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
           {"$ref": "#/components/parameters/ProjectFilter"}
         ],
         "responses": {
@@ -1875,6 +2947,256 @@
                 "schema": {"$ref": "#/components/schemas/AdminTask"}
               }
             }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/tasks/{id}/diagnostics": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"},{"$ref":"#/components/parameters/TaskId"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢任務診斷",
+        "operationId": "getTaskDiagnostics",
+        "description": "值班及授權管理者可讀。時間線依 at、event_id 遞減。回傳任務、可確認的模型就緒狀態、版本、attempt 與模型收據。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"$ref": "#/components/parameters/AuditLimit"},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "原樣帶入上一頁的 next_cursor。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢任務診斷",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/TaskDiagnostic"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/events": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "搜尋企業稽核事件",
+        "operationId": "listEnterpriseAuditEvents",
+        "description": "稽核及授權管理者可讀。依目前授權與查詢條件在資料庫篩選，按 at、event_id 遞減分頁。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"name":"action","in":"query","description":"事件動作。","schema":{"$ref":"#/components/schemas/Identifier"}},
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "結構化結果。",
+            "schema": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]}
+          },
+          {
+            "name": "reason_code",
+            "in": "query",
+            "description": "固定原因代碼。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "description": "任務 ID。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "attempt_id",
+            "in": "query",
+            "description": "Attempt ID。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "事件時間起點，含端點。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "事件時間終點，不含端點。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "在中繼資料欄位不分大小寫做字面比對，最多 256 UTF-8 位元組。",
+            "schema": {"type":"string","maxLength":256}
+          },
+          {"$ref": "#/components/parameters/AuditLimit"},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "原樣帶入上一頁的 next_cursor。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜尋企業稽核事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/EnterpriseAuditPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "建立稽核匯出 checkpoint",
+        "operationId": "createAuditCheckpoint",
+        "description": "須具所選 scope 的稽核讀取及 audit.export。以固定 scope 和 query 從仍可取得的外送邊界開始。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/CreateAuditCheckpoint"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "建立稽核匯出 checkpoint",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditCheckpoint"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports/{checkpoint_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name":"checkpoint_id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "取得一頁稽核匯出事件",
+        "operationId": "getAuditDelivery",
+        "description": "每次驗證目前對 checkpoint scope 的匯出權。持久確認前重送同一批事件，接收端用 event_id 去重。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "目前已確認的 cursor，省略時使用服務端 checkpoint。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          },
+          {"$ref": "#/components/parameters/AuditLimit"}
+        ],
+        "responses": {
+          "200": {
+            "description": "取得一頁稽核匯出事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditDelivery"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {
+            "description": "cursor_expired。Checkpoint 尚未確認的事件已超出外送保存窗口。",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports/{checkpoint_id}/ack": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name":"checkpoint_id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Identifier"}}
+      ],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "確認一頁稽核匯出事件",
+        "operationId": "acknowledgeAuditDelivery",
+        "description": "下游持久寫入後提交 delivery_cursor。對目前已確認的 cursor 重送 ACK 會成功。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AcknowledgeAuditDelivery"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "確認一頁稽核匯出事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditCheckpoint"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {
+            "description": "cursor_expired。Checkpoint 尚未確認的事件已超出外送保存窗口。",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/retention/purge": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "清理已到期的資料",
+        "operationId": "purgeEnterpriseRetention",
+        "description": "需全域平台管理授權。每類獨立指定截止時間，分批清理並寫入 retention.purge。",
+        "security": [{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RetentionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "清理已到期的資料",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RetentionReport"}}}
           },
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "401": {"$ref": "#/components/responses/Unauthenticated"},
@@ -1899,6 +3221,7 @@
           {"AdminSessionCookie": []}
         ],
         "parameters": [
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
           {"$ref": "#/components/parameters/ProjectFilter"},
           {"$ref": "#/components/parameters/AuditAfterId"},
           {"$ref": "#/components/parameters/AuditLimit"}
@@ -1957,7 +3280,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "gateway_admin_session",
-        "description": "POST /v1/admin/session 所核發的平台管理 session cookie。"
+        "description": "管理登入或 OIDC callback 所核發的管理 session cookie。"
       }
     },
     "parameters": {
@@ -2010,6 +3333,26 @@
         "description": "Project 內的 Workspace ID。",
         "schema": {"$ref": "#/components/schemas/Identifier"}
       },
+      "ReleaseDraftId": {"name": "draft_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}},
+      "ReleaseRevisionNumber": {
+        "name": "revision",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/PositiveInteger"}
+      },
+      "ReleasePageLimit": {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+      "ReleaseBeforeDraftId": {
+        "name": "before_draft_id",
+        "in": "query",
+        "description": "前頁的 next_before_draft_id。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "ReleaseBeforeRevision": {
+        "name": "before_revision",
+        "in": "query",
+        "description": "前頁的 next_before_revision。",
+        "schema": {"$ref": "#/components/schemas/PositiveInteger"}
+      },
       "CompanyAgentId": {
         "name": "agent_id",
         "in": "path",
@@ -2051,6 +3394,33 @@
         "description": "限制在指定 Project。Project 管理者限所屬 Project。空值同省略。",
         "schema": {"$ref": "#/components/schemas/Identifier"},
         "allowEmptyValue": true
+      },
+      "ActorId": {
+        "name": "actor_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "CredentialId": {
+        "name": "credential_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "MenuView": {
+        "name": "view",
+        "in": "query",
+        "description": "回傳 ID 及名稱投影。",
+        "schema": {
+          "type": "string",
+          "enum": ["menu"]
+        }
+      },
+      "AdminWorkspaceFilter": {
+        "name": "workspace_id",
+        "in": "query",
+        "description": "限制在指定 Workspace。須同時指定 project_id。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
       },
       "AdminOrigin": {
         "name": "Origin",
@@ -2142,12 +3512,12 @@
       },
       "SessionCookie": {
         "required": true,
-        "description": "gateway_admin_session 的 Path 為 /v1/admin，具 HttpOnly 與 SameSite=Strict。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。存續 28,800 秒。",
+        "description": "gateway_admin_session 的 Path 為公開部署前綴加 /v1/admin，具 HttpOnly 與 SameSite=Strict。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。一般會話存續 28,800 秒，緊急會話存續 3,600 秒。",
         "schema": {"type": "string"}
       },
       "ExpiredSessionCookie": {
         "required": true,
-        "description": "以空值及 Max-Age=0 清除 gateway_admin_session。Path 為 /v1/admin，屬性與登入時相同。",
+        "description": "以空值及 Max-Age=0 清除 gateway_admin_session。Path 為公開部署前綴加 /v1/admin，屬性與登入時相同。",
         "schema": {"type": "string"}
       }
     },
@@ -2538,6 +3908,27 @@
           }
         }
       },
+      "ReleaseConflict": {
+        "description": "草稿版本、基準版本或預檢依賴改變，或目前狀態無法執行操作。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {"properties": {"code": {"type": "string", "enum": ["version_conflict", "invalid_state"]}}}
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
       "VersionConflict": {
         "description": "expected_version 與現行政策版本不符。",
         "headers": {
@@ -2707,6 +4098,7 @@
           "capacity_exhausted",
           "model_budget_exhausted",
           "model_request_pending",
+          "cursor_expired",
           "already_exists",
           "internal_error",
           "model_provider_failed"
@@ -2802,7 +4194,6 @@
           "task_id",
           "project_id",
           "workspace_id",
-          "user_id",
           "capability",
           "status",
           "policy_version",
@@ -2826,7 +4217,7 @@
             "description": "最近一次指派的租約資訊，尚未指派時省略。"
           }
         },
-        "description": "管理端可讀取的任務中繼資料。消費端原使用者可透過 GET /v1/tasks/{id} 查詢結果參照。"
+        "description": "管理端可讀取的任務中繼資料。值班投影省略 user_id。消費端原使用者可透過 GET /v1/tasks/{id} 查詢結果參照。"
       },
       "AcceptedTask": {
         "type": "object",
@@ -3032,6 +4423,7 @@
         "properties": {
           "id": {"$ref": "#/components/schemas/Identifier"},
           "name": {"$ref": "#/components/schemas/Label"},
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp"},
           "kind": {"$ref": "#/components/schemas/NodeKind"},
           "mode": {"$ref": "#/components/schemas/NodeMode"},
           "model_route": {
@@ -3106,9 +4498,10 @@
       "CreatedNode": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["node", "token"],
+        "required": ["node", "token", "credential"],
         "properties": {
           "node": {"$ref": "#/components/schemas/Node"},
+          "credential": {"$ref": "#/components/schemas/NodeCredential"},
           "token": {
             "type": "string",
             "minLength": 1,
@@ -3585,6 +4978,153 @@
           }
         }
       },
+      "AdminRole": {
+        "type": "string",
+        "enum": ["platform_admin", "project_admin", "operator", "auditor"]
+      },
+      "AdminActor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "id"],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": ["human", "consumer", "node", "system"]
+          },
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "role": {
+            "type": "string",
+            "enum": ["platform_admin", "project_admin", "operator", "auditor", "project", "node"]
+          }
+        }
+      },
+      "AdminScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+        },
+        "dependentRequired": {
+          "workspace_id": ["project_id"]
+        },
+        "description": "空物件代表全域授權。"
+      },
+      "AdminGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "scope"],
+        "properties": {
+          "role": {"$ref": "#/components/schemas/AdminRole"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "permissions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"type": "string", "const": "audit.export"}
+          }
+        }
+      },
+      "GrantRevocationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "scope", "revoked"],
+        "properties": {
+          "role": {"$ref": "#/components/schemas/AdminRole"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "permission": {"type": "string", "const": "audit.export"},
+          "revoked": {"type": "boolean"}
+        }
+      },
+      "ProjectMenuItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"}
+        }
+      },
+      "WorkspaceMenuItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "project_id", "name"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"}
+        }
+      },
+      "CredentialLifetime": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp", "description": "指定未來時間。省略或 null 時由核發起算 365 天。"}
+        }
+      },
+      "BootstrapCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "issued_at", "expires_at", "revoked_at", "last_used_at", "purpose"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "issued_at": {"$ref": "#/components/schemas/Timestamp"},
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "revoked_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "last_used_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "purpose": {
+            "type": "string",
+            "enum": ["bootstrap", "emergency"]
+          },
+          "actor_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "BootstrapCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["credentials"],
+        "properties": {
+          "credentials": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/BootstrapCredential"}
+          }
+        }
+      },
+      "NodeCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "issued_at", "expires_at", "revoked_at", "last_used_at", "node_id", "purpose"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "issued_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "revoked_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "last_used_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "purpose": {"type": "string", "const": "node"}
+        }
+      },
+      "NodeCredentials": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["credentials"],
+        "properties": {
+          "credentials": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/NodeCredential"}
+          }
+        }
+      },
+      "IssuedNodeCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["credential", "token"],
+        "properties": {
+          "credential": {"$ref": "#/components/schemas/NodeCredential"},
+          "token": {"type": "string", "minLength": 1}
+        }
+      },
       "LoginRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -3594,27 +5134,29 @@
             "type": "string",
             "minLength": 1,
             "writeOnly": true,
-            "description": "部署時設定的平台管理者 bootstrap token。"
-          }
+            "description": "部署時設定的平台 bootstrap 或具名緊急 token。"
+          },
+          "reason": {"type": "string", "maxLength": 512, "description": "緊急登入必填，記入稽核。"}
         }
       },
       "LoggedInSession": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["role"],
+        "required": ["role", "actor", "grants"],
         "properties": {
-          "role": {"type": "string", "const": "platform_admin"}
+          "role": {"type": "string", "const": "platform_admin"},
+          "actor": {"$ref": "#/components/schemas/AdminActor"},
+          "grants": {"type": "array", "items": {"$ref": "#/components/schemas/AdminGrant"}}
         }
       },
       "AdminSession": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["role"],
+        "required": ["role", "actor", "grants"],
         "properties": {
-          "role": {
-            "type": "string",
-            "enum": ["platform_admin", "project_admin"]
-          }
+          "role": {"$ref": "#/components/schemas/AdminRole"},
+          "actor": {"$ref": "#/components/schemas/AdminActor"},
+          "grants": {"type": "array", "items": {"$ref": "#/components/schemas/AdminGrant"}}
         }
       },
       "Policy": {
@@ -3698,7 +5240,7 @@
         "properties": {
           "projects": {
             "type": "array",
-            "items": {"$ref": "#/components/schemas/Project"}
+            "items": {"oneOf": [{"$ref": "#/components/schemas/Project"}, {"$ref": "#/components/schemas/ProjectMenuItem"}]}
           }
         }
       },
@@ -3784,7 +5326,7 @@
         "properties": {
           "workspaces": {
             "type": "array",
-            "items": {"$ref": "#/components/schemas/Workspace"}
+            "items": {"oneOf": [{"$ref": "#/components/schemas/Workspace"}, {"$ref": "#/components/schemas/WorkspaceMenuItem"}]}
           }
         }
       },
@@ -3804,7 +5346,7 @@
       "ProjectKey": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "project_id", "name", "role", "workspace_ids", "created_at", "revoked_at"],
+        "required": ["id", "project_id", "name", "role", "purpose", "workspace_ids", "created_at", "expires_at", "revoked_at", "last_used_at"],
         "properties": {
           "id": {"$ref": "#/components/schemas/Identifier"},
           "project_id": {"$ref": "#/components/schemas/Identifier"},
@@ -3812,7 +5354,10 @@
           "role": {"$ref": "#/components/schemas/ProjectKeyRole"},
           "workspace_ids": {"$ref": "#/components/schemas/IdentifierList"},
           "created_at": {"$ref": "#/components/schemas/Timestamp"},
-          "revoked_at": {"$ref": "#/components/schemas/NullableTimestamp"}
+          "purpose": {"type": "string", "enum": ["consumer", "project_admin"]},
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "revoked_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "last_used_at": {"$ref": "#/components/schemas/NullableTimestamp"}
         }
       },
       "ProjectKeys": {
@@ -3832,6 +5377,7 @@
         "required": ["name"],
         "properties": {
           "name": {"$ref": "#/components/schemas/Label"},
+          "expires_at": {"$ref": "#/components/schemas/NullableTimestamp"},
           "role": {
             "type": ["string", "null"],
             "enum": ["project", "project_admin", "", null],
@@ -4000,6 +5546,7 @@
         "additionalProperties": false,
         "required": ["id", "name", "enabled", "capability", "model_id", "model_route", "model_requests", "tools", "harness", "skills", "pricing"],
         "properties": {
+          "revision": {"$ref": "#/components/schemas/PositiveInteger", "readOnly": true},
           "id": {"$ref": "#/components/schemas/Identifier"},
           "name": {"$ref": "#/components/schemas/Label"},
           "enabled": {"type": "boolean"},
@@ -4084,12 +5631,365 @@
         "additionalProperties": false,
         "required": ["project_id", "workspace_id", "agent_id", "allow_project_customization", "customization", "agent"],
         "properties": {
+          "revision": {"$ref": "#/components/schemas/PositiveInteger", "readOnly": true},
           "project_id": {"$ref": "#/components/schemas/Identifier"},
           "workspace_id": {"$ref": "#/components/schemas/Identifier"},
           "agent_id": {"$ref": "#/components/schemas/Identifier"},
           "allow_project_customization": {"type": "boolean"},
           "customization": {"$ref": "#/components/schemas/AgentCustomization"},
           "agent": {"$ref": "#/components/schemas/CompanyAgent"}
+        }
+      },
+      "CatalogReleaseSettingsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "enabled", "capability", "model_route", "pricing"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"enum": ["", null]}]},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_requests": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "tools": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "harness": {"anyOf": [{"$ref": "#/components/schemas/AgentInstructions"}, {"type": "null"}]},
+          "skills": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "pricing": {"$ref": "#/components/schemas/AgentPricingInput"}
+        },
+        "if": {"properties": {"model_route": {"enum": ["gateway", "node_direct"]}}},
+        "then": {
+          "required": ["model_id", "model_requests"],
+          "properties": {
+            "model_id": {"$ref": "#/components/schemas/Identifier"},
+            "model_requests": {"$ref": "#/components/schemas/PositiveInteger"}
+          }
+        },
+        "else": {"properties": {"model_id": {"enum": ["", null]}, "model_requests": {"enum": [0, null]}}}
+      },
+      "CatalogReleaseSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "enabled",
+          "capability",
+          "model_id",
+          "model_route",
+          "model_requests",
+          "tools",
+          "harness",
+          "skills",
+          "pricing"
+        ],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {
+            "anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"const": ""}],
+            "description": "由分配所在 Project 解析的受管模型 ID。"
+          },
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_requests": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "tools": {"$ref": "#/components/schemas/IdentifierList"},
+          "harness": {"$ref": "#/components/schemas/AgentInstructions"},
+          "skills": {"$ref": "#/components/schemas/IdentifierList"},
+          "pricing": {"$ref": "#/components/schemas/AgentPricing"}
+        }
+      },
+      "AssignmentReleaseSettingsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["allow_project_customization"],
+        "properties": {
+          "allow_project_customization": {"type": "boolean"},
+          "customization": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "domain_instructions": {"anyOf": [{"$ref": "#/components/schemas/AgentInstructions"}, {"type": "null"}]},
+              "skills": {"$ref": "#/components/schemas/NullableIdentifierList"}
+            }
+          }
+        },
+        "description": "選用核准的 Skill 子集。關閉委派時使用空字串與 null。"
+      },
+      "AssignmentReleaseSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["allow_project_customization", "customization"],
+        "properties": {
+          "allow_project_customization": {"type": "boolean"},
+          "customization": {"$ref": "#/components/schemas/AgentCustomization"}
+        }
+      },
+      "CreateReleaseDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["base_revision", "change_reason_code", "settings"],
+        "properties": {
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "settings": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/CatalogReleaseSettingsInput"},
+              {"$ref": "#/components/schemas/AssignmentReleaseSettingsInput"},
+              {"type": "null"}
+            ],
+            "description": "使用路徑目標對應的完整候選設定。null 代表移除。"
+          }
+        }
+      },
+      "UpdateReleaseDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_draft_version"],
+        "properties": {
+          "expected_draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "settings": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/CatalogReleaseSettingsInput"},
+              {"$ref": "#/components/schemas/AssignmentReleaseSettingsInput"},
+              {"type": "null"}
+            ],
+            "description": "使用路徑目標對應的完整候選設定。null 代表移除。"
+          }
+        },
+        "anyOf": [{"required": ["base_revision"]}, {"required": ["change_reason_code"]}, {"required": ["settings"]}]
+      },
+      "RestoreReleaseRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["base_revision", "change_reason_code"],
+        "properties": {
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ExpectedDraftVersionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_draft_version"],
+        "properties": {"expected_draft_version": {"$ref": "#/components/schemas/PositiveInteger"}}
+      },
+      "PutReleaseGovernanceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled"],
+        "properties": {"enabled": {"type": "boolean"}}
+      },
+      "ReleaseGovernance": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "global_enabled", "project_enabled"],
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "global_enabled": {"type": "boolean"},
+          "project_enabled": {"type": "boolean"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ReleaseTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agent_id"],
+        "properties": {
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+        },
+        "dependentRequired": {"project_id": ["workspace_id"], "workspace_id": ["project_id"]}
+      },
+      "ReleaseDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "draft_id",
+          "draft_version",
+          "base_revision",
+          "change_reason_code",
+          "updated_at",
+          "state",
+          "settings"
+        ],
+        "properties": {
+          "target": {"$ref": "#/components/schemas/ReleaseTarget"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "author_id": {"$ref": "#/components/schemas/Identifier"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"},
+          "state": {"type": "string", "enum": ["draft", "approved", "rejected", "published"]},
+          "settings": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {"$ref": "#/components/schemas/CatalogReleaseSettings"},
+                  {"$ref": "#/components/schemas/AssignmentReleaseSettings"}
+                ]
+              },
+              {"type": "null"}
+            ]
+          },
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "published_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "preflight": {"$ref": "#/components/schemas/ReleasePreflight"},
+          "review": {"$ref": "#/components/schemas/ReleaseReview"}
+        }
+      },
+      "ReleaseDraftPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["drafts"],
+        "properties": {
+          "drafts": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseDraft"}},
+          "next_before_draft_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ReleaseChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "before", "after"],
+        "properties": {"field": {"type": "string"}, "before": {}, "after": {}}
+      },
+      "ReleaseWorkspaceScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project_id", "workspace_id"],
+        "properties": {
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ReleaseWorkspaceCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project_id", "workspace_id", "before", "after"],
+        "properties": {
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "before": {"$ref": "#/components/schemas/ReleaseAvailability"},
+          "after": {"$ref": "#/components/schemas/ReleaseAvailability"}
+        }
+      },
+      "ReleaseAvailability": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason_code"],
+        "properties": {
+          "reason_code": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "removed",
+              "agent_disabled",
+              "workspace_disabled",
+              "policy_denied",
+              "model_not_ready",
+              "skill_not_allowed"
+            ]
+          },
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "tools": {"$ref": "#/components/schemas/IdentifierList"},
+          "pricing": {"$ref": "#/components/schemas/AgentPricing"}
+        }
+      },
+      "ReleasePreflight": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "preflight_id",
+          "draft_id",
+          "draft_version",
+          "base_revision",
+          "at",
+          "change_reason_code",
+          "affected_workspaces",
+          "changes",
+          "workspace_checks",
+          "approval_required",
+          "blocked"
+        ],
+        "properties": {
+          "preflight_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "author_id": {"$ref": "#/components/schemas/Identifier"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "affected_workspaces": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseWorkspaceScope"}},
+          "changes": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseChange"}},
+          "workspace_checks": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseWorkspaceCheck"}},
+          "approval_required": {"type": "boolean"},
+          "blocked": {"type": "boolean"}
+        }
+      },
+      "ReleaseReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "draft_id",
+          "draft_version",
+          "preflight_id",
+          "actor_id",
+          "actor_role",
+          "scope",
+          "at",
+          "reason_code",
+          "change_reason_code"
+        ],
+        "properties": {
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "preflight_id": {"$ref": "#/components/schemas/Identifier"},
+          "actor_id": {"$ref": "#/components/schemas/Identifier"},
+          "actor_role": {"type": "string", "enum": ["platform_admin", "project_admin"]},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "reason_code": {"type": "string", "enum": ["approved", "rejected"]},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ReleaseRevision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "revision", "published_at", "change_reason_code", "deleted"],
+        "properties": {
+          "target": {"$ref": "#/components/schemas/ReleaseTarget"},
+          "revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "published_at": {"$ref": "#/components/schemas/Timestamp"},
+          "published_by": {"$ref": "#/components/schemas/Identifier"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "deleted": {"type": "boolean"},
+          "settings": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/CatalogReleaseSettings"},
+              {"$ref": "#/components/schemas/AssignmentReleaseSettings"}
+            ]
+          },
+          "preflight": {"$ref": "#/components/schemas/ReleasePreflight"},
+          "review": {"$ref": "#/components/schemas/ReleaseReview"}
+        }
+      },
+      "ReleaseRevisionPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revisions", "governance_enabled"],
+        "properties": {
+          "revisions": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseRevision"}},
+          "governance_enabled": {"type": "boolean"},
+          "next_before_revision": {"$ref": "#/components/schemas/PositiveInteger"}
         }
       },
       "WorkspaceAgentAssignments": {
@@ -4139,6 +6039,241 @@
         "pattern": "^[A-Za-z0-9_-]+$",
         "description": "由服務端產生的分頁游標，請原樣傳回。"
       },
+      "TaskTimelineEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version","event_id","at","action","outcome","reason_code","scope"],
+        "properties": {
+          "schema_version": {"type":"integer","const":1},
+          "event_id": {"type":"string","format":"uuid"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "action": {"$ref": "#/components/schemas/Identifier"},
+          "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "EnterpriseAuditEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version","event_id","at","action","outcome","reason_code","scope"],
+        "properties": {
+          "schema_version": {"type":"integer","const":1},
+          "event_id": {"type":"string","format":"uuid"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "action": {"$ref": "#/components/schemas/Identifier"},
+          "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "actor": {"$ref": "#/components/schemas/AdminActor"},
+          "credential_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "retention_class": {"type":"string","enum":["task_payload","audit_event","audit_export"]},
+          "batch_id": {"$ref": "#/components/schemas/Identifier"},
+          "cutoff_at": {"$ref": "#/components/schemas/Timestamp"},
+          "window_start_at": {"$ref": "#/components/schemas/Timestamp"},
+          "purged_count": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "EnterpriseAuditPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["events"],
+        "properties": {
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/EnterpriseAuditEvent"}},
+          "next_cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "DiagnosticConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["policy_version"],
+        "properties": {
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "DiagnosticReadiness": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason_code"],
+        "properties": {
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_status": {"type":"string","enum":["online","busy","draining","offline"]},
+          "last_heartbeat_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "DiagnosticQueue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["waiting_since","observed_at","duration_ms"],
+        "properties": {
+          "reason_code": {"$ref": "#/components/schemas/TaskReason"},
+          "waiting_since": {"$ref": "#/components/schemas/Timestamp"},
+          "observed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "readiness": {"$ref": "#/components/schemas/DiagnosticReadiness"}
+        }
+      },
+      "DiagnosticReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request_id","status"],
+        "properties": {
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"type":"string","enum":["pending","reserved","succeeded","failed","unknown"]}
+        }
+      },
+      "DiagnosticAttempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt_id","node_id","lease_version","expires_at","model_route","model_receipts"],
+        "properties": {
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "claimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "reclaimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "readiness": {"$ref": "#/components/schemas/DiagnosticReadiness"},
+          "model_receipts": {"type":"array","items":{"$ref":"#/components/schemas/DiagnosticReceipt"}}
+        }
+      },
+      "TaskDiagnostic": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task","config","attempts","events"],
+        "properties": {
+          "task": {"$ref": "#/components/schemas/AdminTask"},
+          "config": {"$ref": "#/components/schemas/DiagnosticConfig"},
+          "queue": {"$ref": "#/components/schemas/DiagnosticQueue"},
+          "attempts": {"type":"array","items":{"$ref":"#/components/schemas/DiagnosticAttempt"}},
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/TaskTimelineEvent"}},
+          "next_cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "CreateAuditCheckpoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "query": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {"$ref": "#/components/schemas/Identifier"},
+              "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+              "reason_code": {"$ref": "#/components/schemas/Identifier"},
+              "task_id": {"$ref": "#/components/schemas/Identifier"},
+              "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+              "from": {"$ref": "#/components/schemas/Timestamp"},
+              "before": {"$ref": "#/components/schemas/Timestamp"}
+            }
+          }
+        }
+      },
+      "AcknowledgeAuditDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cursor"],
+        "properties": {"cursor":{"$ref":"#/components/schemas/TaskCursor"}}
+      },
+      "AuditCheckpoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["checkpoint_id","scope","cursor"],
+        "properties": {
+          "checkpoint_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "AuditDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cursor","events"],
+        "properties": {
+          "cursor": {"$ref": "#/components/schemas/TaskCursor"},
+          "delivery_cursor": {"$ref": "#/components/schemas/TaskCursor"},
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/EnterpriseAuditEvent"}}
+        }
+      },
+      "RetentionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "task_payload_before": {"$ref": "#/components/schemas/Timestamp"},
+          "task_replay_before": {"$ref": "#/components/schemas/Timestamp"},
+          "audit_before": {"$ref": "#/components/schemas/Timestamp"},
+          "export_before": {"$ref": "#/components/schemas/Timestamp"},
+          "limit": {"type":"integer","minimum":1,"maximum":1000,"default":500}
+        }
+      },
+      "RetentionResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["retention_class","cutoff_at","purged_count"],
+        "properties": {
+          "retention_class": {"type":"string","enum":["task_payload","audit_event","audit_export"]},
+          "cutoff_at": {"$ref": "#/components/schemas/Timestamp"},
+          "purged_count": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "RetentionReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["batch_id","scope","results"],
+        "properties": {
+          "batch_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "results": {"type":"array","items":{"$ref":"#/components/schemas/RetentionResult"}}
+        }
+      },
       "AuditEvent": {
         "type": "object",
         "additionalProperties": false,
@@ -4158,7 +6293,18 @@
           "tool_id": {"$ref": "#/components/schemas/Identifier"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
-          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"}
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "actor": {"$ref": "#/components/schemas/AdminActor"},
+          "credential_id": {"$ref": "#/components/schemas/Identifier"},
+          "target_actor_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "reason_code": {"type": "string"},
+          "reason": {"type": "string", "description": "緊急登入理由，供有權查閱此事件的全域平台管理者讀取。"}
         }
       },
       "AuditEvents": {
