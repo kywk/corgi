@@ -79,6 +79,8 @@ func normalizeA2AFields(raw json.RawMessage, object a2aObject) (json.RawMessage,
 			value, err = normalizeA2AFields(value, a2aLeafObject)
 		case object == a2aMessageObject && key == "parts":
 			value, err = normalizeA2AParts(value)
+		case key == "metadata":
+			err = validateA2AMetadata(value)
 		}
 		if err != nil {
 			return nil, err
@@ -89,6 +91,25 @@ func normalizeA2AFields(raw json.RawMessage, object a2aObject) (json.RawMessage,
 		return nil, badObject
 	}
 	return json.Marshal(fields)
+}
+
+var a2aFieldSeparators = strings.NewReplacer("_", "", "-", "")
+
+func validateA2AMetadata(raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return invalid("Expected a metadata object")
+	}
+	for name := range fields {
+		switch strings.ToLower(a2aFieldSeparators.Replace(name)) {
+		case "agent", "agentid", "projectid", "workspaceid", "capability", "tools", "harness", "skills", "domaininstructions",
+			"model", "modelid", "modelroute", "modelrequests", "modelrequestbudget", "budget", "provider", "providermodel",
+			"credential", "credentials", "apikey", "endpoint", "node", "nodeid", "poolid", "resourcepools",
+			"price", "pricing", "amountminor", "currency", "execution", "executionconfig":
+			return invalid("A2A metadata cannot set execution or pricing fields")
+		}
+	}
+	return nil
 }
 
 func normalizeA2AParts(raw json.RawMessage) (json.RawMessage, error) {

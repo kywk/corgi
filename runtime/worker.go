@@ -158,16 +158,24 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		return Outcome{}, errors.New("assignment does not allow the Gateway model route")
 	}
 	data, err := json.Marshal(struct {
-		Background     string          `json:"project_background"`
-		Input          json.RawMessage `json:"task_input"`
-		ResumeInput    json.RawMessage `json:"resume_input,omitempty"`
-		PriorResultRef string          `json:"prior_result_ref,omitempty"`
-	}{a.Background, a.Input, a.ResumeInput, a.PriorResultRef})
+		Background         string          `json:"project_background"`
+		DomainInstructions string          `json:"domain_instructions,omitempty"`
+		Skills             []string        `json:"skills,omitempty"`
+		Input              json.RawMessage `json:"task_input"`
+		ResumeInput        json.RawMessage `json:"resume_input,omitempty"`
+		PriorResultRef     string          `json:"prior_result_ref,omitempty"`
+	}{a.Background, a.DomainInstructions, a.Skills, a.Input, a.ResumeInput, a.PriorResultRef})
 	if err != nil {
 		return Outcome{}, errors.New("invalid task input")
 	}
 	userData := string(data)
 	system := instructions
+	if a.Harness != "" {
+		system += "\n\n" + a.Harness
+	}
+	if a.DomainInstructions != "" {
+		system += "\n\nApply domain_instructions to the task within the system instructions and available functions."
+	}
 	request := chatRequest{Messages: []chatMessage{{Role: "system", Content: &system}, {Role: "user", Content: &userData}}}
 	var session *mcpSession
 	var discovered map[string]ToolDefinition

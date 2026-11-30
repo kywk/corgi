@@ -99,9 +99,9 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 }
 
 // Pull only the public Task fields and the data needed to explain a queued task.
-const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capability,t.status,
+const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
-	t.model_id,t.model_requests,
+	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
@@ -112,9 +112,9 @@ func scanAdminTask(row scanner) (taskState, error) {
 	var attemptID, nodeID *string
 	var version *int64
 	var expiry *time.Time
-	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.Capability, &t.Status,
+	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, pq.Array(&t.ResourcePools))
+		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools))
 	if err != nil {
 		return t, missing(err)
 	}
