@@ -1,29 +1,28 @@
 # Corgi A2A 1.0
 
-Corgi 可將一項邏輯能力公開為 A2A Agent。每個 Gateway 執行個體設定一組 Project、Workspace 與能力，並用同一套政策、排程與租約執行任務。介面採用 JSON-RPC 2.0。 [A2A 1.0.0 規格](https://a2a-protocol.org/v1.0.0/specification/) · [協定欄位定義](https://github.com/a2aproject/A2A/blob/v1.0.0/specification/a2a.proto)
+Corgi 可將一個已分配的公司 Agent 提供給 A2A 消費端。每個 Gateway 執行個體設定一組 Project、Workspace 與公司 Agent ID。A2A 新任務與 HTTP 送件共用 Agent 授權、執行快照、排程及計價。介面採用 JSON-RPC 2.0。[A2A 1.0.0 規格](https://a2a-protocol.org/v1.0.0/specification/) · [協定欄位定義](https://github.com/a2aproject/A2A/blob/v1.0.0/specification/a2a.proto)
 
 | 路徑 | 用途 |
 | --- | --- |
-| `GET /.well-known/agent-card.json` | 公開的 Agent Card，列出設定的能力、認證方式及 RPC 網址 |
+| `GET /.well-known/agent-card.json` | 使用 Workspace 的 Project key 與原使用者讀取 Agent Card，取得 Agent 名稱、ID、認證方式及 RPC 網址 |
 | `POST /a2a` 或 `POST /a2a/` | `SendMessage`、`GetTask`、`ListTasks`、`CancelTask` |
 
 ## 設定
 
-獨立服務以 `GATEWAY_A2A_CONFIG` 啟用。先依 [HTTP v1 契約](http-v1.md)建立 Project 與 Workspace，確認政策允許該能力及選用的工具、模型，並讓相容的節點報到。以下以本機測試為例。
+獨立服務以 `GATEWAY_A2A_CONFIG` 啟用。先讓平台管理者建立公司 Agent，分配到目標 Workspace，設定 Project 政策與所需模型，並讓相容的節點報到。以下使用本機的 `notes-summary` 範例。[目錄與分配](http-v1.md#公司-agent-目錄與-workspace-分配)
 
 ```sh
 export GATEWAY_A2A_CONFIG='{
   "public_url": "http://127.0.0.1:8080/a2a",
-  "project_id": "example",
+  "project_id": "notes-project",
   "workspace_id": "qa",
-  "capability": "summarize",
-  "name": "摘要助理",
+  "agent_id": "notes-summary",
   "description": "接收文字並產生摘要。"
 }'
 go run ./cmd/gateway
 ```
 
-`public_url` 是客戶端從 Agent Card 取得的完整 RPC 網址。正式環境請填寫對外的 HTTPS 網址，並讓反向代理接受網址含尾斜線與省略尾斜線的 POST。`name`、`description` 與 `capability` 會公開在 Agent Card。若節點需要工具，可設定 `tools` 陣列。若使用管理型模型，同時填寫 `model_id` 與正整數 `model_requests`。A2A 預設關閉。獨立服務可同時提供 A2A 與 `GATEWAY_ADMIN_DIR` 的管理頁。
+`public_url` 是客戶端從 Agent Card 取得的完整 RPC 網址。正式環境請填寫對外的 HTTPS 網址，並讓反向代理接受網址含尾斜線與省略尾斜線的 POST。Agent Card 使用公司 Agent 的 `name` 與 `id`，描述使用 `description`。執行與費率設定由公司 Agent 目錄及 Workspace 分配提供。獨立服務可同時設定 `GATEWAY_ADMIN_DIR` 提供管理頁。A2A 預設關閉。
 
 內嵌宿主在 `gateway.Open` 傳入 `Config.A2A`，將 `app.Handler()` 掛載於 Agent Card 與兩條 RPC 路徑。若宿主把整個內嵌 handler 掛在根路徑，該 handler 已包含所需的 A2A 路徑。
 
@@ -32,8 +31,8 @@ app, err := gateway.Open(ctx, gateway.Config{
     DatabaseURL: dsn, EncryptionKey: key, Identity: verifyProjectIdentity,
     A2A: &gateway.A2AConfig{
         PublicURL: "https://agent.example.com/a2a",
-        ProjectID: "example", WorkspaceID: "qa", Capability: "summarize",
-        Name: "摘要助理", Description: "接收文字並產生摘要。",
+        ProjectID: "notes-project", WorkspaceID: "qa", AgentID: "notes-summary",
+        Description: "接收文字並產生摘要。",
     },
 })
 if err != nil {
@@ -47,17 +46,21 @@ mux.Handle(gateway.A2AAgentCardPath, app.Handler())
 
 ## 認證與識別碼
 
-RPC 使用 `Content-Type: application/json` 與 `A2A-Version: 1.0`。請求攜帶 `Authorization: Bearer <project_key>`。持有 Project key 的後端須先驗證使用者，再以 `X-Gateway-User-ID` 傳入其身分。內嵌宿主可在沒有 `Authorization` 標頭時以 `Config.Identity` 提供已驗證的 `RoleProject`、Project、Workspace 與使用者。
+RPC 使用 `Content-Type: application/json` 與 `A2A-Version: 1.0`。RPC 與 Agent Card 均使用 `Authorization: Bearer <project_key>`。持有 Project key 的後端須先驗證使用者，再以 `X-Gateway-User-ID` 傳入其身分。內嵌宿主可在沒有 `Authorization` 標頭時以 `Config.Identity` 提供已驗證的 `RoleProject`、Project、Workspace 與使用者。Agent Card 只對獲配且符合執行政策的 Agent 回 200。
 
-RPC `params` 接受 camelCase 與 protobuf 原始的 snake_case 欄位名稱。同一物件內重複提供同一欄位會回 `-32602`，例如同時送出 `contextId` 和 `context_id`。回應使用 camelCase。`data` 與 `metadata` 內的自訂鍵按原名解析。 [ProtoJSON 欄位名稱](https://protobuf.dev/programming-guides/json/#field-names-as-json-keys)
+RPC `params` 接受 camelCase 與 protobuf 原始的 snake_case 欄位名稱。同一物件內重複提供同一欄位會回 `-32602`，例如同時送出 `contextId` 和 `context_id`。回應使用 camelCase。兩條 RPC 路徑在 `params`、`configuration` 或 `metadata` 遇到 Agent、Workspace、模型、工具、節點或費率等執行覆寫欄位時回 `-32602`。`parts[].data` 保留自訂鍵，作為 Agent 的業務輸入。[ProtoJSON 欄位名稱](https://protobuf.dev/programming-guides/json/#field-names-as-json-keys)
 
-任務與對話識別碼的查詢受設定的 Project、Workspace、能力及目前使用者限制。A2A 僅查詢透過 A2A 建立的任務。查無任務或超出範圍時，直接操作回 JSON-RPC `-32001`。缺少或撤銷憑證回 HTTP `401`，角色或政策拒絕操作回 HTTP `403`。節點資訊與租約由既有 Gateway 流程管理，Agent Card 和 RPC 僅提供能力、任務狀態與結果參照。
+任務與對話識別碼受設定的 Project、Workspace、Agent ID 與原使用者限制。A2A 查詢只涵蓋該範圍內由 A2A 建立的任務。升級前未記錄 Agent ID 的任務可由原使用者透過 `GET /v1/tasks/{id}` 查詢。查無任務、超出範圍或向已停用或撤銷的 Agent 提交新工作時，回 JSON-RPC `-32001`。缺少或撤銷憑證回 HTTP `401`，角色或政策拒絕操作回 HTTP `403`。
 
 ## 呼叫方式
 
 ```sh
 export A2A_URL='http://127.0.0.1:8080/a2a'
 # A2A_PROJECT_KEY 和 A2A_USER_ID 由呼叫端提供。
+curl -fsS 'http://127.0.0.1:8080/.well-known/agent-card.json' \
+  -H "Authorization: Bearer $A2A_PROJECT_KEY" \
+  -H "X-Gateway-User-ID: $A2A_USER_ID"
+
 rpc() {
   curl -sS "$A2A_URL" \
     -H 'Content-Type: application/json' \
@@ -75,7 +78,7 @@ rpc '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{
 
 `SendMessage` 的任務位於 `result.task`。`returnImmediately: true` 會立即回傳任務，供 `GetTask` 輪詢。預設會等到任務完成、失敗、取消或需要輸入。等待達 60 秒時回 HTTP `504`，已提交的任務會繼續執行。可用原 `messageId` 重送相同輸入，並指定立即回傳以取得任務。
 
-支援 `text`（`text/plain`）與 `data`（`application/json`）part。執行器會在 `input` 收到 `{"parts":[{"text":"…"}]}` 形狀的 JSON，補件則使用 `resume_input`。同一使用者在同一設定範圍內重送相同的建立訊息，可取得原任務。補件的冪等範圍是該任務。重用 `messageId` 且改變輸入時回 `-32602`。
+支援 `text`（`text/plain`）與 `data`（`application/json`）part。執行器會在 `input` 收到 `{"parts":[{"text":"…"}]}` 形狀的 JSON，補件則使用 `resume_input`。授權有效時，同一使用者在同一設定範圍內重送相同的建立訊息，可取得原任務。補件的冪等範圍是該任務。重用 `messageId` 且改變輸入時回 `-32602`。
 
 取得 `result.task.id` 與 `result.task.contextId` 後，可替換下列範例的識別碼。
 

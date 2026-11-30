@@ -8,7 +8,7 @@
 
 轉接器沿用[節點設定 v1](agent-nodes-v1.md#節點設定-v1)，固定 `kind: "worker"`、`model_route: "external"`、`capacity: 1`。`projects` 只設核發的 Project，按需配置 `tools`、`tool_urls` 或 `mcp`，並配置 `result_url`。模型設定由 Agent 宿主自行管理。`state_dir` 為部署者指定、由轉接器獨占的本機狀態目錄，用於保存租約對帳、工具執行與 finish 重送所需的紀錄。節點憑證以 `GATEWAY_NODE_TOKEN` 注入轉接器程序。每個轉接器程序只服務一個本機互動工作階段。
 
-以下為 `POST /v1/admin/nodes` 的核發範例。`notes-project` 的 `qa` Workspace 須允許欲執行的能力及工具。
+以下為 `POST /v1/admin/nodes` 的核發範例。平台需建立 `model_route: "external"` 的公司 Agent 並分配到 `notes-project` 的 `qa`。Project 政策須允許該 Agent 的能力及工具。消費端以公司 Agent ID 提交工作。[Agent 配置與分配](http-v1.md#公司-agent-目錄與-workspace-分配)
 
 ```json
 {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","capacity":1,"pool_id":"local","project_ids":["notes-project"],"workspace_ids":["qa"]}
@@ -26,7 +26,7 @@
 | `corgi_worker_call_tool` | 必填 `attempt_id`、`call_id`、`tool_id`、`arguments`（領域工具的 JSON 物件） | `{"output":…}`，`output` 為領域工具的 JSON 結果。 |
 | `corgi_worker_finish` | 必填 `attempt_id`、`status`。`succeeded` 須附 `output`（字串），`failed`、`cancelled` 省略 `output`。 | `{"attempt_id":"attempt-1","status":"succeeded"}`，`status` 為 Gateway 接受的終態。 |
 
-工作 Assignment 提供 `task_id`、`attempt_id`、`expires_at`、`project_id`、`workspace_id`、`capability`、`input`、`background`、`tools`，另可有 `resume_input`、`prior_result_ref`。`input` 與 `resume_input` 為 JSON 值，`expires_at` 為 UTC RFC 3339。`tools` 僅包含任務快照內已有本機綁定的工具，每筆為 `tool_id`、`description`、`input_schema`（領域工具的 JSON Schema）。空工具清單為 `[]`。Project、Workspace、使用者、端點及 lease_version 由轉接器使用 Gateway 的原始 Assignment 與部署綁定，Agent 不可在呼叫中自訂這些欄位。`attempt_id` 只供比對該工作階段的 assignment。
+工作 Assignment 提供 `task_id`、`attempt_id`、`expires_at`、`project_id`、`workspace_id`、`capability`、`input`、`background`、`tools`，另可有 `agent_id`、`resume_input`、`prior_result_ref`。公司 Agent 的工作會帶入快照中的非空 `harness`、`domain_instructions` 和 `skills`。`input` 與 `resume_input` 為 JSON 值，`expires_at` 為 UTC RFC 3339。`tools` 僅包含任務快照內已有本機綁定的工具，每筆為 `tool_id`、`description`、`input_schema`（領域工具的 JSON Schema）。空工具清單為 `[]`。Project、Workspace、使用者、端點及 lease_version 由轉接器使用 Gateway 的原始 Assignment 與部署綁定。`attempt_id` 只供比對該工作階段的 assignment。
 
 領件成功的 `structuredContent` 範例。
 
@@ -39,9 +39,12 @@
     "expires_at": "2026-11-30T05:00:30Z",
     "project_id": "notes-project",
     "workspace_id": "qa",
+    "agent_id": "notes-summary",
     "capability": "notes.summarize",
     "input": {"note_id": "welcome"},
     "background": "整理團隊筆記",
+    "harness": "依核准的流程摘要筆記。",
+    "skills": ["notes.format"],
     "tools": [{
       "tool_id": "notes.read",
       "description": "讀取一則筆記",
@@ -108,7 +111,7 @@
 
 | A4 案例 | 預期結果 |
 | --- | --- |
-| 成功領件、領域工具與提交 | `check_in` 回 `ready`，`claim` 回 `assigned`，以 `read-1` 讀取授權筆記，`finish` 回 `succeeded`。原任務使用者可讀結果。同一完成請求重送不增加結果寫入。 |
+| 成功領件、領域工具與提交 | `check_in` 回 `ready`，`claim` 回 `assigned`，以 `read-1` 讀取授權筆記，`finish` 回 `succeeded`。原任務使用者可讀結果。同一完成請求重送不增加結果寫入或固定費用。 |
 | 無件與越權 | 無符合任務時 `claim` 回 `empty`。僅有指定受管模型的任務或其他 Workspace 的任務也回 `empty`。修改工具、識別碼或加入跨範圍參數依上表拒絕。 |
 | 取消與過期 | Gateway 取消時 `status` 回 `cancelling`。晚到且從未被接受的 `finish(succeeded)` 回 `stale_lease`，已有更新的 attempt 時也不得覆寫其結果。確認工作及資源停止後才可用原 attempt 送出 `finish(cancelled)`。 |
 | 斷線與重送 | 領件回應遺失時重送原 claim，仍只有一個 attempt。結果 callback 或 finish 回應遺失時沿用同一份內容及 `result_ref`。若斷線後無法證明外部工具已停止，席位維持占用，即使租約已到期。 |

@@ -114,6 +114,7 @@ type workerAssignment struct {
 	AttemptID string    `json:"attempt_id"`
 	Project   string    `json:"project_id"`
 	Workspace string    `json:"workspace_id"`
+	AgentID   string    `json:"agent_id"`
 	Expires   time.Time `json:"expires_at"`
 	Tools     []struct {
 		ID     string `json:"tool_id"`
@@ -129,7 +130,7 @@ func (f externalFixture) claim(t *testing.T, m *stdioSession, taskID string) wor
 	}](t, m.ok(t, "claim", object{}))
 	expect(t, "bridge claim", claimed.Status, "assigned")
 	fields := readJSON[object](t, response{body: claimed.Assignment})
-	for _, name := range []string{"lease_version", "user_id", "node_token", "result_url"} {
+	for _, name := range []string{"lease_version", "user_id", "node_token", "result_url", "pricing"} {
 		if _, found := fields[name]; found {
 			t.Fatalf("bridge exposed private assignment field %s", name)
 		}
@@ -138,6 +139,7 @@ func (f externalFixture) claim(t *testing.T, m *stdioSession, taskID string) wor
 	if a.TaskID != taskID || a.AttemptID == "" || a.Project != f.project.id || a.Workspace != workspace || !a.Expires.After(time.Now()) {
 		t.Fatal("bridge assignment did not match the submitted task, scope and live lease")
 	}
+	expect(t, "bridge assignment's company Agent", a.AgentID, f.agentID)
 	return a
 }
 
@@ -242,6 +244,7 @@ func TestA4(t *testing.T) {
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "failed", "")
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "failed", "")
 		expect(t, "failed task", f.project.task(t, id).Status, "failed")
+		expect(t, "failed task result callback posts", f.domain.counts().ResultPosts, 0)
 		assertTaskCharge(t, id, 0, 0, "")
 		m.close(t)
 	})
