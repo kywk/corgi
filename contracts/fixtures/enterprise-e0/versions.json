@@ -1,0 +1,165 @@
+{
+  "release_flow": {
+    "target": {"agent_id": "notes-summary"},
+    "revisions": [
+      {
+        "revision": 1,
+        "published_at": "2026-12-01T09:00:00Z",
+        "settings": {
+          "model_id": "assistant",
+          "model_route": "gateway",
+          "tools": ["notes.read"],
+          "pricing": {"kind": "fixed", "amount_minor": 125, "currency": "TWD"}
+        }
+      },
+      {
+        "revision": 2,
+        "previous_revision": 1,
+        "published_by": "actor-admin-a",
+        "published_at": "2026-12-01T09:02:30Z",
+        "draft_id": "draft-notes-b",
+        "draft_version": 2,
+        "change_reason_code": "model_route_update",
+        "settings": {
+          "model_id": "assistant-direct",
+          "model_route": "node_direct",
+          "tools": ["notes.read", "notes.search"],
+          "pricing": {"kind": "fixed", "amount_minor": 175, "currency": "TWD"}
+        }
+      },
+      {
+        "revision": 3,
+        "previous_revision": 2,
+        "restored_from_revision": 1,
+        "published_by": "actor-admin-a",
+        "published_at": "2026-12-01T09:04:00Z",
+        "draft_id": "draft-notes-restore",
+        "draft_version": 1,
+        "change_reason_code": "restore_previous_configuration",
+        "settings": {
+          "model_id": "assistant",
+          "model_route": "gateway",
+          "tools": ["notes.read"],
+          "pricing": {"kind": "fixed", "amount_minor": 125, "currency": "TWD"}
+        }
+      }
+    ],
+    "preflight": {
+      "draft_id": "draft-notes-b",
+      "draft_version": 2,
+      "base_revision": 1,
+      "author_id": "actor-admin-a",
+      "change_reason_code": "model_route_update",
+      "affected_workspaces": [{"project_id": "notes-project", "workspace_id": "qa"}],
+      "changes": [
+        {"field": "model_id", "before": "assistant", "after": "assistant-direct"},
+        {"field": "model_route", "before": "gateway", "after": "node_direct"},
+        {"field": "tools", "before": ["notes.read"], "after": ["notes.read", "notes.search"]},
+        {"field": "pricing.amount_minor", "before": 125, "after": 175}
+      ],
+      "approval_required": true
+    },
+    "reviews": [
+      {"draft_id": "draft-notes-b", "draft_version": 2, "actor_id": "actor-admin-b", "at": "2026-12-01T09:02:10Z", "reason_code": "approved", "change_reason_code": "model_route_update"},
+      {"draft_id": "draft-notes-restore", "draft_version": 1, "actor_id": "actor-admin-b", "at": "2026-12-01T09:03:50Z", "reason_code": "approved", "change_reason_code": "restore_previous_configuration"}
+    ],
+    "tasks": [
+      {
+        "task_id": "task-notes-a",
+        "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+        "submitted_at": "2026-12-01T09:01:00Z",
+        "claimed_at": "2026-12-01T09:01:10Z",
+        "finished_at": "2026-12-01T09:06:00Z",
+        "snapshot": {
+          "agent_id": "notes-summary", "agent_revision": 1, "assignment_revision": 1, "policy_version": 4,
+          "model_id": "assistant", "model_route": "gateway", "tools": ["notes.read"],
+          "pricing": {"kind": "fixed", "amount_minor": 125, "currency": "TWD"}
+        },
+        "charge": {"count": 1, "amount_minor": 125, "currency": "TWD"}
+      },
+      {
+        "task_id": "task-notes-b",
+        "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+        "submitted_at": "2026-12-01T09:03:01Z",
+        "claimed_at": "2026-12-01T09:03:06Z",
+        "finished_at": "2026-12-01T09:03:11Z",
+        "snapshot": {
+          "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+          "model_id": "assistant-direct", "model_route": "node_direct", "tools": ["notes.read", "notes.search"],
+          "pricing": {"kind": "fixed", "amount_minor": 175, "currency": "TWD"}
+        },
+        "charge": {"count": 1, "amount_minor": 175, "currency": "TWD"}
+      },
+      {
+        "task_id": "task-notes-c",
+        "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+        "submitted_at": "2026-12-01T09:04:10Z",
+        "claimed_at": "2026-12-01T09:04:12Z",
+        "finished_at": "2026-12-01T09:04:15Z",
+        "snapshot": {
+          "agent_id": "notes-summary", "agent_revision": 3, "assignment_revision": 1, "policy_version": 4,
+          "model_id": "assistant", "model_route": "gateway", "tools": ["notes.read"],
+          "pricing": {"kind": "fixed", "amount_minor": 125, "currency": "TWD"}
+        },
+        "charge": {"count": 1, "amount_minor": 125, "currency": "TWD"}
+      }
+    ],
+    "replay": {
+      "operation": "task.create",
+      "at": "2026-12-01T09:04:20Z",
+      "replay_of": "task-notes-a",
+      "expect": {"status": 202, "body": {"task_id": "task-notes-a"}, "agent_revision": 1}
+    }
+  },
+  "assignment_preflight": {
+    "target": {"project_id": "notes-project", "workspace_id": "qa", "agent_id": "notes-summary"},
+    "actor_id": "actor-project-notes",
+    "allow_project_customization": true,
+    "draft_id": "draft-notes-qa",
+    "draft_version": 2,
+    "base_revision": 1,
+    "changes": [{"field": "customization.skills", "before": null, "after": ["notes.format"]}]
+  },
+  "failures": [
+    {
+      "id": "stale-draft-edit",
+      "operation": "draft.update",
+      "actor_id": "actor-admin-b",
+      "current": {"draft_version": 2, "active_revision": 1, "last_editor_id": "actor-admin-a"},
+      "request": {"draft_id": "draft-notes-b", "expected_draft_version": 1},
+      "expect": {"status": 409, "body": {"error": {"code": "version_conflict", "message": "Draft version differs"}}}
+    },
+    {
+      "id": "stale-publish-base",
+      "operation": "draft.publish",
+      "actor_id": "actor-admin-a",
+      "current": {"draft_version": 2, "base_revision": 1, "active_revision": 2, "approved_draft_version": 2},
+      "request": {"draft_id": "draft-notes-b", "expected_draft_version": 2},
+      "expect": {"status": 409, "body": {"error": {"code": "version_conflict", "message": "Published revision differs from draft base"}}}
+    },
+    {
+      "id": "self-approval",
+      "operation": "draft.approve",
+      "actor_id": "actor-admin-a",
+      "current": {"draft_version": 2, "author_id": "actor-admin-a"},
+      "request": {"draft_id": "draft-notes-b", "expected_draft_version": 2},
+      "expect": {"status": 403, "body": {"error": {"code": "forbidden", "message": "Access denied"}}}
+    },
+    {
+      "id": "approval-for-previous-draft-version",
+      "operation": "draft.publish",
+      "actor_id": "actor-admin-a",
+      "current": {"draft_version": 2, "base_revision": 1, "active_revision": 1, "approved_draft_version": 1},
+      "request": {"draft_id": "draft-notes-b", "expected_draft_version": 2},
+      "expect": {"status": 409, "body": {"error": {"code": "invalid_state", "message": "Current draft version requires approval"}}}
+    },
+    {
+      "id": "publish-rejected-draft",
+      "operation": "draft.publish",
+      "actor_id": "actor-admin-a",
+      "current": {"draft_version": 2, "base_revision": 1, "active_revision": 1, "state": "rejected"},
+      "request": {"draft_id": "draft-notes-b", "expected_draft_version": 2},
+      "expect": {"status": 409, "body": {"error": {"code": "invalid_state", "message": "Draft version was rejected"}}}
+    }
+  ]
+}
