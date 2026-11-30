@@ -34,3 +34,14 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 ## 公司 Agent 管理
 
 依[公司 Agent 規格](../requirements/company-agents/spec.md)執行。第一波並行交付 C1 目錄／分配／快照資料模型、C2 消費與派工／結算、C3 管理台。整合者統一契約及處理相依介面。第二波更新既有呼叫端、測試、OpenAPI、升級文件與驗收；使用獨立 PostgreSQL、Go race、Playwright 與現有離線 Gateway／Worker 整合流程。
+
+### 公司 Agent 交付與驗收紀錄
+
+| 工作 | 合入成果 | 實際驗收 |
+| --- | --- | --- |
+| C1 | 目錄 CRUD、分配、委派設定、遷移 007 與 OpenAPI | PostgreSQL 驗證跨 Project／Workspace 拒絕、停用與撤銷、委派開關與 Skill 子集。 |
+| C2 | 依 Agent ID 送件、HTTP／A2A 授權、任務設定快照、依原費率結算與遷移 008 | 使用獨立 PostgreSQL 16 執行 go test -race -count=1 ./...，全套通過。 |
+| C3 | 平台公司 Agent 管理及 Project／Workspace 分配與自訂 | npm --prefix ui run build 通過；使用本機 Chrome 跑既有 Gateway UI smoke 與新增 company_agents.py，兩者通過。 |
+| C4 | 使用說明、宿主交接、OpenAPI、升級指南及隔離測試 | integration/run.sh 的 A2、A4 通過，包括禁止送件覆寫模型、替換節點、離線 Gateway、MCP 斷線重送與改價後按原費率記帳。 |
+
+此輪使用隔離資料與測試 provider。正式宿主切換依[部署順序](../company-agent-cutover.md)協調。
