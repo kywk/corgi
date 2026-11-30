@@ -16,6 +16,8 @@
 | Agent 可觀測性，LangSmith | 將模型、工具等個別操作歸入同一筆 trace，保留巢狀關係。 [Observability concepts](https://docs.langchain.com/langsmith/observability-concepts) | 任務詳細頁以 attempt 為分界呈現時間線，保留父子 ID。未回報的步驟顯示資料缺口，使用者仍可依 task ID 查稽核。 |
 | Agent workflow，LangGraph | 中斷可保存執行狀態並等候外部輸入；續行與人員核准有明確入口。 [Interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) | 明細區分「等待宿主補充」與未來的管理變更核准。補件權屬於宿主原使用者，管理台提供追蹤與交接資料。工作流畫布延後至有具體跨 Agent 編排需求時評估。 |
 
+2026-12-01 改版的視覺、共用導覽與桌機布局請見[管理台工作台設計規範](../../../ui/admin/DESIGN.md)。以下保留既有管理台的實作與操作背景。
+
 ## 導覽與頁面層級
 
 沿用既有深綠側欄、暖白內容區、台灣繁中標籤與共用元件。頁首固定呈現「目前部署 / Project / Workspace」及登入身分；單一可用 Project 直接帶入，跨 Project 的選項只列有查詢權的範圍。側欄依工作分組，舊的 hash 連結仍可抵達原資源。全域目錄與專案生效設定都有明確的返回路徑。[共用版型](../../../ui/packages/design-system/src/layout.tsx) · [管理台樣式](../../../ui/admin/src/styles.css)
