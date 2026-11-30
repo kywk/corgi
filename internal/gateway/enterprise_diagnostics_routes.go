@@ -4,6 +4,7 @@ import "log"
 
 func (g *Gateway) enterpriseDiagnosticsRoutes() {
 	g.route("GET /v1/admin/tasks/{id}/diagnostics", adminTaskRead, "", getTaskDiagnostics)
+	g.route("GET /v1/admin/tasks/{id}/agent-configuration", RoleProjectAdmin, "", getTaskAgentConfiguration)
 	g.route("GET /v1/admin/audit/events", adminAuditRead, "", listEnterpriseAudit)
 	g.route("POST /v1/admin/audit/exports", adminAuditExport, "", createAuditExport)
 	g.route("GET /v1/admin/audit/exports/{checkpoint_id}", adminAuditExport, "", getAuditExport)

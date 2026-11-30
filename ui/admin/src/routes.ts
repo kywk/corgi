@@ -59,3 +59,7 @@ export function agentSelectionHref(agentId?: string, workspace?: Required<AdminS
     ? adminHref('projects', { id: workspace.project_id, detail: 'agents', query: { workspace_id: workspace.workspace_id, agent_id: agentId } })
     : adminHref('company-agents', { query: { agent_id: agentId } });
 }
+
+export function agentTaskHistoryHref(agentId: string, scope: AdminScope = {}) {
+  return adminHref('tasks', { query: { ...scopeQuery(scope), all: scope.project_id ? undefined : '1', agent_id: agentId } });
+}
