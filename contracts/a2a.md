@@ -1,0 +1,114 @@
+# Corgi A2A 1.0
+
+Corgi 可將一項邏輯能力公開為 A2A Agent。每個 Gateway 執行個體設定一組 Project、Workspace 與能力，並用同一套政策、排程與租約執行任務。介面採用 JSON-RPC 2.0。 [A2A 1.0.0 規格](https://a2a-protocol.org/v1.0.0/specification/) · [協定欄位定義](https://github.com/a2aproject/A2A/blob/v1.0.0/specification/a2a.proto)
+
+| 路徑 | 用途 |
+| --- | --- |
+| `GET /.well-known/agent-card.json` | 公開的 Agent Card，列出設定的能力、認證方式及 RPC 網址 |
+| `POST /a2a` 或 `POST /a2a/` | `SendMessage`、`GetTask`、`ListTasks`、`CancelTask` |
+
+## 設定
+
+獨立服務以 `GATEWAY_A2A_CONFIG` 啟用。先依 [HTTP v1 契約](http-v1.md)建立 Project 與 Workspace，確認政策允許該能力及選用的工具、模型，並讓相容的節點報到。以下以本機測試為例。
+
+```sh
+export GATEWAY_A2A_CONFIG='{
+  "public_url": "http://127.0.0.1:8080/a2a",
+  "project_id": "example",
+  "workspace_id": "qa",
+  "capability": "summarize",
+  "name": "摘要助理",
+  "description": "接收文字並產生摘要。"
+}'
+go run ./cmd/gateway
+```
+
+`public_url` 是客戶端從 Agent Card 取得的完整 RPC 網址。正式環境請填寫對外的 HTTPS 網址，並讓反向代理接受網址含尾斜線與省略尾斜線的 POST。`name`、`description` 與 `capability` 會公開在 Agent Card。若節點需要工具，可設定 `tools` 陣列。若使用管理型模型，同時填寫 `model_id` 與正整數 `model_requests`。A2A 預設關閉。獨立服務可同時提供 A2A 與 `GATEWAY_ADMIN_DIR` 的管理頁。
+
+內嵌宿主在 `gateway.Open` 傳入 `Config.A2A`，將 `app.Handler()` 掛載於 Agent Card 與兩條 RPC 路徑。若宿主把整個內嵌 handler 掛在根路徑，該 handler 已包含所需的 A2A 路徑。
+
+```go
+app, err := gateway.Open(ctx, gateway.Config{
+    DatabaseURL: dsn, EncryptionKey: key, Identity: verifyProjectIdentity,
+    A2A: &gateway.A2AConfig{
+        PublicURL: "https://agent.example.com/a2a",
+        ProjectID: "example", WorkspaceID: "qa", Capability: "summarize",
+        Name: "摘要助理", Description: "接收文字並產生摘要。",
+    },
+})
+if err != nil {
+    return err
+}
+defer app.Close()
+mux.Handle(gateway.A2APath, app.Handler())
+mux.Handle(gateway.A2APath+"/{$}", app.Handler())
+mux.Handle(gateway.A2AAgentCardPath, app.Handler())
+```
+
+## 認證與識別碼
+
+RPC 使用 `Content-Type: application/json` 與 `A2A-Version: 1.0`。請求攜帶 `Authorization: Bearer <project_key>`。持有 Project key 的後端須先驗證使用者，再以 `X-Gateway-User-ID` 傳入其身分。內嵌宿主可在沒有 `Authorization` 標頭時以 `Config.Identity` 提供已驗證的 `RoleProject`、Project、Workspace 與使用者。
+
+任務與對話識別碼的查詢受設定的 Project、Workspace、能力及目前使用者限制。A2A 僅查詢透過 A2A 建立的任務。查無任務或超出範圍時，直接操作回 JSON-RPC `-32001`。缺少或撤銷憑證回 HTTP `401`，角色或政策拒絕操作回 HTTP `403`。節點資訊與租約由既有 Gateway 流程管理，Agent Card 和 RPC 僅提供能力、任務狀態與結果參照。
+
+## 呼叫方式
+
+```sh
+export A2A_URL='http://127.0.0.1:8080/a2a'
+# A2A_PROJECT_KEY 和 A2A_USER_ID 由呼叫端提供。
+rpc() {
+  curl -sS "$A2A_URL" \
+    -H 'Content-Type: application/json' \
+    -H 'A2A-Version: 1.0' \
+    -H "Authorization: Bearer $A2A_PROJECT_KEY" \
+    -H "X-Gateway-User-ID: $A2A_USER_ID" \
+    --data "$1"
+}
+
+rpc '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{
+  "message":{"messageId":"summary-1","role":"ROLE_USER","parts":[{"text":"請摘要這段內容。"}]},
+  "configuration":{"returnImmediately":true}
+}}'
+```
+
+`SendMessage` 的任務位於 `result.task`。`returnImmediately: true` 會立即回傳任務，供 `GetTask` 輪詢。預設會等到任務完成、失敗、取消或需要輸入。等待達 60 秒時回 HTTP `504`，已提交的任務會繼續執行。可用原 `messageId` 重送相同輸入，並指定立即回傳以取得任務。
+
+支援 `text`（`text/plain`）與 `data`（`application/json`）part。執行器會在 `input` 收到 `{"parts":[{"text":"…"}]}` 形狀的 JSON，補件則使用 `resume_input`。同一使用者在同一設定範圍內重送相同的建立訊息，可取得原任務。補件的冪等範圍是該任務。重用 `messageId` 且改變輸入時回 `-32602`。
+
+取得 `result.task.id` 與 `result.task.contextId` 後，可替換下列範例的識別碼。
+
+```sh
+rpc '{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"TASK_ID"}}'
+rpc '{"jsonrpc":"2.0","id":3,"method":"ListTasks","params":{"contextId":"CONTEXT_ID","pageSize":10,"includeArtifacts":true}}'
+rpc '{"jsonrpc":"2.0","id":4,"method":"SendMessage","params":{
+  "message":{"messageId":"summary-2","taskId":"TASK_ID","contextId":"CONTEXT_ID",
+             "role":"ROLE_USER","parts":[{"data":{"language":"zh-TW"}}]},
+  "configuration":{"returnImmediately":true}
+}}'
+rpc '{"jsonrpc":"2.0","id":5,"method":"CancelTask","params":{"id":"TASK_ID"}}'
+```
+
+收到 `TASK_STATE_INPUT_REQUIRED` 時，用新的 `messageId` 和原 `taskId` 送出補件。`contextId` 可省略，若有填寫須與任務相符。補件沿用任務識別碼，以新的 attempt 排程。只帶已授權的 `contextId` 時，會在同一對話建立新任務。`referenceTaskIds` 也須是同一設定範圍內屬於該使用者的 A2A 任務。
+
+`ListTasks` 依狀態更新時間由新到舊排序，支援 `contextId`、`status`、`statusTimestampAfter` 篩選。`pageSize` 預設 50，可設定 1 至 100。下一頁沿用原篩選條件，將 `nextPageToken` 傳入 `pageToken`。空字串表示最後一頁。清單預設省略 `artifacts`，可用 `includeArtifacts: true` 取得。任務回應目前省略選用的 `history`。
+
+| Corgi 狀態 | A2A `status.state` |
+| --- | --- |
+| `queued` | `TASK_STATE_SUBMITTED` |
+| `running`、`cancelling` | `TASK_STATE_WORKING` |
+| `waiting_input` | `TASK_STATE_INPUT_REQUIRED` |
+| `succeeded` | `TASK_STATE_COMPLETED` |
+| `failed` | `TASK_STATE_FAILED` |
+| `cancelled` | `TASK_STATE_CANCELED` |
+
+排隊或等待輸入的任務可立即取消。執行中的任務在收到取消請求後維持 `TASK_STATE_WORKING`，直到節點確認回收原租約才進入 `TASK_STATE_CANCELED`。已終止的任務回 `-32002`。若任務有結果參照，`artifacts` 包含 `artifactId: "result"`，其 `parts[0].data.resultRef` 為宿主管理的結果識別碼。結果內容仍由宿主依原授權提供。
+
+此介面使用單筆 JSON-RPC 請求，Agent Card 的串流、推播及延伸名片能力為 `false`。
+
+## 驗證
+
+以 `GATEWAY_TEST_DATABASE_URL` 指向 PostgreSQL 測試資料庫，執行下列指令。測試會在獨立 schema 驗證服務探索、認證、任務隔離、分頁、補件、結果參照與取消後的席位回收。
+
+```sh
+go test -race ./... -run '^TestPostgresA2A$' -count=1 -v
+```

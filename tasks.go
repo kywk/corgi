@@ -100,60 +100,79 @@ func createTask(op *operation) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(body.WorkspaceID) || !validID(body.Capability) || !validID(body.IdempotencyKey) ||
+	if !validID(body.IdempotencyKey) {
+		return reply{}, invalid("Invalid task workspace, capability, idempotency key or model limit")
+	}
+	id, err := op.enqueueTask(body, nil)
+	if err != nil {
+		return reply{}, err
+	}
+	return accepted(id), nil
+}
+
+func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, error) {
+	if !validID(body.WorkspaceID) || !validID(body.Capability) ||
 		body.ModelRequests < 0 || (body.ModelID == "") != (body.ModelRequests == 0) ||
 		(body.ModelID != "" && !validID(body.ModelID)) {
-		return reply{}, invalid("Invalid task workspace, capability, idempotency key or model limit")
+		return "", invalid("Invalid task workspace, capability, idempotency key or model limit")
 	}
 	var err error
 	body.Input, err = canonicalJSON(body.Input)
 	if err != nil {
-		return reply{}, err
+		return "", err
 	}
 	body.Tools, err = ids(body.Tools)
 	if err != nil {
-		return reply{}, err
+		return "", err
 	}
 	p, err := op.workspace(body.WorkspaceID, false)
 	if err != nil {
-		return reply{}, err
+		return "", err
 	}
 	hash := jsonHash(struct {
-		UserID string
-		Task   submitTask
-	}{op.actor.UserID, body})
+		UserID     string
+		Task       submitTask
+		A2AContext *string `json:",omitempty"`
+	}{op.actor.UserID, body, a2aContext})
 	var existingID string
 	var existingHash []byte
 	err = op.row(`SELECT id,request_hash FROM gateway_tasks WHERE project_id=$1 AND idempotency_key=$2`,
 		p.ID, body.IdempotencyKey).Scan(&existingID, &existingHash)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
-			return reply{}, errConflict
+			return "", errConflict
 		}
 		op.event.TaskID = existingID
-		return accepted(existingID), nil
+		return existingID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return reply{}, err
+		return "", err
 	}
 	if !slices.Contains(p.Policy.Capabilities, body.Capability) || !subset(body.Tools, p.Policy.Tools) ||
 		(body.ModelID != "" && !slices.Contains(p.Policy.ModelIDs, body.ModelID)) {
-		return reply{}, errPolicy
+		return "", errPolicy
 	}
 	id, err := randomID("task-")
 	if err != nil {
-		return reply{}, err
+		return "", err
+	}
+	if a2aContext != nil && *a2aContext == "" {
+		contextID, err := randomID("ctx-")
+		if err != nil {
+			return "", err
+		}
+		a2aContext = &contextID
 	}
 	if _, err := op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
-		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15)`,
+		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,a2a_context_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16)`,
 		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(op.actor.keyID), body.Capability, pq.Array(body.Tools),
 		body.ModelID, body.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
-		body.IdempotencyKey, hash, op.now); err != nil {
-		return reply{}, err
+		body.IdempotencyKey, hash, op.now, a2aContext); err != nil {
+		return "", err
 	}
 	op.event.TaskID = id
-	return accepted(id), nil
+	return id, nil
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -202,18 +221,23 @@ func cancelTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	view, err := op.cancel(t.Task)
+	return respond(200, view), err
+}
+
+func (op *operation) cancel(t Task) (Task, error) {
 	switch t.Status {
 	case "running":
 		t.Status = "cancelling"
 	case "queued", "waiting_input":
 		t.Status = "cancelled"
 	default:
-		return respond(200, t.Task), nil
+		return t, nil
 	}
 	t.ReasonCode, t.ResultRef, t.UpdatedAt = "cancelled", "", op.now
-	_, err = op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref='',updated_at=$4 WHERE id=$1`,
+	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref='',updated_at=$4 WHERE id=$1`,
 		t.ID, t.Status, t.ReasonCode, t.UpdatedAt)
-	return respond(200, t.Task), err
+	return t, err
 }
 
 func resumeTask(op *operation) (reply, error) {
@@ -235,30 +259,37 @@ func resumeTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := op.requeue(t.Task, input, body.IdempotencyKey); err != nil {
+		return reply{}, err
+	}
+	return accepted(t.ID), nil
+}
+
+func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 	hash := jsonHash(input)
 	var prior []byte
-	err = op.row(`SELECT request_hash FROM gateway_resumes WHERE task_id=$1 AND idempotency_key=$2`,
-		t.ID, body.IdempotencyKey).Scan(&prior)
+	err := op.row(`SELECT request_hash FROM gateway_resumes WHERE task_id=$1 AND idempotency_key=$2`,
+		t.ID, key).Scan(&prior)
 	if err == nil {
 		if !bytes.Equal(hash, prior) {
-			return reply{}, errConflict
+			return errConflict
 		}
-		return accepted(t.ID), nil
+		return nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return reply{}, err
+		return err
 	}
 	if t.Status != "waiting_input" {
-		return reply{}, errState
+		return errState
 	}
 	if _, err := op.exec(`INSERT INTO gateway_resumes (task_id,idempotency_key,request_hash) VALUES ($1,$2,$3)`,
-		t.ID, body.IdempotencyKey, hash); err != nil {
-		return reply{}, err
+		t.ID, key, hash); err != nil {
+		return err
 	}
 	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
 		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3 WHERE id=$1`,
 		t.ID, []byte(input), op.now)
-	return accepted(t.ID), err
+	return err
 }
 
 // taskViewProject keeps live scheduling data within one read operation.
