@@ -3,6 +3,7 @@ import type {
   CompanyAgent, CompanyAgentSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
   WorkspaceAgentAssignment,
 } from '../api';
+import type { OverviewRead } from './overview-model';
 
 export type ScopedSession = AdminSession & { grants: AdminGrant[] };
 export type ProjectOption = Pick<Project, 'id' | 'name'>;
@@ -246,9 +247,12 @@ export interface Governance {
 }
 
 export interface CostQuery extends AdminScope {
+  agent_id?: string;
   currency?: string;
   from?: string;
   before?: string;
+  source?: CostEntry['source'];
+  at_basis?: CostEntry['at_basis'];
   offset?: string;
 }
 
@@ -362,6 +366,7 @@ export interface EnterpriseResources {
   diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
   costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
+  overview?: OverviewRead;
   workflows?: WorkflowReads;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;

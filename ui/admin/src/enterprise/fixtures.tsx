@@ -11,6 +11,7 @@ import type {
   AgentLifecycleFixture, AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft,
   ReleasePreflight, ReleaseRevision, ReleaseTarget, ScopedSession,
 } from './model';
+import { inFixtureTaskFilter, overviewObservedAt, overviewTasks, overviewWorkspaces, readOverviewCostFixture, readOverviewFixture } from './overview-fixture';
 
 const actors = {
   'actor-admin-a': '平台管理者 A',
@@ -49,6 +50,8 @@ const lifecycleFixtures: ReadonlyMap<string, AgentLifecycleFixture> = new Map([[
   },
 }]]);
 const scopes = identity.workspaces;
+const scopeOptions = [...scopes, ...overviewWorkspaces];
+const projectNames: Record<string, string> = { 'notes-project': '筆記 Project', 'records-project': '紀錄 Project' };
 const notesScope = { project_id: 'notes-project', workspace_id: 'qa' };
 const failureTask: GatewayTask = {
   task_id: 'task-ea8-failure', project_id: notesScope.project_id, workspace_id: notesScope.workspace_id, user_id: '',
@@ -158,6 +161,12 @@ function fixtureStore() {
     function roleScope(roles: readonly AdminRole[], scope: AdminScope) {
       return hasGrant(session.grants, roles, scope);
     }
+    function statisticsAccess(scope: AdminScope) {
+      if (scope.workspace_id && !scope.project_id) fail(400, 'invalid_request');
+      readAllowed(managementRoles, scope, true);
+      if (scope.project_id && !scopeOptions.some(option => matchesScope(option, scope))) fail(404, 'not_found');
+    }
+    const allowsStatistics = (target: AdminScope) => roleScope(managementRoles, target);
 
     function lookup(target: ReleaseTarget, id: string) {
       return record(target).drafts.find(draft => draft.draft_id === id) ?? fail(404, 'not_found');
@@ -334,30 +343,46 @@ function fixtureStore() {
 
     const task = async (id: string, signal: AbortSignal, filter: AdminScope) => {
       await turn(signal);
-      const selected = tasks.find(candidate => candidate.task_id === id && matchesScope(candidate, filter)) ?? fail(404, 'not_found');
+      const matchesTask = (candidate: GatewayTask) => candidate.task_id === id && matchesScope(candidate, filter);
+      const selected = tasks.find(matchesTask) ?? overviewTasks.find(matchesTask) ?? fail(404, 'not_found');
       readAllowed(taskRoles, selected);
       return selected;
     };
     return {
       projects: async signal => {
         await turn(signal);
-        return [...new Set(scopes.map(scope => scope.project_id))]
+        return [...new Set(scopeOptions.map(scope => scope.project_id))]
           .filter(project_id => canList(session.grants, Object.values(actorsRole), { project_id }))
-          .map(id => ({ id, name: id === notesScope.project_id ? '筆記 Project' : '紀錄 Project' }));
+          .map(id => ({ id, name: projectNames[id] ?? id }));
       },
       workspaces: async (project, signal) => {
         await turn(signal);
         readAllowed(Object.values(actorsRole), { project_id: project }, true);
-        return scopes.filter(scope => scope.project_id === project && roleScope(Object.values(actorsRole), scope))
+        return scopeOptions.filter(scope => scope.project_id === project && roleScope(Object.values(actorsRole), scope))
           .map(scope => ({ id: scope.workspace_id, name: scope.name }));
+      },
+      overview: async (query, signal) => {
+        await turn(signal);
+        statisticsAccess(query);
+        return readOverviewFixture(query, allowsStatistics);
+      },
+      costs: async (query, signal) => {
+        await turn(signal);
+        statisticsAccess(query);
+        return readOverviewCostFixture(query, allowsStatistics);
       },
       tasks: async (query, signal) => {
         await turn(signal);
         const filter = { project_id: query.project || undefined, workspace_id: query.workspace };
-        readAllowed(taskRoles, filter, true);
-        const selected = tasks.filter(task => roleScope(taskRoles, task) && matchesScope(task, filter) &&
+        const statistics = query.view === 'statistics';
+        if (statistics) statisticsAccess(filter);
+        else readAllowed(taskRoles, filter, true);
+        const records = statistics ? overviewTasks : tasks;
+        const selected = records.filter(task => roleScope(statistics ? managementRoles : taskRoles, task) && matchesScope(task, filter) &&
+          inFixtureTaskFilter(task, query) &&
           (!query.status || task.status === query.status) && (!query.reason || task.reason_code === query.reason) &&
           matches(query.query, [task.task_id, task.agent_id, task.capability, task.workspace_id, task.reason_code]));
+        if (statistics) selected.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.task_id.localeCompare(b.task_id));
         const result = page(selected, query.cursor, query.limit);
         return { tasks: result.items, next_cursor: result.next_cursor };
       },
@@ -368,6 +393,7 @@ function fixtureStore() {
         const result = page(details, cursor, 50);
         const source = versions.release_flow.tasks.find(candidate => candidate.task_id === id);
         const claim = details.find(event => event.action === 'attempt.claim');
+        const statistics = overviewTasks.some(task => task.task_id === id);
         const attempt = summary.attempt ?? (claim?.attempt_id && claim.node_id ? {
           attempt_id: claim.attempt_id, node_id: claim.node_id, lease_version: claim.lease_version ?? 1, expires_at: '',
         } : undefined);
@@ -375,7 +401,9 @@ function fixtureStore() {
           task: summary, events: result.items, next_cursor: result.next_cursor, partial: !details.length,
           config: { ...source?.snapshot, policy_version: summary.policy_version, model_version: claim?.model_version },
           queue: summary.status === 'queued' && summary.reason_code ? {
-            reason_code: summary.reason_code, waiting_since: summary.created_at, observed_at: summary.updated_at, duration_ms: 46000,
+            reason_code: summary.reason_code, waiting_since: summary.created_at,
+            observed_at: statistics ? overviewObservedAt : summary.updated_at,
+            duration_ms: statistics ? Date.parse(overviewObservedAt) - Date.parse(summary.updated_at) : 46000,
             readiness: { reason_code: summary.reason_code },
           } : undefined,
           attempts: attempt ? [{ ...attempt, claimed_at: claim?.at, model_version: claim?.model_version,
