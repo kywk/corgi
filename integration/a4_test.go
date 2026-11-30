@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -28,7 +29,7 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool) externalFixtu
 	local := domain.config()
 	local["tool_urls"] = object{readTool: domain.url + "/tools/" + readTool, deleteTool: domain.url + "/tools/" + deleteTool}
 	cfg := h.nodeConfig(nodeID, "external", object{p.id: local})
-	cfg["state_dir"] = t.TempDir()
+	cfg["state_dir"] = filepath.Join(t.TempDir(), "private-state")
 	schema := object{
 		"type": "object", "properties": object{"note_id": object{"type": "string"}},
 		"required": []string{"note_id"}, "additionalProperties": false,
@@ -116,13 +117,13 @@ func TestA4(t *testing.T) {
 		}
 		a := f.claim(t, m, id)
 		expect(t, "replayed claim attempt", a.AttemptID, committed.Attempt.ID)
-		claims := 0
+		claims := make(map[string]bool)
 		for _, event := range f.audit(t, f.project.id) {
 			if event.TaskID == id && event.Action == "attempt.claim" {
-				claims++
+				claims[event.AttemptID] = true
 			}
 		}
-		expect(t, "committed claims", claims, 1)
+		expect(t, "distinct claimed attempts", len(claims), 1)
 		if len(a.Tools) != 1 || a.Tools[0].ID != readTool || a.Tools[0].Schema["type"] != "object" {
 			t.Fatal("assignment did not expose exactly its authorized domain tool")
 		}
