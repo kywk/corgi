@@ -18,12 +18,13 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
   workspaceId?: string; session?: ScopedSession; onAccessLost?: () => void;
 }) {
   const route = useRoute();
-  const directDraft = Boolean(workspaceId && route.agentId && route.query.get('draft_id'));
+  const directRelease = Boolean(workspaceId && route.agentId && (route.query.has('draft_id') ||
+    route.query.has('revision') || route.query.get('view') === 'release'));
   const read = useCallback((signal: AbortSignal): Promise<ScopeWorkspace[]> =>
     enterprise ? enterprise.workspaces(projectId, signal) : client!.workspaces(projectId, signal), [enterprise, client, projectId]);
   const workspaces = useAdminRead(read);
   const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(projectId, signal), [enterprise, projectId]);
-  const projectModeAvailable = Boolean(!directDraft && enterprise?.releaseEnabled &&
+  const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled &&
     (!session || hasGrant(session.grants, managementRoles, { project_id: projectId })));
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
   const denied = useAccessRecovery(workspaces.failure, onAccessLost);
@@ -53,7 +54,7 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
       {projectModeAvailable && mode.data === undefined ? <ReadFeedback resource={mode} label="發布治理設定" />
         : <WorkspaceAgentSection key={selected.id} client={client} enterprise={enterprise} session={session} route={route}
           workspace={{ ...selected, project_id: projectId }} platformAdmin={platformForWorkspace}
-          checkAssignment={!directDraft && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
+          checkAssignment={!directRelease && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
           projectMode={mode.data} onAccessLost={onAccessLost} />}
     </> : workspaces.data && !workspaces.error ? <EmptyState title={workspaceId ? '目前無法存取這個 Workspace' : '尚無已授權的 Workspace'}
       action={workspaceId ? <a href={projectHref(projectId, 'agents')}>返回授權 Workspace</a>
