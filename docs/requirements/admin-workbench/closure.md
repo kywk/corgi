@@ -13,17 +13,17 @@
 | WB-01／AC-01 | 既有 V1 權杖 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | Chrome 於 OIDC 開啟及關閉時皆成功導向相容入口。[部署驗收](deployment-verification.md) |
 | WB-01／AC-01 | OIDC 回呼與兩名具名管理者 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 隔離 Chrome 兩個不同 human actor 通過，站點驗收待 IdP 註冊與 grant。[部署驗收](deployment-verification.md) |
 | WB-01／AC-01 | 重建 service.env 保留設定 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 合併 ec138c4 後三項 Compose 測試通過。[部署驗收](deployment-verification.md) |
-| WB-02／AC-02、03 | 目錄搜尋排序與捲動 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 選取詳情與鍵盤返回 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 空目錄建立草稿 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
+| WB-02／AC-02、03 | 目錄搜尋排序與捲動 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 1440／390 px 均保留目錄查詢、排序及捲動。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 選取詳情與鍵盤返回 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 桌機與手機返回均還原焦點，長 ID 深連結重整通過。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 空目錄建立草稿 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 建立基準 0 的草稿並重整，由另一具名管理者核准。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 身分識別、能力與啟用 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
 | WB-02／AC-02、03 | 模型路由、模型及上限 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
 | WB-02／AC-02、03 | 工具、Harness 與指示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | Skill 繼承、零項及子集 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 關閉委派前提示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 費率及幣別最小單位 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 當前值與任務快照的版本、時間 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 公司與分配版本及覆寫來源 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
+| WB-02／AC-02、03 | Skill 繼承、零項及子集 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | Workspace 依序切換三種狀態並經 Gateway 讀回。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 關閉委派前提示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 發布後重整，領域指示及 Skill 已回復繼承。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 費率及幣別最小單位 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | USD 12.34 保存為 1234，JPY 780 保存為 780。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 當前值與任務快照的版本、時間 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 實際任務保留公司 v1／分配 v3，當前配置為公司 v2／分配 v4；已對帳兩份時間。[WB-02 驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 公司與分配版本及覆寫來源 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 瀏覽器對照已發布分配與公司設定，含委派開關及 Skill 來源。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-03／AC-04 | UTC 期間、範圍及觀測時間 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 等長前期及零基準 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 待驗 |
 | WB-03／AC-04 | 日趨勢與含零日期 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
