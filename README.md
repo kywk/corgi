@@ -19,6 +19,8 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 | `docs/`、`deploy/` | 設計與操作文件、部署設定與腳本 |
 | `examples/`、`skills/` | 宿主與 Worker 整合範例、Worker 技能 |
 
+維護 A2A 參數格式時，從 [a2aparams](internal/gateway/a2aparams/) 查看欄位別名、重複欄位與 metadata 規則；Gateway 負責將解析錯誤轉為 JSON-RPC 回應。節點回報的模型就緒規則集中在 [node_readiness.go](internal/gateway/node_readiness.go)，任務領取與指派則在 [nodes.go](internal/gateway/nodes.go)。
+
 ## 消費端快速入門
 
 先由平台管理者建立 `notes-summary`、分配給目標 Project 的 `qa` Workspace，並為該 Workspace 核發 Project key。受管 Agent 另需完成 Project 模型設定及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-workspace-分配)
