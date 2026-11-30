@@ -6,9 +6,9 @@
 
 | 設計來源 | 驗收項目 | 負責範圍 | 身分、頁面及 Gateway 查核入口 | 實作或檢查入口 | 本輪結果與證據 |
 |---|---|---|---|---|---|
-| WB-01／AC-01 | 全域平台首頁 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 待驗 |
-| WB-01／AC-01 | Project 與單 Workspace 範圍 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 待驗 |
-| WB-01／AC-01 | 多重角色及授權深連結 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 待驗 |
+| WB-01／AC-01 | 全域平台首頁 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 具名平台管理者進入 A 公司概況。[部署驗收](deployment-verification.md)／[快照授權](wb-02-acceptance.md) |
+| WB-01／AC-01 | Project 與單 Workspace 範圍 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | Project 與 Workspace 具名帳號限域，跨範圍查詢回 404。[部署驗收](deployment-verification.md)／[快照授權](wb-02-acceptance.md) |
+| WB-01／AC-01 | 多重角色及授權深連結 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 授權矩陣、管理者與值班角色組合及 /corgi/ 深連結通過。[部署驗收](deployment-verification.md)／[快照授權](wb-02-acceptance.md) |
 | WB-01／AC-01 | 值班首頁 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | EA8 值班任務與撤權通過。[部署驗收](deployment-verification.md) |
 | WB-01／AC-01 | 稽核首頁及匯出權 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | EA8 稽核搜尋通過，匯出權仍待逐條核對。[部署驗收](deployment-verification.md) |
 | WB-01／AC-01 | 撤權清理 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | EA8 值班撤權通過，全範圍跨頁殘留仍待逐條核對。[部署驗收](deployment-verification.md) |
@@ -27,18 +27,18 @@
 | WB-02／AC-02、03 | 當前值與任務快照的版本、時間 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 實際任務保留公司 v1／分配 v3，當前配置為公司 v2／分配 v4；已對帳兩份時間。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 公司與分配版本及覆寫來源 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 瀏覽器對照已發布分配與公司設定，含委派開關及 Skill 來源。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-03／AC-04 | UTC 期間、範圍及觀測時間 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
-| WB-03／AC-04 | 等長前期及零基準 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 等長前期及零基準 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 本期 16 件、前期 4 件；前期為零呈現無比較基準。[視覺與互動證據](visual-acceptance.md) |
 | WB-03／AC-04 | 日趨勢與含零日期 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
-| WB-03／AC-04 | 成功率與零分母 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 成功率與零分母 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 真實 Gateway 空集合驗到零完成分母。[視覺與互動證據](visual-acceptance.md) |
 | WB-03／AC-04 | 跨 Project 同名 Workspace 去重 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
 | WB-03／AC-04 | 首次等待 P95、缺樣本與排隊 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 排行排序及分頁 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 待處理事項與原因 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 待驗 |
 | WB-03／AC-04 | 成本來源、異幣及未知用量 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（cost drilldown matches aggregate），瀏覽器操作待驗 |
 | WB-03／AC-04 | 預算限域 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
-| WB-03／AC-04 | 任務下鑽及返回 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
-| WB-03／AC-04 | 成本下鑽及返回 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（cost drilldown matches aggregate），瀏覽器操作待驗 |
-| WB-03／AC-04 | 空集合、403、未支援及查詢失敗 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 任務下鑽及返回 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 瀏覽器核對期間、維度及任務請求；返回還原原連結焦點。[視覺與互動證據](visual-acceptance.md) |
+| WB-03／AC-04 | 成本下鑽及返回 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 實際明細與統計對帳，返回還原原連結焦點。[視覺與互動證據](visual-acceptance.md) |
+| WB-03／AC-04 | 空集合、403、未支援及查詢失敗 | 概況 | 平台或限域 Project 管理者；`#overview`；`GET /v1/admin/statistics` | overview.tsx、admin_statistics.go | 真實空集合、值班 403；瀏覽器攔截 501 與重新整理失敗檢查重試。[視覺與互動證據](visual-acceptance.md) |
 | WB-04／AC-05、06 | 草稿基準及原因 | 發布 | 具名平台或 Project 管理者；目錄或分配的 drafts、revisions | releases.tsx、release-api.ts、enterprise_ea8.py | 通過。公司與分配各從基準 0 開始 |
 | WB-04／AC-05、06 | 逐欄差異與作用域 | 發布 | 具名平台或 Project 管理者；目錄或分配的 drafts、revisions | releases.tsx、release-api.ts、enterprise_ea8.py | 通過。核對公司目錄、Project／Workspace 與欄位差異 |
 | WB-04／AC-05、06 | 預檢阻擋定位 | 發布 | 具名平台或 Project 管理者；目錄或分配的 drafts、revisions | releases.tsx、release-api.ts、enterprise_ea8.py | 通過。可從阻擋定位欄位差異與政策／模型設定 |
@@ -53,9 +53,9 @@
 | WB-04、05／AC-07 | 排序、分頁及深連結 | 收件匣 | 具備目標 grant 的管理者；`GET /v1/admin/release-inbox` | Gateway 與 Agent 目錄 | 53 筆分為 50 與 3 筆；第二頁鍵盤返回原連結。[實機驗收](inbox-verification.md) |
 | WB-04、05／AC-07 | 公司分配集合計數 | 收件匣 | 具備目標 grant 的管理者；`GET /v1/admin/release-inbox` | Gateway 與 Agent 目錄 | 分配發布後由 4 增至 5；停用保留分配。[實機驗收](inbox-verification.md) |
 | WB-04、05／AC-07 | 待審集合計數與清單一致 | 收件匣 | 具備目標 grant 的管理者；`GET /v1/admin/release-inbox` | Gateway 與 Agent 目錄 | 同一筆核准後公司 53 → 52、Workspace 2 → 1。[實機驗收](inbox-verification.md) |
-| WB-05／AC-07 | 責任人身分來源及寫入 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 用途、版本及稽核 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 重新登入讀回 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
+| WB-05／AC-07 | 責任人身分來源及寫入 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 具名平台管理者透過草稿新增，缺編輯權回 403。[生命週期驗收](implementation.md#wb-05-責任人與用途驗收) |
+| WB-05／AC-07 | 用途、版本及稽核 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 發布 revision 2；稽核列出作者、基準、理由及前後值。[生命週期驗收](implementation.md#wb-05-責任人與用途驗收) |
+| WB-05／AC-07 | 重新登入讀回 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 390px 登出並重登，Gateway 與頁面讀回相同兩欄，撤權後清除。[生命週期驗收](implementation.md#wb-05-責任人與用途驗收) |
 | WB-05／AC-07 | 停用影響列舉與實際分配 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 通過。兩個 Project 的同名 Workspace 各一筆，與實際分配一致 |
 | WB-05／AC-07 | 空、未知、過期與失敗預檢 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 通過。可辨識空、未知、部分回報、過期和失敗 |
 | WB-05／AC-07 | 案例與測試集版本保存 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
@@ -66,13 +66,13 @@
 | WB-05／AC-07 | 試跑排除正式統計 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
 | DESIGN.md | 共用色彩、字級、數值與間距 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
 | DESIGN.md | 側欄、帳戶及作用域 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 表單高度、箭頭、對齊及觸控 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | B 桌面分欄與窄版返回 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | A 趨勢與對等資料表 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | C 差異及可用動作 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
+| DESIGN.md | 表單高度、箭頭、對齊及觸控 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 對齊 44px、原生選單鍵盤、系統箭頭及 Chromium 觸控模擬通過。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | B 桌面分欄與窄版返回 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 1440px 側欄 224px、詳情 360px，390px 獨立詳情返回原列。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | A 趨勢與對等資料表 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 同口徑每日資料表及兩期 16／4 件。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | C 差異及可用動作 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 首屏可讀預檢，核准按鈕下緣 827 CSS px。[視覺與互動證據](visual-acceptance.md) |
 | DESIGN.md | 鍵盤、焦點與輪詢 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 1440、1280、390 px | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 200% 縮放及水平溢出 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 一般文字 4.5:1 對比 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 長中文及失敗狀態 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
-| DESIGN.md | 三畫面截圖與具名流程錄影 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
+| DESIGN.md | 1440、1280、390 px | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 三個尺寸主體水平溢出 0px。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | 200% 縮放及水平溢出 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | Chromium 原生頁面縮放至 720 CSS px，完成預檢及問題定位。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | 一般文字 4.5:1 對比 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | B、A、C 最低對比分別 5.41、5.68、5.41。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | 長中文及失敗狀態 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 長中文折行、501、部分資料及失敗重試經瀏覽器檢查。[視覺與互動證據](visual-acceptance.md) |
+| DESIGN.md | 三畫面截圖與具名流程錄影 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 兩名合成 OIDC 管理者透過真實 Gateway 操作，三張截圖與 24 秒影片已保存。[視覺與互動證據](visual-acceptance.md) |
