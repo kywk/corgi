@@ -8,6 +8,32 @@ Corgi 在 `/nfs/src/corgi/` 保存 Compose 與設定，使用共用 PostgreSQL �
 
 首次套用資料庫遷移 004 時，Gateway 會在啟動交易中為任務清單建立索引。建置期間 PostgreSQL 會等候並阻擋對任務表的寫入，歷史資料量大的部署宜安排在低流量時段。
 
+## 具名登入與發布治理
+
+在 lab 主機以 root 建立 `/nfs/src/corgi/secrets/admin-config.json`，檔案權限設為 `0600`。安裝程式每次從該檔讀取 JSON，寫入新產生的 `secrets/service.env` 作為 `GATEWAY_ADMIN_CONFIG`，並沿用既有管理權杖及加密金鑰。未提供設定檔時維持權杖登入。既有手動寫入 `service.env` 的管理設定應先移至 `admin-config.json`。備份時一併保護此設定檔和既有憑證。
+
+在核准的 IdP client 登記 `https://lab-masa.nanshan.com.tw/corgi/v1/admin/session/oidc/callback`，並確認 Gateway 容器能以 TLS 讀取該 issuer 的 discovery、token 及 JWKS 端點。ID Token 的 `groups` 須為字串陣列，且與核准的 `group_grants` 對應。以下為設定格式，請換成實際 issuer、憑證、群組及範圍。
+
+```json
+{
+  "base_path": "/corgi",
+  "oidc": {
+    "issuer": "https://issuer.example.invalid/realms/example",
+    "client_id": "corgi-lab",
+    "client_secret": "<client-secret>",
+    "redirect_url": "https://lab-masa.nanshan.com.tw/corgi/v1/admin/session/oidc/callback",
+    "group_grants": {
+      "approved-platform-admins": [{"role": "platform_admin", "scope": {}}],
+      "approved-project-admins": [{"role": "project_admin", "scope": {"project_id": "pilot"}}],
+      "approved-operators": [{"role": "operator", "scope": {"project_id": "pilot", "workspace_id": "qa"}}],
+      "approved-auditors": [{"role": "auditor", "scope": {"project_id": "pilot"}}]
+    }
+  }
+}
+```
+
+兩名測試管理者各自從 `/corgi/` 的「使用企業帳號登入」入口登入。透過 `GET /corgi/v1/admin/session` 核對不同的具名 actor ID 與各自的有效 grant。既有權杖仍可進相容管理台。發布治理的全域與 Project 開關保存在 PostgreSQL。具名平台管理者可用 `GET /corgi/v1/admin/release-governance` 或 `GET /corgi/v1/admin/projects/{project_id}/release-governance` 核對生效範圍，經核准後以對應的 `PUT` 開啟試行 Project。擴權及改價草稿由另一名具備目標範圍權限、未參與編輯的具名管理者核准。 [管理登入與設定](../../contracts/http-v1.md#管理登入與設定) · [配置治理與版本](../../contracts/http-v1.md#配置治理與版本)
+
 ## 本機直連節點
 
 1. 先升級共用資料庫的 Gateway 實例。從工作站確認 `curl --fail https://lab-masa.nanshan.com.tw/corgi/healthz` 成功。若入口使用私有 CA，安裝信任根或依 Worker 指南設定 `gateway_ca_file`。

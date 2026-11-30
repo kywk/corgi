@@ -30,8 +30,9 @@ archived="$work/source/deploy/lab-masa"
 docker build --platform linux/amd64 --label "org.opencontainers.image.revision=$sha" \
   -t "corgi:$release" -f "$archived/Dockerfile" "$work/source"
 docker save --platform linux/amd64 "corgi:$release" | gzip -1 > "$work/payload/image.tar.gz"
-cp "$archived"/{compose.yml,install.sh,locations.conf} "$work/payload/"
-(cd "$work/payload" && shasum -a 256 image.tar.gz compose.yml install.sh locations.conf > SHA256SUMS)
+payload=(compose.yml install.sh locations.conf render_admin_config.py)
+(cd "$archived" && cp "${payload[@]}" "$work/payload/")
+(cd "$work/payload" && shasum -a 256 image.tar.gz "${payload[@]}" > SHA256SUMS)
 incoming=$(ssh -o BatchMode=yes "$host" 'install -d -m 0750 /nfs/src/corgi && mktemp -d /nfs/src/corgi/.incoming.XXXXXXXX')
 [[ $incoming =~ ^/nfs/src/corgi/\.incoming\.[[:alnum:]]+$ ]]
 stage=$incoming
