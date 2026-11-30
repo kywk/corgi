@@ -2,6 +2,8 @@
 
 Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 MCP 伺服器。每個工具綁定包含 Gateway 工具 ID、MCP 工具名稱及模型的 function 名稱。模型只能看見任務快照內有本機綁定的工具。任務輸入、模型參數與探索回應都無法變更連線端點或新增綁定。
 
+外部 Agent 向 Corgi 領件的後續介面見[外部 Worker MCP v1](worker-mcp-v1.md)。
+
 ## 部署設定
 
 在 `runtime/cmd/node` 的 `node.json` 中，將 `mcp` 加到需要使用 MCP 的 Project。以下範例將 Gateway 的 `notes.read` 導向 MCP 伺服器的 `notes.read`，模型以 `read_note` 呼叫。
