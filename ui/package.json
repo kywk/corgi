@@ -7,7 +7,9 @@
     "build:ui": "npm run build -w @agent-gateway/ui",
     "build": "npm run build:ui && npm run build -w @agent-gateway/admin -w @agent-gateway/starter",
     "dev:admin": "npm run build:ui && npm run dev -w @agent-gateway/admin",
-    "dev:starter": "npm run build:ui && npm run dev -w @agent-gateway/starter"
+    "dev:starter": "npm run build:ui && npm run dev -w @agent-gateway/starter",
+    "e2e:install": "python3 -m venv .venv && .venv/bin/python -m pip install -r requirements-e2e.txt && PLAYWRIGHT_BROWSERS_PATH=\"$PWD/.venv/browsers\" .venv/bin/python -m playwright install chromium",
+    "test:e2e": "PLAYWRIGHT_BROWSERS_PATH=\"$PWD/.venv/browsers\" .venv/bin/python -I scripts/smoke.py"
   },
   "devDependencies": {
     "@types/node": "22.18.6",

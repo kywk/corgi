@@ -67,17 +67,52 @@ Whippet 的 Web 映像會從自己的 Docker build context 安裝該套件檔。
 
 ## 真 API 瀏覽器 smoke
 
-在隔離的 Gateway 測試資料庫啟動核心並準備 Python Playwright 與 Chromium。從 `corgi/ui` 建置並啟動正式產物的同源預覽。
+從 Corgi 專案根目錄執行。準備 Node.js 22.12 以上、Go 1.23 以上、`openssl`、`curl` 與空白的 PostgreSQL 測試資料庫。確認 `python3` 指向支援 `venv` 與 `pip` 的 Python 3.10 以上版本。
+
+安裝指令會將固定版本的 Playwright 和配套 Chromium 裝到 `ui/.venv/`。支援的 Linux 環境若需一起安裝 Chromium 系統套件，可在安裝指令後加上 `-- --with-deps`。 [Playwright 瀏覽器安裝說明](https://playwright.dev/python/docs/browsers#install-system-dependencies)
 
 ```sh
-npm run build
-GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run preview -w @agent-gateway/admin
+npm --prefix ui ci
+npm --prefix ui run e2e:install
+npm --prefix ui run build
 ```
 
-在另一個終端機執行。環境變數 `GATEWAY_ADMIN_TOKEN` 或 `--token-file` 提供測試用權杖。
+以下用 Docker 建立獨立的測試資料庫。也可使用既有 PostgreSQL 的空白測試資料庫，並換成其連線字串。等到 `pg_isready` 回報接受連線後再啟動 Gateway。
 
 ```sh
-python scripts/smoke.py --url http://127.0.0.1:4174
+docker run --rm --detach --name corgi-e2e-db \
+  -e POSTGRES_USER=corgi -e POSTGRES_PASSWORD=corgi \
+  -p 127.0.0.1:55432:5432 postgres:16
+docker exec corgi-e2e-db pg_isready -h 127.0.0.1 -U corgi -d corgi
 ```
 
-每次執行會保留唯一命名的測試 Project、節點及一筆失敗任務供稽核。測試從瀏覽器操作管理流程，並以個別的 HTTP client 模擬宿主後端送件及節點報到。可加上 `--browser-channel chrome` 使用本機 Chrome，或以 `--screenshots` 指定截圖目錄。
+以 Corgi Gateway 同源提供管理台建置產物與 API。
+
+```sh
+GATEWAY_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disable' \
+GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin \
+GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
+GATEWAY_ADMIN_DIR=ui/admin/dist \
+GATEWAY_ADDR=127.0.0.1:4174 \
+GATEWAY_ADMIN_ORIGIN=http://127.0.0.1:4174 \
+go run ./cmd/gateway
+```
+
+從另一個終端機在專案根目錄執行。瀏覽器與 Go 資料庫測試均可使用上述測試資料庫，Go 測試會建立並清理自己的 schema。
+
+```sh
+curl --fail http://127.0.0.1:4174/healthz
+GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e
+GATEWAY_TEST_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disable' \
+  go test -race ./...
+```
+
+瀏覽器測試通過時會印出 `Gateway UI smoke passed` 與 Project ID。測試會保留唯一命名的 Project、節點與失敗任務供稽核。檢查完成後停止 Gateway，再執行 `docker stop corgi-e2e-db` 清除範例資料庫。
+
+可在 `npm --prefix ui run test:e2e --` 後加上 `--url`、`--token-file`、`--browser-channel chrome` 或 `--screenshots`，分別指定 Corgi 管理台網址、本機測試權杖檔、已安裝的 Chrome 或截圖目錄。相對路徑以 `ui/` 為基準。
+
+### 測試相依盤點
+
+- 瀏覽器 smoke 操作 Corgi 管理台，並透過 Corgi HTTP API 建立測試資料、模擬送件與節點報到。模型設定使用合成憑證與 `.invalid` 端點，流程只驗證設定與任務管理。 [Smoke runner](scripts/smoke.py)
+- Go 單元、契約及資料庫測試使用本模組 `github.com/whippet/corgi` 的程式碼與自建 fixture。資料庫測試由 `GATEWAY_TEST_DATABASE_URL` 指定 PostgreSQL，模型與 MCP 的外部呼叫由測試內的 HTTP server 模擬。
+- E2E 啟動入口為 `cmd/gateway` 與管理台建置產物。Whippet checkout、服務、帳號及 fixture 均無需準備。
