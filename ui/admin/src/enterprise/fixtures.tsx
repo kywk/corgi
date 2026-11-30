@@ -8,8 +8,8 @@ import type { AdminRole, AdminScope, CompanyAgent, CompanyAgentSettings, Gateway
 import { EnterpriseConsole } from './console';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, sessionKey, taskRoles } from './model';
 import type {
-  AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft, ReleasePreflight, ReleaseRevision,
-  ReleaseTarget, ScopedSession,
+  AgentLifecycleFixture, AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft,
+  ReleasePreflight, ReleaseRevision, ReleaseTarget, ScopedSession,
 } from './model';
 
 const actors = {
@@ -22,6 +22,32 @@ const actors = {
 type FixtureActor = keyof typeof actors;
 const fixtureSessionKey = 'corgi.e0.fixture.actor';
 const catalogId = versions.release_flow.target.agent_id;
+const lifecycleFixtures: ReadonlyMap<string, AgentLifecycleFixture> = new Map([[catalogId, {
+  owner: actors['actor-admin-a'],
+  purpose: '將內部會議筆記整理為決議、待辦與期限。',
+  evaluation: {
+    baselineRevision: 1,
+    candidateRevision: 2,
+    cases: [
+      {
+        id: 'action-items', title: '長篇會議筆記', expectation: '保留所有待辦、負責人與期限。',
+        baseline: { passed: false, summary: '漏列一項待辦的期限。' },
+        candidate: { passed: true, summary: '保留所有待辦與期限。' },
+      },
+      {
+        id: 'contact-redaction', title: '含聯絡資訊的筆記', expectation: '遮蔽輸入中的電子郵件與電話。',
+        baseline: { passed: false, summary: '輸出仍包含電子郵件。' },
+        candidate: { passed: false, summary: '已遮蔽電子郵件，仍有電話未遮蔽。' },
+      },
+      {
+        id: 'missing-decision', title: '尚未做成決議的會議', expectation: '標示決議未定。',
+        baseline: { passed: true, summary: '標示決議未定。' },
+        candidate: { passed: true, summary: '標示決議未定。' },
+      },
+    ],
+    estimatedImpact: '比較版預期可減少長篇筆記的待辦遺漏。含聯絡資訊的輸出仍需人工覆核。',
+  },
+}]]);
 const scopes = identity.workspaces;
 const notesScope = { project_id: 'notes-project', workspace_id: 'qa' };
 const failureTask: GatewayTask = {
@@ -385,6 +411,7 @@ function fixtureStore() {
         });
       },
       governance,
+      lifecycleFixtures,
     };
   };
 }
