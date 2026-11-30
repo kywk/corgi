@@ -10,68 +10,147 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
 
 const (
-	mcpProtocolVersion = "2025-11-25"
-	mcpResponseLimit   = 1 << 20
+	mcpCurrentVersion = "2026-07-28"
+	mcpLegacyVersion  = "2025-11-25"
+	mcpResponseLimit  = 1 << 20
 )
 
-// A session belongs to one attempt and is used serially by its chat loop.
+var mcpLegacyVersions = []string{mcpLegacyVersion, "2025-06-18", "2025-03-26"}
+
+// The attempt uses this client serially, with a session ID only for legacy MCP.
 type mcpSession struct {
-	server    *mcpServer
-	protocol  string
-	sessionID string
-	requestID int
+	server      *mcpServer
+	protocol    string
+	sessionID   string
+	requestID   int
+	toolHeaders map[string]mcpHeaderBindings
 }
 
 type mcpRequest struct {
-	Version string `json:"jsonrpc"`
-	ID      int    `json:"id,omitempty"`
-	Method  string `json:"method"`
-	Params  any    `json:"params,omitempty"`
+	Version string         `json:"jsonrpc"`
+	ID      int            `json:"id,omitempty"`
+	Method  string         `json:"method"`
+	Params  map[string]any `json:"params,omitempty"`
+	headers http.Header
 }
 
-func (s *mcpSession) initialize(ctx context.Context) error {
+type mcpCapabilities struct {
+	Tools json.RawMessage `json:"tools"`
+}
+
+func (s *mcpSession) connect(ctx context.Context) error {
+	s.protocol = mcpCurrentVersion
+	var result struct {
+		Supported    []string        `json:"supportedVersions"`
+		Capabilities mcpCapabilities `json:"capabilities"`
+	}
+	err := s.rpc(ctx, mcpRequest{Method: "server/discover"}, &result)
+	if err == nil {
+		if !slices.Contains(result.Supported, s.protocol) || !jsonObject(result.Capabilities.Tools) {
+			return errors.New("MCP discovery did not advertise the current protocol and tools")
+		}
+		return nil
+	}
+	offer := mcpLegacyOffer(err)
+	if offer == "" {
+		return err
+	}
+	s.protocol = ""
+	return s.initialize(ctx, offer)
+}
+
+func mcpLegacyOffer(err error) string {
+	var status *mcpHTTPError
+	var fault *mcpRPCError
+	_ = errors.As(err, &status)
+	if errors.As(err, &fault) {
+		switch fault.code {
+		case -32020, -32021: // Header mismatch or a required client capability.
+			return ""
+		case -32022: // The server may explicitly advertise legacy revisions only.
+			var data struct {
+				Supported []string `json:"supported"`
+			}
+			if json.Unmarshal(fault.data, &data) == nil {
+				for _, version := range mcpLegacyVersions {
+					if slices.Contains(data.Supported, version) {
+						return version
+					}
+				}
+			}
+			return ""
+		case -32600, -32601:
+			if status == nil { // Older servers can reject the probe with a JSON-RPC error over HTTP 200.
+				return mcpLegacyVersion
+			}
+		}
+	}
+	if status != nil && (status.status == http.StatusBadRequest ||
+		fault == nil && (status.status == http.StatusNotFound || status.status == http.StatusMethodNotAllowed)) {
+		return mcpLegacyVersion
+	}
+	return ""
+}
+
+func (s *mcpSession) initialize(ctx context.Context, offer string) error {
 	params := map[string]any{
-		"protocolVersion": mcpProtocolVersion,
+		"protocolVersion": offer,
 		"capabilities":    struct{}{},
 		"clientInfo":      map[string]string{"name": "corgi-runtime", "version": "1"},
 	}
 	var result struct {
-		ProtocolVersion string `json:"protocolVersion"`
-		Capabilities    struct {
-			Tools json.RawMessage `json:"tools"`
-		} `json:"capabilities"`
+		ProtocolVersion string          `json:"protocolVersion"`
+		Capabilities    mcpCapabilities `json:"capabilities"`
 	}
-	if err := s.rpc(ctx, "initialize", params, &result); err != nil {
+	if err := s.rpc(ctx, mcpRequest{Method: "initialize", Params: params}, &result); err != nil {
 		return err
 	}
-	switch result.ProtocolVersion {
-	case mcpProtocolVersion, "2025-06-18", "2025-03-26":
-		s.protocol = result.ProtocolVersion
-	default:
+	if !slices.Contains(mcpLegacyVersions, result.ProtocolVersion) {
 		return errors.New("unsupported MCP protocol version")
 	}
+	s.protocol = result.ProtocolVersion
 	if !jsonObject(result.Capabilities.Tools) {
 		return errors.New("MCP server did not advertise tools")
 	}
 	return s.notify(ctx, "notifications/initialized", nil)
 }
 
-func (s *mcpSession) rpc(ctx context.Context, method string, params, result any) error {
+func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) error {
 	s.requestID++
-	resp, err := s.send(ctx, http.MethodPost, &mcpRequest{"2.0", s.requestID, method, params})
+	request.Version, request.ID = "2.0", s.requestID
+	if s.protocol == mcpCurrentVersion {
+		if request.Params == nil {
+			request.Params = make(map[string]any)
+		}
+		meta, _ := request.Params["_meta"].(map[string]any)
+		if meta == nil {
+			meta = make(map[string]any)
+		}
+		meta["io.modelcontextprotocol/protocolVersion"] = s.protocol
+		meta["io.modelcontextprotocol/clientInfo"] = map[string]string{"name": "corgi-runtime", "version": "1"}
+		meta["io.modelcontextprotocol/clientCapabilities"] = struct{}{}
+		request.Params["_meta"] = meta
+	}
+	resp, err := s.send(ctx, http.MethodPost, &request)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("MCP endpoint returned HTTP %d", resp.StatusCode)
+		status := &mcpHTTPError{status: resp.StatusCode}
+		if s.protocol == mcpCurrentVersion && (resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusNotFound) {
+			_, fault := readMCPResponse(resp, s.requestID)
+			_ = errors.As(fault, &status.fault)
+		}
+		return status
 	}
-	if method == "initialize" {
+	if request.Method == "initialize" {
 		sessionID := resp.Header.Get("MCP-Session-Id")
 		for _, ch := range sessionID {
 			if ch < 0x21 || ch > 0x7e {
@@ -87,10 +166,18 @@ func (s *mcpSession) rpc(ctx context.Context, method string, params, result any)
 	if !jsonObject(data) || json.Unmarshal(data, result) != nil {
 		return errors.New("invalid MCP response result")
 	}
+	if s.protocol == mcpCurrentVersion {
+		var kind struct {
+			Type string `json:"resultType"`
+		}
+		if json.Unmarshal(data, &kind) != nil || kind.Type != "complete" {
+			return errors.New("MCP request did not return a complete result")
+		}
+	}
 	return nil
 }
 
-func (s *mcpSession) notify(ctx context.Context, method string, params any) error {
+func (s *mcpSession) notify(ctx context.Context, method string, params map[string]any) error {
 	resp, err := s.send(ctx, http.MethodPost, &mcpRequest{Version: "2.0", Method: method, Params: params})
 	if err != nil {
 		return err
@@ -103,9 +190,12 @@ func (s *mcpSession) notify(ctx context.Context, method string, params any) erro
 }
 
 func (s *mcpSession) cancelCall(ctx context.Context) {
+	if s.protocol == mcpCurrentVersion {
+		return // Cancellation closes the request stream in the current HTTP transport.
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()
-	_ = s.notify(ctx, "notifications/cancelled", map[string]int{"requestId": s.requestID})
+	_ = s.notify(ctx, "notifications/cancelled", map[string]any{"requestId": s.requestID})
 }
 
 func (s *mcpSession) close(ctx context.Context) {
@@ -134,6 +224,15 @@ func (s *mcpSession) send(ctx context.Context, method string, message *mcpReques
 	}
 	if message != nil {
 		req.Header.Set("Content-Type", "application/json")
+		if s.protocol == mcpCurrentVersion {
+			req.Header.Set("Mcp-Method", message.Method)
+			if name, ok := message.Params["name"].(string); message.Method == "tools/call" && ok {
+				req.Header.Set("Mcp-Name", encodeMCPHeader(name))
+			}
+			for key, values := range message.headers {
+				req.Header[key] = values
+			}
+		}
 		// Even transport-level retries must not resend an authorized tool call.
 		if message.Method == "tools/call" {
 			req.GetBody = nil
@@ -170,7 +269,7 @@ func readMCPResponse(resp *http.Response, id int) (json.RawMessage, error) {
 		if err != nil || len(data) > mcpResponseLimit {
 			return nil, errors.New("could not read MCP JSON response")
 		}
-		return decodeMCPResponse(data, id)
+		return decodeMCPResponse(data, id, resp.StatusCode != http.StatusOK)
 	case "text/event-stream":
 		return readMCPEventStream(resp.Body, id)
 	default:
@@ -193,7 +292,7 @@ func readMCPEventStream(body io.Reader, id int) (json.RawMessage, error) {
 			continue
 		}
 		if len(bytes.TrimSpace(data.Bytes())) > 0 {
-			result, err := decodeMCPResponse(data.Bytes(), id)
+			result, err := decodeMCPResponse(data.Bytes(), id, false)
 			if err != nil || result != nil {
 				return result, err
 			}
@@ -203,7 +302,7 @@ func readMCPEventStream(body io.Reader, id int) (json.RawMessage, error) {
 	return nil, errors.New("MCP event stream ended without a response")
 }
 
-func decodeMCPResponse(data []byte, id int) (json.RawMessage, error) {
+func decodeMCPResponse(data []byte, id int, allowMissingErrorID bool) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(data, &fields) != nil || string(fields["jsonrpc"]) != `"2.0"` {
 		return nil, errors.New("invalid MCP JSON-RPC message")
@@ -214,21 +313,50 @@ func decodeMCPResponse(data []byte, id int) (json.RawMessage, error) {
 			return nil, nil // Notification on a request's SSE stream.
 		}
 	}
+	result, fault := fields["result"], fields["error"]
 	var responseID int
-	if fields["method"] != nil || json.Unmarshal(fields["id"], &responseID) != nil || responseID != id {
+	// A non-2xx HTTP response may carry a protocol error with no request ID.
+	missingErrorID := allowMissingErrorID && fault != nil && (fields["id"] == nil || string(fields["id"]) == "null")
+	if fields["method"] != nil || !missingErrorID && (json.Unmarshal(fields["id"], &responseID) != nil || responseID != id) {
 		return nil, errors.New("MCP response does not match its request")
 	}
-	result, fault := fields["result"], fields["error"]
 	if fault != nil && result == nil {
 		var rpcError struct {
-			Code *int `json:"code"`
+			Code *int            `json:"code"`
+			Data json.RawMessage `json:"data"`
 		}
 		if json.Unmarshal(fault, &rpcError) == nil && rpcError.Code != nil {
-			return nil, fmt.Errorf("MCP JSON-RPC error %d", *rpcError.Code)
+			return nil, &mcpRPCError{code: *rpcError.Code, data: rpcError.Data}
 		}
 	}
 	if result == nil || fault != nil {
 		return nil, errors.New("invalid MCP JSON-RPC response")
 	}
 	return result, nil
+}
+
+type mcpRPCError struct {
+	code int
+	data json.RawMessage
+}
+
+func (e *mcpRPCError) Error() string { return fmt.Sprintf("MCP JSON-RPC error %d", e.code) }
+
+type mcpHTTPError struct {
+	status int
+	fault  *mcpRPCError
+}
+
+func (e *mcpHTTPError) Error() string {
+	if e.fault != nil {
+		return fmt.Sprintf("MCP endpoint returned HTTP %d: %s", e.status, e.fault)
+	}
+	return fmt.Sprintf("MCP endpoint returned HTTP %d", e.status)
+}
+
+func (e *mcpHTTPError) Unwrap() error {
+	if e.fault == nil {
+		return nil
+	}
+	return e.fault
 }

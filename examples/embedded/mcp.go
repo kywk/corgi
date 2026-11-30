@@ -12,7 +12,7 @@ import (
 	"github.com/whippet/corgi/runtime"
 )
 
-const notesMCPVersion = "2025-11-25"
+const notesMCPVersion = "2026-07-28"
 
 func startNotesMCP(projectKey string) (runtime.MCPConfig, func(), error) {
 	token, err := randomSuffix()
@@ -69,46 +69,63 @@ func serveNotesMCP(w http.ResponseWriter, r *http.Request) {
 		} `json:"params"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF || request.Version != "2.0" ||
-		(request.Method != "initialize" && r.Header.Get("MCP-Protocol-Version") != notesMCPVersion) {
+	if decoder.Decode(&request) != nil || decoder.Decode(new(any)) != io.EOF || request.Version != "2.0" || len(request.ID) == 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if request.ID == nil {
-		w.WriteHeader(http.StatusAccepted)
+	var version string
+	var capabilities map[string]json.RawMessage
+	if json.Unmarshal(request.Params.Meta["io.modelcontextprotocol/protocolVersion"], &version) != nil || version == "" ||
+		json.Unmarshal(request.Params.Meta["io.modelcontextprotocol/clientCapabilities"], &capabilities) != nil || capabilities == nil {
+		writeNotesRPC(w, http.StatusBadRequest, request.ID, "error", map[string]any{"code": -32602, "message": "MCP request metadata is required"})
 		return
 	}
-	response := map[string]any{"jsonrpc": "2.0", "id": request.ID}
+	if r.Header.Get("MCP-Protocol-Version") != version || r.Header.Get("Mcp-Method") != request.Method ||
+		request.Method == "tools/call" && (request.Params.Name == "" || r.Header.Get("Mcp-Name") != request.Params.Name) {
+		writeNotesRPC(w, http.StatusBadRequest, request.ID, "error", map[string]any{"code": -32020, "message": "MCP headers do not match the request"})
+		return
+	}
+	if version != notesMCPVersion {
+		writeNotesRPC(w, http.StatusBadRequest, request.ID, "error", map[string]any{
+			"code": -32022, "message": "Unsupported MCP protocol version",
+			"data": map[string]any{"supported": []string{notesMCPVersion}, "requested": version},
+		})
+		return
+	}
+	result := map[string]any{
+		"resultType": "complete",
+		"_meta":      map[string]any{"io.modelcontextprotocol/serverInfo": map[string]string{"name": "embedded-notes", "version": "1"}},
+	}
 	switch request.Method {
-	case "initialize":
-		response["result"] = map[string]any{
-			"protocolVersion": notesMCPVersion, "capabilities": map[string]any{"tools": struct{}{}},
-			"serverInfo": map[string]string{"name": "embedded-notes", "version": "1"},
-		}
+	case "server/discover":
+		result["supportedVersions"] = []string{notesMCPVersion}
+		result["capabilities"] = map[string]any{"tools": struct{}{}}
 	case "tools/list":
-		response["result"] = map[string]any{"tools": []map[string]any{{
+		result["tools"] = []map[string]any{{
 			"name": notesTool.Name, "description": notesTool.Description, "inputSchema": notesTool.Parameters,
-		}}}
+		}}
 	case "tools/call":
 		var grant runtime.ToolGrant
 		args := request.Params.Arguments
 		if request.Params.Name != noteName || json.Unmarshal(request.Params.Meta[runtime.MCPGrantMetaKey], &grant) != nil ||
 			grant.ID == "" || grant.TaskID == "" || grant.AttemptID == "" || !grant.ExpiresAt.After(time.Now()) || !noteAccess(grant, args) {
-			response["result"] = map[string]any{
-				"isError": true, "content": []map[string]string{{"type": "text", "text": "note access denied"}},
-			}
+			result["isError"] = true
+			result["content"] = []map[string]string{{"type": "text", "text": "note access denied"}}
 			break
 		}
 		note := welcomeNote()
 		text, _ := json.Marshal(note)
-		response["result"] = map[string]any{
-			"content": []map[string]string{{"type": "text", "text": string(text)}}, "structuredContent": note,
-		}
-	case "ping":
-		response["result"] = struct{}{}
+		result["content"] = []map[string]string{{"type": "text", "text": string(text)}}
+		result["structuredContent"] = note
 	default:
-		response["error"] = map[string]any{"code": -32601, "message": "Method not found"}
+		writeNotesRPC(w, http.StatusNotFound, request.ID, "error", map[string]any{"code": -32601, "message": "Method not found"})
+		return
 	}
+	writeNotesRPC(w, http.StatusOK, request.ID, "result", result)
+}
+
+func writeNotesRPC(w http.ResponseWriter, status int, id json.RawMessage, key string, payload any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(response)
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, key: payload})
 }
