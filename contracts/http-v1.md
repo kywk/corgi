@@ -1,6 +1,6 @@
 # Corgi HTTP v1
 
-機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載 Go 註冊的 v1 操作、身分驗證、請求與回應。執行 `go test ./contracts` 可驗證路由覆蓋。Go `ServeMux` 的 HEAD 請求沿用 GET handler 的狀態與標頭，並省略回應本文。
+機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載 Go 註冊的 v1 操作、身分驗證、請求與回應。執行 `go test ./contracts` 可驗證路由覆蓋。一般 HEAD 請求沿用 GET 的狀態與標頭，並省略回應本文。OIDC 啟動與回呼入口只接受 GET。
 
 節點直連與外部 Worker 的後續欄位及介面見[執行節點 v1 擴充契約](agent-nodes-v1.md)。
 
@@ -106,32 +106,83 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 ## 管理登入與設定
 
-同源瀏覽器可用 `POST /admin/session` 與 `{"admin_token":"…"}` 登入。回 200 `{"role":"platform_admin"}` 與 HttpOnly、SameSite=Strict 的 `gateway_admin_session` cookie，session 存續 8 小時。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。`GATEWAY_ADMIN_ORIGIN` 可指定管理頁在瀏覽器中的 origin，格式為 `scheme://host[:port]`。登入或使用管理 cookie 時，若帶 `Origin` 標頭，須與管理 origin 相符。GET 同路徑回傳目前角色，DELETE 登出回 204 並清除管理 cookie。管理 cookie 只供管理路徑。CLI 及宿主後端可使用管理 Bearer。
+### 管理會話與瀏覽器登入
+
+`GET /v1/admin/session` 適用於管理 cookie、v1 管理 Bearer 及可信內嵌身分。回應保留 `role`，加上 `actor` 與目前有效的 `grants`。多角色會話中的 `role` 依 `platform_admin`、`project_admin`、`operator`、`auditor` 排序取第一個。API 依每筆 grant 的角色和範圍判定，選單與操作可用同一組 grants 判斷。
+
+```json
+{
+  "role": "auditor",
+  "actor": {"kind": "human", "id": "actor-oidc-example", "role": "auditor"},
+  "grants": [
+    {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "permissions": ["audit.export"]}
+  ]
+}
+```
+
+瀏覽器用整頁導向前往相對網址 `./v1/admin/session/oidc`。選用 `return_to` 傳入 URL 編碼的頁面 hash，例如 `%23tasks%2Ftask-notes-b`。Gateway 以 302 送往 IdP，經 Authorization Code 與 S256 PKCE 回到 `GET /v1/admin/session/oidc/callback`。成功時回 303、設定管理 cookie，並返回部署根和原 hash。前端返回後重查 session。未設定 OIDC 時，兩條入口回 404。登入交易存續 10 分鐘，state 綁定瀏覽器且只能使用一次。Gateway 驗證 ID Token 的簽章、issuer、audience、nonce 與有效期，以已驗證的 `(iss, sub)` 對應固定 actor ID。已驗證但沒有核准群組或有效 grant 時回 403。
+
+獨立部署從 `GATEWAY_ADMIN_CONFIG` 讀取 JSON。下例為根路徑部署。若管理台位於 `/corgi/`，將 `redirect_url` 設為 `https://gateway.example/corgi/v1/admin/session/oidc/callback`，並在 IdP 登記相同的完整 URL。Gateway 由此推導公開前綴。反向代理可以移除前綴再轉送，也可將前綴保留給獨立服務。未設定 OIDC 時可透過 `base_path` 指定公開前綴。
+
+```json
+{
+  "oidc": {
+    "issuer": "https://idp.example/realms/enterprise",
+    "client_id": "corgi",
+    "client_secret": "<secret>",
+    "redirect_url": "https://gateway.example/v1/admin/session/oidc/callback",
+    "group_grants": {
+      "corgi-operators": [{"role": "operator", "scope": {"project_id": "notes-project", "workspace_id": "qa"}}],
+      "corgi-admins": [{"role": "platform_admin", "scope": {}}]
+    }
+  }
+}
+```
+
+IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token 中提供字串陣列 `groups`。Gateway 固定要求 `openid`，可透過 `scopes` 加上 IdP 發出群組所需的 scope。有 secret 時預設用 `client_secret_basic`，可用 `token_auth_method` 選擇 `client_secret_post`。公用 client 省略 secret，仍須用 PKCE。HTTP 僅供 loopback 測試。IdP 群組成員資格在登入時取得，Gateway 群組對應及撤權紀錄在每次操作套用。IdP 除權時，可先用 Gateway 的撤權入口立即阻擋既有會話。
+
+平台可用 `PUT /v1/admin/actors/{actor_id}/grant-revocations` 即時撤銷已知 OIDC actor 的一筆 `role` 與 `scope`，例如 `{"role":"operator","scope":{"project_id":"notes-project","workspace_id":"qa"},"revoked":true}`。加上 `"permission":"audit.export"` 可只撤銷匯出。將 `revoked` 改為 `false` 可移除撤權紀錄。較廣範圍或其他角色的 grant 按其自身條件繼續生效。平台也可用 `DELETE /v1/admin/actors/{actor_id}/sessions` 撤銷該位具名操作者的現有會話。兩條入口成功皆回 204。
+
+原有 `POST /v1/admin/session` 仍接受 `{"admin_token":"…"}`，建立 8 小時的 v1 平台會話。緊急登入使用同一路徑，帶入部署設定 `emergency_tokens` 中屬於該操作者的專用 token，並提供非空 `reason`。成功時建立 1 小時的具名會話，稽核記錄操作者、憑證 ID 與理由。v1 共享權杖和 Project 管理 Key 屬於機器身分。 `DELETE /v1/admin/session` 登出回 204 並清除管理 cookie。
+
+管理 cookie 使用 HttpOnly、SameSite=Strict，OIDC 交易 cookie 使用 SameSite=Lax 以支援跨站 callback。兩者的 Path 為部署前綴加 `/v1/admin`。請求使用 TLS 或管理 origin 為 HTTPS 時加上 Secure。若帶 `Origin` 標頭，須與管理 origin 相符。`GATEWAY_ADMIN_ORIGIN` 使用 `scheme://host[:port]`，啟用 OIDC 時須與 `redirect_url` 的 origin 相同。
+
+原有 Go `gateway.Open`、`Config.Identity` 與 `IdentityProvider` 呼叫端可直接升級。新的宿主可呼叫 `gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: provider})`，由經驗證的 `AdminIdentityProvider` 在每次管理請求回傳 `AdminIdentity{Actor, Grants}`。使用具名 `human` actor 與穩定 ID。回傳空身分時繼續使用 v1 宿主身分；Bearer 與管理 cookie 沿用既有優先順序。消費端仍使用 v1 `Identity.UserID` 或 `X-Gateway-User-ID`。
+
+### 作用域與管理路由
+
+所有 Workspace 授權以 `(project_id, workspace_id)` 判定。Project grant 涵蓋自己底下的 Workspace，空物件 `{}` 表示明確的全域授權。Project 層級的組態及 Key 管理需要整個 Project 的 grant。值班者可查詢自己範圍的任務，稽核者可讀取自己範圍的事件，兩者都可讀取選單及自己的 session。稽核匯出須在目標範圍有稽核讀取與 `audit.export`。查詢先限制範圍，再排序和分頁。角色或匯出權限不足回 403，角色允許但目標超出有效範圍回 404。
 
 管理路徑皆以 `/admin` 開頭。
 
 | 方法與後綴 | Body／參數 | 成功回應 |
 | --- | --- | --- |
-| GET `/projects` | 選用 `project_id` | 200 `{"projects":[Project]}` |
+| GET `/projects` | 選用 `project_id`、`view=menu` | 200 `{"projects":[Project 或 {id,name}]}` |
 | POST `/projects` | `id`, `name`, optional `background`, `limits`, `policy` | 201 Project |
 | GET `/projects/{project_id}` | | 200 Project |
 | PATCH `/projects/{project_id}` | optional `name`, `background` | 200 Project |
-| GET `/projects/{project_id}/workspaces` | | 200 `{"workspaces":[Workspace]}` |
+| GET `/projects/{project_id}/workspaces` | 選用 `view=menu` | 200 `{"workspaces":[Workspace 或 {id,project_id,name}]}` |
 | PUT `/projects/{project_id}/workspaces/{workspace_id}` | `name`, `enabled` | 200 Workspace |
 | PUT `/projects/{project_id}/policy` | `expected_version`, `policy`, optional `limits` (平台管理專用) | 200 Project |
-| GET/POST `/projects/{project_id}/keys` | POST `name`，選用 `role`（預設 `project`，也可指定 `project_admin`）。`project` 須提供非空的 `workspace_ids`，`project_admin` 提供空陣列或省略 | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
-| POST `/projects/{project_id}/keys/{key_id}/rotate` | 空 body 或 `{}` | 201 `{"key":Key,"token":"…"}` |
+| GET/POST `/projects/{project_id}/keys` | POST `name`，選用 `role`、`expires_at`。`project` 為預設角色，須提供非空的 `workspace_ids`。`project_admin` 提供空陣列或省略 | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
+| POST `/projects/{project_id}/keys/{key_id}/rotate` | 可省略 body，或提供 `expires_at` | 201 `{"key":Key,"token":"…"}` |
 | DELETE `/projects/{project_id}/keys/{key_id}` | | 204 |
 | GET `/projects/{project_id}/models` | | 200 `{"models":[Model]}` |
 | PUT `/projects/{project_id}/models/{model_id}` | `name`, `endpoint` (Chat Completions URL), `model` (供應商名稱), `enabled`, optional `credential` (更新時省略則沿用，空字串清除) | 200 Model |
 | GET `/nodes` | | 200 `{"nodes":[Node]}` |
-| POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `project_ids`（預設空陣列）與 `enabled`（預設 `true`） | 201 `{"node":Node,"token":"…"}` |
+| POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `project_ids`（預設空陣列）、`enabled`（預設 `true`）、`expires_at` | 201 `{"node":Node,"token":"…","credential":NodeCredential}` |
 | PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`，選用 `project_ids`（省略時清空）、`enabled`（省略時維持原設定）與 `id`（非空時須與 `node_id` 相同） | 200 Node |
+| GET `/nodes/{node_id}/credentials` | 全域平台管理專用 | 200 `{"credentials":[NodeCredential]}` |
+| POST `/nodes/{node_id}/credentials` | 選用 `expires_at`，全域平台管理專用 | 201 `{"credential":NodeCredential,"token":"…"}` |
+| POST `/nodes/{node_id}/credentials/{credential_id}/rotate` | 選用 `expires_at`，全域平台管理專用 | 201 `{"credential":NodeCredential,"token":"…"}` |
+| DELETE `/nodes/{node_id}/credentials/{credential_id}` | 全域平台管理專用 | 204 |
+| GET `/bootstrap-credentials` | 全域平台管理專用 | 200 `{"credentials":[BootstrapCredential]}` |
+| DELETE `/bootstrap-credentials/{credential_id}` | 全域平台管理專用 | 204 |
 | GET `/resource-pools/{pool_id}` | 平台管理專用 | 200 ResourcePool |
 | PUT `/resource-pools/{pool_id}` | `{"capacity":1}`，平台管理專用 | 200 ResourcePool |
-| GET `/tasks` | 選用 `project_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
-| GET `/tasks/{id}` | 選用 `project_id` | 200 AdminTask |
-| GET `/audit?project_id=…&after_id=…&limit=…` | 游標為前頁最後一筆的數字 ID，limit 預設 50、上限 200 | 200 `{"events":[AuditEvent]}` |
+| GET `/tasks` | 選用 `project_id`、`workspace_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
+| GET `/tasks/{id}` | 選用 `project_id`、`workspace_id` | 200 AdminTask |
+| GET `/audit` | 選用 `project_id`、`workspace_id`、`after_id`（前頁最後一筆 ID）、`limit`（預設 50、上限 200） | 200 `{"events":[AuditEvent]}` |
 
 Workspace 與模型的 PUT 可加上 `If-None-Match: *` 限定只新增。建立成功回 200，同一 Project 內的目標已存在時回 412 `already_exists`。省略此標頭時，PUT 可依 ID 新增或更新。
 
@@ -149,7 +200,15 @@ Project 為 `{id,name,background,policy_version,limits,policy,model_requests_use
 }
 ```
 
-Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID。Key 為 `{id,project_id,name,role,workspace_ids,created_at,revoked_at}`，revoked_at 可為 null。輪替發新 key，舊 key 於撤銷前可並行使用。模型 Model 為 `{id,project_id,name,endpoint,model,enabled,credential_configured,version}`。Node 包含 NodeStatus 欄位，加上 `capacity`, `project_ids`, `enabled`。AuditEvent 為 `{id,at,action,outcome,project_id?,workspace_id?,user_id?,task_id?,attempt_id?,node_id?,tool_id?,agent_id?,policy_version?}`，省略無關欄位。稽核僅保存範圍識別碼與結果碼。
+Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID。明確指定 `view=menu` 或當筆資料只有選單權限時，僅回傳 ID、名稱及適用的 Project ID。查詢指定 `workspace_id` 時也須提供 `project_id`。模型 Model 為 `{id,project_id,name,endpoint,model,enabled,credential_configured,version}`。Node 包含 NodeStatus 欄位，加上 `capacity`、`project_ids`、`enabled`。AuditEvent 保留 v1 識別碼及關聯欄位，可含 `actor`、`credential_id`、`target_actor_id` 與 `reason_code`。全域平台管理者可查閱緊急登入理由。
+
+### 機器憑證期限與輪替
+
+Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspace_ids`、`created_at`、`expires_at`、`revoked_at`、`last_used_at`。`purpose` 依角色為 `consumer` 或 `project_admin`。NodeCredential 使用 `id`、`node_id`、固定用途 `node`、`issued_at` 與相同的期限、撤銷及使用欄位。兩者新核發時可設未來的 `expires_at`，預設期限為 365 天。遷移 `009` 保留既有 Key、Node Token 與會話，先前無期限的憑證以 `expires_at:null` 表示。
+
+輪替核發同一範圍的新憑證，回應只提供一次 token。各自到期或撤銷前可並行使用。到期或撤銷後，下一次使用該憑證回 401。套用 `009` 後，仍在排空的舊實例新建節點時會同步建立相容的憑證紀錄。共用資料庫的 Gateway 實例皆升級後，再使用新版輪替與撤銷。
+
+部署設定的額外平台 Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和原 `GATEWAY_ADMIN_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依舊憑證建立的 cookie 也會在該憑證失效後被拒絕。
 
 ### 公司 Agent 目錄與 Workspace 分配
 
@@ -196,11 +255,11 @@ Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID
 
 ### 管理任務查詢
 
-傳入 `limit`、`cursor`、`status` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。四者皆省略時，沿用 v1 的完整清單 `{"tasks":[Task]}`，可單用 `project_id` 篩選。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
+傳入 `limit`、`cursor`、`status` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這四個參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
 
 `status` 精確比對任務狀態。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status` 或 `q` 回 400 `invalid_request`。
 
-清單與明細皆依 Project 授權。平台管理者可跨 Project 查詢或用 `project_id` 限縮範圍，Project 管理者限所屬 Project。明細依任務 ID 查單筆，查無或超出 Project 範圍回 404 `not_found`。AdminTask 包含 Task 的中繼資料並省略 `result_ref`。原使用者可透過消費端 API 查詢結果參照。
+清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
 ### 實體資源池上限
 

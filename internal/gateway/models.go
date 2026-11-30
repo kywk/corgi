@@ -218,6 +218,7 @@ type modelDispatch struct {
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 	var call modelCall
 	var dispatch *modelDispatch
+	var actor principal
 	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
 		if err := decode(r, &call, false); err != nil {
 			return reply{}, err
@@ -225,13 +226,19 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		var out reply
 		var err error
 		out, dispatch, err = op.prepareModel(call)
+		actor = op.actor
 		return out, err
 	})
 	if err == nil && dispatch != nil {
 		response, succeeded := g.invokeModel(r.Context(), dispatch)
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
-		out, err = g.execute(r.Clone(ctx), roleNode, "model.result", func(op *operation) (reply, error) {
+		// Reconcile the request already authorized and sent to the provider,
+		// even if the node rotates or loses the credential during that call.
+		out, err = g.execute(r.Clone(ctx), "", "model.result", func(op *operation) (reply, error) {
+			op.actor = actor
+			op.event.Actor = &actor.Actor
+			op.event.NodeID, op.event.CredentialID = actor.nodeID, actor.credentialID
 			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 			if err != nil {
 				return reply{}, err

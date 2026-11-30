@@ -92,6 +92,10 @@ func (g *Gateway) nodeRoutes() {
 	g.route("GET /v1/admin/nodes", RolePlatformAdmin, "", listNodes)
 	g.route("POST /v1/admin/nodes", RolePlatformAdmin, "node.create", createNode)
 	g.route("PUT /v1/admin/nodes/{node_id}", RolePlatformAdmin, "node.update", updateNode)
+	g.route("GET /v1/admin/nodes/{node_id}/credentials", RolePlatformAdmin, "", listNodeCredentials)
+	g.route("POST /v1/admin/nodes/{node_id}/credentials", RolePlatformAdmin, "credential.issue", issueNodeCredential)
+	g.route("POST /v1/admin/nodes/{node_id}/credentials/{credential_id}/rotate", RolePlatformAdmin, "credential.rotate", rotateNodeCredential)
+	g.route("DELETE /v1/admin/nodes/{node_id}/credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeNodeCredential)
 	g.route("POST /v1/nodes/{node_id}/register", roleNode, "node.register", registerNode)
 	g.route("POST /v1/nodes/{node_id}/heartbeat", roleNode, "", heartbeatNode)
 	g.route("POST /v1/nodes/{node_id}/claim", roleNode, "attempt.claim", claimTask)
@@ -166,14 +170,15 @@ func listNodes(op *operation) (reply, error) {
 }
 
 type nodeForm struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	Mode       string   `json:"mode"`
-	PoolID     string   `json:"pool_id"`
-	Capacity   int      `json:"capacity"`
-	ProjectIDs []string `json:"project_ids"`
-	Enabled    *bool    `json:"enabled"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	Kind       string     `json:"kind"`
+	Mode       string     `json:"mode"`
+	PoolID     string     `json:"pool_id"`
+	Capacity   int        `json:"capacity"`
+	ProjectIDs []string   `json:"project_ids"`
+	Enabled    *bool      `json:"enabled"`
+	ExpiresAt  *time.Time `json:"expires_at"`
 	modelRoute string
 	workspaces []string
 }
@@ -189,6 +194,9 @@ func (op *operation) nodeForm(create bool) (nodeForm, error) {
 	}
 	n := body.nodeForm
 	if !create {
+		if n.ExpiresAt != nil {
+			return n, invalid("Set expires_at when issuing a node credential")
+		}
 		id := op.request.PathValue("node_id")
 		if n.ID != "" && n.ID != id {
 			return n, invalid("Node body id differs from path")
@@ -285,6 +293,10 @@ func createNode(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	expires, err := credentialExpiry(op.now, f.ExpiresAt)
+	if err != nil {
+		return reply{}, err
+	}
 	token, err := randomID("gw_node_")
 	if err != nil {
 		return reply{}, err
@@ -300,11 +312,19 @@ func createNode(op *operation) (reply, error) {
 	if count, _ := result.RowsAffected(); count == 0 {
 		return reply{}, errState
 	}
+	// The migration trigger creates the initial row for both old and new writers.
+	credential, err := scanNodeCredential(op.row(`UPDATE gateway_node_credentials SET issued_at=$3,expires_at=$4
+		WHERE node_id=$1 AND token_hash=$2 RETURNING `+nodeCredentialFields, f.ID, tokenHash(token), op.now, expires))
+	if err != nil {
+		return reply{}, err
+	}
+	op.event.CredentialID = credential.ID
 	n, err := op.node(f.ID)
 	return respond(201, struct {
-		Node  Node   `json:"node"`
-		Token string `json:"token"`
-	}{n, token}), err
+		Node       Node           `json:"node"`
+		Token      string         `json:"token"`
+		Credential NodeCredential `json:"credential"`
+	}{n, token, credential}), err
 }
 
 func updateNode(op *operation) (reply, error) {
