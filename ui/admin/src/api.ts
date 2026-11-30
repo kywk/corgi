@@ -37,7 +37,31 @@ export interface KeyEntry {
   created_at: string;
   revoked_at: string | null;
 }
-export type AdminRole = 'platform_admin' | 'project_admin';
+export type AdminRole = 'platform_admin' | 'project_admin' | 'operator' | 'auditor';
+export type LoginRole = Extract<AdminRole, 'platform_admin' | 'project_admin'>;
+
+export interface AdminScope {
+  project_id?: string;
+  workspace_id?: string;
+}
+
+export interface AdminActor {
+  kind: string;
+  id: string;
+  role?: string;
+}
+
+export interface AdminGrant {
+  role: AdminRole;
+  scope: AdminScope;
+  permissions?: string[];
+}
+
+export interface AdminSession {
+  role: AdminRole;
+  actor?: AdminActor;
+  grants?: AdminGrant[];
+}
 
 export interface Model {
   id: string;
@@ -74,6 +98,7 @@ export interface CompanyAgentSettings {
 
 export interface CompanyAgent extends CompanyAgentSettings {
   id: string;
+  revision?: number;
 }
 
 export interface AgentCustomization {
@@ -88,6 +113,7 @@ export interface WorkspaceAgentAssignment {
   allow_project_customization: boolean;
   customization: AgentCustomization;
   agent: CompanyAgent;
+  revision?: number;
 }
 
 export interface GatewayNode {
@@ -120,6 +146,9 @@ export interface GatewayTask {
   workspace_id: string;
   user_id: string;
   capability: string;
+  agent_id?: string;
+  agent_revision?: number;
+  assignment_revision?: number;
   status: AgentTaskStatus;
   policy_version: number;
   created_at: string;
@@ -128,15 +157,17 @@ export interface GatewayTask {
   attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string };
 }
 
-interface TaskPageQuery {
+export interface TaskPageQuery {
   project: string;
+  workspace?: string;
   status: GatewayTask['status'] | '';
   query: string;
+  reason?: string;
   cursor?: string;
   limit: number;
 }
 
-interface TaskPage {
+export interface TaskPage {
   tasks: GatewayTask[];
   next_cursor?: string;
 }
@@ -172,6 +203,7 @@ const errors: Record<string, string> = {
   conflict: '此識別碼已存在或資料狀態已變更。',
   already_exists: '此識別碼已存在。請更換識別碼後再試。',
   invalid_state: '資料目前無法執行這項操作。請重新載入後再確認。',
+  cursor_expired: '目前的分頁位置已失效。請回到第一頁重新查詢。',
 };
 
 export function describeAdminError(error: unknown): string {
@@ -179,7 +211,7 @@ export function describeAdminError(error: unknown): string {
     return errors[error.code ?? ''] ?? (error.status === 409 ? errors.conflict : error.status === 401 ? errors.unauthenticated
       : `Gateway 無法處理這項操作（HTTP ${error.status}）。`);
   }
-  return '無法連線至 Gateway。請確認服務已啟動後重試。';
+  return '無法連線至 Gateway。請確認網路或服務狀態後重試。';
 }
 
 const pathPart = encodeURIComponent;
@@ -187,18 +219,27 @@ const projectPath = (id: string) => `/projects/${pathPart(id)}`;
 const workspacePath = (project: string, workspace: string) => `${projectPath(project)}/workspaces/${pathPart(workspace)}`;
 const assignmentPath = (project: string, workspace: string, agent: string) => `${workspacePath(project, workspace)}/agents/${pathPart(agent)}`;
 const companyAgentPath = (id: string) => `/company-agents/${pathPart(id)}`;
-const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
+export const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
 const createOnlyHeaders = { 'If-None-Match': '*' };
 
 // The catalog uses JSON integers with an int64 range. Keep both quantities exact in the editor.
-function agentConfigJSON(method: string, body: Partial<CompanyAgentSettings> | CompanyAgent) {
+export function agentConfigJSON(method: string, body: unknown) {
   return { method, body: JSON.stringify(body).replace(/("(?:model_requests|amount_minor)":)"(\d+)"/g, '$1$2') };
 }
 
-async function readAgentConfig<T>(response: Response): Promise<T> {
+export async function readAgentConfig<T>(response: Response): Promise<T> {
   const body = await response.text();
-  return JSON.parse(body.replace(/("(?:model_requests|amount_minor)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"'));
+  const settings = body.replace(/("(?:model_requests|amount_minor)"\s*:\s*)(\d+)(?=\s*[,}])/g, '$1"$2"');
+  // Preflight uses before/after for these same int64 fields.
+  const precise = settings.replace(
+    /("field"\s*:\s*"(?:model_requests|pricing\.amount_minor)"\s*,\s*"before"\s*:\s*)(\d+|null)(\s*,\s*"after"\s*:\s*)(\d+|null)/g,
+    (_match, first: string, before: string, second: string, after: string) =>
+      first + (before === 'null' ? before : `"${before}"`) + second + (after === 'null' ? after : `"${after}"`),
+  );
+  return JSON.parse(precise);
 }
+
+export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
 export function createAdminClient(onUnauthorized: () => void) {
   let sessionGeneration = 0;
@@ -228,15 +269,20 @@ export function createAdminClient(onUnauthorized: () => void) {
       const failure = await response.json().catch(() => undefined);
       throw new AdminError(response.status, failure?.error?.code);
     }
-    return response.status === 204 ? undefined as T : read(response);
+    const data = response.status === 204 ? undefined as T : await read(response);
+    options.signal?.throwIfAborted();
+    return data;
   }
 
   return {
-    session: (signal: AbortSignal) => request<{ role: AdminRole }>('/session', { signal }),
-    async login(token: string, role: AdminRole) {
+    ...adminResources(request),
+    request,
+    clearSession,
+    session: (signal: AbortSignal) => request<AdminSession>('/session', { signal }),
+    async login(token: string, role: LoginRole) {
       const options = role === 'project_admin' ? { headers: { Authorization: `Bearer ${token}` } }
         : json('POST', { admin_token: token });
-      const session = await request<{ role: AdminRole }>('/session', options);
+      const session = await request<AdminSession>('/session', options);
       if (session.role !== role) throw new AdminError(403, 'forbidden');
       projectAdminKey = role === 'project_admin' ? token : undefined;
       sessionGeneration += 1;
@@ -250,6 +296,11 @@ export function createAdminClient(onUnauthorized: () => void) {
       }
       clearSession();
     },
+  };
+}
+
+export function adminResources(request: AdminRequest) {
+  return {
     projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
     createProject: (body: Pick<Project, 'id' | 'name' | 'background'>) => request<Project>('/projects', json('POST', body)),
@@ -294,21 +345,30 @@ export function createAdminClient(onUnauthorized: () => void) {
     resourcePool: (id: string, signal: AbortSignal) => request<ResourcePool>(`/resource-pools/${pathPart(id)}`, { signal }),
     saveResourcePool: (id: string, capacity: ResourcePool['capacity']) =>
       request<ResourcePool>(`/resource-pools/${pathPart(id)}`, json('PUT', { capacity })),
-    tasks: ({ project, status, query, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
+    tasks: ({ project, workspace, status, query, reason, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (project) params.set('project_id', project);
+      if (workspace) params.set('workspace_id', workspace);
       if (status) params.set('status', status);
       if (query) params.set('q', query);
+      if (reason) params.set('reason_code', reason);
       if (cursor) params.set('cursor', cursor);
       return request<TaskPage>(`/tasks?${params}`, { signal });
     },
-    task: (id: string, signal: AbortSignal) => request<GatewayTask>(`/tasks/${pathPart(id)}`, { signal }),
-    audit: async (project: string, after: number, limit: number, signal: AbortSignal) => {
+    task: (id: string, signal: AbortSignal, scope?: AdminScope) => {
+      const params = new URLSearchParams();
+      if (scope?.project_id) params.set('project_id', scope.project_id);
+      if (scope?.workspace_id) params.set('workspace_id', scope.workspace_id);
+      return request<GatewayTask>(`/tasks/${pathPart(id)}${params.size ? `?${params}` : ''}`, { signal });
+    },
+    audit: async (project: string, after: number, limit: number, signal: AbortSignal, workspace?: string) => {
       const params = new URLSearchParams({ after_id: String(after), limit: String(limit) });
       if (project) params.set('project_id', project);
+      if (workspace) params.set('workspace_id', workspace);
       return (await request<{ events: AuditEvent[] }>(`/audit?${params}`, { signal })).events;
     },
   };
 }
 
-export type AdminClient = ReturnType<typeof createAdminClient>;
+export type AdminClient = ReturnType<typeof adminResources>;
+export type AdminConnection = ReturnType<typeof createAdminClient>;
