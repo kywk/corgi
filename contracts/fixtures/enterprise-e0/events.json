@@ -1,0 +1,114 @@
+{
+  "events": [
+    {
+      "schema_version": 1, "event_id": "evt-001", "at": "2026-12-01T09:02:10Z",
+      "action": "revision.approve", "outcome": "ok", "reason_code": "approved",
+      "actor": {"kind": "human", "id": "actor-admin-b", "role": "platform_admin"}, "scope": {},
+      "agent_id": "notes-summary", "draft_id": "draft-notes-b", "draft_version": 2, "change_reason_code": "model_route_update"
+    },
+    {
+      "schema_version": 1, "event_id": "evt-002", "at": "2026-12-01T09:02:30Z",
+      "action": "revision.publish", "outcome": "ok", "reason_code": "published",
+      "actor": {"kind": "human", "id": "actor-admin-a", "role": "platform_admin"}, "scope": {},
+      "agent_id": "notes-summary", "draft_id": "draft-notes-b", "draft_version": 2, "change_reason_code": "model_route_update",
+      "revision": 2, "previous_revision": 1
+    },
+    {
+      "schema_version": 1, "event_id": "evt-003", "at": "2026-12-01T09:03:01Z",
+      "action": "task.create", "outcome": "ok", "reason_code": "accepted",
+      "actor": {"kind": "consumer", "id": "actor-host-notes", "role": "project"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4
+    },
+    {
+      "schema_version": 1, "event_id": "evt-004", "at": "2026-12-01T09:03:02Z",
+      "action": "task.queue", "outcome": "blocked", "reason_code": "model_not_ready",
+      "actor": {"kind": "system", "id": "gateway"}, "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "node_id": "node-notes-1", "model_id": "assistant-direct", "model_route": "node_direct"
+    },
+    {
+      "schema_version": 1, "event_id": "evt-005", "at": "2026-12-01T09:03:06Z",
+      "action": "attempt.claim", "outcome": "ok", "reason_code": "claimed",
+      "actor": {"kind": "node", "id": "node-notes-1", "role": "node"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "lease_version": 1, "model_version": 7
+    },
+    {
+      "schema_version": 1, "event_id": "evt-006", "at": "2026-12-01T09:03:07Z",
+      "action": "policy.evaluate", "outcome": "ok", "reason_code": "policy_allowed",
+      "actor": {"kind": "system", "id": "gateway"}, "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "decision_policy_version": 4, "request_id": "model-1"
+    },
+    {
+      "schema_version": 1, "event_id": "evt-007", "at": "2026-12-01T09:03:07Z",
+      "action": "model.reserve", "outcome": "ok", "reason_code": "reserved",
+      "actor": {"kind": "node", "id": "node-notes-1", "role": "node"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "request_id": "model-1", "model_route": "node_direct", "model_version": 7
+    },
+    {
+      "schema_version": 1, "event_id": "evt-008", "at": "2026-12-01T09:03:09Z",
+      "action": "model.settle", "outcome": "ok", "reason_code": "succeeded",
+      "actor": {"kind": "node", "id": "node-notes-1", "role": "node"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "request_id": "model-1", "model_route": "node_direct", "model_version": 7,
+      "duration_ms": 2000
+    },
+    {
+      "schema_version": 1, "event_id": "evt-009", "at": "2026-12-01T09:03:10Z",
+      "action": "tool.grant", "outcome": "denied", "reason_code": "policy_denied",
+      "actor": {"kind": "node", "id": "node-notes-1", "role": "node"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "tool_id": "notes.delete", "decision_policy_version": 4
+    },
+    {
+      "schema_version": 1, "event_id": "evt-010", "at": "2026-12-01T09:03:11Z",
+      "action": "attempt.finish", "outcome": "ok", "reason_code": "succeeded",
+      "actor": {"kind": "node", "id": "node-notes-1", "role": "node"},
+      "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+      "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "lease_version": 1
+    },
+    {
+      "schema_version": 1, "event_id": "evt-011", "at": "2026-12-01T09:03:50Z",
+      "action": "revision.approve", "outcome": "ok", "reason_code": "approved",
+      "actor": {"kind": "human", "id": "actor-admin-b", "role": "platform_admin"}, "scope": {},
+      "agent_id": "notes-summary", "draft_id": "draft-notes-restore", "draft_version": 1, "change_reason_code": "restore_previous_configuration"
+    },
+    {
+      "schema_version": 1, "event_id": "evt-012", "at": "2026-12-01T09:04:00Z",
+      "action": "revision.rollback", "outcome": "ok", "reason_code": "restored",
+      "actor": {"kind": "human", "id": "actor-admin-a", "role": "platform_admin"}, "scope": {},
+      "agent_id": "notes-summary", "draft_id": "draft-notes-restore", "draft_version": 1, "change_reason_code": "restore_previous_configuration",
+      "revision": 3, "previous_revision": 2, "restored_from_revision": 1
+    },
+    {
+      "schema_version": 1, "event_id": "evt-013", "at": "2027-01-15T00:00:00Z",
+      "action": "retention.purge", "outcome": "ok", "reason_code": "expired",
+      "actor": {"kind": "system", "id": "gateway"}, "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+      "retention_class": "task_payload", "batch_id": "purge-notes-1", "cutoff_at": "2026-12-01T09:00:00Z", "purged_count": 4
+    }
+  ],
+  "telemetry_event": {
+    "schema_version": 1, "event_id": "evt-008", "at": "2026-12-01T09:03:09Z",
+    "action": "model.settle", "outcome": "ok", "reason_code": "succeeded",
+    "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+    "task_id": "task-notes-b", "agent_id": "notes-summary", "agent_revision": 2, "assignment_revision": 1, "policy_version": 4,
+    "attempt_id": "attempt-notes-b1", "node_id": "node-notes-1", "request_id": "model-1", "model_version": 7, "duration_ms": 2000
+  },
+  "delivery": {
+    "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+    "attempts": [
+      {"from_cursor": "cursor-notes-006", "event_ids": ["evt-007", "evt-008"], "acknowledged": false, "checkpoint_after": "cursor-notes-006"},
+      {"from_cursor": "cursor-notes-006", "event_ids": ["evt-007", "evt-008"], "acknowledged": true, "checkpoint_after": "cursor-notes-008"}
+    ],
+    "unique_event_ids": ["evt-007", "evt-008"],
+    "expired_cursor": {"status": 410, "body": {"error": {"code": "cursor_expired", "message": "Cursor is outside the retained event window"}}}
+  }
+}
