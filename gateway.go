@@ -11,6 +11,7 @@ type (
 	Gateway          = core.Gateway
 	Config           = core.Config
 	A2AConfig        = core.A2AConfig
+	MetricsConfig    = core.MetricsConfig
 	Role             = core.Role
 	Identity         = core.Identity
 	IdentityProvider = core.IdentityProvider

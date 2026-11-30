@@ -50,6 +50,7 @@ type Config struct {
 	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
+	Metrics           *MetricsConfig
 }
 
 type Gateway struct {
@@ -66,6 +67,7 @@ type Gateway struct {
 	modelHTTP   *http.Client
 	stop        context.CancelFunc
 	background  sync.WaitGroup
+	metrics     *gatewayMetrics
 }
 
 //go:embed migrations/*.sql
@@ -124,6 +126,9 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 			return http.ErrUseLastResponse
 		}},
 	}
+	if cfg.Metrics != nil {
+		g.metrics = newGatewayMetrics(cfg.Metrics.ExportBacklog)
+	}
 	if err := g.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
@@ -150,7 +155,15 @@ func (g *Gateway) transaction(ctx context.Context) (*sql.Tx, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	// Serialize lease, quota, and authorization changes across Gateway processes.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`); err != nil {
+	var started time.Time
+	if g.metrics != nil {
+		started = time.Now()
+	}
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
+	if g.metrics != nil {
+		g.metrics.observeLock(time.Since(started), err)
+	}
+	if err != nil {
 		tx.Rollback()
 		return nil, time.Time{}, err
 	}
@@ -217,7 +230,7 @@ func (g *Gateway) sweep(ctx context.Context) {
 				op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 				err = op.expire()
 				if err == nil {
-					err = tx.Commit()
+					err = op.commit()
 				}
 				tx.Rollback()
 			}

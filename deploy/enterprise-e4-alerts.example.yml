@@ -1,0 +1,104 @@
+groups:
+  - name: corgi-gateway-e4-synthetic
+    interval: 30s
+    rules:
+      - alert: CorgiMonitoringUnavailable
+        expr: up{job="corgi-gateway"} == 0 or corgi_gateway_queue_sample_available{job="corgi-gateway"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway 監控端點或佇列快照無法讀取
+
+      - alert: CorgiQueueOldestWait
+        expr: max by (job) (corgi_gateway_queue_oldest_wait_seconds{job="corgi-gateway"}) > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 佇列最老任務等待超過 30 秒
+
+      - alert: CorgiDispatchStalled
+        expr: |
+          (max by (job) (corgi_gateway_queue_oldest_wait_seconds{job="corgi-gateway"}) > 15)
+          and on (job)
+          (sum by (job) (rate(corgi_gateway_lease_issued_total{job="corgi-gateway",kind="task"}[2m])) < 0.1)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 有任務積壓且派工速率低於每秒 0.1 件
+
+      - alert: CorgiLeaseExpiryBurst
+        expr: |
+          (sum by (job, kind) (increase(corgi_gateway_lease_expired_total{job="corgi-gateway"}[5m])) > 3)
+          or
+          (
+            (sum by (job, kind) (rate(corgi_gateway_lease_expired_total{job="corgi-gateway"}[5m]))
+              / sum by (job, kind) (rate(corgi_gateway_lease_issued_total{job="corgi-gateway"}[5m])) > 0.05)
+            and on (job, kind)
+            (sum by (job, kind) (increase(corgi_gateway_lease_issued_total{job="corgi-gateway"}[5m])) >= 20)
+          )
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 同類租約五分鐘內逾期超過 3 件或逾期比超過 5%
+
+      - alert: CorgiHTTPServerErrors
+        expr: |
+          (sum by (job) (rate(corgi_gateway_http_requests_total{job="corgi-gateway",status_class="5xx"}[5m]))
+            / sum by (job) (rate(corgi_gateway_http_requests_total{job="corgi-gateway"}[5m])) > 0.03)
+          and on (job)
+          (sum by (job) (increase(corgi_gateway_http_requests_total{job="corgi-gateway"}[5m])) >= 20)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway HTTP 5xx 比例超過 3%
+
+      - alert: CorgiHTTPP95Slow
+        expr: |
+          (histogram_quantile(0.95,
+            sum by (job, route, le) (rate(corgi_gateway_http_request_duration_seconds_bucket{job="corgi-gateway"}[5m]))) > 0.5)
+          and on (job, route)
+          (sum by (job, route) (increase(corgi_gateway_http_request_duration_seconds_count{job="corgi-gateway"}[5m])) >= 20)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Gateway 路由 HTTP 延遲 p95 超過 500 毫秒
+
+      - alert: CorgiDBPoolWaiting
+        expr: |
+          (corgi_gateway_db_connections{job="corgi-gateway",state="in_use"}
+            / ignoring (state) corgi_gateway_db_connection_limit{job="corgi-gateway"} > 0.8)
+          and ignoring (state)
+          (increase(corgi_gateway_db_pool_wait_total{job="corgi-gateway"}[2m]) > 0)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Go 資料庫連線池使用率超過 80% 且發生等候
+
+      - alert: CorgiDBAdvisoryLockSlow
+        expr: |
+          (histogram_quantile(0.95,
+            sum by (job, le) (rate(corgi_gateway_db_advisory_lock_acquire_duration_seconds_bucket{job="corgi-gateway"}[5m]))) > 0.1)
+          and on (job)
+          (sum by (job) (increase(corgi_gateway_db_advisory_lock_acquire_duration_seconds_count{job="corgi-gateway"}[5m])) >= 20)
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 共用 advisory lock 取得延遲 p95 超過 100 毫秒
+
+      - alert: CorgiExportBacklog
+        expr: |
+          max by (job) (corgi_gateway_export_backlog_events{job="corgi-gateway"}
+            and corgi_gateway_export_backlog_available{job="corgi-gateway"} == 1) > 1000
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 可觀測的稽核外送積壓超過 1000 件

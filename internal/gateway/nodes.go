@@ -648,6 +648,7 @@ func (op *operation) assign(t taskState, node Node, claimID string, modelVersion
 	t.Attempt = &AttemptLease{ID: id, NodeID: node.ID, LeaseVersion: version, ExpiresAt: expiry}
 	t.AttemptModelRoute = node.ModelRoute
 	op.setTaskScope(t)
+	op.metrics.taskIssued++
 	return claimed(t), nil
 }
 
