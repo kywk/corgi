@@ -31,10 +31,12 @@ def login(page, url, token, role):
     method = "POST" if role == "platform_admin" else "GET"
     response = submit(page, "登入管理台", method, "/admin/session", 200)
     assert response.json()["role"] == role
-    expect(link(page, "Projects")).to_be_visible()
+    expect(page.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
 
 
 def open_assignments(page, project_id, workspace):
+    if button(page, "導覽").is_visible():
+        button(page, "導覽").click()
     link(page, "Projects").click()
     link(page, project_id).click()
     link(page, "Agent 分配").click()
