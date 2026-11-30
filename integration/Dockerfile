@@ -3,11 +3,12 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
-COPY migrations/ migrations/
+COPY internal/gateway/ internal/gateway/
+COPY cmd/node/ cmd/node/
 COPY runtime/ runtime/
 COPY cmd/worker-mcp/ cmd/worker-mcp/
 COPY integration/ integration/
-RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -o /out/ ./integration/cmd/gateway-fixture ./runtime/cmd/node ./cmd/worker-mcp \
+RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -o /out/ ./integration/cmd/gateway-fixture ./cmd/node ./cmd/worker-mcp \
     && CGO_ENABLED=0 go test -mod=readonly -c -o /out/acceptance ./integration
 
 FROM debian:bookworm-slim

@@ -6,7 +6,7 @@ Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 
 
 ## 部署設定
 
-在 `runtime/cmd/node` 的 `node.json` 中，將 `mcp` 加到需要使用 MCP 的 Project。以下範例將 Gateway 的 `notes.read` 導向 MCP 伺服器的 `notes.read`，模型以 `read_note` 呼叫。
+在 `cmd/node` 的 `node.json` 中，將 `mcp` 加到需要使用 MCP 的 Project。以下範例將 Gateway 的 `notes.read` 導向 MCP 伺服器的 `notes.read`，模型以 `read_note` 呼叫。
 
 ```json
 {

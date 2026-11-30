@@ -16,7 +16,7 @@
 - Manager 由 Gateway 呼叫模型。[快速指南](../deploy/nodes/manager.md) · [設定樣板](../deploy/nodes/manager.example.json)
 - Worker 從本機直連模型。[快速指南](../deploy/nodes/worker.md) · [設定樣板](../deploy/nodes/worker.example.json)
 
-原有 Gateway 路由設定可繼續 `go run ./runtime/cmd/node -config /path/to/node.json`，省略 `kind` 與 `model_route` 即送出原註冊格式。遠端 `gateway_url` 使用 HTTPS，可包含部署子路徑。Loopback HTTP 可供測試。
+從專案根目錄執行 `go run ./cmd/node -config /path/to/node.json`。使用原有 Gateway 路由設定時，省略 `kind` 與 `model_route` 即送出原註冊格式。遠端 `gateway_url` 使用 HTTPS，可包含部署子路徑。Loopback HTTP 可供測試。
 
 各 Project 的 `result_url` 與 `tool_urls` 由部署者設定。`token_env` 是領域 callback 的選用 Bearer 環境變數名稱。靜態工具須在 `tools` 宣告 `id`、`name`、`description` 及 `parameters` 的 JSON schema，並將工具 ID 對應至各 Project 的 `tool_urls`。
 

@@ -159,7 +159,7 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 		done := make(chan struct{})
 		var runErr error
 		go func() {
-			path := filepath.Join("..", "..", "..", "deploy", "nodes", role.kind+".example.json")
+			path := filepath.Join("..", "..", "deploy", "nodes", role.kind+".example.json")
 			runErr = run(roleCtx, path, role.kind)
 			close(done)
 		}()

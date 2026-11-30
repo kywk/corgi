@@ -18,7 +18,7 @@
 
 ```bash
 mkdir -p "$HOME/.local/bin" "$HOME/.config/corgi"
-go build -o "$HOME/.local/bin/corgi-node" ./runtime/cmd/node
+go build -o "$HOME/.local/bin/corgi-node" ./cmd/node
 cp deploy/nodes/worker.example.json "$HOME/.config/corgi/worker.json"
 ```
 
