@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>數學與理化教室 · Corgi</title>
+<link rel="stylesheet" href="./vendor/katex.min.css"><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ec;color:#183d36;font:17px/1.65 system-ui,sans-serif}header{border-bottom:1px solid #b7c5ba;padding:1rem max(5vw,calc((100vw - 850px)/2));font-weight:700;letter-spacing:.06em}main{max-width:850px;margin:clamp(2rem,7vw,5rem) auto;padding:0 1.4rem}h1{font:700 clamp(2.6rem,7vw,4.8rem)/1.1 serif;margin:0}p{margin:1rem 0}form{background:white;padding:clamp(1rem,4vw,2.2rem);border:1px solid #bec9bd;border-radius:12px}textarea{width:100%;padding:.75rem;font:inherit;border:1px solid #829688;border-radius:4px;margin:.4rem 0}button{font:inherit;cursor:pointer;color:inherit;background:#fff;border:1px solid #afbbaf;border-radius:6px;padding:.35rem .7rem;margin:.2rem}button[type=submit]{background:#174e42;color:white;padding:.55rem 1.6rem;margin:.7rem 0 0}button:disabled{opacity:.6}output{display:block;white-space:pre-wrap;padding:1rem 0;font-weight:600}:focus-visible{outline:3px solid #cb7425;outline-offset:2px}
+
+#answer{margin:1.5rem 0;min-width:0;overflow-wrap:anywhere}
+#answer h2,#answer h3{margin:1.5em 0 .3em;line-height:1.35}
+#answer .katex-display,#answer pre,#answer table{display:block;overflow-x:auto;padding:.35em 0}
+#answer th,#answer td{padding:.25em .7em;border:1px solid #bec9bd}
+#answer blockquote{border-inline-start:3px solid #829688;margin-inline:0;padding-inline:1em}
+</style><header>Corgi Classroom</header><main><h1>數學與理化教室</h1><p>輸入國高中數學、物理或化學問題，查看解題步驟與答案。</p>
+<form><label for="q">你的題目</label><textarea id="q" rows="3" maxlength="300" required placeholder="例如：12 × 7"></textarea><div aria-label="範例題目"><button type="button">如何用配方法解 x² − 6x + 5 = 0？</button><button type="button">什麼是歐姆定律？</button><button type="button">水的化學式是什麼？</button></div><button type="submit">送出問題</button></form><section id="answer" aria-label="解題結果" aria-live="polite"></section></main><script src="./vendor/markdown-it.min.js"></script><script src="./vendor/katex.min.js"></script><script src="./render-answer.js"></script><script src="./classroom.js"></script></html>
