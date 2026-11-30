@@ -45,19 +45,23 @@ type assignment struct {
 }
 
 type AssignmentWork struct {
-	ProjectID      string          `json:"project_id"`
-	WorkspaceID    string          `json:"workspace_id"`
-	UserID         string          `json:"user_id"`
-	Capability     string          `json:"capability"`
-	Input          json.RawMessage `json:"input"`
-	Background     string          `json:"background"`
-	Tools          []string        `json:"tools"`
-	PolicyVersion  int64           `json:"policy_version"`
-	ResumeInput    json.RawMessage `json:"resume_input,omitempty"`
-	PriorResultRef string          `json:"prior_result_ref,omitempty"`
-	ModelID        string          `json:"model_id,omitempty"`
-	ModelRequests  int64           `json:"model_requests,omitempty"`
-	ModelRoute     string          `json:"model_route,omitempty"`
+	ProjectID          string          `json:"project_id"`
+	WorkspaceID        string          `json:"workspace_id"`
+	UserID             string          `json:"user_id"`
+	AgentID            string          `json:"agent_id,omitempty"`
+	Capability         string          `json:"capability"`
+	Input              json.RawMessage `json:"input"`
+	Background         string          `json:"background"`
+	Tools              []string        `json:"tools"`
+	PolicyVersion      int64           `json:"policy_version"`
+	ResumeInput        json.RawMessage `json:"resume_input,omitempty"`
+	PriorResultRef     string          `json:"prior_result_ref,omitempty"`
+	ModelID            string          `json:"model_id,omitempty"`
+	ModelRequests      int64           `json:"model_requests,omitempty"`
+	ModelRoute         string          `json:"model_route,omitempty"`
+	Harness            string          `json:"harness,omitempty"`
+	DomainInstructions string          `json:"domain_instructions,omitempty"`
+	Skills             []string        `json:"skills,omitempty"`
 }
 
 type nodeHeartbeat struct {
@@ -85,7 +89,6 @@ type attemptState struct {
 }
 
 func (g *Gateway) nodeRoutes() {
-	g.route("GET /v1/agents", RoleProject, "", listAgents)
 	g.route("GET /v1/admin/nodes", RolePlatformAdmin, "", listNodes)
 	g.route("POST /v1/admin/nodes", RolePlatformAdmin, "node.create", createNode)
 	g.route("PUT /v1/admin/nodes/{node_id}", RolePlatformAdmin, "node.update", updateNode)
@@ -160,52 +163,6 @@ func listNodes(op *operation) (reply, error) {
 	}
 	nodes, err := collect(rows, op.scanNode)
 	return respond(200, map[string][]Node{"nodes": nodes}), err
-}
-
-func listAgents(op *operation) (reply, error) {
-	id := op.request.URL.Query().Get("workspace_id")
-	if !validID(id) {
-		return reply{}, invalid("workspace_id is required")
-	}
-	p, err := op.workspace(id, false)
-	if err != nil {
-		return reply{}, err
-	}
-	nodes, err := op.nodesForProject(p.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	occupied, err := op.projectOccupied(p.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	models, err := op.schedulingModels(p)
-	if err != nil {
-		return reply{}, err
-	}
-	agents := []Agent{}
-	for _, n := range nodes {
-		if !slices.Contains(p.Policy.ResourcePools, n.PoolID) || !n.allowsWorkspace(id) {
-			continue
-		}
-		a := n.Agent
-		a.ModelRoute = ""
-		a.Capabilities = intersection(a.Capabilities, p.Policy.Capabilities)
-		a.ReadyModelIDs = []string{}
-		if n.Status != "offline" {
-			for _, id := range n.reportedModels(p.ID) {
-				if models[id].readyOn(n.ModelRoute) {
-					a.ReadyModelIDs = append(a.ReadyModelIDs, id)
-				}
-			}
-		}
-		a.AvailableSlots = min(a.AvailableSlots, max(0, p.Policy.MaxConcurrency-occupied))
-		if a.Status == "online" && a.AvailableSlots == 0 {
-			a.Status = "busy"
-		}
-		agents = append(agents, a)
-	}
-	return respond(200, map[string][]Agent{"agents": agents}), nil
 }
 
 type nodeForm struct {
@@ -524,11 +481,16 @@ func (t taskState) assignment() assignment {
 	}
 	if !a.CancelRequested {
 		a.AssignmentWork = &AssignmentWork{
-			ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, Capability: t.Capability,
+			ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, AgentID: t.AgentID, Capability: t.Capability,
 			Input: t.Input, Background: t.Background, Tools: t.Tools, PolicyVersion: t.PolicyVersion,
 			ResumeInput: t.ResumeInput, PriorResultRef: t.PriorResultRef, ModelID: t.ModelID, ModelRequests: t.ModelRequests,
 		}
-		if explicitNodeRoute(t.AttemptModelRoute) {
+		if snapshot := t.AgentSnapshot; snapshot != nil {
+			a.ModelRoute = snapshot.ModelRoute
+			a.Harness = snapshot.Harness
+			a.DomainInstructions = snapshot.DomainInstructions
+			a.Skills = snapshot.Skills
+		} else if explicitNodeRoute(t.AttemptModelRoute) {
 			a.ModelRoute = t.AttemptModelRoute
 		}
 	}
@@ -539,7 +501,8 @@ func (n Node) eligible(p Project, t taskState) bool {
 	return (n.Status == "online" || n.Status == "busy") &&
 		slices.Contains(n.ProjectIDs, p.ID) && slices.Contains(p.Policy.ResourcePools, n.PoolID) &&
 		slices.Contains(t.ResourcePools, n.PoolID) && slices.Contains(n.Capabilities, t.Capability) &&
-		n.allowsWorkspace(t.WorkspaceID) && n.acceptsTaskModel(t.ModelID)
+		n.allowsWorkspace(t.WorkspaceID) && n.acceptsTaskModel(t.ModelID) &&
+		(t.ModelRoute == "" || t.ModelRoute == n.ModelRoute)
 }
 
 func explicitNodeRoute(route string) bool {
@@ -667,9 +630,10 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 			WHERE t.status='queued' AND t.project_id=ANY($1) AND t.capability=ANY($2)
 			AND ($3='' OR t.id=$3) AND v.policy->'resource_pools' ? $4
 			AND ($8 OR t.workspace_id=ANY($9))
+			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$10)
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
-			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs))
+			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs), node.ModelRoute)
 		if err != nil {
 			return "", 0, err
 		}
@@ -872,6 +836,11 @@ func finishAttempt(op *operation) (reply, error) {
 	if _, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref=$4,updated_at=$5 WHERE id=$1`,
 		t.ID, t.Status, t.ReasonCode, t.ResultRef, t.UpdatedAt); err != nil {
 		return reply{}, err
+	}
+	if t.Status == "succeeded" {
+		if err := op.chargeTask(t); err != nil {
+			return reply{}, err
+		}
 	}
 	op.event.Outcome = t.Status
 	return respond(200, t.Task), nil

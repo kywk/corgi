@@ -140,19 +140,24 @@ func (g *Gateway) a2aCall(r *http.Request, call a2aRPCRequest) (any, error) {
 }
 
 const a2aScopedTasks = ` FROM gateway_tasks t WHERE t.project_id=$1 AND t.workspace_id=$2 AND t.user_id=$3
-	AND t.capability=$4 AND t.a2a_context_id IS NOT NULL`
+	AND t.agent_id=$4 AND t.a2a_context_id IS NOT NULL`
 
 const a2aTaskSelect = `SELECT t.id,t.a2a_context_id,t.status,t.updated_at,t.result_ref` + a2aScopedTasks
 
-func (op *operation) a2aScope() ([]any, error) {
+func (op *operation) a2aWorkspace() (Project, error) {
 	a := op.gateway.a2a
 	if op.actor.ProjectID != a.ProjectID {
-		return nil, errNotFound
+		return Project{}, errNotFound
 	}
-	if _, err := op.workspace(a.WorkspaceID, false); err != nil {
+	return op.workspace(a.WorkspaceID, false)
+}
+
+func (op *operation) a2aScope() ([]any, error) {
+	if _, err := op.a2aWorkspace(); err != nil {
 		return nil, err
 	}
-	return []any{a.ProjectID, a.WorkspaceID, op.actor.UserID, a.Capability}, nil
+	a := op.gateway.a2a
+	return []any{a.ProjectID, a.WorkspaceID, op.actor.UserID, a.AgentID}, nil
 }
 
 type a2aTask struct {
@@ -284,8 +289,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 			}
 			// Slash is outside the native API's idempotency key alphabet.
 			id, err = op.enqueueTask(submitTask{
-				WorkspaceID: a.WorkspaceID, Capability: a.Capability, Input: input, Tools: a.Tools,
-				ModelID: a.ModelID, ModelRequests: a.ModelRequests,
+				WorkspaceID: a.WorkspaceID, AgentID: a.AgentID, Input: input,
 				IdempotencyKey: "a2a/" + base64.RawURLEncoding.EncodeToString(jsonHash(append(scope, m.ID))),
 			}, &m.ContextID)
 		} else {

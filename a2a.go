@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 )
 
 const (
@@ -21,17 +22,13 @@ const (
 	a2aVersion       = "1.0"
 )
 
-// A2AConfig exposes one logical capability through the Gateway's existing task policy.
+// A2AConfig exposes one company agent assigned to a specific workspace.
 type A2AConfig struct {
-	PublicURL     string   `json:"public_url"`
-	ProjectID     string   `json:"project_id"`
-	WorkspaceID   string   `json:"workspace_id"`
-	Capability    string   `json:"capability"`
-	Name          string   `json:"name"`
-	Description   string   `json:"description"`
-	Tools         []string `json:"tools"`
-	ModelID       string   `json:"model_id"`
-	ModelRequests int64    `json:"model_requests"`
+	PublicURL   string `json:"public_url"`
+	ProjectID   string `json:"project_id"`
+	WorkspaceID string `json:"workspace_id"`
+	AgentID     string `json:"agent_id"`
+	Description string `json:"description"`
 }
 
 type a2aAgent struct {
@@ -48,25 +45,31 @@ func newA2AAgent(cfg *A2AConfig, key []byte) (*a2aAgent, error) {
 		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return nil, fmt.Errorf("configure an absolute A2A public URL without credentials, query or fragment")
 	}
-	if !validID(cfg.ProjectID) || !validID(cfg.WorkspaceID) || !validID(cfg.Capability) ||
-		!validLabel(cfg.Name, 256) || !validLabel(cfg.Description, 4096) {
-		return nil, fmt.Errorf("configure a valid A2A project, workspace, capability, name and description")
-	}
-	tools, err := ids(cfg.Tools)
-	if err != nil || cfg.ModelRequests < 0 || (cfg.ModelID == "") != (cfg.ModelRequests == 0) ||
-		(cfg.ModelID != "" && !validID(cfg.ModelID)) {
-		return nil, fmt.Errorf("configure valid A2A tools or a model ID with a positive request limit")
+	if !validID(cfg.ProjectID) || !validID(cfg.WorkspaceID) || !validID(cfg.AgentID) || !validLabel(cfg.Description, 4096) {
+		return nil, fmt.Errorf("configure a valid A2A project, workspace, agent ID and description")
 	}
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte("corgi/a2a/page-token/v1"))
-	agent := &a2aAgent{A2AConfig: *cfg, pageKey: mac.Sum(nil)}
-	agent.Tools = tools
-	return agent, nil
+	return &a2aAgent{A2AConfig: *cfg, pageKey: mac.Sum(nil)}, nil
 }
 
-func (a *a2aAgent) agentCard(w http.ResponseWriter, _ *http.Request) {
-	writeReply(w, respond(http.StatusOK, map[string]any{
-		"name": a.Name, "description": a.Description, "version": "1.0.0",
+func a2aAgentCard(op *operation) (reply, error) {
+	p, err := op.a2aWorkspace()
+	if err != nil {
+		return reply{}, err
+	}
+	a := op.gateway.a2a
+	agents, err := op.listCompanyAgents(p, a.WorkspaceID)
+	if err != nil {
+		return reply{}, err
+	}
+	i := slices.IndexFunc(agents, func(summary CompanyAgentSummary) bool { return summary.ID == a.AgentID })
+	if i < 0 {
+		return reply{}, errNotFound
+	}
+	name := agents[i].Name
+	return respond(http.StatusOK, map[string]any{
+		"name": name, "description": a.Description, "version": "1.0.0",
 		"supportedInterfaces": []map[string]string{{
 			"url": a.PublicURL, "protocolBinding": "JSONRPC", "protocolVersion": a2aVersion,
 		}},
@@ -80,9 +83,9 @@ func (a *a2aAgent) agentCard(w http.ResponseWriter, _ *http.Request) {
 		"defaultInputModes":    []string{"text/plain", "application/json"},
 		"defaultOutputModes":   []string{"application/json"},
 		"skills": []map[string]any{{
-			"id": a.Capability, "name": a.Name, "description": a.Description, "tags": []string{a.Capability},
+			"id": a.AgentID, "name": name, "description": a.Description, "tags": []string{a.AgentID},
 		}},
-	}))
+	}), nil
 }
 
 type a2aRPCRequest struct {
@@ -144,20 +147,27 @@ func (g *Gateway) handleA2A(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var call a2aRPCRequest
-	if input[0] != '{' || json.Unmarshal(input, &call) != nil || call.JSONRPC != "2.0" ||
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	decoder.DisallowUnknownFields()
+	if input[0] != '{' || decoder.Decode(&call) != nil || call.JSONRPC != "2.0" ||
 		call.Method == "" || !validA2ARPCID(call.ID) {
 		response.Error = &a2aRPCError{-32600, "Invalid JSON-RPC request"}
 		writeReply(w, respond(http.StatusOK, response))
 		return
 	}
+	query, queryErr := url.ParseQuery(r.URL.RawQuery)
+	versions := query["A2A-Version"]
 	version := r.Header.Get("A2A-Version")
 	if version == "" {
-		version = r.URL.Query().Get("A2A-Version")
+		version = query.Get("A2A-Version")
 	}
 	status := http.StatusOK
-	if !a2aVersionPattern.MatchString(version) {
+	switch {
+	case queryErr != nil || len(versions) > 1 || len(query) > 0 && (len(query) != 1 || len(versions) != 1):
+		response.Error = &a2aRPCError{-32602, "Only one A2A-Version query parameter is supported"}
+	case !a2aVersionPattern.MatchString(version):
 		response.Error = &a2aRPCError{-32009, "Supported A2A version is 1.0"}
-	} else {
+	default:
 		r.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
 		r.Body, _ = r.GetBody()
 		result, err := g.a2aCall(r, call)

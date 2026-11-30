@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -33,8 +35,13 @@ func run() error {
 	var a2a *gateway.A2AConfig
 	if raw := os.Getenv("GATEWAY_A2A_CONFIG"); raw != "" {
 		a2a = new(gateway.A2AConfig)
-		if err := json.Unmarshal([]byte(raw), a2a); err != nil {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(a2a); err != nil {
 			return fmt.Errorf("decode GATEWAY_A2A_CONFIG: %w", err)
+		}
+		if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
 		}
 	}
 	app, err := gateway.Open(ctx, gateway.Config{
