@@ -117,15 +117,17 @@ def open_overview(page: Page, args: argparse.Namespace) -> None:
 
 
 def verify_drilldown(page: Page, args: argparse.Namespace) -> None:
-    project_id, workspace_id, agent_id = args.project_id, args.workspace_id, args.agent_id
+    project_id, workspace_id, agent_id = (("alpha", "qa", "review") if args.mode == "fixture"
+                                         else (args.project_id, args.workspace_id, args.agent_id))
     project = page.get_by_label("目前 Project", exact=True)
     workspace = page.get_by_label("目前 Workspace", exact=True)
     project.select_option(project_id)
     workspace.select_option(workspace_id)
 
-    form = page.get_by_role("form", name="公司概況篩選", exact=True)
-    start = form.get_by_label("起始日（UTC，含）", exact=True)
-    before = form.get_by_label("結束日（UTC，不含）", exact=True)
+    expect(heading(page, TREND)).to_be_visible()
+    form = page.get_by_role("form", name="公司概況篩選（UTC）", exact=True)
+    start = form.get_by_label("UTC 起始日")
+    before = form.get_by_label("UTC 結束日（不含）")
     agent_filter = form.get_by_label("Agent ID", exact=True)
     from_date = (date.fromisoformat(start.input_value()) - timedelta(days=1)).isoformat()
     before_date = before.input_value()
@@ -193,7 +195,7 @@ def verify_catalog(page: Page, args: argparse.Namespace, directory: Path, width:
 
     versions = link(page, VIEW_VERSIONS)
     inspector = page.get_by_role("region").filter(has=versions)
-    detail = inspector.locator(":scope > header > h2")
+    detail = page.locator("[data-agent-inspector-heading]")
     expect(detail).to_be_focused()
     expect(inspector).to_contain_text(args.agent_id)
     selected_url = args.url + href
