@@ -219,6 +219,13 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
   client?: AdminClient; resources: EnterpriseResources;
 }) {
   const { project_id: project, workspace_id: workspace } = scope;
+  const projectScope = { project_id: project };
+  const fullProject = hasGrant(session.grants, managementRoles, projectScope);
+  const platformAdmin = hasGrant(session.grants, platformRoles, projectScope);
+  const deniedProjectTab = route.page === 'projects' && project && route.detail && route.detail !== 'agents' &&
+    (!fullProject || (route.detail === 'models' && !platformAdmin));
+  const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
+  if (denied) return null;
   if (route.page === 'tasks') return <DiagnosticsPage resources={resources} route={route} scope={scope}
     policyAccess={projectId => hasGrant(session.grants, managementRoles, { project_id: projectId })} onAccessLost={onAccessLost} />;
   if (route.page === 'audit') {
@@ -237,8 +244,6 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
   const globalPlatform = hasGrant(session.grants, platformRoles, {});
   if (!project && client && globalPlatform) return <ProjectsPage client={client} platformAdmin />;
   if (!project) return <AuthorizedProjects resources={resources} session={session} />;
-  const fullProject = hasGrant(session.grants, managementRoles, { project_id: project });
-  const platformAdmin = hasGrant(session.grants, platformRoles, { project_id: project });
   if (fullProject && client) return <ProjectPage key={project} client={client} id={project}
     detail={route.detail ?? (workspace ? 'agents' : undefined)} platformAdmin={platformAdmin}
     workspaceId={workspace} enterprise={resources} session={session} onAccessLost={onAccessLost} />;

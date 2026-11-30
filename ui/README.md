@@ -127,7 +127,7 @@ GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:company-a
 
 企業登入依 Gateway session 取得具名身分與目前授權。頁首的 Project／Workspace 選項由 Gateway 限域提供。企業頁面以 hash 保存公開識別碼、選取範圍及查詢條件，例如 `/corgi/#tasks?project_id=notes-project&workspace_id=qa&status=failed`。以企業帳號登入時，Gateway 會在登入後帶回原 hash。既有權杖登入及舊 hash 仍可使用。
 
-平台目錄與 Project 分配各有發布治理開關。Gateway 啟用對應範圍的治理後，管理台提供草稿、預檢、審查、發布與回復。關閉治理的範圍可沿用原管理流程。
+平台目錄與 Project 分配各有發布治理開關。Gateway 啟用對應範圍的治理後，具名管理身分可依授權操作草稿、預檢、審查、發布與回復。關閉治理的範圍可沿用原管理流程。
 
 ### 開發預覽
 

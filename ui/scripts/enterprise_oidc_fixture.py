@@ -182,7 +182,7 @@ def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo"
                     "group_grants": {
                         "platform": [{"role": "platform_admin", "scope": {}}],
                         "reviewer": [{"role": "platform_admin", "scope": {}}],
-                        "project": [{"role": "project_admin", "scope": {"project_id": project}}],
+                        "project": [{"role": "project_admin", "scope": scope}],
                         "operator": [{"role": "operator", "scope": selection} for selection in (
                             scope, {"project_id": project, "workspace_id": alt_workspace},
                         )],
