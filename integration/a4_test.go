@@ -163,6 +163,7 @@ func TestA4(t *testing.T) {
 
 	t.Run("no_eligible_task", func(t *testing.T) {
 		f := setUpExternal(t, "empty", false)
+		f.configureDirectModel(t, f.project.id)
 		managed := f.project.submit(t, "managed", workspace, true)
 		outside := f.project.submit(t, "other-workspace", otherWorkspace, false)
 		m := f.startBridge(t)

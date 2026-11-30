@@ -182,11 +182,11 @@ func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
 	mux := http.NewServeMux()
 	mux.Handle("/corgi/", http.StripPrefix("/corgi", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
+		p.seen[exchange{r.URL.Path, 0}]++
 		down := p.down
 		p.mu.Unlock()
 		if down {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
+			panic(http.ErrAbortHandler)
 		}
 		forward.ServeHTTP(w, r)
 	})))
@@ -208,20 +208,11 @@ func (p *gatewayProxy) setDown(down bool) {
 	p.down = down
 }
 
-// A zero status counts all replies to the path.
+// A zero status counts incoming requests, including dropped connections.
 func (p *gatewayProxy) count(path string, status int) int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if status != 0 {
-		return p.seen[exchange{path, status}]
-	}
-	count := 0
-	for observed, n := range p.seen {
-		if observed.path == path {
-			count += n
-		}
-	}
-	return count
+	return p.seen[exchange{path, status}]
 }
 
 type project struct {
@@ -243,8 +234,14 @@ func (h harness) setUpProject(t *testing.T, id, pool string, workspaces, tools [
 	for _, ws := range workspaces {
 		h.admin.want(t, 200, "PUT", path+"/workspaces/"+ws, object{"name": ws, "enabled": true})
 	}
-	h.admin.want(t, 200, "PUT", path+"/models/"+modelID, object{"name": modelID, "enabled": true, "routes": []string{"node_direct"}})
 	return project{id, pool, h.projectKey(t, id, workspaces...)}
+}
+
+func (h harness) configureDirectModel(t *testing.T, projectID string) {
+	t.Helper()
+	h.admin.want(t, 200, "PUT", "/v1/admin/projects/"+projectID+"/models/"+modelID, object{
+		"name": modelID, "enabled": true, "routes": []string{"node_direct"},
+	})
 }
 
 func (h harness) projectKey(t *testing.T, id string, workspaces ...string) api {
