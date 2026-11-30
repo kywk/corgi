@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
+import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
 import { AdminError } from './api';
 import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
-import { adminHref } from './routes';
+import { useAccessRecovery } from './enterprise/scoped-client';
+import { adminHref, agentSelectionHref } from './routes';
+
+export { CompanyAgentStatus };
 
 export const modelRoutes: Record<AgentModelRoute, string> = {
   none: '不使用模型',
@@ -17,14 +21,12 @@ const positiveInteger = { inputMode: 'numeric', pattern: '[0-9]{1,19}', maxLengt
 
 type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
 
-export function CompanyAgentStatus({ enabled }: { enabled: boolean }) {
-  return <StatusBadge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已啟用' : '已停用'}</StatusBadge>;
-}
-
-export function CompanyAgentsPage({ client, checkRelease }: {
+export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLost }: {
   client: AdminClient; checkRelease?: (id: string, signal: AbortSignal) => Promise<boolean>;
+  selectedId?: string; onAccessLost?: () => void;
 }) {
   const resource = useAdminRead(client.companyAgents);
+  const selectedAgent = resource.data?.find(agent => agent.id === selectedId);
   const [selection, setEditor] = useState<CatalogEditor>();
   const [message, setMessage] = useState('');
   const versioned = selection && selection.kind !== 'create' ? selection.agent : undefined;
@@ -32,15 +34,18 @@ export function CompanyAgentsPage({ client, checkRelease }: {
   const inspect = useCallback((signal: AbortSignal) => checkRelease!(agentId!, signal), [checkRelease, agentId]);
   const needsCheck = Boolean(checkRelease && versioned?.revision != null);
   const mode = useAdminRead(inspect, undefined, needsCheck);
+  const denied = useAccessRecovery(resource.failure ?? mode.failure, onAccessLost);
   const editor = !needsCheck || mode.data === false ? selection : undefined;
   const locked = Boolean(selection || resource.loading || resource.error);
   useEffect(() => {
     if (mode.data === true && agentId) window.location.hash = adminHref('company-agents', { id: agentId });
   }, [mode.data, agentId]);
+  if (denied && onAccessLost) return null;
 
   function open(next: CatalogEditor) {
     setMessage('');
     setEditor(next);
+    if (selectedId) window.location.hash = agentSelectionHref();
   }
 
   function finish(message: string) {
@@ -85,25 +90,31 @@ export function CompanyAgentsPage({ client, checkRelease }: {
       </div>
     </Panel> : null}
     {message ? <p className="admin-success" role="status">{message}</p> : null}
-    <ReadFeedback resource={resource} label="公司 Agent" />
-    {resource.data ? <Panel title="公司 Agent 目錄" flush actions={<Button compact disabled={Boolean(editor || resource.loading)}
-      onClick={() => { setMessage(''); resource.reload(); }}>重新整理</Button>}>
-      {resource.data.length ? <DataTable caption="公司 Agent 目錄">
-        <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
-        <tbody>{resource.data.map(agent => <tr key={agent.id}>
-          <th scope="row">{agent.name}<code className="admin-subline">{agent.id}</code></th>
-          <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
-          <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} <span className="admin-subline">最小單位／成功任務</span></>}</td>
-          <td><CompanyAgentStatus enabled={agent.enabled} /></td>
-          <td><div className="ag-actions">
-            {checkRelease && agent.revision != null ? <a href={adminHref('company-agents', { id: agent.id })}>查看版本</a> : null}
-            <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
-            <Button compact variant="danger-outline" disabled={locked} aria-label={`刪除公司 Agent ${agent.id}`}
-              onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
-          </div></td>
-        </tr>)}</tbody>
-      </DataTable> : <EmptyState title="尚無公司 Agent" text="新增 Agent 後，即可將它分配給 Workspace。" heading="h3" />}
-    </Panel> : null}
+    <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selectedAgent?.name}
+      detail={selectedAgent ? <CompanyAgentSummary agent={selectedAgent} action={<Button disabled={locked}
+        onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>} />
+        : resource.data ? <p>目前找不到這個 Agent。</p> : <ReadFeedback resource={resource} label="公司 Agent" />}
+      list={<>
+        <ReadFeedback resource={resource} label="公司 Agent" />
+        {resource.data ? <Panel title="公司 Agent 目錄" flush actions={<Button compact disabled={Boolean(editor || resource.loading)}
+          onClick={() => { setMessage(''); resource.reload(); }}>重新整理</Button>}>
+          {resource.data.length ? <DataTable caption="公司 Agent 目錄">
+            <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
+            <tbody>{resource.data.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
+              <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink><code className="admin-subline">{agent.id}</code></th>
+              <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
+              <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} <span className="admin-subline">最小單位／成功任務</span></>}</td>
+              <td><CompanyAgentStatus enabled={agent.enabled} /></td>
+              <td><div className="ag-actions">
+                {checkRelease && agent.revision != null ? <a href={adminHref('company-agents', { id: agent.id })}>查看版本</a> : null}
+                <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
+                <Button compact variant="danger-outline" disabled={locked} aria-label={`刪除公司 Agent ${agent.id}`}
+                  onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
+              </div></td>
+            </tr>)}</tbody>
+          </DataTable> : <EmptyState title="尚無公司 Agent" text="新增 Agent 後，即可將它分配給 Workspace。" heading="h3" />}
+        </Panel> : null}
+      </>} />
   </>;
 }
 

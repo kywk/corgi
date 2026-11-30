@@ -323,7 +323,8 @@ def verify_operator(page, platform, base, project, task, other_task, node, node_
     expect(page.get_by_text(task, exact=True)).to_have_count(0)
     assert not page.get_by_label("目前 Workspace").locator("option[value=qa]").count()
     page.get_by_label("目前 Workspace").select_option("demo")
-    press(page.get_by_role("navigation").get_by_role("link", name="Agent 任務"))
+    press(button(page, "導覽"))
+    press(page.get_by_role("navigation", name="主要導覽").get_by_role("link", name="Agent 任務"))
     expect(page.get_by_role("heading", name="此範圍尚無任務")).to_be_visible()
 
 
