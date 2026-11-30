@@ -52,6 +52,7 @@ def run(page, base):
     activate(page, "button", "儲存草稿")
     activate(page, "button", "預檢差異")
     activate(page, "button", "發布草稿")
+    expect(page.get_by_text("版本 1 已發布。", exact=True)).to_be_visible()
     activate(page, "link", "返回 Agent 設定")
     expect(page.get_by_role("heading", name="生效分配")).to_be_visible()
 
