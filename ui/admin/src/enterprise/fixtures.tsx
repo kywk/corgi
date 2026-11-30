@@ -219,10 +219,13 @@ function fixtureStore() {
         const source = linked ? { agent_id: target.agent_id } : target;
         return record(source).revisions.find(item => item.revision === revision) ?? fail(404, 'not_found');
       },
-      drafts: async (target, signal) => {
+      drafts: async (target, signal, options) => {
         await turn(signal);
         readAllowed(target.project_id ? managementRoles : platformRoles, target);
-        return [...record(target).drafts];
+        const drafts = record(target).drafts;
+        const start = options?.before ? drafts.findIndex(draft => draft.draft_id === options.before) + 1 : 0;
+        const page = drafts.slice(start, start + 50);
+        return { drafts: page, next_before_draft_id: drafts.length > start + 50 ? page.at(-1)?.draft_id : undefined };
       },
       draft: async (target, id, signal) => {
         await turn(signal);
