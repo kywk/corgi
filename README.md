@@ -90,3 +90,5 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 內建的框架專用 Worker 暫停開發。通用 MCP 接單與內建 Go 節點各有自己的使用入口。需求、驗收與分工見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
 
 [數學與理化教室](examples/stem-demo/README.md)提供可在工作站啟動的示範網站，包含學生問答頁、送件後端與獨立 Worker。
+
+企業版後續工作的範圍、分期與管理台設計見[企業 Agent Gateway 規格](docs/requirements/enterprise-agent-gateway/spec.md)。

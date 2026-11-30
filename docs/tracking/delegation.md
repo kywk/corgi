@@ -20,3 +20,22 @@ N0 與 N1 可並行。N0 完成後，核心與 runtime 依契約實作 N2，Agen
 | C2 執行 | HTTP／A2A 送件、Agent 清單、節點派工、Harness／Skill、費率結算、runtime | 接上 C1 的授權決策，驗證重送與取消 |
 | C3 管理台 | ui/admin、Playwright 管理流程 | 平台管理與專案受限編輯 |
 | C4 整合 | 契約、既有 fixture、文件、完整驗收及清理 | 合併各波並記錄實測 |
+
+## 企業 Agent Gateway
+
+依[實作計畫](implementation.md#企業-agent-gateway)領取工作。每張任務只載入對應規格段落、契約與測試 fixture，回報修改路徑、可重跑驗收及未解依賴。
+
+| 工作／主責 | 寫入範圍與交付 | 交接對象與驗收 |
+| --- | --- | --- |
+| E0 整合者 | contracts、docs；凍結身分矩陣、版本衝突／拒絕與事件範例，協調資料表與遷移編號 | 核心、UI、QA 共用 fixtures；平台負責人簽認第一波門檻 |
+| E1 身分工程 | cmd/gateway、內嵌入口、auth 及角色測試；具名登入、輪替及 scope 判定 | E2/E3/U1 取得相同 actor 與範圍，QA 跑 EA1 |
+| E2 配置工程 | company_agents、workspace_agents、遷移與管理端點；交付版本化發布交易與舊資料升級 fixture | UI 依差異、衝突與審核回應接線，QA 跑 EA2 |
+| E3 營運資料工程 | audit、admin_tasks、資料保留及匯出；交付查詢條件、事件格式與游標失效處理 | SRE 與 UI 以相同 ID 關聯任務，QA 跑 EA3 |
+| E4 SRE | deploy、integration、部署指南；負載腳本、告警、備份與復原演練 | 向平台提交 EA4 實測值、瓶頸與回復步驟 |
+| U1 後台工程 | ui/admin、共用元件、Playwright；首波三個角色情境與子路徑深連結 | 先用 E0 fixtures，再以真實身分與 Gateway 跑 EA8 |
+| E5 帳務工程 | model_receipts、資料遷移、預算與結算查詢；提供跨週期與重送對帳案例 | UI 接成本頁，路由工程接預留介面，QA 跑 EA5 |
+| E6 路由工程 | models、runtime、節點契約；提供可分類故障的測試 provider | 帳務工程核對每次嘗試，QA 跑 EA6 |
+| E7 工作流整合 | 與宿主協定、子任務授權、runtime 與工作流檢視 | 宿主驗收副作用與取消，QA 跑 EA7 |
+| 各波 QA／整合者 | contracts 與 integration 測試、ui 瀏覽器測試、驗收紀錄 | 先獨立測拒絕／中斷／重試，再驗現有 HTTP、A2A、MCP、離線節點及嵌入式宿主；回填實作計畫 |
+
+E0 通過後 E1、E3 的事件模型、E4 基線及 U1 原型可並行。每次變更共用型別、HTTP 路由或遷移編號由整合者協調；各工作以單一可回復的垂直切片交付。
