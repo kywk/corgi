@@ -305,8 +305,9 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 	a := b.assignment
 	return map[string]any{"status": "assigned", "assignment": publicAssignment{
 		TaskID: a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
-		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, Capability: a.Capability, Input: a.Input,
+		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, AgentID: a.AgentID, Capability: a.Capability, Input: a.Input,
 		Background: a.Background, Tools: b.tools.specs, ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
+		Harness: a.Harness, DomainInstructions: a.DomainInstructions, Skills: a.Skills,
 	}}, ""
 }
 
@@ -365,17 +366,21 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 }
 
 type publicAssignment struct {
-	TaskID         string          `json:"task_id"`
-	AttemptID      string          `json:"attempt_id"`
-	ExpiresAt      time.Time       `json:"expires_at"`
-	ProjectID      string          `json:"project_id"`
-	WorkspaceID    string          `json:"workspace_id"`
-	Capability     string          `json:"capability"`
-	Input          json.RawMessage `json:"input"`
-	Background     string          `json:"background"`
-	Tools          []toolSpec      `json:"tools"`
-	ResumeInput    json.RawMessage `json:"resume_input,omitempty"`
-	PriorResultRef string          `json:"prior_result_ref,omitempty"`
+	TaskID             string          `json:"task_id"`
+	AttemptID          string          `json:"attempt_id"`
+	ExpiresAt          time.Time       `json:"expires_at"`
+	ProjectID          string          `json:"project_id"`
+	WorkspaceID        string          `json:"workspace_id"`
+	AgentID            string          `json:"agent_id,omitempty"`
+	Capability         string          `json:"capability"`
+	Input              json.RawMessage `json:"input"`
+	Background         string          `json:"background"`
+	Tools              []toolSpec      `json:"tools"`
+	ResumeInput        json.RawMessage `json:"resume_input,omitempty"`
+	PriorResultRef     string          `json:"prior_result_ref,omitempty"`
+	Harness            string          `json:"harness,omitempty"`
+	DomainInstructions string          `json:"domain_instructions,omitempty"`
+	Skills             []string        `json:"skills,omitempty"`
 }
 
 func (b *bridge) ownedAttempt(id string) fault {

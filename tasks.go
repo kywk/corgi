@@ -16,6 +16,7 @@ type Task struct {
 	ProjectID     string        `json:"project_id"`
 	WorkspaceID   string        `json:"workspace_id"`
 	UserID        string        `json:"user_id"`
+	AgentID       string        `json:"agent_id,omitempty"`
 	Capability    string        `json:"capability"`
 	Status        string        `json:"status"`
 	PolicyVersion int64         `json:"policy_version"`
@@ -43,12 +44,14 @@ type taskState struct {
 	PriorResultRef    string
 	ModelID           string
 	ModelRequests     int64
+	ModelRoute        string
 	AttemptModelRoute string
+	AgentSnapshot     *CompanyAgentSnapshot
 }
 
-const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capability,t.status,
+const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,t.result_ref,
-	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,
+	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools'))
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
@@ -56,18 +59,24 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capabili
 
 func scanTask(row scanner) (taskState, error) {
 	var t taskState
-	var input, resumeInput []byte
+	var input, resumeInput, snapshot []byte
 	var attemptID, nodeID *string
 	var version *int64
 	var expiry *time.Time
-	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.Capability, &t.Status,
+	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
-		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests,
+		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
 		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, pq.Array(&t.ResourcePools))
 	if err != nil {
 		return t, missing(err)
 	}
 	t.Input, t.ResumeInput = input, resumeInput
+	if snapshot != nil {
+		if err := json.Unmarshal(snapshot, &t.AgentSnapshot); err != nil {
+			return t, err
+		}
+		t.ModelRoute = t.AgentSnapshot.ModelRoute
+	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
 	if attemptID != nil {
@@ -77,6 +86,7 @@ func scanTask(row scanner) (taskState, error) {
 }
 
 func (g *Gateway) taskRoutes() {
+	g.route("GET /v1/agents", RoleProject, "", listAgents)
 	g.route("POST /v1/tasks", RoleProject, "task.create", createTask)
 	g.route("GET /v1/tasks/{id}", RoleProject, "", getTask)
 	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
@@ -86,23 +96,37 @@ func (g *Gateway) taskRoutes() {
 	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
 }
 
+func listAgents(op *operation) (reply, error) {
+	query := op.request.URL.Query()
+	if len(query) != 1 || len(query["workspace_id"]) != 1 || !validID(query.Get("workspace_id")) {
+		return reply{}, invalid("A single workspace_id is required")
+	}
+	id := query.Get("workspace_id")
+	p, err := op.workspace(id, false)
+	if err != nil {
+		return reply{}, err
+	}
+	agents, err := op.listCompanyAgents(p, id)
+	return respond(200, map[string][]CompanyAgentSummary{"agents": agents}), err
+}
+
 type submitTask struct {
 	WorkspaceID    string          `json:"workspace_id"`
-	Capability     string          `json:"capability"`
+	AgentID        string          `json:"agent_id"`
 	Input          json.RawMessage `json:"input"`
 	IdempotencyKey string          `json:"idempotency_key"`
-	Tools          []string        `json:"tools"`
-	ModelID        string          `json:"model_id"`
-	ModelRequests  int64           `json:"model_requests"`
 }
 
 func createTask(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Task submission does not accept query parameters")
+	}
 	var body submitTask
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	if !validID(body.IdempotencyKey) {
-		return reply{}, invalid("Invalid task workspace, capability, idempotency key or model limit")
+		return reply{}, invalid("Invalid task idempotency_key")
 	}
 	id, err := op.enqueueTask(body, nil)
 	if err != nil {
@@ -112,21 +136,19 @@ func createTask(op *operation) (reply, error) {
 }
 
 func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, error) {
-	if !validID(body.WorkspaceID) || !validID(body.Capability) ||
-		body.ModelRequests < 0 || (body.ModelID == "") != (body.ModelRequests == 0) ||
-		(body.ModelID != "" && !validID(body.ModelID)) {
-		return "", invalid("Invalid task workspace, capability, idempotency key or model limit")
+	if !validID(body.WorkspaceID) || !validID(body.AgentID) {
+		return "", invalid("Invalid task workspace_id or agent_id")
 	}
 	var err error
 	body.Input, err = canonicalJSON(body.Input)
 	if err != nil {
 		return "", err
 	}
-	body.Tools, err = ids(body.Tools)
+	p, err := op.workspace(body.WorkspaceID, false)
 	if err != nil {
 		return "", err
 	}
-	p, err := op.workspace(body.WorkspaceID, false)
+	snapshot, err := op.resolveCompanyAgent(p, body.WorkspaceID, body.AgentID)
 	if err != nil {
 		return "", err
 	}
@@ -149,10 +171,6 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if !slices.Contains(p.Policy.Capabilities, body.Capability) || !subset(body.Tools, p.Policy.Tools) ||
-		(body.ModelID != "" && !slices.Contains(p.Policy.ModelIDs, body.ModelID)) {
-		return "", errPolicy
-	}
 	id, err := randomID("task-")
 	if err != nil {
 		return "", err
@@ -164,12 +182,17 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		}
 		a2aContext = &contextID
 	}
+	storedSnapshot, err := json.Marshal(snapshot)
+	if err != nil {
+		return "", err
+	}
 	if _, err := op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
-		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,a2a_context_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16)`,
-		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(op.actor.keyID), body.Capability, pq.Array(body.Tools),
-		body.ModelID, body.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
-		body.IdempotencyKey, hash, op.now, a2aContext); err != nil {
+		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
+		a2a_context_id,agent_id,agent_snapshot)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
+		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(op.actor.keyID), snapshot.Capability, pq.Array(snapshot.Tools),
+		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
+		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot); err != nil {
 		return "", err
 	}
 	op.event.TaskID = id
@@ -242,6 +265,9 @@ func (op *operation) cancel(t Task) (Task, error) {
 }
 
 func resumeTask(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Task resume does not accept query parameters")
+	}
 	var body struct {
 		Input          json.RawMessage `json:"input"`
 		IdempotencyKey string          `json:"idempotency_key"`
@@ -290,6 +316,16 @@ func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
 		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3 WHERE id=$1`,
 		t.ID, []byte(input), op.now)
+	return err
+}
+
+func (op *operation) chargeTask(t taskState) error {
+	if t.AgentSnapshot == nil || t.AgentSnapshot.Pricing.Kind != "fixed" {
+		return nil
+	}
+	price := t.AgentSnapshot.Pricing
+	_, err := op.exec(`INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
+		VALUES ($1,$2,$3,$4) ON CONFLICT (task_id) DO NOTHING`, t.ID, price.AmountMinor, price.Currency, op.now)
 	return err
 }
 
@@ -401,6 +437,7 @@ func (op *operation) expire() error {
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR (n.model_route='external' AND NOT (t.workspace_id=ANY(n.workspace_ids)))
+				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
 				OR (t.model_id<>'' AND

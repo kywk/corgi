@@ -45,23 +45,27 @@ type Lease struct {
 
 type Assignment struct {
 	Lease
-	ExpiresAt       time.Time       `json:"expires_at"`
-	TaskID          string          `json:"task_id"`
-	ProjectID       string          `json:"project_id"`
-	WorkspaceID     string          `json:"workspace_id"`
-	UserID          string          `json:"user_id"`
-	Capability      string          `json:"capability"`
-	Input           json.RawMessage `json:"input"`
-	Background      string          `json:"background"`
-	Tools           []string        `json:"tools"`
-	PolicyVersion   int64           `json:"policy_version"`
-	CancelRequested bool            `json:"cancel_requested"`
-	ReasonCode      string          `json:"reason_code"`
-	ResumeInput     json.RawMessage `json:"resume_input"`
-	PriorResultRef  string          `json:"prior_result_ref"`
-	ModelID         string          `json:"model_id"`
-	ModelRequests   int64           `json:"model_requests"`
-	ModelRoute      ModelRoute      `json:"model_route,omitempty"`
+	ExpiresAt          time.Time       `json:"expires_at"`
+	TaskID             string          `json:"task_id"`
+	ProjectID          string          `json:"project_id"`
+	WorkspaceID        string          `json:"workspace_id"`
+	UserID             string          `json:"user_id"`
+	AgentID            string          `json:"agent_id,omitempty"`
+	Capability         string          `json:"capability"`
+	Input              json.RawMessage `json:"input"`
+	Background         string          `json:"background"`
+	Tools              []string        `json:"tools"`
+	PolicyVersion      int64           `json:"policy_version"`
+	CancelRequested    bool            `json:"cancel_requested"`
+	ReasonCode         string          `json:"reason_code"`
+	ResumeInput        json.RawMessage `json:"resume_input"`
+	PriorResultRef     string          `json:"prior_result_ref"`
+	ModelID            string          `json:"model_id"`
+	ModelRequests      int64           `json:"model_requests"`
+	ModelRoute         ModelRoute      `json:"model_route,omitempty"`
+	Harness            string          `json:"harness,omitempty"`
+	DomainInstructions string          `json:"domain_instructions,omitempty"`
+	Skills             []string        `json:"skills,omitempty"`
 }
 
 type ToolGrant struct {
