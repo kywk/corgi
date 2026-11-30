@@ -48,6 +48,14 @@ type mcpServer struct {
 // A configured binding takes precedence over a static tool with the same ID in
 // that Project. Other tools continue to use the supplied ToolExecutor.
 func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[string]MCPConfig) (Worker, error) {
+	w, err := newMCPChatWorker(client, tools, execute, store, projects)
+	if err != nil {
+		return nil, err
+	}
+	return w.run, nil
+}
+
+func newMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[string]MCPConfig) (*chatWorker, error) {
 	w, err := newChatWorker(client, tools, execute, store)
 	if err != nil {
 		return nil, err
@@ -80,7 +88,7 @@ func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolEx
 		}
 		w.mcp[projectID] = server
 	}
-	return w.run, nil
+	return w, nil
 }
 
 func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBinding) (map[string]ToolDefinition, error) {

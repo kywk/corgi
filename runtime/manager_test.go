@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -69,6 +70,11 @@ func TestManagerReconcilesLostClaimAndCancelsAfterCleanup(t *testing.T) {
 		path := strings.TrimPrefix(req.URL.Path, "/v1/nodes/node-1")
 		switch path {
 		case "/register":
+			var report map[string]json.RawMessage
+			if err := json.NewDecoder(req.Body).Decode(&report); err != nil || string(report["ready_model_ids"]) != "[]" ||
+				report["kind"] != nil || report["model_route"] != nil || report["ready_models"] != nil {
+				t.Error("legacy node registration changed its wire format")
+			}
 			return respond(200, heartbeat{Assignments: []leaseStatus{orphan}, HeartbeatIntervalSeconds: 1})
 		case "/claim":
 			if !orphanReclaimed {
@@ -183,6 +189,68 @@ func TestManagerReconcilesLostClaimAndCancelsAfterCleanup(t *testing.T) {
 		}
 	case <-time.After(4 * time.Second):
 		t.Fatal("node did not drain")
+	}
+}
+
+func TestManagerVerifiesRegisteredRole(t *testing.T) {
+	node := testNode(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/v1/nodes/node-1/register" {
+			t.Fatalf("node used %q with the wrong registered role", req.URL.Path)
+		}
+		return respond(200, heartbeat{Agent: nodeIdentity{"node-1", "manager", ModelRouteGateway}, HeartbeatIntervalSeconds: 1})
+	})
+	manager, err := NewManager(node, func(context.Context, Assignment) (Outcome, error) {
+		t.Fatal("worker ran with the wrong registered role")
+		return Outcome{}, nil
+	}, ManagerConfig{Capacity: 1, Kind: "worker", ModelRoute: ModelRouteNodeDirect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := manager.Run(ctx); !errors.Is(err, errNodeIdentity) {
+		t.Fatalf("register = %v", err)
+	}
+}
+
+func TestManagerReconcilesOrphansBeforeUsingFreeCapacity(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	orphan := leaseStatus{Lease: Lease{"orphan", 1}, ExpiresAt: time.Now().Add(time.Minute)}
+	finishes, claims := 0, 0
+	node := testNode(t, func(req *http.Request) (*http.Response, error) {
+		switch req.URL.Path {
+		case "/v1/nodes/node-1/register":
+			return respond(200, heartbeat{Assignments: []leaseStatus{orphan}, HeartbeatIntervalSeconds: 1})
+		case "/v1/nodes/node-1/attempts/orphan/finish":
+			finishes++
+			if finishes == 1 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return respond(200, nil)
+		case "/v1/nodes/node-1/claim":
+			claims++
+			if finishes != 2 {
+				t.Error("node claimed before confirming the orphan was reclaimed")
+			}
+			stop()
+			return respond(204, nil)
+		case "/v1/nodes/node-1/heartbeat":
+			return respond(200, heartbeat{HeartbeatIntervalSeconds: 1})
+		default:
+			t.Fatalf("unexpected endpoint %q", req.URL.Path)
+			return nil, io.ErrUnexpectedEOF
+		}
+	})
+	manager, err := NewManager(node, func(context.Context, Assignment) (Outcome, error) {
+		t.Error("restarted node ran the old assignment")
+		return Outcome{}, nil
+	}, ManagerConfig{Capacity: 2, PollInterval: 10 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Run(ctx); err != nil || finishes != 2 || claims != 1 {
+		t.Fatalf("restart = %v, finishes = %d, claims = %d", err, finishes, claims)
 	}
 }
 

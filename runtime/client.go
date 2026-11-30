@@ -31,6 +31,13 @@ func hasCode(err error, code string) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == code
 }
 
+type ModelRoute string
+
+const (
+	ModelRouteGateway    ModelRoute = "gateway"
+	ModelRouteNodeDirect ModelRoute = "node_direct"
+)
+
 type Lease struct {
 	AttemptID    string `json:"attempt_id"`
 	LeaseVersion int64  `json:"lease_version"`
@@ -54,6 +61,7 @@ type Assignment struct {
 	PriorResultRef  string          `json:"prior_result_ref"`
 	ModelID         string          `json:"model_id"`
 	ModelRequests   int64           `json:"model_requests"`
+	ModelRoute      ModelRoute      `json:"model_route,omitempty"`
 }
 
 type ToolGrant struct {
@@ -76,12 +84,25 @@ type leaseStatus struct {
 }
 
 type heartbeat struct {
+	Agent                    nodeIdentity  `json:"agent"`
 	Assignments              []leaseStatus `json:"assignments"`
 	HeartbeatIntervalSeconds int64         `json:"heartbeat_interval_seconds"`
 }
 
+type nodeIdentity struct {
+	NodeID     string     `json:"node_id"`
+	Kind       string     `json:"kind"`
+	ModelRoute ModelRoute `json:"model_route"`
+}
+
+type nodeReadiness struct {
+	ReadyModelIDs *[]string            `json:"ready_model_ids,omitempty"`
+	ReadyModels   *map[string][]string `json:"ready_models,omitempty"`
+}
+
 type NodeClient struct {
 	baseURL  string
+	nodeID   string
 	nodePath string
 	token    string
 	client   http.Client
@@ -97,7 +118,7 @@ func NewNodeClient(baseURL, nodeID, token string, client *http.Client) (*NodeCli
 		return nil, errors.New("invalid Gateway URL or node credential")
 	}
 	return &NodeClient{
-		baseURL: u.String() + "/v1", nodePath: "/nodes/" + url.PathEscape(nodeID),
+		baseURL: u.String() + "/v1", nodeID: nodeID, nodePath: "/nodes/" + url.PathEscape(nodeID),
 		token: token, client: noRedirectClient(client),
 	}, nil
 }
@@ -111,23 +132,25 @@ func noRedirectClient(client *http.Client) http.Client {
 	return configured
 }
 
-func (c *NodeClient) register(ctx context.Context, capabilities, readyModels []string) (heartbeat, error) {
+func (c *NodeClient) register(ctx context.Context, config ManagerConfig, readiness nodeReadiness) (heartbeat, error) {
 	var response heartbeat
 	_, err := c.post(ctx, "/register", struct {
-		Capabilities  []string `json:"capabilities"`
-		ReadyModelIDs []string `json:"ready_model_ids"`
-		Draining      bool     `json:"draining"`
-	}{capabilities, readyModels, false}, &response)
+		nodeReadiness
+		Capabilities []string   `json:"capabilities"`
+		Draining     bool       `json:"draining"`
+		Kind         string     `json:"kind,omitempty"`
+		ModelRoute   ModelRoute `json:"model_route,omitempty"`
+	}{readiness, config.Capabilities, false, config.Kind, config.ModelRoute}, &response)
 	return response, err
 }
 
-func (c *NodeClient) heartbeat(ctx context.Context, draining bool, readyModels []string, leases []Lease) (heartbeat, error) {
+func (c *NodeClient) heartbeat(ctx context.Context, draining bool, readiness nodeReadiness, leases []Lease) (heartbeat, error) {
 	var response heartbeat
 	_, err := c.post(ctx, "/heartbeat", struct {
-		Draining      bool     `json:"draining"`
-		ReadyModelIDs []string `json:"ready_model_ids"`
-		Leases        []Lease  `json:"leases"`
-	}{draining, readyModels, leases}, &response)
+		nodeReadiness
+		Draining bool    `json:"draining"`
+		Leases   []Lease `json:"leases"`
+	}{readiness, draining, leases}, &response)
 	return response, err
 }
 
