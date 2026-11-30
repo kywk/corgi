@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/sha256"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -52,20 +51,31 @@ type Config struct {
 	LeaseTTL          time.Duration
 }
 
+// AdminConfig enables enterprise authentication alongside the v1 Config.
+type AdminConfig struct {
+	BasePath        string                `json:"base_path,omitempty"`
+	Identity        AdminIdentityProvider `json:"-"`
+	OIDC            *OIDCConfig           `json:"oidc,omitempty"`
+	BootstrapTokens []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
+	EmergencyTokens map[string]string     `json:"emergency_tokens,omitempty"`
+}
+
 type Gateway struct {
-	db          *sql.DB
-	mux         *http.ServeMux
-	cipher      cipher.AEAD
-	adminHash   [sha256.Size]byte
-	adminBearer bool
-	adminOrigin string
-	identity    IdentityProvider
-	a2a         *a2aAgent
-	heartbeat   time.Duration
-	leaseTTL    time.Duration
-	modelHTTP   *http.Client
-	stop        context.CancelFunc
-	background  sync.WaitGroup
+	db            *sql.DB
+	mux           *http.ServeMux
+	cipher        cipher.AEAD
+	adminOrigin   string
+	identity      IdentityProvider
+	adminIdentity AdminIdentityProvider
+	adminBasePath string
+	bootstrap     []bootstrapCredential
+	oidc          *oidcLogin
+	a2a           *a2aAgent
+	heartbeat     time.Duration
+	leaseTTL      time.Duration
+	modelHTTP     *http.Client
+	stop          context.CancelFunc
+	background    sync.WaitGroup
 }
 
 //go:embed migrations/*.sql
@@ -73,11 +83,25 @@ var migrations embed.FS
 
 // Open migrates the configured database and starts lease expiration.
 func Open(ctx context.Context, cfg Config) (*Gateway, error) {
+	return OpenWithAdmin(ctx, cfg, AdminConfig{})
+}
+
+// OpenWithAdmin adds enterprise authentication while accepting the v1 Config.
+func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
 	}
-	if cfg.AdminToken == "" && cfg.Identity == nil {
-		return nil, fmt.Errorf("configure an admin token or a host identity provider")
+	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
+		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
+		return nil, fmt.Errorf("configure admin credentials, OIDC or a host identity provider")
+	}
+	basePath, adminOrigin, oidc, err := configureOIDC(ctx, admin, cfg.AdminOrigin)
+	if err != nil {
+		return nil, err
+	}
+	bootstrap, err := configuredBootstrap(cfg.AdminToken, admin)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.AdminOrigin != "" {
 		origin, err := url.Parse(cfg.AdminOrigin)
@@ -117,8 +141,8 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	db.SetMaxOpenConns(12)
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
-		adminHash: sha256.Sum256([]byte(cfg.AdminToken)), adminBearer: cfg.AdminToken != "",
-		adminOrigin: cfg.AdminOrigin, identity: cfg.Identity, a2a: a2a,
+		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
+		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -127,6 +151,10 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	if err := g.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
+	}
+	if err := g.registerBootstrap(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize gateway admin credentials: %w", err)
 	}
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
@@ -137,6 +165,9 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 }
 
 func (g *Gateway) Handler() http.Handler { return g }
+
+// AdminBasePath is the configured external prefix without a trailing slash.
+func (g *Gateway) AdminBasePath() string { return g.adminBasePath }
 
 func (g *Gateway) Close() error {
 	g.stop()

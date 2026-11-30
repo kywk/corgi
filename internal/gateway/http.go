@@ -45,9 +45,10 @@ var (
 func invalid(message string) *apiError { return &apiError{400, "invalid_request", message} }
 
 type reply struct {
-	status int
-	body   any
-	cookie *http.Cookie
+	status   int
+	body     any
+	cookie   *http.Cookie
+	location string
 }
 
 func respond(status int, body any) reply { return reply{status: status, body: body} }
@@ -58,8 +59,9 @@ type operation struct {
 	now     time.Time
 	request *http.Request
 	gateway *Gateway
-	host    Identity
+	host    principal
 	actor   principal
+	gate    Role
 	event   AuditEvent
 }
 
@@ -97,8 +99,14 @@ func (g *Gateway) routes() {
 	})
 	g.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
 	g.route("POST /v1/admin/session", "", "session.login", login)
-	g.route("GET /v1/admin/session", RoleProjectAdmin, "", session)
-	g.route("DELETE /v1/admin/session", RoleProjectAdmin, "session.logout", logout)
+	g.route("GET /v1/admin/session", adminSession, "", session)
+	g.route("DELETE /v1/admin/session", adminSession, "session.logout", logout)
+	g.mux.HandleFunc("GET /v1/admin/session/oidc", g.startOIDC)
+	g.mux.HandleFunc("GET /v1/admin/session/oidc/callback", g.finishOIDC)
+	g.route("PUT /v1/admin/actors/{actor_id}/grant-revocations", RolePlatformAdmin, "auth.grant", setGrantRevocation)
+	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
+	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
+	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.projectRoutes()
 	g.companyAgentRoutes()
 	g.taskRoutes()
@@ -137,12 +145,15 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 		return reply{}, err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host}
+	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host, gate: role}
 	if role != "" {
 		op.actor, err = op.authenticate(role)
 		if err != nil {
 			return reply{}, err
 		}
+	}
+	if err := op.authorizeAdminPath(); err != nil {
+		return reply{}, err
 	}
 	if err := op.expire(); err != nil {
 		return reply{}, err
@@ -150,6 +161,12 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	op.event = AuditEvent{
 		At: now, Action: action, Outcome: "ok",
 		ProjectID: op.actor.ProjectID, UserID: op.actor.UserID, NodeID: op.actor.nodeID,
+		CredentialID: op.actor.credentialID,
+	}
+	if op.actor.Actor.ID != "" {
+		actor := op.actor.Actor
+		actor.Role = op.actor.Role
+		op.event.Actor = &actor
 	}
 	if action != "" {
 		if _, err := op.exec("SAVEPOINT gateway_operation"); err != nil {
@@ -197,6 +214,9 @@ func (op *operation) rows(query string, args ...any) (*sql.Rows, error) {
 func writeReply(w http.ResponseWriter, out reply) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if out.location != "" {
+		w.Header().Set("Location", out.location)
+	}
 	if out.cookie != nil {
 		http.SetCookie(w, out.cookie)
 	}

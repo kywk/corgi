@@ -24,35 +24,40 @@ func readEnterpriseFixture(t *testing.T, name string, dest any) {
 func TestEnterpriseE0AdminRouteMatrix(t *testing.T) {
 	var fixture struct {
 		AdminRoutes []struct {
-			V1Role string   `json:"v1_role"`
-			Routes []string `json:"routes"`
+			V1Role          string   `json:"v1_role"`
+			EnterpriseRoles []string `json:"enterprise_roles"`
+			Routes          []string `json:"routes"`
 		} `json:"admin_routes"`
 	}
 	readEnterpriseFixture(t, "identity", &fixture)
-	roles := map[string]string{
-		`""`:                "bootstrap",
-		"RolePlatformAdmin": "platform_admin",
-		"RoleProjectAdmin":  "project_admin",
+	gates := map[string][]string{
+		`""`:                {"bootstrap"},
+		"RolePlatformAdmin": {"platform_admin"},
+		"RoleProjectAdmin":  {"platform_admin", "project_admin"},
+		"adminSession":      {"platform_admin", "project_admin", "operator", "auditor"},
+		"adminScopeRead":    {"platform_admin", "project_admin", "operator", "auditor"},
+		"adminTaskRead":     {"platform_admin", "project_admin", "operator"},
+		"adminAuditRead":    {"platform_admin", "project_admin", "auditor"},
 	}
 	routes := registeredV1Routes(t)
+	seen := make(map[string]bool)
 	for _, group := range fixture.AdminRoutes {
 		for _, route := range group.Routes {
 			_, path, _ := strings.Cut(route, " ")
 			gate, exists := routes[route]
-			if !exists || !strings.HasPrefix(path, "/v1/admin/") {
-				t.Errorf("unknown or duplicate admin route: %s", route)
+			if !exists || seen[route] || !strings.HasPrefix(path, "/v1/admin/") {
+				t.Errorf("missing or duplicate v1 baseline route: %s", route)
 				continue
 			}
-			delete(routes, route)
-			if role, ok := roles[gate]; !ok || role != group.V1Role {
-				t.Errorf("%s: v1_role %q does not match registered gate %q", route, group.V1Role, gate)
+			seen[route] = true
+			roles := gates[gate]
+			if !slices.Contains(roles, group.V1Role) ||
+				group.V1Role == "project_admin" && !slices.Contains(roles, "platform_admin") {
+				t.Errorf("%s: registered gate %q excludes v1 role %q", route, gate, group.V1Role)
 			}
-		}
-	}
-	for route := range routes {
-		_, path, _ := strings.Cut(route, " ")
-		if strings.HasPrefix(path, "/v1/admin/") {
-			t.Errorf("missing admin route: %s", route)
+			if !slices.Equal(roles, group.EnterpriseRoles) {
+				t.Errorf("%s: registered gate %q allows %v, want enterprise roles %v", route, gate, roles, group.EnterpriseRoles)
+			}
 		}
 	}
 }

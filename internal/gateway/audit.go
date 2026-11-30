@@ -21,21 +21,33 @@ type AuditEvent struct {
 	RequestID     string    `json:"request_id,omitempty"`
 	ModelRoute    string    `json:"model_route,omitempty"`
 	AgentID       string    `json:"agent_id,omitempty"`
+	Actor         *Actor    `json:"actor,omitempty"`
+	CredentialID  string    `json:"credential_id,omitempty"`
+	TargetActorID string    `json:"target_actor_id,omitempty"`
+	ReasonCode    string    `json:"reason_code,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
 }
 
 const auditFields = `at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version`
 const modelAuditFields = auditFields + `,request_id,model_route`
 const auditEventFields = modelAuditFields + `,agent_id`
+const identityAuditFields = auditEventFields + `,actor_kind,actor_id,actor_role,credential_id,target_actor_id,reason_code,reason`
 
 func (op *operation) audit(e AuditEvent) error {
-	_, err := op.exec("INSERT INTO gateway_audit ("+auditEventFields+") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",
+	var actor Actor
+	if e.Actor != nil {
+		actor = *e.Actor
+	}
+	_, err := op.exec("INSERT INTO gateway_audit ("+identityAuditFields+
+		") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)",
 		e.At, e.Action, e.Outcome, e.ProjectID, e.WorkspaceID, e.UserID, e.TaskID, e.AttemptID,
-		e.NodeID, e.ToolID, e.PolicyVersion, e.RequestID, e.ModelRoute, e.AgentID)
+		e.NodeID, e.ToolID, e.PolicyVersion, e.RequestID, e.ModelRoute, e.AgentID,
+		actor.Kind, actor.ID, actor.Role, e.CredentialID, e.TargetActorID, e.ReasonCode, e.Reason)
 	return err
 }
 
 func listAudit(op *operation) (reply, error) {
-	p, err := op.projectFilter()
+	scope, err := op.queryScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -54,15 +66,26 @@ func listAudit(op *operation) (reply, error) {
 			return reply{}, invalid("Invalid limit")
 		}
 	}
-	rows, err := op.rows("SELECT id,"+auditEventFields+` FROM gateway_audit
-		WHERE id>$1 AND ($2='' OR project_id=$2) ORDER BY id LIMIT $3`, after, p, limit)
+	args := []any{after, scope.ProjectID, scope.WorkspaceID, limit}
+	allowed := op.scopeFilter("project_id", "workspace_id", &args)
+	rows, err := op.rows("SELECT id,"+identityAuditFields+` FROM gateway_audit
+		WHERE id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
+		AND `+allowed+" ORDER BY id LIMIT $4", args...)
 	if err != nil {
 		return reply{}, err
 	}
 	events, err := collect(rows, func(row scanner) (AuditEvent, error) {
 		var e AuditEvent
+		var actor Actor
 		err := row.Scan(&e.ID, &e.At, &e.Action, &e.Outcome, &e.ProjectID, &e.WorkspaceID, &e.UserID,
-			&e.TaskID, &e.AttemptID, &e.NodeID, &e.ToolID, &e.PolicyVersion, &e.RequestID, &e.ModelRoute, &e.AgentID)
+			&e.TaskID, &e.AttemptID, &e.NodeID, &e.ToolID, &e.PolicyVersion, &e.RequestID, &e.ModelRoute, &e.AgentID,
+			&actor.Kind, &actor.ID, &actor.Role, &e.CredentialID, &e.TargetActorID, &e.ReasonCode, &e.Reason)
+		if actor.ID != "" {
+			e.Actor = &actor
+		}
+		if e.Reason != "" && op.authorize(Scope{e.ProjectID, e.WorkspaceID}, RolePlatformAdmin) != nil {
+			e.Reason = ""
+		}
 		asUTC(&e.At)
 		return e, err
 	})
