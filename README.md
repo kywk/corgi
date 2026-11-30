@@ -1,6 +1,10 @@
 # Corgi
 
-Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務、執行節點、工具授權與共享席位。此 Go module 可單獨建置，並提供獨立服務與自治宿主共用的 API。受管 Worker 支援領域 callback 與 Streamable HTTP MCP 工具。[HTTP v1 契約](contracts/http-v1.md) · [MCP 工具契約](contracts/mcp.md)
+Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務、執行節點、工具授權與共享席位。外部 Agent 可透過 A2A 委派任務，受管 Worker 可透過領域 callback 或 MCP 使用工具。
+
+- Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)
+- 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
+- 升級現有部署或 Go 宿主：[升級指南](docs/migration-agent-interop.md)
 
 ## 啟動獨立服務
 
