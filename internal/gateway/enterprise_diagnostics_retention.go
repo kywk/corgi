@@ -118,6 +118,8 @@ const purgeTaskPayloadSQL = `WITH eligible AS MATERIALIZED (
 	SELECT t.id FROM gateway_tasks t
 	WHERE t.payload_purged_at IS NULL AND t.status IN ('succeeded','failed','cancelled') AND t.updated_at<$3
 	AND ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2)
+	AND NOT EXISTS (SELECT 1 FROM gateway_workflow_steps s JOIN gateway_workflow_runs r ON r.id=s.run_id
+		WHERE s.task_id=t.id AND s.step=1 AND r.closed_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM gateway_attempts a WHERE a.task_id=t.id AND (a.reclaimed_at IS NULL OR a.reclaimed_at >= $3))
 	AND NOT EXISTS (SELECT 1 FROM gateway_attempts a JOIN gateway_model_calls m ON m.attempt_id=a.id
 		WHERE a.task_id=t.id AND m.status IN ('pending','reserved','unknown'))

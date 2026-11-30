@@ -18,6 +18,7 @@ export const taskReasons: Record<string, string> = {
   lease_expired: '執行租約已逾時。',
   execution_failed: '節點回報執行失敗。',
   input_required: '等候宿主提供補充輸入。',
+  workflow_managed: '請到工作流程檢視此父任務的進度。',
 };
 
 function describeReason(task: GatewayTask) {
