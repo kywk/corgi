@@ -23,3 +23,4 @@
 - 16 組 JSON 範例通過解析及交叉檢查，包含 provider 請求摘要、放行與結算收據、MCP 回應封包與 Project／Workspace 範圍。A2–A5 的程式與部署驗收證據於後續工作登記。
 
 N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrome 執行 Playwright，結果為 Gateway UI smoke passed。整合 N0 校訂後，使用同一測試資料庫執行 go test -race -count=1 ./... 通過。
+
