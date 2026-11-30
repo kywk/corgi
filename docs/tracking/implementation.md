@@ -181,8 +181,15 @@ t15x 以相同 20 秒負載重跑完整程式版 EA4。從 `ecbd571` 排空一�
 
 ## 三個產品租戶接入
 
-狀態為待執行。需求及驗收編號見[產品租戶接入規格](../requirements/product-tenants/spec.md)。
+PT-A、PT-B 與 PT-D 的合成配置及 Gateway 重播已交付。PM 待執行隔離與完整整合，正式接入待各站點簽認。 [產品租戶接入規格](../requirements/product-tenants/spec.md) · [配置與重播指南](../guides/product-tenant-acceptance.md)
 
-1. **確認部署邊界（PT-1、PT-2）**。平台與站點盤點三組租戶、Project、Workspace、憑證保管者、共讀資料表及 Skill 版本。確認管理面隔離需求後，建立合成環境的三組配置，逐組驗證探索與越界拒絕。
-2. **驗背景派工（PT-3）**。平台提供合成 Worker 和測試帳號，三個宿主各自接入。演練送件回應遺失、宿主重啟、取消與晚到結果；用同一 task_id 對照 Gateway 紀錄與宿主修訂。
-3. **逐租戶切換（PT-2、PT-4）**。每個產品通過共讀與私有資料矩陣、撤權及版本回復演練後才開啟正式 AI 入口。失敗時先停該宿主新送件，清點已受理任務並逐件追蹤或取消，按前一版設定回復後再驗證。將 CI 身分與尚待核准的資料集列入個別站點待辦。
+| 驗收 | 合成交付 | 待執行與簽認 |
+| --- | --- | --- |
+| PT-1 租戶接入 | 三組獨立 Project、同名 Workspace、限域 Key、模型及預算。重播檢查各自的探索結果及越界 `404`。 | 平台與站點確認正式映射、管理與資料庫拓撲、資源及憑證保管。 |
+| PT-2 共用資源 | 共讀合成樣本矩陣、可解析的 Skill 版本及 Bloodhound 單一分配版本升降。重播驗證另兩組的分配及 Worker 快照。 | DogStack／資料負責人與各 Worker 負責人簽認正式資料及 Skill。 |
+| PT-3 背景執行 | 合成宿主保存修訂與冪等鍵，重播送件回應中斷、重啟、補件、失敗及晚到結果。 | 各宿主交付 PT-C 並比對操作修訂、task_id、結果授權與領域副作用。 |
+| PT-4 上線閘門 | 按產品演練取消、撤銷 Key、晚到回應拒絕與合成確定性流程，其他產品可繼續送件。 | PM 執行 `./integration/run.sh PT` 與完整整合，各站點驗真實宿主入口及回復流程。Bloodhound CI 身分與派工待簽認。 |
+
+2026-12-01，工作樹基線 `d3bcb7a`，macOS arm64／Go 1.23.12。`TestOpenAPIV1MatchesRoutes` 與 `TestPTFixture` 各執行一次並通過。首次編譯的 Go 匯入錯誤修正後，只補跑尚未執行的 `TestPTFixture`。Bash 語法、Compose 配置與 `git diff --check` 通過。本機無法存取 Docker socket，Gateway／PostgreSQL 重播待 PM 執行。
+
+正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)

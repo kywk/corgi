@@ -32,7 +32,7 @@ type object = map[string]any
 type api struct {
 	client      *http.Client
 	base, token string
-	user        string
+	user, actor string
 }
 
 type response struct {
@@ -61,6 +61,9 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 	}
 	if a.user != "" {
 		r.Header.Set("X-Gateway-User-ID", a.user)
+	}
+	if a.actor != "" {
+		r.Header.Set("X-Corgi-PT-Actor", a.actor)
 	}
 	reply, err := a.client.Do(r)
 	if err != nil {
@@ -149,11 +152,12 @@ type exchange struct {
 // gatewayProxy exposes the deployment prefix and can interrupt the node's
 // connection while the harness observes committed state over the Unix socket.
 type gatewayProxy struct {
-	base string
-	mu   sync.Mutex
-	seen map[exchange]int
-	drop string
-	down bool
+	base   string
+	client *http.Client
+	mu     sync.Mutex
+	seen   map[exchange]int
+	drop   exchange
+	down   bool
 }
 
 func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
@@ -167,9 +171,9 @@ func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
 			path := r.Request.URL.Path
 			p.mu.Lock()
 			p.seen[exchange{path, r.StatusCode}]++
-			drop := p.drop == path && r.StatusCode == http.StatusOK
+			drop := p.drop == (exchange{path, r.StatusCode})
 			if drop {
-				p.drop = ""
+				p.drop = exchange{}
 			}
 			p.mu.Unlock()
 			if drop {
@@ -193,13 +197,19 @@ func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	p.base = server.URL + "/corgi"
+	p.client = server.Client()
+	p.client.Timeout = 3 * time.Second
 	return p
 }
 
 func (p *gatewayProxy) dropNextOK(path string) {
+	p.dropNext(path, http.StatusOK)
+}
+
+func (p *gatewayProxy) dropNext(path string, status int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.drop = path
+	p.drop = exchange{path, status}
 }
 
 func (p *gatewayProxy) setDown(down bool) {

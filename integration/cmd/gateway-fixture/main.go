@@ -34,14 +34,14 @@ func run(ctx context.Context) error {
 	if _, err := rand.Read(key); err != nil {
 		return err
 	}
-	app, err := gateway.Open(ctx, gateway.Config{
+	app, err := gateway.OpenWithAdmin(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("CORGI_N6_DATABASE"), AdminToken: os.Getenv("CORGI_N6_ADMIN_TOKEN"),
 		EncryptionKey: key, HeartbeatInterval: time.Second, LeaseTTL: 5 * time.Second,
 		A2A: &gateway.A2AConfig{
 			PublicURL: "http://gateway/a2a", ProjectID: "a2-primary", WorkspaceID: "qa", AgentID: "a2-notes",
 			Description: "Summarize fixture notes.",
 		},
-	})
+	}, gateway.AdminConfig{Identity: fixtureAdminIdentity})
 	if err != nil {
 		return err
 	}
@@ -71,4 +71,18 @@ func run(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+// The fixture socket is private to the networkless replay environment.
+func fixtureAdminIdentity(r *http.Request) (gateway.AdminIdentity, error) {
+	actor := r.Header.Get("X-Corgi-PT-Actor")
+	switch actor {
+	case "pt-fixture-author", "pt-fixture-reviewer":
+		return gateway.AdminIdentity{
+			Actor:  gateway.Actor{Kind: "human", ID: actor},
+			Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}},
+		}, nil
+	default:
+		return gateway.AdminIdentity{}, nil
+	}
 }

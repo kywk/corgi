@@ -44,7 +44,7 @@ E0 契約提供 E1、E3 事件模型、E4 基線及 U1 原型的共用依據。�
 
 ## 三個產品租戶接入
 
-工作均待領取。依[接入計畫](implementation.md#三個產品租戶接入)交接。
+合成 PT-A、PT-B 與 PT-D 重播已交付。PT-C 由各宿主接手，PM 執行 Gateway 隔離與完整整合，站點逐產品簽認。 [接入計畫](implementation.md#三個產品租戶接入) · [重播與交接](../guides/product-tenant-acceptance.md)
 
 | 任務／主責 | 前置與交付 | 驗收 |
 | --- | --- | --- |
