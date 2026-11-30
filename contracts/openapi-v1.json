@@ -1,0 +1,3508 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Corgi HTTP v1 API",
+    "version": "v1",
+    "description": "Corgi 獨立服務與內嵌宿主共用的 HTTP 契約。JSON 請求使用 application/json，大小上限為 1 MiB。固定結構的請求使用 schema 所列的欄位名稱。\n\n內嵌宿主可透過 Config.Identity 提供已驗證的消費端或管理身分，憑證格式由宿主決定。Gateway 優先採用 Authorization，管理端其次採用 session cookie。執行節點一律使用節點 token。"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "獨立服務的預設網址。"
+    },
+    {
+      "url": "/",
+      "description": "與 API 同源的部署。內嵌宿主可依掛載方式設定基底網址。"
+    }
+  ],
+  "tags": [
+    {
+      "name": "消費端",
+      "description": "提交及查詢任務、查看可用節點、消費工具授權。"
+    },
+    {
+      "name": "執行節點",
+      "description": "登錄與心跳、領取任務、回報回收，以及使用受管模型與簽發工具授權。"
+    },
+    {
+      "name": "外部資源租約",
+      "description": "供消費端的領域程序使用共享席位。"
+    },
+    {
+      "name": "管理登入",
+      "description": "瀏覽器管理 session 的建立、查詢與登出。"
+    },
+    {
+      "name": "Project 管理",
+      "description": "管理 Project、政策、Workspace、金鑰與模型設定。"
+    },
+    {
+      "name": "節點與資源池管理",
+      "description": "設定節點及實體資源池上限。"
+    },
+    {
+      "name": "任務與稽核管理",
+      "description": "依授權範圍查詢任務中繼資料與稽核事件。"
+    }
+  ],
+  "paths": {
+    "/v1/tasks": {
+      "post": {
+        "tags": ["消費端"],
+        "summary": "提交任務",
+        "operationId": "createTask",
+        "description": "在 Project 範圍內，以相同使用者、Workspace、冪等鍵與請求內容重送時，回傳原任務 ID。工具順序與 JSON 物件鍵順序不影響冪等比對。暫無符合資格的執行節點時任務保留在佇列。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CreateTaskRequest"},
+              "examples": {
+                "basic": {
+                  "summary": "提交一般任務",
+                  "value": {
+                    "workspace_id": "qa",
+                    "capability": "summarize",
+                    "input": {"text": "範例內容"},
+                    "tools": ["records.read"],
+                    "idempotency_key": "order-1"
+                  }
+                },
+                "model": {
+                  "summary": "提交需要受管模型的任務",
+                  "value": {
+                    "workspace_id": "qa",
+                    "capability": "summarize",
+                    "input": ["範例內容"],
+                    "idempotency_key": "order-2",
+                    "model_id": "assistant",
+                    "model_requests": 3
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理，回傳任務 ID。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AcceptedTask"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/IdempotencyConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/tasks/{id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/TaskId"}
+      ],
+      "get": {
+        "tags": ["消費端"],
+        "summary": "查詢自己的任務",
+        "operationId": "getTask",
+        "description": "依消費端身分的 Project、Workspace 與使用者範圍查詢。排隊原因依當前排程條件計算。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "任務狀態與可用的結果參照。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Task"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/tasks/{id}/cancel": {
+      "parameters": [
+        {"$ref": "#/components/parameters/TaskId"}
+      ],
+      "post": {
+        "tags": ["消費端"],
+        "summary": "取消自己的任務",
+        "operationId": "cancelTask",
+        "description": "執行中任務標記為 cancelling，節點確認回收後才釋放席位。排隊或等待輸入的任務立即標記為 cancelled。其他狀態回傳目前任務。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "可省略請求本文，或傳入空 JSON 物件。",
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/EmptyObject"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "取消請求處理後的任務。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Task"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/tasks/{id}/resume": {
+      "parameters": [
+        {"$ref": "#/components/parameters/TaskId"}
+      ],
+      "post": {
+        "tags": ["消費端"],
+        "summary": "續行等待輸入的任務",
+        "operationId": "resumeTask",
+        "description": "補充輸入後重新入列，下一次實際執行使用新的 attempt。冪等範圍為該任務。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ResumeTaskRequest"}
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "已受理，回傳原任務 ID。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AcceptedTask"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ResumeConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/agents": {
+      "get": {
+        "tags": ["消費端"],
+        "summary": "列出 Workspace 授權範圍內的執行節點",
+        "operationId": "listAgents",
+        "description": "依 Project 的資源池與能力政策呈現節點及就緒模型。可用席位同時受節點、實體資源池與 Project 剩餘席位限制。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/WorkspaceQuery"}
+        ],
+        "responses": {
+          "200": {
+            "description": "節點清單。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Agents"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/tool-grants/{id}/consume": {
+      "parameters": [
+        {"$ref": "#/components/parameters/GrantId"}
+      ],
+      "post": {
+        "tags": ["消費端"],
+        "summary": "消費單次工具授權",
+        "operationId": "consumeToolGrant",
+        "description": "領域後端以原 Project、Workspace 範圍與使用者身分送出相同參數，核對工具及領域權限後執行。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ConsumeToolGrantRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已標記為使用的工具授權。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ToolGrant"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ConsumeGrantConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/register": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "登錄節點能力與就緒模型",
+        "operationId": "registerNode",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/RegisterNodeRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "節點狀態、心跳設定及待對帳的指派。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/NodeHeartbeat"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/heartbeat": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "更新節點心跳與續租",
+        "operationId": "heartbeatNode",
+        "description": "尚未登錄的節點收到 invalid_state。回傳對帳資料，續租沿用原 lease_version。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "空 body 仍會更新心跳。提供的欄位可更新節點狀態或續租。",
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/HeartbeatRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "節點狀態、心跳設定及待對帳的指派。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/NodeHeartbeat"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/claim": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "領取排隊任務",
+        "operationId": "claimTask",
+        "description": "依 Workspace、政策、節點能力、模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ClaimTaskRequest"},
+              "examples": {
+                "queue": {
+                  "summary": "依入列順序領取",
+                  "value": {"request_id": "node-claim-1"}
+                },
+                "targeted": {
+                  "summary": "指定任務",
+                  "value": {"request_id": "host-claim-1", "task_id": "task-example"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已領取，回傳執行指派。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ClaimedTask"}
+              }
+            }
+          },
+          "204": {
+            "description": "無符合資格的任務。指定任務不可派、查無或在節點範圍外時也回 204。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/AttemptInteractionConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/tool-grants": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/AttemptId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "簽發工具授權",
+        "operationId": "issueToolGrant",
+        "description": "工具須符合任務快照與現行政策。以相同 attempt、call_id、tool_id 與參數重送可取得原授權。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/IssueToolGrantRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "可交給領域後端消費的工具授權。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ToolGrant"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/AttemptInteractionConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/model": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/AttemptId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "呼叫 Gateway 受管模型",
+        "operationId": "callModel",
+        "description": "Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ModelCallRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "供應商的成功 JSON 物件。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ChatCompletionsResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ModelCallConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "502": {"$ref": "#/components/responses/ModelProviderFailed"}
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/finish": {
+      "parameters": [
+        {"$ref": "#/components/parameters/NodeId"},
+        {"$ref": "#/components/parameters/AttemptId"}
+      ],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "回報 attempt 完成與資源回收",
+        "operationId": "finishAttempt",
+        "description": "節點停止工作並確實回收資源後送出回報。正在取消的租約僅接受 cancelled。成功回報以相同內容重送，可取得先前結果。",
+        "security": [
+          {"NodeBearer": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/FinishAttemptRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "回報後的任務狀態。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Task"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/StaleLease"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/resources/leases": {
+      "post": {
+        "tags": ["外部資源租約"],
+        "summary": "保留外部程序席位",
+        "operationId": "reserveResourceLease",
+        "description": "依 Workspace、節點、Project 和資源池授權及可用席位核配。以相同 Project、使用者、Workspace、node_id 及冪等鍵重送，回傳原租約的目前狀態。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ReserveResourceRequest"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已建立或依冪等識別碼找到租約。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourceLease"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/ReserveResourceConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/resources/leases/{id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/LeaseId"}
+      ],
+      "get": {
+        "tags": ["外部資源租約"],
+        "summary": "查詢自己的外部資源租約",
+        "operationId": "getResourceLease",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "外部資源租約狀態。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourceLease"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/resources/leases/{id}/renew": {
+      "parameters": [
+        {"$ref": "#/components/parameters/LeaseId"}
+      ],
+      "post": {
+        "tags": ["外部資源租約"],
+        "summary": "續租外部資源席位",
+        "operationId": "renewResourceLease",
+        "description": "只有版本相符的 active 租約可續租。續租延長到期時間並沿用 lease_version。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/RenewResourceRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "續租後的外部資源租約。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourceLease"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/StaleLease"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/resources/leases/{id}/release": {
+      "parameters": [
+        {"$ref": "#/components/parameters/LeaseId"}
+      ],
+      "post": {
+        "tags": ["外部資源租約"],
+        "summary": "確認回收並釋放外部資源席位",
+        "operationId": "releaseResourceLease",
+        "description": "宿主確認領域程序已回收後，可釋放版本相符的 active 或 cancelling 租約。已釋放租約可用同版本重送。",
+        "security": [
+          {"ProjectBearer": [], "GatewayUserID": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/ReleaseResourceRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已釋放的外部資源租約。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourceLease"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/StaleLease"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/session": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"}
+      ],
+      "post": {
+        "tags": ["管理登入"],
+        "summary": "建立管理 session",
+        "operationId": "loginAdminSession",
+        "description": "以部署時設定的平台管理者 token 登入，供同源瀏覽器使用。",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/LoginRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已建立平台管理 session。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Set-Cookie": {"$ref": "#/components/headers/SessionCookie"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/LoggedInSession"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "get": {
+        "tags": ["管理登入"],
+        "summary": "查詢目前管理身分",
+        "operationId": "getAdminSession",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "目前驗證通過的管理角色。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AdminSession"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "delete": {
+        "tags": ["管理登入"],
+        "summary": "登出管理 session",
+        "operationId": "logoutAdminSession",
+        "description": "以 session cookie 驗證時撤銷該 session。成功時清除瀏覽器的管理 session cookie。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "204": {
+            "description": "已登出。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Set-Cookie": {"$ref": "#/components/headers/ExpiredSessionCookie"}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"}
+      ],
+      "get": {
+        "tags": ["Project 管理"],
+        "summary": "列出可管理的 Project",
+        "operationId": "listProjects",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"}
+        ],
+        "responses": {
+          "200": {
+            "description": "Project 清單。平台管理者可透過 project_id 限縮範圍。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Projects"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["Project 管理"],
+        "summary": "建立 Project",
+        "operationId": "createProject",
+        "description": "只允許平台管理者建立。初始 policy_version 為 1，啟用政策須在平台上限內。Project ID 重複時回 invalid_state。",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CreateProjectRequest"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "已建立的 Project。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Project"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"}
+      ],
+      "get": {
+        "tags": ["Project 管理"],
+        "summary": "查詢 Project",
+        "operationId": "getProject",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "Project 設定與模型配額用量。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Project"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "patch": {
+        "tags": ["Project 管理"],
+        "summary": "更新 Project 名稱或背景",
+        "operationId": "updateProject",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/UpdateProjectRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後的 Project。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Project"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"}
+      ],
+      "get": {
+        "tags": ["Project 管理"],
+        "summary": "列出 Project 的 Workspace",
+        "operationId": "listWorkspaces",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace 清單，包含停用項目。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Workspaces"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"}
+      ],
+      "put": {
+        "tags": ["Project 管理"],
+        "summary": "新增或更新 Workspace",
+        "operationId": "putWorkspace",
+        "description": "Project 管理者可設定平台上限內的 Workspace。條件式建立成功也回 200。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CreateOnly"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/PutWorkspaceRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "設定完成的 Workspace。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Workspace"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "412": {"$ref": "#/components/responses/AlreadyExists"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/policy": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"}
+      ],
+      "put": {
+        "tags": ["Project 管理"],
+        "summary": "更新 Project 啟用政策與上限",
+        "operationId": "updateProjectPolicy",
+        "description": "比對 expected_version 後整份替換啟用政策，成功時遞增版本。只有平台管理者可更新 limits。啟用政策不得超過平台上限。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/UpdatePolicyRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "套用新政策後的 Project。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Project"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/VersionConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"}
+      ],
+      "get": {
+        "tags": ["Project 管理"],
+        "summary": "列出 Project key",
+        "operationId": "listProjectKeys",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "金鑰中繼資料，包含已撤銷項目。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ProjectKeys"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["Project 管理"],
+        "summary": "核發 Project key",
+        "operationId": "issueProjectKey",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/IssueProjectKeyRequest"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新金鑰的中繼資料與 Bearer 憑證。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/IssuedProjectKey"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/rotate": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/KeyId"}
+      ],
+      "post": {
+        "tags": ["Project 管理"],
+        "summary": "輪替 Project key",
+        "operationId": "rotateProjectKey",
+        "description": "沿用金鑰中繼資料的授權範圍並發出新金鑰。舊金鑰可使用到撤銷為止。管理角色金鑰限平台管理者輪替。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "可省略請求本文，或傳入空 JSON 物件。",
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/EmptyObject"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新金鑰的中繼資料與 Bearer 憑證。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/IssuedProjectKey"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/KeyId"}
+      ],
+      "delete": {
+        "tags": ["Project 管理"],
+        "summary": "撤銷 Project key",
+        "operationId": "revokeProjectKey",
+        "description": "管理角色金鑰限平台管理者撤銷。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "204": {
+            "description": "金鑰已撤銷。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/models": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"}
+      ],
+      "get": {
+        "tags": ["Project 管理"],
+        "summary": "列出 Project 的受管模型",
+        "operationId": "listModels",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "模型設定清單。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Models"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/models/{model_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/ModelId"}
+      ],
+      "put": {
+        "tags": ["Project 管理"],
+        "summary": "新增或更新受管模型",
+        "operationId": "putModel",
+        "description": "更新時啟用新版本供後續 attempt 使用，執行中且使用舊版本的 attempt 會進入取消與回收。條件式建立成功也回 200。",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CreateOnly"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/PutModelRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "模型設定與憑證配置狀態。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Model"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "412": {"$ref": "#/components/responses/AlreadyExists"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/nodes": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"}
+      ],
+      "get": {
+        "tags": ["節點與資源池管理"],
+        "summary": "列出平台的執行節點",
+        "operationId": "listNodes",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "節點清單與席位狀態。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Nodes"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "post": {
+        "tags": ["節點與資源池管理"],
+        "summary": "建立執行節點並核發憑證",
+        "operationId": "createNode",
+        "description": "指定的 Project 須已存在。節點 ID 重複時回 invalid_state。",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/CreateNodeRequest"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新節點與其 Bearer 憑證。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/CreatedNode"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/InvalidState"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/nodes/{node_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/NodeId"}
+      ],
+      "put": {
+        "tags": ["節點與資源池管理"],
+        "summary": "更新執行節點設定",
+        "operationId": "updateNode",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/UpdateNodeRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新後的節點。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/Node"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/resource-pools/{pool_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/PoolId"}
+      ],
+      "get": {
+        "tags": ["節點與資源池管理"],
+        "summary": "查詢實體資源池上限與用量",
+        "operationId": "getResourcePool",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "responses": {
+          "200": {
+            "description": "指定資源池的用量。未設定上限時，capacity 與 available_slots 為 null。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourcePool"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["節點與資源池管理"],
+        "summary": "設定或移除實體資源池上限",
+        "operationId": "putResourcePool",
+        "security": [
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/PutResourcePoolRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "套用設定後的資源池。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/ResourcePool"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/tasks": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"}
+      ],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "列出管理範圍內的任務",
+        "operationId": "listAdminTasks",
+        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status 或 q 任一參數即啟用分頁。四者皆省略時回傳完整清單。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/TaskStatus"},
+          {"$ref": "#/components/parameters/TaskSearch"},
+          {"$ref": "#/components/parameters/TaskLimit"},
+          {"$ref": "#/components/parameters/TaskCursor"}
+        ],
+        "responses": {
+          "200": {
+            "description": "任務中繼資料，有下一頁時包含 next_cursor。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AdminTaskPage"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/tasks/{id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/TaskId"}
+      ],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢管理範圍內的任務",
+        "operationId": "getAdminTask",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"}
+        ],
+        "responses": {
+          "200": {
+            "description": "單一任務的中繼資料。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AdminTask"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"}
+      ],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢管理範圍內的稽核事件",
+        "operationId": "listAuditEvents",
+        "description": "以 ID 遞增回傳稽核事件，保留範圍識別碼與結果碼。",
+        "security": [
+          {"ProjectAdminBearer": []},
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AuditAfterId"},
+          {"$ref": "#/components/parameters/AuditLimit"}
+        ],
+        "responses": {
+          "200": {
+            "description": "稽核事件清單。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AuditEvents"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ProjectBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Project 的消費端 key，授權其 Project 與指定的 Workspace。搭配 GatewayUserID。"
+      },
+      "GatewayUserID": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Gateway-User-ID",
+        "description": "宿主已驗證的使用者 ID。搭配 ProjectBearer，每次請求均須提供符合 Identifier 格式的值。"
+      },
+      "NodeBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "管理端核發並綁定指定 node_id 的節點 token。"
+      },
+      "PlatformAdminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "部署時設定的 GATEWAY_ADMIN_TOKEN。"
+      },
+      "ProjectAdminBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "以 project_admin 角色核發的 Project key，管理範圍限所屬 Project。"
+      },
+      "AdminSessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "gateway_admin_session",
+        "description": "POST /v1/admin/session 所核發的平台管理 session cookie。"
+      }
+    },
+    "parameters": {
+      "TaskId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "任務 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "GrantId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "工具授權 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "LeaseId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "description": "外部資源租約 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "NodeId": {
+        "name": "node_id",
+        "in": "path",
+        "required": true,
+        "description": "節點 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "AttemptId": {
+        "name": "attempt_id",
+        "in": "path",
+        "required": true,
+        "description": "執行嘗試 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "ProjectId": {
+        "name": "project_id",
+        "in": "path",
+        "required": true,
+        "description": "Project ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "WorkspaceId": {
+        "name": "workspace_id",
+        "in": "path",
+        "required": true,
+        "description": "Project 內的 Workspace ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "KeyId": {
+        "name": "key_id",
+        "in": "path",
+        "required": true,
+        "description": "Project key ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "ModelId": {
+        "name": "model_id",
+        "in": "path",
+        "required": true,
+        "description": "Project 內的模型 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "PoolId": {
+        "name": "pool_id",
+        "in": "path",
+        "required": true,
+        "description": "實體資源池 ID。",
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "WorkspaceQuery": {
+        "name": "workspace_id",
+        "in": "query",
+        "description": "消費端有權使用的 Workspace。",
+        "schema": {"$ref": "#/components/schemas/Identifier"},
+        "required": true
+      },
+      "ProjectFilter": {
+        "name": "project_id",
+        "in": "query",
+        "description": "限制在指定 Project。Project 管理者限所屬 Project。空值同省略。",
+        "schema": {"$ref": "#/components/schemas/Identifier"},
+        "allowEmptyValue": true
+      },
+      "AdminOrigin": {
+        "name": "Origin",
+        "in": "header",
+        "description": "登入或使用管理 session cookie 時，若帶此標頭，須與管理 origin 完全相符。預設以請求的 scheme 與 Host 組成。",
+        "schema": {"type": "string"}
+      },
+      "CreateOnly": {
+        "name": "If-None-Match",
+        "in": "header",
+        "description": "精確值 * 限定只新增。省略或使用其他值時，可依 ID 新增或更新。",
+        "schema": {
+          "type": "string",
+          "examples": ["*"]
+        }
+      },
+      "TaskStatus": {
+        "name": "status",
+        "in": "query",
+        "description": "依任務狀態精確比對。空值代表所有狀態，且仍啟用分頁。",
+        "schema": {"$ref": "#/components/schemas/TaskStatus"},
+        "allowEmptyValue": true
+      },
+      "TaskSearch": {
+        "name": "q",
+        "in": "query",
+        "description": "去除前後空白後，以不分大小寫的子字串比對 task_id、capability、workspace_id、project_id、attempt.node_id 或 reason_code。須為有效 UTF-8。",
+        "schema": {"type": "string", "pattern": "^[^\\u0000]*$"},
+        "allowEmptyValue": true
+      },
+      "TaskLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "每頁筆數。其他分頁參數啟用分頁時預設 50。",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "TaskCursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "使用前頁的 next_cursor 並沿用當時的篩選條件。空值從第一頁開始。",
+        "schema": {"$ref": "#/components/schemas/TaskCursor"},
+        "allowEmptyValue": true
+      },
+      "AuditAfterId": {
+        "name": "after_id",
+        "in": "query",
+        "description": "前一頁最後一筆的數字 ID。僅回傳 ID 大於此值的事件，空值同省略。",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 0,
+          "default": 0
+        },
+        "allowEmptyValue": true
+      },
+      "AuditLimit": {
+        "name": "limit",
+        "in": "query",
+        "description": "每次查詢的上限。空值同省略。",
+        "schema": {
+          "type": "integer",
+          "format": "int32",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "allowEmptyValue": true
+      }
+    },
+    "headers": {
+      "CacheControl": {
+        "required": true,
+        "description": "Gateway 回應禁止儲存在快取。",
+        "schema": {"type": "string", "const": "no-store"}
+      },
+      "NoSniff": {
+        "required": true,
+        "schema": {"type": "string", "const": "nosniff"}
+      },
+      "BearerChallenge": {
+        "required": true,
+        "schema": {"type": "string", "const": "Bearer"}
+      },
+      "SessionCookie": {
+        "required": true,
+        "description": "gateway_admin_session 的 Path 為 /v1/admin，具 HttpOnly 與 SameSite=Strict。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。存續 28,800 秒。",
+        "schema": {"type": "string"}
+      },
+      "ExpiredSessionCookie": {
+        "required": true,
+        "description": "以空值及 Max-Age=0 清除 gateway_admin_session。Path 為 /v1/admin，屬性與登入時相同。",
+        "schema": {"type": "string"}
+      }
+    },
+    "responses": {
+      "InvalidRequest": {
+        "description": "請求欄位、查詢參數或 JSON 格式不合規。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "invalid_request"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Unauthenticated": {
+        "description": "憑證或消費端使用者身分缺漏、無效或失效。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "WWW-Authenticate": {"$ref": "#/components/headers/BearerChallenge"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "unauthenticated"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "角色或管理請求的 Origin 不符合授權。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "forbidden"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ForbiddenOrPolicyDenied": {
+        "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["forbidden", "policy_denied"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "資源不存在或在目前身分的授權範圍外。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "not_found"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "IdempotencyConflict": {
+        "description": "原冪等識別碼的請求內容不同。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "idempotency_conflict"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "InvalidState": {
+        "description": "資源目前的狀態不允許此操作。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "invalid_state"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "StaleLease": {
+        "description": "租約已失效、版本不符，或回收回報與先前成功的回報不同。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "stale_lease"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ResumeConflict": {
+        "description": "續行內容與原冪等請求不同，或任務未在等待輸入。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["idempotency_conflict", "invalid_state"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ConsumeGrantConflict": {
+        "description": "參數與簽發時不同、授權已消費，或租約已失效。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["idempotency_conflict", "invalid_state", "stale_lease"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AttemptInteractionConflict": {
+        "description": "原冪等識別碼的請求內容不同，或租約已失效。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["idempotency_conflict", "stale_lease"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ModelCallConflict": {
+        "description": "冪等內容不符、租約失效、模型請求額度用盡，或相同請求仍在處理中。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["idempotency_conflict", "stale_lease", "model_budget_exhausted", "model_request_pending"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ReserveResourceConflict": {
+        "description": "原冪等識別碼的請求內容不同，或無可用席位。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "enum": ["idempotency_conflict", "capacity_exhausted"]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "VersionConflict": {
+        "description": "expected_version 與現行政策版本不符。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "version_conflict"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AlreadyExists": {
+        "description": "If-None-Match: * 所指定的目標已存在。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "already_exists"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "Gateway 無法完成操作。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "internal_error"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ModelProviderFailed": {
+        "description": "供應商請求失敗，或回傳內容未通過 Gateway 檢查。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {"const": "model_provider_failed"}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Identifier": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+        "description": "1 至 128 個 ASCII 字元，由英數起首，可含英數、點、底線、冒號與連字號。"
+      },
+      "IdentifierList": {
+        "type": "array",
+        "items": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "NullableIdentifierList": {
+        "type": ["array", "null"],
+        "items": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "PositiveInteger": {"type": "integer", "format": "int64", "minimum": 1},
+      "NonNegativeInteger": {"type": "integer", "format": "int64", "minimum": 0},
+      "Timestamp": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "Z$",
+        "description": "UTC RFC 3339 時間，可含小數秒。"
+      },
+      "NullableTimestamp": {
+        "type": ["string", "null"],
+        "format": "date-time",
+        "pattern": "Z$"
+      },
+      "Label": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[^\\u0000]*[^\\u0000\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000][^\\u0000]*$",
+        "description": "最多 256 個 UTF-8 位元組，至少包含一個非空白字元，且不可含 NUL。"
+      },
+      "Background": {
+        "type": "string",
+        "maxLength": 32768,
+        "pattern": "^[^\\u0000]*$",
+        "description": "提供給節點的 Project 背景，最多 32,768 個 UTF-8 位元組，且不可含 NUL。"
+      },
+      "ResultRef": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,511}$",
+        "description": "消費端定義的結果參照。"
+      },
+      "JSONValue": {
+        "description": "任意 JSON 值，包含 null、純量、陣列及物件。"
+      },
+      "EmptyObject": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "空 JSON 物件。"
+      },
+      "ErrorCode": {
+        "type": "string",
+        "enum": [
+          "invalid_request",
+          "unauthenticated",
+          "forbidden",
+          "policy_denied",
+          "not_found",
+          "idempotency_conflict",
+          "invalid_state",
+          "stale_lease",
+          "version_conflict",
+          "capacity_exhausted",
+          "model_budget_exhausted",
+          "model_request_pending",
+          "already_exists",
+          "internal_error",
+          "model_provider_failed"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {"$ref": "#/components/schemas/ErrorCode"},
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "description": "供人閱讀的錯誤訊息。自動化應使用 code。"
+              }
+            }
+          }
+        }
+      },
+      "TaskStatus": {
+        "type": "string",
+        "enum": ["queued", "running", "waiting_input", "cancelling", "succeeded", "failed", "cancelled"]
+      },
+      "TaskReason": {
+        "type": "string",
+        "enum": [
+          "no_eligible_node",
+          "capacity_exhausted",
+          "project_concurrency_exhausted",
+          "model_not_ready",
+          "model_budget_exhausted",
+          "cancelled",
+          "policy_revoked",
+          "lease_expired",
+          "execution_failed",
+          "input_required"
+        ]
+      },
+      "AttemptLease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt_id", "node_id", "lease_version", "expires_at"],
+        "properties": {
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "Task": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "project_id",
+          "workspace_id",
+          "user_id",
+          "capability",
+          "status",
+          "policy_version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"$ref": "#/components/schemas/TaskStatus"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "created_at": {"$ref": "#/components/schemas/Timestamp"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"},
+          "reason_code": {"$ref": "#/components/schemas/TaskReason"},
+          "attempt": {
+            "$ref": "#/components/schemas/AttemptLease",
+            "description": "最近一次指派的租約資訊，尚未指派時省略。"
+          },
+          "result_ref": {"$ref": "#/components/schemas/ResultRef"}
+        }
+      },
+      "AdminTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "project_id",
+          "workspace_id",
+          "user_id",
+          "capability",
+          "status",
+          "policy_version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"$ref": "#/components/schemas/TaskStatus"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "created_at": {"$ref": "#/components/schemas/Timestamp"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"},
+          "reason_code": {"$ref": "#/components/schemas/TaskReason"},
+          "attempt": {
+            "$ref": "#/components/schemas/AttemptLease",
+            "description": "最近一次指派的租約資訊，尚未指派時省略。"
+          }
+        },
+        "description": "管理端可讀取的任務中繼資料。消費端原使用者可透過 GET /v1/tasks/{id} 查詢結果參照。"
+      },
+      "AcceptedTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_id"],
+        "properties": {
+          "task_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "CreateTaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id", "capability", "input", "idempotency_key"],
+        "properties": {
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "input": {"$ref": "#/components/schemas/JSONValue"},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"},
+          "tools": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "預設空陣列。Gateway 將清單排序並去重。"
+          },
+          "model_id": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/Identifier"},
+              {
+                "enum": ["", null]
+              }
+            ],
+            "description": "指定後須同時提供正整數 model_requests。空字串或 null 同省略。"
+          },
+          "model_requests": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0,
+            "description": "每次 attempt 預留的模型請求數。省略 model_id 時僅可為零或 null。"
+          }
+        },
+        "if": {
+          "required": ["model_id"],
+          "properties": {
+            "model_id": {"$ref": "#/components/schemas/Identifier"}
+          }
+        },
+        "then": {
+          "required": ["model_requests"],
+          "properties": {
+            "model_requests": {"$ref": "#/components/schemas/PositiveInteger"}
+          }
+        },
+        "else": {
+          "properties": {
+            "model_requests": {
+              "enum": [0, null]
+            }
+          }
+        }
+      },
+      "ResumeTaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["input", "idempotency_key"],
+        "properties": {
+          "input": {"$ref": "#/components/schemas/JSONValue"},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ToolGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["grant_id", "project_id", "workspace_id", "user_id", "task_id", "attempt_id", "tool_id", "expires_at"],
+        "properties": {
+          "grant_id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "ConsumeToolGrantRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["arguments"],
+        "properties": {
+          "arguments": {"$ref": "#/components/schemas/JSONValue"}
+        }
+      },
+      "NodeKind": {
+        "type": "string",
+        "enum": ["manager", "worker"]
+      },
+      "NodeMode": {
+        "type": "string",
+        "enum": ["managed", "self_managed"]
+      },
+      "Agent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "name",
+          "kind",
+          "mode",
+          "pool_id",
+          "capabilities",
+          "ready_model_ids",
+          "status",
+          "available_slots",
+          "last_heartbeat_at"
+        ],
+        "properties": {
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "kind": {"$ref": "#/components/schemas/NodeKind"},
+          "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "pool_id": {"$ref": "#/components/schemas/Identifier"},
+          "capabilities": {"$ref": "#/components/schemas/IdentifierList"},
+          "ready_model_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "status": {
+            "type": "string",
+            "enum": ["online", "busy", "draining", "offline"]
+          },
+          "available_slots": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "last_heartbeat_at": {"$ref": "#/components/schemas/NullableTimestamp"}
+        }
+      },
+      "Agents": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agents"],
+        "properties": {
+          "agents": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Agent"}
+          }
+        }
+      },
+      "Node": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "name",
+          "kind",
+          "mode",
+          "pool_id",
+          "capabilities",
+          "ready_model_ids",
+          "status",
+          "available_slots",
+          "last_heartbeat_at",
+          "capacity",
+          "project_ids",
+          "enabled"
+        ],
+        "properties": {
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "kind": {"$ref": "#/components/schemas/NodeKind"},
+          "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "pool_id": {"$ref": "#/components/schemas/Identifier"},
+          "capabilities": {"$ref": "#/components/schemas/IdentifierList"},
+          "ready_model_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "status": {
+            "type": "string",
+            "enum": ["online", "busy", "draining", "offline"]
+          },
+          "available_slots": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "last_heartbeat_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "capacity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "project_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "enabled": {"type": "boolean"}
+        }
+      },
+      "Nodes": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["nodes"],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Node"}
+          }
+        }
+      },
+      "CreateNodeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "kind", "mode", "pool_id", "capacity"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "kind": {"$ref": "#/components/schemas/NodeKind"},
+          "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "pool_id": {"$ref": "#/components/schemas/Identifier"},
+          "capacity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "project_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "允許使用節點的 Project。省略、null 或空陣列皆表示未分配 Project。"
+          },
+          "enabled": {
+            "type": ["boolean", "null"],
+            "default": true
+          }
+        }
+      },
+      "UpdateNodeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "kind", "mode", "pool_id", "capacity"],
+        "properties": {
+          "id": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/Identifier"},
+              {
+                "enum": ["", null]
+              }
+            ],
+            "description": "可省略。提供非空 ID 時須與路徑的 node_id 相同。"
+          },
+          "name": {"$ref": "#/components/schemas/Label"},
+          "kind": {"$ref": "#/components/schemas/NodeKind"},
+          "mode": {"$ref": "#/components/schemas/NodeMode"},
+          "pool_id": {"$ref": "#/components/schemas/Identifier"},
+          "capacity": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "project_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "允許使用節點的 Project。省略、null 或空陣列皆表示未分配 Project。"
+          },
+          "enabled": {
+            "type": ["boolean", "null"],
+            "description": "省略或為 null 時沿用既有狀態。"
+          }
+        }
+      },
+      "CreatedNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "token"],
+        "properties": {
+          "node": {"$ref": "#/components/schemas/Node"},
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "建立節點時核發的 Bearer 憑證。"
+          }
+        }
+      },
+      "RegisterNodeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "省略或為 null 時清空能力清單。"
+          },
+          "ready_model_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "省略或為 null 時清空就緒模型清單。"
+          },
+          "draining": {
+            "type": ["boolean", "null"],
+            "default": false
+          }
+        }
+      },
+      "HeartbeatRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draining": {
+            "type": ["boolean", "null"],
+            "description": "省略或為 null 時沿用既有狀態。"
+          },
+          "ready_model_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "省略或為 null 時沿用既有清單。傳入空陣列可清空。"
+          },
+          "leases": {
+            "type": ["array", "null"],
+            "items": {"$ref": "#/components/schemas/LeaseReference"},
+            "description": "節點正管理且需續租的租約。Gateway 只續租符合當前 node_id、attempt_id 與 lease_version 的執行中租約。"
+          }
+        }
+      },
+      "LeaseReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt_id", "lease_version"],
+        "properties": {
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "WorkAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "attempt_id",
+          "lease_version",
+          "expires_at",
+          "cancel_requested",
+          "project_id",
+          "workspace_id",
+          "user_id",
+          "capability",
+          "input",
+          "background",
+          "tools",
+          "policy_version"
+        ],
+        "properties": {
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "cancel_requested": {"type": "boolean", "const": false},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "input": {"$ref": "#/components/schemas/JSONValue"},
+          "background": {"$ref": "#/components/schemas/Background"},
+          "tools": {"$ref": "#/components/schemas/IdentifierList"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "resume_input": {"$ref": "#/components/schemas/JSONValue"},
+          "prior_result_ref": {"$ref": "#/components/schemas/ResultRef"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_requests": {"$ref": "#/components/schemas/PositiveInteger"}
+        },
+        "dependentRequired": {
+          "model_id": ["model_requests"],
+          "model_requests": ["model_id"]
+        },
+        "examples": [
+          {
+            "task_id": "task-example",
+            "attempt_id": "attempt-example",
+            "lease_version": 1,
+            "expires_at": "2026-11-30T08:00:30Z",
+            "cancel_requested": false,
+            "project_id": "alpha",
+            "workspace_id": "qa",
+            "user_id": "user-1",
+            "capability": "summarize",
+            "input": null,
+            "background": "",
+            "tools": [],
+            "policy_version": 1
+          }
+        ]
+      },
+      "CancellingAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task_id", "attempt_id", "lease_version", "expires_at", "cancel_requested", "reason_code"],
+        "properties": {
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "cancel_requested": {"type": "boolean", "const": true},
+          "reason_code": {
+            "type": "string",
+            "enum": ["cancelled", "policy_revoked", "lease_expired"]
+          }
+        },
+        "description": "節點停止工作及釋放資源後，以原 attempt_id 與 lease_version 回報取消。",
+        "examples": [
+          {
+            "task_id": "task-example",
+            "attempt_id": "attempt-example",
+            "lease_version": 1,
+            "expires_at": "2026-11-30T08:00:30Z",
+            "cancel_requested": true,
+            "reason_code": "policy_revoked"
+          }
+        ]
+      },
+      "Assignment": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/WorkAssignment"},
+          {"$ref": "#/components/schemas/CancellingAssignment"}
+        ]
+      },
+      "NodeHeartbeat": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agent", "assignments", "heartbeat_interval_seconds", "lease_ttl_seconds"],
+        "properties": {
+          "agent": {"$ref": "#/components/schemas/Agent"},
+          "assignments": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Assignment"}
+          },
+          "heartbeat_interval_seconds": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lease_ttl_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 2,
+            "description": "租約存續秒數，大於心跳間隔。"
+          }
+        }
+      },
+      "ClaimTaskRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request_id"],
+        "properties": {
+          "request_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "節點範圍內的冪等識別碼，綁定首次有效請求的接單模式。"
+          },
+          "task_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "指定欲領取的任務。省略時依入列順序選擇符合資格的任務。"
+          }
+        }
+      },
+      "ClaimedTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["assignment"],
+        "properties": {
+          "assignment": {"$ref": "#/components/schemas/WorkAssignment"}
+        }
+      },
+      "FinishAttemptRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "status", "reclaimed"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {
+            "type": "string",
+            "enum": ["succeeded", "failed", "waiting_input", "cancelled"]
+          },
+          "reclaimed": {"type": "boolean", "const": true},
+          "result_ref": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/ResultRef"},
+              {
+                "enum": ["", null]
+              }
+            ],
+            "description": "省略、空字串或 null 表示無結果參照。任務取消時會清除參照。"
+          }
+        }
+      },
+      "IssueToolGrantRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "call_id", "tool_id", "arguments"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "call_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "arguments": {"$ref": "#/components/schemas/JSONValue"}
+        }
+      },
+      "ModelCallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "request_id", "request"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "request": {"$ref": "#/components/schemas/ChatCompletionsRequest"}
+        }
+      },
+      "ChatCompletionsRequest": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["messages"],
+        "description": "OpenAI 相容的 Chat Completions 請求。Gateway 驗證下列欄位，供應商負責驗證轉送的內容。",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/JSONValue"},
+            "minItems": 1
+          },
+          "model": {
+            "$ref": "#/components/schemas/JSONValue",
+            "description": "轉送時由 Gateway 以設定的供應商模型名稱覆寫。"
+          },
+          "stream": {"type": "boolean", "const": false},
+          "store": {"type": "boolean", "const": false},
+          "n": {
+            "type": "integer",
+            "const": 1,
+            "description": "提供時須使用整數字面值 1。"
+          },
+          "tools": {
+            "type": ["array", "null"],
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "required": ["type"],
+              "properties": {
+                "type": {"type": "string", "const": "function"}
+              }
+            }
+          }
+        }
+      },
+      "ChatCompletionsResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "供應商成功回傳的 JSON 物件，欄位依供應商而定。"
+      },
+      "ResourceLease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_id",
+          "project_id",
+          "workspace_id",
+          "user_id",
+          "node_id",
+          "lease_version",
+          "status",
+          "expires_at"
+        ],
+        "properties": {
+          "lease_id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {
+            "type": "string",
+            "enum": ["active", "cancelling", "released"]
+          },
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "ReserveResourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id", "node_id", "idempotency_key"],
+        "properties": {
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RenewResourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "ReleaseResourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "reclaimed"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "reclaimed": {"type": "boolean", "const": true}
+        }
+      },
+      "ResourcePool": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["pool_id", "capacity", "occupied_slots", "available_slots"],
+        "properties": {
+          "pool_id": {"$ref": "#/components/schemas/Identifier"},
+          "capacity": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "occupied_slots": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "available_slots": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483647
+          }
+        },
+        "description": "未設定上限時，capacity 與 available_slots 皆為 null。調降上限後，occupied_slots 可能暫時高於 capacity。",
+        "if": {
+          "properties": {
+            "capacity": {"type": "null"}
+          }
+        },
+        "then": {
+          "properties": {
+            "available_slots": {"type": "null"}
+          }
+        },
+        "else": {
+          "properties": {
+            "available_slots": {"type": "integer"}
+          }
+        },
+        "examples": [
+          {
+            "pool_id": "shared",
+            "capacity": 2,
+            "occupied_slots": 1,
+            "available_slots": 1
+          },
+          {
+            "pool_id": "shared",
+            "capacity": null,
+            "occupied_slots": 1,
+            "available_slots": null
+          }
+        ]
+      },
+      "PutResourcePoolRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["capacity"],
+        "properties": {
+          "capacity": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "minimum": 0,
+            "maximum": 2147483647,
+            "description": "零會暫停新增保留。null 恢復未設上限的預設狀態。"
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["admin_token"],
+        "properties": {
+          "admin_token": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true,
+            "description": "部署時設定的平台管理者 bootstrap token。"
+          }
+        }
+      },
+      "LoggedInSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role"],
+        "properties": {
+          "role": {"type": "string", "const": "platform_admin"}
+        }
+      },
+      "AdminSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role"],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": ["platform_admin", "project_admin"]
+          }
+        }
+      },
+      "Policy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_ids",
+          "capabilities",
+          "tools",
+          "resource_pools",
+          "model_ids",
+          "max_concurrency",
+          "model_request_budget"
+        ],
+        "properties": {
+          "workspace_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "capabilities": {"$ref": "#/components/schemas/IdentifierList"},
+          "tools": {"$ref": "#/components/schemas/IdentifierList"},
+          "resource_pools": {"$ref": "#/components/schemas/IdentifierList"},
+          "model_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "max_concurrency": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "description": "零代表暫停派工。"
+          },
+          "model_request_budget": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "PolicyInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace_ids": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "capabilities": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "tools": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "resource_pools": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "model_ids": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "max_concurrency": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0,
+            "default": 0,
+            "description": "零代表暫停派工。"
+          },
+          "model_request_budget": {
+            "type": ["integer", "null"],
+            "format": "int64",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
+      },
+      "Project": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "background",
+          "policy_version",
+          "limits",
+          "policy",
+          "model_requests_used",
+          "model_requests_reserved"
+        ],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "background": {"$ref": "#/components/schemas/Background"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "limits": {"$ref": "#/components/schemas/Policy"},
+          "policy": {"$ref": "#/components/schemas/Policy"},
+          "model_requests_used": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "model_requests_reserved": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "Projects": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["projects"],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Project"}
+          }
+        }
+      },
+      "CreateProjectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "background": {
+            "description": "省略或為 null 時使用空字串。",
+            "anyOf": [
+              {"$ref": "#/components/schemas/Background"},
+              {"type": "null"}
+            ]
+          },
+          "limits": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/PolicyInput"},
+              {"type": "null"}
+            ]
+          },
+          "policy": {
+            "anyOf": [
+              {"$ref": "#/components/schemas/PolicyInput"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "UpdateProjectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "省略或為 null 時沿用既有名稱。",
+            "anyOf": [
+              {"$ref": "#/components/schemas/Label"},
+              {"type": "null"}
+            ]
+          },
+          "background": {
+            "description": "省略或為 null 時沿用既有背景。可使用空字串清除。",
+            "anyOf": [
+              {"$ref": "#/components/schemas/Background"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "UpdatePolicyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_version", "policy"],
+        "properties": {
+          "expected_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "policy": {"$ref": "#/components/schemas/PolicyInput"},
+          "limits": {
+            "description": "只有平台管理者可提供上限物件。省略或為 null 時沿用既有上限。",
+            "anyOf": [
+              {"$ref": "#/components/schemas/PolicyInput"},
+              {"type": "null"}
+            ]
+          }
+        }
+      },
+      "Workspace": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "project_id", "name", "enabled"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"}
+        }
+      },
+      "Workspaces": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspaces"],
+        "properties": {
+          "workspaces": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Workspace"}
+          }
+        }
+      },
+      "PutWorkspaceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "enabled"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"}
+        }
+      },
+      "ProjectKeyRole": {
+        "type": "string",
+        "enum": ["project", "project_admin"]
+      },
+      "ProjectKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "project_id", "name", "role", "workspace_ids", "created_at", "revoked_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "role": {"$ref": "#/components/schemas/ProjectKeyRole"},
+          "workspace_ids": {"$ref": "#/components/schemas/IdentifierList"},
+          "created_at": {"$ref": "#/components/schemas/Timestamp"},
+          "revoked_at": {"$ref": "#/components/schemas/NullableTimestamp"}
+        }
+      },
+      "ProjectKeys": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["keys"],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ProjectKey"}
+          }
+        }
+      },
+      "IssueProjectKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Label"},
+          "role": {
+            "type": ["string", "null"],
+            "enum": ["project", "project_admin", "", null],
+            "default": "project",
+            "description": "只有平台管理者可核發 project_admin key。省略、空字串或 null 會使用 project。"
+          },
+          "workspace_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "消費端 key 須包含至少一個既有 Workspace。Project 管理 key 的範圍為整個 Project，清單為空。"
+          }
+        },
+        "if": {
+          "required": ["role"],
+          "properties": {
+            "role": {"const": "project_admin"}
+          }
+        },
+        "then": {
+          "properties": {
+            "workspace_ids": {"maxItems": 0}
+          }
+        },
+        "else": {
+          "required": ["workspace_ids"],
+          "properties": {
+            "workspace_ids": {"type": "array", "minItems": 1}
+          }
+        }
+      },
+      "IssuedProjectKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "token"],
+        "properties": {
+          "key": {"$ref": "#/components/schemas/ProjectKey"},
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "核發或輪替時回傳的新 Bearer 憑證。"
+          }
+        }
+      },
+      "ModelEndpoint": {
+        "type": "string",
+        "format": "uri",
+        "maxLength": 2048,
+        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#@:][^/?#@]*(?:/[^?#]*)?#?$",
+        "description": "供應商的完整 Chat Completions HTTP(S) 端點，最多 2,048 個 UTF-8 位元組。須有主機名稱，不可含帳密、查詢參數或非空的片段。"
+      },
+      "Model": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "project_id", "name", "endpoint", "model", "enabled", "credential_configured", "version"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
+          "model": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"},
+          "credential_configured": {"type": "boolean"},
+          "version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "Models": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["models"],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Model"}
+          }
+        }
+      },
+      "PutModelRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "endpoint", "model", "enabled"],
+        "properties": {
+          "name": {"$ref": "#/components/schemas/Label"},
+          "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
+          "model": {
+            "$ref": "#/components/schemas/Label",
+            "description": "供應商的模型名稱。"
+          },
+          "enabled": {"type": "boolean"},
+          "credential": {
+            "type": ["string", "null"],
+            "maxLength": 8192,
+            "pattern": "^[^ \\t\\r\\n\\u0000]*$",
+            "writeOnly": true,
+            "description": "最多 8,192 個 UTF-8 位元組，不可含空格、Tab、CR、LF 或 NUL。省略或 null 時沿用既有憑證，空字串會清除。"
+          }
+        }
+      },
+      "AdminTaskPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tasks"],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/AdminTask"}
+          },
+          "next_cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "TaskCursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^[A-Za-z0-9_-]+$",
+        "description": "由服務端產生的分頁游標，請原樣傳回。"
+      },
+      "AuditEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "at", "action", "outcome"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/PositiveInteger"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "action": {"type": "string", "minLength": 1},
+          "outcome": {"type": "string", "minLength": 1},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "user_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "AuditEvents": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["events"],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/AuditEvent"}
+          }
+        }
+      }
+    }
+  }
+}
