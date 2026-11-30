@@ -17,6 +17,8 @@ const (
 	PermissionWorkflowApprove    = "workflow.approve"
 	PermissionAgentLifecycleRead = "agent.lifecycle.read"
 	PermissionAgentLifecycleEdit = "agent.lifecycle.edit"
+	PermissionEvaluationRead     = "agent.evaluation.read"
+	PermissionEvaluationRun      = "agent.evaluation.run"
 
 	adminSession     Role = "admin.session"
 	adminScopeRead   Role = "admin.scope.read"
@@ -97,7 +99,7 @@ func validGrant(g Grant) bool {
 				return false
 			}
 			continue
-		case PermissionAgentLifecycleEdit:
+		case PermissionAgentLifecycleEdit, PermissionEvaluationRead, PermissionEvaluationRun:
 			gate = RolePlatformAdmin
 		}
 		if !slices.Contains(rolesForGate(gate), g.Role) {

@@ -18,6 +18,7 @@ import type {
 } from './model';
 import { useAccessRecovery } from './scoped-client';
 import { AgentLifecycle, LifecycleValues, lifecycleFieldLabels, type AgentLifecycleSource } from './agent-lifecycle';
+import { CompanyEvaluationEntry } from './agent-evaluation';
 import './releases.css';
 
 const draftLabels: Record<ReleaseDraft['state'], string> = {
@@ -303,7 +304,8 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
       inspector={selectedId ? <AgentInspector id={selectedId} agent={agent} backHref={agentSelectionHref()} backLabel="返回公司 Agent 目錄"
         taskHistoryHref={showTaskHistory && agent && !releaseKey ? agentTaskHistoryHref(agent.id) : undefined}
         releaseOpen={Boolean(releaseKey)} releaseHref={releaseKey ? agentSelectionHref(selectedId) : releaseHref(target)}>
-        {agent && !releaseKey ? <AgentLifecycle source={lifecycle} /> : null}
+        {agent && !releaseKey ? <AgentLifecycle source={lifecycle}
+          evaluation={lifecycle.kind === 'live' ? <CompanyEvaluationEntry agent={agent.id} session={session} /> : undefined} /> : null}
         {!agent && agents.data && !releaseKey ? <p>目前找不到這個 Agent。</p> : null}
       </AgentInspector> : undefined}
       release={releaseKey ? <ReleaseWorkbench key={selectedId} lifecycle={agent ? lifecycle : undefined}

@@ -125,6 +125,7 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.projectRoutes()
 	g.companyAgentRoutes()
+	g.evaluationRoutes()
 	g.taskRoutes()
 	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
