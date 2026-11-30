@@ -14,6 +14,7 @@ const paths = {
   nodes: 'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3',
   tasks: 'M2 12h5l3-8 4 16 3-8h5',
   audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
+  costs: 'M3 20h18 M6 17v-5 M12 17V8 M18 17V4',
 };
 
 export function NavIcon({ name }: { name: keyof typeof paths }) {

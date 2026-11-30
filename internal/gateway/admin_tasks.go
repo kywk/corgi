@@ -58,7 +58,7 @@ type adminTaskQuery struct {
 	position            *taskCursor
 }
 
-var adminQueueReasons = []string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity}
+var adminQueueReasons = []string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, errCostRoute.Code}
 
 func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") {

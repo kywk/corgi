@@ -267,3 +267,7 @@ body { margin: 0; min-width: 320px; }
 @media (pointer: coarse) {
   .enterprise-console :is(.ag-input, .button, .ag-console-nav a, summary, .admin-check) { min-block-size: 44px; }
 }
+
+.enterprise-cost-details .ag-table { min-width: 58rem; }
+.enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
+.enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }

@@ -7,7 +7,7 @@
 內建 Chat Worker 有兩種受管模型路由。兩種路由都只向模型宣告任務快照所列且本機已註冊的工具，逐次取得 Gateway grant 後交給配置的領域 adapter。
 
 - `gateway` 使用 `NewChatWorker` 或 `NewMCPChatWorker`。供應商端點、模型名稱與憑證由 Gateway 配置，節點以 `ready_model_ids` 回報可用模型。
-- `node_direct` 使用 `NewDirectModels` 載入 Project 的端點、供應商模型名稱與本機憑證，並用同一物件產生 `ManagerConfig.ReadyModels` 及設定 `NewDirectChatWorker`。Gateway 先按租約與額度放行，節點才呼叫綁定的供應商。節點以同一 `request_id` 對帳及重送結算，在 finish 前處理待確認收據。若程序中斷，Gateway 在回收時將仍處於 `reserved` 的收據以 `unknown` 計入。[直連模型契約](../contracts/agent-nodes-v1.md#受管模型呼叫)
+- `node_direct` 使用 `NewDirectModels` 載入 Project 的端點、供應商模型名稱與本機憑證，並用同一物件產生 `ManagerConfig.ReadyModels` 及設定 `NewDirectChatWorker`。Gateway 先按租約與額度放行，節點才呼叫綁定的供應商。節點以同一 `request_id` 對帳及重送結算，在 finish 前處理待確認收據。新版 Gateway 支援分階段帳務。節點先取得預留，再以套用上限的請求摘要取得一次送出許可，並帶回供應商已回報的 token。程序中斷時，未核發許可的預留會釋放，可能已送出的呼叫保留待對帳。連線至舊版 Gateway 時沿用 v1 一次放行。[直連模型契約](../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
 
 ## 獨立節點
 

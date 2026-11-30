@@ -20,6 +20,7 @@ const (
 	adminTaskRead    Role = "admin.task.read"
 	adminAuditRead   Role = "admin.audit.read"
 	adminAuditExport Role = "admin.audit.export"
+	adminCostRead    Role = "admin.cost.read"
 )
 
 type Actor struct {
@@ -68,7 +69,7 @@ func rolesForGate(gate Role) []Role {
 		return []Role{RolePlatformAdmin, RoleProjectAdmin, RoleOperator}
 	case adminAuditRead, adminAuditExport:
 		return []Role{RolePlatformAdmin, RoleProjectAdmin, RoleAuditor}
-	case RoleProjectAdmin:
+	case RoleProjectAdmin, adminCostRead:
 		return []Role{RolePlatformAdmin, RoleProjectAdmin}
 	case RolePlatformAdmin:
 		return []Role{RolePlatformAdmin}

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 const (
@@ -213,6 +214,7 @@ type modelDispatch struct {
 	endpoint   string
 	credential string
 	body       []byte
+	key        modelRouteAttempt
 }
 
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -230,39 +232,7 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		return out, err
 	})
 	if err == nil && dispatch != nil {
-		started := time.Now()
-		response, succeeded := g.invokeModel(r.Context(), dispatch)
-		elapsed := time.Since(started).Milliseconds()
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
-		defer cancel()
-		// Reconcile the request already authorized and sent to the provider,
-		// even if the node rotates or loses the credential during that call.
-		out, err = g.execute(r.Clone(ctx), "", "model.result", func(op *operation) (reply, error) {
-			op.actor = actor
-			op.event.Actor = &actor.Actor
-			op.event.NodeID, op.event.CredentialID = actor.nodeID, actor.credentialID
-			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
-			if err != nil {
-				return reply{}, err
-			}
-			if err := op.checkAttemptPolicy(a, t); err != nil {
-				return reply{}, err
-			}
-			status := modelFailed
-			if succeeded {
-				status = modelSucceeded
-			}
-			if _, err := op.exec(`UPDATE gateway_model_calls SET status=$3,response=$4
-				WHERE attempt_id=$1 AND request_id=$2 AND status='pending'`, a.ID, call.RequestID, status, []byte(response)); err != nil {
-				return reply{}, err
-			}
-			op.event.Outcome = status
-			op.taskEvent.durationMS = &elapsed
-			if !succeeded {
-				return respond(errModelProvider.status, map[string]*apiError{"error": errModelProvider}), nil
-			}
-			return respond(200, response), nil
-		})
+		out, err = g.dispatchManagedModel(r, call, dispatch, actor)
 	}
 	if err != nil {
 		var fault *apiError
@@ -274,6 +244,73 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeReply(w, out)
+}
+
+func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch *modelDispatch, actor principal) (reply, error) {
+	var token string
+	var dispatchBefore time.Time
+	_, startErr := g.execute(r, roleNode, "model.start", func(op *operation) (reply, error) {
+		a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
+		if err != nil {
+			return reply{}, err
+		}
+		var entry modelLedgerEntry
+		entry, token, err = op.startManagedModel(a, t, dispatch.key, tokenHash(string(dispatch.body)))
+		dispatchBefore = a.ExpiresAt
+		if err == nil && entry.State == ledgerReleased {
+			err = errStale
+		}
+		return reply{}, err
+	})
+	if startErr == nil && token == "" {
+		return reply{}, errModelPending
+	}
+
+	started := time.Now()
+	observation := modelObservation{Status: modelNotSent}
+	var response json.RawMessage
+	if startErr == nil && r.Context().Err() == nil && time.Now().Before(dispatchBefore) {
+		response, observation = g.invokeModel(r.Context(), dispatch)
+	}
+	elapsed := time.Since(started).Milliseconds()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+	out, err := g.execute(r.Clone(ctx), "", "model.result", func(op *operation) (reply, error) {
+		// Evidence belongs to the original dispatch even if access was revoked
+		// or the task was cancelled while the provider was running.
+		op.actor = actor
+		op.event.Actor = &actor.Actor
+		op.event.NodeID, op.event.CredentialID = actor.nodeID, actor.credentialID
+		a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
+		if err != nil {
+			return reply{}, err
+		}
+		policyErr := op.checkAttemptPolicy(a, t)
+		if policyErr != nil {
+			response = nil
+		}
+		entry, err := op.reconcileManagedModel(a.ID, dispatch.key, observation, response, token, true)
+		if err != nil {
+			return reply{}, err
+		}
+		op.event.Outcome = entry.Outcome
+		op.taskEvent.durationMS = &elapsed
+		if observation.Status == modelUnknown {
+			op.taskEvent.reason = modelUnknown
+		}
+		if policyErr != nil {
+			fault := policyErr.(*apiError)
+			return respond(fault.status, map[string]*apiError{"error": fault}), nil
+		}
+		if observation.Status != modelSucceeded {
+			return respond(errModelProvider.status, map[string]*apiError{"error": errModelProvider}), nil
+		}
+		return respond(200, response), nil
+	})
+	if startErr != nil {
+		return reply{}, startErr
+	}
+	return out, err
 }
 
 func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error) {
@@ -303,6 +340,9 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 		}
 		switch receipt.status {
 		case modelSucceeded:
+			if len(receipt.response) == 0 {
+				return reply{}, nil, errModelProvider
+			}
 			return respond(200, receipt.response), nil, nil
 		case modelFailed, modelUnknown:
 			return reply{}, nil, errModelProvider
@@ -311,9 +351,6 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 		}
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return reply{}, nil, err
-	}
-	if err := op.checkModelBudget(a, t.ProjectID); err != nil {
 		return reply{}, nil, err
 	}
 	var dispatch modelDispatch
@@ -328,11 +365,19 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if err != nil {
 		return reply{}, nil, err
 	}
-	payload["model"], _ = json.Marshal(model)
-	dispatch.body, _ = json.Marshal(payload)
-	if err := op.recordModelCall(a.ID, call.RequestID, hash, modelPending); err != nil {
+	maxOutput, bounded := modelmeter.BoundedChat(payload)
+	dispatch.key = primaryRouteAttempt(call.RequestID)
+	entry, _, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
+		requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded,
+	})
+	if err != nil {
 		return reply{}, nil, err
 	}
+	payload["model"], _ = json.Marshal(model)
+	if entry.Price != nil {
+		entry.Price.Limits.Apply(payload)
+	}
+	dispatch.body, _ = json.Marshal(payload)
 	op.taskEvent.reason = "reserved"
 	return reply{}, &dispatch, nil
 }
@@ -366,32 +411,39 @@ func validateChatRequest(payload map[string]json.RawMessage) error {
 	return nil
 }
 
-func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (json.RawMessage, bool) {
+func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (json.RawMessage, modelObservation) {
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, dispatch.endpoint, bytes.NewReader(dispatch.body))
-	if err != nil {
-		return nil, false
+	if err != nil || ctx.Err() != nil {
+		return nil, modelObservation{Status: modelNotSent}
 	}
+	r.GetBody = nil
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Authorization", "Bearer "+dispatch.credential)
 	resp, err := g.modelHTTP.Do(r)
 	if err != nil {
-		return nil, false
+		return nil, modelObservation{Status: modelUnknown}
 	}
 	defer resp.Body.Close()
 	const limit = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, modelObservation{Status: modelUnknown}
+	}
 	body = bytes.TrimSpace(body)
-	if err != nil || resp.StatusCode != http.StatusOK || len(body) == 0 || len(body) > limit ||
-		body[0] != '{' || !json.Valid(body) {
-		return nil, false
+	if len(body) == 0 || len(body) > limit || body[0] != '{' || !json.Valid(body) {
+		return nil, modelObservation{Status: modelFailed}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var value any
 	if err := decoder.Decode(&value); err != nil || echoesCredential(value, dispatch.credential) {
-		return nil, false
+		return nil, modelObservation{Status: modelFailed}
 	}
-	return body, true
+	usage := modelmeter.ChatUsage(body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, modelObservation{Status: modelFailed, Usage: usage}
+	}
+	return body, modelObservation{Status: modelSucceeded, Usage: usage}
 }
 
 func echoesCredential(value any, secret string) bool {
