@@ -1,14 +1,15 @@
 import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, Workspace, WorkspaceAgentAssignment } from './api';
+import { AssignmentSources } from './enterprise/agent-inspector';
 import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
 import type { EnterpriseResources, ScopedSession, ScopeWorkspace } from './enterprise/model';
 import { releaseTargetEnabled } from './enterprise/release-api';
 import { GovernedAssignments } from './enterprise/releases';
 import { useAccessRecovery } from './enterprise/scoped-client';
-import { CustomizeAgentForm } from './assignment-form';
+import { AssignmentDelegationField, CustomizeAgentForm } from './assignment-form';
 import { CompanyAgentStatus } from './company-agents';
-import { AdminForm, field, IdentifierList, Panel, ReadFeedback, useAdminRead } from './components';
+import { AdminForm, field, Panel, ReadFeedback, useAdminRead } from './components';
 import { projectHref, useRoute } from './routes';
 
 export function ProjectAgents({ client, projectId, platformAdmin, enterprise, workspaceId, session, onAccessLost }: {
@@ -118,7 +119,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, onAccessLost }
       {editor.kind === 'assign' ? <AssignAgentForm client={client} assignments={resource.data ?? []} onSave={assign} onCancel={() => setEditor(undefined)} /> : null}
       {editor.kind === 'delegation' ? <AdminForm title={`設定 ${editor.assignment.agent_id} 的委派`} submit="儲存委派設定" focusOnMount
         onCancel={() => setEditor(undefined)} onSave={data => assign(editor.assignment.agent_id, data.has('allow_project_customization'))}>
-        <DelegationOption allow={editor.assignment.allow_project_customization} />
+        <AssignmentDelegationField allow={editor.assignment.allow_project_customization} />
       </AdminForm> : null}
       {editor.kind === 'customize' ? <CustomizeAgentForm assignment={editor.assignment} onCancel={() => setEditor(undefined)} onSave={async customization => {
         const saved = await client.customizeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id, customization);
@@ -157,13 +158,6 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, onAccessLost }
   </Panel>;
 }
 
-function DelegationOption({ allow = false }: { allow?: boolean }) {
-  return <div>
-    <label className="admin-check"><input type="checkbox" name="allow_project_customization" defaultChecked={allow} />允許 Project 自訂</label>
-    <p className="ag-hint">開放領域指示與核准 Skill 的選擇。關閉委派會清除已儲存的自訂設定。</p>
-  </div>;
-}
-
 function AssignAgentForm({ client, assignments, onSave, onCancel }: {
   client: AdminClient; assignments: WorkspaceAgentAssignment[];
   onSave: (id: string, allow: boolean) => Promise<void>; onCancel: () => void;
@@ -185,20 +179,16 @@ function AssignAgentForm({ client, assignments, onSave, onCancel }: {
         {agent.name} · {agent.id}{agent.enabled ? '' : '（已停用）'}
       </option>)}
     </select>}</Field>
-    <DelegationOption />
+    <AssignmentDelegationField />
   </AdminForm>;
 }
 
 function AssignmentSettings({ assignment }: { assignment: WorkspaceAgentAssignment }) {
-  const { agent, customization } = assignment;
-  const skills = customization.skills ?? agent.skills;
+  const { agent } = assignment;
   return <details className="admin-details admin-assignment-settings">
     <summary>檢視設定</summary>
-    <dl>
-      <div><dt>平台 Harness</dt><dd>{agent.harness || '未設定'}</dd></div>
-      <div><dt>領域指示</dt><dd>{customization.domain_instructions || '未設定'}</dd></div>
-      <div><dt>{customization.skills === null ? '沿用平台 Skill' : '自訂 Skill'}</dt>
-        <dd>{skills?.length ? <IdentifierList values={skills} /> : '未選用 Skill'}</dd></div>
-    </dl>
+    <p className="ag-hint">平台 Harness</p>
+    <p className="agent-inspector-instructions">{agent.harness || '未設定'}</p>
+    <AssignmentSources assignment={assignment} />
   </details>;
 }
