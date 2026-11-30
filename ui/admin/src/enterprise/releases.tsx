@@ -948,6 +948,7 @@ const diffLabels: Record<string, string> = {
   ...lifecycleFieldLabels,
 };
 const privateDiffs: Record<string, string> = { harness: '平台 Harness', 'customization.domain_instructions': '領域指示' };
+const numericDiffFields = new Set(['model_requests', 'pricing.amount_minor']);
 
 function configFields(settings?: ReleaseConfig | null): Record<string, unknown> {
   if (!settings) return {};
@@ -1002,7 +1003,10 @@ function diffValue(value: unknown, field: string, exists = false): ReactNode {
   }
   if (field === 'pricing.kind' && value === 'free') return '免費';
   if (field === 'pricing.kind' && value === 'fixed') return '固定費率';
-  if (typeof value === 'number' || typeof value === 'string') return value === '' ? '未設定' : <code>{String(value)}</code>;
+  if (typeof value === 'number' || typeof value === 'string') {
+    if (value === '') return '未設定';
+    return numericDiffFields.has(field) ? String(value) : <code>{String(value)}</code>;
+  }
   if (field === 'pricing' && typeof value === 'object' && 'kind' in value) {
     if (value.kind === 'free') return '免費';
     if (value.kind === 'fixed' && 'amount_minor' in value && 'currency' in value &&
@@ -1042,7 +1046,7 @@ function ReleaseComparison({ changes, caption, comparisonId, beforeLabel = '目�
         const field = change.field;
         const masked = !showInstructions && Object.hasOwn(privateDiffs, field);
         const kind = changeKind(change, beforeExists, afterExists);
-        return <tr key={`${field}-${index}`} role="row"
+        return <tr key={`${field}-${index}`} role="row" data-numeric={numericDiffFields.has(field) || undefined}
           data-change={kind === '新增' ? 'added' : kind === '移除' ? 'removed' : 'updated'}>
           <th scope="row" role="rowheader" id={comparisonId ? `${comparisonId}-field-${index}` : undefined} tabIndex={comparisonId ? -1 : undefined}>
             {diffLabels[field] ?? privateDiffs[field] ?? field}

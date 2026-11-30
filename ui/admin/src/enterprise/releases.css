@@ -78,7 +78,7 @@
 
 .release-surface h3,
 .release-feedback h3 {
-  font-size: 1.125rem;
+  font-size: 1.25rem;
   line-height: 1.4;
 }
 
@@ -130,6 +130,7 @@
 .release-table thead th:first-child { inline-size: 28%; }
 .release-table tbody th { font-weight: 650; }
 .release-table tbody td:last-child { background: var(--subtle); }
+.release-table tr[data-numeric] td { text-align: end; font-variant-numeric: tabular-nums; }
 .release-value-label { display: none; }
 .release-change { display: block; color: var(--muted); font-size: .875rem; font-weight: 600; }
 .release-table [data-change="added"] .release-change { color: var(--ok); }
@@ -195,7 +196,7 @@
   .release-table tr + tr { margin-block-start: .75rem; }
   .release-table tbody th { padding-block: .5rem; background: var(--ground); }
   .release-table td { padding-block: .5rem; }
-  .release-value-label { display: block; color: var(--muted); font-size: .875rem; font-weight: 600; }
+  .release-value-label { display: block; color: var(--muted); font-size: .875rem; font-weight: 600; text-align: start; }
 }
 
 @media (max-width: 40rem), (pointer: coarse) {

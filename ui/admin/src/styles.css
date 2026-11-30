@@ -370,6 +370,10 @@ select.ag-input:not([multiple], [size]) {
   .admin-shell :is(.ag-console-nav a, summary, .agent-sort) { min-block-size: var(--admin-control-height); }
 }
 
+.enterprise-budget-table .ag-table :is(th, td):nth-child(n+4) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
 .enterprise-cost-details .ag-table { min-width: 58rem; }
 .enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
 .enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }
