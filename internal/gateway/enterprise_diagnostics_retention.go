@@ -121,6 +121,8 @@ const purgeTaskPayloadSQL = `WITH eligible AS MATERIALIZED (
 	AND NOT EXISTS (SELECT 1 FROM gateway_attempts a WHERE a.task_id=t.id AND (a.reclaimed_at IS NULL OR a.reclaimed_at >= $3))
 	AND NOT EXISTS (SELECT 1 FROM gateway_attempts a JOIN gateway_model_calls m ON m.attempt_id=a.id
 		WHERE a.task_id=t.id AND m.status IN ('pending','reserved','unknown'))
+	AND NOT EXISTS (SELECT 1 FROM gateway_attempts a JOIN gateway_model_ledger l ON l.attempt_id=a.id
+		WHERE a.task_id=t.id AND (l.state IN ('reserved','started') OR l.state='pending' AND l.price_snapshot IS NOT NULL))
 	ORDER BY t.updated_at,t.id LIMIT $4
 ), finishes AS (
 	UPDATE gateway_attempts a SET finish_response=a.finish_response-'result_ref'

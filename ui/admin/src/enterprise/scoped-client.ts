@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { AdminError, adminResources } from '../api';
 import type { AdminConnection, AdminRequest } from '../api';
-import type { AuditResults, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics } from './model';
+import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics } from './model';
 import { releaseEnabled, releaseGovernance } from './release-api';
 
 function scopedRequest(request: AdminRequest, scopeSignal: () => AbortSignal): AdminRequest {
@@ -55,6 +55,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     releaseEnabled: (project, signal) => releaseEnabled(request, project, signal),
     diagnostics: (id, scope, cursor, signal) => request<TaskDiagnostics>(
       `/tasks/${encodeURIComponent(id)}/diagnostics?${parameters({ ...scope, cursor, limit: '50' })}`, { signal }),
+    costs: (filters, signal) => request<CostReport>(`/costs?${parameters({ ...filters })}`, { signal }),
     audit: ({ query, reason, task, attempt, limit, ...filters }, signal) => request<AuditResults>(
       `/audit/events?${parameters({ ...filters, q: query, reason_code: reason, task_id: task, attempt_id: attempt, limit: String(limit) })}`, { signal }),
   };

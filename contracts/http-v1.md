@@ -91,6 +91,8 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 模型額度單位是一次供應商請求。每個 attempt 預留 `model_requests`，已放行的請求包含供應商失敗，皆在回收時結算一次並釋放未使用的預留。供應商失敗回 502 `model_provider_failed`，進行中相同請求回 409 `model_request_pending`。模型設定更新以新版本提供給後續 attempt，現有該模型 attempt 走取消與回收。模型請求支援單一非串流 completion 與 function tool 宣告，工具實際執行走授權流程。
 
+受管呼叫先預留本次最壞成本，經送出許可才聯絡供應商。取消或租約過期會釋放尚未核發許可的預留。已可能送出且結果或用量未知時，維持原預留週期待對帳。新版節點直連的 `/model/reserve`、`/model/start`、`/model/settle` 沿用 v1 路徑前綴。[節點直連與 E6 介面](agent-nodes-v1.md#受管模型帳務與路由嘗試) · [管理端成本與預算](#模型成本預算與對帳)
+
 ## 外部資源租約
 
 消費端可為領域程序占用相同的實體席位。路徑以 `/resources/leases` 開頭。每筆回傳 `lease_id`, `project_id`, `workspace_id`, `user_id`, `node_id`, `lease_version`, `status` (`active`, `cancelling`, `released`), `expires_at`。
@@ -327,6 +329,29 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保存窗口的最早事件開始，依寫入順序送出。接收端可省略 `cursor` 以服務端最近確認的進度續傳。送出的頁面在 ACK 前會以同一批 `event_id` 與 `delivery_cursor` 重送，接收端以 `event_id` 去重。重送目前已確認的 ACK 會成功，空頁省略 `delivery_cursor`。不符該 checkpoint 的游標回 400 `invalid_request`。清理移除該查詢尚未確認的事件時，合法游標回 410 `cursor_expired`。接收端確認缺口後，可用原 scope 及 query 新建 checkpoint。
 
 清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
+
+### 模型成本、預算與對帳
+
+以下路徑以 `/v1/admin` 開頭。成本讀取開放平台與 Project 管理者，清單、分頁與彙總套用同一組有效 Project／Workspace 授權。整個 Project 的警示需要 Project 層級以上的 grant，指定 Workspace 時只回明細及該 Workspace 的彙總。價目、預算設定與人工對帳限對應 Project 有授權的平台管理者。
+
+| 方法與後綴 | 參數或用途 | 200 回應 |
+| --- | --- | --- |
+| GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`currency`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
+| POST `/projects/{project_id}/models/{model_id}/prices` | 新增不可變的價目版本 | 已登錄的價目 |
+| PUT `/projects/{project_id}/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
+| POST `/projects/{project_id}/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
+
+價目含 `version`、RFC 3339 `effective_at`、`model_version`、`model_route`、三碼大寫 `currency`、`input_micros_per_token`、`output_micros_per_token`、`input_token_limit`、`output_token_limit`、`output_limit_field`。每個 rate 的單位為最小貨幣單位的百萬分之一／token，以十進位字串傳送。Gateway 路由綁定模型所配置的端點及版本。直連價目另須提供 `binding_sha256`，為節點設定中端點字串、換行字元及供應商模型字串串接後的 UTF-8 SHA-256。首次呼叫採目前時間已生效且時間最新的價目，並保存該版本、幣別、換算費率與本次生效上界。同版本同內容重送成功，版本或生效時間遭其他內容占用回 409。
+
+預算以 Project、幣別分開，`period` 為 UTC 日 `day` 或曆月 `month`。金額以十進位字串的 `*_micros` 表示。警示比較當前週期的已估成本與尚未對帳的預留。狀態為 `normal`、`warning`、`shadow_limit_reached` 或 `hard_limit_reached`。影子模式可觀測預算門檻並繼續放行 v1 相容的路由。含硬上限的 Project 僅允許可以預留及結算的受管路由，每個啟用的幣別須配置 `hard` 或明確的 `shadow` 預算。預留以同一交易核對現有結算、保留額與新呼叫的最壞成本，跨實例共用資料庫額度。額度不足回 409 `model_cost_budget_exhausted`，路由、協定或請求無法證明成本上界時回 403 `model_cost_route_unavailable`。沒有模型的本機任務可照常派工。
+
+人工對帳用相同路由嘗試的識別碼更新證據。 `succeeded`、`failed` 或 `unknown` 可提供已回報的 `usage.input_tokens` 和 `usage.output_tokens`，缺少的欄位保持未知。僅有可核實的未送出證據時，才能使用 `not_sent` 釋放可能送出的預留。已結算的事實、價目與原週期保留。相衝突的已知狀態或用量回 409 `idempotency_conflict`。供應商報告無效或超過核准上界時，保留原預留、已取得的測值與 `usage_invalid` 或 `usage_out_of_bounds` 原因碼，對該模型版本及路由停止硬上限放行。
+
+`entries` 以 `source` 區分成功任務費 `task_fee`、受管模型 `managed_model`、歷史模型收據 `legacy_model` 及 `external`。每筆提供範圍、任務、已知的模型／路由／價目版本及日期、狀態與原因碼。可對帳的模型列另有 `attempt_id`、`request_id`、`route_attempt`、`route_key`、`period_start` 與 `period_end`。成功費 `task_fee_minor` 以最小貨幣單位表示，每個成功任務依其快照最多一筆。 `estimated_cost_micros` 與 `held_micros` 分別為估算成本及目前預留。實測 token 和金額使用十進位字串或 `null`。未知及不適用欄位皆以 `null` 表示，依 `source` 與狀態判讀。
+
+明細依 UTC `at` 遞減排序。同一時間依 task、來源、attempt、request 與路由序號排列。 `at_basis` 為成功費的 `charged`、帳本的 `reserved`、歷史或外部紀錄的 `attempt_claimed` 或 `task_created`。後兩者僅作參考時間。任一幣別篩選會保留可歸入該幣別的資料，省略以取得無幣別的歷史與外部紀錄。預設取 UTC 當月截至查詢時，換頁可沿用回傳的 `from` 和 `before`。 `totals` 按幣別彙總全部符合條件的紀錄，包含成功費、已回報 token、估計成本、預留、待對帳、缺失用量與外部 attempt 筆數。 `budgets` 提供目前週期的 Project、幣別、週期、估計成本、預留、門檻與警示狀態。成本投影只含帳務中繼資料。
+
+正式啟用硬上限前由宿主簽認價目、幣別、週期、門檻及每個 provider／model binding 的計費行為，確認供應商的計費上界涵蓋完整輸入（含工具宣告及訊息封裝），超界拒絕也符合該上界。核准的輸出欄位須限制所有會計價的輸出 token。硬上限計入帶價目快照的預留與結算，歷史未定價及外部收據保持未知。宿主先比對影子帳本和供應商用量並核對當期未決，再於舊版 Gateway 排空後切換硬上限。
 
 ### 實體資源池上限
 

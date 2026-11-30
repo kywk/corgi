@@ -125,6 +125,7 @@ func (g *Gateway) routes() {
 	g.companyAgentRoutes()
 	g.taskRoutes()
 	g.enterpriseDiagnosticsRoutes()
+	g.costRoutes()
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)

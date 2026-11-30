@@ -263,6 +263,9 @@ func (op *operation) cancel(t Task) (Task, error) {
 	t.ReasonCode, t.ResultRef, t.UpdatedAt = "cancelled", "", op.now
 	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref='',updated_at=$4 WHERE id=$1`,
 		t.ID, t.Status, t.ReasonCode, t.UpdatedAt)
+	if err == nil && t.Status == "cancelling" && t.Attempt != nil {
+		err = op.interruptManagedModels(t.Attempt.ID)
+	}
 	return t, err
 }
 
@@ -338,6 +341,7 @@ type taskViewProject struct {
 	occupied *int
 	nodes    []Node
 	models   map[string]schedulingModel
+	hardCost *bool
 }
 
 const (
@@ -391,7 +395,8 @@ func (op *operation) expire() error {
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
-				OR (n.model_route='external' AND NOT (t.workspace_id=ANY(n.workspace_ids)))
+				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
+					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
@@ -417,7 +422,7 @@ func (op *operation) expire() error {
 			t.model_id,c.model_version,c.model_route,c.lease_version,c.decision_version,
 			COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0) AS agent_revision,
 			COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0) AS assignment_revision
-	), audited AS (
+	), `+interruptModelLedger(`SELECT attempt_id FROM changed WHERE attempt_id IS NOT NULL`)+`, audited AS (
 		INSERT INTO gateway_audit (`+auditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,model_route,
 			lease_version,decision_policy_version,agent_revision,assignment_revision)
 		SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',
