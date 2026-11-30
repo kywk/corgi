@@ -436,6 +436,10 @@ func (op *operation) expire() error {
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+				OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
+					SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
+					WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
+						AND c.enabled AND c.deleted_at IS NULL))
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)

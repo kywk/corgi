@@ -1,0 +1,443 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+type ReleaseDraft struct {
+	Target               ReleaseTarget     `json:"target"`
+	DraftID              string            `json:"draft_id"`
+	DraftVersion         int64             `json:"draft_version"`
+	BaseRevision         int64             `json:"base_revision"`
+	ChangeReasonCode     string            `json:"change_reason_code"`
+	AuthorID             string            `json:"author_id,omitempty"`
+	UpdatedAt            time.Time         `json:"updated_at"`
+	State                string            `json:"state"`
+	Settings             json.RawMessage   `json:"settings"`
+	RestoredFromRevision int64             `json:"restored_from_revision,omitempty"`
+	PublishedRevision    int64             `json:"published_revision,omitempty"`
+	Preflight            *ReleasePreflight `json:"preflight,omitempty"`
+	Review               *ReleaseReview    `json:"review,omitempty"`
+}
+
+type storedReleaseDraft struct {
+	ReleaseDraft
+	platformOnly       bool
+	editorIDs          []string
+	dependencyHash     []byte
+	reviewCredentialID string
+}
+
+var (
+	errReleaseDraftVersion = &apiError{409, "version_conflict", "Draft version differs"}
+	errReleaseBase         = &apiError{409, "version_conflict", "Published revision differs from draft base"}
+	errReleaseDependencies = &apiError{409, "version_conflict", "Preflight dependencies differ"}
+	errReleasePreflight    = &apiError{409, "invalid_state", "Current draft version requires preflight"}
+	errReleaseApproval     = &apiError{409, "invalid_state", "Current draft version requires approval"}
+	errReleaseRejected     = &apiError{409, "invalid_state", "Draft version was rejected"}
+	errReleaseBlocked      = &apiError{409, "invalid_state", "Resolve blocking preflight checks before publishing"}
+)
+
+const releaseDraftFields = `d.project_id,d.workspace_id,d.agent_id,d.id,d.version,d.base_revision,
+	d.change_reason_code,d.author_id,d.updated_at,d.settings,d.restored_from_revision,d.published_revision,
+	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,'')`
+
+const releaseDraftData = ` FROM gateway_release_drafts d
+	LEFT JOIN LATERAL (
+		SELECT review,credential_id FROM gateway_release_reviews
+		WHERE draft_id=d.id AND draft_version=d.version AND preflight_id=d.preflight->>'preflight_id'
+		ORDER BY rejected DESC LIMIT 1
+	) r ON true
+	WHERE d.project_id=$1 AND d.workspace_id=$2 AND d.agent_id=$3`
+
+func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
+	var d storedReleaseDraft
+	var settings, preflight, review []byte
+	err := row.Scan(&d.Target.ProjectID, &d.Target.WorkspaceID, &d.Target.AgentID, &d.DraftID, &d.DraftVersion,
+		&d.BaseRevision, &d.ChangeReasonCode, &d.AuthorID, &d.UpdatedAt, &settings, &d.RestoredFromRevision,
+		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review, &d.reviewCredentialID)
+	if err != nil {
+		return d, missing(err)
+	}
+	d.Settings = settings
+	asUTC(&d.UpdatedAt)
+	if preflight != nil {
+		if err := json.Unmarshal(preflight, &d.Preflight); err != nil {
+			return d, err
+		}
+	}
+	if review != nil {
+		if err := json.Unmarshal(review, &d.Review); err != nil {
+			return d, err
+		}
+	}
+	d.State = "draft"
+	if d.Review != nil {
+		d.State = d.Review.ReasonCode
+	}
+	if d.PublishedRevision != 0 {
+		d.State = "published"
+	}
+	return d, nil
+}
+
+func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) (Grant, error) {
+	var roles []Role
+	if op.authorize(target.Scope, RolePlatformAdmin) == nil {
+		roles = []Role{RolePlatformAdmin}
+	} else {
+		if target.ProjectID == "" || platformOnly {
+			return Grant{}, errForbidden
+		}
+		if err := op.authorize(target.Scope, RoleProjectAdmin); err != nil {
+			return Grant{}, err
+		}
+		assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
+		if err != nil && err != errNotFound {
+			return Grant{}, err
+		}
+		if !assignment.AllowProjectCustomization {
+			return Grant{}, errForbidden
+		}
+		roles = []Role{RoleProjectAdmin}
+	}
+	var grant Grant
+	for _, candidate := range op.adminGrants("", roles...) {
+		if candidate.Scope.covers(target.Scope) && (grant.Role == "" || grant.Scope.covers(candidate.Scope)) {
+			grant = candidate
+		}
+	}
+	return grant, nil
+}
+
+func (op *operation) auditReleaseDraft(d ReleaseDraft) {
+	op.event.DraftID = d.DraftID
+	op.event.DraftVersion = d.DraftVersion
+	op.event.ChangeReasonCode = d.ChangeReasonCode
+	op.event.RestoredFromRevision = d.RestoredFromRevision
+}
+
+func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, Grant, error) {
+	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	if err != nil {
+		return storedReleaseDraft{}, Grant{}, err
+	}
+	id := op.request.PathValue("draft_id")
+	if !validID(id) {
+		return storedReleaseDraft{}, Grant{}, invalid("Invalid draft_id")
+	}
+	d, err := scanReleaseDraft(op.row("SELECT "+releaseDraftFields+releaseDraftData+" AND d.id=$4",
+		target.ProjectID, target.WorkspaceID, target.AgentID, id))
+	if err != nil {
+		return d, Grant{}, err
+	}
+	grant, err := op.releaseDraftGrant(d.Target, d.platformOnly)
+	if err != nil {
+		return d, grant, err
+	}
+	op.auditReleaseDraft(d.ReleaseDraft)
+	if op.event.Actor != nil {
+		op.event.Actor.Role = grant.Role
+	}
+	return d, grant, nil
+}
+
+func listReleaseDrafts(op *operation) (reply, error) {
+	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	if err != nil {
+		return reply{}, err
+	}
+	grant, err := op.releaseDraftGrant(target, false)
+	if err != nil {
+		return reply{}, err
+	}
+	limit, err := releasePageLimit(op)
+	if err != nil {
+		return reply{}, err
+	}
+	args := []any{target.ProjectID, target.WorkspaceID, target.AgentID, grant.Role == RolePlatformAdmin}
+	id := op.request.URL.Query().Get("before_draft_id")
+	var before *time.Time
+	if id != "" {
+		if !validID(id) {
+			return reply{}, invalid("Invalid before_draft_id")
+		}
+		err := op.row(`SELECT updated_at FROM gateway_release_drafts
+			WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND ($4 OR NOT platform_only) AND id=$5`,
+			append(args, id)...).Scan(&before)
+		if err != nil {
+			return reply{}, missing(err)
+		}
+	}
+	args = append(args, before, id, limit+1)
+	allowed := op.scopeFilter("d.project_id", "d.workspace_id", &args)
+	rows, err := op.rows("SELECT "+releaseDraftFields+releaseDraftData+
+		` AND ($4 OR NOT d.platform_only) AND ($5::timestamptz IS NULL OR (d.updated_at,d.id)<($5,$6))
+		AND `+allowed+" ORDER BY d.updated_at DESC,d.id DESC LIMIT $7", args...)
+	if err != nil {
+		return reply{}, err
+	}
+	drafts, err := collect(rows, func(row scanner) (ReleaseDraft, error) {
+		d, err := scanReleaseDraft(row)
+		return d.ReleaseDraft, err
+	})
+	if err != nil {
+		return reply{}, err
+	}
+	var next string
+	if len(drafts) > limit {
+		drafts = drafts[:limit]
+		next = drafts[limit-1].DraftID
+	}
+	return respond(http.StatusOK, struct {
+		Drafts []ReleaseDraft `json:"drafts"`
+		Next   string         `json:"next_before_draft_id,omitempty"`
+	}{drafts, next}), nil
+}
+
+func getReleaseDraft(op *operation) (reply, error) {
+	d, _, err := op.authorizedReleaseDraft()
+	return respond(http.StatusOK, d.ReleaseDraft), err
+}
+
+type createReleaseRequest struct {
+	BaseRevision     *int64 `json:"base_revision"`
+	ChangeReasonCode string `json:"change_reason_code"`
+}
+
+func (r createReleaseRequest) validate() error {
+	if r.BaseRevision == nil || *r.BaseRevision < 0 || !validID(r.ChangeReasonCode) {
+		return invalid("A non-negative base_revision and valid change_reason_code are required")
+	}
+	return nil
+}
+
+func createReleaseDraft(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	if err != nil {
+		return reply{}, err
+	}
+	var body struct {
+		createReleaseRequest
+		Settings json.RawMessage `json:"settings"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if err := body.validate(); err != nil {
+		return reply{}, err
+	}
+	if body.Settings == nil {
+		return reply{}, invalid("settings is required")
+	}
+	return op.insertReleaseDraft(target, body.createReleaseRequest, body.Settings, 0)
+}
+
+func restoreReleaseDraft(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	if err != nil {
+		return reply{}, err
+	}
+	n, err := releaseRevisionNumber(op.request.PathValue("revision"))
+	if err != nil {
+		return reply{}, err
+	}
+	if _, err := op.releaseDraftGrant(target, false); err != nil {
+		return reply{}, err
+	}
+	var body createReleaseRequest
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if err := body.validate(); err != nil {
+		return reply{}, err
+	}
+	v, err := scanReleaseRevision(op.row("SELECT "+releaseRevisionFields+` FROM gateway_release_revisions r
+		WHERE r.project_id=$1 AND r.workspace_id=$2 AND r.agent_id=$3 AND r.revision=$4`,
+		target.ProjectID, target.WorkspaceID, target.AgentID, n))
+	if err != nil {
+		return reply{}, missing(err)
+	}
+	return op.insertReleaseDraft(target, body, v.Settings, v.Revision)
+}
+
+func nullableReleaseJSON(value json.RawMessage) any {
+	if value == nil {
+		return nil
+	}
+	return []byte(value)
+}
+
+func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candidate releaseSettings) (Grant, bool, error) {
+	platformOnly := target.ProjectID == "" || !active.delegated() || !candidate.delegated()
+	grant, err := op.releaseDraftGrant(target, platformOnly)
+	if err != nil {
+		return grant, platformOnly, err
+	}
+	if candidate.deleted() && active.deleted() {
+		return grant, platformOnly, errState
+	}
+	if candidate.assignment != nil {
+		agent, err := op.companyAgent(target.AgentID)
+		if err != nil {
+			return grant, platformOnly, err
+		}
+		if !subset(candidate.assignment.Customization.Skills, agent.Skills) {
+			return grant, platformOnly, errPolicy
+		}
+	}
+	return grant, platformOnly, nil
+}
+
+func (op *operation) insertReleaseDraft(target ReleaseTarget, body createReleaseRequest, raw json.RawMessage, restored int64) (reply, error) {
+	active, err := op.latestReleaseRevision(target)
+	if err != nil {
+		return reply{}, err
+	}
+	before, err := decodeReleaseSettings(target, active.Settings)
+	if err != nil {
+		return reply{}, err
+	}
+	candidate, err := decodeReleaseSettings(target, raw)
+	if err != nil {
+		return reply{}, err
+	}
+	grant, platformOnly, err := op.releaseCandidateGrant(target, before, candidate)
+	if err != nil {
+		return reply{}, err
+	}
+	if active.Revision != *body.BaseRevision {
+		return reply{}, errReleaseBase
+	}
+	id, err := randomID("draft-")
+	if err != nil {
+		return reply{}, err
+	}
+	d := ReleaseDraft{
+		Target: target, DraftID: id, DraftVersion: 1, BaseRevision: *body.BaseRevision, UpdatedAt: op.now,
+		ChangeReasonCode: body.ChangeReasonCode, AuthorID: op.actor.Actor.ID, State: "draft",
+		Settings: candidate.json(), RestoredFromRevision: restored,
+	}
+	_, err = op.exec(`INSERT INTO gateway_release_drafts
+		(id,project_id,workspace_id,agent_id,base_revision,settings,platform_only,change_reason_code,author_id,updated_at,restored_from_revision)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, d.DraftID, target.ProjectID, target.WorkspaceID,
+		target.AgentID, d.BaseRevision, nullableReleaseJSON(d.Settings), platformOnly, d.ChangeReasonCode,
+		d.AuthorID, d.UpdatedAt, restored)
+	op.auditReleaseDraft(d)
+	if op.event.Actor != nil {
+		op.event.Actor.Role = grant.Role
+	}
+	return respond(http.StatusCreated, d), err
+}
+
+func (d ReleaseDraft) checkExpectedVersion(expected int64) error {
+	switch {
+	case expected < 1:
+		return invalid("A positive expected_draft_version is required")
+	case d.DraftVersion != expected:
+		return errReleaseDraftVersion
+	case d.PublishedRevision != 0:
+		return errState
+	default:
+		return nil
+	}
+}
+
+func updateReleaseDraft(op *operation) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	d, _, err := op.authorizedReleaseDraft()
+	if err != nil {
+		return reply{}, err
+	}
+	var body struct {
+		ExpectedDraftVersion int64           `json:"expected_draft_version"`
+		BaseRevision         *int64          `json:"base_revision"`
+		ChangeReasonCode     *string         `json:"change_reason_code"`
+		Settings             json.RawMessage `json:"settings"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if err := d.checkExpectedVersion(body.ExpectedDraftVersion); err != nil {
+		return reply{}, err
+	}
+	if body.Settings == nil && body.BaseRevision == nil && body.ChangeReasonCode == nil {
+		return reply{}, invalid("Provide settings, base_revision or change_reason_code")
+	}
+	if body.ChangeReasonCode != nil {
+		if !validID(*body.ChangeReasonCode) {
+			return reply{}, invalid("Invalid change_reason_code")
+		}
+		d.ChangeReasonCode = *body.ChangeReasonCode
+	}
+	active, err := op.latestReleaseRevision(d.Target)
+	if err != nil {
+		return reply{}, err
+	}
+	if body.BaseRevision != nil {
+		if *body.BaseRevision < 0 {
+			return reply{}, invalid("Invalid base_revision")
+		}
+		if *body.BaseRevision != active.Revision {
+			return reply{}, errReleaseBase
+		}
+		d.BaseRevision = *body.BaseRevision
+	}
+	before, err := decodeReleaseSettings(d.Target, active.Settings)
+	if err != nil {
+		return reply{}, err
+	}
+	candidate, err := decodeReleaseSettings(d.Target, d.Settings)
+	if err != nil {
+		return reply{}, err
+	}
+	if body.Settings != nil {
+		replacement, err := decodeReleaseSettings(d.Target, body.Settings)
+		if err != nil {
+			return reply{}, err
+		}
+		if !bytes.Equal(replacement.json(), candidate.json()) {
+			d.RestoredFromRevision = 0
+		}
+		candidate = replacement
+	}
+	grant, platformOnly, err := op.releaseCandidateGrant(d.Target, before, candidate)
+	if err != nil {
+		return reply{}, err
+	}
+	d.DraftVersion++
+	d.Settings, d.UpdatedAt = candidate.json(), op.now
+	d.State, d.Preflight, d.Review = "draft", nil, nil
+	if editor := op.actor.Actor.ID; editor != "" && editor != d.AuthorID && !slices.Contains(d.editorIDs, editor) {
+		d.editorIDs = append(d.editorIDs, editor)
+	}
+	result, err := op.exec(`UPDATE gateway_release_drafts SET version=$2,base_revision=$3,settings=$4,platform_only=$5,
+		change_reason_code=$6,updated_at=$7,restored_from_revision=$8,editor_ids=$9,preflight=NULL,dependency_hash=NULL
+		WHERE id=$1 AND version=$10 AND published_revision=0`, d.DraftID, d.DraftVersion, d.BaseRevision, nullableReleaseJSON(d.Settings),
+		platformOnly, d.ChangeReasonCode, d.UpdatedAt, d.RestoredFromRevision, pq.Array(d.editorIDs), body.ExpectedDraftVersion)
+	if err != nil {
+		return reply{}, err
+	}
+	if count, _ := result.RowsAffected(); count != 1 {
+		return reply{}, errReleaseDraftVersion
+	}
+	op.auditReleaseDraft(d.ReleaseDraft)
+	if op.event.Actor != nil {
+		op.event.Actor.Role = grant.Role
+	}
+	return respond(http.StatusOK, d.ReleaseDraft), nil
+}
