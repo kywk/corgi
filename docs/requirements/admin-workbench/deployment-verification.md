@@ -11,12 +11,30 @@
 | `enterprise_ea8.py --browser-channel chrome --auditor` | 使用合成 IdP、實際 Gateway 與隔離 PostgreSQL 17，在 `/corgi/` 完成公司 Agent 與 Workspace 分配各自發布、版本回復、Project 限域、值班撤權及稽核下鑽。平台上架與分配 4.30 秒，Project 驗證 1.50 秒，值班撤權 6.43 秒，稽核搜尋 1.44 秒。 |
 | 追加 Chrome 查核 | 兩名合成管理者由正式登入入口取得不同 `human` actor ID。OIDC 開啟及未配置時，V1 權杖均進入相容 `#projects`，session 為 `system` actor。Gateway 重啟後，具名管理者讀回同一資料庫的全域治理為 `true`。 |
 
-EA8 的操作斷言通過。執行期間 Gateway 記錄了版本及 Project 讀取錯誤，原因尚待釐清。
+## EA8 讀取錯誤追查
+
+原始 Gateway 日誌僅保留路由和 Go 錯誤型別，無法逐筆追溯請求是否已取消。以同一份 EA8 流程重跑，暫時用隨機識別碼對照瀏覽器和 Gateway，記錄原始請求是否取消及 SQLSTATE。
+
+| 路由 | Chrome `ERR_ABORTED` 且 Gateway context 已取消 | Gateway 錯誤型別 |
+| --- | --- | --- |
+| Project 清單 | 3 | `*errors.errorString` |
+| Workspace 清單 | 1 | `*pq.Error`，SQLSTATE `57014` |
+| 公司 Agent 版本詳情 | 1 | `*pq.Error`，SQLSTATE `57014` |
+| Workspace 分配版本詳情 | 1 | `*pq.Error`，SQLSTATE `57014` |
+
+前端資料讀取在換頁、範圍更新或停止輪詢時透過 `AbortController` 結束舊請求。Gateway 將 HTTP context 傳到交易及 PostgreSQL 查詢，原先統一將這些中斷寫入錯誤日誌並記成 HTTP 5xx。重跑的 6 筆均與瀏覽器中止事件相符，瀏覽器收到的 GET 回應沒有 5xx。 [前端資料載入](../../../ui/admin/src/components.tsx) · [授權範圍請求](../../../ui/admin/src/enterprise/scoped-client.ts) · [Gateway 路由](../../../internal/gateway/http.go)
+
+用戶端已取消且錯誤符合 context 取消、交易結束或 PostgreSQL `query_canceled` 時，Gateway 結束處理。若未寫出狀態，HTTP 計數及延遲直方圖略過該請求。PostgreSQL 在請求仍有效時回 `57014`，Gateway 繼續回 `500 internal_error` 並計入 5xx。查無資源或越權沿用既有 404／403。 [HTTP 指標](../../../deploy/enterprise-e4.md#監控與告警) · [PostgreSQL 回歸測試](../../../internal/gateway/metrics_postgres_test.go)
+
+回歸測試在修正前重現 2 次 5xx。修正後重跑五次皆通過，每次只計入請求仍有效時的 1 次 5xx，解除資料庫測試鎖後重讀回 200。隔離 PostgreSQL 17 的 `go test ./... -count=1` 通過。修正後的 Chrome EA8 觀察到 7 筆瀏覽器取消，管理 GET 的 5xx 計數為 0。以具名平台管理者主動重讀上述四個端點，皆回 200。
+
+## 重跑方式
 
 在工作樹根目錄執行。資料庫環境變數指向隔離 PostgreSQL，`GATEWAY_TEST_BROWSER_PYTHON` 指向已安裝 Playwright 的 Python。
 
 ```bash
 go test ./internal/gateway -run '^TestPostgres(Enterprise(OIDC(Validation|Scope|Browser)|AdminRouteMatrix|LegacyUpgrade)|EA2ReleaseLifecycle|EA2WorkspaceReleaseAuthorization)$' -count=1 -v
+go test ./internal/gateway -run '^TestPostgresMetricsAdminReadCancellation$' -count=1 -v
 npm --prefix ui run build:ui
 npm --prefix ui run build -w @agent-gateway/admin
 go build -o /tmp/corgi-workbench-gateway ./cmd/gateway

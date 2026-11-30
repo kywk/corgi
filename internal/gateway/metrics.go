@@ -103,6 +103,9 @@ func (g *Gateway) serveMeasured(w http.ResponseWriter, r *http.Request) {
 	if r.Pattern == "" {
 		r.Pattern = parentPattern
 	}
+	if response.status == 0 && r.Context().Err() == context.Canceled {
+		return
+	}
 	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
 		route = "POST " + A2APath
 	}
