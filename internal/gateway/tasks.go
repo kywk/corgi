@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -317,7 +316,8 @@ func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 		return err
 	}
 	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
-		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3 WHERE id=$1`,
+		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3,
+		queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`,
 		t.ID, []byte(input), op.now)
 	return err
 }
@@ -349,65 +349,12 @@ const (
 )
 
 func (v *taskViewProject) taskView(op *operation, t taskState) (Task, error) {
-	if t.Status != "queued" {
-		return t.Task, nil
-	}
-	p := v.project
-	t.ReasonCode = ""
-	if p.Policy.MaxConcurrency == 0 {
-		t.ReasonCode = reasonProjectConcurrency
-		return t.Task, nil
-	}
-	if v.occupied == nil {
-		occupied, err := op.projectOccupied(p.ID)
+	if t.Status == "queued" {
+		decision, err := v.queueDecision(op, t)
 		if err != nil {
-			return t.Task, err
+			return Task{}, err
 		}
-		v.occupied = &occupied
-	}
-	if *v.occupied >= p.Policy.MaxConcurrency {
-		t.ReasonCode = reasonProjectConcurrency
-		return t.Task, nil
-	}
-	if !budgetFits(p, t.ModelRequests) {
-		t.ReasonCode = reasonModelBudget
-		return t.Task, nil
-	}
-	if v.nodes == nil {
-		nodes, err := op.nodesForProject(p.ID)
-		if err != nil {
-			return t.Task, err
-		}
-		v.nodes = nodes
-	}
-	if t.ModelID != "" && v.models == nil {
-		models, err := op.schedulingModels(p)
-		if err != nil {
-			return t.Task, err
-		}
-		v.models = models
-	}
-	model := v.models[t.ModelID]
-	t.ReasonCode = reasonNoNode
-	for _, node := range v.nodes {
-		if !node.eligible(p, t) {
-			continue
-		}
-		if t.ModelID != "" && len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
-			continue
-		}
-		if t.ModelID != "" && !node.readyForModel(p.ID, t.ModelID, model) {
-			if t.ReasonCode == reasonNoNode {
-				t.ReasonCode = reasonModelNotReady
-			}
-			continue
-		}
-		if node.AvailableSlots == 0 {
-			t.ReasonCode = reasonCapacity
-			continue
-		}
-		t.ReasonCode = ""
-		break
+		t.ReasonCode = decision.reason
 	}
 	return t.Task, nil
 }
@@ -432,7 +379,7 @@ func (op *operation) projectOccupied(id string) (int, error) {
 
 func (op *operation) expire() error {
 	_, err := op.exec(`WITH checked AS (
-		SELECT t.id, a.node_id, CASE
+		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
@@ -465,10 +412,16 @@ func (op *operation) expire() error {
 	), changed AS (
 		UPDATE gateway_tasks t SET status=CASE WHEN t.status='running' THEN 'cancelling' ELSE 'cancelled' END,
 			reason_code=c.reason, result_ref='', updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
-		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id
+		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id,
+			t.model_id,c.model_version,c.model_route,c.lease_version,c.decision_version,
+			COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0) AS agent_revision,
+			COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0) AS assignment_revision
 	)
-	INSERT INTO gateway_audit (`+auditFields+`,agent_id)
-	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version,agent_id
+	INSERT INTO gateway_audit (`+auditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,model_route,
+		lease_version,decision_policy_version,agent_revision,assignment_revision)
+	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',
+		policy_version,agent_id,'system','gateway',model_id,coalesce(model_version,0),coalesce(model_route,''),
+		coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
 	FROM changed`, op.now, op.now.Add(-op.gateway.leaseTTL))
 	if err != nil {
 		return err

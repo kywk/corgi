@@ -3,6 +3,7 @@ package gateway
 import (
 	"encoding/base64"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,12 +52,16 @@ type adminTaskQuery struct {
 	status              string
 	keyword             string
 	canMatchQueueReason bool
+	reasonCode          string
+	queuedReason        bool
 	limit               int
 	position            *taskCursor
 }
 
+var adminQueueReasons = []string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity}
+
 func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
-	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") {
+	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") {
 		return opts, nil
 	}
 	opts.limit = defaultTaskPageLimit
@@ -78,6 +83,15 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	default:
 		return opts, invalid("Invalid task status")
 	}
+	opts.reasonCode = query.Get("reason_code")
+	opts.queuedReason = slices.Contains(adminQueueReasons, opts.reasonCode)
+	if !opts.queuedReason {
+		switch opts.reasonCode {
+		case "", "cancelled", "policy_revoked", "lease_expired", "execution_failed", "input_required":
+		default:
+			return opts, invalid("Invalid task reason_code")
+		}
+	}
 	keyword := query.Get("q")
 	if !utf8.ValidString(keyword) || strings.ContainsRune(keyword, 0) {
 		return opts, invalid("Invalid task search")
@@ -88,7 +102,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	})
 	opts.keyword = strings.ToLower(strings.ReplaceAll(keyword, "\u0130", "i\u0307"))
 	if opts.keyword != "" && (opts.status == "" || opts.status == "queued") {
-		for _, reason := range [...]string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity} {
+		for _, reason := range adminQueueReasons {
 			if strings.Contains(reason, opts.keyword) {
 				opts.canMatchQueueReason = true
 				break
@@ -188,7 +202,7 @@ func listTasks(op *operation) (reply, error) {
 	batchSize := 0 // An omitted page size keeps the original v1 list behavior.
 	if opts.limit != 0 {
 		batchSize = opts.limit + 1
-		if opts.canMatchQueueReason {
+		if opts.canMatchQueueReason || opts.queuedReason {
 			batchSize = max(batchSize, defaultTaskPageLimit+1)
 		}
 	}
@@ -201,6 +215,9 @@ func listTasks(op *operation) (reply, error) {
 			task, err := views.taskView(op, candidate)
 			if err != nil {
 				return reply{}, err
+			}
+			if opts.reasonCode != "" && task.ReasonCode != opts.reasonCode {
+				continue
 			}
 			if opts.canMatchQueueReason && task.Status == "queued" && !matchesAdminTask(task, opts.keyword) {
 				continue
@@ -224,6 +241,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
 	filtered := adminTaskSelect + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
 		AND ($6='' OR t.workspace_id=$6)
+		AND ($7='' OR (t.status='queued' AND $8) OR (t.status<>'queued' AND t.reason_code=$7))
 		AND ($3='' OR ($4 AND t.status='queued')
 			OR strpos(lower(t.id COLLATE "C"), $3)>0
 			OR strpos(lower(t.capability COLLATE "C"), $3)>0
@@ -231,18 +249,19 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 			OR strpos(lower(t.project_id COLLATE "C"), $3)>0
 			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
 			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
-	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID}
+	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID,
+		opts.reasonCode, opts.queuedReason}
 	var cursorFilter string
 	if cursor := opts.position; cursor != nil {
 		// Use separate index ranges so a page can seek past earlier IDs at the same timestamp.
 		args = append(args, cursor.createdAt, cursor.id)
-		cursorFilter = " AND t.created_at=$7 AND t.id>$8"
+		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
 	filtered += " AND " + op.scopeFilter("t.project_id", "t.workspace_id", &args)
 	query := filtered + orderAndLimit
 	if cursorFilter != "" {
 		sameTime := filtered + cursorFilter + orderAndLimit
-		older := filtered + ` AND t.created_at<$7` + orderAndLimit
+		older := filtered + ` AND t.created_at<$9` + orderAndLimit
 		query = `SELECT * FROM ((` + sameTime + `) UNION ALL (` + older + `)) AS page` + orderAndLimit
 	}
 	rows, err := op.rows(query, args...)

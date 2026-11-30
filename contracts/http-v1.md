@@ -180,7 +180,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | DELETE `/bootstrap-credentials/{credential_id}` | 全域平台管理專用 | 204 |
 | GET `/resource-pools/{pool_id}` | 平台管理專用 | 200 ResourcePool |
 | PUT `/resource-pools/{pool_id}` | `{"capacity":1}`，平台管理專用 | 200 ResourcePool |
-| GET `/tasks` | 選用 `project_id`、`workspace_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
+| GET `/tasks` | 選用 `project_id`、`workspace_id`、`status`、`reason_code`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
 | GET `/tasks/{id}` | 選用 `project_id`、`workspace_id` | 200 AdminTask |
 | GET `/audit` | 選用 `project_id`、`workspace_id`、`after_id`（前頁最後一筆 ID）、`limit`（預設 50、上限 200） | 200 `{"events":[AuditEvent]}` |
 
@@ -288,11 +288,45 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 ### 管理任務查詢
 
-傳入 `limit`、`cursor`、`status` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這四個參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
+傳入 `limit`、`cursor`、`status`、`reason_code` 或 `q` 任一參數即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這些參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。
 
-`status` 精確比對任務狀態。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status` 或 `q` 回 400 `invalid_request`。
+`status` 與 `reason_code` 分別精確比對任務狀態與原因。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status`、`reason_code` 或 `q` 回 400 `invalid_request`。
 
 清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
+
+### 企業任務診斷與稽核
+
+所有路徑以 `/v1/admin` 開頭。使用當次驗證的角色與授權範圍。指定 Workspace 時同時提供 `project_id` 與 `workspace_id`，兩者一起識別 Workspace。清單按當前授權在資料庫篩選後才分頁。動作不允許回 403 `forbidden`，超出授權範圍或明細查無資料回 404 `not_found`。
+
+| 方法與後綴 | 參數 | 成功回應 |
+| --- | --- | --- |
+| GET `/tasks/{id}/diagnostics` | 選用 `project_id`、`workspace_id`、`limit`、`cursor` | 200 `{task, config, queue?, attempts, events, next_cursor?}` |
+| GET `/audit/events` | 選用 `project_id`、`workspace_id`、`q`、`action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before`、`limit`、`cursor` | 200 `{events, next_cursor?}` |
+
+值班人員與授權管理者可查任務診斷。待派工案件可用 `status=queued&reason_code=model_not_ready` 篩選，`reason_code` 比對最新的排程判定。明細的 `task` 採 AdminTask 中繼資料，`config` 提供送件時的 `policy_version`、可辨識的 `agent_revision` 與 `assignment_revision`，以及可取得的 `model_id`、`model_route`、`model_version`。排隊時另帶判定當下的 `decision_policy_version` 與目前配置的模型版本。已領件時使用對應 attempt 記錄的模型版本。
+
+`queue` 在任務排隊時提供 `waiting_since`、`observed_at`、`duration_ms`、已知的 `reason_code` 及適用時的 `readiness`。Gateway 在送件、補件及週期性的租約掃描中保存觀測到的排隊原因變化。就緒診斷以 `reason_code` 說明所見情況，例如 `model_disabled`、`gateway_credential_missing` 或 `node_model_not_reported`。只有證據指向單一節點時，排隊就緒資訊才附 `node_id`、`node_status` 與 `last_heartbeat_at`。各 attempt 包含 `attempt_id`、`node_id`、`lease_version`、`expires_at`、已知的 `claimed_at`、`reclaimed_at`、`model_version`、`model_route`、適用時的 `readiness` 和 `model_receipts`（每筆 `request_id`、`status`）。工具與政策事件可用 `attempt_id`、`tool_id` 及 `decision_policy_version` 關聯，模型事件透過 `attempt_id`、`request_id` 關聯。
+
+稽核人員與授權管理者可查新版事件。事件格式依 E0 契約。稽核投影可含內部 `actor`、憑證 ID 和結構化事件欄位。任務時間線採遙測中繼資料投影。兩者均排除輸入、模型回應、工具參數與雜湊、結果參照、憑證密值及自由文字的登入或錯誤理由。[E0 事件契約](enterprise-e0.md#事件與匯出)
+
+發布、回復及審查事件使用目標的 Project／Workspace scope。事件保留當次操作的 `draft_id`、`draft_version`、`change_reason_code` 及適用的發布版本。既有任務仍顯示送件時保存的配置版本。
+
+新版稽核和任務時間線以 `at` 由新到舊排序，同一時間以 `event_id` 遞減。預設 50 筆，上限 200。下一頁沿用篩選並原樣回傳 `next_cursor` 為 `cursor`。稽核 `q` 在投影的識別碼與代碼中不分大小寫做字面部分比對，最多 256 UTF-8 位元組。`from`（含）與 `before`（不含）使用 RFC 3339 時間。舊 `GET /audit` 保留以數字 `after_id` 遞增分頁與 v1 DTO。
+
+### 稽核匯出與清理
+
+匯出在所選 `scope` 須同時擁有稽核讀取與 `audit.export`。可指定單一 Project 或單一 Project／Workspace。明確提供 `scope: {}` 且具有全域授權時可外送部署內所有範圍。每次取頁及 ACK 重驗授權。
+
+| 方法與後綴 | Body 或參數 | 成功回應 |
+| --- | --- | --- |
+| POST `/audit/exports` | `{scope, query?}`。結構化 `query` 可填 `action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before` | 201 `{checkpoint_id, scope, cursor}` |
+| GET `/audit/exports/{checkpoint_id}` | 選用目前已確認的 `cursor` 與 `limit`（預設 50，上限 200） | 200 `{cursor, events, delivery_cursor?}` |
+| POST `/audit/exports/{checkpoint_id}/ack` | `{cursor}`，填持久接收後取得的 `delivery_cursor` | 200 `{checkpoint_id, scope, cursor}` |
+| POST `/retention/purge` | `{scope, task_payload_before?, task_replay_before?, audit_before?, export_before?, limit?}` | 200 `{batch_id, scope, results}` |
+
+Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保存窗口的最早事件開始，依寫入順序送出。接收端可省略 `cursor` 以服務端最近確認的進度續傳。送出的頁面在 ACK 前會以同一批 `event_id` 與 `delivery_cursor` 重送，接收端以 `event_id` 去重。重送目前已確認的 ACK 會成功，空頁省略 `delivery_cursor`。不符該 checkpoint 的游標回 400 `invalid_request`。清理移除該查詢尚未確認的事件時，合法游標回 410 `cursor_expired`。接收端確認缺口後，可用原 scope 及 query 新建 checkpoint。
+
+清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
 
 ### 實體資源池上限
 
