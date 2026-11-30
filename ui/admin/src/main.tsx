@@ -1,55 +1,87 @@
-import { StrictMode, useEffect, useId, useState } from 'react';
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useId, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button, ConsoleShell, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, createAdminClient, describeAdminError } from './api';
-import type { AdminClient, AdminRole } from './api';
+import type { AdminConnection, AdminSession, LoginRole } from './api';
 import { CompanyAgentsPage } from './company-agents';
 import { field, TextField, useAdminAction } from './components';
 import { NodesPage } from './nodes';
 import { AuditPage, TasksPage } from './operations';
 import { ProjectPage, ProjectsPage } from './projects';
 import { useRoute } from './routes';
+import { GatewayConsole } from './enterprise/console';
 import '@agent-gateway/ui/styles.css';
 import { CorgiMark, NavIcon } from './brand';
 import './styles.css';
 
-type Session = 'checking' | 'anonymous' | { role: AdminRole } | { error: string };
+type Session = 'checking' | 'anonymous' | AdminSession | { error: string };
+
+function legacyConsoleRole({ role, actor, grants }: AdminSession): LoginRole | undefined {
+  if (role !== 'platform_admin' && role !== 'project_admin') return;
+  if (grants === undefined) return role;
+
+  // E1 also returns grants for V1 credentials. Match their original role and scope.
+  if (grants.length !== 1) return;
+  const [grant] = grants;
+  if (grant.role !== role || grant.scope.workspace_id || grant.permissions?.length) return;
+  if (role === 'platform_admin' && actor?.kind === 'system' && !grant.scope.project_id) return role;
+  if (role === 'project_admin' && actor?.kind === 'consumer' && grant.scope.project_id) return role;
+}
 
 function GatewayAdmin() {
   const [session, setSession] = useState<Session>('checking');
   const [probe, setProbe] = useState(0);
-  const [client] = useState(() => createAdminClient(() => setSession('anonymous')));
+  const [revoked, setRevoked] = useState(false);
+  const revoke = useCallback(() => {
+    setRevoked(true);
+    setSession('anonymous');
+    window.location.replace('#scope');
+  }, []);
+  const [client] = useState(() => createAdminClient(revoke));
+  const denied = useCallback(() => { client.clearSession(); revoke(); }, [client, revoke]);
+  const logout = useCallback(() => { setSession('anonymous'); setRevoked(false); }, []);
   useEffect(() => {
     const controller = new AbortController();
     void client.session(controller.signal).then(result => {
       if (!controller.signal.aborted) setSession(result);
     }).catch(error => {
       if (controller.signal.aborted) return;
-      setSession(error instanceof AdminError && error.status === 401 ? 'anonymous' : { error: describeAdminError(error) });
+      setSession(error instanceof AdminError && [401, 403].includes(error.status) ? 'anonymous' : { error: describeAdminError(error) });
     });
     return () => controller.abort();
   }, [client, probe]);
 
-  if (typeof session === 'object' && 'role' in session) return <AdminPages client={client} role={session.role} onLogout={() => setSession('anonymous')} />;
+  if (typeof session === 'object' && 'role' in session) {
+    const legacyRole = legacyConsoleRole(session);
+    if (legacyRole) return <AdminPages client={client} role={legacyRole} onLogout={logout} />;
+    if (session.grants?.length) return <GatewayConsole connection={client} session={{ ...session, grants: session.grants }}
+      onSession={setSession} onDenied={denied} onLogout={logout} />;
+  }
   return <main className="ag-ui ag-entry">
     <div className="ag-panel admin-login">
       <div className="ag-panel-body ag-stack">
         <div className="login-mast"><CorgiMark /><span>Corgi</span></div>
         <h1>登入 Corgi</h1>
+        {revoked ? <Notice message="登入已失效或授權已撤回，請重新登入。" /> : null}
         {session === 'checking' ? <Loading text="正在確認管理登入…" /> :
-          session === 'anonymous' ? <Login client={client} onAuthenticated={setSession} /> :
-            <Notice message={session.error} retry={() => { setSession('checking'); setProbe(value => value + 1); }} />}
+          typeof session === 'object' && 'error' in session
+            ? <Notice message={session.error} retry={() => { setSession('checking'); setProbe(value => value + 1); }} />
+            : <Login client={client} onAuthenticated={next => { setRevoked(false); setSession(next); }} />}
       </div>
     </div>
   </main>;
 }
 
-function Login({ client, onAuthenticated }: { client: AdminClient; onAuthenticated: (session: { role: AdminRole }) => void }) {
+function Login({ client, onAuthenticated }: { client: AdminConnection; onAuthenticated: (session: AdminSession) => void }) {
   const { busy, error, run } = useAdminAction();
   const formId = useId();
   const [visible, setVisible] = useState(false);
-  const [role, setRole] = useState<AdminRole>('platform_admin');
-  return <form action="./v1/admin/session" method="post" className="ag-stack" aria-describedby={formId}
+  const [role, setRole] = useState<LoginRole>('platform_admin');
+  useRoute();
+  const oidc = new URLSearchParams({ return_to: window.location.hash });
+  return <>
+    <a href={`./v1/admin/session/oidc?${oidc}`}>使用企業帳號登入</a>
+    <form action="./v1/admin/session" method="post" className="ag-stack" aria-describedby={formId}
     onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
@@ -58,7 +90,7 @@ function Login({ client, onAuthenticated }: { client: AdminClient; onAuthenticat
       setVisible(false);
       void run(async () => { onAuthenticated(await client.login(token, role)); });
     }}>
-    <Field label="登入身分">{control => <select {...control} value={role} disabled={busy} onChange={event => {
+    <Field label="登入身分">{control => <select {...control} name="role" value={role} disabled={busy} onChange={event => {
       setRole(event.currentTarget.value === 'project_admin' ? 'project_admin' : 'platform_admin');
       setVisible(false);
     }}>
@@ -75,7 +107,8 @@ function Login({ client, onAuthenticated }: { client: AdminClient; onAuthenticat
     </div>
     <Button variant="primary" type="submit" disabled={busy}>{busy ? '登入中…' : '登入管理台'}</Button>
     {error ? <Notice message={error} /> : null}
-  </form>;
+    </form>
+  </>;
 }
 
 const menu = [
@@ -83,7 +116,7 @@ const menu = [
   ['tasks', 'Agent 任務', false], ['audit', '稽核紀錄', false],
 ] as const;
 
-function AdminPages({ client, role, onLogout }: { client: AdminClient; role: AdminRole; onLogout: () => void }) {
+function AdminPages({ client, role, onLogout }: { client: AdminConnection; role: LoginRole; onLogout: () => void }) {
   const route = useRoute();
   const { busy, error, run } = useAdminAction();
   const platformAdmin = role === 'platform_admin';
@@ -114,4 +147,9 @@ function AdminPages({ client, role, onLogout }: { client: AdminClient; role: Adm
   </ConsoleShell>;
 }
 
-createRoot(document.getElementById('root')!).render(<StrictMode><GatewayAdmin /></StrictMode>);
+const FixtureEntry = import.meta.env.DEV && import.meta.env.VITE_ENTERPRISE_FIXTURES === '1'
+  ? lazy(() => import('./enterprise/fixtures')) : undefined;
+
+createRoot(document.getElementById('root')!).render(<StrictMode>
+  {FixtureEntry ? <Suspense fallback={<Loading text="正在載入 E0 預覽…" />}><FixtureEntry /></Suspense> : <GatewayAdmin />}
+</StrictMode>);

@@ -1,0 +1,481 @@
+package gateway
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const workflowFixtureSecret = "synthetic-document-body"
+
+func ea7AdminConfig() AdminConfig {
+	scope := Scope{"alpha", "qa"}
+	approval := Grant{Role: RoleProjectAdmin, Scope: scope, Permissions: []string{PermissionWorkflowApprove}}
+	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
+		actor := r.Header.Get("X-EA7-Actor")
+		switch actor {
+		case "manager", "alice", "other-manager":
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{approval}}, nil
+		case "wrong-scope":
+			outside := approval
+			outside.Scope.WorkspaceID = "ops"
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{outside}}, nil
+		case "no-permission":
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{{Role: RoleProjectAdmin, Scope: scope}}}, nil
+		case "operator":
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleOperator, Scope: scope}}}, nil
+		case "auditor":
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleAuditor, Scope: scope}}}, nil
+		default:
+			return AdminIdentity{}, nil
+		}
+	}}
+}
+
+func startEA7(f fixture) (string, func()) {
+	f.t.Helper()
+	app, err := OpenWithAdmin(context.Background(), f.config, ea7AdminConfig())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	server := httptest.NewServer(app.Handler())
+	close := sync.OnceFunc(func() {
+		server.Close()
+		if err := app.Close(); err != nil {
+			f.t.Error(err)
+		}
+	})
+	f.t.Cleanup(close)
+	return server.URL, close
+}
+
+func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
+	t.Helper()
+	f := newPostgresFixture(t)
+	f.config.LeaseTTL = time.Minute
+	base, close := startEA7(f)
+	f.base = base
+	policy := basicPolicy("qa", "ops")
+	policy.ModelRequestBudget = 12
+	f.project("alpha", policy, policy)
+	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
+		"name": "Synthetic model", "model": "fixture", "enabled": true, "endpoint": "http://127.0.0.1:1",
+		"credential": "fixture-only",
+	})
+	f.addAgent("workflow-parent", "work", routeGateway, 3, "records.read")
+	f.addAgent("document-summary", "work", routeGateway, 1)
+	f.addAgent("handoff-draft", "work", routeGateway, 1, "records.read")
+	for _, workspace := range policy.WorkspaceIDs {
+		for _, agent := range []string{"workflow-parent", "document-summary", "handoff-draft"} {
+			f.assignAgent("alpha", workspace, agent)
+		}
+	}
+	consumer := f.key("alpha", RoleProject, "qa", "ops").Token
+	node := f.node("workflow-fixture-node", "managed", "alpha")
+	return f, close, consumer, node
+}
+
+func ea7StartBody(key, workspace string) startWorkflow {
+	limit := int64(3)
+	return startWorkflow{WorkspaceID: workspace, WorkflowID: "document-handoff", WorkflowVersion: 7,
+		ParentAgentID: "workflow-parent", SummaryAgentID: "document-summary", DraftAgentID: "handoff-draft",
+		ApproverID: "manager", ApprovalDeadline: time.Now().UTC().Add(time.Hour),
+		ModelRequestLimit: &limit, IdempotencyKey: key}
+}
+
+func ea7Dispatch(key string, summary bool) workflowDispatch {
+	body := workflowDispatch{WorkflowVersion: 7, IdempotencyKey: key}
+	if summary {
+		body.Input = json.RawMessage(`{"doc":"` + workflowFixtureSecret + `"}`)
+	}
+	return body
+}
+
+func ea7Read(f fixture, consumer, path string) workflowRun {
+	f.t.Helper()
+	return unpack[workflowRun](f.t, f.want(200, "GET", path, consumer, "alice", nil))
+}
+
+func ea7Admin(f fixture, code int, method, path, actor string, body any) wireResponse {
+	f.t.Helper()
+	res, err := f.exchange(method, path, "", "", body, func(r *http.Request) {
+		r.Header.Del("X-Test-Host-Session")
+		r.Header.Set("X-EA7-Actor", actor)
+	})
+	if err != nil || res.code != code {
+		f.t.Fatalf("%s %s as %s: got %d %s, want %d (%v)", method, path, actor, res.code, res.body, code, err)
+	}
+	return res
+}
+
+func ea7Claim(f fixture, code int, node, key, task string) assignment {
+	f.t.Helper()
+	out := f.want(code, "POST", "/nodes/workflow-fixture-node/claim", node, "", map[string]string{"request_id": key, "task_id": task})
+	if code != 200 {
+		return assignment{}
+	}
+	return unpack[map[string]assignment](f.t, out)["assignment"]
+}
+
+func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
+	f, shutdown, consumer, node := ea7Fixtures(t)
+	secondInstance := f
+	var shutdownSecond func()
+	secondInstance.base, shutdownSecond = startEA7(f)
+	body := ea7StartBody("handoff-start", "qa")
+	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", body))
+	replay := unpack[workflowRun](t, secondInstance.want(200, "POST", "/workflow-runs", consumer, "alice", body))
+	if replay.ID != run.ID || replay.ParentTaskID != run.ParentTaskID || run.Status != "ready" {
+		t.Fatalf("unexpected workflow admission or replay: %+v %+v", run, replay)
+	}
+	path := "/workflow-runs/" + run.ID
+	admin := "/admin" + path
+	summaryPath, draftPath := path+"/steps/1/dispatch", path+"/steps/2/dispatch"
+	checkFault(t, f.want(409, "POST", draftPath, consumer, "alice", ea7Dispatch("early", false)), "invalid_state")
+	f.want(404, "POST", path+"/steps/3/dispatch", consumer, "alice", ea7Dispatch("nested", false))
+	f.want(409, "POST", "/tasks/"+run.ParentTaskID+"/resume", consumer, "alice",
+		map[string]any{"idempotency_key": "parent-resume", "input": nil})
+	ea7Claim(f, 204, node, "parent-claim", run.ParentTaskID)
+
+	type dispatchResult struct {
+		res wireResponse
+		err error
+	}
+	results := make(chan dispatchResult, 2)
+	summary := ea7Dispatch("summary-request", true)
+	for _, instance := range []fixture{f, secondInstance} {
+		go func() {
+			res, err := instance.exchange("POST", summaryPath, consumer, "alice", summary)
+			results <- dispatchResult{res, err}
+		}()
+	}
+	var taskID string
+	for range 2 {
+		result := <-results
+		if result.err != nil || result.res.code != 202 {
+			t.Fatalf("duplicate dispatch failed: %+v", result)
+		}
+		got := unpack[workflowRun](t, result.res).Steps[0].TaskID
+		if got == "" || taskID != "" && taskID != got {
+			t.Fatalf("workflow replay dispatched two tasks: %q and %q", taskID, got)
+		}
+		taskID = got
+	}
+	tasks := unpack[map[string][]Task](t, f.want(200, "GET", "/admin/tasks", testAdmin, "", nil))
+	if len(tasks["tasks"]) != 2 {
+		t.Fatalf("expected only the parent and one summary task: %+v", tasks)
+	}
+	changed := summary
+	changed.Input = json.RawMessage(`{"doc":"changed"}`)
+	checkFault(t, f.want(409, "POST", summaryPath, consumer, "alice", changed), "idempotency_conflict")
+	f.want(409, "POST", summaryPath, consumer, "alice", ea7Dispatch("second-summary", true))
+
+	a := ea7Claim(f, 200, node, "summary-claim", taskID)
+	if a.UserID != "alice" || a.WorkspaceID != "qa" || len(a.Tools) != 0 || a.ModelRequests != 1 {
+		t.Fatalf("summary did not inherit/narrow the parent lease scope: %+v", a)
+	}
+	p := unpack[Project](t, f.want(200, "GET", "/admin/projects/alpha", testAdmin, "", nil))
+	if p.ModelRequestsReserved != 1 {
+		t.Fatalf("summary bypassed the project reservation: %+v", p)
+	}
+	f.finish(200, "workflow-fixture-node", node, a, "waiting_input", "fixture:request-for-details")
+	approval := map[string]int64{"workflow_version": 7, "approval_version": 2}
+	ea7Admin(f, 409, "POST", admin+"/approval", "manager", approval)
+	resume := map[string]any{"idempotency_key": "supplement", "input": "synthetic supplement"}
+	f.want(404, "POST", "/tasks/"+taskID+"/resume", consumer, "manager", resume)
+	ea7Admin(f, 401, "POST", "/tasks/"+taskID+"/resume", "manager", resume)
+	f.want(202, "POST", "/tasks/"+taskID+"/resume", consumer, "alice", resume)
+	f.want(202, "POST", "/tasks/"+taskID+"/resume", consumer, "alice", resume)
+	a = ea7Claim(f, 200, node, "summary-after-supplement", taskID)
+	f.finish(200, "workflow-fixture-node", node, a, "succeeded", "fixture:summary")
+
+	shutdown()
+	shutdownSecond()
+	f.base, shutdown = startEA7(f)
+	run = ea7Read(f, consumer, path)
+	if run.Status != "waiting_approval" || run.Approval.Version != 2 || run.Steps[0].TaskID != taskID {
+		t.Fatalf("workflow state did not survive restart: %+v", run)
+	}
+	cutoff := time.Now().UTC().Truncate(time.Microsecond)
+	f.want(200, "POST", "/admin/retention/purge", testAdmin, "",
+		map[string]any{"scope": Scope{"alpha", "qa"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
+	if f.task(consumer, taskID).ResultRef != "fixture:summary" {
+		t.Fatal("E3 retention removed the summary needed for an open run")
+	}
+	ea7Admin(f, 403, "POST", admin+"/approval", "alice", approval)
+	ea7Admin(f, 403, "POST", admin+"/approval", "other-manager", approval)
+	ea7Admin(f, 403, "POST", admin+"/approval", "no-permission", approval)
+	ea7Admin(f, 404, "POST", admin+"/approval", "wrong-scope", approval)
+	f.want(403, "POST", admin+"/approval", testAdmin, "", approval)
+	checkFault(t, ea7Admin(f, 409, "POST", admin+"/approval", "manager",
+		map[string]int64{"workflow_version": 7, "approval_version": 1}), "version_conflict")
+	for range 2 {
+		confirmed := unpack[workflowRun](t, ea7Admin(f, 200, "POST", admin+"/approval", "manager", approval))
+		if confirmed.Approval.Status != "approved" || confirmed.Status != "approved" {
+			t.Fatalf("approval not saved: %+v", confirmed)
+		}
+	}
+	f.want(400, "POST", draftPath, consumer, "alice", ea7Dispatch("injected-draft", true))
+	draft := ea7Dispatch("draft-request", false)
+	run = unpack[workflowRun](t, f.want(202, "POST", draftPath, consumer, "alice", draft))
+	draftID := run.Steps[1].TaskID
+	if run.Reconciliation != "not_dispatched" {
+		t.Fatalf("queued draft entered reconciliation: %+v", run)
+	}
+	b := ea7Claim(f, 200, node, "draft-claim", draftID)
+	input := unpack[map[string]string](t, wireResponse{body: b.Input})
+	if b.UserID != "alice" || b.WorkspaceID != "qa" || b.ModelRequests != 1 ||
+		input["prior_task_id"] != taskID || input["prior_result_ref"] != "fixture:summary" {
+		t.Fatalf("draft was not bound to the approved summary/identity: %+v", b)
+	}
+
+	// Cancel after committing the worker lease. Cancellation can't establish the domain outcome.
+	f.want(200, "POST", "/tasks/"+run.ParentTaskID+"/cancel", consumer, "alice", nil)
+	run = ea7Read(f, consumer, path)
+	if run.Status != "cancelled" || run.Reconciliation != "pending_host" || run.Steps[1].Status != "cancelling" {
+		t.Fatalf("cancel lost the potentially sent draft: %+v", run)
+	}
+	f.finish(200, "workflow-fixture-node", node, b, "cancelled", "")
+	report := workflowReport{7, "draft-unknown", draftID, b.AttemptID, "unknown"}
+	f.want(404, "POST", path+"/reports", consumer, "manager", report)
+	bad := report
+	bad.AttemptID = a.AttemptID
+	checkFault(t, f.want(409, "POST", path+"/reports", consumer, "alice", bad), "invalid_state")
+	f.want(200, "POST", path+"/reports", consumer, "alice", report)
+	f.want(200, "POST", path+"/reports", consumer, "alice", report)
+	shutdown()
+	f.base, _ = startEA7(f)
+	run = ea7Read(f, consumer, path)
+	if run.Reconciliation != "unknown" {
+		t.Fatalf("host's unresolved report was lost on restart: %+v", run)
+	}
+	report.Outcome = "applied"
+	checkFault(t, f.want(409, "POST", path+"/reports", consumer, "alice", report), "idempotency_conflict")
+	report.EventID = "draft-reconciled"
+	run = unpack[workflowRun](t, f.want(200, "POST", path+"/reports", consumer, "alice", report))
+	if run.Status != "cancelled" || run.Reconciliation != "applied" {
+		t.Fatalf("host reconciliation changed execution state or didn't persist: %+v", run)
+	}
+	replay = unpack[workflowRun](t, f.want(202, "POST", draftPath, consumer, "alice", draft))
+	if replay.Steps[1].TaskID != draftID {
+		t.Fatalf("draft was reissued after cancellation: %+v", replay)
+	}
+	f.want(409, "POST", draftPath, consumer, "alice", ea7Dispatch("new-draft", false))
+
+	visible := ea7Admin(f, 200, "GET", admin, "operator", nil)
+	for _, sensitive := range []string{workflowFixtureSecret, "fixture:summary", "manager", "alice", "summary-request", "draft-reconciled"} {
+		if strings.Contains(string(visible.body), sensitive) {
+			t.Fatalf("unsafe run projection exposed %q", sensitive)
+		}
+	}
+	ea7Admin(f, 403, "GET", admin, "auditor", nil)
+	ea7Admin(f, 404, "GET", admin+"?project_id=alpha&workspace_id=ops", "operator", nil)
+	f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("other-run", "ops"))
+	page := unpack[map[string][]workflowRun](t, ea7Admin(f, 200, "GET", "/admin/workflow-runs", "operator", nil))
+	if len(page["runs"]) != 1 || page["runs"][0].ID != run.ID {
+		t.Fatalf("scoped run list exposed another workspace: %+v", page)
+	}
+	events := ea7Admin(f, 200, "GET", "/admin/audit/events?action=workflow.approve&outcome=ok", "auditor", nil)
+	audit := unpack[auditEventPage](t, events)
+	if len(audit.Events) != 1 || !strings.Contains(string(events.body), `"id":"manager"`) ||
+		!strings.Contains(string(events.body), run.ParentTaskID) || strings.Contains(string(events.body), workflowFixtureSecret) {
+		t.Fatalf("expected one scoped named approval audit event: %s", events.body)
+	}
+}
+
+func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
+	f, _, consumer, node := ea7Fixtures(t)
+	noExpansion := ea7StartBody("widened", "qa")
+	noExpansion.ParentAgentID = "document-summary"
+	noExpansion.ModelRequestLimit = new(int64)
+	*noExpansion.ModelRequestLimit = 1
+	checkFault(t, f.want(403, "POST", "/workflow-runs", consumer, "alice", noExpansion), "policy_denied")
+	over := ea7StartBody("cap", "qa")
+	*over.ModelRequestLimit = 1
+	checkFault(t, f.want(409, "POST", "/workflow-runs", consumer, "alice", over), "model_budget_exhausted")
+	self := ea7StartBody("self", "qa")
+	self.ApproverID = "alice"
+	f.want(403, "POST", "/workflow-runs", consumer, "alice", self)
+
+	start := func(key string) workflowRun {
+		return unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody(key, "qa")))
+	}
+	dispatch := func(run workflowRun, step string, key string) workflowRun {
+		return unpack[workflowRun](t, f.want(202, "POST", "/workflow-runs/"+run.ID+"/steps/"+step+"/dispatch",
+			consumer, "alice", ea7Dispatch(key, step == "1")))
+	}
+	cancelled := dispatch(start("queued-cancel"), "1", "summary")
+	f.want(200, "POST", "/tasks/"+cancelled.ParentTaskID+"/cancel", consumer, "alice", nil)
+	ea7Claim(f, 204, node, "cancelled-claim", cancelled.Steps[0].TaskID)
+	state := ea7Read(f, consumer, "/workflow-runs/"+cancelled.ID)
+	if state.Status != "cancelled" || state.Steps[0].Status != "cancelled" || state.Reconciliation != "not_dispatched" {
+		t.Fatalf("queued summary was not stopped by parent cancellation: %+v", state)
+	}
+	checkFault(t, f.want(409, "POST", "/workflow-runs/"+state.ID+"/steps/2/dispatch", consumer, "alice",
+		ea7Dispatch("blocked-draft", false)), "invalid_state")
+
+	expiring := dispatch(start("approval-expiry"), "1", "summary")
+	a := ea7Claim(f, 200, node, "expiry-claim", expiring.Steps[0].TaskID)
+	f.finish(200, "workflow-fixture-node", node, a, "succeeded", "fixture:expired-summary")
+	db, err := sql.Open("postgres", f.config.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`UPDATE gateway_workflow_runs SET approval_deadline=clock_timestamp()-interval '1 second'
+		WHERE id=$1`, expiring.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkFault(t, ea7Admin(f, 409, "POST", "/admin/workflow-runs/"+expiring.ID+"/approval", "manager",
+		map[string]int64{"workflow_version": 7, "approval_version": 1}), "workflow_expired")
+	state = ea7Read(f, consumer, "/workflow-runs/"+expiring.ID)
+	if state.Status != "expired" || state.Approval.Status != "expired" {
+		t.Fatalf("expiry not preserved: %+v", state)
+	}
+
+	budget := ea7StartBody("no-extra-resumes", "qa")
+	*budget.ModelRequestLimit = 2
+	lowered := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", budget))
+	lowered = dispatch(lowered, "1", "summary")
+	a = ea7Claim(f, 200, node, "budget-claim", lowered.Steps[0].TaskID)
+	f.finish(200, "workflow-fixture-node", node, a, "waiting_input", "fixture:budget")
+	checkFault(t, f.want(409, "POST", "/tasks/"+a.TaskID+"/resume", consumer, "alice",
+		map[string]any{"idempotency_key": "over-budget", "input": "extra"}), "model_budget_exhausted")
+
+	stale := dispatch(start("changed-release"), "1", "summary")
+	f.want(200, "PATCH", "/admin/company-agents/handoff-draft", testAdmin, "", map[string]string{"name": "Draft revision 2"})
+	ea7Claim(f, 204, node, "stale-child", stale.Steps[0].TaskID)
+	checkFault(t, f.want(409, "POST", "/workflow-runs/"+stale.ID+"/steps/2/dispatch", consumer, "alice",
+		ea7Dispatch("stale-draft", false)), "version_conflict")
+
+	offline := dispatch(start("worker-offline"), "1", "summary")
+	a = ea7Claim(f, 200, node, "offline-summary-claim", offline.Steps[0].TaskID)
+	f.finish(200, "workflow-fixture-node", node, a, "succeeded", "fixture:offline-summary")
+	path := "/workflow-runs/" + offline.ID
+	ea7Admin(f, 200, "POST", "/admin"+path+"/approval", "manager",
+		map[string]int64{"workflow_version": 7, "approval_version": 1})
+	offline = dispatch(offline, "2", "draft")
+	draft := ea7Claim(f, 200, node, "offline-draft-claim", offline.Steps[1].TaskID)
+	if _, err := db.Exec(`UPDATE gateway_attempts SET expires_at=clock_timestamp()-interval '1 second'
+		WHERE id=$1`, draft.AttemptID); err != nil {
+		t.Fatal(err)
+	}
+	state = ea7Read(f, consumer, path)
+	if state.Status != "cancelled" || state.ReasonCode != "lease_expired" || state.Reconciliation != "pending_host" {
+		t.Fatalf("lost draft lease did not preserve reconciliation evidence: %+v", state)
+	}
+	state = unpack[workflowRun](t, f.want(200, "POST", path+"/reports", consumer, "alice",
+		workflowReport{7, "fenced-draft", draft.TaskID, draft.AttemptID, "not_applied"}))
+	if state.Reconciliation != "not_applied" {
+		t.Fatalf("host could not confirm the missing draft: %+v", state)
+	}
+	ea7Claim(f, 204, node, "offline-draft-retry", draft.TaskID)
+}
+
+func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
+	f, _, consumer, node := ea7Fixtures(t)
+	var providerCalls int
+	var providerMu sync.Mutex
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		providerMu.Lock()
+		providerCalls++
+		providerMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)
+	}))
+	defer provider.Close()
+	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
+		"name": "Fixture model", "model": "fixture", "enabled": true, "endpoint": provider.URL, "credential": "fixture-ea7-key",
+	}))
+	ea5Price(t, f, model, routeGateway, "TWD", "", 1, time.Now().UTC().Add(-time.Hour), "10", "10")
+	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "100")
+	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("success", "qa")))
+	path := "/workflow-runs/" + run.ID
+	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/1/dispatch", consumer, "alice", ea7Dispatch("summary", true)))
+	summary := ea7Claim(f, 200, node, "successful-summary", run.Steps[0].TaskID)
+	call := func(code int, a assignment, callID string) wireResponse {
+		return f.want(code, "POST", "/nodes/workflow-fixture-node/attempts/"+a.AttemptID+"/model", node, "",
+			modelCall{Version: a.LeaseVersion, RequestID: callID,
+				Request: json.RawMessage(`{"messages":[{"role":"user","content":"synthetic local input"}]}`)})
+	}
+	checkFault(t, call(409, summary, "blocked-summary-cost"), errCostBudget.Code)
+	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "150")
+	call(200, summary, "summary-cost")
+	f.finish(200, "workflow-fixture-node", node, summary, "succeeded", "fixture:document-summary")
+	ea7Admin(f, 200, "POST", "/admin"+path+"/approval", "manager",
+		map[string]int64{"workflow_version": 7, "approval_version": 1})
+	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "alice", ea7Dispatch("draft", false)))
+	draft := ea7Claim(f, 200, node, "successful-draft", run.Steps[1].TaskID)
+	checkFault(t, call(409, draft, "blocked-draft-cost"), errCostBudget.Code)
+	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "180")
+	call(200, draft, "draft-cost")
+	f.finish(200, "workflow-fixture-node", node, draft, "succeeded", "fixture:handoff-draft")
+	run = ea7Read(f, consumer, path)
+	if run.Status != "succeeded" || run.Reconciliation != "pending_host" ||
+		f.task(consumer, draft.TaskID).ResultRef != "fixture:handoff-draft" {
+		t.Fatalf("draft did not finish or incorrectly implied the domain outcome: %+v", run)
+	}
+	run = unpack[workflowRun](t, f.want(200, "POST", path+"/reports", consumer, "alice",
+		workflowReport{7, "confirmed-draft", draft.TaskID, draft.AttemptID, "applied"}))
+	if run.Status != "succeeded" || run.Reconciliation != "applied" {
+		t.Fatalf("unexpected successful run after reconciliation: %+v", run)
+	}
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	if providerCalls != 2 {
+		t.Fatalf("E5 cost budget should allow only two accounted calls, got %d", providerCalls)
+	}
+}
+
+func TestPostgresEA7WorkflowBrowser(t *testing.T) {
+	adminDir, python := os.Getenv("GATEWAY_TEST_EA7_ADMIN_DIR"), os.Getenv("GATEWAY_TEST_BROWSER_PYTHON")
+	if adminDir == "" || python == "" {
+		t.Skip("set GATEWAY_TEST_EA7_ADMIN_DIR to the built admin app and GATEWAY_TEST_BROWSER_PYTHON to Playwright Python")
+	}
+	if _, err := os.Stat(filepath.Join(adminDir, "index.html")); err != nil {
+		t.Fatal(err)
+	}
+	f, _, consumer, node := ea7Fixtures(t)
+	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("browser-run", "qa")))
+	path := "/workflow-runs/" + run.ID
+	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/1/dispatch", consumer, "alice", ea7Dispatch("browser-summary", true)))
+	summary := ea7Claim(f, 200, node, "browser-summary-claim", run.Steps[0].TaskID)
+	f.finish(200, "workflow-fixture-node", node, summary, "succeeded", "fixture:browser-summary")
+	ea7Admin(f, 200, "POST", "/admin"+path+"/approval", "manager",
+		map[string]int64{"workflow_version": 7, "approval_version": 1})
+	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "alice", ea7Dispatch("browser-draft", false)))
+	ea7Claim(f, 200, node, "browser-draft-claim", run.Steps[1].TaskID)
+	outside := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("browser-other", "ops")))
+
+	cfg := ea7AdminConfig()
+	cfg.BasePath = "/corgi"
+	app, err := OpenWithAdmin(context.Background(), f.config, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	mux := http.NewServeMux()
+	mux.Handle("/corgi/v1/", http.StripPrefix("/corgi", app.Handler()))
+	mux.Handle("/corgi/", http.StripPrefix("/corgi", http.FileServer(http.Dir(adminDir))))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "testdata/enterprise_ea7_browser.py", server.URL+"/corgi/", run.ID, outside.ID)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("EA7 Playwright: %v\n%s", err, output)
+	} else {
+		t.Logf("%s", output)
+	}
+}

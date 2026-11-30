@@ -29,6 +29,13 @@ type fixture struct {
 
 func postgresFixture(t *testing.T) fixture {
 	t.Helper()
+	f := newPostgresFixture(t)
+	f.base = f.start()
+	return f
+}
+
+func newPostgresFixture(t *testing.T) fixture {
+	t.Helper()
 	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("set GATEWAY_TEST_DATABASE_URL to a PostgreSQL test database")
@@ -61,7 +68,7 @@ func postgresFixture(t *testing.T) fixture {
 	params := dsn.Query()
 	params.Set("search_path", schema)
 	dsn.RawQuery = params.Encode()
-	f := fixture{t: t, config: Config{
+	return fixture{t: t, config: Config{
 		DatabaseURL: dsn.String(), AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 		Identity: func(r *http.Request) (Identity, error) {
@@ -71,8 +78,6 @@ func postgresFixture(t *testing.T) fixture {
 			return Identity{}, nil
 		},
 	}}
-	f.base = f.start()
-	return f
 }
 
 func (f fixture) start() string {

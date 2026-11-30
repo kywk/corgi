@@ -198,3 +198,83 @@ body { margin: 0; min-width: 320px; }
   border: 0; border-radius: 5px; color: var(--blue); background: transparent;
 }
 .login-secret button:hover { background: var(--subtle); }
+
+/* Enterprise scope and investigation use the same surface and accent as the legacy console. */
+.enterprise-page { display: grid; gap: 20px; min-inline-size: 0; }
+.enterprise-header {
+  position: sticky; inset-block-start: 0; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px;
+  padding: 12px 16px; border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--surface); overflow-wrap: anywhere;
+}
+.enterprise-console .ag-console-main { scroll-padding-block-start: 7rem; }
+.enterprise-deployment, .enterprise-identity > div { display: grid; gap: 2px; }
+.enterprise-deployment { align-self: center; }
+.enterprise-identity { display: flex; align-self: center; align-items: center; gap: 12px; }
+.enterprise-picker {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;
+  flex: 1 1 25rem; min-width: 0;
+}
+.enterprise-picker .ag-field { min-width: 0; }
+.enterprise-fixture {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 10px 16px; flex-basis: 100%;
+  padding-block-start: 10px; border-block-start: 1px solid var(--line);
+}
+.enterprise-nav-group { display: grid; gap: 4px; margin-block-end: 12px; }
+.enterprise-nav-group > span { padding-inline: 12px; color: var(--rail-muted); font-size: .75rem; }
+.enterprise-entry-links { margin: 0; padding-inline-start: 1.3rem; }
+.enterprise-entry-links li + li { margin-block-start: .35rem; }
+.enterprise-entry-links li :is(span, code) { margin-inline-start: .65rem; }
+.enterprise-filters { margin-block-end: 12px; }
+.enterprise-filters > .ag-field { min-width: 0; }
+.enterprise-filters > a { align-self: center; }
+.enterprise-task-reason, .enterprise-readiness, .enterprise-preflight {
+  padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle);
+}
+.enterprise-values {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 10px 18px;
+}
+.enterprise-values dt { color: var(--muted); font-size: .78rem; }
+.enterprise-values dd { overflow-wrap: anywhere; }
+.enterprise-diagnostics {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; align-items: start;
+}
+.enterprise-attempt, .enterprise-draft { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.enterprise-attempt > .enterprise-values, .enterprise-readiness > .enterprise-values { margin-block-start: 8px; }
+.enterprise-events, .enterprise-revisions { margin: 8px 0 0; padding-inline-start: 1.5rem; }
+.enterprise-events > li, .enterprise-revisions > li { padding: 8px 0; overflow-wrap: anywhere; }
+.enterprise-events > li + li, .enterprise-revisions > li + li { border-block-start: 1px solid var(--line); }
+.enterprise-event-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
+.enterprise-event-title time { color: var(--muted); font-size: .78rem; }
+.enterprise-revisions .button { margin-block-start: 6px; }
+.enterprise-audit-table .ag-table { min-width: 41rem; }
+.enterprise-diff-table .ag-table { min-width: 24rem; }
+.workflow-run-table { max-block-size: min(58vh, 32rem); }
+.workflow-run-table .ag-table { min-inline-size: 38rem; border-collapse: separate; border-spacing: 0; }
+.workflow-run-table thead { position: sticky; inset-block-start: 0; z-index: 2; }
+.workflow-run-table :is(thead th:first-child, tbody th) { position: sticky; inset-inline-start: 0; z-index: 1; }
+.workflow-run-table tbody th { max-inline-size: 12rem; white-space: normal; overflow-wrap: anywhere; }
+.workflow-step-table .ag-table { min-inline-size: 30rem; }
+.workflow-id { display: block; margin-block-start: .25rem; overflow-wrap: anywhere; }
+
+@media (max-width: 1040px) {
+  .enterprise-diagnostics { grid-template-columns: minmax(0, 1fr); }
+  .enterprise-header { position: static; }
+  .enterprise-console .ag-console-main { scroll-padding-block-start: 0; }
+}
+@media (max-width: 720px) {
+  .enterprise-page { gap: 16px; }
+  .enterprise-console .ag-console-nav { grid-auto-flow: column; }
+  .enterprise-nav-group { display: contents; }
+  .enterprise-nav-group > span { display: none; }
+  .enterprise-header { align-items: center; padding: 10px; }
+  .enterprise-picker { flex-basis: 100%; }
+  .enterprise-identity { justify-content: space-between; width: 100%; }
+}
+@media (pointer: coarse) {
+  .enterprise-console :is(.ag-input, .button, .ag-console-nav a, summary, .admin-check) { min-block-size: 44px; }
+}
+
+.enterprise-cost-details .ag-table { min-width: 58rem; }
+.enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
+.enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }

@@ -44,10 +44,28 @@ func run() error {
 			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
 		}
 	}
-	app, err := gateway.Open(ctx, gateway.Config{
-		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: os.Getenv("GATEWAY_ADMIN_TOKEN"),
+	var admin gateway.AdminConfig
+	if raw := os.Getenv("GATEWAY_ADMIN_CONFIG"); raw != "" {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if !strings.HasPrefix(strings.TrimSpace(raw), "{") || decoder.Decode(&admin) != nil ||
+			decoder.Decode(new(json.RawMessage)) != io.EOF {
+			return errors.New("GATEWAY_ADMIN_CONFIG must contain one valid admin configuration JSON object")
+		}
+	}
+	adminToken := os.Getenv("GATEWAY_ADMIN_TOKEN")
+	monitor, err := monitorSettings(os.Getenv("GATEWAY_METRICS_ADDR"), os.Getenv("GATEWAY_METRICS_TOKEN"), adminToken, admin)
+	if err != nil {
+		return err
+	}
+	openGateway := gateway.OpenWithAdmin
+	if monitor != nil {
+		openGateway = gateway.OpenWithMetrics
+	}
+	app, err := openGateway(ctx, gateway.Config{
+		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
-	})
+	}, admin)
 	if err != nil {
 		return err
 	}
@@ -73,13 +91,27 @@ func run() error {
 		mux.Handle("/", http.FileServer(http.Dir(dir)))
 		handler = mux
 	}
+	if prefix := app.AdminBasePath(); prefix != "" {
+		mux := http.NewServeMux()
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, handler))
+		mux.Handle("/", handler)
+		handler = mux
+	}
 	server := &http.Server{
 		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 75 * time.Second, IdleTimeout: 60 * time.Second,
 	}
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+	defer server.Close()
 	go func() { done <- server.ListenAndServe() }()
+	var metricsServer *http.Server
+	if monitor != nil {
+		metricsServer = monitor.server(app.MetricsHandler())
+		defer metricsServer.Close()
+		go func() { done <- metricsServer.ListenAndServe() }()
+		log.Printf("gateway: metrics listening on %s", monitor.addr)
+	}
 	log.Printf("gateway: listening on %s", addr)
 	select {
 	case err := <-done:
@@ -87,9 +119,10 @@ func run() error {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			return err
+		err := server.Shutdown(shutdown)
+		if metricsServer != nil {
+			err = errors.Join(err, metricsServer.Shutdown(shutdown))
 		}
-		return nil
+		return err
 	}
 }

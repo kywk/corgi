@@ -84,6 +84,8 @@
 
 並行的 MCP 呼叫仍須通過相同去重與租約檢查。轉接器須在開始領域操作前記錄已放行的 `call_id`，重送只對帳既有執行。續租與取消須能在領域操作進行中處理。
 
+外部轉接器的模型使用由宿主處理。管理端以外部 attempt 列示，token 與 provider 成本維持未知。含硬上限的 Project 依受管路由資格派工，外部轉接器的 `claim` 會收到 `empty`。[模型成本與預算](http-v1.md#模型成本預算與對帳)
+
 ## 錯誤與驗收範例
 
 未知 MCP 工具或無效 `tools/call` 封包以 JSON-RPC `-32602` 回應。已知工具的參數與執行錯誤以 `isError: true` 回應，`structuredContent` 為 `{"code":"…","retryable":false}`，並將相同 JSON 放入文字內容。`retryable: true` 允許在條件恢復後重送原內容。回應與 stderr 僅使用安全的錯誤碼與必要識別碼，省略憑證、授權標頭、配置與後端錯誤本文。

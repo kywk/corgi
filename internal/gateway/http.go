@@ -45,27 +45,39 @@ var (
 func invalid(message string) *apiError { return &apiError{400, "invalid_request", message} }
 
 type reply struct {
-	status int
-	body   any
-	cookie *http.Cookie
+	status   int
+	body     any
+	cookie   *http.Cookie
+	location string
 }
 
 func respond(status int, body any) reply { return reply{status: status, body: body} }
 
 type operation struct {
-	ctx     context.Context
-	tx      *sql.Tx
-	now     time.Time
-	request *http.Request
-	gateway *Gateway
-	host    Identity
-	actor   principal
-	event   AuditEvent
+	ctx       context.Context
+	tx        *sql.Tx
+	now       time.Time
+	request   *http.Request
+	gateway   *Gateway
+	host      principal
+	actor     principal
+	gate      Role
+	event     AuditEvent
+	taskEvent taskEventDetails
+	metrics   transactionMetrics
 }
 
 type endpoint func(*operation) (reply, error)
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.metrics != nil {
+		g.serveMeasured(w, r)
+		return
+	}
+	g.serveHTTP(w, r)
+}
+
+func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
 		g.handleA2A(w, r)
 		return
@@ -76,7 +88,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
 			original := r.Body
 			defer original.Close()
-			body, err := io.ReadAll(http.MaxBytesReader(w, original, requestLimit))
+			limitWriter := w
+			if measured, ok := w.(*metricResponse); ok {
+				limitWriter = measured.ResponseWriter
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(limitWriter, original, requestLimit))
 			if err != nil {
 				writeError(w, invalid("Could not read JSON body or body exceeds 1 MiB"))
 				return
@@ -97,11 +113,20 @@ func (g *Gateway) routes() {
 	})
 	g.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
 	g.route("POST /v1/admin/session", "", "session.login", login)
-	g.route("GET /v1/admin/session", RoleProjectAdmin, "", session)
-	g.route("DELETE /v1/admin/session", RoleProjectAdmin, "session.logout", logout)
+	g.route("GET /v1/admin/session", adminSession, "", session)
+	g.route("DELETE /v1/admin/session", adminSession, "session.logout", logout)
+	g.mux.HandleFunc("GET /v1/admin/session/oidc", g.startOIDC)
+	g.mux.HandleFunc("GET /v1/admin/session/oidc/callback", g.finishOIDC)
+	g.route("PUT /v1/admin/actors/{actor_id}/grant-revocations", RolePlatformAdmin, "auth.grant", setGrantRevocation)
+	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
+	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
+	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.projectRoutes()
 	g.companyAgentRoutes()
 	g.taskRoutes()
+	g.workflowRoutes()
+	g.enterpriseDiagnosticsRoutes()
+	g.costRoutes()
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
@@ -137,12 +162,15 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 		return reply{}, err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host}
+	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host, gate: role}
 	if role != "" {
 		op.actor, err = op.authenticate(role)
 		if err != nil {
 			return reply{}, err
 		}
+	}
+	if err := op.authorizeAdminPath(); err != nil {
+		return reply{}, err
 	}
 	if err := op.expire(); err != nil {
 		return reply{}, err
@@ -150,12 +178,19 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	op.event = AuditEvent{
 		At: now, Action: action, Outcome: "ok",
 		ProjectID: op.actor.ProjectID, UserID: op.actor.UserID, NodeID: op.actor.nodeID,
+		CredentialID: op.actor.credentialID,
+	}
+	if op.actor.Actor.ID != "" {
+		actor := op.actor.Actor
+		actor.Role = op.actor.Role
+		op.event.Actor = &actor
 	}
 	if action != "" {
 		if _, err := op.exec("SAVEPOINT gateway_operation"); err != nil {
 			return reply{}, err
 		}
 	}
+	metricsBeforeHandler := op.metrics
 	out, err := handle(&op)
 	if action != "" {
 		if err != nil {
@@ -166,6 +201,7 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 			if _, rollbackErr := op.exec("ROLLBACK TO SAVEPOINT gateway_operation"); rollbackErr != nil {
 				return reply{}, rollbackErr
 			}
+			op.metrics = metricsBeforeHandler
 			op.event.Outcome = fault.Code
 		}
 		if op.event.Action != "" {
@@ -176,7 +212,7 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	} else if err != nil {
 		return reply{}, err
 	}
-	if commitErr := tx.Commit(); commitErr != nil {
+	if commitErr := op.commit(); commitErr != nil {
 		return reply{}, commitErr
 	}
 	return out, err
@@ -197,6 +233,9 @@ func (op *operation) rows(query string, args ...any) (*sql.Rows, error) {
 func writeReply(w http.ResponseWriter, out reply) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if out.location != "" {
+		w.Header().Set("Location", out.location)
+	}
 	if out.cookie != nil {
 		http.SetCookie(w, out.cookie)
 	}

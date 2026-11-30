@@ -3,7 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
-COPY internal/gateway/ internal/gateway/
+COPY internal/ internal/
 COPY cmd/node/ cmd/node/
 COPY runtime/ runtime/
 COPY cmd/worker-mcp/ cmd/worker-mcp/
