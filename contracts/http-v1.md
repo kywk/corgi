@@ -1,10 +1,12 @@
 # Corgi HTTP v1
 
+機器可讀的 [OpenAPI 3.1 規格](openapi-v1.json)逐一記載 Go 註冊的 v1 操作、身分驗證、請求與回應。執行 `go test ./contracts` 可驗證路由覆蓋。Go `ServeMux` 的 HEAD 請求沿用 GET handler 的狀態與標頭，並省略回應本文。
+
 獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至宿主管理的 PostgreSQL 並於啟動套用遷移，以 `GATEWAY_ADMIN_TOKEN` 初始化平台管理身分，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, AdminToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。
 
 ## 通用格式與身分
 
-路徑皆位於 `/v1`。有 JSON body 的請求使用 `Content-Type: application/json`。識別碼為 1–128 個 ASCII 字元，由英數起首，可含英數、點、底線、冒號及連字號。時間使用 UTC RFC 3339。錯誤形狀為 `{"error":{"code":"not_found","message":"Resource not found"}}`，自動化依 `code` 判定。列舉回應使用具名陣列，空清單為 `[]`。
+路徑皆位於 `/v1`。有 JSON body 的請求使用 `Content-Type: application/json`，大小上限為 1 MiB。識別碼為 1–128 個 ASCII 字元，由英數起首，可含英數、點、底線、冒號及連字號。時間使用 UTC RFC 3339。錯誤形狀為 `{"error":{"code":"not_found","message":"Resource not found"}}`，自動化依 `code` 判定。列舉回應使用具名陣列，空清單為 `[]`。
 
 | 身分 | 憑證／授權 |
 | --- | --- |
@@ -44,7 +46,7 @@ Content-Type: application/json
 {"workspace_id":"qa","capability":"summarize","input":{"text":"example"},"tools":["records.read"],"idempotency_key":"order-1"}
 ```
 
-202 `{"task_id":"task-…"}`。以同一 key 提交其他 Project 的 Workspace 回 404。以同一 Project 的 key 替換使用者讀取此任務回 404。以同一使用者及冪等鍵修改輸入回 409。任務有模型時同時指定 `model_id` 與正整數 `model_requests`。任務缺可用模式時保留排隊。
+202 `{"task_id":"task-…"}`。以同一 key 提交其他 Project 的 Workspace 回 404。以同一 Project 的 key 替換使用者讀取此任務回 404。以同一使用者及冪等鍵修改輸入回 409。任務有模型時同時指定 `model_id` 與正整數 `model_requests`。暫無符合資格的執行節點時，任務保留在佇列。
 
 ## 節點與租約
 
@@ -52,14 +54,14 @@ Content-Type: application/json
 
 | 後綴 | JSON body | 成功回應 |
 | --- | --- | --- |
-| `/register` | `capabilities` (string[]), `ready_model_ids` (string[]), optional `draining` (bool) | 200 NodeHeartbeat |
-| `/heartbeat` | optional `draining`, `ready_model_ids`, `leases` (array of `{attempt_id,lease_version}`) | 200 NodeHeartbeat |
+| `/register` | 選用 `capabilities`、`ready_model_ids`（string[]，省略時清空）與 `draining`（bool，預設 `false`） | 200 NodeHeartbeat |
+| `/heartbeat` | 空 body，或包含選用的 `draining`、`ready_model_ids`、`leases`（`{attempt_id,lease_version}` 陣列） | 200 NodeHeartbeat |
 | `/claim` | `request_id` (穩定的冪等識別碼), optional `task_id` | 200 `{"assignment":Assignment}` 或 204 |
 | `/attempts/{attempt_id}/tool-grants` | `lease_version`, `call_id`, `tool_id`, `arguments` (JSON) | 200 ToolGrant |
 | `/attempts/{attempt_id}/model` | `lease_version`, `request_id`, `request` (OpenAI-compatible Chat Completions JSON；Gateway 決定 model 且只支援非串流) | 200 供應商的 JSON 回應 |
 | `/attempts/{attempt_id}/finish` | `lease_version`, `status` (`succeeded`, `failed`, `waiting_input`, `cancelled`), `reclaimed` (須為 true), optional `result_ref` | 200 Task |
 
-NodeHeartbeat 為 `{"agent":Agent,"assignments":[Assignment],"heartbeat_interval_seconds":10,"lease_ttl_seconds":30}`，間隔以伺服器實際回傳為準。Assignment 包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `project_id`, `workspace_id`, `user_id`, `capability`, `input`, `background`, `tools`, `policy_version`, `cancel_requested`，及適用時的 `reason_code`, `resume_input`, `prior_result_ref`, `model_id`, `model_requests`。節點以 attempt ID 保存本地執行／回收狀態並對帳。`register` 與 `heartbeat` 會回傳未回收的 assignment。需續租時送回目前正在管理的 leases。取消、授權撤銷或逾時後，Heartbeat 的該筆 assignment 指示 `cancel_requested:true`，並僅帶回對帳所需的身分與租約欄位。節點應停止工作及釋放程序後，以原 attempt/version 回 `cancelled`、`reclaimed:true`。
+NodeHeartbeat 為 `{"agent":Agent,"assignments":[Assignment],"heartbeat_interval_seconds":10,"lease_ttl_seconds":30}`，間隔以伺服器實際回傳為準。執行中的 Assignment 包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `project_id`, `workspace_id`, `user_id`, `capability`, `input`, `background`, `tools`, `policy_version` 與 `cancel_requested:false`，以及適用時的 `resume_input`, `prior_result_ref`, `model_id`, `model_requests`。節點以 attempt ID 保存本地執行／回收狀態並對帳。`register` 與 `heartbeat` 會回傳未回收的 assignment。需續租時送回目前正在管理的 leases。取消、授權撤銷或逾時後，該筆 assignment 只包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `cancel_requested:true` 與 `reason_code`。節點應停止工作及釋放程序後，以原 attempt/version 回 `cancelled`、`reclaimed:true`。
 
 省略 `task_id` 時，Gateway 依入列順序挑選符合 Workspace、政策、能力、模型就緒、模型請求額度及實體／Project 席位的任務。資源池須同時符合提交快照與現行政策。指定 `task_id` 時，候選限該任務，套用相同的授權、就緒與席位檢查。宿主後端驗證其呼叫者與 Workspace，依該身分可領的隊列選擇候選，再以自己的節點憑證接單。指定任務不可派、超出節點範圍或無法查到時都回 204。節點憑證由宿主後端保管，MCP token 由宿主驗證。
 
@@ -98,31 +100,31 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 
 ## 管理登入與設定
 
-同源瀏覽器可用 `POST /admin/session` 與 `{"admin_token":"…" }` 登入。回 200 `{"role":"platform_admin"}` 與 HttpOnly、SameSite=Strict 的 `gateway_admin_session` cookie（HTTPS 下加 Secure），session 存續 8 小時。`GATEWAY_ADMIN_ORIGIN` 可指定管理頁在瀏覽器中的 origin，格式為 `scheme://host[:port]`。GET 同路徑確認登入，DELETE 登出回 204。管理 cookie 只供管理路徑。CLI 及宿主後端可使用管理 Bearer。
+同源瀏覽器可用 `POST /admin/session` 與 `{"admin_token":"…"}` 登入。回 200 `{"role":"platform_admin"}` 與 HttpOnly、SameSite=Strict 的 `gateway_admin_session` cookie，session 存續 8 小時。請求使用 TLS 或管理 origin 設為 HTTPS 時加上 Secure。`GATEWAY_ADMIN_ORIGIN` 可指定管理頁在瀏覽器中的 origin，格式為 `scheme://host[:port]`。登入或使用管理 cookie 時，若帶 `Origin` 標頭，須與管理 origin 相符。GET 同路徑回傳目前角色，DELETE 登出回 204 並清除管理 cookie。管理 cookie 只供管理路徑。CLI 及宿主後端可使用管理 Bearer。
 
 管理路徑皆以 `/admin` 開頭。
 
 | 方法與後綴 | Body／參數 | 成功回應 |
 | --- | --- | --- |
-| GET `/projects` | | 200 `{"projects":[Project]}` |
+| GET `/projects` | 選用 `project_id` | 200 `{"projects":[Project]}` |
 | POST `/projects` | `id`, `name`, optional `background`, `limits`, `policy` | 201 Project |
 | GET `/projects/{project_id}` | | 200 Project |
 | PATCH `/projects/{project_id}` | optional `name`, `background` | 200 Project |
 | GET `/projects/{project_id}/workspaces` | | 200 `{"workspaces":[Workspace]}` |
 | PUT `/projects/{project_id}/workspaces/{workspace_id}` | `name`, `enabled` | 200 Workspace |
 | PUT `/projects/{project_id}/policy` | `expected_version`, `policy`, optional `limits` (平台管理專用) | 200 Project |
-| GET/POST `/projects/{project_id}/keys` | POST `name`, optional `role` (`project` default／`project_admin`), `workspace_ids` | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
+| GET/POST `/projects/{project_id}/keys` | POST `name`，選用 `role`（預設 `project`，也可指定 `project_admin`）。`project` 須提供非空的 `workspace_ids`，`project_admin` 提供空陣列或省略 | 200 `{"keys":[Key]}`／201 `{"key":Key,"token":"…"}` |
 | POST `/projects/{project_id}/keys/{key_id}/rotate` | 空 body 或 `{}` | 201 `{"key":Key,"token":"…"}` |
 | DELETE `/projects/{project_id}/keys/{key_id}` | | 204 |
 | GET `/projects/{project_id}/models` | | 200 `{"models":[Model]}` |
 | PUT `/projects/{project_id}/models/{model_id}` | `name`, `endpoint` (Chat Completions URL), `model` (供應商名稱), `enabled`, optional `credential` (更新時省略則沿用，空字串清除) | 200 Model |
 | GET `/nodes` | | 200 `{"nodes":[Node]}` |
-| POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity` (正整數), `project_ids` | 201 `{"node":Node,"token":"…"}` |
-| PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`, `project_ids`, optional `enabled` | 200 Node |
+| POST `/nodes` | `id`, `name`, `kind`, `mode`, `pool_id`, `capacity`（正整數），選用 `project_ids`（預設空陣列）與 `enabled`（預設 `true`） | 201 `{"node":Node,"token":"…"}` |
+| PUT `/nodes/{node_id}` | `name`, `kind`, `mode`, `pool_id`, `capacity`，選用 `project_ids`（省略時清空）、`enabled`（省略時維持原設定）與 `id`（非空時須與 `node_id` 相同） | 200 Node |
 | GET `/resource-pools/{pool_id}` | 平台管理專用 | 200 ResourcePool |
 | PUT `/resource-pools/{pool_id}` | `{"capacity":1}`，平台管理專用 | 200 ResourcePool |
-| GET `/tasks` | 選用 `project_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[Task],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
-| GET `/tasks/{id}` | 選用 `project_id` | 200 Task |
+| GET `/tasks` | 選用 `project_id`、`status`、`q`、`limit`、`cursor` | 200 `{"tasks":[AdminTask],"next_cursor":"…"}`，有下一頁時才回傳 `next_cursor` |
+| GET `/tasks/{id}` | 選用 `project_id` | 200 AdminTask |
 | GET `/audit?project_id=…&after_id=…&limit=…` | 游標為前頁最後一筆的數字 ID，limit 預設 50、上限 200 | 200 `{"events":[AuditEvent]}` |
 
 Workspace 與模型的 PUT 可加上 `If-None-Match: *` 限定只新增。建立成功回 200，同一 Project 內的目標已存在時回 412 `already_exists`。省略此標頭時，PUT 可依 ID 新增或更新。
@@ -149,7 +151,7 @@ Workspace 為 `{id,project_id,name,enabled}`，不同 Project 可使用同一 ID
 
 `status` 精確比對任務狀態。`q` 去除前後空白後，以不分大小寫的子字串比對 `task_id`、`capability`、`workspace_id`、`project_id`、`attempt.node_id` 或 `reason_code`（含即時計算的排隊原因）。無效的 `limit`、`cursor`、`status` 或 `q` 回 400 `invalid_request`。
 
-清單與明細皆依 Project 授權。平台管理者可跨 Project 查詢或用 `project_id` 限縮範圍，Project 管理者限所屬 Project。明細依任務 ID 查單筆，查無或超出 Project 範圍回 404 `not_found`。清單與明細僅回傳任務中繼資料，`result_ref` 由原使用者透過消費端 API 查詢。
+清單與明細皆依 Project 授權。平台管理者可跨 Project 查詢或用 `project_id` 限縮範圍，Project 管理者限所屬 Project。明細依任務 ID 查單筆，查無或超出 Project 範圍回 404 `not_found`。AdminTask 包含 Task 的中繼資料並省略 `result_ref`。原使用者可透過消費端 API 查詢結果參照。
 
 ### 實體資源池上限
 
