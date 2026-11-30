@@ -8,7 +8,7 @@ body { margin: 0; min-width: 320px; }
 .admin-tabs a { color: var(--muted); padding: 8px 4px 10px; text-decoration: none; border-block-end: 2px solid transparent; }
 .admin-tabs a[aria-current="page"] { border-color: var(--blue); color: var(--blue); font-weight: 700; }
 .admin-split { display: grid; grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); align-items: start; gap: 16px; }
-.admin-form { max-width: 540px; }
+.admin-form { max-width: 540px; overflow-wrap: anywhere; }
 .admin-form-wide { max-width: none; }
 .admin-fields, .admin-options { border: 0; margin: 0; padding: 0; min-width: 0; }
 .admin-options { display: grid; gap: 4px; }
@@ -159,6 +159,8 @@ body { margin: 0; min-width: 320px; }
   .ag-page-header { padding-bottom: 14px; }
   .admin-identity button { min-width: 44px; }
   .ag-console .button.compact { min-height: 44px; }
+  .ag-ui .admin-assignment-table .ag-table { min-width: 0; }
+  .admin-assignment-table .ag-table :is(th, td) { padding-inline: 8px; }
   .project-toolbar { padding: 12px; }
 }
 .project-search input {
