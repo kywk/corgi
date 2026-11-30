@@ -23,6 +23,19 @@ func TestChatWorkerRequiresSnapshotAndCurrentToolAuthorization(t *testing.T) {
 				if err := json.NewDecoder(req.Body).Decode(&body); err != nil || len(body.Request.Tools) != 1 || body.Request.Tools[0].Function.Name != "read_note" {
 					t.Errorf("model did not receive only its permitted tools: %v", err)
 				}
+				messages := body.Request.Messages
+				if len(messages) != 2 || messages[0].Role != "system" || messages[0].Content == nil ||
+					!strings.Contains(*messages[0].Content, "Use the platform workflow.") || messages[1].Role != "user" || messages[1].Content == nil {
+					t.Fatalf("model did not receive the task harness: %+v", messages)
+				}
+				var context struct {
+					DomainInstructions string   `json:"domain_instructions"`
+					Skills             []string `json:"skills"`
+				}
+				if json.Unmarshal([]byte(*messages[1].Content), &context) != nil ||
+					context.DomainInstructions != "Use the local terminology." || len(context.Skills) != 1 || context.Skills[0] != "summarize" {
+					t.Errorf("model did not receive the task customization: %+v", context)
+				}
 				return respond(200, map[string]any{"choices": []any{map[string]any{
 					"finish_reason": "tool_calls", "message": map[string]any{
 						"role": "assistant", "tool_calls": []any{map[string]any{
@@ -47,6 +60,7 @@ func TestChatWorkerRequiresSnapshotAndCurrentToolAuthorization(t *testing.T) {
 			_, err = worker(context.Background(), Assignment{
 				Lease: Lease{AttemptID: "attempt", LeaseVersion: 2}, Input: json.RawMessage(`{"task":"read"}`),
 				Tools: []string{"notes.read"}, ModelID: "model", ModelRequests: 2,
+				Harness: "Use the platform workflow.", DomainInstructions: "Use the local terminology.", Skills: []string{"summarize"},
 			})
 			if err == nil || name == "read_note" && (grants != 1 || !hasCode(err, "policy_denied")) || name != "read_note" && grants != 0 {
 				t.Fatalf("unexpected authorization outcome: %d grants, error %v", grants, err)
