@@ -325,6 +325,14 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
+#### 目前配置與任務快照
+
+`GET /v1/admin/tasks/{id}/agent-configuration` 開放平台與 Project 管理者。選用 `project_id` 與 `workspace_id`，指定 Workspace 時須同時指定 Project。依任務本身的 Project、Workspace 與當次有效管理 grant 限域。角色不符回 403 `forbidden`。超出授權範圍、查詢範圍與任務不符或任務不存在均回 404 `not_found`。
+
+回應包含 `task_id`、`project_id`、`workspace_id`、已記錄的 `agent_id`、UTC `submitted_at` 與 `observed_at`。`snapshot` 取自送件時保存的配置，舊任務可能為 `null`。`current` 取同一 Workspace 內同一 Agent 的目前分配與公司設定，包含目前政策版本、Agent 啟用狀態、委派及 Skill 繼承狀態。無對應分配時為 `null`。現行版本有發布紀錄時附 `agent_published_at` 與 `assignment_published_at`。`submitted_policy_version` 為任務保存的政策版本。無可確認的 Agent 或分配 revision 時省略該版本。
+
+配置欄位包含能力、模型路由與 ID、模型請求上限、工具、有效 Skill 與每筆成功任務的費率。費率沿用 `AgentPricing`，按各自幣別表示。Harness 與領域指示只提供是否已設定。任務內容依保留政策清理後標記 `snapshot_purged: true`，快照保留版本、模型中繼資料與費率。工具與 Skill 未保存時為 `null`，已知零項為空陣列。參考目前配置時，送件授權與派工就緒狀態仍依各自檢查點判定。
+
 ### 管理工作流檢視
 
 `GET /v1/admin/workflow-runs` 回 200 `{"runs":[…]}`，`GET /v1/admin/workflow-runs/{run_id}` 回 200 WorkflowRun。平台管理者、專案管理者和值班者都依當前 Project／Workspace grant 查詢。兩個入口都可選用 `project_id` 與 `workspace_id`，指定 Workspace 時須一起指定 Project。清單先限域再按 `created_at` 與 `run_id` 遞減排序。可使用 `limit` 取最近 1–200 筆，預設 50。明細跨域或不存在回 404，角色不符回 403。

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { formatAgentPrice } from '../agent-pricing';
 import { AdminError, describeAdminError } from '../api';
 import type { WorkspaceAgentAssignment } from '../api';
 import { AssignmentDelegationField, CustomizeAgentForm } from '../assignment-form';
 import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
-import { adminHref, agentSelectionHref, projectHref, scopeQuery, useRoute } from '../routes';
+import { adminHref, agentSelectionHref, agentTaskHistoryHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
 import { AgentInspector } from './agent-inspector';
 import { AgentWorkbench, clearAgentWorkbench } from './agent-workbench';
@@ -243,9 +244,9 @@ function useWorkbenchRecovery(onAccessLost?: () => void) {
   }, [onAccessLost]);
 }
 
-export function GovernedCatalog({ catalog, governance, route, session, lifecycleFixtures, onAccessLost }: {
+export function GovernedCatalog({ catalog, governance, route, session, lifecycleFixtures, showTaskHistory, onAccessLost }: {
   catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
-  lifecycleFixtures?: EnterpriseResources['lifecycleFixtures'];
+  lifecycleFixtures?: EnterpriseResources['lifecycleFixtures']; showTaskHistory?: boolean;
   route: AdminRoute; session: ScopedSession; onAccessLost: () => void;
 }) {
   const agents = useAdminRead(catalog);
@@ -274,6 +275,7 @@ export function GovernedCatalog({ catalog, governance, route, session, lifecycle
       rows={agents.data?.map(item => ({ agent: item, revision: item.revision, secondary: <code>{item.capability}</code> }))}
       selectedId={selectedId} hrefFor={agentSelectionHref} releaseKey={releaseKey}
       inspector={selectedId ? <AgentInspector id={selectedId} agent={agent} backHref={agentSelectionHref()} backLabel="返回公司 Agent 目錄"
+        taskHistoryHref={showTaskHistory && agent && !releaseKey ? agentTaskHistoryHref(agent.id) : undefined}
         releaseOpen={Boolean(releaseKey)} releaseHref={releaseKey ? agentSelectionHref(selectedId) : releaseHref(target)}>
         {agent && !releaseKey ? <AgentLifecycle source={lifecycle} /> : null}
         {!agent && agents.data && !releaseKey ? <p>目前找不到這個 Agent。</p> : null}
@@ -334,6 +336,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
       selectedId={selectedId} hrefFor={id => agentSelectionHref(id, scope)} releaseKey={releaseKey}
       inspector={selectedId ? <AgentInspector id={selectedId} agent={selected?.agent} assignment={selected} scope={{ project, workspace }}
         backHref={projectHref(project, 'agents', workspace)} backLabel="返回 Agent 分配" sourceHref={sourceHref}
+        taskHistoryHref={resources.taskAgentConfiguration && selected && !releaseKey ? agentTaskHistoryHref(selected.agent_id, scope) : undefined}
         readDrafts={writable} releaseOpen={Boolean(releaseKey)}
         releaseHref={canInspect ? releaseKey ? agentSelectionHref(selectedId, scope) : releaseHref(target) : undefined} /> : undefined}
       release={releaseKey && canInspect ? <ReleaseWorkbench key={selectedId}
@@ -766,6 +769,8 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
   </div>;
 
   const publishedVersion = publication ?? (current?.revision === publishedRevision ? current : publishedRecord.data);
+  const currentPricing = current?.settings && 'pricing' in current.settings ? current.settings.pricing : undefined;
+  const draftPricing = draft?.settings && 'pricing' in draft.settings ? draft.settings.pricing : undefined;
   return <section className="release-draft" aria-labelledby={`${comparisonId}-title`}>
     <header className="release-draft-header">
       <div>
@@ -791,6 +796,14 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
     </> : null}
     {draft || editing ? <div className="release-review">
       <div className="release-comparison">
+        {draftPricing && !released ? <section className="release-surface" aria-labelledby={`${comparisonId}-pricing`}>
+          <h3 id={`${comparisonId}-pricing`}>每筆成功任務費率</h3>
+          <dl className="release-check-values">
+            <div><dt>目前費率</dt><dd>{!baseReady ? '待確認' : currentPricing ? formatAgentPrice(currentPricing)
+              : current && !current.deleted ? '未回報' : '尚無生效設定'}</dd></div>
+            <div><dt>草稿費率</dt><dd>{formatAgentPrice(draftPricing)}</dd></div>
+          </dl>
+        </section> : null}
         {localCandidate && draft ? <div className="release-feedback">
           <h3>本地輸入與最新草稿</h3>
           <p>目前是草稿第 {draft.draft_version} 版。請確認下列差異後再儲存，儲存後需重新預檢。</p>
@@ -939,7 +952,7 @@ function diffValue(value: unknown, field: string, exists = false): ReactNode {
     if (value.kind === 'free') return '免費';
     if (value.kind === 'fixed' && 'amount_minor' in value && 'currency' in value &&
       (typeof value.amount_minor === 'number' || typeof value.amount_minor === 'string') && typeof value.currency === 'string') {
-      return <><code>{value.currency} {value.amount_minor}</code>（最小貨幣單位）</>;
+      return formatAgentPrice({ kind: 'fixed', currency: value.currency, amount_minor: String(value.amount_minor) });
     }
   }
   return '設定已變更';

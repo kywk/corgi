@@ -98,6 +98,38 @@ export interface TaskDiagnostics {
   next_cursor?: string;
 }
 
+export interface TaskAgentSettings {
+  agent_revision?: number;
+  assignment_revision?: number;
+  capability: string;
+  model_id: CompanyAgentSettings['model_id'];
+  model_route: CompanyAgentSettings['model_route'];
+  model_requests: CompanyAgentSettings['model_requests'];
+  tools: string[] | null;
+  skills: string[] | null;
+  pricing: AgentPricing | null;
+  harness_configured?: boolean;
+  domain_instructions_configured?: boolean;
+}
+
+export interface TaskAgentConfiguration extends Required<AdminScope> {
+  task_id: string;
+  agent_id?: string;
+  submitted_at: string;
+  submitted_policy_version: number;
+  observed_at: string;
+  snapshot_purged: boolean;
+  snapshot: TaskAgentSettings | null;
+  current: (TaskAgentSettings & {
+    policy_version: number;
+    agent_published_at?: string;
+    assignment_published_at?: string;
+    agent_enabled: boolean;
+    allow_project_customization: boolean;
+    inherits_skills: boolean;
+  }) | null;
+}
+
 export interface AuditSearch extends AdminScope {
   query: string;
   action?: string;
@@ -364,6 +396,7 @@ export interface EnterpriseResources {
   tasks: (query: TaskPageQuery, signal: AbortSignal) => Promise<TaskPage>;
   task: (id: string, signal: AbortSignal, scope: AdminScope) => Promise<GatewayTask>;
   diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
+  taskAgentConfiguration?: (task: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfiguration>;
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
   costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   overview?: OverviewRead;

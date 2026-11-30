@@ -7,10 +7,11 @@ import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '.
 import { taskReasons, taskStatusLabels } from '../operations';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
-import { auditRoles, hasGrant, taskRoles } from './model';
+import { auditRoles, hasGrant, managementRoles, taskRoles } from './model';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
 import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
+import { TaskAgentConfigurationPage } from './task-agent-configuration';
 
 const pageSize = 50;
 const pollMs = 3000;
@@ -106,19 +107,23 @@ function taskQuery(query: URLSearchParams) {
   };
 }
 
-export function DiagnosticsPage({ resources, route, scope, policyAccess, onAccessLost }: {
-  resources: EnterpriseResources; route: AdminRoute; scope: AdminScope;
-  policyAccess: (project: string) => boolean; onAccessLost: () => void;
+export function DiagnosticsPage({ resources, route, scope, session, onAccessLost }: {
+  resources: EnterpriseResources; route: AdminRoute; scope: AdminScope; session: ScopedSession; onAccessLost: () => void;
 }) {
   const focusTask = useRef<string | null>(null);
   const filters = taskQuery(route.query);
   const projectId = scope.project_id;
   const workspaceId = scope.workspace_id;
   const shared = { ...scopedQuery(scope), ...filters };
-  const listHref = adminHref('tasks', { query: { ...shared, cursor: route.query.get('cursor') ?? undefined } });
+  const cursor = route.query.get('cursor') ?? undefined;
+  const traceCursor = route.query.get('trace_cursor') ?? undefined;
+  const listHref = adminHref('tasks', { query: { ...shared, cursor } });
+  if (route.id && route.detail === 'agent-configuration') return <TaskAgentConfigurationPage key={route.id} id={route.id} scope={scope}
+    readConfiguration={resources.taskAgentConfiguration} onAccessLost={onAccessLost}
+    taskHref={adminHref('tasks', { id: route.id, query: { ...shared, cursor, trace_cursor: traceCursor } })} />;
   if (route.id) return <TaskDetail key={route.id} id={route.id} project={projectId} workspace={workspaceId}
-    resources={resources} onAccessLost={onAccessLost} policyAccess={policyAccess} listHref={listHref} query={shared}
-    cursor={route.query.get('trace_cursor') ?? undefined} listCursor={route.query.get('cursor') ?? undefined} />;
+    resources={resources} onAccessLost={onAccessLost} session={session} listHref={listHref} query={shared}
+    cursor={traceCursor} listCursor={cursor} />;
   return <TaskList key={JSON.stringify(filters)} project={projectId} workspace={workspaceId} resources={resources}
     filters={filters} cursor={route.query.get('cursor') ?? undefined} focusTask={focusTask} onAccessLost={onAccessLost} />;
 }
@@ -148,6 +153,9 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
     <OverviewBackLink href={returnTo} />
     <PageHeader title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。"
       actions={<Button disabled={result.loading} onClick={result.reload}>重新整理任務</Button>} />
+    {agentId && view !== 'statistics' ? <p className="ag-hint">Agent <code>{agentId}</code> · <a href={adminHref('tasks', {
+      query: { ...shared, agent_id: undefined },
+    })}>清除 Agent 篩選</a></p> : null}
     {view === 'statistics' ? <p className="ag-hint">
       依 UTC 建立時間篩選{from ? `，自 ${utcBoundary(from)}（含）` : ''}{before ? ` 至 ${utcBoundary(before)}（不含）` : ''}
       {agentId !== undefined ? <> · Agent <code>{agentId || '未指定'}</code></> : null}
@@ -186,8 +194,8 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
   </>;
 }
 
-function TaskDetail({ id, project, workspace, resources, policyAccess, onAccessLost, listHref, query, cursor, listCursor }: {
-  id: string; project?: string; workspace?: string; resources: EnterpriseResources; policyAccess: (project: string) => boolean;
+function TaskDetail({ id, project, workspace, resources, session, onAccessLost, listHref, query, cursor, listCursor }: {
+  id: string; project?: string; workspace?: string; resources: EnterpriseResources; session: ScopedSession;
   onAccessLost: () => void; listHref: string; query: Query; cursor?: string; listCursor?: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -216,6 +224,8 @@ function TaskDetail({ id, project, workspace, resources, policyAccess, onAccessL
   const task = diagnostics?.task;
   const queue = diagnostics?.queue;
   const reason = queue?.reason_code ?? task?.reason_code;
+  const comparisonHref = task?.agent_id && resources.taskAgentConfiguration && hasGrant(session.grants, managementRoles, task)
+    ? adminHref('tasks', { id, detail: 'agent-configuration', query: { ...query, cursor: listCursor, trace_cursor: cursor } }) : undefined;
   return <>
     <div className="ag-actions"><a href={listHref}>返回任務清單</a>
       <Button compact disabled={result.loading} onClick={result.reload}>重新整理診斷</Button>
@@ -235,12 +245,16 @@ function TaskDetail({ id, project, workspace, resources, policyAccess, onAccessL
             ['最近觀測', <DateTime value={queue?.observed_at ?? task.updated_at} />],
           ]} />
           {queue?.readiness ? <Readiness readiness={queue.readiness} /> : null}
-          {policyAccess(task.project_id) ? <a href={projectHref(task.project_id, 'policy')}>查看 Project 政策</a> : null}
+          <div className="ag-actions">
+            {comparisonHref ? <a className="button secondary" href={comparisonHref}>比對目前配置與任務快照</a> : null}
+            {hasGrant(session.grants, managementRoles, { project_id: task.project_id })
+              ? <a href={projectHref(task.project_id, 'policy')}>查看 Project 政策</a> : null}
+          </div>
         </div>
       </Panel>
       <div className="enterprise-diagnostics">
         <Timeline diagnostics={diagnostics} />
-        <Panel title="生效設定">
+        <Panel title="執行版本診斷">
           <KeyValues fields={[
             ['政策版本', diagnostics.config.policy_version ?? task.policy_version],
             ['即時判定政策版本', diagnostics.config.decision_policy_version],
