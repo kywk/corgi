@@ -8,6 +8,7 @@ RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags="-s -w" -o /out/corg
 FROM node:22.16.0-alpine AS ui-build
 WORKDIR /ui
 COPY ui/ .
+COPY contracts/fixtures/ /contracts/fixtures/
 RUN npm ci --no-audit --no-fund && npm run build:ui && npm run build -w @agent-gateway/admin
 
 FROM alpine:3.22
