@@ -26,7 +26,7 @@ scrape_configs:
 | --- | --- |
 | `queue_oldest_wait_seconds`、`queue_sample_available` | 量測共用 PostgreSQL 佇列中等待最久的任務，自該任務最近一次入列起算。同一資料庫的多實例快照取最大值。讀取失敗時 availability 為 `0`。 |
 | `lease_issued_total`、`lease_expired_total` | 依 `kind=task`／`resource` 統計已提交的交易。Task 派工吞吐取新租約每秒速率。逾期比用同視窗的逾期與新租約增量，另保留逾期件數處理先前領取的租約。 |
-| `http_requests_total`、`http_request_duration_seconds` | 以狀態類別計算 HTTP 錯誤率，並以路由直方圖算 p95。HTTP 5xx 為服務錯誤，204 領件為正常空佇列回應。A2A 的 HTTP 統計採傳輸層狀態。 |
+| `http_requests_total`、`http_request_duration_seconds` | 以狀態類別計算 HTTP 錯誤率，並以路由直方圖算 p95。HTTP 5xx 為服務錯誤，204 領件為正常空佇列回應。用戶端在回應前取消且 Gateway 未寫出狀態時，兩項指標略過該請求。A2A 的 HTTP 統計採傳輸層狀態。 |
 | `db_connections`、`db_connection_limit`、`db_pool_wait_total`、`db_pool_wait_seconds_total` | 每個 Gateway 的 Go 連線池狀態與累計等待。觀察飽和時一起查看使用中連線及等待增量。 |
 | `db_advisory_lock_acquire_duration_seconds`、`db_advisory_lock_errors_total` | 取得共用交易鎖的延遲包含 PostgreSQL 往返。與 Go 連線池等待及 E0 的 PostgreSQL 端鎖等待取樣對照。 |
 | `export_backlog_available`、`export_backlog_events` | 加總各有效 E3 checkpoint 的待送事件數。讀取失敗時 availability 為 `0`。快照可讀且沒有待送事件時，backlog 為 `0`。 |
