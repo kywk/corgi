@@ -181,15 +181,17 @@ t15x 以相同 20 秒負載重跑完整程式版 EA4。從 `ecbd571` 排空一�
 
 ## 三個產品租戶接入
 
-PT-A、PT-B 與 PT-D 的合成配置及 Gateway 重播已交付。PM 待執行隔離與完整整合，正式接入待各站點簽認。 [產品租戶接入規格](../requirements/product-tenants/spec.md) · [配置與重播指南](../guides/product-tenant-acceptance.md)
+PT-A、PT-B 與 PT-D 的合成配置及 Gateway 重播已交付。平台隔離與完整整合已通過，正式接入待各站點簽認。 [產品租戶接入規格](../requirements/product-tenants/spec.md) · [配置與重播指南](../guides/product-tenant-acceptance.md)
 
 | 驗收 | 合成交付 | 待執行與簽認 |
 | --- | --- | --- |
 | PT-1 租戶接入 | 三組獨立 Project、同名 Workspace、限域 Key、模型及預算。重播檢查各自的探索結果及越界 `404`。 | 平台與站點確認正式映射、管理與資料庫拓撲、資源及憑證保管。 |
 | PT-2 共用資源 | 共讀合成樣本矩陣、可解析的 Skill 版本及 Bloodhound 單一分配版本升降。重播驗證另兩組的分配及 Worker 快照。 | DogStack／資料負責人與各 Worker 負責人簽認正式資料及 Skill。 |
 | PT-3 背景執行 | 合成宿主保存修訂與冪等鍵，重播送件回應中斷、重啟、補件、失敗及晚到結果。 | 各宿主交付 PT-C 並比對操作修訂、task_id、結果授權與領域副作用。 |
-| PT-4 上線閘門 | 按產品演練取消、撤銷 Key、晚到回應拒絕與合成確定性流程，其他產品可繼續送件。 | PM 執行 `./integration/run.sh PT` 與完整整合，各站點驗真實宿主入口及回復流程。Bloodhound CI 身分與派工待簽認。 |
+| PT-4 上線閘門 | 按產品演練取消、撤銷 Key、晚到回應拒絕與合成確定性流程，其他產品可繼續送件。 | 隔離整合已通過，各站點驗正式宿主入口及回復流程。Bloodhound CI 身分與派工待簽認。 |
 
-2026-12-01，工作樹基線 `d3bcb7a`，macOS arm64／Go 1.23.12。`TestOpenAPIV1MatchesRoutes` 與 `TestPTFixture` 各執行一次並通過。首次編譯的 Go 匯入錯誤修正後，只補跑尚未執行的 `TestPTFixture`。Bash 語法、Compose 配置與 `git diff --check` 通過。本機無法存取 Docker socket，Gateway／PostgreSQL 重播待 PM 執行。
+2026-12-01，工作樹基線 `d3bcb7a`，macOS arm64／Go 1.23.12。`TestOpenAPIV1MatchesRoutes` 與 `TestPTFixture` 各執行一次並通過。首次編譯的 Go 匯入錯誤修正後，只補跑尚未執行的 `TestPTFixture`。Bash 語法、Compose 配置與 `git diff --check` 通過。worker 階段未使用 Docker。
+
+PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` 與 Docker `./integration/run.sh`，均通過。後者包含 A2、A4 與 PT-1～4。另以三個產品的 Python client 經本機 Gateway 實測各自送件、同鍵重送、狀態查詢及跨 Project 拒讀（404）。
 
 正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)
