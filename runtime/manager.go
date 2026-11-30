@@ -13,6 +13,7 @@ import (
 )
 
 var resultReference = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,511}$`)
+var errNodeIdentity = errors.New("Gateway node identity or model route does not match the configuration")
 
 type Status string
 
@@ -35,9 +36,13 @@ type Worker func(context.Context, Assignment) (Outcome, error)
 type ManagerConfig struct {
 	Capacity        int
 	Capabilities    []string
+	Kind            string
+	ModelRoute      ModelRoute
 	ReadyModelIDs   []string
+	ReadyModels     map[string][]string
 	PollInterval    time.Duration
 	ShutdownTimeout time.Duration
+	OnRegistered    func()
 	OnControlError  func(error)
 }
 
@@ -45,6 +50,7 @@ type Manager struct {
 	client  *NodeClient
 	worker  Worker
 	config  ManagerConfig
+	ready   nodeReadiness
 	running atomic.Bool
 }
 
@@ -52,12 +58,33 @@ func NewManager(client *NodeClient, worker Worker, config ManagerConfig) (*Manag
 	if client == nil || worker == nil || config.Capacity < 1 || config.PollInterval < 0 || config.ShutdownTimeout < 0 {
 		return nil, errors.New("invalid node runtime configuration")
 	}
+	if (config.Kind == "") != (config.ModelRoute == "") || config.Kind != "" && config.Kind != "manager" && config.Kind != "worker" ||
+		config.ModelRoute != "" && config.ModelRoute != ModelRouteGateway && config.ModelRoute != ModelRouteNodeDirect {
+		return nil, errors.New("invalid node kind or model route")
+	}
 	config.Capabilities = append([]string{}, config.Capabilities...)
-	config.ReadyModelIDs = append([]string{}, config.ReadyModelIDs...)
-	for _, id := range slices.Concat(config.Capabilities, config.ReadyModelIDs) {
-		if !identifier.MatchString(id) {
-			return nil, errors.New("invalid capability or model ID")
+	if !validIDs(config.Capabilities) || !validIDs(config.ReadyModelIDs) {
+		return nil, errors.New("invalid capability or model ID")
+	}
+	var ready nodeReadiness
+	if config.ModelRoute == ModelRouteNodeDirect {
+		if len(config.ReadyModelIDs) != 0 {
+			return nil, errors.New("node_direct requires Project-scoped ready models")
 		}
+		models := make(map[string][]string, len(config.ReadyModels))
+		for projectID, ids := range config.ReadyModels {
+			if !identifier.MatchString(projectID) || !validIDs(ids) {
+				return nil, errors.New("invalid ready model or Project ID")
+			}
+			models[projectID] = append([]string{}, ids...)
+		}
+		ready.ReadyModels = &models
+	} else {
+		if len(config.ReadyModels) != 0 {
+			return nil, errors.New("Project-scoped ready models require node_direct")
+		}
+		models := append([]string{}, config.ReadyModelIDs...)
+		ready.ReadyModelIDs = &models
 	}
 	if config.PollInterval == 0 {
 		config.PollInterval = 500 * time.Millisecond
@@ -65,7 +92,11 @@ func NewManager(client *NodeClient, worker Worker, config ManagerConfig) (*Manag
 	if config.ShutdownTimeout == 0 {
 		config.ShutdownTimeout = 10 * time.Second
 	}
-	return &Manager{client: client, worker: worker, config: config}, nil
+	return &Manager{client: client, worker: worker, config: config, ready: ready}, nil
+}
+
+func validIDs(ids []string) bool {
+	return !slices.ContainsFunc(ids, func(id string) bool { return !identifier.MatchString(id) })
 }
 
 type nodeSession struct {
@@ -79,9 +110,15 @@ type nodeSession struct {
 
 type localAttempt struct {
 	guard   *leaseGuard
-	done    <-chan Outcome
+	done    <-chan workerCompletion
 	outcome Outcome
 	missing bool
+	orphan  bool
+}
+
+type workerCompletion struct {
+	outcome    Outcome
+	modelError *directModelError
 }
 
 // Run registers, reconciles, and polls for assignments. Provision one live
@@ -105,14 +142,15 @@ func (m *Manager) Run(ctx context.Context) error {
 		m.running.Store(false)
 	}()
 	for ctx.Err() == nil {
-		h, err := m.client.register(ctx, m.config.Capabilities, m.config.ReadyModelIDs)
+		h, err := m.client.register(ctx, m.config, m.ready)
 		if err == nil {
 			err = session.reconcile(h)
 		}
 		if err == nil {
+			m.registered()
 			return session.run(workCtx, stopWork)
 		}
-		if nodeRejected(err) {
+		if registrationRejected(err) {
 			return err
 		}
 		m.report(err)
@@ -133,7 +171,7 @@ func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) erro
 		if rejected = s.finish(ctx); rejected != nil {
 			break
 		}
-		if s.healthy && time.Now().Before(s.heartbeatDue) && len(s.attempts) < s.manager.config.Capacity && ctx.Err() == nil {
+		if s.healthy && time.Now().Before(s.heartbeatDue) && len(s.attempts) < s.manager.config.Capacity && !s.hasOrphans() && ctx.Err() == nil {
 			if rejected = s.claim(ctx); rejected != nil {
 				break
 			}
@@ -147,6 +185,15 @@ func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) erro
 		return errors.Join(rejected, s.waitForWorkers(ctx))
 	}
 	return s.drain(ctx)
+}
+
+func (s *nodeSession) hasOrphans() bool {
+	for _, attempt := range s.attempts {
+		if attempt.orphan {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *nodeSession) claim(ctx context.Context) error {
@@ -183,18 +230,20 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		return nil
 	}
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
-	done := make(chan Outcome, 1)
+	done := make(chan workerCompletion, 1)
 	s.attempts[assignment.Lease] = &localAttempt{guard: guard, done: done}
 	go func() {
 		if guard.ctx.Err() != nil {
-			done <- Outcome{Status: Cancelled}
+			done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
 			return
 		}
 		outcome, err := s.manager.worker(guard.ctx, *assignment)
+		var modelErr *directModelError
+		errors.As(err, &modelErr)
 		if err != nil || !validOutcome(outcome) {
 			outcome = Outcome{Status: Failed}
 		}
-		done <- outcome
+		done <- workerCompletion{outcome, modelErr}
 	}()
 	return nil
 }
@@ -216,19 +265,28 @@ func validOutcome(outcome Outcome) bool {
 func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 	leases := make([]Lease, 0, len(s.attempts))
 	for lease, attempt := range s.attempts {
-		if attempt.missing || attempt.outcome.Status == Cancelled || attempt.done != nil && attempt.guard.ctx.Err() != nil {
+		if attempt.missing || attempt.outcome.Status == Cancelled || attempt.done != nil && attempt.guard.ctx.Err() != nil ||
+			attempt.done == nil && attempt.pendingModel() != nil {
 			continue
 		}
 		leases = append(leases, lease)
 	}
-	h, err := s.manager.client.heartbeat(ctx, draining, s.manager.config.ReadyModelIDs, leases)
+	h, err := s.manager.client.heartbeat(ctx, draining, s.manager.ready, leases)
+	registered := false
 	if !draining && hasCode(err, "invalid_state") {
-		h, err = s.manager.client.register(ctx, s.manager.config.Capabilities, s.manager.config.ReadyModelIDs)
+		h, err = s.manager.client.register(ctx, s.manager.config, s.manager.ready)
+		if registrationRejected(err) {
+			return err
+		}
+		registered = err == nil
 	}
 	if err == nil {
 		err = s.reconcile(h)
 	}
 	if err == nil {
+		if registered {
+			s.manager.registered()
+		}
 		return nil
 	}
 	s.healthy = false
@@ -241,6 +299,10 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 }
 
 func (s *nodeSession) reconcile(h heartbeat) error {
+	m := s.manager
+	if m.config.ModelRoute != "" && h.Agent != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
+		return errNodeIdentity
+	}
 	if h.HeartbeatIntervalSeconds <= 0 || h.HeartbeatIntervalSeconds > int64((1<<63-1)/time.Second) {
 		return errors.New("Gateway returned an invalid heartbeat interval")
 	}
@@ -266,7 +328,7 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 		return nil
 	}
 	for lease := range remote {
-		s.attempts[lease] = &localAttempt{outcome: Outcome{Status: Cancelled}}
+		s.attempts[lease] = &localAttempt{outcome: Outcome{Status: Cancelled}, orphan: true}
 	}
 	return nil
 }
@@ -282,18 +344,29 @@ func (a *localAttempt) cancel() {
 func (s *nodeSession) collect() {
 	for lease, attempt := range s.attempts {
 		select {
-		case outcome := <-attempt.done:
+		case result := <-attempt.done:
+			outcome := result.outcome
 			if attempt.guard.stop() {
 				outcome = Outcome{Status: Cancelled}
 			}
 			attempt.done = nil
 			attempt.outcome = outcome
+			if result.modelError != nil {
+				s.manager.report(result.modelError)
+			}
 		default:
 		}
-		if attempt.done == nil && attempt.missing {
+		if attempt.done == nil && attempt.missing && attempt.pendingModel() == nil {
 			delete(s.attempts, lease)
 		}
 	}
+}
+
+func (a *localAttempt) pendingModel() *modelReceipt {
+	if a.guard == nil {
+		return nil
+	}
+	return a.guard.model
 }
 
 func (s *nodeSession) finish(ctx context.Context) error {
@@ -303,6 +376,20 @@ func (s *nodeSession) finish(ctx context.Context) error {
 		}
 		if s.healthy && !time.Now().Before(s.heartbeatDue) {
 			break
+		}
+		if receipt := attempt.pendingModel(); receipt != nil {
+			err := s.reconcileModel(ctx, lease, receipt)
+			if err != nil {
+				s.manager.report(s.manager.client.directModelError(lease, receipt.requestID, modelControlCode(err), 0))
+				if modelControlRetryable(err) {
+					continue
+				}
+			}
+			attempt.guard.model = nil
+		}
+		if attempt.missing {
+			delete(s.attempts, lease)
+			continue
 		}
 		err := s.manager.client.finish(ctx, lease, attempt.outcome)
 		if err == nil {
@@ -321,6 +408,15 @@ func (s *nodeSession) finish(ctx context.Context) error {
 		break
 	}
 	return nil
+}
+
+func (s *nodeSession) reconcileModel(ctx context.Context, lease Lease, receipt *modelReceipt) error {
+	if s.healthy {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, s.heartbeatDue)
+		defer cancel()
+	}
+	return receipt.reconcile(ctx, s.manager.client, lease)
 }
 
 func (s *nodeSession) workerStillRunning(attemptID string) bool {
@@ -383,7 +479,17 @@ func (s *nodeSession) releaseAfterWorkers() {
 
 func nodeRejected(err error) bool {
 	var apiError *APIError
-	return errors.As(err, &apiError) && (apiError.Status == 400 || apiError.Status == 401 || apiError.Status == 403)
+	return errors.Is(err, errNodeIdentity) || errors.As(err, &apiError) && (apiError.Status == 400 || apiError.Status == 401 || apiError.Status == 403)
+}
+
+func registrationRejected(err error) bool {
+	return nodeRejected(err) || hasCode(err, "invalid_state") || hasCode(err, "not_found")
+}
+
+func (m *Manager) registered() {
+	if m.config.OnRegistered != nil {
+		m.config.OnRegistered()
+	}
 }
 
 func (m *Manager) report(err error) {
@@ -409,13 +515,23 @@ type leaseGuard struct {
 	mu        sync.Mutex
 	expiresAt time.Time
 	timer     *time.Timer
+	model     *modelReceipt // Owned by the worker until it returns.
 }
+
+type leaseGuardKey struct{}
 
 func newLeaseGuard(ctx context.Context, expiresAt time.Time) *leaseGuard {
 	ctx, cancel := context.WithCancel(ctx)
-	guard := &leaseGuard{ctx: ctx, cancel: cancel}
+	guard := &leaseGuard{cancel: cancel}
+	guard.ctx = context.WithValue(ctx, leaseGuardKey{}, guard)
 	guard.renew(expiresAt)
 	return guard
+}
+
+func (g *leaseGuard) active() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.ctx.Err() == nil && time.Now().Before(g.expiresAt)
 }
 
 func (g *leaseGuard) renew(expiresAt time.Time) {

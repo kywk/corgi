@@ -40,6 +40,7 @@ type chatWorker struct {
 	execute ToolExecutor
 	store   ResultStore
 	mcp     map[string]*mcpServer
+	direct  *DirectModels
 }
 
 // NewChatWorker runs a model/tool loop using the Gateway's managed model path.
@@ -49,6 +50,21 @@ func NewChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecu
 	if err != nil {
 		return nil, err
 	}
+	return w.run, nil
+}
+
+// NewDirectChatWorker runs the managed chat loop with Project-local provider
+// bindings. Run it with Manager for lease renewal and receipt reconciliation.
+func NewDirectChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore,
+	projects map[string]MCPConfig, models *DirectModels) (Worker, error) {
+	if models == nil {
+		return nil, errors.New("direct chat worker requires local model bindings")
+	}
+	w, err := newMCPChatWorker(client, tools, execute, store, projects)
+	if err != nil {
+		return nil, err
+	}
+	w.direct = models
 	return w.run, nil
 }
 
@@ -104,16 +120,42 @@ type chatRequest struct {
 	Store    bool          `json:"store"`
 }
 
-type chatResponse struct {
-	Choices []struct {
-		Message      chatMessage `json:"message"`
-		FinishReason string      `json:"finish_reason"`
-	} `json:"choices"`
+type chatChoice struct {
+	Message      chatMessage `json:"message"`
+	FinishReason string      `json:"finish_reason"`
+}
+
+type allowedTool struct {
+	id      string
+	execute ToolExecutor
 }
 
 func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	if a.ModelID == "" || a.ModelRequests < 1 {
 		return Outcome{}, errors.New("task has no managed model")
+	}
+	var provider directProvider
+	if w.direct != nil {
+		if !identifier.MatchString(a.AttemptID) || a.LeaseVersion < 1 {
+			return Outcome{}, errors.New("invalid attempt lease")
+		}
+		if a.ModelRoute != ModelRouteNodeDirect {
+			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_route_mismatch", 0)
+		}
+		provider = w.direct.projects[a.ProjectID][a.ModelID]
+		if provider.endpoint == "" || provider.credential == w.client.token {
+			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_not_ready", 0)
+		}
+		if a.CancelRequested {
+			return Outcome{Status: Cancelled}, nil
+		}
+		if _, managed := ctx.Value(leaseGuardKey{}).(*leaseGuard); !managed {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, a.ExpiresAt)
+			defer cancel()
+		}
+	} else if a.ModelRoute != "" && a.ModelRoute != ModelRouteGateway {
+		return Outcome{}, errors.New("assignment does not allow the Gateway model route")
 	}
 	data, err := json.Marshal(struct {
 		Background     string          `json:"project_background"`
@@ -145,10 +187,6 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			}
 		}
 	}
-	type allowedTool struct {
-		id      string
-		execute ToolExecutor
-	}
 	allowed := make(map[string]allowedTool, len(a.Tools))
 	for _, id := range a.Tools {
 		definition, registered := discovered[id]
@@ -171,28 +209,25 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	}
 
 	seenCalls := make(map[string]bool)
+	decode := func(response []byte) (chatChoice, error) {
+		return decodeChatChoice(response, allowed, seenCalls)
+	}
 	for round := int64(0); round < a.ModelRequests; round++ {
 		if err := ctx.Err(); err != nil {
 			return Outcome{}, err
 		}
-		payload, err := json.Marshal(request)
+		requestID := "model-" + strconv.FormatInt(round, 10)
+		var choice chatChoice
+		if w.direct != nil {
+			choice, err = w.direct.complete(ctx, w.client, a.Lease, provider, requestID, request, decode)
+		} else {
+			choice, err = w.gatewayCompletion(ctx, a.Lease, requestID, request, decode)
+		}
 		if err != nil {
 			return Outcome{}, err
 		}
-		response, err := w.client.Model(ctx, a.Lease, "model-"+strconv.FormatInt(round, 10), payload)
-		if err != nil {
-			return Outcome{}, err
-		}
-		var completion chatResponse
-		if json.Unmarshal(response, &completion) != nil || len(completion.Choices) != 1 {
-			return Outcome{}, errors.New("invalid chat completion")
-		}
-		choice := completion.Choices[0]
 		message := choice.Message
-		if message.Role != "assistant" {
-			return Outcome{}, errors.New("invalid chat completion role")
-		}
-		if choice.FinishReason == "stop" && len(message.ToolCalls) == 0 && message.Content != nil && strings.TrimSpace(*message.Content) != "" {
+		if choice.FinishReason == "stop" {
 			if err := ctx.Err(); err != nil {
 				return Outcome{}, err
 			}
@@ -205,17 +240,8 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			}
 			return Outcome{Status: Succeeded, ResultRef: ref}, nil
 		}
-		if choice.FinishReason != "tool_calls" || len(message.ToolCalls) == 0 {
-			return Outcome{}, errors.New("chat completion did not finish")
-		}
 		if round+1 == a.ModelRequests {
 			break
-		}
-		for _, call := range message.ToolCalls {
-			if call.ID == "" || seenCalls[call.ID] || call.Type != "function" || allowed[call.Function.Name].id == "" || !jsonObject(json.RawMessage(call.Function.Arguments)) {
-				return Outcome{}, errors.New("invalid or unauthorized tool call")
-			}
-			seenCalls[call.ID] = true
 		}
 		request.Messages = append(request.Messages, message)
 		for index, call := range message.ToolCalls {
@@ -229,6 +255,46 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		}
 	}
 	return Outcome{}, errors.New("model request allowance exhausted")
+}
+
+func (w chatWorker) gatewayCompletion(ctx context.Context, lease Lease, requestID string, request chatRequest,
+	decode func([]byte) (chatChoice, error)) (chatChoice, error) {
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return chatChoice{}, err
+	}
+	response, err := w.client.Model(ctx, lease, requestID, payload)
+	if err != nil {
+		return chatChoice{}, err
+	}
+	return decode(response)
+}
+
+func decodeChatChoice(response []byte, allowed map[string]allowedTool, seenCalls map[string]bool) (chatChoice, error) {
+	var completion struct {
+		Choices []chatChoice `json:"choices"`
+	}
+	if json.Unmarshal(response, &completion) != nil || len(completion.Choices) != 1 {
+		return chatChoice{}, errors.New("invalid chat completion")
+	}
+	choice := completion.Choices[0]
+	message := choice.Message
+	if message.Role != "assistant" {
+		return chatChoice{}, errors.New("invalid chat completion role")
+	}
+	if choice.FinishReason == "stop" && len(message.ToolCalls) == 0 && message.Content != nil && strings.TrimSpace(*message.Content) != "" {
+		return choice, nil
+	}
+	if choice.FinishReason != "tool_calls" || len(message.ToolCalls) == 0 {
+		return chatChoice{}, errors.New("chat completion did not finish")
+	}
+	for _, call := range message.ToolCalls {
+		if call.ID == "" || seenCalls[call.ID] || call.Type != "function" || allowed[call.Function.Name].id == "" || !jsonObject(json.RawMessage(call.Function.Arguments)) {
+			return chatChoice{}, errors.New("invalid or unauthorized tool call")
+		}
+		seenCalls[call.ID] = true
+	}
+	return choice, nil
 }
 
 func (w chatWorker) callTool(ctx context.Context, a Assignment, callID, toolID string, arguments json.RawMessage, execute ToolExecutor) (string, error) {

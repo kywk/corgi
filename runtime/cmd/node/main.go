@@ -21,7 +21,10 @@ import (
 
 type config struct {
 	GatewayURL    string                   `json:"gateway_url"`
+	GatewayCAFile string                   `json:"gateway_ca_file"`
 	NodeID        string                   `json:"node_id"`
+	Kind          string                   `json:"kind"`
+	ModelRoute    runtime.ModelRoute       `json:"model_route"`
 	Capacity      int                      `json:"capacity"`
 	Capabilities  []string                 `json:"capabilities"`
 	ReadyModelIDs []string                 `json:"ready_model_ids"`
@@ -30,10 +33,11 @@ type config struct {
 }
 
 type project struct {
-	ResultURL string            `json:"result_url"`
-	ToolURLs  map[string]string `json:"tool_urls"`
-	TokenEnv  string            `json:"token_env"`
-	MCP       *mcpConfig        `json:"mcp"`
+	ResultURL string                                `json:"result_url"`
+	ToolURLs  map[string]string                     `json:"tool_urls"`
+	TokenEnv  string                                `json:"token_env"`
+	MCP       *mcpConfig                            `json:"mcp"`
+	Models    map[string]runtime.DirectModelBinding `json:"models"`
 }
 
 type mcpConfig struct {
@@ -45,15 +49,16 @@ type mcpConfig struct {
 
 func main() {
 	path := flag.String("config", "node.json", "path to deployment-owned node configuration")
+	kind := flag.String("kind", "", "require the configured node kind (manager or worker)")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *path); err != nil {
+	if err := run(ctx, *path, *kind); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, path string) error {
+func run(ctx context.Context, path, expectedKind string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -62,8 +67,18 @@ func run(ctx context.Context, path string) error {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("decode node configuration: %w", err)
 	}
+	if expectedKind != "" && cfg.Kind != expectedKind {
+		return errors.New("configured node kind does not match the launch role")
+	}
+	directProjects := make(map[string]map[string]runtime.DirectModelBinding)
 	mcpProjects := make(map[string]runtime.MCPConfig)
 	for id, p := range cfg.Projects {
+		if len(p.Models) != 0 {
+			if cfg.ModelRoute != runtime.ModelRouteNodeDirect {
+				return errors.New("local model bindings require node_direct")
+			}
+			directProjects[id] = p.Models
+		}
 		if !callbackURL(p.ResultURL) {
 			return fmt.Errorf("invalid result callback for project %q", id)
 		}
@@ -89,25 +104,48 @@ func run(ctx context.Context, path string) error {
 			Endpoint: p.MCP.Endpoint, ProjectKey: projectKey, Token: token, Tools: p.MCP.Tools,
 		}
 	}
-	node, err := runtime.NewNodeClient(cfg.GatewayURL, cfg.NodeID, os.Getenv("GATEWAY_NODE_TOKEN"), nil)
+	node, err := runtime.NewDeploymentNodeClient(cfg.GatewayURL, cfg.NodeID, os.Getenv("GATEWAY_NODE_TOKEN"), cfg.GatewayCAFile)
 	if err != nil {
 		return err
 	}
 	domain := domainCallbacks{projects: cfg.Projects, client: http.Client{
 		Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	worker, err := runtime.NewMCPChatWorker(node, cfg.Tools, domain.execute, domain.store, mcpProjects)
+	var worker runtime.Worker
+	var readyModels map[string][]string
+	if cfg.ModelRoute == runtime.ModelRouteNodeDirect {
+		models, bindingErr := runtime.NewDirectModels(directProjects)
+		if bindingErr != nil {
+			return bindingErr
+		}
+		readyModels = models.ReadyModels()
+		worker, err = runtime.NewDirectChatWorker(node, cfg.Tools, domain.execute, domain.store, mcpProjects, models)
+	} else {
+		worker, err = runtime.NewMCPChatWorker(node, cfg.Tools, domain.execute, domain.store, mcpProjects)
+	}
 	if err != nil {
 		return err
 	}
 	manager, err := runtime.NewManager(node, worker, runtime.ManagerConfig{
-		Capacity: cfg.Capacity, Capabilities: cfg.Capabilities, ReadyModelIDs: cfg.ReadyModelIDs,
+		Capacity: cfg.Capacity, Capabilities: cfg.Capabilities, Kind: cfg.Kind, ModelRoute: cfg.ModelRoute,
+		ReadyModelIDs: cfg.ReadyModelIDs, ReadyModels: readyModels,
+		OnRegistered: func() {
+			route := cfg.ModelRoute
+			if route == "" {
+				route = runtime.ModelRouteGateway
+			}
+			log.Printf("node registered (node_id=%s model_route=%s)", cfg.NodeID, route)
+		},
 		OnControlError: func(err error) { log.Print(err) },
 	})
 	if err != nil {
 		return err
 	}
-	return manager.Run(ctx)
+	if err := manager.Run(ctx); err != nil {
+		return err
+	}
+	log.Printf("node stopped (node_id=%s)", cfg.NodeID)
+	return nil
 }
 
 func callbackURL(raw string) bool {

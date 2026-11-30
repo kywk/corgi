@@ -1,0 +1,21 @@
+{
+  "gateway_url": "https://gateway.example.internal/corgi",
+  "node_id": "notes-local-worker",
+  "kind": "worker",
+  "model_route": "node_direct",
+  "capacity": 1,
+  "capabilities": ["notes.summarize"],
+  "projects": {
+    "notes-project": {
+      "result_url": "https://notes.example.internal/results",
+      "token_env": "NOTES_RESULT_TOKEN",
+      "models": {
+        "assistant": {
+          "endpoint": "https://provider.example/v1/chat/completions",
+          "model": "provider-assistant",
+          "credential_env": "NOTES_PROVIDER_TOKEN"
+        }
+      }
+    }
+  }
+}
