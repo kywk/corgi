@@ -36,3 +36,7 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 - A2、A4：執行 [隔離整合測試](../../integration/README.md)。Gateway 對 provider 的主動連線探測失敗，節點直連成功；另驗模型中斷、跨 Project 就緒狀態、MCP 重送、工具授權、取消和過期後回收。
 - Codex 實際載入 Skill，以專屬測試節點呼叫 MCP，成功從報到、領件、確認狀態走到提交，Gateway 任務為 succeeded 並保存 result_ref。以非互動 CLI 測試時，需在該 session 授權 Corgi MCP 工具呼叫。
 - Pi 的 MCP 探索成功，列出五個 Worker 工具。模型 OAuth 回傳 invalid_grant，實際任務保持 queued。Claude Code 可辨識專案的 MCP 配置，狀態為 Pending approval；模型 OAuth 已過期，實際任務保持 queued。兩者的真人登入與完整模型接單待驗。
+
+## 公司 Agent 管理
+
+依[公司 Agent 規格](../requirements/company-agents/spec.md)執行。第一波並行交付 C1 目錄／分配／快照資料模型、C2 消費與派工／結算、C3 管理台。整合者統一契約及處理相依介面。第二波更新既有呼叫端、測試、OpenAPI、升級文件與驗收；使用獨立 PostgreSQL、Go race、Playwright 與現有離線 Gateway／Worker 整合流程。
