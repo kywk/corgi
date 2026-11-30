@@ -76,7 +76,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin }: { client: Ad
         </AdminForm>
       </div> : null}
     </div> : null}
-    {resource.data?.length ? <DataTable caption="Workspace 已分配的 Agent">
+    {resource.data?.length ? <DataTable caption="Workspace 已分配的 Agent" className="admin-assignment-table">
       <thead><tr><th scope="col">Agent</th><th scope="col">目錄狀態</th><th scope="col">專案自訂</th><th scope="col">操作</th></tr></thead>
       <tbody>{resource.data.map(assignment => <tr key={assignment.agent_id}>
         <th scope="row">{assignment.agent.name}<code className="admin-subline">{assignment.agent_id}</code></th>
