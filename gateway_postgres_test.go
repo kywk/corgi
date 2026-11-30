@@ -96,6 +96,10 @@ type wireResponse struct {
 }
 
 func (f fixture) exchange(method, path, token, user string, body any, configure ...func(*http.Request)) (wireResponse, error) {
+	return f.exchangeAt(method, "/v1"+path, token, user, body, configure...)
+}
+
+func (f fixture) exchangeAt(method, path, token, user string, body any, configure ...func(*http.Request)) (wireResponse, error) {
 	var data []byte
 	if body != nil {
 		var err error
@@ -104,7 +108,7 @@ func (f fixture) exchange(method, path, token, user string, body any, configure 
 			return wireResponse{}, err
 		}
 	}
-	request, err := http.NewRequest(method, f.base+"/v1"+path, bytes.NewReader(data))
+	request, err := http.NewRequest(method, f.base+path, bytes.NewReader(data))
 	if err != nil {
 		return wireResponse{}, err
 	}

@@ -66,6 +66,10 @@ type operation struct {
 type endpoint func(*operation) (reply, error)
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
+		g.handleA2A(w, r)
+		return
+	}
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
 		// Read the network body before acquiring the database's scheduling lock.
@@ -100,6 +104,9 @@ func (g *Gateway) routes() {
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
+	if g.a2a != nil {
+		g.mux.HandleFunc("GET "+A2AAgentCardPath, g.a2a.agentCard)
+	}
 }
 
 func (g *Gateway) route(pattern string, role Role, action string, handle endpoint) {
