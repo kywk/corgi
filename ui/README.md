@@ -122,3 +122,38 @@ GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:company-a
 - 瀏覽器 smoke 操作 Corgi 管理台，並透過 Corgi HTTP API 建立測試資料、模擬送件與節點報到。模型設定使用合成憑證與 `.invalid` 端點，流程只驗證設定與任務管理。 [Smoke runner](scripts/smoke.py)
 - Go 單元、契約及資料庫測試使用本模組 `github.com/whippet/corgi` 的程式碼與自建 fixture。資料庫測試由 `GATEWAY_TEST_DATABASE_URL` 指定 PostgreSQL，模型與 MCP 的外部呼叫由測試內的 HTTP server 模擬。
 - E2E 啟動入口為 `cmd/gateway` 與管理台建置產物。Whippet checkout、服務、帳號及 fixture 均無需準備。
+
+## 企業管理台與 EA8
+
+企業登入依 Gateway session 取得具名身分與目前授權。頁首的 Project／Workspace 選項由 Gateway 限域提供。企業頁面以 hash 保存公開識別碼、選取範圍及查詢條件，例如 `/corgi/#tasks?project_id=notes-project&workspace_id=qa&status=failed`。以企業帳號登入時，Gateway 會在登入後帶回原 hash。既有權杖登入及舊 hash 仍可使用。
+
+平台目錄與 Project 分配各有發布治理開關。Gateway 啟用對應範圍的治理後，管理台提供草稿、預檢、審查、發布與回復。關閉治理的範圍可沿用原管理流程。
+
+### 開發預覽
+
+在專案根目錄建置 UI 套件後，啟用合成 E0 資料。預覽用頁首的「合成身分」切換平台管理者、Project 管理者、值班及稽核。草稿異動存於該頁預覽的記憶體中，重新載入會回到原始 fixture。
+
+```sh
+npm --prefix ui run build:ui
+VITE_ENTERPRISE_FIXTURES=1 npm --prefix ui run dev -w @agent-gateway/admin -- --base /corgi/
+```
+
+在另一個終端機以已安裝 Playwright 的 Python 執行。
+
+```sh
+python ui/scripts/enterprise_fixture.py --browser-channel chrome
+```
+
+### 真實 Gateway 驗收
+
+在已整合 E1、E2、E3 的工作樹建置 Gateway 與管理台。準備 `openssl`、空白測試資料庫或已建立的隔離 schema，並以 `GATEWAY_DATABASE_URL` 指定該資料庫或 schema。驗收程式在 loopback 啟動合成 OIDC issuer 與實際 Gateway，以 `/corgi/` 提供管理台。節點就緒、模型收據及執行失敗由合成節點透過 Gateway API 回報。
+
+```sh
+go build -o /tmp/corgi-ea8-gateway ./cmd/gateway
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disable&search_path=corgi_ea8' \
+  python ui/scripts/enterprise_ea8.py --gateway-bin /tmp/corgi-ea8-gateway --browser-channel chrome --auditor
+```
+
+通過時輸出 `EA8 live Gateway passed (/corgi/).` 與各角色操作耗時。預覽與 EA8 為獨立驗收，EA8 使用實際登入、授權、發布、任務及稽核回應。預設驗平台、Project 與值班，`--auditor` 另外檢查稽核角色。

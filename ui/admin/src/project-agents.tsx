@@ -1,36 +1,92 @@
 import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, Workspace, WorkspaceAgentAssignment } from './api';
+import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
+import type { EnterpriseResources, ScopedSession, ScopeWorkspace } from './enterprise/model';
+import { releaseTargetEnabled } from './enterprise/release-api';
+import { GovernedAssignments } from './enterprise/releases';
+import { useAccessRecovery } from './enterprise/scoped-client';
+import { CustomizeAgentForm } from './assignment-form';
 import { CompanyAgentStatus } from './company-agents';
-import { AdminForm, field, IdentifierList, Panel, ReadFeedback, TextAreaField, useAdminRead } from './components';
-import { projectHref } from './routes';
+import { AdminForm, field, IdentifierList, Panel, ReadFeedback, useAdminRead } from './components';
+import { projectHref, useRoute } from './routes';
 
-export function ProjectAgents({ client, projectId, platformAdmin }: { client: AdminClient; projectId: string; platformAdmin: boolean }) {
-  const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
-  const [workspaceId, setWorkspaceId] = useState('');
-  const selected = workspaces.data?.find(workspace => workspace.id === workspaceId) ?? workspaces.data?.[0];
+export function ProjectAgents({ client, projectId, platformAdmin, enterprise, workspaceId, session, onAccessLost }: {
+  client?: AdminClient; projectId: string; platformAdmin: boolean; enterprise?: EnterpriseResources;
+  workspaceId?: string; session?: ScopedSession; onAccessLost?: () => void;
+}) {
+  const read = useCallback((signal: AbortSignal): Promise<ScopeWorkspace[]> =>
+    enterprise ? enterprise.workspaces(projectId, signal) : client!.workspaces(projectId, signal), [enterprise, client, projectId]);
+  const workspaces = useAdminRead(read);
+  const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(projectId, signal), [enterprise, projectId]);
+  const projectModeAvailable = Boolean(enterprise?.releaseEnabled &&
+    (!session || hasGrant(session.grants, managementRoles, { project_id: projectId })));
+  const mode = useAdminRead(inspect, undefined, projectModeAvailable);
+  const denied = useAccessRecovery(workspaces.failure, onAccessLost);
+  const [legacyWorkspace, setLegacyWorkspace] = useState('');
+  const options = workspaces.data?.filter(workspace => !session ||
+    hasGrant(session.grants, managementRoles, { project_id: projectId, workspace_id: workspace.id }));
+  const selected = workspaceId ? options?.find(workspace => workspace.id === workspaceId)
+    : options?.find(workspace => workspace.id === legacyWorkspace) ?? options?.[0];
+  const scope = selected ? { project_id: projectId, workspace_id: selected.id } : undefined;
+  const platformForWorkspace = session && scope ? hasGrant(session.grants, platformRoles, scope) : platformAdmin;
+  if (denied && onAccessLost) return null;
 
   return <>
     <ReadFeedback resource={workspaces} label="Workspace" />
     {selected && !workspaces.error ? <>
       <div className="admin-filter">
-        <Field label="Workspace">{control => <select {...control} value={selected.id} onChange={event => setWorkspaceId(event.currentTarget.value)}>
-          {workspaces.data?.map(workspace => <option key={workspace.id} value={workspace.id}>
-            {workspace.name} · {workspace.id}{workspace.enabled ? '' : '（已停用）'}
+        <Field label="Workspace">{control => <select {...control} name="workspace" value={selected.id} onChange={event => {
+          const next = event.currentTarget.value;
+          if (enterprise) window.location.hash = projectHref(projectId, 'agents', next);
+          else setLegacyWorkspace(next);
+        }}>
+          {options?.map(workspace => <option key={workspace.id} value={workspace.id}>
+            {workspace.name} · {workspace.id}{'enabled' in workspace && !workspace.enabled ? '（已停用）' : ''}
           </option>)}
         </select>}</Field>
       </div>
-      <WorkspaceAssignments key={selected.id} client={client} workspace={selected} platformAdmin={platformAdmin} />
-    </> : workspaces.data && !workspaces.error ? <EmptyState title="尚未綁定 Workspace"
-      action={<a href={projectHref(projectId, 'workspaces')}>前往 Workspace 設定</a>} /> : null}
+      {projectModeAvailable && mode.data === undefined ? <ReadFeedback resource={mode} label="發布治理設定" />
+        : <WorkspaceAgentSection key={selected.id} client={client} enterprise={enterprise} session={session}
+          workspace={{ ...selected, project_id: projectId }} platformAdmin={platformForWorkspace}
+          checkAssignment={Boolean(enterprise?.releaseEnabled) && !projectModeAvailable} projectMode={mode.data} onAccessLost={onAccessLost} />}
+    </> : workspaces.data && !workspaces.error ? <EmptyState title={workspaceId ? '目前無法存取這個 Workspace' : '尚無已授權的 Workspace'}
+      action={workspaceId ? <a href={projectHref(projectId, 'agents')}>返回授權 Workspace</a>
+        : platformAdmin ? <a href={projectHref(projectId, 'workspaces')}>前往 Workspace 設定</a> : undefined} /> : null}
   </>;
+}
+
+function WorkspaceAgentSection({ client, enterprise, session, workspace, platformAdmin, checkAssignment, projectMode, onAccessLost }: {
+  client?: AdminClient; enterprise?: EnterpriseResources; session?: ScopedSession;
+  workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
+  checkAssignment: boolean; projectMode?: boolean; onAccessLost?: () => void;
+}) {
+  const route = useRoute();
+  const { project_id: project, id } = workspace;
+  const list = useCallback((signal: AbortSignal) => enterprise!.workspaceAgents!(project, id, signal), [enterprise, project, id]);
+  const assignments = useAdminRead(list, undefined, checkAssignment);
+  const denied = useAccessRecovery(assignments.failure, onAccessLost);
+  const agent = route.query.get('agent_id') || assignments.data?.[0]?.agent_id;
+  const inspect = useCallback((signal: AbortSignal) => releaseTargetEnabled(
+    enterprise!.governance!, { agent_id: agent!, project_id: project, workspace_id: id }, signal), [enterprise, agent, project, id]);
+  const mode = useAdminRead(inspect, undefined, Boolean(checkAssignment && agent));
+  if (denied && onAccessLost) return null;
+  if (checkAssignment && !assignments.data) return <ReadFeedback resource={assignments} label="Agent 分配" />;
+  if (checkAssignment && agent && mode.data === undefined) return <ReadFeedback resource={mode} label="分配發布治理設定" />;
+  const governed = checkAssignment ? (agent ? mode.data !== false : platformAdmin) : projectMode !== false;
+  return governed && enterprise?.governance && enterprise.workspaceAgents && session
+    ? <GovernedAssignments resources={enterprise} project={project} workspace={id} session={session} onAccessLost={onAccessLost} />
+    : client ? <WorkspaceAssignments client={client} workspace={workspace} platformAdmin={platformAdmin} onAccessLost={onAccessLost} /> : null;
 }
 
 type AssignmentEditor = { kind: 'assign' } | { kind: 'delegation' | 'customize' | 'revoke'; assignment: WorkspaceAgentAssignment };
 
-function WorkspaceAssignments({ client, workspace, platformAdmin }: { client: AdminClient; workspace: Workspace; platformAdmin: boolean }) {
+function WorkspaceAssignments({ client, workspace, platformAdmin, onAccessLost }: {
+  client: AdminClient; workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean; onAccessLost?: () => void;
+}) {
   const { project_id: projectId, id: workspaceId } = workspace;
   const resource = useAdminRead(useCallback(signal => client.workspaceAgents(projectId, workspaceId, signal), [client, projectId, workspaceId]));
+  const denied = useAccessRecovery(resource.failure, onAccessLost);
   const [editor, setEditor] = useState<AssignmentEditor>();
   const [message, setMessage] = useState('');
   const locked = Boolean(editor || resource.loading || resource.error);
@@ -51,6 +107,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin }: { client: Ad
     finish(editor?.kind === 'assign' ? `已分配「${saved.agent.name}」。` : `已儲存「${saved.agent.name}」的委派設定。`);
   }
 
+  if (denied && onAccessLost) return null;
   return <Panel title="Agent 分配" flush actions={<div className="ag-actions">
     <Button compact disabled={Boolean(editor || resource.loading)} onClick={() => { setMessage(''); resource.reload(); }}>重新整理</Button>
     {platformAdmin ? <Button compact variant="primary" disabled={locked} onClick={() => open({ kind: 'assign' })}>分配公司 Agent</Button> : null}
@@ -129,39 +186,6 @@ function AssignAgentForm({ client, assignments, onSave, onCancel }: {
       </option>)}
     </select>}</Field>
     <DelegationOption />
-  </AdminForm>;
-}
-
-function CustomizeAgentForm({ assignment, onSave, onCancel }: {
-  assignment: WorkspaceAgentAssignment;
-  onSave: (customization: WorkspaceAgentAssignment['customization']) => Promise<void>; onCancel: () => void;
-}) {
-  const { customization } = assignment;
-  const approved = assignment.agent.skills ?? [];
-  const [inherit, setInherit] = useState(customization.skills === null);
-
-  return <AdminForm title={`編輯 ${assignment.agent_id} 的專案自訂`} submit="儲存專案自訂" focusOnMount
-    onCancel={onCancel} onSave={data => onSave({
-      domain_instructions: field(data, 'domain_instructions'), skills: inherit ? null : data.getAll('skills').map(String),
-    })}>
-    <TextAreaField label="領域指示" name="domain_instructions" rows={5} maxLength={32768} defaultValue={customization.domain_instructions}
-      hint="領域指示與平台 Harness 一同生效。" />
-    <Field label="Skill 設定">{control => <select {...control} value={inherit ? 'inherit' : 'select'}
-      onChange={event => setInherit(event.currentTarget.value === 'inherit')}>
-      <option value="inherit">沿用平台 Skill</option>
-      <option value="select">自訂 Skill 選擇</option>
-    </select>}</Field>
-    <fieldset className="admin-options" hidden={inherit} disabled={inherit}>
-      <legend>核准 Skill</legend>
-      {approved.length ? <>
-        <p className="ag-hint">全部取消勾選即可停用此分配的所有 Skill。</p>
-        {approved.map(skill => <label className="admin-check" key={skill}>
-          <input type="checkbox" name="skills" value={skill} defaultChecked={customization.skills?.includes(skill)} />
-          <code>{skill}</code>
-        </label>)}
-      </> : <p className="ag-hint">目前無核准 Skill。</p>}
-    </fieldset>
-    {inherit ? <IdentifierList values={approved} /> : null}
   </AdminForm>;
 }
 

@@ -1,0 +1,228 @@
+import type {
+  AdminActor, AdminGrant, AdminRole, AdminScope, AdminSession, AgentCustomization, AgentPricing,
+  CompanyAgent, CompanyAgentSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
+  WorkspaceAgentAssignment,
+} from '../api';
+
+export type ScopedSession = AdminSession & { grants: AdminGrant[] };
+export type ProjectOption = Pick<Project, 'id' | 'name'>;
+export type ScopeWorkspace = Pick<Workspace, 'id' | 'name'>;
+
+export const roleLabels: Record<AdminRole, string> = {
+  platform_admin: '平台管理者', project_admin: 'Project 管理者', operator: '值班人員', auditor: '稽核人員',
+};
+export const managementRoles: readonly AdminRole[] = ['platform_admin', 'project_admin'];
+export const taskRoles: readonly AdminRole[] = [...managementRoles, 'operator'];
+export const auditRoles: readonly AdminRole[] = [...managementRoles, 'auditor'];
+export const platformRoles: readonly AdminRole[] = ['platform_admin'];
+
+export function hasGrant(grants: AdminGrant[], roles: readonly AdminRole[], target: AdminScope) {
+  return grants.some(({ role, scope }) => roles.includes(role) &&
+    (!scope.project_id || scope.project_id === target.project_id &&
+      (!scope.workspace_id || scope.workspace_id === target.workspace_id)));
+}
+
+export function canList(grants: AdminGrant[], roles: readonly AdminRole[], scope: AdminScope) {
+  if (!scope.project_id) return !scope.workspace_id && grants.some(grant => roles.includes(grant.role));
+  if (scope.workspace_id) return hasGrant(grants, roles, scope);
+  return grants.some(grant => roles.includes(grant.role) &&
+    (!grant.scope.project_id || grant.scope.project_id === scope.project_id));
+}
+
+export function sessionKey(session: ScopedSession) {
+  return JSON.stringify([session.actor?.kind, session.actor?.id, session.grants.map(grant => [
+    grant.role, grant.scope.project_id, grant.scope.workspace_id, [...(grant.permissions ?? [])].sort(),
+  ]).map(grant => JSON.stringify(grant)).sort()]);
+}
+
+export interface DiagnosticEvent {
+  event_id: string;
+  at: string;
+  action: string;
+  outcome: string;
+  reason_code?: string;
+  scope: AdminScope;
+  actor?: AdminActor;
+  agent_id?: string;
+  task_id?: string;
+  attempt_id?: string;
+  node_id?: string;
+  tool_id?: string;
+  request_id?: string;
+  model_id?: string;
+  model_route?: string;
+  policy_version?: number;
+  decision_policy_version?: number;
+  model_version?: number;
+  lease_version?: number;
+  agent_revision?: number;
+  assignment_revision?: number;
+  draft_id?: string;
+  draft_version?: number;
+  revision?: number;
+  previous_revision?: number;
+  restored_from_revision?: number;
+  change_reason_code?: string;
+  duration_ms?: number;
+}
+
+export interface TaskReadiness {
+  reason_code: string;
+  node_id?: string;
+  node_status?: string;
+  last_heartbeat_at?: string;
+}
+
+export interface DiagnosticAttempt {
+  attempt_id: string;
+  node_id: string;
+  lease_version: number;
+  expires_at: string;
+  claimed_at?: string;
+  reclaimed_at?: string;
+  model_version?: number;
+  model_route?: string;
+  readiness?: TaskReadiness;
+  model_receipts?: { request_id: string; status: string; input_tokens?: number; output_tokens?: number }[];
+}
+
+export interface TaskDiagnostics {
+  task: GatewayTask;
+  config: Pick<DiagnosticEvent, 'policy_version' | 'decision_policy_version' | 'agent_revision' | 'assignment_revision' |
+    'model_id' | 'model_route' | 'model_version'>;
+  queue?: { reason_code?: string; waiting_since?: string; observed_at?: string; duration_ms?: number; readiness?: TaskReadiness };
+  attempts: DiagnosticAttempt[];
+  events: DiagnosticEvent[];
+  partial?: boolean;
+  next_cursor?: string;
+}
+
+export interface AuditSearch extends AdminScope {
+  query: string;
+  action?: string;
+  outcome?: string;
+  reason?: string;
+  task?: string;
+  attempt?: string;
+  from?: string;
+  before?: string;
+  cursor?: string;
+  limit: number;
+}
+
+export interface AuditResults {
+  events: DiagnosticEvent[];
+  next_cursor?: string;
+}
+
+export interface ReleaseTarget extends AdminScope {
+  agent_id: string;
+}
+
+export interface AssignmentConfig {
+  allow_project_customization: boolean;
+  customization: AgentCustomization;
+}
+
+export type ReleaseConfig = CompanyAgentSettings | AssignmentConfig;
+
+export interface ReleaseRevision {
+  revision: number;
+  previous_revision?: number;
+  restored_from_revision?: number;
+  published_at?: string;
+  published_by?: string;
+  change_reason_code?: string;
+  deleted?: boolean;
+  settings?: ReleaseConfig | null;
+  preflight?: ReleasePreflight;
+  review?: ReleaseReview;
+}
+
+export interface ReleaseDraft {
+  draft_id: string;
+  draft_version: number;
+  base_revision: number;
+  author_id?: string;
+  reviewer_id?: string;
+  state: 'draft' | 'approved' | 'rejected' | 'published';
+  change_reason_code: string;
+  settings: ReleaseConfig | null;
+  restored_from_revision?: number;
+  published_revision?: number;
+  preflight?: ReleasePreflight;
+  review?: ReleaseReview;
+}
+
+export interface ReleaseDiff {
+  field: string;
+  before: unknown;
+  after: unknown;
+}
+
+export interface ReleasePreflight {
+  draft_id: string;
+  draft_version: number;
+  base_revision: number;
+  affected_workspaces: AdminScope[];
+  changes: ReleaseDiff[];
+  approval_required: boolean;
+  blocked?: boolean;
+  workspace_checks?: (AdminScope & { before: ReleaseAvailability; after: ReleaseAvailability })[];
+}
+
+interface ReleaseAvailability {
+  reason_code: string;
+  model_id?: string;
+  model_route?: string;
+  model_version?: number;
+  tools?: string[];
+  pricing?: AgentPricing;
+}
+
+export interface ReleaseEditor {
+  settings: ReleaseConfig | null;
+  change_reason_code: string;
+  base_revision?: number;
+}
+
+export interface ReleaseReview {
+  draft_id: string;
+  draft_version: number;
+  actor_id: string;
+  at: string;
+  reason_code: 'approved' | 'rejected';
+}
+
+export interface ReleaseVersions {
+  revisions: ReleaseRevision[];
+  current_revision?: number;
+  governance_enabled: boolean;
+  next_before_revision?: number;
+}
+
+export interface Governance {
+  versions: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: number; limit?: number }) => Promise<ReleaseVersions>;
+  version: (target: ReleaseTarget, revision: number, linked: boolean, signal: AbortSignal) => Promise<ReleaseRevision>;
+  drafts: (target: ReleaseTarget, signal: AbortSignal) => Promise<ReleaseDraft[]>;
+  draft: (target: ReleaseTarget, id: string, signal: AbortSignal) => Promise<ReleaseDraft>;
+  save: (target: ReleaseTarget, editor: ReleaseEditor, draft: ReleaseDraft | undefined, signal: AbortSignal) => Promise<ReleaseDraft>;
+  preflight: (target: ReleaseTarget, draft: ReleaseDraft, signal: AbortSignal) => Promise<ReleasePreflight>;
+  review: (target: ReleaseTarget, draft: ReleaseDraft, decision: 'approve' | 'reject', signal: AbortSignal) => Promise<ReleaseDraft>;
+  publish: (target: ReleaseTarget, draft: ReleaseDraft, signal: AbortSignal) => Promise<ReleaseRevision>;
+  restore: (target: ReleaseTarget, revision: number, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft>;
+  rebase: (target: ReleaseTarget, draft: ReleaseDraft, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft>;
+}
+
+export interface EnterpriseResources {
+  projects: (signal: AbortSignal) => Promise<ProjectOption[]>;
+  workspaces: (project: string, signal: AbortSignal) => Promise<ScopeWorkspace[]>;
+  tasks: (query: TaskPageQuery, signal: AbortSignal) => Promise<TaskPage>;
+  task: (id: string, signal: AbortSignal, scope: AdminScope) => Promise<GatewayTask>;
+  diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
+  audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
+  companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
+  workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
+  releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;
+  governance?: Governance;
+}

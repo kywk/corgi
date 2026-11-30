@@ -1,0 +1,39 @@
+import { useState } from 'react';
+import { Field } from '@agent-gateway/ui';
+import type { WorkspaceAgentAssignment } from './api';
+import { AdminForm, field, identifier, IdentifierList, TextAreaField, TextField } from './components';
+
+export function CustomizeAgentForm({ assignment, onSave, onCancel, release }: {
+  assignment: WorkspaceAgentAssignment;
+  onSave: (customization: WorkspaceAgentAssignment['customization'], reason: string) => Promise<void>; onCancel: () => void;
+  release?: { reason?: string };
+}) {
+  const { customization } = assignment;
+  const approved = assignment.agent.skills ?? [];
+  const [inherit, setInherit] = useState(customization.skills === null);
+
+  return <AdminForm title={`編輯 ${assignment.agent_id} 的專案自訂`} submit={release ? '儲存草稿' : '儲存專案自訂'} focusOnMount
+    onCancel={onCancel} onSave={data => onSave({
+      domain_instructions: field(data, 'domain_instructions'), skills: inherit ? null : data.getAll('skills').map(String),
+    }, field(data, 'change_reason_code'))}>
+    {release ? <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={release.reason} {...identifier} /> : null}
+    <TextAreaField label="領域指示" name="domain_instructions" rows={5} maxLength={32768} defaultValue={customization.domain_instructions}
+      hint="領域指示與平台 Harness 一同生效。" />
+    <Field label="Skill 設定">{control => <select {...control} value={inherit ? 'inherit' : 'select'}
+      onChange={event => setInherit(event.currentTarget.value === 'inherit')}>
+      <option value="inherit">沿用平台 Skill</option>
+      <option value="select">自訂 Skill 選擇</option>
+    </select>}</Field>
+    <fieldset className="admin-options" hidden={inherit} disabled={inherit}>
+      <legend>核准 Skill</legend>
+      {approved.length ? <>
+        <p className="ag-hint">全部取消勾選即可停用此分配的所有 Skill。</p>
+        {approved.map(skill => <label className="admin-check" key={skill}>
+          <input type="checkbox" name="skills" value={skill} defaultChecked={customization.skills?.includes(skill)} />
+          <code>{skill}</code>
+        </label>)}
+      </> : <p className="ag-hint">目前無核准 Skill。</p>}
+    </fieldset>
+    {inherit ? <IdentifierList values={approved} /> : null}
+  </AdminForm>;
+}
