@@ -67,3 +67,29 @@ func TestMCPCallFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPParameterHeaders(t *testing.T) {
+	for _, schema := range []string{
+		`{"type":"object","properties":{"field":{"type":"number","x-mcp-header":"Field"}}}`,
+		`{"type":"object","properties":{"field":{"type":"string","x-mcp-header":"Bad Name"}}}`,
+		`{"type":"object","properties":{"field":{"type":"string","x-mcp-header":"Field"},"other":{"type":"boolean","x-mcp-header":"field"}}}`,
+		`{"type":"object","allOf":[{"properties":{"field":{"type":"string","x-mcp-header":"Field"}}}]}`,
+		`{"type":"object","properties":{"array":{"items":{"type":"string","x-mcp-header":"Field"}}}}`,
+	} {
+		if _, err := parseMCPHeaderBindings(json.RawMessage(schema)); err == nil {
+			t.Errorf("accepted invalid annotated schema %s", schema)
+		}
+	}
+	bindings, err := parseMCPHeaderBindings(json.RawMessage(`{"type":"object","properties":{"count":{"type":"integer","x-mcp-header":"Count"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, number := range []json.Number{"9007199254740992", "1.000000000000000001"} {
+		if _, err := bindings.argumentHeaders(map[string]any{"count": number}); err == nil {
+			t.Errorf("reflected invalid header integer %s", number)
+		}
+	}
+	if encoded := encodeMCPHeader("=?base64?test?="); encoded != "=?base64?PT9iYXNlNjQ/dGVzdD89?=" {
+		t.Errorf("sentinel must be encoded again, got %q", encoded)
+	}
+}
