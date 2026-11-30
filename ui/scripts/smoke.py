@@ -139,8 +139,18 @@ def run(browser, url, admin_token, screenshots):
     node.get_by_label("授權 Project ID").fill(project_id)
     registered = issue_token(node.get_by_role("button", name="登錄並核發憑證"), "/admin/nodes")
     node_token = registered["token"]
+    agent_id = f"{project_id}-assistant"
+    call("POST", "/admin/company-agents", admin_token, {
+        "id": agent_id, "name": "Smoke assistant", "enabled": True,
+        "capability": "summarize", "model_route": "gateway",
+        "model_id": "sample-model", "model_requests": 1,
+        "tools": [], "skills": [], "harness": "",
+        "pricing": {"kind": "free", "amount_minor": 0, "currency": ""},
+    }, status=201)
+    call("PUT", f"/admin/projects/{project_id}/workspaces/qa/agents/{agent_id}",
+         admin_token, {"allow_project_customization": False})
     browser_task = call("POST", "/tasks", current["token"], {
-        "workspace_id": "qa", "capability": "summarize", "input": {"text": "synthetic"},
+        "workspace_id": "qa", "agent_id": agent_id, "input": {"text": "synthetic"},
         "idempotency_key": f"{project_id}-first",
     }, status=202).json()
 
@@ -151,7 +161,7 @@ def run(browser, url, admin_token, screenshots):
     expect(progress).to_contain_text("排隊中")
     expect(progress).to_contain_text(browser_task["task_id"])
     call("POST", f"/nodes/{node_id}/register", node_token, {
-        "capabilities": ["summarize"], "ready_model_ids": [],
+        "capabilities": ["summarize"], "ready_model_ids": ["sample-model"],
     })
 
     link("執行節點").click()
