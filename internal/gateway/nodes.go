@@ -571,10 +571,7 @@ func scanClaimCandidate(row scanner) (claimCandidate, error) {
 
 func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (string, int64, error) {
 	// The transaction's scheduling lock keeps these values valid across pages.
-	projects := make(map[string]Project)
-	projectOccupancy := make(map[string]int)
-	projectModels := make(map[string]map[string]schedulingModel)
-	hardCostBudgets := make(map[string]bool)
+	projects := make(map[string]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.model_id,t.model_requests,t.queue_order
@@ -598,55 +595,31 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
-			p, ok := projects[c.projectID]
-			if !ok {
-				p, err = op.project(c.projectID)
+			view := projects[c.projectID]
+			if view == nil {
+				p, err := op.project(c.projectID)
 				if err != nil {
 					return "", 0, err
 				}
-				projects[c.projectID] = p
-				hardCostBudgets[p.ID], err = op.hasHardCostBudget(p.ID)
-				if err != nil {
-					return "", 0, err
-				}
+				view = &schedulingProject{project: p}
+				projects[c.projectID] = view
 			}
-			if !slices.Contains(p.Policy.ResourcePools, node.PoolID) || !budgetFits(p, c.modelRequests) {
+			if !slices.Contains(view.project.Policy.ResourcePools, node.PoolID) {
 				continue
 			}
-			occupied, ok := projectOccupancy[p.ID]
-			if !ok {
-				occupied, err = op.projectOccupied(p.ID)
-				if err != nil {
-					return "", 0, err
-				}
-				projectOccupancy[p.ID] = occupied
+			reason, err := view.projectBlocker(op, c.modelRequests)
+			if err != nil {
+				return "", 0, err
 			}
-			if occupied >= p.Policy.MaxConcurrency {
+			if reason != "" {
 				continue
 			}
-			if c.modelID == "" {
-				if node.ModelRoute == routeExternal && hardCostBudgets[p.ID] {
-					continue
-				}
-				return c.id, 0, nil
+			reason, err = view.nodeBlocker(op, node, c.modelID)
+			if err != nil {
+				return "", 0, err
 			}
-			models, ok := projectModels[p.ID]
-			if !ok {
-				models, err = op.schedulingModels(p)
-				if err != nil {
-					return "", 0, err
-				}
-				projectModels[p.ID] = models
-			}
-			model := models[c.modelID]
-			if node.readyForModel(p.ID, c.modelID, model) {
-				eligible, err := op.costRouteEligible(p.ID, c.modelID, model.version, node, hardCostBudgets[p.ID])
-				if err != nil {
-					return "", 0, err
-				}
-				if eligible {
-					return c.id, model.version, nil
-				}
+			if reason == "" {
+				return c.id, view.models[c.modelID].version, nil
 			}
 		}
 		if len(candidates) < claimCandidatePageSize {

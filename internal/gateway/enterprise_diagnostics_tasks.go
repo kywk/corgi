@@ -3,7 +3,6 @@ package gateway
 import (
 	"errors"
 	"log"
-	"slices"
 	"time"
 )
 
@@ -81,7 +80,7 @@ type queueDecision struct {
 // The same scheduling facts drive the existing task summary and diagnostics.
 // A node is attributed only when the model is configured and exactly one
 // otherwise eligible node has an observed readiness blocker.
-func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
+func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
 	p := v.project
 	result := queueDecision{modelRoute: t.ModelRoute}
 	if t.ModelID != "" {
@@ -90,34 +89,13 @@ func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecisi
 		}
 		result.modelVersion = v.models[t.ModelID].version
 	}
-	if p.Policy.MaxConcurrency == 0 {
-		result.reason = reasonProjectConcurrency
-		return result, nil
-	}
-	if v.occupied == nil {
-		occupied, err := op.projectOccupied(p.ID)
-		if err != nil {
-			return result, err
-		}
-		v.occupied = &occupied
-	}
-	if *v.occupied >= p.Policy.MaxConcurrency {
-		result.reason = reasonProjectConcurrency
-		return result, nil
-	}
-	if !budgetFits(p, t.ModelRequests) {
-		result.reason = reasonModelBudget
-		return result, nil
+	reason, err := v.projectBlocker(op, t.ModelRequests)
+	if err != nil || reason != "" {
+		result.reason = reason
+		return result, err
 	}
 	if err := v.loadSchedulingNodes(op); err != nil {
 		return result, err
-	}
-	if v.hardCost == nil {
-		hard, err := op.hasHardCostBudget(p.ID)
-		if err != nil {
-			return result, err
-		}
-		v.hardCost = &hard
 	}
 	model := v.models[t.ModelID]
 	result.reason = reasonNoNode
@@ -127,37 +105,25 @@ func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecisi
 		if !node.eligible(p, t) {
 			continue
 		}
-		if t.ModelID != "" && len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
-			continue
+		reason, err := v.nodeBlocker(op, node, t.ModelID)
+		if err != nil {
+			return result, err
 		}
-		if t.ModelID != "" && !node.readyForModel(p.ID, t.ModelID, model) {
-			if result.reason == reasonNoNode {
-				result.reason = reasonModelNotReady
-			}
+		if reason == "" {
+			result.reason = ""
+			break
+		}
+		if reason == reasonModelNotReady {
 			if model.readyOn(node.ModelRoute) {
 				readinessBlocked++
 				blockedNode = node
 			} else {
 				configurationBlocked++
 			}
-			continue
 		}
-		costEligible, err := op.costRouteEligible(p.ID, t.ModelID, model.version, node, *v.hardCost)
-		if err != nil {
-			return result, err
+		if result.reason == reasonNoNode || reason == reasonCapacity {
+			result.reason = reason
 		}
-		if !costEligible {
-			if result.reason == reasonNoNode {
-				result.reason = errCostRoute.Code
-			}
-			continue
-		}
-		if node.AvailableSlots == 0 {
-			result.reason = reasonCapacity
-			continue
-		}
-		result.reason = ""
-		break
 	}
 	if result.reason != reasonModelNotReady {
 		return result, nil
@@ -180,16 +146,7 @@ func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecisi
 	return result, nil
 }
 
-func (v *taskViewProject) loadSchedulingModels(op *operation) error {
-	if v.models != nil {
-		return nil
-	}
-	var err error
-	v.models, err = op.schedulingModels(v.project)
-	return err
-}
-
-func (v *taskViewProject) loadSchedulingNodes(op *operation) error {
+func (v *schedulingProject) loadSchedulingNodes(op *operation) error {
 	if v.nodes != nil {
 		return nil
 	}
@@ -239,7 +196,7 @@ func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit
 	if err != nil {
 		return d, err
 	}
-	view := taskViewProject{project: p}
+	view := schedulingProject{project: p}
 	if t.Status == "queued" {
 		decision, err := view.queueDecision(op, t)
 		if err != nil {
@@ -269,7 +226,7 @@ func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit
 	return d, err
 }
 
-func (op *operation) diagnosticAttempts(t taskState, view *taskViewProject) ([]diagnosticAttempt, error) {
+func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([]diagnosticAttempt, error) {
 	rows, err := op.rows(`SELECT id,node_id,lease_version,expires_at,claimed_at,reclaimed_at,model_version,model_route
 		FROM gateway_attempts WHERE task_id=$1 ORDER BY lease_version DESC`, t.ID)
 	if err != nil {
@@ -360,7 +317,7 @@ func (op *operation) observeQueuedTask(id string) error {
 	if err != nil {
 		return err
 	}
-	return op.recordQueueObservation(&taskViewProject{project: p}, t)
+	return op.recordQueueObservation(&schedulingProject{project: p}, t)
 }
 
 func (op *operation) observeQueueDuringSweep() error {
@@ -387,7 +344,7 @@ func (op *operation) observeQueuedTasks() error {
 	if err != nil {
 		return err
 	}
-	views := make(map[string]*taskViewProject)
+	views := make(map[string]*schedulingProject)
 	for _, task := range tasks {
 		view := views[task.ProjectID]
 		if view == nil {
@@ -395,7 +352,7 @@ func (op *operation) observeQueuedTasks() error {
 			if err != nil {
 				return err
 			}
-			view = &taskViewProject{project: project}
+			view = &schedulingProject{project: project}
 			views[task.ProjectID] = view
 		}
 		if err := op.recordQueueObservation(view, task); err != nil {
@@ -405,7 +362,7 @@ func (op *operation) observeQueuedTasks() error {
 	return nil
 }
 
-func (op *operation) recordQueueObservation(view *taskViewProject, t taskState) error {
+func (op *operation) recordQueueObservation(view *schedulingProject, t taskState) error {
 	decision, err := view.queueDecision(op, t)
 	if err != nil {
 		return err

@@ -239,7 +239,7 @@ func getTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	project := taskViewProject{project: p}
+	project := schedulingProject{project: p}
 	view, err := project.taskView(op, t)
 	return respond(200, view), err
 }
@@ -346,15 +346,6 @@ func (op *operation) chargeTask(t taskState) error {
 	return err
 }
 
-// taskViewProject keeps live scheduling data within one read operation.
-type taskViewProject struct {
-	project  Project
-	occupied *int
-	nodes    []Node
-	models   map[string]schedulingModel
-	hardCost *bool
-}
-
 const (
 	reasonProjectConcurrency = "project_concurrency_exhausted"
 	reasonModelBudget        = "model_budget_exhausted"
@@ -363,7 +354,7 @@ const (
 	reasonCapacity           = "capacity_exhausted"
 )
 
-func (v *taskViewProject) taskView(op *operation, t taskState) (Task, error) {
+func (v *schedulingProject) taskView(op *operation, t taskState) (Task, error) {
 	if t.Status == "queued" {
 		decision, err := v.queueDecision(op, t)
 		if err != nil {
