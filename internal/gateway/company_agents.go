@@ -192,8 +192,7 @@ func createCompanyAgent(op *operation) (reply, error) {
 	if err := op.insertCompanyAgent(a); err != nil {
 		return reply{}, err
 	}
-	a, err := op.companyAgent(a.ID)
-	return respond(http.StatusCreated, a), err
+	return respond(http.StatusCreated, a), nil
 }
 
 func (op *operation) insertCompanyAgent(a CompanyAgent) error {
@@ -240,8 +239,8 @@ func updateCompanyAgent(op *operation) (reply, error) {
 	if err := op.saveCompanyAgent(a, previousSkills); err != nil {
 		return reply{}, err
 	}
-	a, err = op.companyAgent(a.ID)
-	return respond(http.StatusOK, a), err
+	a.Revision = 0
+	return respond(http.StatusOK, a), nil
 }
 
 func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) error {
