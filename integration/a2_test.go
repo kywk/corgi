@@ -31,6 +31,8 @@ func TestA2(t *testing.T) {
 	const nodeID, pool = "a2-worker", "a2-pool"
 	primary := h.setUpProject(t, "a2-primary", pool, []string{workspace}, nil)
 	other := h.setUpProject(t, "a2-other", pool, []string{workspace}, nil)
+	h.configureDirectModel(t, primary.id)
+	h.configureDirectModel(t, other.id)
 	primaryDomain := newDomain(t, h, primary.id, api{}, false)
 	otherDomain := newDomain(t, h, other.id, api{}, false)
 	token := h.issueNode(t, nodeID, pool, "managed", "node_direct", []string{primary.id, other.id}, nil)

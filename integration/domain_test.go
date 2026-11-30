@@ -60,7 +60,8 @@ type domainService struct {
 func newDomain(t *testing.T, h harness, projectID string, toolKey api, disconnectTool bool) *domainService {
 	t.Helper()
 	d := &domainService{
-		gateway: h.admin, projectID: projectID, serviceKey: toolKey, results: make(map[string]storedResult),
+		gateway:   api{client: h.admin.client, base: h.admin.base},
+		projectID: projectID, serviceKey: toolKey, results: make(map[string]storedResult),
 		disconnectTool: disconnectTool,
 	}
 	mux := http.NewServeMux()
@@ -90,6 +91,9 @@ func (d *domainService) dropNextResult() {
 }
 
 func (d *domainService) store(w http.ResponseWriter, r *http.Request) {
+	d.mu.Lock()
+	d.stats.ResultPosts++
+	d.mu.Unlock()
 	if r.Header.Get("Authorization") != "Bearer "+callbackToken {
 		w.WriteHeader(http.StatusForbidden)
 		return
@@ -101,7 +105,6 @@ func (d *domainService) store(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Lock()
-	d.stats.ResultPosts++
 	old, exists := d.results[value.AttemptID]
 	if exists && old != value {
 		d.mu.Unlock()
