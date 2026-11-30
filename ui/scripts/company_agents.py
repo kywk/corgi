@@ -38,7 +38,7 @@ def open_assignments(page, project_id, workspace):
     link(page, "Projects").click()
     link(page, project_id).click()
     link(page, "Agent 分配").click()
-    page.get_by_label("Workspace", exact=True).select_option(workspace)
+    page.get_by_role("combobox", name="Workspace", exact=True).select_option(workspace)
 
 
 def run(browser, url, admin_token, screenshots):
@@ -133,7 +133,7 @@ def run(browser, url, admin_token, screenshots):
     expect(project.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
     open_assignments(project, project_id, "review")
     expect(project.get_by_text("這個 Workspace 尚未分配 Agent", exact=True)).to_be_visible()
-    project.get_by_label("Workspace", exact=True).select_option("qa")
+    project.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
     project_row = project.get_by_role("row").filter(has_text=agent_id)
     expect(project_row).to_contain_text("平台設定")
     customize_button = f"編輯 {agent_id} 的專案自訂"
@@ -202,7 +202,7 @@ def run(browser, url, admin_token, screenshots):
     expect(platform.get_by_text("這個 Workspace 尚未分配 Agent", exact=True)).to_be_visible()
     call("GET", primary, status=404)
 
-    platform.get_by_label("Workspace", exact=True).select_option("review")
+    platform.get_by_role("combobox", name="Workspace", exact=True).select_option("review")
     assign(secondary)
     expect(platform_row).to_contain_text("已停用")
     link(platform, "公司 Agent").click()
