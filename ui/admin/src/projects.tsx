@@ -4,6 +4,7 @@ import type { AdminClient, Policy, Project, Workspace } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
+import { ProjectAgents } from './project-agents';
 import { projectHref } from './routes';
 
 const number = new Intl.NumberFormat('zh-TW');
@@ -79,6 +80,7 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
 
 const projectTabs = [
   ['workspaces', '基本資料與 Workspace'],
+  ['agents', 'Agent 分配'],
   ['policy', '政策與配額'],
   ['keys', 'API Keys'],
   ['models', '模型'],
@@ -99,6 +101,7 @@ export function ProjectPage({ client, id, detail, platformAdmin }: { client: Adm
           aria-current={active === tab ? 'page' : undefined}>{label}</a>)}
       </nav>
       {active === 'workspaces' ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
+      {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin} /> : null}
       {active === 'policy' ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload} reloading={resource.loading} platformAdmin={platformAdmin} /> : null}
       {active === 'keys' ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin} /> : null}
       {active === 'models' ? <ProjectModels client={client} projectId={id} /> : null}

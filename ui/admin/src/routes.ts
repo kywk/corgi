@@ -11,7 +11,7 @@ export function useRoute() {
   const [page, encodedId, detail] = hash.split('/');
   let id = '';
   try { id = decodeURIComponent(encodedId ?? ''); } catch { /* Malformed URL fragments have no selection. */ }
-  return { page: page === 'nodes' || page === 'tasks' || page === 'audit' ? page : 'projects', id, detail };
+  return { page: page === 'company-agents' || page === 'nodes' || page === 'tasks' || page === 'audit' ? page : 'projects', id, detail };
 }
 
 export function projectHref(projectId: string, detail?: string) {

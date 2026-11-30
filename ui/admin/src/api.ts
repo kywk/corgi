@@ -51,6 +51,45 @@ export interface Model {
 }
 export type ModelSettings = Pick<Model, 'name' | 'endpoint' | 'model' | 'enabled'> & { credential?: string };
 
+export type AgentModelRoute = 'none' | 'gateway' | 'node_direct' | 'external';
+
+export interface AgentPricing {
+  kind: 'free' | 'fixed';
+  amount_minor: number;
+  currency: string;
+}
+
+export interface CompanyAgentSettings {
+  name: string;
+  enabled: boolean;
+  capability: string;
+  model_id: string;
+  model_route: AgentModelRoute;
+  model_requests: number;
+  tools: string[];
+  harness: string;
+  skills: string[];
+  pricing: AgentPricing;
+}
+
+export interface CompanyAgent extends CompanyAgentSettings {
+  id: string;
+}
+
+export interface AgentCustomization {
+  domain_instructions: string;
+  skills: string[] | null;
+}
+
+export interface WorkspaceAgentAssignment {
+  project_id: string;
+  workspace_id: string;
+  agent_id: string;
+  allow_project_customization: boolean;
+  customization: AgentCustomization;
+  agent: CompanyAgent;
+}
+
 export interface GatewayNode {
   node_id: string;
   name: string;
@@ -145,15 +184,26 @@ export function describeAdminError(error: unknown): string {
 
 const pathPart = encodeURIComponent;
 const projectPath = (id: string) => `/projects/${pathPart(id)}`;
+const workspacePath = (project: string, workspace: string) => `${projectPath(project)}/workspaces/${pathPart(workspace)}`;
+const assignmentPath = (project: string, workspace: string, agent: string) => `${workspacePath(project, workspace)}/agents/${pathPart(agent)}`;
+const companyAgentPath = (id: string) => `/company-agents/${pathPart(id)}`;
 const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
 const createOnlyHeaders = { 'If-None-Match': '*' };
 
 export function createAdminClient(onUnauthorized: () => void) {
   let sessionGeneration = 0;
+  let projectAdminKey: string | undefined;
+
+  function clearSession() {
+    projectAdminKey = undefined;
+    sessionGeneration += 1;
+  }
+
   async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const generation = sessionGeneration;
     const headers = new Headers(options.headers);
     if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (projectAdminKey && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${projectAdminKey}`);
     const response = await fetch(`./v1/admin${path}`, {
       ...options,
       credentials: 'same-origin',
@@ -162,6 +212,7 @@ export function createAdminClient(onUnauthorized: () => void) {
     });
     if (!response.ok) {
       if (response.status === 401 && path !== '/session' && generation === sessionGeneration && !options.signal?.aborted) {
+        clearSession();
         onUnauthorized();
       }
       const failure = await response.json().catch(() => undefined);
@@ -172,13 +223,22 @@ export function createAdminClient(onUnauthorized: () => void) {
 
   return {
     session: (signal: AbortSignal) => request<{ role: AdminRole }>('/session', { signal }),
-    async login(adminToken: string) {
-      await request<{ role: 'platform_admin' }>('/session', json('POST', { admin_token: adminToken }));
+    async login(token: string, role: AdminRole) {
+      const options = role === 'project_admin' ? { headers: { Authorization: `Bearer ${token}` } }
+        : json('POST', { admin_token: token });
+      const session = await request<{ role: AdminRole }>('/session', options);
+      if (session.role !== role) throw new AdminError(403, 'forbidden');
+      projectAdminKey = role === 'project_admin' ? token : undefined;
       sessionGeneration += 1;
+      return session;
     },
     async logout() {
-      await request<void>('/session', { method: 'DELETE' });
-      sessionGeneration += 1;
+      try {
+        await request<void>('/session', { method: 'DELETE' });
+      } catch (error) {
+        if (!(error instanceof AdminError && error.status === 401)) throw error;
+      }
+      clearSession();
     },
     projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
@@ -187,8 +247,21 @@ export function createAdminClient(onUnauthorized: () => void) {
     workspaces: async (id: string, signal: AbortSignal) =>
       (await request<{ workspaces: Workspace[] }>(`${projectPath(id)}/workspaces`, { signal })).workspaces,
     saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>, createOnly = false) =>
-      request<Workspace>(`${projectPath(project)}/workspaces/${pathPart(workspace)}`,
+      request<Workspace>(workspacePath(project, workspace),
         json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
+    companyAgents: async (signal: AbortSignal) =>
+      (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal })).agents,
+    createCompanyAgent: (body: CompanyAgent) => request<CompanyAgent>('/company-agents', json('POST', body)),
+    updateCompanyAgent: (id: string, body: Partial<CompanyAgentSettings>) => request<CompanyAgent>(companyAgentPath(id), json('PATCH', body)),
+    deleteCompanyAgent: (id: string) => request<void>(companyAgentPath(id), { method: 'DELETE' }),
+    workspaceAgents: async (project: string, workspace: string, signal: AbortSignal) =>
+      (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${workspacePath(project, workspace)}/agents`, { signal })).assignments,
+    assignCompanyAgent: (project: string, workspace: string, agent: string, allow: boolean) =>
+      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PUT', { allow_project_customization: allow })),
+    customizeCompanyAgent: (project: string, workspace: string, agent: string, body: AgentCustomization) =>
+      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body)),
+    revokeCompanyAgent: (project: string, workspace: string, agent: string) =>
+      request<void>(assignmentPath(project, workspace, agent), { method: 'DELETE' }),
     savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Policy }) =>
       request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
     keys: async (id: string, signal: AbortSignal) =>
