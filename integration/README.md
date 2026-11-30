@@ -26,7 +26,7 @@ bash -n integration/run.sh
 
 ## 驗收內容
 
-Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼叫正式的 `gateway.Open` 並套用資料庫遷移，透過各自的 Unix socket 連 PostgreSQL、接受 API 請求。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。Worker 與 MCP 轉接器各由部署用的執行檔啟動。驗收環境使用一秒心跳、五秒租約。
+Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼叫正式的 `gateway.Open` 並套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。Worker 與 MCP 轉接器各由部署用的執行檔啟動。驗收環境使用一秒心跳、五秒租約。
 
 | 案例 | 驗收證據 |
 | --- | --- |
