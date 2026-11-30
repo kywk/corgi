@@ -1,0 +1,41 @@
+# N6 跨元件驗收
+
+這套驗收以真實 Gateway、PostgreSQL、內建 Worker 與外部 Worker MCP 轉接器，重跑 [A2 節點直連](../contracts/agent-nodes-v1.md#舊節點升級與契約案例)及 [A4 外部 Worker](../contracts/worker-mcp-v1.md#錯誤與驗收範例)。模型供應商與領域服務使用本機 fixture。所有識別與憑證皆在測試環境中建立或設定。
+
+## 執行
+
+需已合併 Gateway 核心、runtime 與 `cmd/worker-mcp`，並備妥可用的 Docker Engine 與 Docker Compose。首次建置會取得 Go 與 PostgreSQL 等映像及 Go 相依套件。從儲存庫根目錄執行：
+
+```sh
+./integration/run.sh
+./integration/run.sh A2
+./integration/run.sh A4
+```
+
+每次執行都建立獨立的 Compose project 和 PostgreSQL，結束時清除容器與 volumes。成功時退出碼為 `0`，驗收失敗會輸出失敗案例並傳回非零退出碼。合併後的驗收紀錄可保留提交 SHA、執行指令及 `A2`／`A4` 的測試輸出，其中包含合成的 task、attempt、模型收據狀態及領域側計數。
+
+只檢查 Go 編譯及 Compose 設定時，在根目錄執行：
+
+```sh
+go test ./integration/...
+docker compose -f integration/compose.yml config --quiet
+bash -n integration/run.sh
+```
+
+一般 `go test` 會跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
+
+## 驗收內容
+
+Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼叫正式的 `gateway.Open` 並套用資料庫遷移，透過各自的 Unix socket 連 PostgreSQL、接受 API 請求。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。Worker 與 MCP 轉接器各由部署用的執行檔啟動。驗收環境使用一秒心跳、五秒租約。
+
+| 案例 | 驗收證據 |
+| --- | --- |
+| A2 離線 Gateway | Runner 能連到假 provider，Gateway 從自己的網路命名空間探測同一位址時失敗。實際節點以 `node_direct` 完成任務，provider 收到一次請求，以實收位元組的 SHA-256 查得同 attempt 的已結算收據，任務擁有者可透過 `result_ref` 讀取領域結果。 |
+| A2 就緒隔離與中斷 | 用同一節點身分重啟並移除任務 Project 的本機模型，另一個 Project 保有同名就緒模型。實際 claim 回 `204`，任務維持 `queued`／`model_not_ready`。恢復本機模型後，讓 provider 在收到請求後中斷連線，核對 `unknown` 或 `failed` 收據、無 Gateway 模型呼叫與無新結果。 |
+| A4 完成、越權與重送 | 以 MCP stdio 報到、領件、呼叫授權的領域工具，再提交結果。領域服務透過 Gateway 消費 grant，另驗未授權工具、其他 attempt 及自訂 Workspace 不會觸發回呼。依序丟棄已提交的 claim、結果回呼與 finish 回應，確認只有一個 attempt、一次領域結果寫入，任務擁有者仍可讀取結果。 |
+| A4 無件、取消與過期 | 只有受管模型或其他 Workspace 的任務時取得 `empty`。取消後晚到的成功提交回 `stale_lease`，確認停止後可回收席位。對結果未知的領域工具模擬 Gateway 斷線，原租約過期後成功提交遭拒，MCP 斷線及轉接器重啟後仍保留席位。 |
+
+## 待實機驗收
+
+- A2 仍需在 lab-masa 以本機節點、實機 `/corgi` URL 與核准的 provider 重跑，保存去識別紀錄。
+- A4 的 stdio 測試客戶端依照 Worker MCP 契約操作。Codex、Pi、Claude Code 的 Skill 載入與接單結果需逐一記錄。
