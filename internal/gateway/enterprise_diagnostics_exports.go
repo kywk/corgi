@@ -1,6 +1,9 @@
 package gateway
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 var errAuditCursorExpired = &apiError{410, "cursor_expired", "Cursor is outside the retained event window"}
 
@@ -21,6 +24,22 @@ type auditDelivery struct {
 	DeliveryCursor string            `json:"delivery_cursor,omitempty"`
 	Events         []enterpriseEvent `json:"events"`
 }
+
+// Count pending deliveries across active checkpoints. A delivered event
+// remains pending until ACK advances the checkpoint, and two subscriptions
+// to the same event have two independent deliveries.
+func (g *Gateway) exportBacklog(ctx context.Context) (int64, error) {
+	var count int64
+	err := g.db.QueryRowContext(ctx, `SELECT count(*)
+		FROM gateway_audit_checkpoints c
+		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id
+		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
+		WHERE c.expired_at IS NULL AND e.export_retained
+		AND `+checkpointScopePredicate+` AND `+eventFilterPredicate).Scan(&count)
+	return count, err
+}
+
+const checkpointScopePredicate = `(c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)`
 
 func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters) (auditCheckpoint, error) {
 	var c auditCheckpoint

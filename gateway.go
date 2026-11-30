@@ -67,3 +67,8 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
 	return core.OpenWithAdmin(ctx, cfg, admin)
 }
+
+// OpenWithMetrics enables metrics alongside enterprise admin authentication.
+func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
+	return core.OpenWithMetrics(ctx, cfg, admin)
+}

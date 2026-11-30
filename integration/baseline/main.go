@@ -34,6 +34,24 @@ type profile struct {
 }
 
 func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	mode := os.Getenv("EA4_MODE")
+	var auxiliary func(context.Context) error
+	switch mode {
+	case "provider":
+		auxiliary = serveProvider
+	case "fault":
+		auxiliary = simulateFault
+	case "restore":
+		auxiliary = verifyRestore
+	}
+	if auxiliary != nil {
+		if err := auxiliary(ctx); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var p profile
 	flag.DurationVar(&p.duration, "duration", 30*time.Second, "period of incoming load")
 	flag.DurationVar(&p.workTime, "work-time", 300*time.Millisecond, "simulated processing time per task")
@@ -52,14 +70,16 @@ func main() {
 	if instances != 1 && instances != 2 {
 		log.Fatal("start the baseline with integration/baseline/run.sh")
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if err := run(ctx, p, instances); err != nil {
+	rehearsal := mode == "upgrade"
+	if rehearsal && (instances != 2 || p.workers < 2) {
+		log.Fatal("EA4 uses two Gateways and at least two Workers for old and current node coexistence")
+	}
+	if err := run(ctx, p, instances, rehearsal); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run(ctx context.Context, p profile, instances int) error {
+func run(ctx context.Context, p profile, instances int, rehearsal bool) error {
 	a := newAPI(instances)
 	defer a.client.CloseIdleConnections()
 	if err := a.waitReady(ctx); err != nil {
@@ -80,6 +100,13 @@ func run(ctx context.Context, p profile, instances int) error {
 	if err != nil {
 		return fmt.Errorf("seed Gateway fixture: %w", err)
 	}
+	var recovery recoverySeed
+	if rehearsal {
+		recovery, err = prepareRecovery(ctx, a)
+		if err != nil {
+			return fmt.Errorf("seed pre-upgrade model checkpoint: %w", err)
+		}
+	}
 	probe := nodes[0]
 	taskID, err := a.submit(ctx, "", keys[large], probeKey)
 	if err != nil {
@@ -99,7 +126,22 @@ func run(ctx context.Context, p profile, instances int) error {
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	var workers, producers sync.WaitGroup
-	for _, n := range nodes[1:] {
+	currentWorkers := nodes[1:]
+	var stopLegacy func() error
+	var upgradeDone chan cutover
+	if rehearsal {
+		a.rolling = &rollingRoute{phase: "before", observed: &httpMetrics{phases: map[string]map[string]*httpStats{
+			"before": {}, "survivor": {}, "mixed": {},
+		}}}
+		stopLegacy, err = a.startLegacy(workCtx, currentWorkers[0], p.workTime)
+		if err != nil {
+			return fmt.Errorf("start archived node runtime: %w", err)
+		}
+		currentWorkers = currentWorkers[1:]
+		upgradeDone = make(chan cutover, 1)
+		go func() { upgradeDone <- a.upgrade(ctx, started.Add(p.duration/4), end) }()
+	}
+	for _, n := range currentWorkers {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
@@ -123,6 +165,10 @@ func run(ctx context.Context, p profile, instances int) error {
 	drainElapsed := time.Since(end)
 	stopWorkers()
 	workers.Wait()
+	var legacyErr error
+	if stopLegacy != nil {
+		legacyErr = stopLegacy()
+	}
 
 	result := report{
 		SchemaVersion: 1, Revision: os.Getenv("BASELINE_REVISION"), Dirty: os.Getenv("BASELINE_DIRTY") == "true",
@@ -149,6 +195,37 @@ func run(ctx context.Context, p profile, instances int) error {
 	if database.Samples == 0 || database.Errors > 0 {
 		result.Issues = append(result.Issues, "missing PostgreSQL samples")
 	}
+	if rehearsal {
+		cutover := <-upgradeDone
+		result.Upgrade = cutover.result
+		cutover.result.HTTP = a.rolling.observed.finish()
+		if legacyErr != nil {
+			result.Issues = append(result.Issues, "legacy node: "+legacyErr.Error())
+		}
+		if cutover.err == nil {
+			cutover.err = a.checkUpgrade(ctx, db, cutover.result, end)
+		}
+		if cutover.err == nil {
+			candidate := newAPIHosts(a.hosts[1])
+			defer candidate.client.CloseIdleConnections()
+			var checkpoint string
+			checkpoint, cutover.err = completeModelTask(ctx, candidate, recovery.token, beforeDump)
+			if cutover.err == nil {
+				cutover.err = a.verifyHistory(ctx, recovery.token, recovery.history, checkpoint)
+			}
+			cutover.result.DataCrossRead = cutover.err == nil
+		}
+		if cutover.err == nil {
+			cutover.err = a.verifyMetrics(ctx, recovery.history, recovery.token, keys[large], keys[small], probe.token)
+		}
+		if cutover.err == nil {
+			cutover.result.ExportBacklogEvents, cutover.err = a.verifyExportBacklog(ctx, db)
+			cutover.result.MetricsVerified = cutover.err == nil
+		}
+		if cutover.err != nil {
+			result.Issues = append(result.Issues, "rehearsal: "+cutover.err.Error())
+		}
+	}
 	for _, project := range []string{large, small} {
 		outcome, err := projectOutcome(ctx, db, project, started, end)
 		if err != nil {
@@ -170,15 +247,19 @@ func run(ctx context.Context, p profile, instances int) error {
 			result.Issues = append(result.Issues, project+" workload or charge totals did not reconcile")
 		}
 	}
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(result); err != nil {
+	if err := writeReport(result); err != nil {
 		return err
 	}
 	if len(result.Issues) != 0 {
 		return errors.New("baseline incomplete, see issues in the JSON report")
 	}
 	return nil
+}
+
+func writeReport(result any) error {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(result)
 }
 
 func wait(ctx context.Context, delay time.Duration) bool {

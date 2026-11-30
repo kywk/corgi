@@ -378,7 +378,8 @@ func (op *operation) projectOccupied(id string) (int, error) {
 }
 
 func (op *operation) expire() error {
-	_, err := op.exec(`WITH checked AS (
+	var expired uint64
+	err := op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
@@ -416,15 +417,18 @@ func (op *operation) expire() error {
 			t.model_id,c.model_version,c.model_route,c.lease_version,c.decision_version,
 			COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0) AS agent_revision,
 			COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0) AS assignment_revision
+	), audited AS (
+		INSERT INTO gateway_audit (`+auditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,model_route,
+			lease_version,decision_policy_version,agent_revision,assignment_revision)
+		SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',
+			policy_version,agent_id,'system','gateway',model_id,coalesce(model_version,0),coalesce(model_route,''),
+			coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
+		FROM changed
 	)
-	INSERT INTO gateway_audit (`+auditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,model_route,
-		lease_version,decision_policy_version,agent_revision,assignment_revision)
-	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',
-		policy_version,agent_id,'system','gateway',model_id,coalesce(model_version,0),coalesce(model_route,''),
-		coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
-	FROM changed`, op.now, op.now.Add(-op.gateway.leaseTTL))
+	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL)).Scan(&expired)
 	if err != nil {
 		return err
 	}
+	op.metrics.taskExpired += expired
 	return op.expireResources()
 }

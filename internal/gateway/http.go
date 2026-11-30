@@ -64,11 +64,20 @@ type operation struct {
 	gate      Role
 	event     AuditEvent
 	taskEvent taskEventDetails
+	metrics   transactionMetrics
 }
 
 type endpoint func(*operation) (reply, error)
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.metrics != nil {
+		g.serveMeasured(w, r)
+		return
+	}
+	g.serveHTTP(w, r)
+}
+
+func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
 		g.handleA2A(w, r)
 		return
@@ -79,7 +88,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.Body != http.NoBody {
 			original := r.Body
 			defer original.Close()
-			body, err := io.ReadAll(http.MaxBytesReader(w, original, requestLimit))
+			limitWriter := w
+			if measured, ok := w.(*metricResponse); ok {
+				limitWriter = measured.ResponseWriter
+			}
+			body, err := io.ReadAll(http.MaxBytesReader(limitWriter, original, requestLimit))
 			if err != nil {
 				writeError(w, invalid("Could not read JSON body or body exceeds 1 MiB"))
 				return
@@ -175,6 +188,7 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 			return reply{}, err
 		}
 	}
+	metricsBeforeHandler := op.metrics
 	out, err := handle(&op)
 	if action != "" {
 		if err != nil {
@@ -185,6 +199,7 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 			if _, rollbackErr := op.exec("ROLLBACK TO SAVEPOINT gateway_operation"); rollbackErr != nil {
 				return reply{}, rollbackErr
 			}
+			op.metrics = metricsBeforeHandler
 			op.event.Outcome = fault.Code
 		}
 		if op.event.Action != "" {
@@ -195,7 +210,7 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	} else if err != nil {
 		return reply{}, err
 	}
-	if commitErr := tx.Commit(); commitErr != nil {
+	if commitErr := op.commit(); commitErr != nil {
 		return reply{}, commitErr
 	}
 	return out, err

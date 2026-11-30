@@ -33,14 +33,19 @@ type api struct {
 	client  http.Client
 	next    atomic.Uint64
 	metrics *httpMetrics
+	rolling *rollingRoute
 }
 
 func newAPI(instances int) *api {
+	return newAPIHosts([]string{"gateway-1", "gateway-2"}[:instances]...)
+}
+
+func newAPIHosts(hosts ...string) *api {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.MaxIdleConnsPerHost = 64
 	return &api{
-		hosts: []string{"gateway-1", "gateway-2"}[:instances],
+		hosts: hosts,
 		client: http.Client{
 			Transport: transport, Timeout: 5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -49,11 +54,14 @@ func newAPI(instances int) *api {
 }
 
 func (a *api) request(ctx context.Context, operation, method, path, token string, body, result any, expected ...int) error {
-	host := a.hosts[(a.next.Add(1)-1)%uint64(len(a.hosts))]
+	host, phase, release := a.selectHost()
+	if release != nil {
+		defer release()
+	}
 	started := time.Now()
 	status, err := a.send(ctx, host, method, path, token, body, result, expected...)
 	if operation != "" && ctx.Err() == nil {
-		a.metrics.record(started, operation, host, status, err)
+		a.record(started, phase, operation, host, status, err)
 	}
 	return err
 }
@@ -131,26 +139,11 @@ func (a *api) seed(ctx context.Context, workers int) (map[string]string, []node,
 			WorkspaceIDs: []string{workspace}, Capabilities: []string{agent},
 			ResourcePools: []string{pool}, MaxConcurrency: capacity,
 		}
-		path := "projects/" + project
-		if err := a.admin(ctx, http.MethodPost, "projects", object{
-			"id": project, "name": project, "limits": policy, "policy": policy,
-		}, nil, http.StatusCreated); err != nil {
+		key, err := a.createProject(ctx, project, agent, policy)
+		if err != nil {
 			return nil, nil, err
 		}
-		workspacePath := path + "/workspaces/" + workspace
-		if err := a.admin(ctx, http.MethodPut, workspacePath, object{"name": workspace, "enabled": true}, nil, http.StatusOK); err != nil {
-			return nil, nil, err
-		}
-		if err := a.admin(ctx, http.MethodPut, workspacePath+"/agents/"+agent, object{"allow_project_customization": false}, nil, http.StatusOK); err != nil {
-			return nil, nil, err
-		}
-		var key struct{ Token string }
-		if err := a.admin(ctx, http.MethodPost, path+"/keys", object{
-			"name": "fixture", "workspace_ids": []string{workspace},
-		}, &key, http.StatusCreated); err != nil {
-			return nil, nil, err
-		}
-		tokens[project] = key.Token
+		tokens[project] = key
 	}
 	nodes := make([]node, 0, workers+1)
 	for i := 0; i <= workers; i++ {
@@ -163,12 +156,41 @@ func (a *api) seed(ctx context.Context, workers int) (map[string]string, []node,
 	return tokens, nodes, nil
 }
 
+func (a *api) createProject(ctx context.Context, project, agentID string, policy gateway.Policy) (string, error) {
+	path := "projects/" + project
+	if err := a.admin(ctx, http.MethodPost, "projects", object{
+		"id": project, "name": project, "limits": policy, "policy": policy,
+	}, nil, http.StatusCreated); err != nil {
+		return "", err
+	}
+	workspacePath := path + "/workspaces/" + workspace
+	if err := a.admin(ctx, http.MethodPut, workspacePath, object{"name": workspace, "enabled": true}, nil, http.StatusOK); err != nil {
+		return "", err
+	}
+	if err := a.admin(ctx, http.MethodPut, workspacePath+"/agents/"+agentID, object{"allow_project_customization": false}, nil, http.StatusOK); err != nil {
+		return "", err
+	}
+	return a.issueKey(ctx, project)
+}
+
+func (a *api) issueKey(ctx context.Context, project string) (string, error) {
+	var key struct{ Token string }
+	err := a.admin(ctx, http.MethodPost, "projects/"+project+"/keys", object{
+		"name": "fixture", "workspace_ids": []string{workspace},
+	}, &key, http.StatusCreated)
+	return key.Token, err
+}
+
 func (a *api) submit(ctx context.Context, operation, token, key string) (string, error) {
+	return a.submitAgent(ctx, operation, token, agent, key)
+}
+
+func (a *api) submitAgent(ctx context.Context, operation, token, agentID, key string) (string, error) {
 	var task struct {
 		ID string `json:"task_id"`
 	}
 	err := a.request(ctx, operation, http.MethodPost, "/v1/tasks", token, object{
-		"workspace_id": workspace, "agent_id": agent, "input": object{"fixture": true}, "idempotency_key": key,
+		"workspace_id": workspace, "agent_id": agentID, "input": object{"fixture": true}, "idempotency_key": key,
 	}, &task, http.StatusAccepted)
 	if err == nil && task.ID == "" {
 		err = errors.New("submission omitted the task ID")
@@ -194,10 +216,14 @@ type assignment struct {
 }
 
 func (a *api) register(ctx context.Context, id string) (node, error) {
+	return a.registerNode(ctx, id, "self_managed", "none", agent, []string{large, small}, nil)
+}
+
+func (a *api) registerNode(ctx context.Context, id, mode, route, capability string, projects, readyModels []string) (node, error) {
 	var key struct{ Token string }
 	if err := a.admin(ctx, http.MethodPost, "nodes", object{
-		"id": id, "name": id, "kind": "worker", "mode": "self_managed", "model_route": "none",
-		"capacity": 1, "pool_id": pool, "project_ids": []string{large, small},
+		"id": id, "name": id, "kind": "worker", "mode": mode, "model_route": route,
+		"capacity": 1, "pool_id": pool, "project_ids": projects,
 	}, &key, http.StatusCreated); err != nil {
 		return node{}, err
 	}
@@ -205,9 +231,11 @@ func (a *api) register(ctx context.Context, id string) (node, error) {
 	var status struct {
 		IntervalSeconds int64 `json:"heartbeat_interval_seconds"`
 	}
-	err := a.request(ctx, "", http.MethodPost, n.path+"/register", key.Token, object{
-		"kind": "worker", "model_route": "none", "capabilities": []string{agent},
-	}, &status, http.StatusOK)
+	body := object{"kind": "worker", "model_route": route, "capabilities": []string{capability}}
+	if readyModels != nil {
+		body["ready_model_ids"] = readyModels
+	}
+	err := a.request(ctx, "", http.MethodPost, n.path+"/register", key.Token, body, &status, http.StatusOK)
 	if err != nil {
 		return node{}, err
 	}

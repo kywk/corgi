@@ -76,6 +76,7 @@ type Gateway struct {
 	modelHTTP     *http.Client
 	stop          context.CancelFunc
 	background    sync.WaitGroup
+	metrics       *gatewayMetrics
 }
 
 //go:embed migrations/*.sql
@@ -88,6 +89,15 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 
 // OpenWithAdmin adds enterprise authentication while accepting the v1 Config.
 func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
+	return open(ctx, cfg, admin, false)
+}
+
+// OpenWithMetrics enables collection for the separately mounted MetricsHandler.
+func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
+	return open(ctx, cfg, admin, true)
+}
+
+func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
 	}
@@ -148,6 +158,9 @@ func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway
 			return http.ErrUseLastResponse
 		}},
 	}
+	if collectMetrics {
+		g.metrics = newGatewayMetrics()
+	}
 	if err := g.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
@@ -181,7 +194,15 @@ func (g *Gateway) transaction(ctx context.Context) (*sql.Tx, time.Time, error) {
 		return nil, time.Time{}, err
 	}
 	// Serialize lease, quota, and authorization changes across Gateway processes.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`); err != nil {
+	var started time.Time
+	if g.metrics != nil {
+		started = time.Now()
+	}
+	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
+	if g.metrics != nil {
+		g.metrics.observeLock(time.Since(started), err)
+	}
+	if err != nil {
 		tx.Rollback()
 		return nil, time.Time{}, err
 	}
@@ -251,7 +272,7 @@ func (g *Gateway) sweep(ctx context.Context) {
 					err = op.observeQueueDuringSweep()
 				}
 				if err == nil {
-					err = tx.Commit()
+					err = op.commit()
 				}
 				tx.Rollback()
 			}
