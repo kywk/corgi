@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { AdminError } from './api';
 import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
@@ -11,6 +12,7 @@ const modelRoutes: Record<AgentModelRoute, string> = {
 };
 const number = new Intl.NumberFormat('zh-TW');
 const listHint = '每行填一個識別碼，也可用逗號分隔。';
+const positiveInteger = { inputMode: 'numeric', pattern: '[0-9]{1,19}', maxLength: 19 } as const;
 
 type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
 
@@ -77,7 +79,7 @@ export function CompanyAgentsPage({ client }: { client: AdminClient }) {
         <tbody>{resource.data.map(agent => <tr key={agent.id}>
           <th scope="row">{agent.name}<code className="admin-subline">{agent.id}</code></th>
           <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
-          <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(agent.pricing.amount_minor)} <span className="admin-subline">最小單位／成功任務</span></>}</td>
+          <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} <span className="admin-subline">最小單位／成功任務</span></>}</td>
           <td><CompanyAgentStatus enabled={agent.enabled} /></td>
           <td><div className="ag-actions">
             <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
@@ -97,6 +99,12 @@ function changedSettings(agent: CompanyAgent, settings: CompanyAgentSettings): P
     .map(key => [key, settings[key]]));
 }
 
+function readPositiveInteger(data: FormData, name: string) {
+  const value = BigInt(field(data, name));
+  if (value < 1n || value > 9223372036854775807n) throw new AdminError(400, 'invalid_request');
+  return value.toString();
+}
+
 function CompanyAgentForm({ agent, onSave, onCancel }: {
   agent?: CompanyAgent; onSave: (id: string, settings: CompanyAgentSettings) => Promise<void>; onCancel: () => void;
 }) {
@@ -108,10 +116,10 @@ function CompanyAgentForm({ agent, onSave, onCancel }: {
   return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit="儲存公司 Agent"
     className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
       name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),
-      model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? Number(field(data, 'model_requests')) : 0,
+      model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? readPositiveInteger(data, 'model_requests') : '0',
       tools: ids(data, 'tools'), harness: field(data, 'harness'), skills: ids(data, 'skills'),
       pricing: {
-        kind: priceKind, amount_minor: fixed ? Number(field(data, 'amount_minor')) : 0,
+        kind: priceKind, amount_minor: fixed ? readPositiveInteger(data, 'amount_minor') : '0',
         currency: fixed ? field(data, 'currency').toUpperCase() : '',
       },
     })}>
@@ -120,7 +128,7 @@ function CompanyAgentForm({ agent, onSave, onCancel }: {
         <legend>基本與執行設定</legend>
         <TextField label="Agent ID" name="id" required={!agent} readOnly={Boolean(agent)} defaultValue={agent?.id}
           hint={agent ? 'ID 建立後固定。' : idHint} {...identifier} />
-        <TextField label="名稱" name="name" required defaultValue={agent?.name} />
+        <TextField label="名稱" name="name" required maxLength={256} defaultValue={agent?.name} />
         <TextField label="能力" name="capability" required defaultValue={agent?.capability} hint={idHint} {...identifier} />
         <label className="admin-check"><input type="checkbox" name="enabled" defaultChecked={agent?.enabled ?? true} />啟用 Agent</label>
         <Field label="模型路由">{control => <select {...control} name="model_route" value={route}
@@ -130,14 +138,14 @@ function CompanyAgentForm({ agent, onSave, onCancel }: {
         <fieldset className="admin-fields admin-numeric" hidden={!managed} disabled={!managed} aria-label="受管模型">
           <TextField label="模型 ID" name="model_id" required={managed} defaultValue={agent?.model_id} {...identifier}
             hint="使用獲配 Project 中設定的受管模型 ID。" />
-          <TextField label="每件任務模型請求上限" name="model_requests" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
-            required={managed} defaultValue={agent?.model_requests || 1} />
+          <TextField label="每件任務模型請求上限" name="model_requests" {...positiveInteger}
+            required={managed} defaultValue={agent?.model_requests && agent.model_requests !== '0' ? agent.model_requests : '1'} />
         </fieldset>
       </fieldset>
       <fieldset className="admin-policy-side ag-stack">
         <legend>工具、Harness 與 Skill</legend>
         <TextAreaField label="工具白名單" name="tools" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.tools?.join('\n')} />
-        <TextAreaField label="平台 Harness" name="harness" rows={4} defaultValue={agent?.harness} />
+        <TextAreaField label="平台 Harness" name="harness" rows={4} maxLength={32768} defaultValue={agent?.harness} />
         <TextAreaField label="核准 Skill" name="skills" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.skills?.join('\n')} />
       </fieldset>
     </div>
@@ -149,8 +157,8 @@ function CompanyAgentForm({ agent, onSave, onCancel }: {
         <option value="fixed">每個成功任務固定費率</option>
       </select>}</Field>
       <fieldset className="admin-fields admin-numeric" hidden={!fixed} disabled={!fixed} aria-label="固定費率">
-        <TextField label="金額（最小貨幣單位）" name="amount_minor" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
-          required={fixed} defaultValue={agent?.pricing.amount_minor || undefined} />
+        <TextField label="金額（最小貨幣單位）" name="amount_minor" {...positiveInteger}
+          required={fixed} defaultValue={agent?.pricing.kind === 'fixed' ? agent.pricing.amount_minor : undefined} />
         <TextField label="幣別" name="currency" hint="三個英文字母，例如 TWD。" required={fixed} pattern="[A-Za-z]{3}"
           maxLength={3} autoCapitalize="characters" spellCheck={false} defaultValue={agent?.pricing.currency} />
       </fieldset>

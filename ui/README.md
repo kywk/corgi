@@ -20,7 +20,7 @@ npm run dev:starter
 GATEWAY_API_PROXY_TARGET=http://127.0.0.1:8080 npm run dev:admin
 ```
 
-管理台預設位於 `http://127.0.0.1:5174`。登入使用部署時設定的平台管理權杖，後續管理請求使用 HttpOnly session cookie。Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
+管理台預設位於 `http://127.0.0.1:5174`。平台管理者使用部署時設定的權杖登入，後續管理請求使用 HttpOnly session cookie。獨立部署的 Project 管理者可用平台核發的 Project 管理 Key 登入，重新載入頁面時須再次登入。消費端 Project key 由宿主後端持有，核發或輪替時在管理台顯示一次。
 
 正式環境可將 `admin/dist/` 掛入現有靜態站台，同源代理將管理台部署目錄下的 `./v1/` 轉送至 Gateway 的 `/v1/`。使用 HTTPS 代理時，將 `GATEWAY_ADMIN_ORIGIN` 設為瀏覽器中的公開 origin（`scheme://host[:port]`），讓 Gateway 驗證 origin 並發出 Secure cookie。
 
@@ -110,6 +110,12 @@ GATEWAY_TEST_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=
 瀏覽器測試通過時會印出 `Gateway UI smoke passed` 與 Project ID。測試會保留唯一命名的 Project、節點與失敗任務供稽核。檢查完成後停止 Gateway，再執行 `docker stop corgi-e2e-db` 清除範例資料庫。
 
 可在 `npm --prefix ui run test:e2e --` 後加上 `--url`、`--token-file`、`--browser-channel chrome` 或 `--screenshots`，分別指定 Corgi 管理台網址、本機測試權杖檔、已安裝的 Chrome 或截圖目錄。相對路徑以 `ui/` 為基準。
+
+公司 Agent 管理流程可獨立執行，使用相同的 Gateway 與瀏覽器參數。測試涵蓋平台目錄、Workspace 分配與 Project 自訂權限。
+
+```sh
+GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:company-agents
+```
 
 ### 測試相依盤點
 
