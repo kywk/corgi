@@ -28,6 +28,7 @@ const (
 	toolID      = "notes.read"
 	noteName    = "read_note"
 	modelID     = "assistant"
+	agentID     = "embedded-notes"
 	localURL    = "http://gateway.local"
 	projectPath = "/v1/admin/projects/" + projectID
 )
@@ -48,12 +49,6 @@ func hostIdentity(req *http.Request) (gateway.Identity, error) {
 
 func asAdmin(ctx context.Context) context.Context {
 	return context.WithValue(ctx, identityKey{}, gateway.Identity{Role: gateway.RolePlatformAdmin})
-}
-
-func asOwner(ctx context.Context) context.Context {
-	return context.WithValue(ctx, identityKey{}, gateway.Identity{
-		Role: gateway.RoleProject, ProjectID: projectID, WorkspaceIDs: []string{workspaceID}, UserID: ownerID,
-	})
 }
 
 // This transport adapts standard HTTP requests to the embedded Gateway handler
@@ -114,7 +109,7 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 			Token string `json:"token"`
 		}
 		if err := h.call(admin, http.MethodPost, projectPath+"/keys", map[string]any{
-			"name": "Notes tool adapter", "workspace_ids": []string{workspaceID},
+			"name": "Notes consumer and tools", "workspace_ids": []string{workspaceID},
 		}, &issued, ""); err != nil {
 			return err
 		}
@@ -124,6 +119,9 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 		}
 	}
 	if err := h.call(admin, http.MethodPut, projectPath+"/models/"+modelID, model, nil, ""); err != nil {
+		return err
+	}
+	if err := h.ensureAgent(admin); err != nil {
 		return err
 	}
 	if h.local.NodeToken != "" {
@@ -145,6 +143,26 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 	}
 	h.local.NodeToken = issued.Token
 	return saveState(h.dir, h.local)
+}
+
+func (h *host) ensureAgent(admin context.Context) error {
+	const catalog = "/v1/admin/company-agents"
+	if err := h.call(admin, http.MethodGet, catalog+"/"+agentID, nil, nil, ""); err != nil {
+		var fault *runtime.APIError
+		if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
+			return err
+		}
+		if err := h.call(admin, http.MethodPost, catalog, map[string]any{
+			"id": agentID, "name": "Notes assistant", "enabled": true, "capability": capability,
+			"model_id": modelID, "model_route": "gateway", "model_requests": 2, "tools": []string{toolID},
+			"harness": "", "skills": []string{},
+			"pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""},
+		}, nil, ""); err != nil {
+			return err
+		}
+	}
+	return h.call(admin, http.MethodPut, projectPath+"/workspaces/"+workspaceID+"/agents/"+agentID,
+		map[string]bool{"allow_project_customization": false}, nil, "")
 }
 
 func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP bool) (err error) {
@@ -176,10 +194,10 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 	var submitted struct {
 		TaskID string `json:"task_id"`
 	}
-	if err := h.call(asOwner(ctx), http.MethodPost, "/v1/tasks", map[string]any{
-		"workspace_id": workspaceID, "capability": capability, "input": map[string]string{"task": input},
-		"idempotency_key": idempotencyKey, "tools": []string{toolID}, "model_id": modelID, "model_requests": 2,
-	}, &submitted, ""); err != nil {
+	if err := h.call(ctx, http.MethodPost, "/v1/tasks", map[string]any{
+		"workspace_id": workspaceID, "agent_id": agentID, "input": map[string]string{"task": input},
+		"idempotency_key": idempotencyKey,
+	}, &submitted, h.local.ProjectToken); err != nil {
 		return err
 	}
 	workerCtx, stop := context.WithCancel(ctx)
@@ -266,7 +284,7 @@ func (h *host) storeResult(ctx context.Context, a runtime.Assignment, text strin
 
 func (h *host) getTask(ctx context.Context, id string) (gateway.Task, error) {
 	var view gateway.Task
-	err := h.call(asOwner(ctx), http.MethodGet, "/v1/tasks/"+url.PathEscape(id), nil, &view, "")
+	err := h.call(ctx, http.MethodGet, "/v1/tasks/"+url.PathEscape(id), nil, &view, h.local.ProjectToken)
 	return view, err
 }
 

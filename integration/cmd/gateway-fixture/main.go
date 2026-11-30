@@ -37,6 +37,10 @@ func run(ctx context.Context) error {
 	app, err := gateway.Open(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("CORGI_N6_DATABASE"), AdminToken: os.Getenv("CORGI_N6_ADMIN_TOKEN"),
 		EncryptionKey: key, HeartbeatInterval: time.Second, LeaseTTL: 5 * time.Second,
+		A2A: &gateway.A2AConfig{
+			PublicURL: "http://gateway/a2a", ProjectID: "a2-primary", WorkspaceID: "qa", AgentID: "a2-notes",
+			Description: "Summarize fixture notes.",
+		},
 	})
 	if err != nil {
 		return err
