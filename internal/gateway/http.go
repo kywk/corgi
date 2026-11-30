@@ -272,16 +272,6 @@ func subset(values, allowed []string) bool {
 	return true
 }
 
-func intersection(values, allowed []string) []string {
-	out := []string{}
-	for _, value := range values {
-		if slices.Contains(allowed, value) {
-			out = append(out, value)
-		}
-	}
-	return out
-}
-
 func randomID(prefix string) (string, error) {
 	var value [32]byte
 	if _, err := rand.Read(value[:]); err != nil {
