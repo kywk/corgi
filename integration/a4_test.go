@@ -1,30 +1,44 @@
 package integration
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	_ "github.com/lib/pq"
 )
 
-const otherWorkspace = "restricted"
+const (
+	otherWorkspace = "restricted"
+	priceMinor     = 125
+	priceCurrency  = "TWD"
+)
 
 type externalFixture struct {
 	harness
 	project       project
 	domain        *domainService
 	nodeID, token string
+	agentID       string
 	config        object
 }
 
-func setUpExternal(t *testing.T, name string, disconnectTool bool) externalFixture {
+func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...string) externalFixture {
 	t.Helper()
 	h := newHarness(t)
 	id := "a4-" + name
 	p := h.setUpProject(t, id, id+"-pool", []string{workspace, otherWorkspace}, []string{readTool, deleteTool})
 	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.pool, object{"capacity": 1})
+	agentID := id + "-external"
+	h.createAgent(t, agentID, "external", "", tools, fixedPrice(priceMinor))
+	h.assignAgent(t, p, workspace, agentID)
+	h.assignAgent(t, p, otherWorkspace, agentID)
 	domain := newDomain(t, h, p.id, h.projectKey(t, p.id, workspace), disconnectTool)
-	nodeID := id + "-agent"
+	nodeID := id + "-worker"
 	token := h.issueNode(t, nodeID, p.pool, "self_managed", "external", []string{p.id}, []string{workspace})
 	local := domain.config()
 	local["tool_urls"] = object{readTool: domain.url + "/tools/" + readTool, deleteTool: domain.url + "/tools/" + deleteTool}
@@ -38,7 +52,36 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool) externalFixtu
 		{"id": readTool, "name": "read_note", "description": "Read a fixture note", "parameters": schema},
 		{"id": deleteTool, "name": "delete_note", "description": "Delete a fixture note", "parameters": schema},
 	}
-	return externalFixture{h, p, domain, nodeID, token, cfg}
+	return externalFixture{harness: h, project: p, domain: domain, nodeID: nodeID, token: token, agentID: agentID, config: cfg}
+}
+
+func fixedPrice(amount int) object {
+	return object{"kind": "fixed", "amount_minor": amount, "currency": priceCurrency}
+}
+
+func assertTaskCharge(t *testing.T, taskID string, count, amount int, currency string) {
+	t.Helper()
+	dsn := os.Getenv("CORGI_N6_DATABASE")
+	if dsn == "" {
+		t.Fatal("fixture PostgreSQL connection is required to check task charges")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var gotCount, gotAmount int
+	var gotCurrency string
+	err = db.QueryRowContext(ctx, `SELECT count(*), COALESCE(sum(amount_minor), 0), COALESCE(min(currency), '')
+		FROM gateway_task_charges WHERE task_id = $1`, taskID).Scan(&gotCount, &gotAmount, &gotCurrency)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "task charge count", gotCount, count)
+	expect(t, "task charge total in minor units", gotAmount, amount)
+	expect(t, "task charge currency", gotCurrency, currency)
 }
 
 func (f externalFixture) startBridge(t *testing.T) *stdioSession {
@@ -104,8 +147,8 @@ func toolArgs(attempt, call, tool string) object {
 
 func TestA4(t *testing.T) {
 	t.Run("complete_after_lost_replies", func(t *testing.T) {
-		f := setUpExternal(t, "complete", false)
-		id := f.project.submit(t, "complete", workspace, false, readTool)
+		f := setUpExternal(t, "complete", false, readTool)
+		id := f.project.submit(t, "complete", workspace, f.agentID)
 		m := f.startBridge(t)
 		f.checkIn(t, m)
 		base := "/v1/nodes/" + f.nodeID
@@ -117,6 +160,7 @@ func TestA4(t *testing.T) {
 		}
 		a := f.claim(t, m, id)
 		expect(t, "replayed claim attempt", a.AttemptID, committed.Attempt.ID)
+		f.admin.want(t, 200, "PATCH", companyAgentsPath+"/"+f.agentID, object{"pricing": fixedPrice(250)})
 		claims := make(map[string]bool)
 		for _, event := range f.audit(t, f.project.id) {
 			if event.TaskID == id && event.Action == "attempt.claim" {
@@ -147,34 +191,40 @@ func TestA4(t *testing.T) {
 		m.call(t, "finish", finish, "result_store_unavailable", true)
 		expect(t, "stored writes before lost callback reply", f.domain.counts().ResultWrites, 1)
 		expect(t, "result reference before Gateway finish", f.project.task(t, id).ResultRef, "")
+		assertTaskCharge(t, id, 0, 0, "")
 		finishPath := base + "/attempts/" + a.AttemptID + "/finish"
 		f.proxy.dropNextOK(finishPath)
 		m.call(t, "finish", finish, "gateway_unavailable", true)
 		finished := f.project.task(t, id)
 		expect(t, "task state after lost finish reply", finished.Status, "succeeded")
+		assertTaskCharge(t, id, 1, priceMinor, priceCurrency)
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "succeeded", "")
 		expect(t, "committed and replayed finish responses", f.proxy.count(finishPath, 200), 2)
 		expect(t, "idempotent result callback posts", f.domain.counts().ResultPosts, 2)
 		expect(t, "idempotent result writes", f.domain.counts().ResultWrites, 1)
 		f.domain.verifyOwnerRead(t, f.project, finished, output)
 		f.occupied(t, 0)
+		expect(t, "replayed task submission", f.project.submit(t, "complete", workspace, f.agentID), id)
+		assertTaskCharge(t, id, 1, priceMinor, priceCurrency)
 		m.close(t)
-		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 result_posts=2 result_writes=1 finish_responses=2 owner_result=200", id, a.AttemptID)
+		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 result_posts=2 result_writes=1 finish_responses=2 owner_result=200 charge=%d %s minor units", id, a.AttemptID, priceMinor, priceCurrency)
 	})
 
 	t.Run("no_eligible_task", func(t *testing.T) {
 		f := setUpExternal(t, "empty", false)
 		f.configureDirectModel(t, f.project.id)
-		managed := f.project.submit(t, "managed", workspace, true)
-		outside := f.project.submit(t, "other-workspace", otherWorkspace, false)
+		const managedAgent = "a4-empty-managed"
+		f.createAgent(t, managedAgent, "node_direct", modelID, nil, nil)
+		f.assignAgent(t, f.project, workspace, managedAgent)
+		managed := f.project.submit(t, "managed", workspace, managedAgent)
+		outside := f.project.submit(t, "other-workspace", otherWorkspace, f.agentID)
 		m := f.startBridge(t)
 		f.checkIn(t, m)
 		out := readJSON[struct{ Status string }](t, m.ok(t, "claim", object{}))
 		expect(t, "bridge with only ineligible work", out.Status, "empty")
-		for _, id := range []string{managed, outside} {
-			queued := f.project.task(t, id)
+		for _, queued := range []task{f.project.task(t, managed), f.project.taskIn(t, otherWorkspace, outside)} {
 			if queued.Status != "queued" || queued.Attempt != nil {
-				t.Fatalf("ineligible task %s left the queue", id)
+				t.Fatalf("ineligible task %s left the queue", queued.ID)
 			}
 		}
 		f.occupied(t, 0)
@@ -182,13 +232,27 @@ func TestA4(t *testing.T) {
 		t.Log("A4 claim=empty with managed and out-of-Workspace tasks still queued")
 	})
 
-	t.Run("cancel_and_reclaim", func(t *testing.T) {
-		f := setUpExternal(t, "cancel", false)
-		id := f.project.submit(t, "cancel", workspace, false)
+	t.Run("failure_does_not_charge", func(t *testing.T) {
+		f := setUpExternal(t, "failed", false)
+		id := f.project.submit(t, "failed", workspace, f.agentID)
 		m := f.startBridge(t)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
-		f.project.consumer.want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{})
+		finish := object{"attempt_id": a.AttemptID, "status": "failed"}
+		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "failed", "")
+		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "failed", "")
+		expect(t, "failed task", f.project.task(t, id).Status, "failed")
+		assertTaskCharge(t, id, 0, 0, "")
+		m.close(t)
+	})
+
+	t.Run("cancel_and_reclaim", func(t *testing.T) {
+		f := setUpExternal(t, "cancel", false)
+		id := f.project.submit(t, "cancel", workspace, f.agentID)
+		m := f.startBridge(t)
+		f.checkIn(t, m)
+		a := f.claim(t, m, id)
+		f.project.consumers[workspace].want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{})
 		assertMCPStatus(t, m.ok(t, "status", object{"attempt_id": a.AttemptID}), a.AttemptID, "cancelling", "cancelled")
 		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": "late"}, "stale_lease", false)
 		f.occupied(t, 1)
@@ -198,13 +262,14 @@ func TestA4(t *testing.T) {
 		expect(t, "cancelled task", cancelled.Status, "cancelled")
 		expect(t, "cancelled result reference", cancelled.ResultRef, "")
 		expect(t, "cancelled result callback posts", f.domain.counts().ResultPosts, 0)
+		assertTaskCharge(t, id, 0, 0, "")
 		m.close(t)
 		t.Logf("A4 task=%s attempt=%s cancelling -> stale success refused -> cancelled; occupied_slots=0", id, a.AttemptID)
 	})
 
 	t.Run("disconnect_expire_and_retain_seat", func(t *testing.T) {
-		f := setUpExternal(t, "expire", true)
-		id := f.project.submit(t, "expire", workspace, false, readTool)
+		f := setUpExternal(t, "expire", true, readTool)
+		id := f.project.submit(t, "expire", workspace, f.agentID)
 		m := f.startBridge(t)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)

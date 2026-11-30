@@ -193,7 +193,7 @@ func (d *domainService) verifyOwnerRead(t *testing.T, p project, finished task, 
 	if finished.Attempt == nil || finished.ResultRef == "" {
 		t.Fatal("completed task has no attempt or result reference")
 	}
-	reader := p.consumer
+	reader := p.consumers[workspace]
 	reader.base = d.url
 	reader.client = &http.Client{Timeout: 3 * time.Second}
 	path := "/" + finished.ResultRef
@@ -203,7 +203,7 @@ func (d *domainService) verifyOwnerRead(t *testing.T, p project, finished task, 
 	}
 	reader.user = "fixture-other-user"
 	reader.want(t, 404, "GET", path, nil)
-	other := p.consumer
+	other := p.consumers[workspace]
 	other.user = reader.user
 	other.want(t, 404, "GET", "/v1/tasks/"+finished.ID, nil)
 }
