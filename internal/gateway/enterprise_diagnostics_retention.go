@@ -158,7 +158,7 @@ const purgeExportSQL = `WITH selected AS MATERIALIZED (
 	WHERE c.expired_at IS NULL AND EXISTS (
 		SELECT 1 FROM gateway_diagnostic_events e JOIN selected ON selected.id=e.id
 		CROSS JOIN jsonb_to_record(c.filters)` + eventFilterRecord + `
-		WHERE (c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)
+		WHERE ` + checkpointScopePredicate + `
 		AND e.id>c.acknowledged_id AND ` + eventFilterPredicate + `
 	)
 )

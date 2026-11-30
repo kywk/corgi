@@ -29,6 +29,7 @@ type report struct {
 	HTTP                    map[string]map[string]*httpStats `json:"http"`
 	Database                databaseResult                   `json:"database"`
 	Renewal                 renewalResult                    `json:"renewal_probe"`
+	Upgrade                 *upgradeResult                   `json:"upgrade,omitempty"`
 	ProbeSettlementVerified bool                             `json:"probe_settlement_verified"`
 	Issues                  []string                         `json:"issues"`
 }
@@ -132,11 +133,15 @@ func newHTTPMetrics(end time.Time) *httpMetrics {
 }
 
 func (m *httpMetrics) record(started time.Time, operation, host string, status int, err error) {
-	elapsed := milliseconds(time.Since(started))
 	phase := "pressure"
 	if !started.Before(m.end) {
 		phase = "drain"
 	}
+	m.recordPhase(started, phase, operation, host, status, err)
+}
+
+func (m *httpMetrics) recordPhase(started time.Time, phase, operation, host string, status int, err error) {
+	elapsed := milliseconds(time.Since(started))
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	entries := m.phases[phase]
