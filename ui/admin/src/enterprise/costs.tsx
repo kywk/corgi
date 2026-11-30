@@ -62,7 +62,7 @@ const stateLabels: Record<CostEntry['state'], [string, BadgeTone]> = {
 
 export function BudgetAlerts({ budgets }: { budgets: CostBudgetAlert[] }) {
   return <Panel title="目前 Project 預算" flush>
-    <DataTable caption="目前 Project 預算與警示">
+    <DataTable caption="目前 Project 預算與警示" className="enterprise-budget-table">
       <thead><tr>
         {['Project／幣別', '週期（UTC）', '模式與警示', '估計成本', '預留', '警示門檻／上限'].map(label =>
           <th key={label} scope="col">{label}</th>)}
