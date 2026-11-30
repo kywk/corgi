@@ -8,6 +8,7 @@ x-fixture: &fixture
   CORGI_N6_GATEWAY_SOCKET: /gateway/gateway.sock
   CORGI_N6_PROVIDER_ADDR: 127.0.0.1:18090
   CORGI_N6_ADMIN_TOKEN: n6-fixture-admin
+  CORGI_N6_DATABASE: host=/var/run/postgresql user=corgi dbname=corgi password=n6-fixture-postgres sslmode=disable connect_timeout=3
 
 services:
   postgres:
@@ -30,9 +31,7 @@ services:
   gateway:
     <<: *harness
     command: [gateway-fixture]
-    environment:
-      <<: *fixture
-      CORGI_N6_DATABASE: host=/var/run/postgresql user=corgi dbname=corgi password=n6-fixture-postgres sslmode=disable connect_timeout=3
+    environment: *fixture
     volumes:
       - postgres-socket:/var/run/postgresql:ro
       - gateway-socket:/gateway
@@ -48,6 +47,7 @@ services:
       CORGI_N6_ACCEPTANCE: '1'
     volumes:
       - gateway-socket:/gateway:ro
+      - postgres-socket:/var/run/postgresql:ro
     depends_on:
       - gateway
 
