@@ -8,7 +8,7 @@ Gateway 位於內網並持久化任務、派工政策、席位、租約和結果
 | node_direct | 取得任務的受管節點 | 本機或 DMZ 節點 | Gateway 無法連 provider，仍需逐次控管模型額度 |
 | external | 操作者的 Agent | Agent 宿主 | 互動領件，Project 接受無法逐次觀測模型用量 |
 
-後兩條路由的交付進度見[實作計畫](../tracking/implementation.md)。內網主機只需能提供 Gateway API 給節點。節點需要連到 Gateway 與配置的結果服務；直連節點另需連到模型端點。有工具的任務還需要節點可達對應的工具服務。經反向代理的 Gateway URL 需包含對外服務的路徑前綴。
+各模型路由的驗收結果見[實作計畫](../tracking/implementation.md)。內網主機只需能提供 Gateway API 給節點。節點需要連到 Gateway 與配置的結果服務；直連節點另需連到模型端點。有工具的任務還需要節點可達對應的工具服務。經反向代理的 Gateway URL 需包含對外服務的路徑前綴。
 
 ## 同一件任務的兩個 MCP 方向
 

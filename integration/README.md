@@ -35,7 +35,6 @@ Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼�
 | A4 完成、越權與重送 | 以 MCP stdio 報到、領件、呼叫授權的領域工具，再提交結果。領域服務透過 Gateway 消費 grant，另驗未授權工具、其他 attempt 及自訂 Workspace 不會觸發回呼。依序丟棄已提交的 claim、結果回呼與 finish 回應，確認只有一個 attempt、一次領域結果寫入，任務擁有者仍可讀取結果。 |
 | A4 無件、取消與過期 | 只有受管模型或其他 Workspace 的任務時取得 `empty`。取消後晚到的成功提交回 `stale_lease`，確認停止後可回收席位。對結果未知的領域工具模擬 Gateway 斷線，原租約過期後成功提交遭拒，MCP 斷線及轉接器重啟後仍保留席位。 |
 
-## 待實機驗收
+## 實機結果
 
-- A2 仍需在測試環境以本機節點、實機 `/corgi` URL 與核准的 provider 重跑，保存去識別紀錄。
-- A4 的 stdio 測試客戶端依照 Worker MCP 契約操作。Codex、Pi、Claude Code 的 Skill 載入與接單結果需逐一記錄。
+測試環境的隔離部署、本機兩個角色的結果、三個 Agent 客戶端的接線與待驗項目記於[整合驗收紀錄](../docs/tracking/implementation.md)。

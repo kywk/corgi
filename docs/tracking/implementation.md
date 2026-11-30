@@ -8,11 +8,11 @@
 | --- | --- | --- | --- | --- |
 | N0 契約 | 無 | 固定角色與路由能力、節點配置、受管呼叫預留與結算、MCP 工具輸入輸出及錯誤範例；核對舊節點升級行為。 | A2、A3、A5 的[節點契約案例](../../contracts/agent-nodes-v1.md#舊節點升級與契約案例)及 A4 的 [Worker MCP 案例](../../contracts/worker-mcp-v1.md#錯誤與驗收範例) | 契約完成 |
 | N1 測試獨立化 | 無 | 追查測試目標與所有執行相依，移除 Whippet 測試或耦合，建立 Corgi 自有 Playwright 安裝與執行入口，保留現有 smoke 涵蓋率。 | A1 | 已通過 |
-| N2 節點模型出口 | N0 | 核心完成排程限制及受管用量交易；runtime 串接節點直連，驗證斷線對帳與既有 Gateway 路徑。 | A2、A3 | 待辦 |
-| N3 外部 Worker | N0 | 實作轉接器、共用 Skill、三種 Agent 接線範例；以模擬任務先驗租約與拒絕，再接真實 Gateway。 | A4 | 待辦 |
-| N4 獨立部署 | N2 | 交付兩個角色的啟動腳本、設定樣板、指南與部署操作程序；逐一走讀首次建立及重啟。 | A5 | 待辦 |
-| N5 架構與擴充文件 | N0、N2、N3 | 更新架構、README 與契約，完成 Manager 評估、框架維護標示及自訂 Worker 範例。 | A6 | 待辦 |
-| N6 整合驗收 | N1–N5 | 先在乾淨環境重跑兩種網路拓撲，再於測試環境以本機節點執行；逐項回填 A1–A6 證據及未驗項。 | A1–A6 | 待辦 |
+| N2 節點模型出口 | N0 | 核心完成排程限制及受管用量交易；runtime 串接節點直連，驗證斷線對帳與既有 Gateway 路徑。 | A2、A3 | 已通過 |
+| N3 外部 Worker | N0 | 實作轉接器、共用 Skill、三種 Agent 接線範例；以模擬任務先驗租約與拒絕，再接真實 Gateway。 | A4 | 已交付，兩個客戶端待登入驗收 |
+| N4 獨立部署 | N2 | 交付兩個角色的啟動腳本、設定樣板、指南與部署操作程序；逐一走讀首次建立及重啟。 | A5 | 已通過 |
+| N5 架構與擴充文件 | N0、N2、N3 | 更新架構、README 與契約，完成 Manager 評估、框架維護標示及自訂 Worker 範例。 | A6 | 已交付 |
+| N6 整合驗收 | N1–N5 | 先在乾淨環境重跑兩種網路拓撲，再於測試環境以本機節點執行；逐項回填 A1–A6 證據及未驗項。 | A1–A6 | 整合通過，客戶端限制如下 |
 
 升級時先部署相容舊節點的 Gateway，再逐一以新身分註冊並驗證新節點。若節點直連失敗，停派新件並完成執行中 attempt 的對帳；在 Gateway 無外網的環境保留待處理任務，待可連線節點恢復後再領件。
 
@@ -24,3 +24,9 @@
 
 N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrome 執行 Playwright，結果為 Gateway UI smoke passed。整合 N0 校訂後，使用同一測試資料庫執行 go test -race -count=1 ./... 通過。
 
+## 最終整合與客戶端驗收
+
+- A1、A3、A5、A6：使用 PostgreSQL 16 執行 `go test -race -count=1 ./...`，包含模型額度、租約、兩角色啟停及自訂 adapter 成功與取消。使用 Chrome 連到整合版 Gateway 的管理台 Playwright smoke 通過。
+- A2、A4：執行 [隔離整合測試](../../integration/README.md)。Gateway 對 provider 的主動連線探測失敗，節點直連成功；另驗模型中斷、跨 Project 就緒狀態、MCP 重送、工具授權、取消和過期後回收。
+- Codex 實際載入 Skill，以專屬測試節點呼叫 MCP，成功從報到、領件、確認狀態走到提交，Gateway 任務為 succeeded 並保存 result_ref。以非互動 CLI 測試時，需在該 session 授權 Corgi MCP 工具呼叫。
+- Pi 的 MCP 探索成功，列出五個 Worker 工具。模型 OAuth 回傳 invalid_grant，實際任務保持 queued。Claude Code 可辨識專案的 MCP 配置，狀態為 Pending approval；模型 OAuth 已過期，實際任務保持 queued。兩者的真人登入與完整模型接單待驗。
