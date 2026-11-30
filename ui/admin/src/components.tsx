@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
 import { Button, Field, Loading, Notice } from '@agent-gateway/ui';
-import { describeAdminError } from './api';
+import { AdminError, describeAdminError } from './api';
 
 type Reader<T> = (signal: AbortSignal) => Promise<T>;
-type Snapshot<T> = { read: Reader<T>; version: number; data?: T; error?: string };
+type Snapshot<T> = { read: Reader<T>; version: number; data?: T; failure?: unknown; updatedAt?: string };
 
 export function useAdminRead<T>(read: Reader<T>, pollMs?: number, enabled = true) {
   const [snapshot, setSnapshot] = useState<Snapshot<T>>();
@@ -20,11 +20,13 @@ export function useAdminRead<T>(read: Reader<T>, pollMs?: number, enabled = true
       active = controller;
       try {
         const data = await read(controller.signal);
-        if (!controller.signal.aborted) setSnapshot({ read, version, data });
+        if (!controller.signal.aborted) setSnapshot({ read, version, data, updatedAt: new Date().toISOString() });
       } catch (error) {
-        if (!controller.signal.aborted) setSnapshot(previous => ({
-          read, version, data: previous?.read === read ? previous.data : undefined, error: describeAdminError(error),
-        }));
+        if (!controller.signal.aborted) setSnapshot(previous => {
+          const accessLost = error instanceof AdminError && [401, 403, 404].includes(error.status);
+          const last = !accessLost && previous?.read === read ? previous : undefined;
+          return { read, version, data: last?.data, updatedAt: last?.updatedAt, failure: error };
+        });
       } finally {
         if (!controller.signal.aborted) {
           active = undefined;
@@ -50,12 +52,15 @@ export function useAdminRead<T>(read: Reader<T>, pollMs?: number, enabled = true
   }, [read, version, pollMs, enabled]);
 
   const current = enabled && snapshot?.read === read ? snapshot : undefined;
+  const failure = current?.version === version ? current.failure : undefined;
   return {
     data: current?.data,
-    error: current?.version === version ? current.error : undefined,
+    failure,
+    error: failure ? describeAdminError(failure) : undefined,
+    updatedAt: current?.updatedAt,
     loading: enabled && current?.version !== version,
     reload: () => setVersion(value => value + 1),
-    replace: (data: T) => setSnapshot({ read, version, data }),
+    replace: (data: T) => setSnapshot({ read, version, data, updatedAt: new Date().toISOString() }),
   };
 }
 

@@ -1,0 +1,276 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/whippet/corgi/internal/modelmeter"
+)
+
+const (
+	primaryModelRoute = modelmeter.PrimaryRoute
+	maxRateMicros     = 100_000_000_000
+)
+
+type modelPrice struct {
+	Version       int64     `json:"version"`
+	EffectiveAt   time.Time `json:"effective_at"`
+	Currency      string    `json:"currency"`
+	InputRate     int64     `json:"input_micros_per_token,string"`
+	OutputRate    int64     `json:"output_micros_per_token,string"`
+	BindingDigest string    `json:"binding_sha256,omitempty"`
+	modelmeter.Limits
+}
+
+// Supported limits and rates bound the sum to 2e18. Settlement checks the
+// measured tokens against those same limits before calculating the estimate.
+func (p modelPrice) cost(input, output int64) int64 {
+	return input*p.InputRate + output*p.OutputRate
+}
+
+const modelPriceFields = `version,effective_at,currency,input_micros_per_token,output_micros_per_token,
+	binding_sha256,input_token_limit,output_token_limit,output_limit_field`
+
+func scanModelPrice(row scanner) (*modelPrice, error) {
+	var p modelPrice
+	err := row.Scan(&p.Version, &p.EffectiveAt, &p.Currency, &p.InputRate, &p.OutputRate,
+		&p.BindingDigest, &p.InputTokens, &p.OutputTokens, &p.OutputField)
+	asUTC(&p.EffectiveAt)
+	return &p, err
+}
+
+func (op *operation) modelPrice(project, model string, version int64, route, routeKey string) (*modelPrice, error) {
+	p, err := scanModelPrice(op.row(`SELECT `+modelPriceFields+` FROM gateway_model_prices
+		WHERE project_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND effective_at<=$6
+		ORDER BY effective_at DESC LIMIT 1`, project, model, version, route, routeKey, op.now))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return p, err
+}
+
+func createModelPrice(op *operation) (reply, error) {
+	project, err := op.managedProject()
+	if err != nil {
+		return reply{}, err
+	}
+	model := op.request.PathValue("model_id")
+	var body struct {
+		ModelVersion  int64     `json:"model_version"`
+		Route         string    `json:"model_route"`
+		RouteKey      string    `json:"route_key,omitempty"`
+		Version       int64     `json:"version"`
+		EffectiveAt   time.Time `json:"effective_at"`
+		Currency      string    `json:"currency"`
+		InputRate     *int64    `json:"input_micros_per_token,string"`
+		OutputRate    *int64    `json:"output_micros_per_token,string"`
+		BindingDigest string    `json:"binding_sha256,omitempty"`
+		modelmeter.Limits
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if body.Version < 1 || body.EffectiveAt.IsZero() || body.ModelVersion < 1 || !agentCurrency.MatchString(body.Currency) ||
+		!body.Limits.Valid() || body.InputRate == nil || *body.InputRate < 0 || *body.InputRate > maxRateMicros ||
+		body.OutputRate == nil || *body.OutputRate < 0 || *body.OutputRate > maxRateMicros {
+		return reply{}, invalid("Invalid model price, effective time or token limits")
+	}
+	routeKey := body.RouteKey
+	if routeKey == "" {
+		routeKey = primaryModelRoute
+	}
+	if !validID(routeKey) {
+		return reply{}, invalid("Invalid model price route key")
+	}
+	p := modelPrice{Version: body.Version, EffectiveAt: body.EffectiveAt, Currency: body.Currency,
+		InputRate: *body.InputRate, OutputRate: *body.OutputRate, BindingDigest: body.BindingDigest, Limits: body.Limits}
+	switch body.Route {
+	case routeGateway:
+		if p.BindingDigest != "" {
+			return reply{}, invalid("Gateway model prices use the configured model version")
+		}
+	case routeNodeDirect:
+		if !modelDigest.MatchString(p.BindingDigest) {
+			return reply{}, invalid("Direct model prices require a binding_sha256")
+		}
+	default:
+		return reply{}, invalid("Invalid managed model route")
+	}
+	var current, routeEnabled bool
+	var fallback []byte
+	err = op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_models WHERE project_id=$1 AND id=$2`,
+		project.ID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled, &fallback)
+	if err != nil {
+		return reply{}, missing(err)
+	}
+	if !current || !routeEnabled {
+		return reply{}, errVersion
+	}
+	var policy *modelFallback
+	if fallback != nil {
+		if err := json.Unmarshal(fallback, &policy); err != nil {
+			return reply{}, err
+		}
+	}
+	if routeKey != primaryModelRoute {
+		target := policy.target(body.Route, routeKey)
+		if target == nil || target.BindingDigest != p.BindingDigest {
+			return reply{}, invalid("Price requires the approved route binding")
+		}
+	} else if body.Route == routeNodeDirect && policy != nil && policy.DirectPrimaryBinding != "" &&
+		policy.DirectPrimaryBinding != p.BindingDigest {
+		return reply{}, invalid("Price requires the approved primary binding")
+	}
+	p.EffectiveAt = p.EffectiveAt.UTC().Truncate(time.Microsecond)
+	result, err := op.exec(`INSERT INTO gateway_model_prices (project_id,model_id,model_version,model_route,route_key,`+
+		modelPriceFields+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
+		project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version, p.EffectiveAt,
+		p.Currency, p.InputRate, p.OutputRate, p.BindingDigest, p.InputTokens, p.OutputTokens, p.OutputField)
+	if err != nil {
+		return reply{}, err
+	}
+	created, err := result.RowsAffected()
+	if err != nil {
+		return reply{}, err
+	}
+	if created == 0 {
+		prior, err := scanModelPrice(op.row(`SELECT `+modelPriceFields+` FROM gateway_model_prices
+			WHERE project_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND version=$6`,
+			project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version))
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (*prior != p) {
+			return reply{}, errConflict
+		}
+		if err != nil {
+			return reply{}, err
+		}
+	}
+	op.event.ModelRoute = body.Route
+	body.EffectiveAt = p.EffectiveAt
+	return respond(http.StatusOK, body), nil
+}
+
+type costBudget struct {
+	Period  string `json:"period"`
+	Mode    string `json:"mode"`
+	Warning int64  `json:"warning_micros,string"`
+	Limit   int64  `json:"limit_micros,string"`
+}
+
+func (b costBudget) window(at time.Time) (time.Time, time.Time) {
+	at = at.UTC()
+	if b.Period == "day" {
+		start := time.Date(at.Year(), at.Month(), at.Day(), 0, 0, 0, 0, time.UTC)
+		return start, start.AddDate(0, 0, 1)
+	}
+	start := time.Date(at.Year(), at.Month(), 1, 0, 0, 0, 0, time.UTC)
+	return start, start.AddDate(0, 1, 0)
+}
+
+func putCostBudget(op *operation) (reply, error) {
+	project, err := op.managedProject()
+	if err != nil {
+		return reply{}, err
+	}
+	currency := op.request.PathValue("currency")
+	var body struct {
+		Period  string `json:"period"`
+		Mode    string `json:"mode"`
+		Warning *int64 `json:"warning_micros,string"`
+		Limit   *int64 `json:"limit_micros,string"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if !agentCurrency.MatchString(currency) || (body.Period != "day" && body.Period != "month") ||
+		(body.Mode != "shadow" && body.Mode != "hard") || body.Warning == nil || body.Limit == nil ||
+		*body.Warning < 0 || *body.Limit < *body.Warning {
+		return reply{}, invalid("Invalid currency, budget period, mode or thresholds")
+	}
+	b := costBudget{Period: body.Period, Mode: body.Mode, Warning: *body.Warning, Limit: *body.Limit}
+	_, err = op.exec(`INSERT INTO gateway_cost_budgets (project_id,currency,period,mode,warning_micros,limit_micros)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id,currency) DO UPDATE
+		SET period=excluded.period,mode=excluded.mode,warning_micros=excluded.warning_micros,limit_micros=excluded.limit_micros`,
+		project.ID, currency, b.Period, b.Mode, b.Warning, b.Limit)
+	return respond(http.StatusOK, b), err
+}
+
+func (op *operation) hasHardCostBudget(project string) (bool, error) {
+	var hard bool
+	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_cost_budgets WHERE project_id=$1 AND mode='hard')`, project).Scan(&hard)
+	return hard, err
+}
+
+func (op *operation) costBudgetFor(project, currency string) (costBudget, error) {
+	var b costBudget
+	err := op.row(`SELECT period,mode,warning_micros,limit_micros FROM gateway_cost_budgets WHERE project_id=$1 AND currency=$2`,
+		project, currency).Scan(&b.Period, &b.Mode, &b.Warning, &b.Limit)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, nil
+	}
+	return b, err
+}
+
+// amount is the additional reservation. Exposures use numeric aggregation
+// because shadow-mode totals are not bounded by any admission limit.
+func (op *operation) checkCostCapacity(project, currency string, b costBudget, at time.Time, amount int64) error {
+	if b.Mode != "hard" {
+		return nil
+	}
+	start, end := b.window(at)
+	var fits bool
+	err := op.row(`SELECT COALESCE(sum(COALESCE(estimated_cost_micros,reserved_cost_micros)),0)+$5::numeric <= $6::numeric
+		FROM gateway_model_ledger WHERE project_id=$1 AND currency=$2 AND reserved_at >= $3 AND reserved_at < $4
+		AND state <> 'released'`, project, currency, start, end, amount, b.Limit).Scan(&fits)
+	if err == nil && !fits {
+		return errCostBudget
+	}
+	return err
+}
+
+func (op *operation) costPriceUsable(project, model string, version int64, route, routeKey string, price *modelPrice, hard bool) (costBudget, error) {
+	if price == nil {
+		if hard {
+			return costBudget{}, errCostRoute
+		}
+		return costBudget{}, nil
+	}
+	b, err := op.costBudgetFor(project, price.Currency)
+	if err != nil || !hard {
+		return b, err
+	}
+	if b.Mode == "" {
+		return b, errCostRoute
+	}
+	var violation bool
+	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_ledger WHERE project_id=$1 AND model_id=$2 AND model_version=$3
+		AND model_route=$4 AND route_key=$5 AND reason_code IN ('usage_out_of_bounds','usage_invalid'))`,
+		project, model, version, route, routeKey).Scan(&violation)
+	if err == nil && violation {
+		return b, errCostRoute
+	}
+	return b, err
+}
+
+func (op *operation) costRouteEligible(project, model string, version int64, node Node, hard bool) (bool, error) {
+	if !hard {
+		return true, nil
+	}
+	if node.ModelRoute == routeExternal || node.ModelRoute == routeNodeDirect && !node.modelAccounting {
+		return false, nil
+	}
+	if model == "" {
+		return true, nil
+	}
+	price, err := op.modelPrice(project, model, version, node.ModelRoute, primaryModelRoute)
+	if err != nil {
+		return false, err
+	}
+	_, err = op.costPriceUsable(project, model, version, node.ModelRoute, primaryModelRoute, price, hard)
+	if err == errCostRoute {
+		return false, nil
+	}
+	return err == nil, err
+}

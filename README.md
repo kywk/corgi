@@ -90,3 +90,7 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 內建的框架專用 Worker 暫停開發。通用 MCP 接單與內建 Go 節點各有自己的使用入口。需求、驗收與分工見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
 
 [數學與理化教室](examples/stem-demo/README.md)提供可在工作站啟動的示範網站，包含學生問答頁、送件後端與獨立 Worker。
+
+## 企業 Agent Gateway
+
+獨立服務可接企業 OIDC，Go 宿主可提供具名身分與範圍。管理台支援 Agent 版本發布、任務追查、稽核與成本明細。受管模型支援預算預留、對帳及核准備援，宿主可使用固定兩步工作流試點。正式 IdP、門檻與宿主試點需實機簽認。[企業規格](docs/requirements/enterprise-agent-gateway/spec.md) · [本機驗收](docs/tracking/implementation.md#各波合併與驗收) · [維運演練](deploy/enterprise-e4.md) · [工作流試點](examples/workflow-pilot/README.md)

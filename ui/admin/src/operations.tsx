@@ -1,28 +1,31 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, TaskProgress, TaskStatusBadge } from '@agent-gateway/ui';
 import { AdminError } from './api';
-import type { AdminClient, GatewayTask, Project } from './api';
+import type { AdminClient, AdminScope, GatewayTask, Project } from './api';
 import { DateTime, Panel, ReadFeedback, TextField, useAdminRead } from './components';
+import { useAccessRecovery } from './enterprise/scoped-client';
 import { projectHref } from './routes';
 
-const reasons: Record<string, string> = {
+export const taskReasons: Record<string, string> = {
   no_eligible_node: '等候符合 Project 授權和能力需求的節點。',
   capacity_exhausted: '可用節點的席位皆已用完。',
   project_concurrency_exhausted: 'Project 已達併行上限。',
   model_not_ready: '等待模型憑證與節點就緒。',
   model_budget_exhausted: 'Project 模型請求額度已用完。',
+  model_cost_route_unavailable: '等待符合 Project 成本預算的受管模型路由。',
   cancelled: '任務已取消。',
   policy_revoked: 'Project 政策已撤銷此任務的授權。',
   lease_expired: '執行租約已逾時。',
   execution_failed: '節點回報執行失敗。',
   input_required: '等候宿主提供補充輸入。',
+  workflow_managed: '請到工作流程檢視此父任務的進度。',
 };
 
 function describeReason(task: GatewayTask) {
-  return task.reason_code ? reasons[task.reason_code] ?? task.reason_code : undefined;
+  return task.reason_code ? taskReasons[task.reason_code] ?? task.reason_code : undefined;
 }
 
-const taskStatusLabels: Record<GatewayTask['status'], string> = {
+export const taskStatusLabels: Record<GatewayTask['status'], string> = {
   queued: '排隊中', running: '執行中', waiting_input: '等待補充', cancelling: '取消中',
   succeeded: '已完成', failed: '失敗', cancelled: '已取消',
 };
@@ -137,22 +140,27 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
 
 const auditPageSize = 50;
 
-export function AuditPage({ client }: { client: AdminClient }) {
-  const projects = useAdminRead(client.projects);
+export function AuditPage({ client, scope, onAccessLost }: { client: AdminClient; scope?: AdminScope; onAccessLost?: () => void }) {
+  const projects = useAdminRead(client.projects, undefined, !scope);
   const [project, setProject] = useState('');
   const [cursors, setCursors] = useState([0]);
   const cursor = cursors[cursors.length - 1];
-  const resource = useAdminRead(useCallback(signal => client.audit(project, cursor, auditPageSize, signal), [client, project, cursor]));
+  const projectId = scope?.project_id ?? project;
+  const workspaceId = scope?.workspace_id;
+  const resource = useAdminRead(useCallback(signal => client.audit(projectId, cursor, auditPageSize, signal, workspaceId),
+    [client, projectId, cursor, workspaceId]));
+  const denied = useAccessRecovery(resource.failure, onAccessLost);
   const [query, setQuery] = useState('');
   const events = resource.data;
   const visible = events?.filter(event => matchesQuery(query, [
     event.id, event.action, event.outcome, event.project_id, event.workspace_id,
     event.task_id, event.attempt_id, event.node_id, event.user_id, event.tool_id,
   ]));
+  if (denied && onAccessLost) return null;
   return <>
     <PageHeader title="稽核紀錄" description="查詢 Gateway 操作、授權判定與執行結果代碼。"
       actions={<Button disabled={resource.loading} onClick={resource.reload}>重新整理稽核</Button>} />
-    <div className="admin-filter admin-filter-bar"><ProjectFilter projects={projects.data ?? []} value={project} onChange={value => { setProject(value); setCursors([0]); }} />
+    <div className="admin-filter admin-filter-bar">{scope ? null : <ProjectFilter projects={projects.data ?? []} value={project} onChange={value => { setProject(value); setCursors([0]); }} />}
       <TextField label="搜尋本頁事件" type="search" placeholder="操作、結果或識別碼" value={query}
         onChange={event => setQuery(event.currentTarget.value)} />
     </div>

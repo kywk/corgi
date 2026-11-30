@@ -51,3 +51,140 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | C4 | 使用說明、宿主交接、OpenAPI、升級指南及隔離測試 | integration/run.sh 的 A2、A4 通過，包括禁止送件覆寫模型、替換節點、離線 Gateway、MCP 斷線重送與改價後按原費率記帳。 |
 
 此輪使用隔離資料與測試 provider。正式宿主切換依[部署順序](../company-agent-cutover.md)協調。
+
+## 企業 Agent Gateway
+
+本節追蹤[企業版規格](../requirements/enterprise-agent-gateway/spec.md)，以階段驗收控制上線順序。E0–E4 及首波管理台是企業試行的最小交付。
+
+| 工作 | 前置 | 實作順序與交付 | 放行依據 |
+| --- | --- | --- | --- |
+| E0 契約與基線 | 現行 v1 | 身分矩陣、版本與錯誤範例、事件字典及保存表已交付。單／雙實例壓測、值班調查時間與復原實測由 E4 基線工作回填。 | 平台、資安、SRE 和宿主確認契約與量測環境，可重跑基線。門檻待簽認。 |
+| E1 身分 | E0 | OIDC 與具名 actor → 限域讀取 → 到期與輪替；先以測試 Project 並行驗證既有登入及內嵌模式 | EA1 |
+| E2 發布 | E1 | 擴充 revision 與分配資料 → 初始化既有設定為首版 → 草稿、差異、核准、樂觀鎖、發布與回復；先測試 Project 啟用，再啟用正式寫入限制 | EA2，舊宿主以原 Agent ID 送件 |
+| E3 診斷與保存 | E0，正式開放查詢需 E1 | 建事件關聯與伺服端篩選、分頁 → 限域查詢與匯出 → 遮蔽、清理與中斷續傳 | EA1、EA3 |
+| E4 營運與升級 | E0；整合需 E1–E3 | 建指標及告警 → 尖峰與斷線測試 → 舊節點共存 → lab 隔離還原與雙實例升級演練 | EA4，值班人員可依紀錄重跑 |
+| U1 後台試行 | E0，可先用契約 fixture，串接依 E1–E3 | 範圍選擇、角色導覽、任務調查、Agent 上架、稽核查詢分批串接；用既有 hash 深連結與 /corgi/ 子路徑回歸 | EA1–EA3、EA8 |
+| E5 預算與成本 | 首波試行、E3 | 價目與用量來源 → 預算預留及對帳 → 提醒與成本明細；先影子計算，比對歷史收據後才開硬上限 | EA5，逐項差異可解釋 |
+| E6 模型備援 | E5 | 核准端點與適用範圍 → 故障分類、路由與熔斷 → 模擬中斷及成本對帳 | EA6 |
+| E7 工作流試點 | E2、E3、E5 與宿主選定案例 | 固定兩步流程、run 與核准事件 → 取消傳播、重放與待對帳清單 → 操作台追蹤 | EA7；試點審查後再決定推廣 |
+
+每波更新 OpenAPI、HTTP 與涉及的 MCP／A2A 契約並驗證舊客戶端。QA 使用隔離 PostgreSQL 執行 `go test -race -count=1 ./...`，建置 UI、執行相關 Playwright 和隔離整合測試。證據記錄 SHA、環境、重現指令、實測值及未驗項。部署失敗先關閉新增功能／恢復相容版本，涉及資料還原時依部署指南另行決策；各階段驗收前保留舊欄位與讀取路徑。
+
+### E0 契約交付
+
+- 以 `e196bad` 為現行基線，盤點 34 條 HTTP v1 管理路由。E1、E2、E3 與 U1 使用同一批合成 fixture，涵蓋同名 Workspace 隔離、權限撤銷、輪替、版本衝突、拒絕、回復及事件續傳。[契約與 fixtures](../../contracts/enterprise-e0.md)
+- 主庫、備份、匯出與隔離還原採資料保存表的起算條件及清理邊界。[資料保存表](../requirements/enterprise-agent-gateway/retention.md)
+- macOS arm64、Go 1.23.12 執行 `go test -count=1 -v ./contracts` 通過，核對 OpenAPI、管理路由的最低角色、快照與事件關聯及遙測欄位。另核對合成資料的輪替、回復與外送續傳案例。
+
+| 企業試行簽認項目 | 確認窗口 | 狀態 |
+| --- | --- | --- |
+| IdP、issuer 與群組對應、角色授權範圍、緊急登入流程、機器憑證效期與重疊期 | 平台、資安、宿主 | 待簽認 |
+| 敏感資料分類、任務／稽核等保存期間、匯出權限、備份與可補送窗口 | 平台、資安、宿主 | 待簽認 |
+| 部署拓撲、預期 Project／Workspace 數、尖峰流量、容量與延遲門檻、值班調查目標 | 平台、SRE、宿主 | 待簽認 |
+| 復原目標 RPO／RTO、備份及金鑰備援流程 | 平台、資安、SRE | 待簽認 |
+| 價目、預算及供應商可保證的計費上界、核准備援的能力與資料區域 | 平台、SRE、宿主 | 待簽認 |
+| 正式工作流案例、主管授權、資料分類及副作用對帳證據 | 平台、資安、宿主 | 待簽認 |
+
+### 各波合併與驗收
+
+原始 `develop` 為 `e196bad718728ba3dfe45f093ad5b8ee587ee5d9`，規劃基線為 `4472eac242b376f3e8f1c99ea80552d1b5e37ebd`。各波合入 `feature/enterprise-agent-gateway` 後驗收。以下結果來自本機隔離環境與合成資料。
+
+| 工作 | 來源提交 | Feature 合併提交 | 驗收結果 |
+| --- | --- | --- | --- |
+| E0 契約 | `a93e77c6b4b1927321f2c1f5ff8b94b4edfdd687`（t15w） | `247b5d5feeb0d71c59936320aa6ceee34efb8ef7` | 管理路由矩陣、版本與事件 fixture、PostgreSQL race 回歸通過。 |
+| E0 容量基線 | `4aac0f6299c1bd40327c080e3abc121cbb6051da`（t15x） | `38ae7d1c23d13e046fcd3ce4b33bec4961333803` | 單／雙實例量測、PostgreSQL race 及離線 A2／A4 整合通過。試行門檻待實機簽認。 |
+| E1 身分 | `f89ef2241e1c524963bc5a21e37a633c948284f0`（t160） | `84ae6c09be02d7c3f65a409f64f35f43163579e0` | 隔離 EA1 身分、作用域與憑證測試通過。PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
+| E2 發布 | `6fbb2c567302543529bfdfeba2f22cfc18b3c356`（t163） | `fd8d35a6492d99e3ef6d6788436fb522065e671a`，相容修正 `a05189095043d7d137dc2e6f9833a4b5505a33c9` | 隔離 EA2、PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
+| E3 診斷與保存 | `890c24090f4400a17bb7d9beff49ef85f8940426`（t161） | `07063939334662611930fbeb912f1704fcbe4cfa` | 隔離 EA3 與 E2 發布、回復事件投影通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
+| U1 後台 | `c1c42ceda9ab37b7a6836bdeb65d22e1a86f2b9b`、`8175e4eda485ef40ed069ad0df383bc69abb7f43`（t162） | `1b5074c4bb299d2581244b2df29adc33e05d1541`，相容修正合併 `ad269d6d1fd995442c39270b333c2bcf2c430699` | 真 Gateway EA8 與既有權杖流程通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
+| E4 維運與升級 | `e6cf04c88b470d754284e37dda577de3b73b268b`（t15x） | `7122f6d3f09d387ade1e94f57082aca8705bbf4e` | 隔離 EA4 雙實例升級、資料還原、解密與告警通過。首波合併版通過 PostgreSQL race、雙 Chrome smoke、真 EA8 及離線 A2／A4。 |
+| E5 預算與成本 | `d54cf64c9f5cb2487f73a8d5f4f53fc7741618ba`（t164） | `ecd66a916abddfe0db0e0e1b5e3265c6c14bef78`，測試映像修正 `3e733d3f3d4020f2248e34fe4ba68a925629a7f7` | 隔離 EA5 及合成成本頁檢查通過。整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
+| E6 模型備援 | `aedc7bbea60f0e6ba42d10d98708e6c6836e4c38`（t165） | `1eba5bc78d9f3e141221f91b42fc573d7ce6b5fa` | 隔離 EA6、E5 用量對帳與既有節點相容通過。整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
+| E7 工作流試點 | `c3b178dc0a2f7abf69b3cf9909682120d9cd30b0`（t166） | `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` | 合成 EA7、流程追蹤 Chromium、整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
+
+規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
+
+#### E0 容量量測
+
+t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Linux arm64、Go 1.23.12、PostgreSQL 16.16，runner 可用 15 CPU。兩次皆使用以下負載。 [容量量測指南](../guides/enterprise-capacity-baseline.md)
+
+```sh
+./integration/baseline/run.sh 1 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+./integration/baseline/run.sh 2 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+```
+
+| 指標 | 單實例 | 雙實例 |
+| --- | ---: | ---: |
+| 大／小 Project 成功件數 | 64／8 | 64／8 |
+| 負載任務入帳筆數 | 72 | 72 |
+| 領件 API p95（ms） | 26.17 | 28.20 |
+| 大／小 Project 佇列 p95（ms，含排空） | 4,110.04／3,943.70 | 4,268.17／3,889.33 |
+| 大 Project 積壓時小 Project 領件數 | 3 | 4 |
+| API 錯誤／租約逾期 | 0／0 | 0／0 |
+| 續租探測成功數 | 3／3 | 3／3 |
+
+雙實例以另一台重送同一筆探測任務完成請求，該任務維持一筆結算。值班調查耗時、RPO／RTO 與現場容量門檻留待 EA4 演練及正式簽認。
+
+#### E1 身分驗收
+
+在隔離 PostgreSQL 16 上執行 `go test -race -count=1 ./...`，以 Playwright 和本機 Chrome 實際完成 `/` 與 `/corgi/` 的合成 OIDC 回呼、原 hash 深連結、同名 Workspace 隔離及登出。資料庫案例另驗證簽發者與受眾、有效期、未核准群組、內嵌身分、緊急會話、Gateway 撤權和憑證重疊輪替。遷移 `009` 套用後由舊 Gateway 新增的節點可向新版認證，撤銷及到期的憑證回 401，在途呼叫完成對帳。[身分契約](../../contracts/http-v1.md#管理登入與設定)
+
+套用 Gateway 撤權後，下一次存取即拒絕。IdP 群組變動在下次登入載入。正式 IdP、群組對應以及外部 IdP 撤權時效待實機簽認。匯出與管理台的整合證據登記於 E3 與 U1。
+
+#### E2 發布驗收
+
+以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA2' -count=1`。兩個 Gateway 實例並行編輯同一草稿，拒絕過期版本與作者自核。發布及回復後，三筆送件分別保留 Agent 版本 1、2、3，固定任務費率以 TWD 最小單位入帳 125、175、125。涵蓋分配治理、領域資料遮蔽、既有 Agent ID 及 A2A／MCP 客戶端。[發布契約](../../contracts/http-v1.md#配置治理與版本)
+
+管理台回歸發現建立公司 Agent 的 v1 回應新增了 `revision`。建立及修改入口在 `a051890` 恢復原回應格式，版本查詢照常，Go race、Chrome smoke 與離線 A2／A4 重跑通過。治理試行範圍以及歷史保存與回復窗口待實機簽認。
+
+#### E3 診斷與保存驗收
+
+以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA3' -count=1`。從等待原因追查 `model_not_ready`、特定節點與生效版本。確認同名 Workspace 及同時序事件的分頁隔離，合成敏感值掃描零命中。[任務與稽核契約](../../contracts/http-v1.md#企業任務診斷與稽核)
+
+關閉及重開 Gateway 後以持久 checkpoint 重送同一批事件並 ACK，查詢與匯出對應相同 `event_id`。撤銷匯出授權後存取遭拒。獨立清理任務內容、稽核查詢及匯出窗口，保留待對帳及可重送資料。清理失敗會回滾並留稽核，過期游標回 410。E2 的發布及回復事件帶入正確的審查身分、作用域和版本。正式保存期限與接收端服務待實機簽認。[匯出與清理契約](../../contracts/http-v1.md#稽核匯出與清理)
+
+#### U1 管理台驗收
+
+以合併修正 `ad269d6` 建置管理台，使用 `ui/scripts/enterprise_ea8.py --browser-channel chrome --auditor`、實際 Gateway 執行檔、隔離 PostgreSQL 及合成 IdP。鍵盤操作和 `/corgi/` 深連結通過。平台上架與分配、Project 生效與限域、值班診斷與撤權、稽核搜尋的自動化操作耗時分別為 4.90、1.53、6.56、1.46 秒。涵蓋版本衝突後保留輸入、回復、離線、缺用量與密值遮蔽。[管理台驗收指令](../../ui/README.md#企業管理台與-ea8)
+
+合併後發現既有權杖登入也會取得 grants，導致根路徑開啟授權範圍頁。依行為人、角色及範圍辨識既有權杖身分後，根路徑「新增 Project」、舊任務與稽核入口及真 EA8 重跑通過。正式操作者的上架與值班調查目標待實機簽認。
+
+#### E4 維運與升級驗收
+
+t15x 以 E1–E3 整合候選加入 E4，保留既有 Go `Config`、`Open` 與 `OpenWithAdmin`，另提供 `OpenWithMetrics`。隔離雙實例由 `e196bad` 排空升級到 `e6cf04c`，使用下列負載。[監控與還原演練](../../deploy/enterprise-e4.md)
+
+```sh
+corgi_ea4_report_dir=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
+./integration/baseline/run.sh ea4 "$corgi_ea4_report_dir" -duration 20s -large-rate 12 \
+  -small-rate 2 -workers 2 -work-time 150ms -drain-timeout 25s
+promtool check rules deploy/enterprise-e4-alerts.example.yml
+promtool test rules integration/baseline/alerts.test.yml
+```
+
+大／小 Project 完成 240／40 件且逐件入帳，同一完成請求跨實例重送仍只入帳一次。舊節點經新版提交 41 次，小 Project 在混跑期間遇大 Project 積壓仍領件 21 次。大小 Project 送件 p95 分別為 28.50／30.61 ms，E3 checkpoint 的限域積壓為 2 筆。獨立 PostgreSQL 完成還原、舊新歷史讀取與模型解密，RPO 0.648 秒、RTO 5.738 秒。9 條告警規則通過檢查，合成佇列、派工與積壓的觸發及解除通過。正式門檻、告警啟用和 lab 操作待實機簽認。
+
+#### E5 預算與成本驗收
+
+以隔離 PostgreSQL 執行 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA5'`。兩個實例競爭同一預算最後一席時只預留一筆。涵蓋重送、取消、送出後失聯、跨週期對回原價目、歷史收據、用量缺漏及 `external` 未知。成本 API 分列各幣別、成功任務費、實測 token、估計成本及未決預留。Chrome 合成成本頁驗證作用域切換、硬上限警示、實測零與未知、鍵盤明細及幣別篩選。[HTTP v1 成本契約](../../contracts/http-v1.md) · [受管模型帳務](../../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
+`3e733d3` 把新用量套件納入離線整合及升級演練映像。正式價目、幣別、預算週期、硬上限與供應商模型綁定能保證的計費上界待實機簽認。
+
+#### E6 模型備援驗收
+
+以隔離 PostgreSQL 執行 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA6'`。Gateway 和 `node_direct` 測試供應商連線建立失敗、送出後逾時、熔斷及探測。連線前確認未送出的嘗試先釋放預留，備援限作用域、能力與資料區域相符的核准端點。送出後逾時保留未決收據，嘗試依同一邏輯請求與實體序號對回 E5。`node_direct` 憑證留在節點。正式端點、資料區域、能力及價目待實機簽認。[受管模型備援](../../contracts/http-v1.md#受管模型備援) · [節點帳務與備援契約](../../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
+#### E7 工作流試點驗收
+
+試點以合成文件摘要、主管核准及產出交接草稿為例。隔離 PostgreSQL 上的 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA7'` 驗證重播只建立一件子任務、等待核准時重啟可續行、限域具名核准、父任務取消、期限、E5 帳務額度及未知副作用對帳。用建置版管理台、Playwright 和本機 Chrome 在 `/corgi/` 操作 run 明細、狀態及限域。正式宿主案例、主管身分對應、資料分類和對帳證據待實機簽認。[宿主試點與驗收指令](../../examples/workflow-pilot/README.md) · [固定兩步工作流契約](../../contracts/http-v1.md#固定兩步工作流試點)
+
+#### 完整程式整合驗證
+
+在 `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` 使用 Go 1.23.12、隔離 PostgreSQL 16、合成 IdP 與本機 Chrome 驗證。`go test -race -count=1 ./...` 通過，含根路徑與 `/corgi/` OIDC、EA2、EA3、EA5、EA6、EA7、指標及舊資料相容。設定 Playwright Python 與建置後的管理台目錄，確保 EA7 Chromium 案例執行。`npm --prefix ui run build`、兩條既有 Chrome smoke、真 Gateway EA8 及 `./integration/run.sh` 的離線 A2／A4 通過。OpenAPI 路由、JSON 鍵唯一性、1,883 個本地參照及文件連結一致。[瀏覽器驗收入口](../../ui/README.md) · [離線整合入口](../../integration/README.md)
+
+t15x 以相同 20 秒負載重跑完整程式版 EA4。從 `e196bad` 排空一台升到 `f6df078` 並套用 `009`–`014`。280 件成功且逐件入帳，跨實例重送只入帳一次。舊節點在新版提交 26 次，小 Project 在積壓期間領件 20 次，限域匯出積壓為 2 筆。大小 Project 混跑送件 p95 為 25.72／39.63 ms、佇列 p95 為 5.723／5.669 秒、續租 p95 為 39.82 ms、鎖等待取樣 p95 為 15.471 ms。隔離還原查回兩筆歷史並驗證模型解密，RPO 0.598 秒、RTO 4.791 秒。正式容量、值班及復原門檻待實機簽認。[EA4 重跑方式](../../deploy/enterprise-e4.md#本機雙實例升級與隔離還原)
+
+### 初版重新發佈紀錄
+
+2026-11-30，lab-masa 已部署初版提交 `e196bad718728ba3dfe45f093ad5b8ee587ee5d9`，映像 `corgi:lab-e196bad71872`。容器為 healthy，由工作站驗證 TLS，管理台與健康端點皆回 HTTP 200，健康內容為 `{"status":"ok"}`。備份位於 `/nfs/var/corgi/backups/20261130T094606Z.JmyxlU43`。當時驗證涵蓋發布與入口，企業版演練另見各波驗收紀錄。

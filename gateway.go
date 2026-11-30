@@ -8,12 +8,20 @@ import (
 )
 
 type (
-	Gateway          = core.Gateway
-	Config           = core.Config
-	A2AConfig        = core.A2AConfig
-	Role             = core.Role
-	Identity         = core.Identity
-	IdentityProvider = core.IdentityProvider
+	Gateway               = core.Gateway
+	Config                = core.Config
+	A2AConfig             = core.A2AConfig
+	Role                  = core.Role
+	Identity              = core.Identity
+	IdentityProvider      = core.IdentityProvider
+	AdminConfig           = core.AdminConfig
+	AdminIdentity         = core.AdminIdentity
+	AdminIdentityProvider = core.AdminIdentityProvider
+	OIDCConfig            = core.OIDCConfig
+	BootstrapToken        = core.BootstrapToken
+	Actor                 = core.Actor
+	Scope                 = core.Scope
+	Grant                 = core.Grant
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey
@@ -30,6 +38,7 @@ type (
 	WorkspaceAgentAssignment = core.WorkspaceAgentAssignment
 
 	Node           = core.Node
+	NodeCredential = core.NodeCredential
 	AssignmentWork = core.AssignmentWork
 	Task           = core.Task
 	AttemptLease   = core.AttemptLease
@@ -39,14 +48,28 @@ type (
 )
 
 const (
-	RolePlatformAdmin = core.RolePlatformAdmin
-	RoleProjectAdmin  = core.RoleProjectAdmin
-	RoleProject       = core.RoleProject
-	A2APath           = core.A2APath
-	A2AAgentCardPath  = core.A2AAgentCardPath
+	RolePlatformAdmin         = core.RolePlatformAdmin
+	RoleProjectAdmin          = core.RoleProjectAdmin
+	RoleProject               = core.RoleProject
+	RoleOperator              = core.RoleOperator
+	RoleAuditor               = core.RoleAuditor
+	PermissionAuditExport     = core.PermissionAuditExport
+	PermissionWorkflowApprove = core.PermissionWorkflowApprove
+	A2APath                   = core.A2APath
+	A2AAgentCardPath          = core.A2AAgentCardPath
 )
 
 // Open migrates the configured database and starts lease expiration.
 func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	return core.Open(ctx, cfg)
+}
+
+// OpenWithAdmin enables enterprise admin authentication with a v1 Config.
+func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
+	return core.OpenWithAdmin(ctx, cfg, admin)
+}
+
+// OpenWithMetrics enables metrics alongside enterprise admin authentication.
+func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
+	return core.OpenWithMetrics(ctx, cfg, admin)
 }

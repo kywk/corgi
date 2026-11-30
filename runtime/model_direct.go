@@ -1,7 +1,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 // DirectModelBinding is the deployment configuration for one Project model.
@@ -24,11 +25,22 @@ type DirectModelBinding struct {
 	CredentialEnv string `json:"credential_env"`
 }
 
+// DirectModelConfig adds node-owned backups keyed by administrator-approved route keys.
+type DirectModelConfig struct {
+	DirectModelBinding
+	Fallbacks map[string]DirectModelBinding `json:"fallbacks,omitempty"`
+}
+
 // DirectModels holds the usable local bindings. Credentials are loaded once
 // from the node environment and sent only to the bound provider.
 type DirectModels struct {
-	projects map[string]map[string]directProvider
+	projects map[string]map[string]directModel
 	client   http.Client
+}
+
+type directModel struct {
+	primary   directProvider
+	fallbacks map[string]directProvider
 }
 
 type directProvider struct {
@@ -39,30 +51,65 @@ type directProvider struct {
 
 // NewDirectModels loads configured bindings. Incomplete bindings stay unready.
 func NewDirectModels(projects map[string]map[string]DirectModelBinding) (*DirectModels, error) {
-	models := &DirectModels{projects: make(map[string]map[string]directProvider), client: noRedirectClient(nil)}
+	configs := make(map[string]map[string]DirectModelConfig, len(projects))
+	for id, models := range projects {
+		configs[id] = make(map[string]DirectModelConfig, len(models))
+		for modelID, binding := range models {
+			configs[id][modelID] = DirectModelConfig{DirectModelBinding: binding}
+		}
+	}
+	return NewConfiguredDirectModels(configs)
+}
+
+// NewConfiguredDirectModels loads the primary and optional backups for each
+// Project and model. Only the primary determines v1 readiness.
+func NewConfiguredDirectModels(projects map[string]map[string]DirectModelConfig) (*DirectModels, error) {
+	models := &DirectModels{projects: make(map[string]map[string]directModel), client: noRedirectClient(nil)}
 	nodeToken := os.Getenv("GATEWAY_NODE_TOKEN")
 	for projectID, bindings := range projects {
 		if !identifier.MatchString(projectID) {
 			return nil, errors.New("invalid direct model Project ID")
 		}
-		ready := make(map[string]directProvider)
+		ready := make(map[string]directModel)
 		for modelID, binding := range bindings {
 			if !identifier.MatchString(modelID) {
 				return nil, errors.New("invalid direct model ID")
 			}
-			credential := os.Getenv(binding.CredentialEnv)
-			if !deploymentURL(binding.Endpoint) || strings.TrimSpace(binding.Model) == "" ||
-				credential == "" || credential == nodeToken ||
-				strings.IndexFunc(credential, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+			primary, ok := loadDirectProvider(binding.DirectModelBinding, nodeToken)
+			if !ok {
 				continue
 			}
-			ready[modelID] = directProvider{binding.Endpoint, binding.Model, credential}
+			model := directModel{primary: primary, fallbacks: make(map[string]directProvider)}
+			seen := map[string]bool{primary.endpoint: true}
+			if len(binding.Fallbacks) > modelmeter.MaxRouteAttempts-1 {
+				return nil, errors.New("too many direct model fallback bindings")
+			}
+			for key, candidate := range binding.Fallbacks {
+				if !identifier.MatchString(key) || key == modelmeter.PrimaryRoute || seen[candidate.Endpoint] {
+					return nil, errors.New("invalid or duplicate direct model fallback binding")
+				}
+				seen[candidate.Endpoint] = true
+				if provider, ok := loadDirectProvider(candidate, nodeToken); ok {
+					model.fallbacks[key] = provider
+				}
+			}
+			ready[modelID] = model
 		}
 		if len(ready) != 0 {
 			models.projects[projectID] = ready
 		}
 	}
 	return models, nil
+}
+
+func loadDirectProvider(binding DirectModelBinding, nodeToken string) (directProvider, bool) {
+	credential := os.Getenv(binding.CredentialEnv)
+	if !deploymentURL(binding.Endpoint) || strings.TrimSpace(binding.Model) == "" ||
+		credential == "" || credential == nodeToken ||
+		strings.IndexFunc(credential, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return directProvider{}, false
+	}
+	return directProvider{binding.Endpoint, binding.Model, credential}, true
 }
 
 // ReadyModels returns the Project-scoped IDs for ManagerConfig.ReadyModels.
@@ -84,19 +131,38 @@ const (
 	modelSucceeded = "succeeded"
 	modelFailed    = "failed"
 	modelUnknown   = "unknown"
+	modelNotSent   = "not_sent"
 )
 
 type modelReservation struct {
-	RequestID      string    `json:"request_id"`
-	Status         string    `json:"status"`
-	Dispatch       *bool     `json:"dispatch"`
-	DispatchBefore time.Time `json:"dispatch_before"`
+	RequestID      string             `json:"request_id"`
+	Status         string             `json:"status"`
+	Dispatch       *bool              `json:"dispatch"`
+	DispatchBefore time.Time          `json:"dispatch_before"`
+	Accounting     int                `json:"accounting_version"`
+	RouteAttempt   int                `json:"route_attempt"`
+	LedgerState    string             `json:"ledger_state"`
+	Limits         *modelmeter.Limits `json:"limits"`
+	DispatchToken  string             `json:"dispatch_token"`
+	RouteKey       string             `json:"route_key"`
+	RouteDeadline  time.Time          `json:"route_deadline"`
+	NextRouteKeys  []string           `json:"next_route_keys"`
+	RouteFailure   string             `json:"route_failure"`
 }
 
 type modelReceipt struct {
-	requestID string
-	sha256    string
-	status    string // Empty until the Gateway has acknowledged the reservation.
+	requestID     string
+	sha256        string
+	bindingDigest string
+	profile       string
+	routeKey      string
+	routeAttempt  int
+	routeDeadline time.Time
+	status        string
+	routeFailure  string
+	accounting    int
+	dispatchToken string
+	usage         modelmeter.Usage
 }
 
 func (r *modelReceipt) reserve(ctx context.Context, client *NodeClient, lease Lease) (modelReservation, error) {
@@ -105,51 +171,144 @@ func (r *modelReceipt) reserve(ctx context.Context, client *NodeClient, lease Le
 		LeaseVersion int64  `json:"lease_version"`
 		RequestID    string `json:"request_id"`
 		SHA256       string `json:"request_sha256"`
-	}{lease.LeaseVersion, r.requestID, r.sha256}, &reservation)
+		RouteAttempt int    `json:"route_attempt,omitempty"`
+		RouteKey     string `json:"route_key,omitempty"`
+	}{lease.LeaseVersion, r.requestID, r.sha256, r.routeAttempt, r.routeKey}, &reservation, func(req *http.Request) {
+		req.Header.Set(modelmeter.BindingHeader, r.bindingDigest)
+		if r.profile != "" {
+			req.Header.Set(modelmeter.FallbackHeader, r.profile)
+		}
+	})
 	if err != nil {
 		return modelReservation{}, err
 	}
 	if reservation.RequestID != r.requestID || reservation.Dispatch == nil {
 		return modelReservation{}, errors.New("invalid Gateway model reservation")
 	}
-	switch reservation.Status {
-	case modelReserved:
-		if !*reservation.Dispatch || !reservation.DispatchBefore.IsZero() {
-			return reservation, nil
+	switch reservation.Accounting {
+	case 1:
+		if reservation.RouteAttempt == r.sequence() && !*reservation.Dispatch &&
+			(reservation.Limits == nil || reservation.Limits.Valid()) && r.acceptsRoute(reservation) {
+			switch reservation.LedgerState {
+			case "reserved", "started", "pending", "settled", "released":
+				r.accounting = 1
+				if reservation.RouteKey != "" {
+					r.routeKey, r.routeAttempt, r.routeDeadline = reservation.RouteKey, reservation.RouteAttempt, reservation.RouteDeadline
+				}
+				return reservation, nil
+			}
 		}
-	case modelSucceeded, modelFailed, modelUnknown:
-		if !*reservation.Dispatch {
-			return reservation, nil
+	case 0:
+		if r.routeKey != "" || reservation.RouteKey != "" {
+			break
+		}
+		switch reservation.Status {
+		case modelReserved:
+			if !*reservation.Dispatch || !reservation.DispatchBefore.IsZero() {
+				return reservation, nil
+			}
+		case modelSucceeded, modelFailed, modelUnknown:
+			if !*reservation.Dispatch {
+				return reservation, nil
+			}
 		}
 	}
 	return modelReservation{}, errors.New("invalid Gateway model reservation")
 }
 
-func (r *modelReceipt) settle(ctx context.Context, client *NodeClient, lease Lease) error {
-	var response struct {
-		RequestID string `json:"request_id"`
-		Status    string `json:"status"`
+func (r *modelReceipt) sequence() int {
+	return max(1, r.routeAttempt)
+}
+
+func (r *modelReceipt) acceptsRoute(reservation modelReservation) bool {
+	if reservation.RouteKey == "" {
+		return r.routeKey == "" && reservation.RouteDeadline.IsZero()
 	}
-	err := client.attempt(ctx, lease, "/model/settle", struct {
+	if r.profile == "" || reservation.RouteDeadline.IsZero() ||
+		!r.routeDeadline.IsZero() && !reservation.RouteDeadline.Equal(r.routeDeadline) {
+		return false
+	}
+	expected := r.routeKey
+	if expected == "" {
+		expected = modelmeter.PrimaryRoute
+	}
+	return reservation.RouteKey == expected
+}
+
+func (r *modelReceipt) start(ctx context.Context, client *NodeClient, lease Lease, payload []byte) (modelReservation, error) {
+	digest := sha256.Sum256(payload)
+	var reservation modelReservation
+	err := client.attempt(ctx, lease, "/model/start", struct {
 		LeaseVersion int64  `json:"lease_version"`
 		RequestID    string `json:"request_id"`
+		RouteAttempt int    `json:"route_attempt"`
+		SHA256       string `json:"request_sha256"`
+		RouteKey     string `json:"route_key,omitempty"`
+	}{lease.LeaseVersion, r.requestID, r.sequence(), hex.EncodeToString(digest[:]), r.routeKey}, &reservation)
+	if err != nil {
+		return modelReservation{}, err
+	}
+	if reservation.RequestID != r.requestID || reservation.Accounting != 1 || reservation.RouteAttempt != r.sequence() ||
+		reservation.RouteKey != r.routeKey || !r.acceptsRoute(reservation) ||
+		reservation.Dispatch == nil || (*reservation.Dispatch &&
+		(reservation.DispatchBefore.IsZero() || reservation.DispatchToken == "" || reservation.LedgerState != "started" ||
+			!r.routeDeadline.IsZero() && reservation.DispatchBefore.After(r.routeDeadline))) {
+		return modelReservation{}, errors.New("invalid Gateway model dispatch permit")
+	}
+	r.dispatchToken = reservation.DispatchToken
+	return reservation, nil
+}
+
+func (r *modelReceipt) settle(ctx context.Context, client *NodeClient, lease Lease) error {
+	var response struct {
+		RequestID    string `json:"request_id"`
 		Status       string `json:"status"`
-	}{lease.LeaseVersion, r.requestID, r.status}, &response)
-	if err == nil && (response.RequestID != r.requestID || response.Status != r.status) {
+		RouteAttempt int    `json:"route_attempt"`
+		RouteKey     string `json:"route_key"`
+	}
+	request := struct {
+		LeaseVersion  int64             `json:"lease_version"`
+		RequestID     string            `json:"request_id"`
+		Status        string            `json:"status"`
+		RouteAttempt  int               `json:"route_attempt,omitempty"`
+		RouteKey      string            `json:"route_key,omitempty"`
+		RouteFailure  string            `json:"route_failure,omitempty"`
+		DispatchToken string            `json:"dispatch_token,omitempty"`
+		Usage         *modelmeter.Usage `json:"usage,omitempty"`
+	}{LeaseVersion: lease.LeaseVersion, RequestID: r.requestID, Status: r.status}
+	if r.accounting == 1 {
+		request.RouteAttempt = r.sequence()
+		request.RouteKey = r.routeKey
+		request.RouteFailure = r.routeFailure
+		request.Usage = &r.usage
+		if r.status == modelNotSent {
+			request.DispatchToken = r.dispatchToken
+		}
+	}
+	err := client.attempt(ctx, lease, "/model/settle", request, &response)
+	if err == nil && (response.RequestID != r.requestID || response.Status != r.status ||
+		r.routeKey != "" && (response.RouteKey != r.routeKey || response.RouteAttempt != r.sequence())) {
 		return errors.New("invalid Gateway model settlement")
 	}
 	return err
 }
 
-// Reconciliation never dispatches. If a reservation existed without a known
-// outcome, the Gateway must account for it as unknown before finish.
+// Reconciliation never dispatches. The v1 receipt combines reservation and
+// dispatch permission, while the newer protocol can release an unused hold.
 func (r *modelReceipt) reconcile(ctx context.Context, client *NodeClient, lease Lease) error {
 	if r.status == "" {
 		reservation, err := r.reserve(ctx, client, lease)
 		if err != nil || reservation.Status != modelReserved {
 			return err
 		}
-		r.status = modelUnknown
+		if r.accounting == 1 {
+			if reservation.LedgerState != "reserved" {
+				return nil
+			}
+			r.status = modelNotSent
+		} else {
+			r.status = modelUnknown
+		}
 	}
 	return r.settle(ctx, client, lease)
 }
@@ -188,9 +347,9 @@ func modelControlRetryable(err error) bool {
 func retryModelControl(ctx context.Context, call func(context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	for {
+	for try := 1; ; try++ {
 		err := call(ctx)
-		if err == nil || !modelControlRetryable(err) || ctx.Err() != nil {
+		if err == nil || !modelControlRetryable(err) || ctx.Err() != nil || try == 3 {
 			return err
 		}
 		pause(ctx, 200*time.Millisecond)
@@ -200,12 +359,10 @@ func retryModelControl(ctx context.Context, call func(context.Context) error) er
 	}
 }
 
-func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease Lease, provider directProvider, requestID string,
+func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease Lease, model directModel, requestID string,
 	request chatRequest, decode func([]byte) (chatChoice, error)) (chatChoice, error) {
-	payload, err := json.Marshal(struct {
-		chatRequest
-		Model string `json:"model"`
-	}{request, provider.model})
+	provider := model.primary
+	payload, err := directPayload(request, provider)
 	if err != nil {
 		return chatChoice{}, err
 	}
@@ -214,47 +371,149 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 		return chatChoice{}, client.directModelError(lease, requestID, "stale_lease", 0)
 	}
 	digest := sha256.Sum256(payload)
-	receipt := &modelReceipt{requestID: requestID, sha256: hex.EncodeToString(digest[:])}
-	if guard != nil {
-		guard.model = receipt
+	receipt := &modelReceipt{
+		requestID: requestID, sha256: hex.EncodeToString(digest[:]), bindingDigest: modelmeter.BindingDigest(provider.endpoint, provider.model),
 	}
-	var reservation modelReservation
-	err = retryModelControl(ctx, func(ctx context.Context) error {
-		var err error
-		reservation, err = receipt.reserve(ctx, client, lease)
-		return err
-	})
-	if err != nil {
-		if guard != nil && !modelControlRetryable(err) {
-			guard.model = nil
+	if len(model.fallbacks) != 0 {
+		var logical map[string]json.RawMessage
+		_ = json.Unmarshal(payload, &logical)
+		receipt.profile = modelmeter.FallbackProfile(logical)
+	}
+
+	for {
+		if guard != nil {
+			guard.model = receipt
 		}
-		return chatChoice{}, client.directModelError(lease, requestID, modelControlCode(err), 0)
+		var reservation modelReservation
+		err = retryModelControl(ctx, func(ctx context.Context) error {
+			var err error
+			reservation, err = receipt.reserve(ctx, client, lease)
+			return err
+		})
+		if err != nil {
+			if guard != nil && !modelControlRetryable(err) {
+				guard.model = nil
+			}
+			return chatChoice{}, client.directModelError(lease, requestID, modelControlCode(err), 0)
+		}
+		if reservation.Status != modelReserved || receipt.accounting == 1 && reservation.LedgerState != "reserved" {
+			if guard != nil {
+				guard.model = nil
+			}
+			return chatChoice{}, client.directModelError(lease, requestID, "model_request_already_recorded", 0)
+		}
+		if receipt.sequence() == 1 && !receipt.routeDeadline.IsZero() {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithDeadline(ctx, receipt.routeDeadline)
+			defer cancel()
+		}
+
+		result, err := m.completeRoute(ctx, client, lease, guard, receipt, reservation, provider, payload, decode)
+		if err != nil {
+			return chatChoice{}, err
+		}
+		if result.code == "" {
+			return result.choice, nil
+		}
+		if receipt.routeKey == "" || result.status != modelNotSent ||
+			(result.code != modelmeter.ProviderConnectFailed && result.code != modelmeter.RouteCoolingDown) ||
+			receipt.sequence() >= modelmeter.MaxRouteAttempts || !directLeaseActive(ctx, guard) {
+			return chatChoice{}, client.directModelError(lease, requestID, result.code, result.httpStatus)
+		}
+		var nextKey string
+		for _, key := range reservation.NextRouteKeys {
+			if candidate, ok := model.fallbacks[key]; ok && candidate.credential != client.token {
+				provider, nextKey = candidate, key
+				break
+			}
+		}
+		if nextKey == "" {
+			return chatChoice{}, client.directModelError(lease, requestID, result.code, result.httpStatus)
+		}
+		receipt = &modelReceipt{
+			requestID: requestID, sha256: receipt.sha256, profile: receipt.profile,
+			routeKey: nextKey, routeAttempt: receipt.sequence() + 1, routeDeadline: receipt.routeDeadline,
+			bindingDigest: modelmeter.BindingDigest(provider.endpoint, provider.model),
+		}
+		payload, err = directPayload(request, provider)
+		if err != nil {
+			return chatChoice{}, err
+		}
 	}
-	if reservation.Status != modelReserved {
+}
+
+func directPayload(request chatRequest, provider directProvider) ([]byte, error) {
+	return json.Marshal(struct {
+		chatRequest
+		Model string `json:"model"`
+	}{request, provider.model})
+}
+
+func (m *DirectModels) completeRoute(ctx context.Context, client *NodeClient, lease Lease, guard *leaseGuard, receipt *modelReceipt,
+	reservation modelReservation, provider directProvider, payload []byte, decode func([]byte) (chatChoice, error)) (providerResult, error) {
+	result := providerResult{status: modelUnknown, code: "model_request_outcome_unknown"}
+	if receipt.accounting == 1 {
+		reservation, payload, result = prepareDirectDispatch(ctx, client, lease, receipt, reservation, payload)
+	}
+	if receipt.routeKey != "" && reservation.LedgerState == "released" &&
+		reservation.RouteFailure == modelmeter.RouteCoolingDown && reservation.Dispatch != nil && !*reservation.Dispatch {
 		if guard != nil {
 			guard.model = nil
 		}
-		return chatChoice{}, client.directModelError(lease, requestID, "model_request_already_recorded", 0)
+		return providerResult{status: modelNotSent, code: modelmeter.RouteCoolingDown}, nil
 	}
-
-	result := providerResult{status: modelUnknown, code: "model_request_outcome_unknown"}
-	if *reservation.Dispatch {
+	if reservation.Dispatch != nil && *reservation.Dispatch {
 		result = m.dispatch(ctx, guard, provider, reservation.DispatchBefore, payload, decode)
 	}
-	receipt.status = result.status
-	err = retryModelControl(context.WithoutCancel(ctx), func(ctx context.Context) error {
+	if result.status == "" {
+		// A replayed or unacknowledged start may belong to another caller
+		// holding the only permit. Leave possible dispatches to reconciliation.
+		return providerResult{}, client.directModelError(lease, receipt.requestID, result.code, 0)
+	}
+	if receipt.accounting == 0 && result.status == modelNotSent {
+		result.status = modelUnknown
+		if result.code == modelmeter.ProviderRequestInvalid {
+			result.status = modelFailed
+		}
+	}
+	receipt.status, receipt.usage = result.status, result.usage
+	if receipt.routeKey != "" && result.code == modelmeter.ProviderConnectFailed {
+		receipt.routeFailure = result.code
+	}
+	err := retryModelControl(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		return receipt.settle(ctx, client, lease)
 	})
 	if guard != nil && (err == nil || !modelControlRetryable(err)) {
 		guard.model = nil
 	}
 	if err != nil {
-		return chatChoice{}, client.directModelError(lease, requestID, modelControlCode(err), 0)
+		return providerResult{}, client.directModelError(lease, receipt.requestID, modelControlCode(err), 0)
 	}
-	if result.code != "" {
-		return chatChoice{}, client.directModelError(lease, requestID, result.code, result.httpStatus)
+	return result, nil
+}
+
+func prepareDirectDispatch(ctx context.Context, client *NodeClient, lease Lease, receipt *modelReceipt,
+	reservation modelReservation, payload []byte) (modelReservation, []byte, providerResult) {
+	if reservation.Limits != nil {
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &body); err != nil {
+			return modelReservation{}, nil, providerResult{status: modelNotSent, code: modelmeter.ProviderRequestInvalid}
+		}
+		reservation.Limits.Apply(body)
+		payload, _ = json.Marshal(body)
 	}
-	return result.choice, nil
+	if ctx.Err() != nil {
+		return modelReservation{}, nil, providerResult{status: modelNotSent, code: modelmeter.ModelDispatchExpired}
+	}
+	err := retryModelControl(ctx, func(ctx context.Context) error {
+		var err error
+		reservation, err = receipt.start(ctx, client, lease, payload)
+		return err
+	})
+	if err != nil {
+		return modelReservation{}, nil, providerResult{code: modelControlCode(err)}
+	}
+	return reservation, payload, providerResult{code: "model_request_outcome_unknown"}
 }
 
 func directLeaseActive(ctx context.Context, guard *leaseGuard) bool {
@@ -266,45 +525,47 @@ type providerResult struct {
 	status     string
 	code       string
 	httpStatus int
+	usage      modelmeter.Usage
 }
 
 func (m *DirectModels) dispatch(ctx context.Context, guard *leaseGuard, provider directProvider, before time.Time,
 	payload []byte, decode func([]byte) (chatChoice, error)) providerResult {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return providerResult{status: modelFailed, code: "provider_request_invalid"}
-	}
-	// The reservation authorizes one provider dispatch, so the body cannot be replayed.
-	req.GetBody = nil
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+provider.credential)
 	if !directLeaseActive(ctx, guard) || !time.Now().Before(before) {
-		return providerResult{status: modelUnknown, code: "model_dispatch_expired"}
+		return providerResult{status: modelNotSent, code: modelmeter.ModelDispatchExpired}
 	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return providerResult{status: modelUnknown, code: "provider_transport_error"}
+	resp, fault := modelmeter.PostProvider(ctx, &m.client, provider.endpoint, provider.credential, payload)
+	if fault != "" {
+		status := modelUnknown
+		if modelmeter.BeforeSend(fault) {
+			status = modelNotSent
+		}
+		return providerResult{status: status, code: fault}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return providerResult{status: modelFailed, code: "provider_http_error", httpStatus: resp.StatusCode}
-	}
 	const maxReply = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
-		return providerResult{status: modelUnknown, code: "provider_transport_error"}
+		return providerResult{status: modelUnknown, code: modelmeter.ProviderTransportError}
 	}
 	var response any
-	if len(body) > maxReply || json.Unmarshal(body, &response) != nil || providerEchoesCredential(response, provider.credential) {
+	valid := len(body) <= maxReply && json.Unmarshal(body, &response) == nil && !providerEchoesCredential(response, provider.credential)
+	var usage modelmeter.Usage
+	if valid {
+		usage = modelmeter.ChatUsage(body)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return providerResult{status: modelFailed, code: "provider_http_error", httpStatus: resp.StatusCode, usage: usage}
+	}
+	if !valid {
 		return providerResult{status: modelFailed, code: "provider_response_invalid"}
 	}
 	choice, err := decode(body)
 	if err != nil {
-		return providerResult{status: modelFailed, code: "provider_response_invalid"}
+		return providerResult{status: modelFailed, code: "provider_response_invalid", usage: usage}
 	}
-	return providerResult{choice: choice, status: modelSucceeded}
+	return providerResult{choice: choice, status: modelSucceeded, usage: usage}
 }
 
 func providerEchoesCredential(value any, secret string) bool {

@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from './api';
 import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+import { adminHref } from './routes';
 
-const modelRoutes: Record<AgentModelRoute, string> = {
+export const modelRoutes: Record<AgentModelRoute, string> = {
   none: '不使用模型',
   gateway: 'Gateway 代理',
   node_direct: '節點直連',
@@ -20,11 +21,22 @@ export function CompanyAgentStatus({ enabled }: { enabled: boolean }) {
   return <StatusBadge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已啟用' : '已停用'}</StatusBadge>;
 }
 
-export function CompanyAgentsPage({ client }: { client: AdminClient }) {
+export function CompanyAgentsPage({ client, checkRelease }: {
+  client: AdminClient; checkRelease?: (id: string, signal: AbortSignal) => Promise<boolean>;
+}) {
   const resource = useAdminRead(client.companyAgents);
-  const [editor, setEditor] = useState<CatalogEditor>();
+  const [selection, setEditor] = useState<CatalogEditor>();
   const [message, setMessage] = useState('');
-  const locked = Boolean(editor || resource.loading || resource.error);
+  const versioned = selection && selection.kind !== 'create' ? selection.agent : undefined;
+  const agentId = versioned?.id;
+  const inspect = useCallback((signal: AbortSignal) => checkRelease!(agentId!, signal), [checkRelease, agentId]);
+  const needsCheck = Boolean(checkRelease && versioned?.revision != null);
+  const mode = useAdminRead(inspect, undefined, needsCheck);
+  const editor = !needsCheck || mode.data === false ? selection : undefined;
+  const locked = Boolean(selection || resource.loading || resource.error);
+  useEffect(() => {
+    if (mode.data === true && agentId) window.location.hash = adminHref('company-agents', { id: agentId });
+  }, [mode.data, agentId]);
 
   function open(next: CatalogEditor) {
     setMessage('');
@@ -40,6 +52,8 @@ export function CompanyAgentsPage({ client }: { client: AdminClient }) {
   return <>
     <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
       actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} />
+    {needsCheck && !editor ? <ReadFeedback resource={mode} label="Agent 發布治理設定" /> : null}
+    {needsCheck && mode.error ? <Button onClick={() => setEditor(undefined)}>取消操作</Button> : null}
     {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
       <CompanyAgentForm agent={editor.kind === 'edit' ? editor.agent : undefined} onCancel={() => setEditor(undefined)}
         onSave={async (id, settings) => {
@@ -82,6 +96,7 @@ export function CompanyAgentsPage({ client }: { client: AdminClient }) {
           <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} <span className="admin-subline">最小單位／成功任務</span></>}</td>
           <td><CompanyAgentStatus enabled={agent.enabled} /></td>
           <td><div className="ag-actions">
+            {checkRelease && agent.revision != null ? <a href={adminHref('company-agents', { id: agent.id })}>查看版本</a> : null}
             <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
             <Button compact variant="danger-outline" disabled={locked} aria-label={`刪除公司 Agent ${agent.id}`}
               onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
@@ -105,15 +120,16 @@ function readPositiveInteger(data: FormData, name: string) {
   return value.toString();
 }
 
-function CompanyAgentForm({ agent, onSave, onCancel }: {
-  agent?: CompanyAgent; onSave: (id: string, settings: CompanyAgentSettings) => Promise<void>; onCancel: () => void;
+export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
+  agent?: CompanyAgent; onSave: (id: string, settings: CompanyAgentSettings, reason: string) => Promise<void>; onCancel: () => void;
+  release?: { reason?: string };
 }) {
   const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'none');
   const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
   const managed = route === 'gateway' || route === 'node_direct';
   const fixed = priceKind === 'fixed';
 
-  return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit="儲存公司 Agent"
+  return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit={release ? '儲存草稿' : '儲存公司 Agent'}
     className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
       name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),
       model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? readPositiveInteger(data, 'model_requests') : '0',
@@ -122,7 +138,9 @@ function CompanyAgentForm({ agent, onSave, onCancel }: {
         kind: priceKind, amount_minor: fixed ? readPositiveInteger(data, 'amount_minor') : '0',
         currency: fixed ? field(data, 'currency').toUpperCase() : '',
       },
-    })}>
+    }, field(data, 'change_reason_code'))}>
+    {release ? <TextField label="變更原因代碼" name="change_reason_code" required {...identifier}
+      defaultValue={release.reason} hint="填入可供稽核的代碼，例如 initial_release。" /> : null}
     <div className="admin-policy-grid">
       <fieldset className="admin-policy-side ag-stack">
         <legend>基本與執行設定</legend>

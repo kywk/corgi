@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -16,7 +15,7 @@ type Task struct {
 	ID            string        `json:"task_id"`
 	ProjectID     string        `json:"project_id"`
 	WorkspaceID   string        `json:"workspace_id"`
-	UserID        string        `json:"user_id"`
+	UserID        string        `json:"user_id,omitempty"`
 	AgentID       string        `json:"agent_id,omitempty"`
 	Capability    string        `json:"capability"`
 	Status        string        `json:"status"`
@@ -92,8 +91,8 @@ func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/tasks/{id}", RoleProject, "", getTask)
 	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
 	g.route("POST /v1/tasks/{id}/resume", RoleProject, "task.resume", resumeTask)
-	g.route("GET /v1/admin/tasks", RoleProjectAdmin, "", listTasks)
-	g.route("GET /v1/admin/tasks/{id}", RoleProjectAdmin, "", getAdminTask)
+	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks)
+	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask)
 	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
 }
 
@@ -184,21 +183,26 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		}
 		a2aContext = &contextID
 	}
-	storedSnapshot, err := json.Marshal(snapshot)
-	if err != nil {
-		return "", err
-	}
-	if _, err := op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
-		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
-		a2a_context_id,agent_id,agent_snapshot)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
-		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(op.actor.keyID), snapshot.Capability, pq.Array(snapshot.Tools),
-		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
-		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot); err != nil {
+	if err := op.insertTask(id, p, body, snapshot, op.actor.keyID, hash, a2aContext); err != nil {
 		return "", err
 	}
 	op.event.TaskID = id
 	return id, nil
+}
+
+func (op *operation) insertTask(id string, p Project, body submitTask, snapshot CompanyAgentSnapshot, keyID string, hash []byte, a2aContext *string) error {
+	storedSnapshot, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
+		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
+		a2a_context_id,agent_id,agent_snapshot)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
+		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
+		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
+		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
+	return err
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -249,6 +253,9 @@ func cancelTask(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	view, err := op.cancel(t.Task)
+	if err == nil {
+		err = op.expireWorkflowRuns()
+	}
 	return respond(200, view), err
 }
 
@@ -264,6 +271,9 @@ func (op *operation) cancel(t Task) (Task, error) {
 	t.ReasonCode, t.ResultRef, t.UpdatedAt = "cancelled", "", op.now
 	_, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref='',updated_at=$4 WHERE id=$1`,
 		t.ID, t.Status, t.ReasonCode, t.UpdatedAt)
+	if err == nil && t.Status == "cancelling" && t.Attempt != nil {
+		err = op.interruptManagedModels(t.Attempt.ID)
+	}
 	return t, err
 }
 
@@ -312,12 +322,16 @@ func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 	if t.Status != "waiting_input" {
 		return errState
 	}
+	if err := op.allowWorkflowResume(t.ID); err != nil {
+		return err
+	}
 	if _, err := op.exec(`INSERT INTO gateway_resumes (task_id,idempotency_key,request_hash) VALUES ($1,$2,$3)`,
 		t.ID, key, hash); err != nil {
 		return err
 	}
 	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
-		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3 WHERE id=$1`,
+		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3,
+		queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`,
 		t.ID, []byte(input), op.now)
 	return err
 }
@@ -338,6 +352,7 @@ type taskViewProject struct {
 	occupied *int
 	nodes    []Node
 	models   map[string]schedulingModel
+	hardCost *bool
 }
 
 const (
@@ -349,65 +364,12 @@ const (
 )
 
 func (v *taskViewProject) taskView(op *operation, t taskState) (Task, error) {
-	if t.Status != "queued" {
-		return t.Task, nil
-	}
-	p := v.project
-	t.ReasonCode = ""
-	if p.Policy.MaxConcurrency == 0 {
-		t.ReasonCode = reasonProjectConcurrency
-		return t.Task, nil
-	}
-	if v.occupied == nil {
-		occupied, err := op.projectOccupied(p.ID)
+	if t.Status == "queued" {
+		decision, err := v.queueDecision(op, t)
 		if err != nil {
-			return t.Task, err
+			return Task{}, err
 		}
-		v.occupied = &occupied
-	}
-	if *v.occupied >= p.Policy.MaxConcurrency {
-		t.ReasonCode = reasonProjectConcurrency
-		return t.Task, nil
-	}
-	if !budgetFits(p, t.ModelRequests) {
-		t.ReasonCode = reasonModelBudget
-		return t.Task, nil
-	}
-	if v.nodes == nil {
-		nodes, err := op.nodesForProject(p.ID)
-		if err != nil {
-			return t.Task, err
-		}
-		v.nodes = nodes
-	}
-	if t.ModelID != "" && v.models == nil {
-		models, err := op.schedulingModels(p)
-		if err != nil {
-			return t.Task, err
-		}
-		v.models = models
-	}
-	model := v.models[t.ModelID]
-	t.ReasonCode = reasonNoNode
-	for _, node := range v.nodes {
-		if !node.eligible(p, t) {
-			continue
-		}
-		if t.ModelID != "" && len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
-			continue
-		}
-		if t.ModelID != "" && !node.readyForModel(p.ID, t.ModelID, model) {
-			if t.ReasonCode == reasonNoNode {
-				t.ReasonCode = reasonModelNotReady
-			}
-			continue
-		}
-		if node.AvailableSlots == 0 {
-			t.ReasonCode = reasonCapacity
-			continue
-		}
-		t.ReasonCode = ""
-		break
+		t.ReasonCode = decision.reason
 	}
 	return t.Task, nil
 }
@@ -431,15 +393,21 @@ func (op *operation) projectOccupied(id string) (int, error) {
 }
 
 func (op *operation) expire() error {
-	_, err := op.exec(`WITH checked AS (
-		SELECT t.id, a.node_id, CASE
+	var expired uint64
+	err := op.row(`WITH checked AS (
+		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+				OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
+					SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
+					WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
+						AND c.enabled AND c.deleted_at IS NULL))
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
-				OR (n.model_route='external' AND NOT (t.workspace_id=ANY(n.workspace_ids)))
+				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
+					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
@@ -461,13 +429,25 @@ func (op *operation) expire() error {
 	), changed AS (
 		UPDATE gateway_tasks t SET status=CASE WHEN t.status='running' THEN 'cancelling' ELSE 'cancelled' END,
 			reason_code=c.reason, result_ref='', updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
-		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id
+		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id,
+			t.model_id,c.model_version,c.model_route,c.lease_version,c.decision_version,
+			COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0) AS agent_revision,
+			COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0) AS assignment_revision
+	), `+interruptModelLedger(`SELECT attempt_id FROM changed WHERE attempt_id IS NOT NULL`)+`, audited AS (
+		INSERT INTO gateway_audit (`+auditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,model_route,
+			lease_version,decision_policy_version,agent_revision,assignment_revision)
+		SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',
+			policy_version,agent_id,'system','gateway',model_id,coalesce(model_version,0),coalesce(model_route,''),
+			coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
+		FROM changed
 	)
-	INSERT INTO gateway_audit (`+auditFields+`,agent_id)
-	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version,agent_id
-	FROM changed`, op.now, op.now.Add(-op.gateway.leaseTTL))
+	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL)).Scan(&expired)
 	if err != nil {
 		return err
 	}
-	return op.expireResources()
+	op.metrics.taskExpired += expired
+	if err := op.expireResources(); err != nil {
+		return err
+	}
+	return op.expireWorkflowRuns()
 }
