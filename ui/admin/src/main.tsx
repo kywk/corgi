@@ -2,7 +2,7 @@ import { lazy, StrictMode, Suspense, useCallback, useEffect, useId, useState } f
 import { createRoot } from 'react-dom/client';
 import { Button, ConsoleShell, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, createAdminClient, describeAdminError } from './api';
-import type { AdminConnection, AdminRole, AdminSession, LoginRole } from './api';
+import type { AdminConnection, AdminSession, LoginRole } from './api';
 import { CompanyAgentsPage } from './company-agents';
 import { field, TextField, useAdminAction } from './components';
 import { NodesPage } from './nodes';
@@ -15,6 +15,18 @@ import { CorgiMark, NavIcon } from './brand';
 import './styles.css';
 
 type Session = 'checking' | 'anonymous' | AdminSession | { error: string };
+
+function legacyConsoleRole({ role, actor, grants }: AdminSession): LoginRole | undefined {
+  if (role !== 'platform_admin' && role !== 'project_admin') return;
+  if (grants === undefined) return role;
+
+  // E1 also returns grants for V1 credentials. Match their original role and scope.
+  if (grants.length !== 1) return;
+  const [grant] = grants;
+  if (grant.role !== role || grant.scope.workspace_id || grant.permissions?.length) return;
+  if (role === 'platform_admin' && actor?.kind === 'system' && !grant.scope.project_id) return role;
+  if (role === 'project_admin' && actor?.kind === 'consumer' && grant.scope.project_id) return role;
+}
 
 function GatewayAdmin() {
   const [session, setSession] = useState<Session>('checking');
@@ -40,11 +52,10 @@ function GatewayAdmin() {
   }, [client, probe]);
 
   if (typeof session === 'object' && 'role' in session) {
+    const legacyRole = legacyConsoleRole(session);
+    if (legacyRole) return <AdminPages client={client} role={legacyRole} onLogout={logout} />;
     if (session.grants?.length) return <GatewayConsole connection={client} session={{ ...session, grants: session.grants }}
       onSession={setSession} onDenied={denied} onLogout={logout} />;
-    if (session.grants === undefined && (session.role === 'platform_admin' || session.role === 'project_admin')) {
-      return <AdminPages client={client} role={session.role} onLogout={logout} />;
-    }
   }
   return <main className="ag-ui ag-entry">
     <div className="ag-panel admin-login">
@@ -105,7 +116,7 @@ const menu = [
   ['tasks', 'Agent 任務', false], ['audit', '稽核紀錄', false],
 ] as const;
 
-function AdminPages({ client, role, onLogout }: { client: AdminConnection; role: AdminRole; onLogout: () => void }) {
+function AdminPages({ client, role, onLogout }: { client: AdminConnection; role: LoginRole; onLogout: () => void }) {
   const route = useRoute();
   const { busy, error, run } = useAdminAction();
   const platformAdmin = role === 'platform_admin';
