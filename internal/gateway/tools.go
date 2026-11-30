@@ -27,6 +27,21 @@ func toolGrant(t taskState, a attemptState, id, tool string, expiry time.Time) T
 	}
 }
 
+func (op *operation) checkTaskAgentTool(t taskState, tool string) error {
+	if t.AgentSnapshot == nil || t.AgentSnapshot.AgentRevision == 0 {
+		return nil
+	}
+	var allowed bool
+	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents
+		WHERE id=$1 AND enabled AND deleted_at IS NULL AND $2=ANY(tools))`, t.AgentID, tool).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return errPolicy
+	}
+	return nil
+}
+
 func grantTool(op *operation) (reply, error) {
 	var body struct {
 		Version   int64           `json:"lease_version"`
@@ -54,6 +69,9 @@ func grantTool(op *operation) (reply, error) {
 	}
 	if !slices.Contains(t.Tools, body.ToolID) {
 		return reply{}, errPolicy
+	}
+	if err := op.checkTaskAgentTool(t, body.ToolID); err != nil {
+		return reply{}, err
 	}
 	hash := jsonHash(args)
 	var id, tool string
@@ -120,6 +138,9 @@ func consumeGrant(op *operation) (reply, error) {
 	op.setTaskScope(t)
 	op.event.AttemptID, op.event.NodeID, op.event.ToolID = a.ID, a.NodeID, tool
 	if err := op.runningAttempt(a, t); err != nil {
+		return reply{}, err
+	}
+	if err := op.checkTaskAgentTool(t, tool); err != nil {
 		return reply{}, err
 	}
 	if !expiry.After(op.now) {

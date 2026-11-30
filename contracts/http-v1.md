@@ -212,7 +212,7 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 ### 公司 Agent 目錄與 Workspace 分配
 
-以下路徑皆以 `/v1/admin` 開頭。平台管理者維護 `/company-agents` 目錄。平台與所屬 Project 管理者可查詢 `/projects/{project_id}/workspaces/{workspace_id}/agents` 的分配。
+以下路徑皆以 `/v1/admin` 開頭。平台管理者維護 `/company-agents` 目錄。平台與所屬 Project 管理者可查詢 `/projects/{project_id}/workspaces/{workspace_id}/agents` 的分配。回應中的 CompanyAgent 與 Assignment 各自帶有遞增的 `revision`。遷移 `010` 把既有目錄與分配初始化為各自的 revision 1。
 
 | 方法與路徑 | Body／參數 | 成功回應 |
 | --- | --- | --- |
@@ -252,6 +252,39 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 平台可將 `allow_project_customization` 設為 `true`，讓 Project 管理者對同一路徑送 `PATCH`，例如 `{"domain_instructions":"採用專案詞彙。","skills":["notes.format"]}`。省略欄位沿用原值。空的 `domain_instructions` 清除自訂文字，`skills:null` 繼承平台清單，`skills:[]` 選擇零個 Skill，非空陣列須為平台核准的子集。關閉委派會清除自訂內容。能力、模型、路由、工具、平台 Harness 與費率只由平台管理。
 
 免費計價使用 `{"kind":"free","amount_minor":0,"currency":""}`。固定計價使用 `kind: "fixed"`、正整數最小貨幣單位 `amount_minor`、三個大寫英文字母的 `currency`。任務成功時依送件快照在同一交易結算一次。改價適用於後續新任務，失敗、取消及重送原任務或原完成請求均不會增加費用。受管模型請求額度按節點模型契約獨立計量。[模型呼叫與額度](agent-nodes-v1.md#受管模型呼叫)
+
+#### 配置治理與版本
+
+目錄的目標路徑為 `B=/company-agents/{agent_id}`，分配為 `B=/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}`。以下路徑沿用 `/v1/admin` 前綴。
+
+| 方法與路徑 | 請求 | 成功回應 |
+| --- | --- | --- |
+| `GET B/drafts` | 選用 `limit`、`before_draft_id` | 200 `{drafts:[ReleaseDraft],next_before_draft_id?}` |
+| `POST B/drafts` | `{base_revision,change_reason_code,settings}` | 201 ReleaseDraft |
+| `GET B/drafts/{draft_id}` | | 200 ReleaseDraft |
+| `PATCH B/drafts/{draft_id}` | `{expected_draft_version,base_revision?,change_reason_code?,settings?}` | 200 ReleaseDraft |
+| `POST B/drafts/{draft_id}/preflight` | `{expected_draft_version}` | 200 ReleasePreflight |
+| `POST B/drafts/{draft_id}/approve` | `{expected_draft_version}` | 200 ReleaseReview |
+| `POST B/drafts/{draft_id}/reject` | `{expected_draft_version}` | 200 ReleaseReview |
+| `POST B/drafts/{draft_id}/publish` | `{expected_draft_version}` | 200 ReleaseRevision |
+| `GET B/revisions` | 選用 `limit`、`before_revision` | 200 `{revisions:[ReleaseRevision],governance_enabled,next_before_revision?}` |
+| `GET B/revisions/{revision}` | | 200 ReleaseRevision |
+| `POST B/revisions/{revision}/restore` | `{base_revision,change_reason_code}` | 201 ReleaseDraft |
+| `GET B/agent-revisions`、`GET B/agent-revisions/{revision}` | 分配目標專用，清單參數同版本歷史 | 200 相關目錄版本的清單或單筆 |
+| `GET/PUT /release-governance` | PUT 送 `{"enabled":true}` 或 `{"enabled":false}` | 200 ReleaseGovernance |
+| `GET/PUT /projects/{project_id}/release-governance` | 同上 | 200 ReleaseGovernance |
+
+- **ReleaseDraft** 包含 `target`、`draft_id`、`draft_version`、`base_revision`、`change_reason_code`、`author_id`、`updated_at`、`settings` 與 `state`（`draft`、`approved`、`rejected`、`published`），以及適用時的 `preflight`、`review`、`published_revision`、`restored_from_revision`。目錄目標的 `target` 為 `{agent_id}`，分配目標也包含 `project_id`、`workspace_id`。從未有過版本的目標用 `base_revision:0`。目錄 `settings` 使用 CompanyAgent 的設定欄位，識別碼取自路徑。分配 `settings` 使用 `{allow_project_customization,customization:{domain_instructions,skills}}`。草稿的 `settings:null` 表示移除。PATCH 的 `settings` 取代整份候選設定。更新至少一個欄位，傳入目前生效的 `base_revision` 可重設基準。編輯與重設基準均遞增草稿版本。
+- **ReleasePreflight** 以 `preflight_id` 關聯 `draft_id`、`draft_version`、`base_revision`、`author_id`、`at`、`change_reason_code`。回應包含 `affected_workspaces`、`changes:[{field,before,after}]`、`workspace_checks`、`approval_required`、`blocked`。Workspace 檢查包含變更前後的原因代碼、適用的模型出口與版本、工具及費率。對啟用的 Workspace，候選配置的政策或模型未就緒會阻擋發布。首次預檢維持草稿版本。已預檢的依賴或審查授權改變時，重跑會產生新草稿版本並要求重新取得當版核准。後續操作使用預檢回傳的 `draft_version`。
+- **ReleaseReview** 包含 `draft_id`、`draft_version`、`preflight_id`、`actor_id`、`actor_role`、`scope`（實際使用的 grant 範圍）、`at`、`reason_code`（`approved` 或 `rejected`）及 `change_reason_code`。審查需要具名管理者，草稿作者或編輯者無法審查自己的草稿。擴權與改價須核准。已駁回的版本須編輯成新版本才能再次預檢與送審。
+- **ReleaseRevision** 包含 `target`、`revision`、`published_at`、`change_reason_code`、`deleted`，以及適用時的 `previous_revision`、`restored_from_revision`、`published_by`、`draft_id`、`draft_version`、`settings`、`preflight` 與 `review`。回復從指定歷史版取出內容建立草稿，經過同一套預檢與審查後發布為新版本。目錄移除會同時移除分配，回復目錄後可分別回復各項分配。兩種清單的 `limit` 預設 50、上限 200。草稿依更新時間及 ID 由新到舊排列，版本依 revision 由大到小排列。
+- **ReleaseGovernance** 回傳 `{enabled,global_enabled,project_enabled,project_id?}`。預設允許舊寫入並保留每次設定異動的版本。具名平台管理者可先對測試 Project 設 `enabled:true`，使該 Project 的分配及已分配到該 Project 的目錄設定走草稿。全域開關套用到所有目標。啟用後，既有 POST、PUT、PATCH、DELETE 回 409 `invalid_state`。共用資料庫的實例升級至 E2 後可使用治理入口。即使只持 Workspace grant，在自己的版本清單也能以 `governance_enabled` 確認該目標是否受治理。
+
+草稿異動、預檢、審查與發布需要具名管理者，草稿作者與編輯者皆可追溯。目錄草稿由全域平台管理者處理。分配的新增、移除或委派異動需要目標範圍的平台管理 grant。具有效委派的 Project 管理者可處理已委派的領域指示與 Skill。稽核角色可依範圍查發布歷史及核准的結構化差異，完整設定與指示文字依配置治理權限投影。分配的目錄歷史只回在該 Workspace 生效過的關聯版本，影響範圍也限該 Workspace。發布稽核使用 `revision.approve`、`revision.reject`、`revision.publish` 或 `revision.rollback`，包含草稿、變更原因及適用的版本關聯。
+
+草稿版本、基準版本或預檢依賴變動回 409 `version_conflict`。重讀目前設定與草稿後可重設基準或再次預檢。缺少目前預檢、有效核准，或遭駁回回 409 `invalid_state`。角色不足、自核或匿名審查回 403 `forbidden`，超出授權範圍回 404 `not_found`。
+
+送件時保存 `agent_revision`、`assignment_revision`、`policy_version`、執行設定與費率快照。已接受任務沿用快照結算；仍符合送件授權的相同請求重送會取得原任務。政策、金鑰、Workspace 及節點撤權沿用現有檢查點。新快照的分配撤銷或目錄停用會在既有撤權檢查點生效；工具簽發與消費也會檢查目前目錄的工具授權。
 
 ### 管理任務查詢
 

@@ -17,20 +17,23 @@ type WorkspaceAgentAssignment struct {
 	ProjectID                 string             `json:"project_id"`
 	WorkspaceID               string             `json:"workspace_id"`
 	AgentID                   string             `json:"agent_id"`
+	Revision                  int64              `json:"revision"`
 	AllowProjectCustomization bool               `json:"allow_project_customization"`
 	Customization             AgentCustomization `json:"customization"`
 	Agent                     CompanyAgent       `json:"agent"`
 }
 
 const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.allow_project_customization,
-	s.domain_instructions,s.skills,` + companyAgentFields + `
+	s.domain_instructions,s.skills,
+	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
+		WHERE r.project_id=s.project_id AND r.workspace_id=s.workspace_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
 	FROM gateway_workspace_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
 	WHERE s.project_id=$1 AND s.workspace_id=$2 AND a.deleted_at IS NULL`
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
 	var s WorkspaceAgentAssignment
 	dest := []any{&s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.AllowProjectCustomization,
-		&s.Customization.DomainInstructions, pq.Array(&s.Customization.Skills)}
+		&s.Customization.DomainInstructions, pq.Array(&s.Customization.Skills), &s.Revision}
 	err := row.Scan(append(dest, s.Agent.scanFields()...)...)
 	return s, missing(err)
 }
@@ -99,6 +102,9 @@ func putWorkspaceAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := op.requireLegacyReleaseWrite(ReleaseTarget{Scope: Scope{w.ProjectID, w.ID}, AgentID: a.ID}); err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		AllowProjectCustomization *bool `json:"allow_project_customization"`
 	}
@@ -129,6 +135,9 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 	if !s.AllowProjectCustomization {
 		return reply{}, errForbidden
 	}
+	if err := op.requireLegacyReleaseWrite(s.releaseTarget()); err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		DomainInstructions *string         `json:"domain_instructions"`
 		Skills             json.RawMessage `json:"skills"`
@@ -137,9 +146,6 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if body.DomainInstructions != nil {
-		if !validAgentInstructions(*body.DomainInstructions) {
-			return reply{}, invalid("Invalid domain_instructions")
-		}
 		s.Customization.DomainInstructions = *body.DomainInstructions
 	}
 	if body.Skills != nil {
@@ -147,21 +153,37 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 		if err := json.Unmarshal(body.Skills, &selected); err != nil {
 			return reply{}, invalid("Invalid skill selection")
 		}
-		if selected != nil {
-			selected, err = ids(selected)
-			if err != nil {
-				return reply{}, err
-			}
-			if !subset(selected, s.Agent.Skills) {
-				return reply{}, errPolicy
-			}
-		}
 		s.Customization.Skills = selected
 	}
-	_, err = op.exec(`UPDATE gateway_workspace_agents SET domain_instructions=$4,skills=$5
+	if err := s.Customization.normalize(); err != nil {
+		return reply{}, err
+	}
+	if !subset(s.Customization.Skills, s.Agent.Skills) {
+		return reply{}, errPolicy
+	}
+	if _, err := op.exec(`UPDATE gateway_workspace_agents SET domain_instructions=$4,skills=$5
 		WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`, s.ProjectID, s.WorkspaceID, s.AgentID,
-		s.Customization.DomainInstructions, pq.Array(s.Customization.Skills))
+		s.Customization.DomainInstructions, pq.Array(s.Customization.Skills)); err != nil {
+		return reply{}, err
+	}
+	s, err = op.workspaceAgent(s.ProjectID, s.WorkspaceID, s.AgentID)
 	return respond(http.StatusOK, s), err
+}
+
+func (c *AgentCustomization) normalize() error {
+	if !validAgentInstructions(c.DomainInstructions) {
+		return invalid("Invalid domain_instructions")
+	}
+	if c.Skills == nil {
+		return nil
+	}
+	var err error
+	c.Skills, err = ids(c.Skills)
+	return err
+}
+
+func (s WorkspaceAgentAssignment) releaseTarget() ReleaseTarget {
+	return ReleaseTarget{Scope: Scope{s.ProjectID, s.WorkspaceID}, AgentID: s.AgentID}
 }
 
 func revokeWorkspaceAgent(op *operation) (reply, error) {
@@ -169,9 +191,17 @@ func revokeWorkspaceAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	_, err = op.exec(`DELETE FROM gateway_workspace_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
-		s.ProjectID, s.WorkspaceID, s.AgentID)
-	return respond(http.StatusNoContent, nil), err
+	target := s.releaseTarget()
+	if err := op.requireLegacyReleaseWrite(target); err != nil {
+		return reply{}, err
+	}
+	return respond(http.StatusNoContent, nil), op.removeWorkspaceAgent(target)
+}
+
+func (op *operation) removeWorkspaceAgent(target ReleaseTarget) error {
+	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
+		target.ProjectID, target.WorkspaceID, target.AgentID)
+	return err
 }
 
 func (a CompanyAgent) allowedBy(policy Policy) bool {
@@ -210,6 +240,7 @@ func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string)
 	}
 	snapshot := CompanyAgentSnapshot{
 		AgentID: a.ID, Capability: a.Capability, ModelID: a.ModelID, ModelRoute: a.ModelRoute,
+		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: p.PolicyVersion,
 		ModelRequests: a.ModelRequests, Tools: a.Tools, Harness: a.Harness, Skills: a.Skills, Pricing: a.Pricing,
 	}
 	if s.AllowProjectCustomization {
