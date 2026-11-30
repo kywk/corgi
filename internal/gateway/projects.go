@@ -42,18 +42,21 @@ type ProjectKey struct {
 	ProjectID    string     `json:"project_id"`
 	Name         string     `json:"name"`
 	Role         Role       `json:"role"`
+	Purpose      string     `json:"purpose"`
 	WorkspaceIDs []string   `json:"workspace_ids"`
 	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    *time.Time `json:"expires_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
+	LastUsedAt   *time.Time `json:"last_used_at"`
 }
 
 func (g *Gateway) projectRoutes() {
-	g.route("GET /v1/admin/projects", RoleProjectAdmin, "", listProjects)
+	g.route("GET /v1/admin/projects", adminScopeRead, "", listProjects)
 	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
 	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject)
 	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject)
 	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces", RoleProjectAdmin, "", listWorkspaces)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces)
 	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace)
 	g.route("GET /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "", listKeys)
 	g.route("POST /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "key.issue", issueKey)
@@ -61,7 +64,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey)
 	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels)
 	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)
-	g.route("GET /v1/admin/audit", RoleProjectAdmin, "", listAudit)
+	g.route("GET /v1/admin/audit", adminAuditRead, "", listAudit)
 }
 
 func normalizePolicy(p *Policy) error {
@@ -106,9 +109,6 @@ func (op *operation) project(id string) (Project, error) {
 
 func (op *operation) managedProject() (Project, error) {
 	id := op.request.PathValue("project_id")
-	if op.actor.Role != RolePlatformAdmin && op.actor.ProjectID != id {
-		return Project{}, errNotFound
-	}
 	p, err := op.project(id)
 	if err == nil {
 		op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
@@ -116,21 +116,14 @@ func (op *operation) managedProject() (Project, error) {
 	return p, err
 }
 
-func (op *operation) projectFilter() (string, error) {
-	id := op.request.URL.Query().Get("project_id")
-	if op.actor.Role == RoleProjectAdmin {
-		if id != "" && id != op.actor.ProjectID {
-			return "", errNotFound
-		}
-		if !validID(op.actor.ProjectID) {
-			return "", errNotFound
-		}
-		return op.actor.ProjectID, nil
-	}
-	if id != "" && !validID(id) {
-		return "", invalid("Invalid project_id")
-	}
-	return id, nil
+type projectMenu struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func (op *operation) menuOnly() bool {
+	return op.request.URL.Query().Get("view") == "menu" ||
+		len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0
 }
 
 func listProjects(op *operation) (reply, error) {
@@ -138,12 +131,33 @@ func listProjects(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows("SELECT "+projectFields+" FROM gateway_projects WHERE ($1='' OR id=$1) ORDER BY id", id)
+	args := []any{id}
+	allowed := op.scopeFilter("p.id", "", &args)
+	filter := " FROM gateway_projects p WHERE ($1='' OR p.id=$1) AND " + allowed + " ORDER BY p.id"
+	if op.menuOnly() {
+		rows, err := op.rows("SELECT id,name"+filter, args...)
+		if err != nil {
+			return reply{}, err
+		}
+		items, err := collect(rows, func(row scanner) (projectMenu, error) {
+			var p projectMenu
+			err := row.Scan(&p.ID, &p.Name)
+			return p, err
+		})
+		return respond(200, map[string][]projectMenu{"projects": items}), err
+	}
+	rows, err := op.rows("SELECT "+projectFields+filter, args...)
 	if err != nil {
 		return reply{}, err
 	}
-	projects, err := collect(rows, scanProject)
-	return respond(200, map[string][]Project{"projects": projects}), err
+	projects, err := collect(rows, func(row scanner) (any, error) {
+		project, err := scanProject(row)
+		if err != nil || op.authorize(Scope{ProjectID: project.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
+			return project, err
+		}
+		return projectMenu{project.ID, project.Name}, nil
+	})
+	return respond(200, map[string][]any{"projects": projects}), err
 }
 
 func createProject(op *operation) (reply, error) {
@@ -278,18 +292,48 @@ func scanWorkspace(row scanner) (Workspace, error) {
 	return w, missing(err)
 }
 
+type workspaceMenu struct {
+	ID        string `json:"id"`
+	ProjectID string `json:"project_id"`
+	Name      string `json:"name"`
+}
+
 func listWorkspaces(op *operation) (reply, error) {
-	p, err := op.managedProject()
+	projectID := op.request.PathValue("project_id")
+	if !op.projectVisible(projectID) {
+		return reply{}, errNotFound
+	}
+	var found string
+	if err := op.row("SELECT id FROM gateway_projects WHERE id=$1", projectID).Scan(&found); err != nil {
+		return reply{}, missing(err)
+	}
+	args := []any{projectID}
+	allowed := op.scopeFilter("w.project_id", "w.id", &args)
+	filter := " FROM gateway_workspaces w WHERE w.project_id=$1 AND " + allowed + " ORDER BY w.id"
+	if op.menuOnly() {
+		rows, err := op.rows("SELECT id,project_id,name"+filter, args...)
+		if err != nil {
+			return reply{}, err
+		}
+		items, err := collect(rows, func(row scanner) (workspaceMenu, error) {
+			var w workspaceMenu
+			err := row.Scan(&w.ID, &w.ProjectID, &w.Name)
+			return w, err
+		})
+		return respond(200, map[string][]workspaceMenu{"workspaces": items}), err
+	}
+	rows, err := op.rows("SELECT id,project_id,name,enabled"+filter, args...)
 	if err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT id,project_id,name,enabled FROM gateway_workspaces
-		WHERE project_id=$1 ORDER BY id`, p.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	workspaces, err := collect(rows, scanWorkspace)
-	return respond(200, map[string][]Workspace{"workspaces": workspaces}), err
+	workspaces, err := collect(rows, func(row scanner) (any, error) {
+		w, err := scanWorkspace(row)
+		if err != nil || op.authorize(Scope{w.ProjectID, w.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
+			return w, err
+		}
+		return workspaceMenu{w.ID, w.ProjectID, w.Name}, nil
+	})
+	return respond(200, map[string][]any{"workspaces": workspaces}), err
 }
 
 func putWorkspace(op *operation) (reply, error) {
@@ -344,13 +388,16 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,project_id,name,role,workspace_ids,created_at,revoked_at`
+const keyFields = `id,project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
-	err := row.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, pq.Array(&k.WorkspaceIDs), &k.CreatedAt, &k.RevokedAt)
+	err := row.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
+		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt)
 	asUTC(&k.CreatedAt)
+	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)
+	asUTC(k.LastUsedAt)
 	return k, missing(err)
 }
 
@@ -373,9 +420,10 @@ func issueKey(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Name         string   `json:"name"`
-		Role         Role     `json:"role"`
-		WorkspaceIDs []string `json:"workspace_ids"`
+		Name         string     `json:"name"`
+		Role         Role       `json:"role"`
+		WorkspaceIDs []string   `json:"workspace_ids"`
+		ExpiresAt    *time.Time `json:"expires_at"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -393,7 +441,7 @@ func issueKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	return op.saveKey(p, ProjectKey{ProjectID: p.ID, Name: body.Name, Role: body.Role, WorkspaceIDs: workspaces})
+	return op.saveKey(p, ProjectKey{ProjectID: p.ID, Name: body.Name, Role: body.Role, WorkspaceIDs: workspaces}, body.ExpiresAt)
 }
 
 func (op *operation) manageKey() (Project, ProjectKey, error) {
@@ -414,16 +462,18 @@ func rotateKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := decode(op.request, &struct{}{}, true); err != nil {
+	var body credentialLifetime
+	if err := decode(op.request, &body, true); err != nil {
 		return reply{}, err
 	}
 	if key.RevokedAt != nil {
 		return reply{}, errState
 	}
-	return op.saveKey(p, key)
+	op.event.ReasonCode = "rotated"
+	return op.saveKey(p, key, body.ExpiresAt)
 }
 
-func (op *operation) saveKey(p Project, key ProjectKey) (reply, error) {
+func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (reply, error) {
 	if !subset(key.WorkspaceIDs, p.Limits.WorkspaceIDs) {
 		return reply{}, errPolicy
 	}
@@ -439,6 +489,10 @@ func (op *operation) saveKey(p Project, key ProjectKey) (reply, error) {
 	if count != len(key.WorkspaceIDs) {
 		return reply{}, errNotFound
 	}
+	expiresAt, err := credentialExpiry(op.now, expiry)
+	if err != nil {
+		return reply{}, err
+	}
 	id, err := randomID("key-")
 	if err != nil {
 		return reply{}, err
@@ -447,12 +501,13 @@ func (op *operation) saveKey(p Project, key ProjectKey) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	key.ID, key.CreatedAt = id, op.now
-	if _, err := op.exec(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, key.ID, key.ProjectID, key.Name, key.Role, pq.Array(key.WorkspaceIDs),
-		tokenHash(token), key.CreatedAt); err != nil {
+	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt))
+	if err != nil {
 		return reply{}, err
 	}
+	op.event.CredentialID = key.ID
 	return respond(201, struct {
 		Key   ProjectKey `json:"key"`
 		Token string     `json:"token"`
@@ -467,6 +522,7 @@ func revokeKey(op *operation) (reply, error) {
 	if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL`, key.ID, op.now); err != nil {
 		return reply{}, err
 	}
+	op.event.CredentialID, op.event.ReasonCode = key.ID, "revoked"
 	return respond(204, nil), op.expire()
 }
 
