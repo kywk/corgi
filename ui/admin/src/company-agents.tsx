@@ -1,0 +1,159 @@
+import { useState } from 'react';
+import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
+import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+
+const modelRoutes: Record<AgentModelRoute, string> = {
+  none: '不使用模型',
+  gateway: 'Gateway 代理',
+  node_direct: '節點直連',
+  external: '外部模型',
+};
+const number = new Intl.NumberFormat('zh-TW');
+const listHint = '每行填一個識別碼，也可用逗號分隔。';
+
+type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
+
+export function CompanyAgentStatus({ enabled }: { enabled: boolean }) {
+  return <StatusBadge tone={enabled ? 'success' : 'neutral'}>{enabled ? '已啟用' : '已停用'}</StatusBadge>;
+}
+
+export function CompanyAgentsPage({ client }: { client: AdminClient }) {
+  const resource = useAdminRead(client.companyAgents);
+  const [editor, setEditor] = useState<CatalogEditor>();
+  const [message, setMessage] = useState('');
+  const locked = Boolean(editor || resource.loading || resource.error);
+
+  function open(next: CatalogEditor) {
+    setMessage('');
+    setEditor(next);
+  }
+
+  function finish(message: string) {
+    setEditor(undefined);
+    setMessage(message);
+    resource.reload();
+  }
+
+  return <>
+    <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
+      actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} />
+    {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
+      <CompanyAgentForm agent={editor.kind === 'edit' ? editor.agent : undefined} onCancel={() => setEditor(undefined)}
+        onSave={async (id, settings) => {
+          if (editor.kind === 'create') {
+            const saved = await client.createCompanyAgent({ id, ...settings });
+            finish(`已新增公司 Agent「${saved.name}」。`);
+          } else {
+            const changes = changedSettings(editor.agent, settings);
+            if (!Object.keys(changes).length) {
+              finish('設定未變更。');
+              return;
+            }
+            const saved = await client.updateCompanyAgent(id, changes);
+            const status = saved.enabled ? '啟用' : '停用';
+            finish(changes.enabled === undefined ? `已儲存公司 Agent「${saved.name}」。` : `已${status}公司 Agent「${saved.name}」。`);
+          }
+        }} />
+    </Panel> : null}
+    {editor?.kind === 'delete' ? <Panel title="移除目錄項目">
+      <div className="admin-confirm">
+        <AdminForm title="刪除公司 Agent" submit="確認刪除公司 Agent" danger focusOnMount onCancel={() => setEditor(undefined)}
+          onSave={async () => {
+            await client.deleteCompanyAgent(editor.agent.id);
+            finish(`已刪除公司 Agent「${editor.agent.name}」。`);
+          }}>
+          <p><strong>{editor.agent.name}</strong> <code>{editor.agent.id}</code></p>
+          <p>刪除會移除所有 Workspace 分配，並永久保留此 ID。</p>
+        </AdminForm>
+      </div>
+    </Panel> : null}
+    {message ? <p className="admin-success" role="status">{message}</p> : null}
+    <ReadFeedback resource={resource} label="公司 Agent" />
+    {resource.data ? <Panel title="公司 Agent 目錄" flush actions={<Button compact disabled={Boolean(editor || resource.loading)}
+      onClick={() => { setMessage(''); resource.reload(); }}>重新整理</Button>}>
+      {resource.data.length ? <DataTable caption="公司 Agent 目錄">
+        <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
+        <tbody>{resource.data.map(agent => <tr key={agent.id}>
+          <th scope="row">{agent.name}<code className="admin-subline">{agent.id}</code></th>
+          <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
+          <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(agent.pricing.amount_minor)} <span className="admin-subline">最小單位／成功任務</span></>}</td>
+          <td><CompanyAgentStatus enabled={agent.enabled} /></td>
+          <td><div className="ag-actions">
+            <Button compact disabled={locked} aria-label={`編輯公司 Agent ${agent.id}`} onClick={() => open({ kind: 'edit', agent })}>編輯</Button>
+            <Button compact variant="danger-outline" disabled={locked} aria-label={`刪除公司 Agent ${agent.id}`}
+              onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
+          </div></td>
+        </tr>)}</tbody>
+      </DataTable> : <EmptyState title="尚無公司 Agent" text="新增 Agent 後，即可將它分配給 Workspace。" heading="h3" />}
+    </Panel> : null}
+  </>;
+}
+
+function changedSettings(agent: CompanyAgent, settings: CompanyAgentSettings): Partial<CompanyAgentSettings> {
+  const fields = Object.keys(settings) as (keyof CompanyAgentSettings)[];
+  return Object.fromEntries(fields
+    .filter(key => JSON.stringify(agent[key]) !== JSON.stringify(settings[key]))
+    .map(key => [key, settings[key]]));
+}
+
+function CompanyAgentForm({ agent, onSave, onCancel }: {
+  agent?: CompanyAgent; onSave: (id: string, settings: CompanyAgentSettings) => Promise<void>; onCancel: () => void;
+}) {
+  const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'none');
+  const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
+  const managed = route === 'gateway' || route === 'node_direct';
+  const fixed = priceKind === 'fixed';
+
+  return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit="儲存公司 Agent"
+    className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
+      name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),
+      model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? Number(field(data, 'model_requests')) : 0,
+      tools: ids(data, 'tools'), harness: field(data, 'harness'), skills: ids(data, 'skills'),
+      pricing: {
+        kind: priceKind, amount_minor: fixed ? Number(field(data, 'amount_minor')) : 0,
+        currency: fixed ? field(data, 'currency').toUpperCase() : '',
+      },
+    })}>
+    <div className="admin-policy-grid">
+      <fieldset className="admin-policy-side ag-stack">
+        <legend>基本與執行設定</legend>
+        <TextField label="Agent ID" name="id" required={!agent} readOnly={Boolean(agent)} defaultValue={agent?.id}
+          hint={agent ? 'ID 建立後固定。' : idHint} {...identifier} />
+        <TextField label="名稱" name="name" required defaultValue={agent?.name} />
+        <TextField label="能力" name="capability" required defaultValue={agent?.capability} hint={idHint} {...identifier} />
+        <label className="admin-check"><input type="checkbox" name="enabled" defaultChecked={agent?.enabled ?? true} />啟用 Agent</label>
+        <Field label="模型路由">{control => <select {...control} name="model_route" value={route}
+          onChange={event => setRoute(event.currentTarget.value as AgentModelRoute)}>
+          {Object.entries(modelRoutes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>}</Field>
+        <fieldset className="admin-fields admin-numeric" hidden={!managed} disabled={!managed} aria-label="受管模型">
+          <TextField label="模型 ID" name="model_id" required={managed} defaultValue={agent?.model_id} {...identifier}
+            hint="使用獲配 Project 中設定的受管模型 ID。" />
+          <TextField label="每件任務模型請求上限" name="model_requests" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
+            required={managed} defaultValue={agent?.model_requests || 1} />
+        </fieldset>
+      </fieldset>
+      <fieldset className="admin-policy-side ag-stack">
+        <legend>工具、Harness 與 Skill</legend>
+        <TextAreaField label="工具白名單" name="tools" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.tools?.join('\n')} />
+        <TextAreaField label="平台 Harness" name="harness" rows={4} defaultValue={agent?.harness} />
+        <TextAreaField label="核准 Skill" name="skills" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.skills?.join('\n')} />
+      </fieldset>
+    </div>
+    <fieldset className="admin-policy-side ag-stack admin-form">
+      <legend>任務計價</legend>
+      <Field label="計價方式">{control => <select {...control} name="pricing_kind" value={priceKind}
+        onChange={event => setPriceKind(event.currentTarget.value === 'fixed' ? 'fixed' : 'free')}>
+        <option value="free">免費</option>
+        <option value="fixed">每個成功任務固定費率</option>
+      </select>}</Field>
+      <fieldset className="admin-fields admin-numeric" hidden={!fixed} disabled={!fixed} aria-label="固定費率">
+        <TextField label="金額（最小貨幣單位）" name="amount_minor" type="number" min={1} max={Number.MAX_SAFE_INTEGER} step={1}
+          required={fixed} defaultValue={agent?.pricing.amount_minor || undefined} />
+        <TextField label="幣別" name="currency" hint="三個英文字母，例如 TWD。" required={fixed} pattern="[A-Za-z]{3}"
+          maxLength={3} autoCapitalize="characters" spellCheck={false} defaultValue={agent?.pricing.currency} />
+      </fieldset>
+    </fieldset>
+  </AdminForm>;
+}

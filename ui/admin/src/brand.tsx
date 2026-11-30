@@ -10,6 +10,7 @@ export function CorgiMark() {
 
 const paths = {
   projects: 'M3 7h6l2 2h10v10H3z M3 7V5h7l2 2h8v2',
+  'company-agents': 'M4 4h7v7H4z M15 5h5 M15 10h5 M4 15h7v5H4z M15 15h5 M15 20h5',
   nodes: 'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3',
   tasks: 'M2 12h5l3-8 4 16 3-8h5',
   audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',

@@ -16,6 +16,7 @@ body { margin: 0; min-width: 320px; }
 .admin-check { display: flex; align-items: flex-start; gap: 8px; width: fit-content; min-height: 28px; overflow-wrap: anywhere; cursor: pointer; }
 .admin-check input { accent-color: var(--blue); margin: 5px 0 0; flex: none; }
 .admin-numeric { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.admin-fields[hidden], .admin-options[hidden] { display: none; }
 .admin-inline-editor { border-block-end: 1px solid var(--line); }
 .admin-success { color: var(--ok); font-weight: 600; }
 .ag-console .admin-table-feedback { padding: 8px 20px; }
@@ -45,6 +46,8 @@ body { margin: 0; min-width: 320px; }
 .admin-details { margin-block-start: 6px; }
 .admin-details summary { color: var(--blue); cursor: pointer; }
 .admin-details dt { color: var(--muted); font-size: .77rem; }
+.admin-assignment-settings dl { display: grid; gap: 8px; margin-block-start: 8px; }
+.admin-assignment-settings dd { white-space: pre-wrap; }
 .admin-filter { max-width: 360px; }
 .admin-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; border-block-start: 1px solid var(--line); }
 .ag-table :is(td, time) { overflow-wrap: anywhere; }
@@ -150,7 +153,7 @@ body { margin: 0; min-width: 320px; }
   .corgi-brand .corgi-mark { width: 34px; height: 34px; }
   .ag-console-brand .corgi-brand { font-size: 1.25rem; gap: 8px; }
   .ag-console-identity { grid-area: 1 / 2; align-self: center; border: 0; padding: 0; }
-  .ag-console-nav { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+  .ag-console-nav { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); gap: 4px; }
   .ag-console-nav a { flex-direction: column; justify-content: center; gap: 2px; font-size: .73rem; padding: 5px 2px; }
   .ag-console-content { padding: 20px 12px; gap: 16px; }
   .ag-page-header { padding-bottom: 14px; }
