@@ -70,23 +70,33 @@ func TestPostgresA2A(t *testing.T) {
 	}
 	f.project("alpha", basicPolicy("qa", "other"), basicPolicy("qa", "other"))
 	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
+	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
+	f.assignAgent("alpha", "qa", testAgent)
 	ownerKey := f.key("alpha", RoleProject, "qa")
 	alice := ownerKey.Token
 	otherWorkspace := f.key("alpha", RoleProject, "other").Token
 	otherProject := f.key("beta", RoleProject, "qa").Token
 	const node = "private-worker"
-	worker := f.node(node, "managed", "alpha")
+	worker := f.node(node, "self_managed", "alpha")
 	nativeID := f.submit(alice, taskInput("first"))
 	f.config.A2A = &A2AConfig{
-		PublicURL: "https://agent.example.test/a2a", ProjectID: "alpha", WorkspaceID: "qa", Capability: "work",
-		Name: "Fixture Agent", Description: "Runs the fixture capability", Tools: []string{"records.read"},
+		PublicURL: "https://agent.example.test/a2a", ProjectID: "alpha", WorkspaceID: "qa", AgentID: testAgent,
+		Description: "Runs the fixture capability",
 	}
 	f.base = f.start()
-	card, err := f.exchangeAt("GET", "/.well-known/agent-card.json", "", "", nil,
-		func(r *http.Request) { r.Header.Del("X-Test-Host-Session"); r.Host = "other.example.test" })
-	if err != nil || card.code != 200 {
-		t.Fatalf("public discovery failed: %+v %v", card, err)
+	cardResponse := func(want int, token, user string) wireResponse {
+		t.Helper()
+		card, err := f.exchangeAt("GET", A2AAgentCardPath, token, user, nil,
+			func(r *http.Request) { r.Header.Del("X-Test-Host-Session"); r.Host = "other.example.test" })
+		if err != nil || card.code != want {
+			t.Fatalf("Agent Card returned %+v %v, want HTTP %d", card, err, want)
+		}
+		return card
 	}
+	cardResponse(401, "", "")
+	cardResponse(404, otherWorkspace, "alice")
+	cardResponse(404, otherProject, "alice")
+	card := cardResponse(200, alice, "alice")
 	manifest := unpack[struct {
 		Interfaces   []map[string]string        `json:"supportedInterfaces"`
 		Skills       []map[string]any           `json:"skills"`
@@ -96,7 +106,7 @@ func TestPostgresA2A(t *testing.T) {
 	}](t, card)
 	if len(manifest.Interfaces) != 1 || manifest.Interfaces[0]["protocolVersion"] != "1.0" ||
 		manifest.Interfaces[0]["protocolBinding"] != "JSONRPC" || manifest.Interfaces[0]["url"] != f.config.A2A.PublicURL ||
-		len(manifest.Skills) != 1 || manifest.Skills[0]["id"] != "work" || manifest.Capabilities["streaming"] ||
+		len(manifest.Skills) != 1 || manifest.Skills[0]["id"] != testAgent || manifest.Capabilities["streaming"] ||
 		manifest.Capabilities["pushNotifications"] || manifest.Capabilities["extendedAgentCard"] ||
 		len(manifest.Requirements) != 1 || !bytes.Contains(manifest.Schemes["projectBearer"], []byte(`"scheme":"Bearer"`)) ||
 		bytes.Contains(card.body, []byte(node)) || bytes.Contains(card.body, []byte(alice)) {
@@ -118,9 +128,19 @@ func TestPostgresA2A(t *testing.T) {
 		{"SendMessage", `{"message":{"message_id":"dup","messageId":"dup","role":"ROLE_USER","parts":[{"text":"x"}]},"configuration":{"return_immediately":true}}`},
 		{"SendMessage", `{"message":{"message_id":"dup-config","role":"ROLE_USER","parts":[{"text":"x"}]},"configuration":{"return_immediately":true,"returnImmediately":true}}`},
 		{"SendMessage", `{"message":{"message_id":"dup-part","role":"ROLE_USER","parts":[{"text":"x","media_type":"text/plain","mediaType":"text/plain"}]},"configuration":{"return_immediately":true}}`},
+		{"SendMessage", `{"message":{"messageId":"override","role":"ROLE_USER","parts":[{"text":"x"}]},"configuration":{"model_id":"assist","returnImmediately":true}}`},
+		{"SendMessage", `{"agent_id":"override","message":{"messageId":"override","role":"ROLE_USER","parts":[{"text":"x"}]}}`},
+		{"SendMessage", `{"message":{"messageId":"override","role":"ROLE_USER","parts":[{"text":"x"}]},"metadata":{"modelRoute":"node_direct"}}`},
+		{"SendMessage", `{"message":{"messageId":"override","role":"ROLE_USER","metadata":{"tool-s":"custom","pricing":null},"parts":[{"text":"x"}]}}`},
+		{"SendMessage", `{"message":{"messageId":"override","role":"ROLE_USER","parts":[{"text":"x","metadata":{"tools":[]}}]}}`},
 	} {
-		f.a2aResult(200, -32602, alice, "alice", test.method, json.RawMessage(test.params))
+		for _, suffix := range []string{"", "/"} {
+			f.a2aResult(200, -32602, alice, "alice", test.method, json.RawMessage(test.params),
+				func(r *http.Request) { r.URL.Path += suffix })
+		}
 	}
+	f.a2aResult(200, -32602, alice, "alice", "SendMessage", a2aTestMessage("override", "", "", `[{"text":"x"}]`),
+		func(r *http.Request) { r.URL.RawQuery = "model_id=assist" })
 
 	const parts = `[{"text":"start"},{"data":{"a":1,"b":2,"contextId":"camel","context_id":"proto"}}]`
 	firstMessage := a2aTestMessage("first", "", "", parts)
@@ -193,7 +213,7 @@ func TestPostgresA2A(t *testing.T) {
 			map[string]string{"task_id": id, "request_id": request}))["assignment"]
 	}
 	initial := claim(first.ID, "initial")
-	if initial.TaskID != first.ID || initial.Capability != "work" || len(initial.Tools) != 1 || initial.Tools[0] != "records.read" ||
+	if initial.TaskID != first.ID || initial.AgentID != testAgent || initial.Capability != "work" || len(initial.Tools) != 1 || initial.Tools[0] != "records.read" ||
 		string(initial.Input) != `{"parts":`+parts+`}` {
 		t.Fatalf("unexpected assignment input: %+v %s", initial, initial.Input)
 	}
@@ -277,6 +297,18 @@ func TestPostgresA2A(t *testing.T) {
 	if next := f.claim(200, node, worker, "seat-reclaimed"); next.TaskID != nativeID {
 		t.Fatalf("node seat was not reclaimed: %+v", next)
 	}
+	newMessage := a2aTestMessage("new-send", "", "", `[{"text":"x"}]`)
+	catalog := "/admin/company-agents/" + testAgent
+	f.want(200, "PATCH", catalog, testAdmin, "", map[string]bool{"enabled": false})
+	cardResponse(404, alice, "alice")
+	f.a2aResult(200, -32001, alice, "alice", "SendMessage", newMessage)
+	f.a2aResult(200, -32001, alice, "alice", "SendMessage", firstMessage)
+	checkResult("TASK_STATE_COMPLETED", "ref:answer", f.a2aResult(200, 0, alice, "alice", "GetTask", get(first.ID)))
+	f.want(200, "PATCH", catalog, testAdmin, "", map[string]bool{"enabled": true})
+	cardResponse(200, alice, "alice")
+	f.want(204, "DELETE", "/admin/projects/alpha/workspaces/qa/agents/"+testAgent, testAdmin, "", nil)
+	cardResponse(404, alice, "alice")
+	f.a2aResult(200, -32001, alice, "alice", "SendMessage", newMessage, func(r *http.Request) { r.URL.Path += "/" })
 	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+ownerKey.Key.ID, testAdmin, "", nil)
 	f.a2aResult(401, -32000, alice, "alice", "GetTask", get(first.ID))
 	f.want(200, "PUT", "/admin/projects/alpha/workspaces/qa", testAdmin, "", map[string]any{"name": "qa", "enabled": false})

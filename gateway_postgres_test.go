@@ -19,6 +19,7 @@ import (
 )
 
 const testAdmin = "local-gateway-test-admin"
+const testAgent = "fixture-agent"
 
 type fixture struct {
 	t      *testing.T
@@ -173,6 +174,32 @@ func (f fixture) project(id string, policy, limits Policy) {
 	}
 }
 
+func (f fixture) addAgent(id, capability, route string, requests int64, tools ...string) {
+	f.t.Helper()
+	modelID := ""
+	if requests > 0 {
+		modelID = "assist"
+	}
+	f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
+		"id": id, "name": id, "enabled": true, "capability": capability, "model_route": route,
+		"model_id": modelID, "model_requests": requests, "tools": tools, "pricing": AgentPricing{Kind: "free"},
+	})
+}
+
+func (f fixture) assignAgent(project, workspace, agent string) {
+	f.t.Helper()
+	f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/"+workspace+"/agents/"+agent,
+		testAdmin, "", map[string]bool{"allow_project_customization": false})
+}
+
+func (f fixture) gatewayModel(project string, enabled bool) {
+	f.t.Helper()
+	f.want(200, "PUT", "/admin/projects/"+project+"/models/assist", testAdmin, "", map[string]any{
+		"name": "Assist", "endpoint": "https://example.invalid/chat/completions", "model": "fixture",
+		"enabled": enabled, "credential": "fixture-credential",
+	})
+}
+
 type issuedKey struct {
 	Key   ProjectKey `json:"key"`
 	Token string     `json:"token"`
@@ -234,7 +261,7 @@ func basicPolicy(workspaces ...string) Policy {
 }
 
 func taskInput(key string) submitTask {
-	return submitTask{WorkspaceID: "qa", Capability: "work", Input: json.RawMessage(`{"x":"synthetic-task","y":1}`), IdempotencyKey: key}
+	return submitTask{WorkspaceID: "qa", AgentID: testAgent, Input: json.RawMessage(`{"x":"synthetic-task","y":1}`), IdempotencyKey: key}
 }
 
 func TestPostgresAdminPutCreateOnly(t *testing.T) {
@@ -319,6 +346,8 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	aPolicy, bPolicy := basicPolicy("qa", "ops"), basicPolicy("qa")
 	f.project("alpha", aPolicy, aPolicy)
 	f.project("beta", bPolicy, bPolicy)
+	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
+	f.assignAgent("alpha", "qa", testAgent)
 	aKey := f.key("alpha", RoleProject, "qa")
 	aOps := f.key("alpha", RoleProject, "ops").Token
 	bKey := f.key("beta", RoleProject, "qa").Token
@@ -331,7 +360,6 @@ func TestPostgresProjectBoundary(t *testing.T) {
 		"expected_version": 1, "policy": over,
 	}), "policy_denied")
 	input := taskInput("dedupe")
-	input.Tools = []string{"records.read"}
 	id := f.submit(aKey.Token, input)
 	input.Input = json.RawMessage(`{"y":1,"x":"synthetic-task"}`)
 	if same := f.submit(aKey.Token, input); same != id {
@@ -347,7 +375,7 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	}
 	// Embedded caller gets the verified host identity even with a different asserted header.
 	f.want(200, "GET", "/tasks/"+id, "", "untrusted-header", nil)
-	node := f.node("shared-node", "managed", "alpha", "beta")
+	node := f.node("shared-node", "self_managed", "alpha", "beta")
 	a := f.claim(200, "shared-node", node, "isolation")
 	if a.TaskID != id || a.Background != "frozen context" || a.PolicyVersion != 1 {
 		t.Fatalf("assignment lacks its frozen scope: %+v", a)
@@ -408,7 +436,7 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", policyChange)
 	checkFault(t, f.want(409, "PUT", "/admin/projects/alpha/policy", testAdmin, "", policyChange), "version_conflict")
 	f.want(200, "PUT", "/admin/nodes/shared-node", testAdmin, "", map[string]any{
-		"name": "shared-node", "kind": "worker", "mode": "managed", "pool_id": "alternate",
+		"name": "shared-node", "kind": "worker", "mode": "self_managed", "pool_id": "alternate",
 		"capacity": 1, "project_ids": []string{"alpha", "beta"},
 	})
 	f.claim(204, "shared-node", node, "old-pool-mismatch")
@@ -431,13 +459,20 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 3, 6
 	f.project("alpha", policy, limits)
 	f.project("beta", policy, limits)
+	f.gatewayModel("alpha", true)
+	f.gatewayModel("beta", true)
+	f.addAgent("metered", "work", routeGateway, 2)
+	f.addAgent(testAgent, "work", routeGateway, 1)
+	f.assignAgent("alpha", "qa", "metered")
+	f.assignAgent("beta", "qa", testAgent)
 	alpha, beta := f.key("alpha", RoleProject, "qa").Token, f.key("beta", RoleProject, "qa").Token
 	node := f.node("node", "managed", "alpha", "beta")
 	self := f.node("external", "self_managed", "alpha")
 	modeled := taskInput("model-task")
-	modeled.ModelID, modeled.ModelRequests = "assist", 2
+	modeled.AgentID = "metered"
 	modelTask := f.submit(alpha, modeled)
 	plain := f.submit(beta, taskInput("plain-task"))
+	f.gatewayModel("alpha", false)
 	if reason := f.task(alpha, modelTask).ReasonCode; reason != "model_not_ready" {
 		t.Fatalf("expected missing credential reason, got %q", reason)
 	}
@@ -621,13 +656,15 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 		policy := basicPolicy("qa")
 		policy.Capabilities = []string{p.capability}
 		f.project(p.project, policy, policy)
+		f.addAgent(p.capability, p.capability, routeNone, 0)
+		f.assignAgent(p.project, "qa", p.capability)
 		p.projectKey = f.key(p.project, RoleProject, "qa").Token
-		p.nodeKey = f.node(p.node, "managed", p.project)
+		p.nodeKey = f.node(p.node, "self_managed", p.project)
 		f.want(200, "POST", "/nodes/"+p.node+"/register", p.nodeKey, "", map[string][]string{
 			"capabilities": {p.capability},
 		})
 		task := taskInput("shared-pool-task")
-		task.Capability = p.capability
+		task.AgentID = p.capability
 		p.taskID = f.submit(p.projectKey, task)
 	}
 	alpha, beta := parties[0], parties[1]
@@ -646,16 +683,18 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 		if task := p.gateway.task(p.projectKey, p.taskID); task.Status != "queued" || task.ReasonCode != "capacity_exhausted" {
 			t.Fatalf("pool did not block the other Project task: %+v", task)
 		}
-		agents := unpack[map[string][]Agent](t,
-			p.gateway.want(200, "GET", "/agents?workspace_id=qa", p.projectKey, "alice", nil))["agents"]
-		if len(agents) != 1 || agents[0].ID != p.node || agents[0].Status != "busy" || agents[0].AvailableSlots != 0 {
-			t.Fatalf("pool availability or Project agent visibility is incorrect: %+v", agents)
+		nodes := unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"]
+		for _, node := range nodes {
+			if node.ID == p.node && node.Status == "busy" && node.AvailableSlots == 0 {
+				return
+			}
 		}
+		t.Fatalf("pool availability is incorrect for %s: %+v", p.node, nodes)
 	}
 	updateNode := func(p participant, pool string, enabled bool) {
 		t.Helper()
 		f.want(200, "PUT", "/admin/nodes/"+p.node, testAdmin, "", map[string]any{
-			"name": p.node, "kind": "worker", "mode": "managed", "pool_id": pool,
+			"name": p.node, "kind": "worker", "mode": "self_managed", "pool_id": pool,
 			"capacity": 1, "project_ids": []string{p.project}, "enabled": enabled,
 		})
 	}
@@ -732,10 +771,15 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 	policy := basicPolicy("qa")
 	policy.ModelRequestBudget = 1
 	f.project("alpha", policy, policy)
+	f.gatewayModel("alpha", true)
+	f.addAgent("over-budget", "work", routeGateway, 2)
+	f.addAgent(testAgent, "work", routeGateway, 1)
+	f.assignAgent("alpha", "qa", "over-budget")
+	f.assignAgent("alpha", "qa", testAgent)
 	key := f.key("alpha", RoleProject, "qa").Token
 	for i := range claimCandidatePageSize {
-		blocked := taskInput(fmt.Sprintf("missing-model-%d", i))
-		blocked.ModelID, blocked.ModelRequests = "assist", 1
+		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
+		blocked.AgentID = "over-budget"
 		f.submit(key, blocked)
 	}
 	first := f.submit(key, taskInput("first-eligible"))
@@ -755,10 +799,16 @@ func TestPostgresClaimByTask(t *testing.T) {
 	beta := basicPolicy("qa")
 	f.project("alpha", alpha, alpha)
 	f.project("beta", beta, beta)
+	f.addAgent(testAgent, "work", routeNone, 0)
+	f.addAgent("other-agent", "other-capability", routeNone, 0)
+	f.assignAgent("alpha", "qa", testAgent)
+	f.assignAgent("alpha", "ops", testAgent)
+	f.assignAgent("beta", "qa", testAgent)
+	f.assignAgent("alpha", "qa", "other-agent")
 	alphaKey := f.key("alpha", RoleProject, "qa", "ops").Token
 	betaKey := f.key("beta", RoleProject, "qa").Token
-	alphaNode := f.node("alpha-node", "managed", "alpha")
-	f.node("beta-node", "managed", "beta")
+	alphaNode := f.node("alpha-node", "self_managed", "alpha")
+	f.node("beta-node", "self_managed", "beta")
 
 	opsTask := taskInput("older-in-ops")
 	opsTask.WorkspaceID = "ops"
@@ -767,7 +817,7 @@ func TestPostgresClaimByTask(t *testing.T) {
 	target := f.submit(alphaKey, taskInput("host-selected"))
 	foreign := f.submit(betaKey, taskInput("other-project"))
 	ineligibleTask := taskInput("ineligible")
-	ineligibleTask.Capability = "other-capability"
+	ineligibleTask.AgentID = "other-agent"
 	ineligible := f.submit(alphaKey, ineligibleTask)
 
 	const claimPath = "/nodes/alpha-node/claim"

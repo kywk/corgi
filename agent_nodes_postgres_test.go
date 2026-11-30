@@ -17,7 +17,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	policy.ModelRequestBudget = 4
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	alpha, beta := f.key("alpha", RoleProject, "qa").Token, f.key("beta", RoleProject, "qa").Token
+	alpha := f.key("alpha", RoleProject, "qa").Token
 
 	const alphaModel = "/admin/projects/alpha/models/assist"
 	const providerCredential = "synthetic-provider-credential"
@@ -42,6 +42,11 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 		!slices.Equal(model.Routes, []string{routeNodeDirect}) || model.Version != gatewayModel.Version+2 {
 		t.Fatalf("direct model did not clear the Gateway binding or preserve its routes: %+v", model)
 	}
+	const directAgent = "direct-agent"
+	f.addAgent(directAgent, "work", routeNodeDirect, 3)
+	f.addAgent(testAgent, "work", routeNone, 0)
+	f.assignAgent("alpha", "qa", directAgent)
+	f.assignAgent("alpha", "qa", testAgent)
 
 	const node = "direct"
 	const nodePath = "/nodes/" + node
@@ -72,21 +77,21 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	}), "invalid_request")
 	f.want(200, "POST", nodePath+"/heartbeat", token, "", nil)
 
-	ready := func(key string) []string {
+	ready := func(project string) []string {
 		t.Helper()
-		for _, agent := range unpack[map[string][]Agent](t, f.want(200, "GET", "/agents?workspace_id=qa", key, "alice", nil))["agents"] {
-			if agent.ID == node {
-				return agent.ReadyModelIDs
+		for _, n := range unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"] {
+			if n.ID == node && n.ReadyModels != nil {
+				return (*n.ReadyModels)[project]
 			}
 		}
-		t.Fatal("project has no direct agent")
+		t.Fatal("direct node readiness was not returned")
 		return nil
 	}
-	if len(ready(alpha)) != 0 || !slices.Equal(ready(beta), []string{"assist"}) {
+	if len(ready("alpha")) != 0 || !slices.Equal(ready("beta"), []string{"assist"}) {
 		t.Fatal("model readiness was not isolated by project")
 	}
 	modeled := taskInput("direct-model-task")
-	modeled.ModelID, modeled.ModelRequests = "assist", 3
+	modeled.AgentID = directAgent
 	taskID := f.submit(alpha, modeled)
 	f.submit(alpha, taskInput("unmodeled"))
 	if task := f.task(alpha, taskID); task.ReasonCode != reasonModelNotReady {
@@ -95,7 +100,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f.claim(204, node, token, "poll")
 	f.want(204, "POST", "/nodes/legacy/claim", legacy, "", map[string]string{"request_id": "wrong-route", "task_id": taskID})
 	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{"ready_models": map[string][]string{}})
-	if len(ready(beta)) != 0 {
+	if len(ready("beta")) != 0 {
 		t.Fatal("empty readiness report did not clear project models")
 	}
 	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{
@@ -207,7 +212,8 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	checkFault(t, settle(409, "three", modelSucceeded), "idempotency_conflict")
 
 	f.want(200, "POST", nodePath+"/heartbeat", token, "", nil)
-	modeled.IdempotencyKey, modeled.ModelRequests = "version-fenced", 1
+	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int{"model_requests": 1})
+	modeled.IdempotencyKey = "version-fenced"
 	f.submit(alpha, modeled)
 	a = f.claim(200, node, token, "next-model")
 	modelPath = nodePath + "/attempts/" + a.AttemptID + "/model"
@@ -221,6 +227,12 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	policy := basicPolicy("qa", "ops", "other")
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 1
 	f.project("alpha", policy, policy)
+	f.gatewayModel("alpha", true)
+	f.addAgent("managed-agent", "work", routeGateway, 1)
+	f.addAgent(testAgent, "work", routeExternal, 0, "records.read")
+	f.assignAgent("alpha", "qa", "managed-agent")
+	f.assignAgent("alpha", "qa", testAgent)
+	f.assignAgent("alpha", "ops", testAgent)
 	token := f.key("alpha", RoleProject, "qa", "ops", "other").Token
 	form := map[string]any{
 		"id": "external", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
@@ -259,22 +271,23 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("node update lost its issued scope: %+v", n)
 	}
 
-	agents := unpack[map[string][]Agent](t, f.want(200, "GET", "/agents?workspace_id=other", token, "alice", nil))
+	agents := unpack[map[string][]CompanyAgentSummary](t, f.want(200, "GET", "/agents?workspace_id=other", token, "alice", nil))
 	if len(agents["agents"]) != 0 {
-		t.Fatalf("external node exposed outside its workspace scope: %+v", agents)
+		t.Fatalf("unassigned workspace saw the business agent: %+v", agents)
 	}
 	f.want(404, "POST", "/resources/leases", token, "alice", map[string]string{
 		"node_id": "external", "workspace_id": "other", "idempotency_key": "out-of-scope",
 	})
 	modeled, outside := taskInput("managed"), taskInput("outside")
-	modeled.ModelID, modeled.ModelRequests = "assist", 1
+	modeled.AgentID = "managed-agent"
 	outside.WorkspaceID = "other"
+	f.assignAgent("alpha", "other", testAgent)
 	for _, id := range []string{f.submit(token, modeled), f.submit(token, outside)} {
 		f.want(204, "POST", nodePath+"/claim", nodeToken, "", map[string]string{"request_id": id, "task_id": id})
 	}
 	f.claim(204, "external", nodeToken, "external-poll")
 	allowed := taskInput("allowed")
-	allowed.WorkspaceID, allowed.Tools = "ops", []string{"records.read"}
+	allowed.WorkspaceID = "ops"
 	id := f.submit(token, allowed)
 	a := f.claim(200, "external", nodeToken, "external-poll")
 	if a.TaskID != id || a.UserID != "alice" || a.WorkspaceID != "ops" || a.ModelRoute != routeExternal {

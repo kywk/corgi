@@ -148,6 +148,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if err != nil {
 		return "", err
 	}
+	op.event.AgentID = body.AgentID
 	snapshot, err := op.resolveCompanyAgent(p, body.WorkspaceID, body.AgentID)
 	if err != nil {
 		return "", err
@@ -222,6 +223,7 @@ func (op *operation) setTaskScope(t taskState) {
 	e := &op.event
 	e.TaskID, e.ProjectID, e.WorkspaceID, e.UserID, e.PolicyVersion =
 		t.ID, t.ProjectID, t.WorkspaceID, t.UserID, t.PolicyVersion
+	e.AgentID = t.AgentID
 	if t.Attempt != nil {
 		e.AttemptID, e.NodeID = t.Attempt.ID, t.Attempt.NodeID
 	}
@@ -458,10 +460,10 @@ func (op *operation) expire() error {
 	), changed AS (
 		UPDATE gateway_tasks t SET status=CASE WHEN t.status='running' THEN 'cancelling' ELSE 'cancelled' END,
 			reason_code=c.reason, result_ref='', updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
-		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code
+		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id
 	)
-	INSERT INTO gateway_audit (`+auditFields+`)
-	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version
+	INSERT INTO gateway_audit (`+auditFields+`,agent_id)
+	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version,agent_id
 	FROM changed`, op.now, op.now.Add(-op.gateway.leaseTTL))
 	if err != nil {
 		return err
