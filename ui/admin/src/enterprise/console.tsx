@@ -3,12 +3,12 @@ import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/u
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRole, AdminScope, AdminSession } from '../api';
 import { CompanyAgentsPage } from '../company-agents';
-import { Panel, ReadFeedback, useAdminRead } from '../components';
+import { ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
 import { ProjectAgents } from '../project-agents';
 import { ProjectPage, ProjectsPage } from '../projects';
-import { adminHref, agentSelectionHref, projectHref, scopeQuery, useRoute } from '../routes';
+import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminPage, AdminRoute } from '../routes';
 import { adminNavigation, WorkbenchShell } from '../workbench-shell';
 import { CostPage } from './costs';
