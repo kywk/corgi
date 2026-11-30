@@ -206,7 +206,10 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	if run.Status != "waiting_approval" || run.Approval.Version != 2 || run.Steps[0].TaskID != taskID {
 		t.Fatalf("workflow state did not survive restart: %+v", run)
 	}
-	cutoff := time.Now().UTC().Truncate(time.Microsecond)
+	var cutoff time.Time
+	if err := f.releaseDB().QueryRow("SELECT clock_timestamp()").Scan(&cutoff); err != nil {
+		t.Fatal(err)
+	}
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "",
 		map[string]any{"scope": Scope{"alpha", "qa"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
 	if f.task(consumer, taskID).ResultRef != "fixture:summary" {
