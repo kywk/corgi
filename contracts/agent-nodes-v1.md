@@ -1,6 +1,6 @@
 # Corgi 執行節點 v1 擴充契約
 
-N0 定義後續實作的介面。現行 Gateway 路由與欄位以 [HTTP v1](http-v1.md) 及 [OpenAPI](openapi-v1.json) 為準。互動式外部 Agent 的介面見 [Worker MCP v1](worker-mcp-v1.md)。
+本契約定義執行節點的模型路由與額度交易。現行 Gateway 路由與欄位以 [HTTP v1](http-v1.md) 及 [OpenAPI](openapi-v1.json) 為準。互動式外部 Agent 的介面見 [Worker MCP v1](worker-mcp-v1.md)。
 
 ## 角色與模型路由
 

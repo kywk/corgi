@@ -1,6 +1,6 @@
 # Corgi 外部 Worker MCP v1 契約
 
-N0 定義外部 Agent 領取一件任務的介面。Agent 透過 stdio 呼叫本機轉接器，轉接器以節點身分主動連 Gateway。轉接器持有 node token、lease_version、工具憑證與結果端點。Agent 使用自己的模型。管理者須依[節點契約](agent-nodes-v1.md#gateway-配置與報到)核發 `worker/self_managed/external` 身分與允許的 Project、Workspace。轉接器執行領域工具時沿用[既有工具授權與 MCP](mcp.md#探索與呼叫)。
+本契約定義外部 Agent 領取一件任務的介面。Agent 透過 stdio 呼叫本機轉接器，轉接器以節點身分主動連 Gateway。轉接器持有 node token、lease_version、工具憑證與結果端點。Agent 使用自己的模型。管理者須依[節點契約](agent-nodes-v1.md#gateway-配置與報到)核發 `worker/self_managed/external` 身分與允許的 Project、Workspace。轉接器執行領域工具時沿用[既有工具授權與 MCP](mcp.md#探索與呼叫)。
 
 ## 傳輸與本機設定
 
