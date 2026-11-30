@@ -54,15 +54,16 @@ type reply struct {
 func respond(status int, body any) reply { return reply{status: status, body: body} }
 
 type operation struct {
-	ctx     context.Context
-	tx      *sql.Tx
-	now     time.Time
-	request *http.Request
-	gateway *Gateway
-	host    principal
-	actor   principal
-	gate    Role
-	event   AuditEvent
+	ctx       context.Context
+	tx        *sql.Tx
+	now       time.Time
+	request   *http.Request
+	gateway   *Gateway
+	host      principal
+	actor     principal
+	gate      Role
+	event     AuditEvent
+	taskEvent taskEventDetails
 }
 
 type endpoint func(*operation) (reply, error)
@@ -110,6 +111,7 @@ func (g *Gateway) routes() {
 	g.projectRoutes()
 	g.companyAgentRoutes()
 	g.taskRoutes()
+	g.enterpriseDiagnosticsRoutes()
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)

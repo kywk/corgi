@@ -2881,7 +2881,7 @@
         "tags": ["任務與稽核管理"],
         "summary": "列出管理範圍內的任務",
         "operationId": "listAdminTasks",
-        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status 或 q 任一參數即啟用分頁。值班者預設分頁。既有管理者可省略這四個參數取得完整清單。",
+        "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status、reason_code 或 q 任一參數即啟用分頁。值班者預設分頁。既有管理者可省略這些參數取得完整清單。",
         "security": [
           {"ProjectAdminBearer": []},
           {"PlatformAdminBearer": []},
@@ -2891,6 +2891,7 @@
           {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
           {"$ref": "#/components/parameters/ProjectFilter"},
           {"$ref": "#/components/parameters/TaskStatus"},
+          {"name": "reason_code", "in": "query", "description": "精確比對任務原因，排隊原因採即時判定。", "schema": {"$ref": "#/components/schemas/TaskReason"}},
           {"$ref": "#/components/parameters/TaskSearch"},
           {"$ref": "#/components/parameters/TaskLimit"},
           {"$ref": "#/components/parameters/TaskCursor"}
@@ -2946,6 +2947,256 @@
                 "schema": {"$ref": "#/components/schemas/AdminTask"}
               }
             }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/tasks/{id}/diagnostics": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"},{"$ref":"#/components/parameters/TaskId"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢任務診斷",
+        "operationId": "getTaskDiagnostics",
+        "description": "值班及授權管理者可讀。時間線依 at、event_id 遞減。回傳任務、可確認的模型就緒狀態、版本、attempt 與模型收據。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"$ref": "#/components/parameters/AuditLimit"},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "原樣帶入上一頁的 next_cursor。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢任務診斷",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/TaskDiagnostic"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/events": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "搜尋企業稽核事件",
+        "operationId": "listEnterpriseAuditEvents",
+        "description": "稽核及授權管理者可讀。依目前授權與查詢條件在資料庫篩選，按 at、event_id 遞減分頁。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"name":"action","in":"query","description":"事件動作。","schema":{"$ref":"#/components/schemas/Identifier"}},
+          {
+            "name": "outcome",
+            "in": "query",
+            "description": "結構化結果。",
+            "schema": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]}
+          },
+          {
+            "name": "reason_code",
+            "in": "query",
+            "description": "固定原因代碼。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "description": "任務 ID。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "attempt_id",
+            "in": "query",
+            "description": "Attempt ID。",
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "事件時間起點，含端點。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "事件時間終點，不含端點。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "在中繼資料欄位不分大小寫做字面比對，最多 256 UTF-8 位元組。",
+            "schema": {"type":"string","maxLength":256}
+          },
+          {"$ref": "#/components/parameters/AuditLimit"},
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "原樣帶入上一頁的 next_cursor。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "搜尋企業稽核事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/EnterpriseAuditPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "建立稽核匯出 checkpoint",
+        "operationId": "createAuditCheckpoint",
+        "description": "須具所選 scope 的稽核讀取及 audit.export。以固定 scope 和 query 從仍可取得的外送邊界開始。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/CreateAuditCheckpoint"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "建立稽核匯出 checkpoint",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditCheckpoint"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports/{checkpoint_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name":"checkpoint_id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "取得一頁稽核匯出事件",
+        "operationId": "getAuditDelivery",
+        "description": "每次驗證目前對 checkpoint scope 的匯出權。持久確認前重送同一批事件，接收端用 event_id 去重。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "目前已確認的 cursor，省略時使用服務端 checkpoint。",
+            "schema": {"$ref": "#/components/schemas/TaskCursor"}
+          },
+          {"$ref": "#/components/parameters/AuditLimit"}
+        ],
+        "responses": {
+          "200": {
+            "description": "取得一頁稽核匯出事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditDelivery"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {
+            "description": "cursor_expired。Checkpoint 尚未確認的事件已超出外送保存窗口。",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/audit/exports/{checkpoint_id}/ack": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name":"checkpoint_id","in":"path","required":true,"schema":{"$ref":"#/components/schemas/Identifier"}}
+      ],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "確認一頁稽核匯出事件",
+        "operationId": "acknowledgeAuditDelivery",
+        "description": "下游持久寫入後提交 delivery_cursor。對目前已確認的 cursor 重送 ACK 會成功。",
+        "security": [{"ProjectAdminBearer":[]},{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AcknowledgeAuditDelivery"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "確認一頁稽核匯出事件",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/AuditCheckpoint"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "410": {
+            "description": "cursor_expired。Checkpoint 尚未確認的事件已超出外送保存窗口。",
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/Error"}}}
+          },
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/retention/purge": {
+      "parameters": [{"$ref":"#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "清理已到期的資料",
+        "operationId": "purgeEnterpriseRetention",
+        "description": "需全域平台管理授權。每類獨立指定截止時間，分批清理並寫入 retention.purge。",
+        "security": [{"PlatformAdminBearer":[]},{"AdminSessionCookie":[]}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RetentionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "清理已到期的資料",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json":{"schema":{"$ref":"#/components/schemas/RetentionReport"}}}
           },
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "401": {"$ref": "#/components/responses/Unauthenticated"},
@@ -3847,6 +4098,7 @@
           "capacity_exhausted",
           "model_budget_exhausted",
           "model_request_pending",
+          "cursor_expired",
           "already_exists",
           "internal_error",
           "model_provider_failed"
@@ -5786,6 +6038,241 @@
         "maxLength": 256,
         "pattern": "^[A-Za-z0-9_-]+$",
         "description": "由服務端產生的分頁游標，請原樣傳回。"
+      },
+      "TaskTimelineEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version","event_id","at","action","outcome","reason_code","scope"],
+        "properties": {
+          "schema_version": {"type":"integer","const":1},
+          "event_id": {"type":"string","format":"uuid"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "action": {"$ref": "#/components/schemas/Identifier"},
+          "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "EnterpriseAuditEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["schema_version","event_id","at","action","outcome","reason_code","scope"],
+        "properties": {
+          "schema_version": {"type":"integer","const":1},
+          "event_id": {"type":"string","format":"uuid"},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "action": {"$ref": "#/components/schemas/Identifier"},
+          "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "tool_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "actor": {"$ref": "#/components/schemas/AdminActor"},
+          "credential_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "retention_class": {"type":"string","enum":["task_payload","audit_event","audit_export"]},
+          "batch_id": {"$ref": "#/components/schemas/Identifier"},
+          "cutoff_at": {"$ref": "#/components/schemas/Timestamp"},
+          "window_start_at": {"$ref": "#/components/schemas/Timestamp"},
+          "purged_count": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "EnterpriseAuditPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["events"],
+        "properties": {
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/EnterpriseAuditEvent"}},
+          "next_cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "DiagnosticConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["policy_version"],
+        "properties": {
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "DiagnosticReadiness": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reason_code"],
+        "properties": {
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_status": {"type":"string","enum":["online","busy","draining","offline"]},
+          "last_heartbeat_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "DiagnosticQueue": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["waiting_since","observed_at","duration_ms"],
+        "properties": {
+          "reason_code": {"$ref": "#/components/schemas/TaskReason"},
+          "waiting_since": {"$ref": "#/components/schemas/Timestamp"},
+          "observed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "duration_ms": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "readiness": {"$ref": "#/components/schemas/DiagnosticReadiness"}
+        }
+      },
+      "DiagnosticReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["request_id","status"],
+        "properties": {
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"type":"string","enum":["pending","reserved","succeeded","failed","unknown"]}
+        }
+      },
+      "DiagnosticAttempt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt_id","node_id","lease_version","expires_at","model_route","model_receipts"],
+        "properties": {
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "claimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "reclaimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "readiness": {"$ref": "#/components/schemas/DiagnosticReadiness"},
+          "model_receipts": {"type":"array","items":{"$ref":"#/components/schemas/DiagnosticReceipt"}}
+        }
+      },
+      "TaskDiagnostic": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task","config","attempts","events"],
+        "properties": {
+          "task": {"$ref": "#/components/schemas/AdminTask"},
+          "config": {"$ref": "#/components/schemas/DiagnosticConfig"},
+          "queue": {"$ref": "#/components/schemas/DiagnosticQueue"},
+          "attempts": {"type":"array","items":{"$ref":"#/components/schemas/DiagnosticAttempt"}},
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/TaskTimelineEvent"}},
+          "next_cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "CreateAuditCheckpoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "query": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "action": {"$ref": "#/components/schemas/Identifier"},
+              "outcome": {"type":"string","enum":["ok","blocked","denied","failed","unknown"]},
+              "reason_code": {"$ref": "#/components/schemas/Identifier"},
+              "task_id": {"$ref": "#/components/schemas/Identifier"},
+              "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+              "from": {"$ref": "#/components/schemas/Timestamp"},
+              "before": {"$ref": "#/components/schemas/Timestamp"}
+            }
+          }
+        }
+      },
+      "AcknowledgeAuditDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cursor"],
+        "properties": {"cursor":{"$ref":"#/components/schemas/TaskCursor"}}
+      },
+      "AuditCheckpoint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["checkpoint_id","scope","cursor"],
+        "properties": {
+          "checkpoint_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "cursor": {"$ref": "#/components/schemas/TaskCursor"}
+        }
+      },
+      "AuditDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cursor","events"],
+        "properties": {
+          "cursor": {"$ref": "#/components/schemas/TaskCursor"},
+          "delivery_cursor": {"$ref": "#/components/schemas/TaskCursor"},
+          "events": {"type":"array","items":{"$ref":"#/components/schemas/EnterpriseAuditEvent"}}
+        }
+      },
+      "RetentionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "task_payload_before": {"$ref": "#/components/schemas/Timestamp"},
+          "task_replay_before": {"$ref": "#/components/schemas/Timestamp"},
+          "audit_before": {"$ref": "#/components/schemas/Timestamp"},
+          "export_before": {"$ref": "#/components/schemas/Timestamp"},
+          "limit": {"type":"integer","minimum":1,"maximum":1000,"default":500}
+        }
+      },
+      "RetentionResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["retention_class","cutoff_at","purged_count"],
+        "properties": {
+          "retention_class": {"type":"string","enum":["task_payload","audit_event","audit_export"]},
+          "cutoff_at": {"$ref": "#/components/schemas/Timestamp"},
+          "purged_count": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "RetentionReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["batch_id","scope","results"],
+        "properties": {
+          "batch_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/AdminScope"},
+          "results": {"type":"array","items":{"$ref":"#/components/schemas/RetentionResult"}}
+        }
       },
       "AuditEvent": {
         "type": "object",

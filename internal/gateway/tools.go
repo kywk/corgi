@@ -37,6 +37,7 @@ func (op *operation) checkTaskAgentTool(t taskState, tool string) error {
 		return err
 	}
 	if !allowed {
+		op.recordTaskPolicyRevocation()
 		return errPolicy
 	}
 	return nil
@@ -64,10 +65,11 @@ func grantTool(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.ToolID = body.ToolID
-	if err := op.runningAttempt(a, t); err != nil {
+	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return reply{}, err
 	}
 	if !slices.Contains(t.Tools, body.ToolID) {
+		op.taskEvent.policyDecision = "policy_denied"
 		return reply{}, errPolicy
 	}
 	if err := op.checkTaskAgentTool(t, body.ToolID); err != nil {
@@ -137,7 +139,7 @@ func consumeGrant(op *operation) (reply, error) {
 	}
 	op.setTaskScope(t)
 	op.event.AttemptID, op.event.NodeID, op.event.ToolID = a.ID, a.NodeID, tool
-	if err := op.runningAttempt(a, t); err != nil {
+	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return reply{}, err
 	}
 	if err := op.checkTaskAgentTool(t, tool); err != nil {

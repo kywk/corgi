@@ -243,8 +243,9 @@ func (op *operation) expireResources() error {
 		UPDATE gateway_resource_leases l SET status='cancelling' FROM checked c WHERE l.id=c.id AND c.reason<>''
 		RETURNING l.project_id,l.workspace_id,l.user_id,l.node_id,c.policy_version,c.reason
 	)
-	INSERT INTO gateway_audit (`+auditFields+`)
-	SELECT $1,'resource.stop',reason,project_id,workspace_id,user_id,'','',node_id,'',policy_version FROM changed`,
+	INSERT INTO gateway_audit (`+auditFields+`,actor_kind,actor_id,decision_policy_version)
+	SELECT $1,'resource.stop',reason,project_id,workspace_id,user_id,'','',node_id,'',policy_version,'system','gateway',
+		policy_version FROM changed`,
 		op.now, op.now.Add(-op.gateway.leaseTTL))
 	return err
 }
