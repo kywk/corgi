@@ -10,7 +10,7 @@
    {"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","pool_id":"external","capacity":1,"project_ids":["notes-project"],"workspace_ids":["qa"]}
    ```
 
-   使用 `POST /v1/admin/nodes` 建立身分。以原任務使用者在 `qa` 送出測試任務，省略 `model_id` 及 `model_requests`。參見 [Gateway 配置與報到](../../contracts/agent-nodes-v1.md#gateway-配置與報到)。
+   使用 `POST /v1/admin/nodes` 建立身分。由平台管理者分配採用 external 路由的公司 Agent，再以原任務使用者在 qa 查詢獲配 agent_id 並送出測試任務。參見 [Gateway 配置與報到](../../contracts/agent-nodes-v1.md#gateway-配置與報到)。
 
 2. 從 repo 根目錄用 `go build -o /absolute/path/to/worker-mcp ./cmd/worker-mcp` 建置。複製 [node.json](../../examples/worker-mcp/node.json)，填入核發的 node ID、Project、能力、Gateway 根 URL 及領域端點。Gateway 若部署在 `/corgi`，URL 保留該路徑。私有 CA 部署可加 `gateway_ca_file` 指向 PEM。領域端點使用系統 TLS 信任根。HTTP 僅供 loopback fixture 使用。
 3. 為同一節點及 Gateway 建立專用 `state_dir`，例如用 `mkdir -m 700 /absolute/path/to/worker-state`。把 `GATEWAY_NODE_TOKEN` 與 `token_env` 指定的憑證存放於部署者控制、權限為 `0600` 的 `node.env`，使用 shell 環境變數指定格式。接線範例透過 [launch.sh](../../examples/worker-mcp/launch.sh) 將這些變數載入 MCP 子程序，客戶端設定只放檔案路徑。限制 Agent 的本機工具及檔案權限，讓 Skill 透過 MCP 執行工作。

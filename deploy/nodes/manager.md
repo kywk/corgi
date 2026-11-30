@@ -42,7 +42,7 @@ CORGI_NODE_BIN="$HOME/.local/bin/corgi-node" \
   ./deploy/nodes/start-manager.sh "$HOME/.config/corgi/manager.json"
 ```
 
-日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。用獲准的 Project key 與使用者身分，以 `POST /v1/tasks` 送一件 `qa` Workspace 的 `notes.summarize` 任務，指定 `model_id: "assistant-gateway"` 和 `model_requests: 1`。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`。[消費端 API](../../contracts/http-v1.md#消費端)
+日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。由平台管理者將使用本路由與模型的公司 Agent 分配給 qa。消費端以獲准的 Project key 呼叫 GET /v1/agents?workspace_id=qa，取得 agent_id，再以 workspace_id、agent_id、input、idempotency_key 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`。[消費端 API](../../contracts/http-v1.md#消費端)
 
 ## 停止與重啟
 
