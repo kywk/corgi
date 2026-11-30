@@ -249,7 +249,7 @@ def run(browser, url, admin_token, screenshots):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://127.0.0.1:4174", help="Admin frontend using a same-origin Gateway v1 proxy")
+    parser.add_argument("--url", default="http://127.0.0.1:4174", help="Corgi admin URL with a same-origin Gateway v1 API")
     parser.add_argument("--token-file", type=Path, help="Read the isolated Gateway admin token from a local file")
     parser.add_argument("--browser-channel", help="Use an installed browser channel such as chrome")
     parser.add_argument("--screenshots", type=Path)
