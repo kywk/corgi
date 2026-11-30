@@ -88,6 +88,9 @@ trap 'exit 130' INT
 trap 'exit 141' PIPE
 trap 'exit 143' TERM
 
+# Check the persistent admin configuration before loading the candidate image.
+python3 "$stage/render_admin_config.py" secrets/admin-config.json > "$work/service.env"
+
 validate_edge_candidate() {
     local mounts source_path target_path matched= edge_path= edge_image
     mounts=$(docker inspect -f '{{range .Mounts}}{{printf "%s\t%s\n" .Source .Destination}}{{end}}' "$edge")
@@ -195,7 +198,7 @@ encryption_key=$(< secrets/encryption-key)
     printf 'GATEWAY_DATABASE_URL=postgres://%s:%s@%s:%s/%s?sslmode=disable\n' "$PGUSER" "$PGPASSWORD" "$PGHOST" "$PGPORT" "$PGDATABASE"
     printf 'GATEWAY_ADMIN_TOKEN=%s\n' "$admin_token"
     printf 'GATEWAY_ENCRYPTION_KEY=%s\n' "$encryption_key"
-} > "$work/service.env"
+} >> "$work/service.env"
 if [[ -f secrets/service.env ]]; then
     cp -p secrets/service.env "$work/previous-service.env"
 fi
