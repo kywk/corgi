@@ -190,7 +190,7 @@ function ScopePicker({ scope, projects, workspaces, workspaceLoading, onChange }
   return <div className="enterprise-picker">
     <Field label="目前 Project">{control => <select {...control} name="project_id"
       value={projects.some(project => project.id === projectId) ? projectId : ''} onChange={event => onChange({ project_id: event.target.value || undefined })}>
-      <option value="">所有已授權 Project</option>
+      <option value="">全部 Project</option>
       {projects.map(project => <option key={project.id} value={project.id}>
         {project.name === project.id ? project.name : `${project.name} · ${project.id}`}
       </option>)}
@@ -198,7 +198,7 @@ function ScopePicker({ scope, projects, workspaces, workspaceLoading, onChange }
     <Field label="目前 Workspace">{control => <select {...control} name="workspace_id" disabled={!projectId || workspaceLoading}
       value={workspaces.some(workspace => workspace.id === workspaceId) ? workspaceId : ''}
       onChange={event => onChange({ project_id: projectId, workspace_id: event.target.value || undefined })}>
-      <option value="">{workspaceLoading ? '正在載入…' : '所有已授權 Workspace'}</option>
+      <option value="">{workspaceLoading ? '正在載入…' : '全部 Workspace'}</option>
       {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>
         {workspace.name === workspace.id ? workspace.name : `${workspace.name} · ${workspace.id}`}
       </option>)}
