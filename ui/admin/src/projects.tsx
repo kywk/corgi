@@ -6,6 +6,8 @@ import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
 import { ProjectAgents } from './project-agents';
 import { projectHref } from './routes';
+import type { EnterpriseResources, ScopedSession } from './enterprise/model';
+import { useAccessRecovery } from './enterprise/scoped-client';
 
 const number = new Intl.NumberFormat('zh-TW');
 
@@ -86,22 +88,28 @@ const projectTabs = [
   ['models', '模型'],
 ] as const;
 
-export function ProjectPage({ client, id, detail, platformAdmin }: { client: AdminClient; id: string; detail?: string; platformAdmin: boolean }) {
+export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost }: {
+  client: AdminClient; id: string; detail?: string; platformAdmin: boolean; workspaceId?: string;
+  enterprise?: EnterpriseResources; session?: ScopedSession; onAccessLost?: () => void;
+}) {
   const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
+  const denied = useAccessRecovery(resource.failure, onAccessLost);
   const tabs = projectTabs.filter(([tab]) => platformAdmin || tab !== 'models');
-  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? 'workspaces';
+  const active = workspaceId ? 'agents' : tabs.find(([tab]) => tab === detail)?.[0] ?? 'workspaces';
   const project = resource.data;
+  if (denied && onAccessLost) return null;
   return <>
-    <a className="admin-back" href="#projects">返回 Project 清單</a>
+    <a className="admin-back" href={enterprise ? '#projects?all=1' : '#projects'}>返回 Project 清單</a>
     <ReadFeedback resource={resource} label="Project" />
     {project ? <>
       <PageHeader title={project.name} description={`Project ID · ${project.id}`} />
       <nav className="admin-tabs" aria-label="Project 設定分頁">
-        {tabs.map(([tab, label]) => <a key={tab} href={projectHref(project.id, tab)}
+        {tabs.map(([tab, label]) => <a key={tab} href={projectHref(project.id, tab, tab === 'agents' ? workspaceId : undefined)}
           aria-current={active === tab ? 'page' : undefined}>{label}</a>)}
       </nav>
       {active === 'workspaces' ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
-      {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin} /> : null}
+      {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
+        workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
       {active === 'policy' ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload} reloading={resource.loading} platformAdmin={platformAdmin} /> : null}
       {active === 'keys' ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin} /> : null}
       {active === 'models' ? <ProjectModels client={client} projectId={id} /> : null}
