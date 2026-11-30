@@ -2,13 +2,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from '../api';
-import type { CompanyAgent, WorkspaceAgentAssignment } from '../api';
-import { CustomizeAgentForm } from '../assignment-form';
-import { CompanyAgentForm, CompanyAgentStatus, modelRoutes } from '../company-agents';
-import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import type { WorkspaceAgentAssignment } from '../api';
+import { AssignmentDelegationField, CustomizeAgentForm } from '../assignment-form';
+import { CompanyAgentForm } from '../company-agents';
+import { AdminForm, DateTime, field, idHint, identifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
-import { auditRoles, hasGrant, managementRoles, platformRoles } from './model';
+import { AgentInspector } from './agent-inspector';
+import { AgentWorkbench, clearAgentWorkbench } from './agent-workbench';
+import { auditRoles, hasGrant, managementRoles, platformRoles, sessionKey } from './model';
 import type {
   EnterpriseResources, Governance, ReleaseDraft, ReleaseEditor, ReleasePreflight, ReleaseTarget, ReleaseVersions, ScopedSession,
 } from './model';
@@ -111,39 +113,48 @@ type EditorProps = {
 };
 type Editor = (props: EditorProps) => ReactNode;
 
+function releaseView(query: URLSearchParams) {
+  if (query.has('draft_id')) return `draft:${query.get('draft_id')}`;
+  if (query.has('revision')) return `revision:${query.get('revision')}`;
+  return query.get('view') === 'release' ? 'release' : undefined;
+}
+
+function releaseViewHref(href: string) {
+  return `${href}${href.includes('?') ? '&' : '?'}view=release`;
+}
+
+function useWorkbenchRecovery(onAccessLost?: () => void) {
+  return useCallback(() => {
+    clearAgentWorkbench();
+    onAccessLost?.();
+  }, [onAccessLost]);
+}
+
 export function GovernedCatalog({ catalog, governance, route, session, onAccessLost }: {
   catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
   route: AdminRoute; session: ScopedSession; onAccessLost: () => void;
 }) {
   const agents = useAdminRead(catalog);
-  const denied = useAccessRecovery(agents.failure, onAccessLost);
-  const action = useReleaseAction(onAccessLost);
+  const recover = useWorkbenchRecovery(onAccessLost);
+  const denied = useAccessRecovery(agents.failure, recover);
+  const action = useReleaseAction(recover);
   const [pendingCreate, setPendingCreate] = useState<{ target: ReleaseTarget; reason: string }>();
-  const [keyword, setKeyword] = useState('');
-  const named = session.actor?.kind === 'human';
+  const named = session.actor?.kind === 'human' && hasGrant(session.grants, platformRoles, {});
   const create = named && route.query.has('create') && !route.id;
-  const term = keyword.trim().toLowerCase();
-  const matches = agents.data?.filter(item => [item.id, item.name].some(value => value.toLowerCase().includes(term)));
   const agent = agents.data?.find(candidate => candidate.id === route.id);
   const target = { agent_id: route.id };
+  const owner = sessionKey(session);
+  const catalogHref = adminHref('company-agents');
+  const agentHref = releaseHref(target);
+  const releaseKey = route.id ? releaseView(route.query) : undefined;
+  const createAction = named && !create ? <a className="button primary"
+    href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined;
 
   if (denied) return null;
-  if (route.id) return <>
-    <a className="admin-back" href="#company-agents">返回公司 Agent 目錄</a>
-    <PageHeader title={agent?.name ?? 'Agent 版本'} description={route.id} />
-    {agent ? <AgentEffective agent={agent} /> : <ReadFeedback resource={agents} label="公司 Agent" />}
-    <ReleaseWorkbench key={route.id} target={target} governance={governance} session={session}
-      route={route} writable edit={agent || route.query.has('draft_id') ? props => {
-        const settings = props.draft?.settings;
-        const values = settings && 'capability' in settings ? { id: route.id, ...settings } : agent;
-        return values ? <CompanyAgentForm agent={values} release={{ reason: props.draft?.change_reason_code }}
-          onSave={(_, settings, reason) => props.onSave({ settings, change_reason_code: reason })} onCancel={props.onCancel} /> : null;
-      } : undefined} onChanged={agents.reload} onAccessLost={onAccessLost} />
-  </>;
   return <>
-    <PageHeader title="公司 Agent" description="管理 Agent 目錄、發布版本與 Workspace 分配。"
-      actions={named ? <a className="button primary" href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined} />
-    {named ? null : <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p>}
+    <PageHeader title="公司 Agent" description={route.id ? undefined : '管理 Agent 目錄、發布版本與 Workspace 分配。'}
+      actions={!route.id && agents.data?.length !== 0 ? createAction : undefined} />
+    {!named && !route.id ? <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p> : null}
     {create ? <Panel title="建立公司 Agent">
       {action.issue ? <Notice message={action.issue.message} /> : null}
       {action.issue?.refresh && pendingCreate ? <Button disabled={action.busy} onClick={() => { void action.run(async signal => {
@@ -151,7 +162,7 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
           draft.author_id === session.actor?.id && draft.change_reason_code === pendingCreate.reason);
         if (found) window.location.hash = releaseHref(pendingCreate.target, found.draft_id);
       }, false); }}>確認草稿是否已建立</Button> : null}
-      <CompanyAgentForm release={{}} onCancel={() => { window.location.hash = '#company-agents'; }}
+      <CompanyAgentForm release={{}} onCancel={() => { window.location.hash = catalogHref; }}
         onSave={async (id, settings, reason) => {
           if (action.issue?.refresh) return;
           const target = { agent_id: id };
@@ -163,23 +174,25 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
         }} />
     </Panel> : null}
     <ReadFeedback resource={agents} label="公司 Agent" />
-    <Panel title="公司 Agent 目錄" flush>
-      <div className="ag-panel-body admin-filter-bar">
-        <TextField label="搜尋目錄 Agent" name="catalog_search" type="search" value={keyword} onChange={event => setKeyword(event.target.value)} />
-      </div>
-      {matches?.length ? <DataTable caption="公司 Agent 目錄">
-        <thead><tr><th scope="col">Agent</th><th scope="col">狀態</th><th scope="col">生效版本</th><th scope="col">能力</th></tr></thead>
-        <tbody>{matches.map(item => <tr key={item.id}>
-          <th scope="row"><a href={releaseHref({ agent_id: item.id })}>{item.name}</a><code className="admin-subline">{item.id}</code></th>
-          <td><CompanyAgentStatus enabled={item.enabled} /></td><td>{item.revision ?? '—'}</td><td><code>{item.capability}</code></td>
-        </tr>)}</tbody>
-      </DataTable> : agents.data ? <EmptyState title={agents.data.length ? "找不到符合條件的 Agent" : "尚無已發布的公司 Agent"} text={agents.data.length ? "試試其他名稱或 Agent ID。" : undefined} heading="h3" /> : null}
-      <details className="catalog-lookup"><summary>以 Agent ID 開啟版本與草稿</summary><AdminForm title="查詢版本與草稿" submit="開啟" onSave={async values => {
+    <AgentWorkbench key={owner} owner={owner} scope="company" listTitle="公司 Agent 目錄" searchLabel="搜尋目錄 Agent"
+      secondaryLabel="能力" emptyTitle="尚無已發布的公司 Agent" emptyAction={createAction}
+      rows={agents.data?.map(item => ({ agent: item, revision: item.revision, secondary: <code>{item.capability}</code> }))}
+      selectedId={route.id} hrefFor={id => releaseHref({ agent_id: id })} releaseKey={releaseKey}
+      inspector={route.id ? <AgentInspector id={route.id} agent={agent} backHref={catalogHref} backLabel="返回公司 Agent 目錄"
+        releaseOpen={Boolean(releaseKey)} releaseHref={releaseKey ? agentHref : releaseViewHref(agentHref)} /> : undefined}
+      release={route.id ? <ReleaseWorkbench key={JSON.stringify([route.id, route.query.has('draft_id')])}
+        target={target} governance={governance} session={session}
+        route={route} writable edit={agent || route.query.has('draft_id') ? props => {
+          const settings = props.draft?.settings;
+          const values = settings && 'capability' in settings ? { id: route.id, ...settings } : agent;
+          return values ? <CompanyAgentForm agent={values} release={{ reason: props.draft?.change_reason_code }}
+            onSave={(_, settings, reason) => props.onSave({ settings, change_reason_code: reason })} onCancel={props.onCancel} /> : null;
+        } : undefined} onChanged={agents.reload} onAccessLost={recover} /> : undefined}
+      listFooter={<details className="catalog-lookup"><summary>以 Agent ID 開啟版本與草稿</summary><AdminForm title="查詢版本與草稿" submit="開啟" onSave={async values => {
         window.location.hash = releaseHref({ agent_id: field(values, 'agent_id') });
       }}>
         <TextField label="查詢 Agent ID" name="agent_id" required {...identifier} />
-      </AdminForm></details>
-    </Panel>
+      </AdminForm></details>} />
   </>;
 }
 
@@ -190,7 +203,8 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const route = useRoute();
   const read = useCallback((signal: AbortSignal) => resources.workspaceAgents!(project, workspace, signal), [resources, project, workspace]);
   const resource = useAdminRead(read);
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
+  const recover = useWorkbenchRecovery(onAccessLost);
+  const denied = useAccessRecovery(resource.failure, recover);
   const governance = resources.governance!;
   const scope = { project_id: project, workspace_id: workspace };
   const platform = hasGrant(session.grants, platformRoles, scope);
@@ -199,65 +213,55 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const selected = resource.data?.find(assignment => assignment.agent_id === selectedId);
   const [choosing, setChoosing] = useState(false);
   const target = { ...scope, agent_id: selectedId };
-  const knownDraft = Boolean(route.query.get('draft_id'));
+  const releaseKey = selectedId ? releaseView(route.query) : undefined;
+  const assignmentHref = releaseHref(target);
+  const owner = sessionKey(session);
+  const listScope = JSON.stringify([project, workspace]);
+  const globalCatalog = hasGrant(session.grants, platformRoles, {});
+  const companyRevision = selected?.agent.revision;
+  const sourceHref = companyRevision && hasGrant(session.grants, auditRoles, scope)
+    ? globalCatalog ? releaseHref({ agent_id: selectedId }, undefined, companyRevision)
+      : adminHref('audit', { id: selectedId, detail: 'revision', query: { ...scopeQuery(scope), linked: '1', revision: String(companyRevision) } })
+    : undefined;
+  const canInspect = Boolean(selected || platform);
+  const writable = platform || Boolean(selected?.allow_project_customization);
   if (denied && onAccessLost) return null;
   return <>
     <ReadFeedback resource={resource} label="Agent 分配" />
-    {selectedId ? <>
-      <a href={projectHref(project, 'agents', workspace)}>返回 Agent 分配</a>
-      {selected ? <AgentEffective agent={selected.agent} assignment={selected} /> : null}
-      {selected || platform ? <ReleaseWorkbench key={selectedId} target={target} governance={governance} session={session} route={route}
-        writable={platform || Boolean(selected?.allow_project_customization)} onChanged={resource.reload} onAccessLost={onAccessLost}
+    <AgentWorkbench key={JSON.stringify([owner, listScope])} owner={owner} scope={listScope} listTitle="Workspace 已分配的 Agent"
+      searchLabel="搜尋分配 Agent" revisionLabel="分配版本" secondaryLabel="專案自訂" emptyTitle="這個 Workspace 尚未分配 Agent"
+      rows={resource.data?.map(assignment => ({ agent: assignment.agent, revision: assignment.revision,
+        secondary: assignment.allow_project_customization ? '開放委派欄位' : '平台設定' }))}
+      selectedId={selectedId} hrefFor={id => releaseHref({ ...scope, agent_id: id })} releaseKey={releaseKey}
+      inspector={selectedId ? <AgentInspector id={selectedId} agent={selected?.agent} assignment={selected} scope={{ project, workspace }}
+        backHref={projectHref(project, 'agents', workspace)} backLabel="返回 Agent 分配" sourceHref={sourceHref}
+        readDrafts={writable} releaseOpen={Boolean(releaseKey)}
+        releaseHref={canInspect ? releaseKey ? assignmentHref : releaseViewHref(assignmentHref) : undefined}>
+        {!canInspect && resource.data ? <EmptyState title="找不到這筆 Agent 分配" /> : null}
+      </AgentInspector> : undefined}
+      release={selectedId && canInspect ? <ReleaseWorkbench key={JSON.stringify([selectedId, route.query.has('draft_id')])}
+        target={target} governance={governance} session={session} route={route}
+        writable={writable} onChanged={resource.reload} onAccessLost={onAccessLost ? recover : undefined}
         edit={platform ? ({ draft, onSave, onCancel }) => <AssignmentDraftForm agentId={selectedId} assignment={selected} draft={draft}
           onSave={onSave} onCancel={onCancel} /> : selected?.allow_project_customization ? ({ draft, onSave, onCancel }) =>
           <CustomizeAgentForm assignment={{
             ...selected, customization: draft?.settings && 'customization' in draft.settings ? draft.settings.customization : selected.customization,
           }} release={{ reason: draft?.change_reason_code }} onCancel={onCancel} onSave={(customization, reason) => onSave({
             settings: { allow_project_customization: selected.allow_project_customization, customization }, change_reason_code: reason,
-          })} /> : undefined} /> :
-        resource.data && !knownDraft ? <EmptyState title="找不到這筆 Agent 分配" /> : null}
-    </> : <Panel title="Agent 分配" flush actions={canAssign ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
-      aria-expanded={choosing}>分配公司 Agent</Button> : undefined}>
-      {choosing && canAssign ? <div className="ag-panel-body">
+          })} /> : undefined} /> : undefined}
+      listActions={canAssign ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
+        aria-expanded={choosing}>分配公司 Agent</Button> : undefined}
+      listIntro={choosing && canAssign ? <div className="ag-panel-body">
         <AdminForm title="選擇要分配的公司 Agent" submit="開啟分配草稿" focusOnMount onCancel={() => setChoosing(false)}
           onSave={async values => {
             setChoosing(false);
-            window.location.hash = releaseHref({ ...scope, agent_id: field(values, 'agent_id') });
+            window.location.hash = releaseViewHref(releaseHref({ ...scope, agent_id: field(values, 'agent_id') }));
           }}>
           <TextField label="公司 Agent ID" name="agent_id" required hint={idHint} {...identifier} />
-          {hasGrant(session.grants, platformRoles, {}) ? <a href="#company-agents">前往公司 Agent 目錄</a> : null}
+          {globalCatalog ? <a href={adminHref('company-agents')}>前往公司 Agent 目錄</a> : null}
         </AdminForm>
-      </div> : null}
-      {resource.data?.length ? <DataTable caption="Workspace 已分配的 Agent">
-        <thead><tr><th scope="col">Agent</th><th scope="col">狀態</th><th scope="col">分配版本</th><th scope="col">專案自訂</th></tr></thead>
-        <tbody>{resource.data.map(assignment => <tr key={assignment.agent_id}>
-          <th scope="row"><a href={releaseHref({ ...scope, agent_id: assignment.agent_id })}>{assignment.agent.name}</a>
-            <code className="admin-subline">{assignment.agent_id}</code></th>
-          <td><CompanyAgentStatus enabled={assignment.agent.enabled} /></td>
-          <td>{assignment.revision ?? '—'}</td>
-          <td>{assignment.allow_project_customization ? '開放委派欄位' : '平台設定'}</td>
-        </tr>)}</tbody>
-      </DataTable> : resource.data ? <EmptyState title="這個 Workspace 尚未分配 Agent" heading="h3" /> : null}
-    </Panel>}
+      </div> : undefined} />
   </>;
-}
-
-function AgentEffective({ agent, assignment }: { agent: CompanyAgent; assignment?: WorkspaceAgentAssignment }) {
-  const skills = assignment?.customization.skills ?? agent.skills;
-  return <Panel title={assignment ? '生效分配' : '生效 Agent'}
-    actions={<CompanyAgentStatus enabled={agent.enabled} />}>
-    <dl className="enterprise-values">
-      <div><dt>Agent ID</dt><dd><code>{agent.id}</code></dd></div>
-      <div><dt>Agent 版本</dt><dd>{agent.revision ?? '未回報'}</dd></div>
-      {assignment ? <div><dt>分配版本</dt><dd>{assignment.revision ?? '未回報'}</dd></div> : null}
-      <div><dt>能力</dt><dd><code>{agent.capability}</code></dd></div>
-      <div><dt>模型路由</dt><dd>{modelRoutes[agent.model_route]} {agent.model_id ? <code>{agent.model_id}</code> : null}</dd></div>
-      <div><dt>Agent 工具白名單</dt><dd><IdentifierList values={agent.tools} /></dd></div>
-      <div><dt>生效 Skill</dt><dd><IdentifierList values={skills} /></dd></div>
-      <div><dt>每筆成功任務</dt><dd>{agent.pricing.kind === 'free' ? '免費' : `${agent.pricing.currency} ${agent.pricing.amount_minor}（最小貨幣單位）`}</dd></div>
-    </dl>
-    {assignment ? <p className="ag-hint">{assignment.allow_project_customization ? 'Project 可自訂領域指示與核准 Skill。' : '平台管理者可調整此分配。'} 執行工具時仍須通過 Project 政策判定。</p> : null}
-  </Panel>;
 }
 
 function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: EditorProps & {
@@ -273,8 +277,7 @@ function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: E
     },
   })}>
     <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={draft?.change_reason_code} {...identifier} />
-    <label className="admin-check"><input type="checkbox" name="allow_project_customization" defaultChecked={settings?.allow_project_customization} />
-      允許 Project 自訂</label>
+    <AssignmentDelegationField allow={settings?.allow_project_customization} live={assignment?.allow_project_customization} release />
   </AdminForm>;
 }
 

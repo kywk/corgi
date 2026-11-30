@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
 import { AdminError } from './api';
 import type { AdminClient, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings } from './api';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
@@ -93,7 +94,9 @@ export function CompanyAgentsPage({ client, checkRelease }: {
         <tbody>{resource.data.map(agent => <tr key={agent.id}>
           <th scope="row">{agent.name}<code className="admin-subline">{agent.id}</code></th>
           <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
-          <td>{agent.pricing.kind === 'free' ? '免費' : <>{agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} <span className="admin-subline">最小單位／成功任務</span></>}</td>
+          <td>{formatAgentPrice(agent.pricing)}{agent.pricing.kind === 'fixed' ? <span className="admin-subline">
+            {agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} 最小單位／成功任務
+          </span> : null}</td>
           <td><CompanyAgentStatus enabled={agent.enabled} /></td>
           <td><div className="ag-actions">
             {checkRelease && agent.revision != null ? <a href={adminHref('company-agents', { id: agent.id })}>查看版本</a> : null}
@@ -126,8 +129,13 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
 }) {
   const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'none');
   const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
+  const [currency, setCurrency] = useState(agent?.pricing.currency ?? '');
   const managed = route === 'gateway' || route === 'node_direct';
   const fixed = priceKind === 'fixed';
+  const initialPrice = agent?.pricing.kind === 'fixed' ? agent.pricing : undefined;
+  const digits = /^[A-Z]{3}$/.test(currency) ? currencyFractionDigits(currency) : undefined;
+  const amountPattern = digits === undefined ? '[0-9]+(\\.[0-9]+)?'
+    : digits ? `[0-9]+(\\.[0-9]{1,${digits}})?` : '[0-9]+';
 
   return <AdminForm title={agent ? `編輯 ${agent.id}` : '新增公司 Agent 設定'} submit={release ? '儲存草稿' : '儲存公司 Agent'}
     className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
@@ -135,8 +143,8 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
       model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? readPositiveInteger(data, 'model_requests') : '0',
       tools: ids(data, 'tools'), harness: field(data, 'harness'), skills: ids(data, 'skills'),
       pricing: {
-        kind: priceKind, amount_minor: fixed ? readPositiveInteger(data, 'amount_minor') : '0',
-        currency: fixed ? field(data, 'currency').toUpperCase() : '',
+        kind: priceKind, amount_minor: !fixed ? '0' : release ? readPriceMinor(field(data, 'amount'), currency) : readPositiveInteger(data, 'amount_minor'),
+        currency: fixed ? currency : '',
       },
     }, field(data, 'change_reason_code'))}>
     {release ? <TextField label="變更原因代碼" name="change_reason_code" required {...identifier}
@@ -175,10 +183,14 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
         <option value="fixed">每個成功任務固定費率</option>
       </select>}</Field>
       <fieldset className="admin-fields admin-numeric" hidden={!fixed} disabled={!fixed} aria-label="固定費率">
-        <TextField label="金額（最小貨幣單位）" name="amount_minor" {...positiveInteger}
-          required={fixed} defaultValue={agent?.pricing.kind === 'fixed' ? agent.pricing.amount_minor : undefined} />
-        <TextField label="幣別" name="currency" hint="三個英文字母，例如 TWD。" required={fixed} pattern="[A-Za-z]{3}"
-          maxLength={3} autoCapitalize="characters" spellCheck={false} defaultValue={agent?.pricing.currency} />
+        <TextField label="幣別" name="currency" hint="三個英文字母，例如 TWD。" required={fixed} pattern="[A-Z]{3}"
+          maxLength={3} autoCapitalize="characters" spellCheck={false} value={currency}
+          onChange={event => setCurrency(event.currentTarget.value.toUpperCase())} />
+        {release ? <TextField label="金額（主要貨幣單位）" name="amount" inputMode="decimal" required={fixed}
+          pattern={amountPattern} maxLength={20} defaultValue={initialPrice ? priceInput(initialPrice) : undefined}
+          hint={digits === undefined ? '按所選幣別輸入每筆成功任務的費率。' : digits ? `最多 ${digits} 位小數。` : '此幣別使用整數金額。'} />
+          : <TextField label="金額（最小貨幣單位）" name="amount_minor" {...positiveInteger}
+            required={fixed} defaultValue={initialPrice?.amount_minor} />}
       </fieldset>
     </fieldset>
   </AdminForm>;
