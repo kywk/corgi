@@ -1,0 +1,17 @@
+.agent-lifecycle > * {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.agent-lifecycle > * + * {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
+}
+.agent-lifecycle .agent-lifecycle-cases { margin-block: 0; }
+.agent-lifecycle-cases h4 { margin: 0; font-size: 1rem; }
+.agent-lifecycle .agent-lifecycle-comparison {
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  margin-block-start: 8px;
+}
+.agent-lifecycle .admin-details summary { padding-block: 4px; }

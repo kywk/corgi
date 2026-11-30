@@ -279,7 +279,7 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
-      session={session} onAccessLost={onAccessLost} />;
+      session={session} lifecycleFixtures={resources.lifecycleFixtures} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined} /> : null;
 }
