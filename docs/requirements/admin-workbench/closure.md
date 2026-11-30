@@ -18,9 +18,9 @@
 | WB-02／AC-02、03 | 目錄搜尋排序與捲動 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 1440／390 px 均保留目錄查詢、排序及捲動。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 選取詳情與鍵盤返回 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 桌機與手機返回均還原焦點，長 ID 深連結重整通過。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 空目錄建立草稿 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 建立基準 0 的草稿並重整，由另一具名管理者核准。[WB-02 驗收](wb-02-acceptance.md) |
-| WB-02／AC-02、03 | 身分識別、能力與啟用 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 模型路由、模型及上限 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-02／AC-02、03 | 工具、Harness 與指示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
+| WB-02／AC-02、03 | 身分識別、能力與啟用 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 目錄建立長 ID 並讀回；以啟用與停用資料核對搜尋排序。[驗收](wb-02-acceptance.md) |
+| WB-02／AC-02、03 | 模型路由、模型及上限 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 實際草稿測試選擇 node_direct 並驗證模型及上限。[驗收](visual-acceptance.md) |
+| WB-02／AC-02、03 | 工具、Harness 與指示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 真實公司草稿與 Workspace 分配保存工具、Harness、領域指示及 Skill；快照僅回應合約允許欄位。[驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | Skill 繼承、零項及子集 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | Workspace 依序切換三種狀態並經 Gateway 讀回。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 關閉委派前提示 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 發布後重整，領域指示及 Skill 已回復繼承。[WB-02 驗收](wb-02-acceptance.md) |
 | WB-02／AC-02、03 | 費率及幣別最小單位 | 工作台 | 平台或限域 Project 管理者；`#company-agents`、`#projects`；目錄及 Workspace 分配 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | USD 12.34 保存為 1234，JPY 780 保存為 780。[WB-02 驗收](wb-02-acceptance.md) |
@@ -58,12 +58,12 @@
 | WB-05／AC-07 | 重新登入讀回 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 390px 登出並重登，Gateway 與頁面讀回相同兩欄，撤權後清除。[生命週期驗收](implementation.md#wb-05-責任人與用途驗收) |
 | WB-05／AC-07 | 停用影響列舉與實際分配 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 通過。兩個 Project 的同名 Workspace 各一筆，與實際分配一致 |
 | WB-05／AC-07 | 空、未知、過期與失敗預檢 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 通過。可辨識空、未知、部分回報、過期和失敗 |
-| WB-05／AC-07 | 案例與測試集版本保存 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 固定兩版並隔離執行 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 授權、冪等與保留期限 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 結果比較及缺漏 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 費用與影響估算 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 試跑排除正式統計 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
+| WB-05／AC-07 | 案例與測試集版本保存 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 儲存及重新讀回相同測試集，過期版本回 409。[驗收](evaluation-evidence.md) |
+| WB-05／AC-07 | 固定兩版並隔離執行 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 兩個案例分別執行發布版及固定草稿版，含工具回合共 8 次模型呼叫。[驗收](evaluation-evidence.md) |
+| WB-05／AC-07 | 授權、冪等與保留期限 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 唯讀者、撤權、重送同一 run ID、到期清除及中斷保留帳務均通過。[驗收](evaluation-evidence.md) |
+| WB-05／AC-07 | 結果比較及缺漏 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 兩個案例改善；手機唯讀可重開同一比較。[驗收](evaluation-evidence.md) |
+| WB-05／AC-07 | 費用與影響估算 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 確認預估前呼叫 0 次。TWD 150,000 micros，JPY 有一筆用量待確認。[驗收](evaluation-evidence.md) |
+| WB-05／AC-07 | 試跑排除正式統計 | 生命週期 | 具名且具目標授權的管理者；Agent 詳情、草稿和預檢 | agent-lifecycle.tsx、lifecycle-contract.md | 試跑前後同一正式任務的任務數、成功率、等待、費用分組及下鑽一致。[驗收](evaluation-evidence.md) |
 | DESIGN.md | 共用色彩、字級、數值與間距 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
 | DESIGN.md | 側欄、帳戶及作用域 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 待驗 |
 | DESIGN.md | 表單高度、箭頭、對齊及觸控 | 設計 QA | 具名管理者；公司概況、公司 Agent 及草稿審閱 | styles.css、workbench_acceptance.py | 對齊 44px、原生選單鍵盤、系統箭頭及 Chromium 觸控模擬通過。[視覺與互動證據](visual-acceptance.md) |
