@@ -40,7 +40,7 @@ func startFixture() (modelConfig, func(), error) {
 			} `json:"tools"`
 		}
 		if json.NewDecoder(r.Body).Decode(&request) != nil || request.Model != model.Model || request.Stream ||
-			len(request.Messages) == 0 || len(request.Tools) != 1 || request.Tools[0].Function.Name != "read_note" {
+			len(request.Messages) == 0 || len(request.Tools) != 1 || request.Tools[0].Function.Name != noteName {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -49,9 +49,17 @@ func startFixture() (modelConfig, func(), error) {
 		reason := "tool_calls"
 		if last.Role == "tool" && last.ToolCallID == "fixture-read" {
 			var note struct {
-				Text string `json:"text"`
+				Text              string            `json:"text"`
+				StructuredContent map[string]string `json:"structuredContent"`
 			}
-			if json.Unmarshal([]byte(last.Content), &note) != nil || note.Text == "" {
+			if json.Unmarshal([]byte(last.Content), &note) != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if note.Text == "" {
+				note.Text = note.StructuredContent["text"]
+			}
+			if note.Text == "" {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -60,7 +68,7 @@ func startFixture() (modelConfig, func(), error) {
 		} else {
 			message["tool_calls"] = []map[string]any{{
 				"id": "fixture-read", "type": "function",
-				"function": map[string]string{"name": "read_note", "arguments": `{"note_id":"welcome"}`},
+				"function": map[string]string{"name": noteName, "arguments": `{"note_id":"welcome"}`},
 			}}
 		}
 		w.Header().Set("Content-Type", "application/json")

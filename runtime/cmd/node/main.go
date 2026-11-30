@@ -33,6 +33,14 @@ type project struct {
 	ResultURL string            `json:"result_url"`
 	ToolURLs  map[string]string `json:"tool_urls"`
 	TokenEnv  string            `json:"token_env"`
+	MCP       *mcpConfig        `json:"mcp"`
+}
+
+type mcpConfig struct {
+	Endpoint      string                            `json:"endpoint"`
+	ProjectKeyEnv string                            `json:"project_key_env"`
+	TokenEnv      string                            `json:"token_env"`
+	Tools         map[string]runtime.MCPToolBinding `json:"tools"`
 }
 
 func main() {
@@ -54,6 +62,7 @@ func run(ctx context.Context, path string) error {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("decode node configuration: %w", err)
 	}
+	mcpProjects := make(map[string]runtime.MCPConfig)
 	for id, p := range cfg.Projects {
 		if !callbackURL(p.ResultURL) {
 			return fmt.Errorf("invalid result callback for project %q", id)
@@ -63,6 +72,22 @@ func run(ctx context.Context, path string) error {
 				return fmt.Errorf("invalid tool callback for project %q", id)
 			}
 		}
+		if p.MCP == nil {
+			continue
+		}
+		for toolID := range p.MCP.Tools {
+			if _, exists := p.ToolURLs[toolID]; exists {
+				return fmt.Errorf("tool %q has both callback and MCP bindings for project %q", toolID, id)
+			}
+		}
+		projectKey := os.Getenv(p.MCP.ProjectKeyEnv)
+		token := os.Getenv(p.MCP.TokenEnv)
+		if projectKey == "" || p.MCP.TokenEnv != "" && token == "" {
+			return fmt.Errorf("MCP credential is missing for project %q", id)
+		}
+		mcpProjects[id] = runtime.MCPConfig{
+			Endpoint: p.MCP.Endpoint, ProjectKey: projectKey, Token: token, Tools: p.MCP.Tools,
+		}
 	}
 	node, err := runtime.NewNodeClient(cfg.GatewayURL, cfg.NodeID, os.Getenv("GATEWAY_NODE_TOKEN"), nil)
 	if err != nil {
@@ -71,7 +96,7 @@ func run(ctx context.Context, path string) error {
 	domain := domainCallbacks{projects: cfg.Projects, client: http.Client{
 		Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
-	worker, err := runtime.NewChatWorker(node, cfg.Tools, domain.execute, domain.store)
+	worker, err := runtime.NewMCPChatWorker(node, cfg.Tools, domain.execute, domain.store, mcpProjects)
 	if err != nil {
 		return err
 	}
