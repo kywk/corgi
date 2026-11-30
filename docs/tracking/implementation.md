@@ -90,6 +90,7 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | E3 診斷與保存 | `890c24090f4400a17bb7d9beff49ef85f8940426`（t161） | `07063939334662611930fbeb912f1704fcbe4cfa` | 隔離 EA3 與 E2 發布、回復事件投影通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
 | U1 後台 | `c1c42ceda9ab37b7a6836bdeb65d22e1a86f2b9b`、`8175e4eda485ef40ed069ad0df383bc69abb7f43`（t162） | `1b5074c4bb299d2581244b2df29adc33e05d1541`，相容修正合併 `ad269d6d1fd995442c39270b333c2bcf2c430699` | 真 Gateway EA8 與既有權杖流程通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
 | E4 維運與升級 | `e6cf04c88b470d754284e37dda577de3b73b268b`（t15x） | `7122f6d3f09d387ade1e94f57082aca8705bbf4e` | 隔離 EA4 雙實例升級、資料還原、解密與告警通過。首波合併版通過 PostgreSQL race、雙 Chrome smoke、真 EA8 及離線 A2／A4。 |
+| E5 預算與成本 | `d54cf64c9f5cb2487f73a8d5f4f53fc7741618ba`（t164） | `ecd66a916abddfe0db0e0e1b5e3265c6c14bef78`，測試映像修正 `3e733d3f3d4020f2248e34fe4ba68a925629a7f7` | 隔離 EA5 及合成成本頁檢查通過。整合 PostgreSQL race、雙 Chrome smoke、真 EA8、離線 A2／A4 通過。 |
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
@@ -153,4 +154,10 @@ promtool test rules integration/baseline/alerts.test.yml
 ```
 
 大／小 Project 完成 240／40 件且逐件入帳，同一完成請求跨實例重送仍只入帳一次。舊節點經新版提交 41 次，小 Project 在混跑期間遇大 Project 積壓仍領件 21 次。大小 Project 送件 p95 分別為 28.50／30.61 ms，E3 checkpoint 的限域積壓為 2 筆。獨立 PostgreSQL 完成還原、舊新歷史讀取與模型解密，RPO 0.648 秒、RTO 5.738 秒。9 條告警規則通過檢查，合成佇列、派工與積壓的觸發及解除通過。正式門檻、告警啟用及站點操作待實機簽認。
+
+#### E5 預算與成本驗收
+
+以隔離 PostgreSQL 執行 `go test -race -count=1 ./internal/gateway -run '^TestPostgresEA5'`。兩個實例競爭同一預算最後一席時只預留一筆。涵蓋重送、取消、送出後失聯、跨週期對回原價目、歷史收據、用量缺漏及 `external` 未知。成本 API 分列各幣別、成功任務費、實測 token、估計成本及未決預留。Chrome 合成成本頁驗證作用域切換、硬上限警示、實測零與未知、鍵盤明細及幣別篩選。[HTTP v1 成本契約](../../contracts/http-v1.md) · [受管模型帳務](../../contracts/agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
+`3e733d3` 把新用量套件納入離線整合及升級演練映像。正式價目、幣別、預算週期、硬上限與供應商模型綁定能保證的計費上界待實機簽認。
 
