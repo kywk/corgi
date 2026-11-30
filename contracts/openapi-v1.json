@@ -1591,6 +1591,233 @@
         }
       }
     },
+    "/v1/admin/company-agents/{agent_id}/evaluation": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/CompanyAgentId"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出 Agent 試跑範圍",
+        "operationId": "getAgentEvaluationOptions",
+        "description": "須有全域平台管理 grant、具名人員身分及 agent.evaluation.read。只回傳目前授權的隔離範圍。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "列出 Agent 試跑範圍。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationOptions"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "取得目前儲存的案例集",
+        "operationId": "getAgentEvaluationSuite",
+        "description": "須有目標 Workspace 的 agent.evaluation.read。空案例集的 suite_revision 可為 0。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "取得目前儲存的案例集。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationSuite"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "儲存新案例集版本",
+        "operationId": "saveAgentEvaluationSuite",
+        "description": "須有目標 Workspace 的 agent.evaluation.read 及 agent.evaluation.run。案例集採完整取代及版本比對。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "儲存新案例集版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationSuite"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/EvaluationConflict"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["expected_suite_revision", "cases"],
+                "properties": {
+                  "expected_suite_revision": {"type": "integer", "minimum": 0},
+                  "cases": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationCase"}, "maxItems": 20}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/quotes": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "預估兩版試跑費用",
+        "operationId": "quoteAgentEvaluation",
+        "description": "須有目標 Workspace 的讀取及執行權限。驗證兩個版本、案例集、工具替身與費率，回傳十分鐘有效的確認權杖。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "預估兩版試跑費用。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationQuote"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/EvaluationConflict"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["suite_revision", "baseline", "candidate"],
+                "properties": {
+                  "suite_revision": {"type": "integer", "minimum": 1},
+                  "baseline": {"$ref": "#/components/schemas/EvaluationVersionRef"},
+                  "candidate": {"$ref": "#/components/schemas/EvaluationVersionRef"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出範圍內的試跑紀錄",
+        "operationId": "listAgentEvaluations",
+        "description": "須有目標 Workspace 的 agent.evaluation.read。由新至舊分頁。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "列出範圍內的試跑紀錄。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["runs"],
+                  "properties": {
+                    "runs": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationRun"}},
+                    "next_before_run_id": {"$ref": "#/components/schemas/Identifier"}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"name": "before_run_id", "in": "query", "required": false, "schema": {"$ref": "#/components/schemas/Identifier"}}
+        ]
+      },
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "確認預估並排入試跑",
+        "operationId": "createAgentEvaluation",
+        "description": "須有目標 Workspace 的讀取及執行權限。已接受的同一權杖回傳原試跑。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "202": {
+            "description": "確認預估並排入試跑。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationRun"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/EvaluationConflict"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["quote_token"],
+                "properties": {"quote_token": {"type": "string", "minLength": 1, "maxLength": 4096}},
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs/{run_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/WorkspaceId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "取得兩版試跑結果與費用",
+        "operationId": "getAgentEvaluation",
+        "description": "須有目標 Workspace 的 agent.evaluation.read。完成或中斷後附逐案例判定、用量、費用與影響估計。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "取得兩版試跑結果與費用。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationDetail"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/company-agents/{agent_id}/revisions": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/CompanyAgentId"}],
       "get": {
@@ -4477,6 +4704,10 @@
           }
         }
       },
+      "EvaluationConflict": {
+        "description": "版本或預估已變更、範圍忙碌，或隔離模型、工具替身與費率未就緒。",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+      },
       "ReleaseConflict": {
         "description": "草稿版本、基準版本或預檢依賴改變，或目前狀態無法執行操作。",
         "headers": {
@@ -6047,6 +6278,265 @@
         },
         "description": "空物件代表全域授權。"
       },
+      "EvaluationOptions": {
+        "type": "object",
+        "required": ["enabled", "scopes"],
+        "properties": {
+          "enabled": {"type": "boolean"},
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["project_id", "workspace_id", "project_name", "workspace_name", "can_run"],
+              "properties": {
+                "project_id": {"$ref": "#/components/schemas/Identifier"},
+                "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+                "project_name": {"type": "string"},
+                "workspace_name": {"type": "string"},
+                "can_run": {"type": "boolean"}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvaluationCase": {
+        "type": "object",
+        "required": ["case_id", "title", "input_kind", "input", "match", "expected"],
+        "properties": {
+          "case_id": {"$ref": "#/components/schemas/Identifier"},
+          "title": {"type": "string", "maxLength": 256},
+          "input_kind": {"type": "string", "enum": ["synthetic", "approved_deidentified"]},
+          "input": {"type": "object", "description": "UTF-8 JSON 物件，最多 16 KiB。"},
+          "match": {"type": "string", "enum": ["contains", "equals"]},
+          "expected": {"type": "string", "maxLength": 2048},
+          "tool_fixtures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["id", "name", "parameters", "response"],
+              "properties": {
+                "id": {"$ref": "#/components/schemas/Identifier"},
+                "name": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,64}$"},
+                "description": {"type": "string", "maxLength": 1024},
+                "parameters": {"type": "object"},
+                "response": {}
+              },
+              "additionalProperties": false
+            },
+            "maxItems": 16
+          }
+        },
+        "additionalProperties": false
+      },
+      "EvaluationSuite": {
+        "type": "object",
+        "required": ["suite_revision", "cases"],
+        "properties": {
+          "suite_id": {"$ref": "#/components/schemas/Identifier"},
+          "suite_revision": {"type": "integer", "minimum": 0},
+          "saved_by": {"$ref": "#/components/schemas/Identifier"},
+          "saved_at": {"type": "string", "format": "date-time"},
+          "cases": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationCase"}, "maxItems": 20}
+        },
+        "additionalProperties": false
+      },
+      "EvaluationVersionRef": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": ["revision"],
+            "properties": {"revision": {"type": "integer", "minimum": 1}},
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": ["draft_id", "draft_version"],
+            "properties": {
+              "draft_id": {"$ref": "#/components/schemas/Identifier"},
+              "draft_version": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "EvaluationBinding": {
+        "type": "object",
+        "required": ["model_id", "model_version", "price_version", "currency", "max_requests", "tool_ids"],
+        "properties": {
+          "revision": {"type": "integer", "minimum": 1},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"type": "integer", "minimum": 1},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_version": {"type": "integer", "minimum": 1},
+          "price_version": {"type": "integer", "minimum": 1},
+          "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+          "max_requests": {"type": "integer", "minimum": 1, "maximum": 8},
+          "tool_ids": {"type": "array", "items": {"$ref": "#/components/schemas/Identifier"}}
+        },
+        "additionalProperties": false
+      },
+      "EvaluationMoney": {
+        "type": "object",
+        "required": ["currency", "amount_minor", "amount_micros"],
+        "properties": {
+          "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+          "amount_minor": {"type": "string", "pattern": "^[0-9]+$"},
+          "amount_micros": {"type": "string", "pattern": "^[0-9]+$"}
+        },
+        "additionalProperties": false
+      },
+      "EvaluationDefinition": {
+        "type": "object",
+        "required": [
+          "target",
+          "suite_id",
+          "suite_revision",
+          "case_count",
+          "policy_version",
+          "baseline",
+          "candidate",
+          "estimated_cost",
+          "cost_ceiling"
+        ],
+        "properties": {
+          "target": {
+            "type": "object",
+            "required": ["agent_id", "project_id", "workspace_id"],
+            "properties": {
+              "agent_id": {"$ref": "#/components/schemas/Identifier"},
+              "project_id": {"$ref": "#/components/schemas/Identifier"},
+              "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+            },
+            "additionalProperties": false
+          },
+          "suite_id": {"$ref": "#/components/schemas/Identifier"},
+          "suite_revision": {"type": "integer", "minimum": 1},
+          "case_count": {"type": "integer", "minimum": 1, "maximum": 20},
+          "policy_version": {"type": "integer", "minimum": 1},
+          "baseline": {"$ref": "#/components/schemas/EvaluationBinding"},
+          "candidate": {"$ref": "#/components/schemas/EvaluationBinding"},
+          "estimated_cost": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationMoney"}},
+          "cost_ceiling": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationMoney"}}
+        }
+      },
+      "EvaluationQuote": {
+        "allOf": [
+          {"$ref": "#/components/schemas/EvaluationDefinition"},
+          {
+            "type": "object",
+            "required": ["quote_token", "expires_at"],
+            "properties": {
+              "quote_token": {"type": "string", "minLength": 1, "maxLength": 4096},
+              "expires_at": {"type": "string", "format": "date-time"}
+            }
+          }
+        ]
+      },
+      "EvaluationRun": {
+        "allOf": [
+          {"$ref": "#/components/schemas/EvaluationDefinition"},
+          {
+            "type": "object",
+            "required": ["run_id", "execution_kind", "requested_by", "status", "created_at", "expires_at"],
+            "properties": {
+              "run_id": {"$ref": "#/components/schemas/Identifier"},
+              "execution_kind": {"const": "evaluation"},
+              "requested_by": {"$ref": "#/components/schemas/Identifier"},
+              "status": {"type": "string", "enum": ["queued", "running", "completed", "interrupted"]},
+              "created_at": {"type": "string", "format": "date-time"},
+              "finished_at": {"type": "string", "format": "date-time"},
+              "expires_at": {"type": "string", "format": "date-time"}
+            }
+          }
+        ]
+      },
+      "EvaluationAccounting": {
+        "type": "object",
+        "required": ["calls", "unknown_calls", "input_tokens", "output_tokens", "estimated_cost"],
+        "properties": {
+          "calls": {"type": "integer", "minimum": 0},
+          "unknown_calls": {"type": "integer", "minimum": 0},
+          "input_tokens": {"type": ["string", "null"], "pattern": "^[0-9]+$"},
+          "output_tokens": {"type": ["string", "null"], "pattern": "^[0-9]+$"},
+          "estimated_cost": {"oneOf": [{"$ref": "#/components/schemas/EvaluationMoney"}, {"type": "null"}]},
+          "known_cost": {"$ref": "#/components/schemas/EvaluationMoney"},
+          "pending_cost_ceiling": {"$ref": "#/components/schemas/EvaluationMoney"}
+        }
+      },
+      "EvaluationSideResult": {
+        "type": "object",
+        "required": ["outcome", "reason_code", "accounting"],
+        "properties": {
+          "outcome": {"type": "string", "enum": ["passed", "failed", "skipped", "error"]},
+          "reason_code": {"type": "string"},
+          "summary": {"type": "string"},
+          "accounting": {"$ref": "#/components/schemas/EvaluationAccounting"}
+        },
+        "additionalProperties": false
+      },
+      "EvaluationDetail": {
+        "allOf": [
+          {"$ref": "#/components/schemas/EvaluationRun"},
+          {
+            "type": "object",
+            "required": ["content_expired"],
+            "properties": {
+              "content_expired": {"type": "boolean"},
+              "cases": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["case_id", "baseline", "candidate"],
+                  "properties": {
+                    "case_id": {"$ref": "#/components/schemas/Identifier"},
+                    "title": {"type": "string"},
+                    "match": {"type": "string", "enum": ["contains", "equals"]},
+                    "expected": {"type": "string"},
+                    "baseline": {"$ref": "#/components/schemas/EvaluationSideResult"},
+                    "candidate": {"$ref": "#/components/schemas/EvaluationSideResult"}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "costs": {
+                "type": "array",
+                "items": {
+                  "allOf": [
+                    {"$ref": "#/components/schemas/EvaluationAccounting"},
+                    {
+                      "type": "object",
+                      "required": ["currency"],
+                      "properties": {"currency": {"type": "string", "pattern": "^[A-Z]{3}$"}}
+                    }
+                  ]
+                }
+              },
+              "estimated_impact": {
+                "type": "object",
+                "required": [
+                  "comparable_cases",
+                  "missing_cases",
+                  "improved_cases",
+                  "regressed_cases",
+                  "unchanged_cases",
+                  "computed_at"
+                ],
+                "properties": {
+                  "comparable_cases": {"type": "integer", "minimum": 0},
+                  "missing_cases": {"type": "integer", "minimum": 0},
+                  "improved_cases": {"type": "integer", "minimum": 0},
+                  "regressed_cases": {"type": "integer", "minimum": 0},
+                  "unchanged_cases": {"type": "integer", "minimum": 0},
+                  "computed_at": {"type": "string", "format": "date-time"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
       "AdminGrant": {
         "type": "object",
         "additionalProperties": false,
@@ -6057,7 +6547,7 @@
           "permissions": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit"]}
+            "items": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit", "agent.evaluation.read", "agent.evaluation.run"]}
           }
         }
       },
@@ -6068,7 +6558,7 @@
         "properties": {
           "role": {"$ref": "#/components/schemas/AdminRole"},
           "scope": {"$ref": "#/components/schemas/AdminScope"},
-          "permission": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit"]},
+          "permission": {"type": "string", "enum": ["audit.export", "workflow.approve", "agent.lifecycle.read", "agent.lifecycle.edit", "agent.evaluation.read", "agent.evaluation.run"]},
           "revoked": {"type": "boolean"}
         }
       },

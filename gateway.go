@@ -61,6 +61,8 @@ const (
 	PermissionAgentLifecycleEdit = core.PermissionAgentLifecycleEdit
 	A2APath                      = core.A2APath
 	A2AAgentCardPath             = core.A2AAgentCardPath
+	PermissionEvaluationRead     = core.PermissionEvaluationRead
+	PermissionEvaluationRun      = core.PermissionEvaluationRun
 )
 
 // Open migrates the configured database and starts lease expiration.

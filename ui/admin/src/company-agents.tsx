@@ -23,9 +23,10 @@ const positiveInteger = { inputMode: 'numeric', pattern: '[0-9]{1,19}', maxLengt
 
 type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
 
-export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, showTaskHistory, onAccessLost }: {
+export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, showTaskHistory, onAccessLost, evaluation }: {
   client: AdminClient; checkRelease?: (id: string, signal: AbortSignal) => Promise<boolean>;
   selectedId?: string; summary?: ReactNode; showTaskHistory?: boolean; onAccessLost?: () => void;
+  evaluation?: (agent: string) => ReactNode;
 }) {
   const resource = useAdminRead(client.companyAgents);
   const selectedAgent = resource.data?.find(agent => agent.id === selectedId);
@@ -94,10 +95,13 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
     </Panel> : null}
     {message ? <p className="admin-success" role="status">{message}</p> : null}
     <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selectedAgent?.name}
-      detail={selectedAgent ? <CompanyAgentSummary agent={selectedAgent} action={<>
+      detail={selectedAgent ? <>
+        <CompanyAgentSummary agent={selectedAgent} action={<>
         <Button disabled={locked} onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>
         {showTaskHistory ? <a href={agentTaskHistoryHref(selectedAgent.id)}>查看任務快照</a> : null}
       </>} />
+        {evaluation ? <Panel title="測試案例與版本試跑">{evaluation(selectedAgent.id)}</Panel> : null}
+      </>
         : resource.data ? <p>目前找不到這個 Agent。</p> : <ReadFeedback resource={resource} label="公司 Agent" />}
       list={<>
         <ReadFeedback resource={resource} label="公司 Agent" />
