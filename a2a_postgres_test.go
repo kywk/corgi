@@ -111,19 +111,34 @@ func TestPostgresA2A(t *testing.T) {
 	f.a2aResult(200, -32004, alice, "alice", "SubscribeToTask", get(nativeID))
 	f.a2aResult(200, -32001, alice, "alice", "GetTask", get(nativeID))
 	f.a2aResult(200, -32005, alice, "alice", "SendMessage", a2aTestMessage("file", "", "", `[{"url":"https://example.test/file"}]`))
+	for _, test := range []struct{ method, params string }{
+		{"ListTasks", `{"context_id":"ctx-a","contextId":"ctx-b"}`},
+		{"ListTasks", `{"page_size":1,"page_size":1}`},
+		{"ListTasks", `{"unknown_field":1}`},
+		{"SendMessage", `{"message":{"message_id":"dup","messageId":"dup","role":"ROLE_USER","parts":[{"text":"x"}]},"configuration":{"return_immediately":true}}`},
+		{"SendMessage", `{"message":{"message_id":"dup-config","role":"ROLE_USER","parts":[{"text":"x"}]},"configuration":{"return_immediately":true,"returnImmediately":true}}`},
+		{"SendMessage", `{"message":{"message_id":"dup-part","role":"ROLE_USER","parts":[{"text":"x","media_type":"text/plain","mediaType":"text/plain"}]},"configuration":{"return_immediately":true}}`},
+	} {
+		f.a2aResult(200, -32602, alice, "alice", test.method, json.RawMessage(test.params))
+	}
 
-	const parts = `[{"text":"start"},{"data":{"a":1,"b":2}}]`
+	const parts = `[{"text":"start"},{"data":{"a":1,"b":2,"contextId":"camel","context_id":"proto"}}]`
 	firstMessage := a2aTestMessage("first", "", "", parts)
 	type sendResult struct{ Task a2aTask }
 	first := unpack[sendResult](t, f.a2aResult(200, 0, alice, "alice", "SendMessage", firstMessage)).Task
 	if first.ID == "" || first.ID == nativeID || first.ContextID == "" || first.Status.State != "TASK_STATE_SUBMITTED" {
 		t.Fatalf("incorrect submitted task: %+v", first)
 	}
-	slashReply := f.a2aResult(200, 0, alice, "alice", "GetTask", get(first.ID), func(r *http.Request) { r.URL.Path += "/" })
+	slashReply := f.a2aResult(200, 0, alice, "alice", "GetTask", map[string]any{"id": first.ID, "history_length": 0},
+		func(r *http.Request) { r.URL.Path += "/" })
 	if task := unpack[a2aTask](t, slashReply); task.ID != first.ID {
 		t.Fatalf("trailing slash did not reach the same RPC: %+v", task)
 	}
-	replayMessage := a2aTestMessage("first", "", "", `[{"text":"start"},{"data":{"b":2,"a":1}}]`)
+	replayMessage := json.RawMessage(`{
+		"message":{"message_id":"first","role":"ROLE_USER","parts":[{"text":"start","media_type":"text/plain"},
+			{"data":{"context_id":"proto","contextId":"camel","b":2,"a":1}}]},
+		"configuration":{"return_immediately":true,"history_length":0,"accepted_output_modes":["application/json"]}
+	}`)
 	replay := unpack[sendResult](t, f.a2aResult(200, 0, "", "", "SendMessage", replayMessage)).Task
 	if replay.ID != first.ID || replay.ContextID != first.ContextID {
 		t.Fatalf("A2A replay through trusted host identity changed task or context: %+v", replay)
@@ -153,9 +168,14 @@ func TestPostgresA2A(t *testing.T) {
 		page.Tasks[0].ID != second.ID || page.Tasks[0].Artifacts != nil {
 		t.Fatalf("incorrect first page: %+v", page)
 	}
-	pageArgs["pageToken"], pageArgs["includeArtifacts"] = page.NextPageToken, true
-	f.a2aResult(200, -32602, alice, "bob", "ListTasks", pageArgs)
-	page = unpack[a2aListResponse](t, f.a2aResult(200, 0, alice, "alice", "ListTasks", pageArgs))
+	protoPage := map[string]any{"context_id": first.ContextID, "page_size": 1, "status": "TASK_STATE_SUBMITTED",
+		"page_token": page.NextPageToken, "include_artifacts": true}
+	f.a2aResult(200, -32602, alice, "bob", "ListTasks", protoPage)
+	pageResult := f.a2aResult(200, 0, alice, "alice", "ListTasks", protoPage)
+	if !bytes.Contains(pageResult.body, []byte(`"nextPageToken":""`)) || !bytes.Contains(pageResult.body, []byte(`"contextId":`)) {
+		t.Fatalf("A2A response used noncanonical field names: %s", pageResult.body)
+	}
+	page = unpack[a2aListResponse](t, pageResult)
 	if page.TotalSize != 2 || page.NextPageToken != "" || len(page.Tasks) != 1 || page.Tasks[0].ID != first.ID ||
 		page.Tasks[0].Artifacts == nil || len(*page.Tasks[0].Artifacts) != 0 {
 		t.Fatalf("incorrect final page: %+v", page)
@@ -190,8 +210,10 @@ func TestPostgresA2A(t *testing.T) {
 	checkResult("TASK_STATE_INPUT_REQUIRED", "ref:question", f.a2aResult(200, 0, alice, "alice", "GetTask", get(first.ID)))
 	f.a2aResult(200, -32602, alice, "alice", "SendMessage", a2aTestMessage("reply", first.ID, bob.ContextID, parts))
 
-	followUp := a2aTestMessage("reply", first.ID, "", `[{"data":{"choice":"yes"}}]`)
-	delete(followUp, "configuration")
+	followUp := map[string]any{"message": map[string]any{
+		"message_id": "reply", "task_id": first.ID, "role": "ROLE_USER", "reference_task_ids": []string{second.ID},
+		"parts": json.RawMessage(`[{"data":{"choice":"yes"}}]`),
+	}}
 	type callResult struct {
 		response wireResponse
 		err      error
@@ -217,7 +239,7 @@ func TestPostgresA2A(t *testing.T) {
 	}
 	resumed := claim(first.ID, "resume")
 	if resumed.AttemptID == initial.AttemptID || resumed.PriorResultRef != "ref:question" ||
-		string(resumed.ResumeInput) != `{"parts":[{"data":{"choice":"yes"}}]}` {
+		string(resumed.ResumeInput) != `{"parts":[{"data":{"choice":"yes"}}],"referenceTaskIds":["`+second.ID+`"]}` {
 		t.Fatalf("follow-up input did not reach the new attempt: %+v %s", resumed, resumed.ResumeInput)
 	}
 	f.finish(200, node, worker, resumed, "succeeded", "ref:answer")
@@ -228,7 +250,7 @@ func TestPostgresA2A(t *testing.T) {
 	result := unpack[struct{ Task json.RawMessage }](t, checkA2AReply(t, got.response, 200, 0))
 	checkResult("TASK_STATE_COMPLETED", "ref:answer", wireResponse{200, result.Task})
 	completed := unpack[a2aListResponse](t, f.a2aResult(200, 0, alice, "alice", "ListTasks", map[string]any{
-		"status": "TASK_STATE_COMPLETED", "statusTimestampAfter": resumed.ExpiresAt.Add(-f.config.LeaseTTL), "includeArtifacts": true,
+		"status": "TASK_STATE_COMPLETED", "status_timestamp_after": resumed.ExpiresAt.Add(-f.config.LeaseTTL), "includeArtifacts": true,
 	}))
 	if completed.TotalSize != 1 || len(completed.Tasks) != 1 || completed.Tasks[0].ID != first.ID || completed.Tasks[0].Artifacts == nil {
 		t.Fatalf("completed task or artifact missing from filtered list: %+v", completed)
