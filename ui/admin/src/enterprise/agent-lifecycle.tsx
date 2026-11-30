@@ -1,7 +1,6 @@
 import { StatusBadge } from '@agent-gateway/ui';
-import type { AdminScope } from '../api';
 import { DateTime, Panel } from '../components';
-import { releaseReadinessLabel } from './model';
+import { releaseAffectedWorkspaces, releaseReadinessLabel } from './model';
 import type { AgentLifecycleFixture, ReleaseDraft } from './model';
 import './agent-lifecycle.css';
 
@@ -10,7 +9,8 @@ export type AgentLifecycleSource = { kind: 'live' } | { kind: 'fixture'; data?: 
 type DisableImpactProps = {
   draft?: ReleaseDraft;
   currentRevision?: number;
-  impactRead?: 'loading' | 'failed';
+  impactRead?: 'loading' | 'failed' | 'preflight-failed';
+  recheck?: boolean;
 };
 
 export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSource } & DisableImpactProps) {
@@ -40,17 +40,13 @@ export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSo
   </Panel>;
 }
 
-function workspaceKey({ project_id, workspace_id }: AdminScope) {
-  return project_id && workspace_id ? `${project_id}/${workspace_id}` : undefined;
-}
-
-function DisableImpact({ draft, currentRevision, impactRead }: DisableImpactProps) {
+function DisableImpact({ draft, currentRevision, impactRead, recheck }: DisableImpactProps) {
   if (impactRead === 'failed') return <p className="ag-hint">無法讀取停用影響。請重試草稿或發布歷程的讀取。</p>;
+  if (impactRead === 'preflight-failed') return <p className="ag-hint">停用預檢未完成。請確認發布狀態後重新執行預檢差異。</p>;
   if (impactRead === 'loading') return <p className="ag-hint">正在讀取草稿與發布版本…</p>;
 
   const proof = draft?.preflight;
-  if (!draft || draft.state === 'published' || !proof || proof.draft_id !== draft.draft_id ||
-      proof.draft_version !== draft.draft_version || proof.base_revision !== draft.base_revision ||
+  if (!draft || draft.state === 'published' || !proof ||
       !proof.changes?.some(change => change.field === 'enabled' && change.before === true && change.after === false)) {
     return <p className="ag-hint">請在停用草稿執行「預檢差異」，以查看受影響的 Workspace。</p>;
   }
@@ -58,10 +54,12 @@ function DisableImpact({ draft, currentRevision, impactRead }: DisableImpactProp
   if (proof.base_revision !== currentRevision) {
     return <p className="ag-hint">草稿基準已過期。更新基準後，請重新執行預檢差異。</p>;
   }
+  if (recheck || proof.draft_id !== draft.draft_id || proof.draft_version !== draft.draft_version || proof.base_revision !== draft.base_revision) {
+    return <p className="ag-hint">停用預檢已過期。請重新執行預檢差異。</p>;
+  }
 
-  const keys = Array.isArray(proof.affected_workspaces) ? proof.affected_workspaces.map(workspaceKey) : undefined;
-  const affected = keys?.every(key => key !== undefined) ? [...new Set(keys)] : undefined;
-  const checks = new Map(proof.workspace_checks?.map(check => [workspaceKey(check), check] as const));
+  const affected = releaseAffectedWorkspaces(proof.affected_workspaces);
+  const checks = new Map(proof.workspace_checks?.map(check => [`${check.project_id}/${check.workspace_id}`, check] as const));
 
   return <>
     <p className="ag-hint">發布預檢 · 基準版本 {proof.base_revision} · 草稿第 {proof.draft_version} 版
@@ -73,11 +71,14 @@ function DisableImpact({ draft, currentRevision, impactRead }: DisableImpactProp
         <p>本次預檢列出 <strong>{affected.length}</strong> 個受影響的 Workspace。</p>
         <details className="admin-details">
           <summary>檢視受影響的 Workspace</summary>
-          <ul className="enterprise-events">{affected.map(key => {
+          <ul className="enterprise-events">{affected.map(scope => {
+            const key = `${scope.project_id}/${scope.workspace_id}` as const;
             const check = checks.get(key);
+            const reasons = [check?.before?.reason_code && `目前 ${releaseReadinessLabel(check.before.reason_code)}`,
+              check?.after?.reason_code && `停用後 ${releaseReadinessLabel(check.after.reason_code)}`].filter(Boolean);
             return <li key={key}>
               <code>{key}</code>
-              {check ? <p>目前 {releaseReadinessLabel(check.before.reason_code)} · 停用後 {releaseReadinessLabel(check.after.reason_code)}</p>
+              {reasons.length ? <p>{reasons.join(' · ')}</p>
                 : <p className="ag-hint">此 Workspace 未回報檢查結果。</p>}
             </li>;
           })}</ul>
