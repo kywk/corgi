@@ -1,0 +1,3 @@
+[mcp_servers.corgi-worker]
+command = "/bin/sh"
+args = ["/absolute/path/to/corgi/examples/worker-mcp/launch.sh", "/absolute/path/to/worker-mcp", "/absolute/path/to/node.json", "/absolute/path/to/node.env"]
