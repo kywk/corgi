@@ -1,10 +1,36 @@
 # Corgi
 
-Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務、執行節點、工具授權與共享席位。外部 Agent 可透過 A2A 委派任務，受管 Worker 可透過領域 callback 或 MCP 使用工具。
+Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Agent 目錄管理執行設定，並將 Agent 分配給各 Project 的 Workspace。宿主以穩定的 Agent ID 送件，Gateway 負責排程、工具授權、模型額度與任務費率。外部 Agent 可透過 A2A 委派任務，Worker 可透過領域 callback 或 MCP 使用工具。
 
 - Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)
 - 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
-- 升級現有部署或 Go 宿主：[升級指南](docs/migration-agent-interop.md)
+- 公司 Agent 上線與回復：[消費端切換指南](contracts/http-v1.md#升級與回復)
+
+## 消費端快速入門
+
+先由平台管理者建立 `notes-summary`、分配給目標 Project 的 `qa` Workspace，並為該 Workspace 核發 Project key。受管 Agent 另需完成 Project 模型設定及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-workspace-分配)
+
+在宿主後端設定 `CORGI_PROJECT_KEY` 與已驗證的原使用者 `CORGI_USER_ID`。從探索回應的 `agents[].id` 取得送件用的 `agent_id`。
+
+```sh
+CORGI_URL='http://127.0.0.1:8080'
+corgi_api() {
+  curl -fsS -H "Authorization: Bearer $CORGI_PROJECT_KEY" \
+    -H "X-Gateway-User-ID: $CORGI_USER_ID" "$@"
+}
+
+corgi_api "$CORGI_URL/v1/agents?workspace_id=qa"
+corgi_api "$CORGI_URL/v1/tasks" -H 'Content-Type: application/json' \
+  --data '{"workspace_id":"qa","agent_id":"notes-summary","input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}'
+```
+
+從 `202 Accepted` 回應取得 `task_id`，代入下列指令。送件回應若遺失，以同一使用者和原內容重送即可取回原 `task_id`。每筆新工作使用新的 `idempotency_key`。平台可以在維持同一 Agent ID 的情況下更換模型或節點。
+
+```sh
+corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
+```
+
+任務成功後，宿主依原使用者權限用 `result_ref` 讀取領域結果。需要 A2A 時，由部署者在 Gateway 設定相同的 Agent ID。[HTTP 消費契約](contracts/http-v1.md#消費端) · [A2A 設定](contracts/a2a.md#設定)
 
 ## 啟動獨立服務
 
@@ -23,11 +49,11 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務
 
 安裝時可用 `openssl rand -hex 32` 產生管理憑證，並用 `openssl rand -base64 32` 產生加密金鑰。重啟使用原資料庫與加密金鑰。更換管理憑證會使舊的管理 session 失效。
 
-以管理 API 建立 Project、綁定 Workspace、套用政策，再核發消費端及節點各自的憑證。節點報到後可領取能力、模型及資源池均符合的任務。模型設定包含指定的 Chat Completions URL、供應商模型名與憑證。管理 API 回傳憑證設定狀態。
+以管理 API 建立 Project、綁定 Workspace、套用政策、分配公司 Agent，再核發消費端及節點各自的憑證。節點報到後可領取能力、模型及資源池均符合的任務。`gateway` 路由的模型設定包含指定的 Chat Completions URL、供應商模型名與憑證。管理 API 回傳憑證設定狀態。
 
 ## 自治宿主
 
-宿主使用 `gateway.Open(ctx, gateway.Config{...})` 開啟資料庫與遷移，將 `app.Handler()` 掛到 `/v1/`，並於關閉時呼叫 `app.Close()`。透過 `gateway.IdentityProvider` 可將宿主驗證完成的使用者及 Workspace 傳給 Gateway。宿主可用平台管理角色做本地初始化，再接上自己的執行節點與領域工具。
+宿主使用 `gateway.Open(ctx, gateway.Config{...})` 開啟資料庫與遷移，將 `app.Handler()` 掛到 `/v1/`，並於關閉時呼叫 `app.Close()`。宿主可透過 `gateway.IdentityProvider` 傳入驗證後的身分。內嵌範例透過平台管理身分完成本地初始化，再以 Workspace 的 Project key 與原使用者送件並查詢。[自治範例](examples/embedded/README.md)
 
 ## 驗證
 

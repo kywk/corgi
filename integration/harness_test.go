@@ -216,8 +216,8 @@ func (p *gatewayProxy) count(path string, status int) int {
 }
 
 type project struct {
-	id, pool string
-	consumer api
+	id, pool  string
+	consumers map[string]api
 }
 
 func (h harness) setUpProject(t *testing.T, id, pool string, workspaces, tools []string) project {
@@ -231,10 +231,36 @@ func (h harness) setUpProject(t *testing.T, id, pool string, workspaces, tools [
 	}
 	path := "/v1/admin/projects/" + id
 	h.admin.want(t, 201, "POST", "/v1/admin/projects", object{"id": id, "name": id, "limits": policy, "policy": policy})
+	consumers := make(map[string]api, len(workspaces))
 	for _, ws := range workspaces {
 		h.admin.want(t, 200, "PUT", path+"/workspaces/"+ws, object{"name": ws, "enabled": true})
+		consumers[ws] = h.projectKey(t, id, ws)
 	}
-	return project{id, pool, h.projectKey(t, id, workspaces...)}
+	return project{id, pool, consumers}
+}
+
+const companyAgentsPath = "/v1/admin/company-agents"
+
+func (h harness) createAgent(t *testing.T, id, route, model string, tools []string, pricing object) {
+	t.Helper()
+	requests := 0
+	if model != "" {
+		requests = 1
+	}
+	if pricing == nil {
+		pricing = object{"kind": "free", "amount_minor": 0, "currency": ""}
+	}
+	h.admin.want(t, 201, "POST", companyAgentsPath, object{
+		"id": id, "name": id, "enabled": true, "capability": capability,
+		"model_id": model, "model_route": route, "model_requests": requests,
+		"tools": append([]string{}, tools...), "harness": "", "skills": []string{}, "pricing": pricing,
+	})
+}
+
+func (h harness) assignAgent(t *testing.T, p project, ws, id string) {
+	t.Helper()
+	path := "/v1/admin/projects/" + p.id + "/workspaces/" + ws + "/agents/" + id
+	h.admin.want(t, 200, "PUT", path, object{"allow_project_customization": false})
 }
 
 func (h harness) configureDirectModel(t *testing.T, projectID string) {
@@ -244,11 +270,11 @@ func (h harness) configureDirectModel(t *testing.T, projectID string) {
 	})
 }
 
-func (h harness) projectKey(t *testing.T, id string, workspaces ...string) api {
+func (h harness) projectKey(t *testing.T, id, ws string) api {
 	t.Helper()
 	consumer := h.admin
 	consumer.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/projects/"+id+"/keys", object{
-		"name": "n6-fixture", "workspace_ids": workspaces,
+		"name": "n6-fixture", "workspace_ids": []string{ws},
 	})).Token
 	if consumer.token == "" {
 		t.Fatal("Gateway gave no project key")
@@ -278,6 +304,7 @@ type task struct {
 	Project   string `json:"project_id"`
 	Workspace string `json:"workspace_id"`
 	User      string `json:"user_id"`
+	AgentID   string `json:"agent_id"`
 	Status    string `json:"status"`
 	Reason    string `json:"reason_code"`
 	ResultRef string `json:"result_ref"`
@@ -288,18 +315,15 @@ type task struct {
 	} `json:"attempt"`
 }
 
-func (p project) submit(t *testing.T, id, ws string, managed bool, tools ...string) string {
+func taskRequest(key, ws, agentID string) object {
+	return object{
+		"workspace_id": ws, "agent_id": agentID, "input": object{"note_id": "welcome", "case": key}, "idempotency_key": key,
+	}
+}
+
+func (p project) submit(t *testing.T, key, ws, agentID string) string {
 	t.Helper()
-	in := object{
-		"workspace_id": ws, "capability": capability, "input": object{"note_id": "welcome", "case": id}, "idempotency_key": id,
-	}
-	if managed {
-		in["model_id"], in["model_requests"] = modelID, 1
-	}
-	if len(tools) > 0 {
-		in["tools"] = tools
-	}
-	id = readJSON[task](t, p.consumer.want(t, 202, "POST", "/v1/tasks", in)).ID
+	id := readJSON[task](t, p.consumers[ws].want(t, 202, "POST", "/v1/tasks", taskRequest(key, ws, agentID))).ID
 	if id == "" {
 		t.Fatal("Gateway gave no task ID")
 	}
@@ -308,7 +332,12 @@ func (p project) submit(t *testing.T, id, ws string, managed bool, tools ...stri
 
 func (p project) task(t *testing.T, id string) task {
 	t.Helper()
-	return readJSON[task](t, p.consumer.want(t, 200, "GET", "/v1/tasks/"+id, nil))
+	return p.taskIn(t, workspace, id)
+}
+
+func (p project) taskIn(t *testing.T, ws, id string) task {
+	t.Helper()
+	return readJSON[task](t, p.consumers[ws].want(t, 200, "GET", "/v1/tasks/"+id, nil))
 }
 
 func (p project) waitForTask(t *testing.T, id, status string) task {
