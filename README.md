@@ -40,3 +40,5 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務
 ## 執行節點開發規劃
 
 外部 Agent Worker、節點直連模型與獨立部署的規劃見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
+
+部署前可依[執行架構與模型出口](docs/architecture/execution.md)選擇 Gateway、本機或 DMZ 的連線方式，並確認各端需要持有的憑證。

@@ -7,7 +7,7 @@
 | 工作 | 前置 | 實作順序與完成條件 | 驗收 | 狀態 |
 | --- | --- | --- | --- | --- |
 | N0 契約 | 無 | 固定角色與路由能力、節點配置、受管呼叫預留與結算、MCP 工具輸入輸出及錯誤範例；核對舊節點升級行為。 | A2、A3、A5 的[節點契約案例](../../contracts/agent-nodes-v1.md#舊節點升級與契約案例)及 A4 的 [Worker MCP 案例](../../contracts/worker-mcp-v1.md#錯誤與驗收範例) | 契約完成 |
-| N1 測試獨立化 | 無 | 追查測試目標與所有執行相依，移除 Whippet 測試或耦合，建立 Corgi 自有 Playwright 安裝與執行入口，保留現有 smoke 涵蓋率。 | A1 | 待辦 |
+| N1 測試獨立化 | 無 | 追查測試目標與所有執行相依，移除 Whippet 測試或耦合，建立 Corgi 自有 Playwright 安裝與執行入口，保留現有 smoke 涵蓋率。 | A1 | 已通過 |
 | N2 節點模型出口 | N0 | 核心完成排程限制及受管用量交易；runtime 串接節點直連，驗證斷線對帳與既有 Gateway 路徑。 | A2、A3 | 待辦 |
 | N3 外部 Worker | N0 | 實作轉接器、共用 Skill、三種 Agent 接線範例；以模擬任務先驗租約與拒絕，再接真實 Gateway。 | A4 | 待辦 |
 | N4 獨立部署 | N2 | 交付兩個角色的啟動腳本、設定樣板、指南與 lab-masa 操作程序；逐一走讀首次建立及重啟。 | A5 | 待辦 |
@@ -21,3 +21,5 @@
 - 以 `8431f17` 為基線核對目前節點報到、Gateway 模型請求、租約回收及舊設定的行為。
 - macOS arm64、Go 1.23.12 執行 `go test -count=1 -v ./...` 通過，包含 HTTP v1 路由覆蓋、runtime 租約對帳及既有 MCP 測試。環境未設定 `GATEWAY_TEST_DATABASE_URL`，PostgreSQL 測試依既有條件跳過。
 - 16 組 JSON 範例通過解析及交叉檢查，包含 provider 請求摘要、放行與結算收據、MCP 回應封包與 Project／Workspace 範圍。A2–A5 的程式與部署驗收證據於後續工作登記。
+
+N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrome 執行 Playwright，結果為 Gateway UI smoke passed。整合 N0 校訂後，使用同一測試資料庫執行 go test -race -count=1 ./... 通過。
