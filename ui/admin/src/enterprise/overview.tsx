@@ -107,11 +107,19 @@ function Filters({ window, agent, currency, agents, apply, reset, observedAt }: 
   </search>;
 }
 
-function Waiting({ tasks, unavailable }: { tasks: OverviewTasks; unavailable?: boolean }) {
+function firstWaitText(tasks: OverviewTasks, unavailable = false) {
   const { p95_ms: p95, sample_count: samples, missing_sample_count: missing } = tasks.first_wait;
+  return {
+    value: p95 !== null ? duration(p95) : unavailable || missing > 0 ? '未知' : '尚無樣本',
+    samples: `${number.format(samples)} 筆有效樣本${missing > 0 ? ` · ${number.format(missing)} 筆缺時間` : ''}`,
+  };
+}
+
+function Waiting({ tasks }: { tasks: OverviewTasks }) {
+  const wait = firstWaitText(tasks);
   return <>
-    <span>{p95 === null ? unavailable || missing > 0 ? '未知' : '尚無樣本' : duration(p95)}</span>
-    <small>{number.format(samples)} 筆有效樣本{missing > 0 ? ` · ${number.format(missing)} 筆缺時間` : ''}</small>
+    <span>{wait.value}</span>
+    <small>{wait.samples}</small>
   </>;
 }
 
@@ -141,9 +149,8 @@ function Metrics({ current, previous, taskValue }: {
     : coverage && currentRate !== null
       ? `前期 ${rate.format(previousRate)} · ${signedNumber.format((currentRate - previousRate) * 100)} 個百分點`
       : `前期 ${rate.format(previousRate)}`;
-  const wait = now.first_wait;
-  const priorWait = prior.first_wait;
-  const waitUnavailable = current.availability.first_wait === 'unavailable';
+  const wait = firstWaitText(now, current.availability.first_wait === 'unavailable');
+  const priorWait = firstWaitText(prior, previous.availability.first_wait === 'unavailable');
   return <dl className="overview-kpis" aria-label="本期指標與等長前期比較">
     <div><dt>任務量（件）</dt><dd>
       <span className="overview-kpi-value" data-text={!known || undefined}>{taskValue}</span>
@@ -165,16 +172,11 @@ function Metrics({ current, previous, taskValue }: {
       <small>{compare(now.active_workspaces, prior.active_workspaces, '個')}</small>
     </dd></div>
     <div><dt>首次等待 P95</dt><dd>
-      <div className="overview-kpi-value" data-text={wait.p95_ms === null || undefined}>
-        {wait.p95_ms === null ? waitUnavailable ? '未知' : '尚無樣本' : duration(wait.p95_ms)}
+      <div className="overview-kpi-value" data-text={now.first_wait.p95_ms === null || undefined}>
+        {wait.value}
       </div>
-      <small>{number.format(wait.sample_count)} 筆有效樣本
-        {wait.missing_sample_count > 0 ? ` · ${number.format(wait.missing_sample_count)} 筆缺時間` : null}
-      </small>
-      <small>前期 {priorWait.p95_ms === null ? previous.availability.first_wait === 'unavailable' ? '未知' : '尚無樣本'
-        : duration(priorWait.p95_ms)} · {number.format(priorWait.sample_count)} 筆有效樣本
-        {priorWait.missing_sample_count > 0 ? ` · ${number.format(priorWait.missing_sample_count)} 筆缺時間` : null}
-      </small>
+      <small>{wait.samples}</small>
+      <small>前期 {priorWait.value} · {priorWait.samples}</small>
     </dd></div>
   </dl>;
 }

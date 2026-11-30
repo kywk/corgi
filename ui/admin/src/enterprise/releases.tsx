@@ -260,7 +260,7 @@ export function GovernedCatalog({ catalog, governance, route, session, lifecycle
   const owner = sessionKey(session);
   const releaseKey = route.id ? releaseView(route.query) ?? 'release' : undefined;
   const lifecycle: AgentLifecycleSource = lifecycleFixtures ? { kind: 'fixture', data: lifecycleFixtures.get(selectedId) } : { kind: 'live' };
-  const createAction = named && !create ? <a className="button primary"
+  const createAction = named && !create ? <a className={`button ${selectedId ? 'secondary' : 'primary'}`}
     href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined;
 
   if (denied) return null;
@@ -350,7 +350,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
           }} release={{ reason: draft?.change_reason_code }} onCancel={onCancel} onSave={(customization, reason) => onSave({
             settings: { allow_project_customization: selected.allow_project_customization, customization }, change_reason_code: reason,
           })} /> : undefined} /> : undefined}
-      listActions={canAssign ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
+      listActions={canAssign ? <Button compact variant={selectedId ? 'secondary' : 'primary'} onClick={() => setChoosing(!choosing)}
         aria-expanded={choosing}>分配公司 Agent</Button> : undefined}
       listIntro={choosing && canAssign ? <div className="ag-panel-body">
         <AdminForm title="選擇要分配的公司 Agent" submit="開啟分配草稿" focusOnMount onCancel={() => setChoosing(false)}
@@ -486,7 +486,6 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
       <ReleaseScope target={target} />
     </header>
     <ReadFeedback resource={versions} label="發布歷程" />
-    {!viewingDraft && lifecycle ? <AgentLifecycle source={lifecycle} /> : null}
     {viewingDraft ? <DraftFlow lifecycle={lifecycle} key={selectedDraft ?? creating} id={selectedDraft}
       target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove}
       canWrite={canWrite} current={current} baseReady={baseReady} versionRead={versions.error ? 'failed' : versions.loading ? 'loading' : undefined}
@@ -560,6 +559,7 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
         </div>
       </Panel>
     </div>
+    {!viewingDraft && lifecycle ? <AgentLifecycle source={lifecycle} /> : null}
   </div>;
 }
 
@@ -797,8 +797,6 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
       <Button compact variant="quiet" disabled={operation.busy || creation.action.busy} onClick={onClose}>返回發布草稿</Button>
     </header>
     <ReadFeedback resource={resource} label="草稿" />
-    {lifecycle ? <AgentLifecycle source={lifecycle} draft={draft} currentRevision={baseReady ? base : undefined}
-      impactRead={impactRead} recheck={recheck || operation.issue?.recovery === 'conflict'} /> : null}
     <ReleaseIssue action={operation} onRecover={reconcile} />
     <CreationFeedback creation={creation} onRecover={() => creation.recover((_, result, draftPage) => onReadVersions(result, draftPage))} />
     {notice && !operation.issue ? <p role="status" className={shownProof?.blocked ? 'release-warning' : 'admin-success'}>{notice}</p> : null}
@@ -892,6 +890,8 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
         </div> : null}
       </aside>
     </div> : null}
+    {lifecycle ? <AgentLifecycle source={lifecycle} draft={draft} currentRevision={baseReady ? base : undefined}
+      impactRead={impactRead} recheck={recheck || operation.issue?.recovery === 'conflict'} /> : null}
   </section>;
 }
 
