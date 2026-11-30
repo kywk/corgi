@@ -238,9 +238,14 @@ func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string)
 			return CompanyAgentSnapshot{}, errPolicy
 		}
 	}
+	return s.snapshot(p.PolicyVersion), nil
+}
+
+func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnapshot {
+	a := s.Agent
 	snapshot := CompanyAgentSnapshot{
 		AgentID: a.ID, Capability: a.Capability, ModelID: a.ModelID, ModelRoute: a.ModelRoute,
-		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: p.PolicyVersion,
+		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: policyVersion,
 		ModelRequests: a.ModelRequests, Tools: a.Tools, Harness: a.Harness, Skills: a.Skills, Pricing: a.Pricing,
 	}
 	if s.AllowProjectCustomization {
@@ -249,7 +254,7 @@ func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string)
 			snapshot.Skills = s.Customization.Skills
 		}
 	}
-	return snapshot, nil
+	return snapshot
 }
 
 // listCompanyAgents uses the project and workspace authorized by op.workspace.
