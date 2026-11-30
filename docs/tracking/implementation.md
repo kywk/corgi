@@ -85,6 +85,7 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | --- | --- | --- | --- |
 | E0 契約 | `a93e77c6b4b1927321f2c1f5ff8b94b4edfdd687`（t15w） | `247b5d5feeb0d71c59936320aa6ceee34efb8ef7` | 管理路由矩陣、版本與事件 fixture、PostgreSQL race 回歸通過。 |
 | E0 容量基線 | `4aac0f6299c1bd40327c080e3abc121cbb6051da`（t15x） | `38ae7d1c23d13e046fcd3ce4b33bec4961333803` | 單／雙實例量測、PostgreSQL race 及離線 A2／A4 整合通過。試行門檻待實機簽認。 |
+| E1 身分 | `f89ef2241e1c524963bc5a21e37a633c948284f0`（t160） | `84ae6c09be02d7c3f65a409f64f35f43163579e0` | 隔離 EA1 身分、作用域與憑證測試通過。PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
@@ -110,4 +111,10 @@ t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Li
 | 續租探測成功數 | 3／3 | 3／3 |
 
 雙實例以另一台重送同一筆探測任務完成請求，該任務維持一筆結算。值班調查耗時、RPO／RTO 與現場容量門檻留待 EA4 演練及正式簽認。
+
+#### E1 身分驗收
+
+在隔離 PostgreSQL 16 上執行 `go test -race -count=1 ./...`，以 Playwright 和本機 Chrome 實際完成 `/` 與 `/corgi/` 的合成 OIDC 回呼、原 hash 深連結、同名 Workspace 隔離及登出。資料庫案例另驗證簽發者與受眾、有效期、未核准群組、內嵌身分、緊急會話、Gateway 撤權和憑證重疊輪替。遷移 `009` 套用後由舊 Gateway 新增的節點可向新版認證，撤銷及到期的憑證回 401，在途呼叫完成對帳。[身分契約](../../contracts/http-v1.md#管理登入與設定)
+
+套用 Gateway 撤權後，下一次存取即拒絕。IdP 群組變動在下次登入載入。正式 IdP、群組對應以及外部 IdP 撤權時效待實機簽認。匯出與管理台的整合證據登記於 E3 與 U1。
 
