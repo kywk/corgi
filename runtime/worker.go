@@ -39,11 +39,20 @@ type chatWorker struct {
 	tools   map[string]ToolDefinition
 	execute ToolExecutor
 	store   ResultStore
+	mcp     map[string]*mcpServer
 }
 
 // NewChatWorker runs a model/tool loop using the Gateway's managed model path.
 // The deployment supplies tool descriptions and trusted execution adapters.
 func NewChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore) (Worker, error) {
+	w, err := newChatWorker(client, tools, execute, store)
+	if err != nil {
+		return nil, err
+	}
+	return w.run, nil
+}
+
+func newChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore) (*chatWorker, error) {
 	if client == nil || store == nil || len(tools) > 0 && execute == nil {
 		return nil, errors.New("invalid chat worker configuration")
 	}
@@ -60,7 +69,7 @@ func NewChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecu
 		w.tools[tool.ID] = tool
 		names[tool.Name] = true
 	}
-	return w.run, nil
+	return &w, nil
 }
 
 type chatTool struct {
@@ -118,16 +127,47 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	userData := string(data)
 	system := instructions
 	request := chatRequest{Messages: []chatMessage{{Role: "system", Content: &system}, {Role: "user", Content: &userData}}}
-	allowed := make(map[string]string, len(a.Tools))
+	var session *mcpSession
+	var discovered map[string]ToolDefinition
+	if server := w.mcp[a.ProjectID]; server != nil {
+		bindings := make(map[string]MCPToolBinding)
+		for _, id := range a.Tools {
+			if binding, ok := server.tools[id]; ok {
+				bindings[id] = binding
+			}
+		}
+		if len(bindings) > 0 {
+			session = &mcpSession{server: server}
+			defer session.close(ctx)
+			discovered, err = session.discover(ctx, bindings)
+			if err != nil {
+				return Outcome{}, err
+			}
+		}
+	}
+	type allowedTool struct {
+		id      string
+		execute ToolExecutor
+	}
+	allowed := make(map[string]allowedTool, len(a.Tools))
 	for _, id := range a.Tools {
-		definition, registered := w.tools[id]
+		definition, registered := discovered[id]
+		execute := w.execute
+		if registered {
+			execute = session.execute
+		} else {
+			definition, registered = w.tools[id]
+		}
 		if !registered {
 			return Outcome{}, errors.New("task tool has no configured executor")
+		}
+		if other := allowed[definition.Name].id; other != "" && other != id {
+			return Outcome{}, errors.New("task tools use the same function name")
 		}
 		tool := chatTool{Type: "function"}
 		tool.Function.Name, tool.Function.Description, tool.Function.Parameters = definition.Name, definition.Description, definition.Parameters
 		request.Tools = append(request.Tools, tool)
-		allowed[definition.Name] = id
+		allowed[definition.Name] = allowedTool{id, execute}
 	}
 
 	seenCalls := make(map[string]bool)
@@ -172,16 +212,16 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			break
 		}
 		for _, call := range message.ToolCalls {
-			if call.ID == "" || seenCalls[call.ID] || call.Type != "function" || allowed[call.Function.Name] == "" || !jsonObject(json.RawMessage(call.Function.Arguments)) {
+			if call.ID == "" || seenCalls[call.ID] || call.Type != "function" || allowed[call.Function.Name].id == "" || !jsonObject(json.RawMessage(call.Function.Arguments)) {
 				return Outcome{}, errors.New("invalid or unauthorized tool call")
 			}
 			seenCalls[call.ID] = true
 		}
 		request.Messages = append(request.Messages, message)
 		for index, call := range message.ToolCalls {
-			toolID := allowed[call.Function.Name]
+			tool := allowed[call.Function.Name]
 			callID := fmt.Sprintf("call-%d-%d", round, index)
-			output, err := w.callTool(ctx, a, callID, toolID, json.RawMessage(call.Function.Arguments))
+			output, err := w.callTool(ctx, a, callID, tool.id, json.RawMessage(call.Function.Arguments), tool.execute)
 			if err != nil {
 				return Outcome{}, err
 			}
@@ -191,7 +231,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	return Outcome{}, errors.New("model request allowance exhausted")
 }
 
-func (w chatWorker) callTool(ctx context.Context, a Assignment, callID, toolID string, arguments json.RawMessage) (string, error) {
+func (w chatWorker) callTool(ctx context.Context, a Assignment, callID, toolID string, arguments json.RawMessage, execute ToolExecutor) (string, error) {
 	grant, err := w.client.GrantTool(ctx, a.Lease, callID, toolID, arguments)
 	if err != nil {
 		return "", err
@@ -203,7 +243,7 @@ func (w chatWorker) callTool(ctx context.Context, a Assignment, callID, toolID s
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	output, err := w.execute(ctx, grant, arguments)
+	output, err := execute(ctx, grant, arguments)
 	if err != nil {
 		return "", err
 	}

@@ -1,0 +1,223 @@
+package runtime
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// MCPGrantMetaKey is the tools/call _meta key for the consumed Gateway grant.
+// The server may use it as identity context only for an authenticated adapter.
+const MCPGrantMetaKey = "com.github.whippet.corgi/grant"
+
+var mcpToolName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
+
+// MCPToolBinding maps a Gateway tool ID to an MCP tool and its model alias.
+// An empty FunctionName uses Name when it is a valid model function name.
+type MCPToolBinding struct {
+	Name         string `json:"name"`
+	FunctionName string `json:"function_name,omitempty"`
+}
+
+// MCPConfig binds one Project to a deployment-owned Streamable HTTP server.
+// Token authenticates to that server. ProjectKey is sent only to the Gateway.
+type MCPConfig struct {
+	Endpoint   string
+	Token      string
+	ProjectKey string
+	Tools      map[string]MCPToolBinding
+	HTTPClient *http.Client
+}
+
+type mcpServer struct {
+	endpoint   string
+	token      string
+	projectID  string
+	projectKey string
+	gateway    *NodeClient
+	client     http.Client
+	tools      map[string]MCPToolBinding
+}
+
+// NewMCPChatWorker adds Project-specific MCP bindings to the managed chat loop.
+// A configured binding takes precedence over a static tool with the same ID in
+// that Project. Other tools continue to use the supplied ToolExecutor.
+func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[string]MCPConfig) (Worker, error) {
+	w, err := newChatWorker(client, tools, execute, store)
+	if err != nil {
+		return nil, err
+	}
+	w.mcp = make(map[string]*mcpServer, len(projects))
+	for projectID, config := range projects {
+		endpoint, err := url.Parse(config.Endpoint)
+		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
+			endpoint.User != nil || endpoint.Fragment != "" || endpoint.RawQuery != "" || endpoint.ForceQuery ||
+			!identifier.MatchString(projectID) || config.ProjectKey == "" ||
+			strings.ContainsAny(config.ProjectKey+config.Token, " \t\r\n\x00") || len(config.Tools) == 0 {
+			return nil, fmt.Errorf("invalid MCP configuration for project %q", projectID)
+		}
+		server := &mcpServer{
+			endpoint: endpoint.String(), token: config.Token, projectID: projectID, projectKey: config.ProjectKey,
+			gateway: client, client: noRedirectClient(config.HTTPClient), tools: make(map[string]MCPToolBinding, len(config.Tools)),
+		}
+		server.client.Jar = nil
+		aliases := make(map[string]bool, len(config.Tools))
+		for id, binding := range config.Tools {
+			if binding.FunctionName == "" {
+				binding.FunctionName = binding.Name
+			}
+			if !identifier.MatchString(id) || !mcpToolName.MatchString(binding.Name) ||
+				!functionName.MatchString(binding.FunctionName) || aliases[binding.FunctionName] {
+				return nil, fmt.Errorf("invalid MCP tool binding %q for project %q", id, projectID)
+			}
+			server.tools[id] = binding
+			aliases[binding.FunctionName] = true
+		}
+		w.mcp[projectID] = server
+	}
+	return w.run, nil
+}
+
+func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBinding) (map[string]ToolDefinition, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.initialize(ctx); err != nil {
+		return nil, fmt.Errorf("initialize MCP: %w", err)
+	}
+	type tool struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		InputSchema json.RawMessage `json:"inputSchema"`
+	}
+	selected := make(map[string]tool, len(bindings))
+	for _, binding := range bindings {
+		selected[binding.Name] = tool{}
+	}
+	cursors := make(map[string]bool)
+	cursor := ""
+	for page := 0; ; page++ {
+		if page >= 32 || cursors[cursor] {
+			return nil, errors.New("invalid MCP tools pagination")
+		}
+		cursors[cursor] = true
+		params := struct {
+			Cursor string `json:"cursor,omitempty"`
+		}{cursor}
+		var result struct {
+			Tools      []tool `json:"tools"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if err := s.rpc(ctx, "tools/list", params, &result); err != nil {
+			return nil, fmt.Errorf("list MCP tools: %w", err)
+		}
+		if result.Tools == nil {
+			return nil, errors.New("invalid MCP tools list")
+		}
+		for _, tool := range result.Tools {
+			if previous, wanted := selected[tool.Name]; wanted {
+				var input struct {
+					Type string `json:"type"`
+				}
+				if previous.InputSchema != nil || json.Unmarshal(tool.InputSchema, &input) != nil || input.Type != "object" {
+					return nil, fmt.Errorf("invalid or duplicate MCP definition for %q", tool.Name)
+				}
+				selected[tool.Name] = tool
+			}
+		}
+		cursor = result.NextCursor
+		if cursor == "" {
+			break
+		}
+	}
+	tools := make(map[string]ToolDefinition, len(bindings))
+	for id, binding := range bindings {
+		tool := selected[binding.Name]
+		if tool.InputSchema == nil {
+			return nil, fmt.Errorf("configured MCP tool %q was not discovered", binding.Name)
+		}
+		tools[id] = ToolDefinition{ID: id, Name: binding.FunctionName, Description: tool.Description, Parameters: tool.InputSchema}
+	}
+	return tools, nil
+}
+
+func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {
+	binding, ok := s.server.tools[grant.ToolID]
+	if !ok || grant.ProjectID != s.server.projectID {
+		return nil, errors.New("tool grant has no MCP binding in this project")
+	}
+	// Match Gateway's JSON normalization so the server receives the same
+	// object that was authorized, without float conversion or duplicate keys.
+	var values map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(arguments))
+	decoder.UseNumber()
+	if !jsonObject(arguments) || decoder.Decode(&values) != nil {
+		return nil, errors.New("invalid MCP tool arguments")
+	}
+	arguments, err := json.Marshal(values)
+	if err != nil {
+		return nil, err
+	}
+	consumed, err := s.consume(ctx, grant, arguments)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	params := struct {
+		Name      string               `json:"name"`
+		Arguments json.RawMessage      `json:"arguments"`
+		Meta      map[string]ToolGrant `json:"_meta"`
+	}{binding.Name, arguments, map[string]ToolGrant{MCPGrantMetaKey: consumed}}
+	var result struct {
+		Content           json.RawMessage `json:"content,omitempty"`
+		StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
+		IsError           bool            `json:"isError,omitempty"`
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := s.rpc(callCtx, "tools/call", params, &result); err != nil {
+		if callCtx.Err() != nil {
+			s.cancelCall(ctx)
+		}
+		return nil, fmt.Errorf("call MCP tool: %w", err)
+	}
+	if result.IsError {
+		return nil, errors.New("MCP tool reported an error")
+	}
+	if content := bytes.TrimSpace(result.Content); len(content) > 0 && content[0] != '[' {
+		return nil, errors.New("invalid MCP tool result content")
+	}
+	if result.Content == nil && result.StructuredContent == nil || result.StructuredContent != nil && !jsonObject(result.StructuredContent) {
+		return nil, errors.New("invalid MCP tool result")
+	}
+	return json.Marshal(result)
+}
+
+func (s *mcpSession) consume(ctx context.Context, grant ToolGrant, arguments json.RawMessage) (ToolGrant, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var consumed ToolGrant
+	gateway := s.server.gateway
+	status, err := postGateway(ctx, &gateway.client, gateway.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
+		s.server.projectKey, grant.UserID, struct {
+			Arguments json.RawMessage `json:"arguments"`
+		}{arguments}, &consumed)
+	if err != nil {
+		return ToolGrant{}, fmt.Errorf("consume MCP tool grant: %w", err)
+	}
+	if status != http.StatusOK || consumed.ID != grant.ID || consumed.ProjectID != grant.ProjectID ||
+		consumed.WorkspaceID != grant.WorkspaceID || consumed.UserID != grant.UserID || consumed.TaskID != grant.TaskID ||
+		consumed.AttemptID != grant.AttemptID || consumed.ToolID != grant.ToolID ||
+		!consumed.ExpiresAt.Equal(grant.ExpiresAt) || !consumed.ExpiresAt.After(time.Now()) {
+		return ToolGrant{}, errors.New("consumed grant does not match the MCP tool call")
+	}
+	return consumed, nil
+}

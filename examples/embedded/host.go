@@ -26,10 +26,16 @@ const (
 	poolID      = "local"
 	capability  = "notes.summarize"
 	toolID      = "notes.read"
+	noteName    = "read_note"
 	modelID     = "assistant"
 	localURL    = "http://gateway.local"
 	projectPath = "/v1/admin/projects/" + projectID
 )
+
+var notesTool = runtime.ToolDefinition{
+	ID: toolID, Name: noteName, Description: "Read the welcome note by ID",
+	Parameters: json.RawMessage(`{"type":"object","properties":{"note_id":{"type":"string","enum":["welcome"]}},"required":["note_id"],"additionalProperties":false}`),
+}
 
 type identityKey struct{}
 
@@ -141,15 +147,23 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 	return saveState(h.dir, h.local)
 }
 
-func (h *host) execute(ctx context.Context, idempotencyKey, input string) (err error) {
+func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP bool) (err error) {
 	node, err := runtime.NewNodeClient(localURL, h.local.NodeID, h.local.NodeToken, h.client)
 	if err != nil {
 		return err
 	}
-	worker, err := runtime.NewChatWorker(node, []runtime.ToolDefinition{{
-		ID: toolID, Name: "read_note", Description: "Read the welcome note by ID",
-		Parameters: json.RawMessage(`{"type":"object","properties":{"note_id":{"type":"string","enum":["welcome"]}},"required":["note_id"],"additionalProperties":false}`),
-	}}, h.readNote, h.storeResult)
+	tools := []runtime.ToolDefinition{notesTool}
+	var projects map[string]runtime.MCPConfig
+	if useMCP {
+		config, closeMCP, err := startNotesMCP(h.local.ProjectToken)
+		if err != nil {
+			return err
+		}
+		defer closeMCP()
+		tools = nil
+		projects = map[string]runtime.MCPConfig{projectID: config}
+	}
+	worker, err := runtime.NewMCPChatWorker(node, tools, h.readNote, h.storeResult, projects)
 	if err != nil {
 		return err
 	}
@@ -208,11 +222,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string) (err e
 }
 
 func (h *host) readNote(ctx context.Context, grant runtime.ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {
-	if grant.ProjectID != projectID || grant.WorkspaceID != workspaceID || grant.UserID != ownerID || grant.ToolID != toolID {
-		return nil, errors.New("note access denied")
-	}
-	var input map[string]string
-	if json.Unmarshal(arguments, &input) != nil || len(input) != 1 || input["note_id"] != "welcome" {
+	if !noteAccess(grant, arguments) {
 		return nil, errors.New("note access denied")
 	}
 	var consumed runtime.ToolGrant
@@ -227,7 +237,17 @@ func (h *host) readNote(ctx context.Context, grant runtime.ToolGrant, arguments 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return json.Marshal(map[string]string{"text": "The notes stay in the host's local collection."})
+	return json.Marshal(welcomeNote())
+}
+
+func noteAccess(grant runtime.ToolGrant, arguments json.RawMessage) bool {
+	var input map[string]string
+	return grant.ProjectID == projectID && grant.WorkspaceID == workspaceID && grant.UserID == ownerID && grant.ToolID == toolID &&
+		json.Unmarshal(arguments, &input) == nil && len(input) == 1 && input["note_id"] == "welcome"
+}
+
+func welcomeNote() map[string]string {
+	return map[string]string{"text": "The notes stay in the host's local collection."}
 }
 
 func (h *host) storeResult(ctx context.Context, a runtime.Assignment, text string) (string, error) {

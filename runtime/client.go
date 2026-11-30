@@ -81,9 +81,10 @@ type heartbeat struct {
 }
 
 type NodeClient struct {
-	baseURL string
-	token   string
-	client  http.Client
+	baseURL  string
+	nodePath string
+	token    string
+	client   http.Client
 }
 
 // NewNodeClient binds the runtime to one provisioned node credential. The base
@@ -95,12 +96,19 @@ func NewNodeClient(baseURL, nodeID, token string, client *http.Client) (*NodeCli
 		!identifier.MatchString(nodeID) || token == "" || strings.ContainsAny(token, "\r\n") {
 		return nil, errors.New("invalid Gateway URL or node credential")
 	}
+	return &NodeClient{
+		baseURL: u.String() + "/v1", nodePath: "/nodes/" + url.PathEscape(nodeID),
+		token: token, client: noRedirectClient(client),
+	}, nil
+}
+
+func noRedirectClient(client *http.Client) http.Client {
 	var configured http.Client
 	if client != nil {
 		configured = *client
 	}
 	configured.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &NodeClient{baseURL: u.String() + "/v1/nodes/" + url.PathEscape(nodeID), token: token, client: configured}, nil
+	return configured
 }
 
 func (c *NodeClient) register(ctx context.Context, capabilities, readyModels []string) (heartbeat, error) {
@@ -185,27 +193,35 @@ func (c *NodeClient) post(ctx context.Context, path string, body, result any) (i
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	status, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result)
+	if status == http.StatusNoContent && path != "/claim" {
+		return status, errors.New("unexpected empty Gateway response")
+	}
+	return status, err
+}
+
+func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any) (int, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, fmt.Errorf("encode Gateway request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
 		return 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if userID != "" {
+		req.Header.Set("X-Gateway-User-ID", userID)
+	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := c.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	if status == http.StatusNoContent {
-		if path == "/claim" {
-			return status, nil
-		}
-		return status, errors.New("unexpected empty Gateway response")
+		return status, nil
 	}
 	if status != http.StatusOK {
 		var envelope struct {

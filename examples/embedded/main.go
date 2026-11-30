@@ -22,6 +22,7 @@ import (
 func main() {
 	stateDir := flag.String("state", "embedded-state", "host-owned state directory")
 	fixture := flag.Bool("demo", false, "use a local Chat Completions fixture")
+	mcp := flag.Bool("mcp", false, "serve the notes tool over local Streamable HTTP MCP")
 	input := flag.String("input", "Read the welcome note and summarize it.", "task input")
 	flag.Parse()
 	if flag.NArg() != 2 || flag.Arg(0) != "run" && flag.Arg(0) != "status" {
@@ -29,7 +30,7 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, *stateDir, flag.Arg(0), flag.Arg(1), *input, *fixture); err != nil {
+	if err := run(ctx, *stateDir, flag.Arg(0), flag.Arg(1), *input, *fixture, *mcp); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -41,7 +42,7 @@ type state struct {
 	ProjectToken  string `json:"project_token,omitempty"`
 }
 
-func run(ctx context.Context, dir, command, id, input string, fixture bool) error {
+func run(ctx context.Context, dir, command, id, input string, fixture, mcp bool) error {
 	if command == "run" {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
@@ -100,7 +101,7 @@ func run(ctx context.Context, dir, command, id, input string, fixture bool) erro
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return h.execute(ctx, id, input)
+	return h.execute(ctx, id, input, mcp)
 }
 
 func loadState(dir string, initialize bool) (state, error) {
