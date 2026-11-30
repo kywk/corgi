@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { AdminError, adminResources } from '../api';
 import type { AdminConnection, AdminRequest } from '../api';
-import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics } from './model';
+import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics, WorkflowRunView } from './model';
 import { releaseEnabled, releaseGovernance } from './release-api';
 
 function scopedRequest(request: AdminRequest, scopeSignal: () => AbortSignal): AdminRequest {
@@ -56,6 +56,12 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     diagnostics: (id, scope, cursor, signal) => request<TaskDiagnostics>(
       `/tasks/${encodeURIComponent(id)}/diagnostics?${parameters({ ...scope, cursor, limit: '50' })}`, { signal }),
     costs: (filters, signal) => request<CostReport>(`/costs?${parameters({ ...filters })}`, { signal }),
+    workflows: {
+      list: async (scope, signal) => (await request<{ runs: WorkflowRunView[] }>(
+        `/workflow-runs?${parameters({ ...scope })}`, { signal })).runs,
+      detail: (id, scope, signal) => request<WorkflowRunView>(
+        `/workflow-runs/${encodeURIComponent(id)}?${parameters({ ...scope })}`, { signal }),
+    },
     audit: ({ query, reason, task, attempt, limit, ...filters }, signal) => request<AuditResults>(
       `/audit/events?${parameters({ ...filters, q: query, reason_code: reason, task_id: task, attempt_id: attempt, limit: String(limit) })}`, { signal }),
   };

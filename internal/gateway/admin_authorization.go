@@ -13,7 +13,8 @@ const (
 	RoleOperator Role = "operator"
 	RoleAuditor  Role = "auditor"
 
-	PermissionAuditExport = "audit.export"
+	PermissionAuditExport     = "audit.export"
+	PermissionWorkflowApprove = "workflow.approve"
 
 	adminSession     Role = "admin.session"
 	adminScopeRead   Role = "admin.scope.read"
@@ -83,7 +84,14 @@ func validGrant(g Grant) bool {
 		return false
 	}
 	for _, permission := range g.Permissions {
-		if permission != PermissionAuditExport || !slices.Contains(rolesForGate(adminAuditRead), g.Role) {
+		var gate Role
+		switch permission {
+		case PermissionAuditExport:
+			gate = adminAuditRead
+		case PermissionWorkflowApprove:
+			gate = RoleProjectAdmin
+		}
+		if !slices.Contains(rolesForGate(gate), g.Role) {
 			return false
 		}
 	}

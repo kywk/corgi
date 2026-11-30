@@ -183,21 +183,26 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		}
 		a2aContext = &contextID
 	}
-	storedSnapshot, err := json.Marshal(snapshot)
-	if err != nil {
-		return "", err
-	}
-	if _, err := op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
-		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
-		a2a_context_id,agent_id,agent_snapshot)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
-		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(op.actor.keyID), snapshot.Capability, pq.Array(snapshot.Tools),
-		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
-		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot); err != nil {
+	if err := op.insertTask(id, p, body, snapshot, op.actor.keyID, hash, a2aContext); err != nil {
 		return "", err
 	}
 	op.event.TaskID = id
 	return id, nil
+}
+
+func (op *operation) insertTask(id string, p Project, body submitTask, snapshot CompanyAgentSnapshot, keyID string, hash []byte, a2aContext *string) error {
+	storedSnapshot, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
+		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
+		a2a_context_id,agent_id,agent_snapshot)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
+		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
+		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
+		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
+	return err
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -248,6 +253,9 @@ func cancelTask(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	view, err := op.cancel(t.Task)
+	if err == nil {
+		err = op.expireWorkflowRuns()
+	}
 	return respond(200, view), err
 }
 
@@ -313,6 +321,9 @@ func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 	}
 	if t.Status != "waiting_input" {
 		return errState
+	}
+	if err := op.allowWorkflowResume(t.ID); err != nil {
+		return err
 	}
 	if _, err := op.exec(`INSERT INTO gateway_resumes (task_id,idempotency_key,request_hash) VALUES ($1,$2,$3)`,
 		t.ID, key, hash); err != nil {
@@ -435,5 +446,8 @@ func (op *operation) expire() error {
 		return err
 	}
 	op.metrics.taskExpired += expired
-	return op.expireResources()
+	if err := op.expireResources(); err != nil {
+		return err
+	}
+	return op.expireWorkflowRuns()
 }

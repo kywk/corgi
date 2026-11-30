@@ -684,6 +684,9 @@ func (op *operation) assign(t taskState, node Node, claimID string, modelVersion
 		t.ID, id, op.now); err != nil {
 		return reply{}, err
 	}
+	if err := op.reserveWorkflowClaim(t); err != nil {
+		return reply{}, err
+	}
 	t.Status, t.ReasonCode, t.UpdatedAt = "running", "", op.now
 	t.Attempt = &AttemptLease{ID: id, NodeID: node.ID, LeaseVersion: version, ExpiresAt: expiry}
 	t.AttemptModelRoute = node.ModelRoute

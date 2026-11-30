@@ -13,6 +13,7 @@ const paths = {
   'company-agents': 'M4 4h7v7H4z M15 5h5 M15 10h5 M4 15h7v5H4z M15 15h5 M15 20h5',
   nodes: 'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3',
   tasks: 'M2 12h5l3-8 4 16 3-8h5',
+  workflows: 'M4 4h6v6H4z M14 14h6v6h-6z M7 10v7h7',
   audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
   costs: 'M3 20h18 M6 17v-5 M12 17V8 M18 17V4',
 };
