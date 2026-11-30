@@ -2,6 +2,10 @@
 
 這份指南啟動一個 `manager / managed / gateway` 節點。Manager 自行領件並在同一程序執行內建 Chat Worker，模型請求由 Gateway 發送。準備已升級的 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash，以及可儲存結果的 Project 後端。節點主動連出，可從本機或 DMZ 執行。
 
+## Gateway 無法連到模型時
+
+在可連 provider 的本機或 DMZ 部署 Manager。依 [Worker 直連配置](worker.md) 建立只允許 `node_direct` 的 Project 模型；核發節點及本機設定皆使用 `kind: "manager"`、`model_route: "node_direct"`。可從 [直連樣板](worker.example.json) 複製為 manager.json，改用自己的 Manager ID、能力及 Project，並注入其專屬節點 token 與 provider 憑證。以 `start-manager.sh manager.json` 啟動。兩個角色同時部署時各用自己的設定檔、ID 與憑證。後續章節示範由 Gateway 呼叫模型的配置。
+
 ## 核發身分與設定模型
 
 1. 由平台管理者透過 `POST /v1/admin/projects` 建立 `notes-project`，再用 `PUT /v1/admin/projects/notes-project/workspaces/qa` 啟用 `qa` Workspace。在 Project 的 `limits` 與 `policy` 開放此 Workspace、`notes.summarize` 能力、`assistant-gateway` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
