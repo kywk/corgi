@@ -41,6 +41,7 @@ func (op *operation) modelAttempt(version int64, requestID, route string) (attem
 	a, t, err := op.ownedAttempt(version)
 	op.event.ModelRoute = a.ModelRoute
 	if err == nil && (t.ModelID == "" || a.ModelRoute != route) {
+		op.taskEvent.policyDecision = "policy_denied"
 		err = errPolicy
 	}
 	return a, t, err
@@ -114,7 +115,7 @@ func reserveModelCall(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	// Receipt replay only reads prior state. New dispatch requires a live lease.
-	if err := op.runningAttempt(a, t); err != nil {
+	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return reply{}, err
 	}
 	if err := op.checkModelBudget(a, t.ProjectID); err != nil {
@@ -173,12 +174,19 @@ func (op *operation) reclaimModelCalls(a attemptState, t taskState) error {
 	if a.ModelRoute == routeNodeDirect {
 		action = "model.settle"
 	}
+	var agentRevision, assignmentRevision int64
+	if snapshot := t.AgentSnapshot; snapshot != nil {
+		agentRevision, assignmentRevision = snapshot.AgentRevision, snapshot.AssignmentRevision
+	}
 	_, err := op.exec(`WITH unsettled AS (
 		UPDATE gateway_model_calls SET status='unknown'
 		WHERE attempt_id=$1 AND status IN ('pending','reserved') RETURNING request_id
 	)
-	INSERT INTO gateway_audit (`+modelAuditFields+`)
-	SELECT $2::timestamptz,$3,'unknown',$4,$5,$6,$7,$1,$8,'',$9::bigint,request_id,$10 FROM unsettled`,
-		a.ID, op.now, action, t.ProjectID, t.WorkspaceID, t.UserID, t.ID, a.NodeID, t.PolicyVersion, a.ModelRoute)
+	INSERT INTO gateway_audit (`+modelAuditFields+`,agent_id,actor_kind,actor_id,model_id,model_version,lease_version,
+		agent_revision,assignment_revision)
+	SELECT $2::timestamptz,$3,'unknown',$4,$5,$6,$7,$1,$8,'',$9::bigint,request_id,$10,
+		$11,'system','gateway',$12,$13,$14,$15,$16 FROM unsettled`,
+		a.ID, op.now, action, t.ProjectID, t.WorkspaceID, t.UserID, t.ID, a.NodeID, t.PolicyVersion, a.ModelRoute,
+		t.AgentID, t.ModelID, a.ModelVersion, a.LeaseVersion, agentRevision, assignmentRevision)
 	return err
 }
