@@ -74,6 +74,8 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 
 提供 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test -race ./...`。測試會在 PostgreSQL 建立與清理各自的測試 schema，透過 HTTP 驗證 Project 隔離、最新授權、節點對帳、配額結算及跨實例最後一席的競爭。
 
+Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.sh PT` 重播。 [合成配置、驗收與站點交接](docs/guides/product-tenant-acceptance.md)
+
 ## 同源管理台與節點
 
 在 `ui/` 執行 `npm ci` 與 `npm run build`，再從 Gateway 專案根目錄以 `GATEWAY_ADMIN_DIR=ui/admin/dist go run ./cmd/gateway` 啟動。開啟 Gateway 監聽網址即可登入管理台。正式部署可將建置好的前台目錄與 Go 執行檔一併搬移，啟動時指定該目錄。建立 Project 及節點後，依[獨立節點設定](runtime/README.md)啟動節點。若由宿主完全自主管理，可直接執行[自治範例](examples/embedded/README.md)。
