@@ -212,6 +212,8 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		"name": "MCP model fixture", "endpoint": model.URL, "model": "fixture", "enabled": true, "credential": "fixture-model-key",
 	})
 	const nodeID = "mcp-worker"
+	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
+	f.assignAgent("alpha", "qa", testAgent)
 	nodeToken := f.node(nodeID, "managed", "alpha")
 	for _, tc := range []struct {
 		name           string
@@ -235,7 +237,6 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			input := taskInput(tc.name)
 			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
-			input.Tools, input.ModelID, input.ModelRequests = []string{"records.read"}, "assist", 2
 			f.submit(qaKey, input)
 			a := f.claim(200, nodeID, nodeToken, tc.name)
 			var assignment runtime.Assignment
