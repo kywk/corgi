@@ -1,0 +1,106 @@
+# Corgi 外部 Worker MCP v1 契約
+
+N0 定義外部 Agent 領取一件任務的介面。Agent 透過 stdio 呼叫本機轉接器，轉接器以節點身分主動連 Gateway。轉接器持有 node token、lease_version、工具憑證與結果端點。Agent 使用自己的模型；管理者須依[節點契約](agent-nodes-v1.md#gateway-配置與報到)核發 `worker/self_managed/external` 身分與允許的 Project、Workspace。轉接器執行領域工具時沿用[既有工具授權與 MCP](mcp.md#探索與呼叫)。
+
+## 傳輸與本機設定
+
+首版傳輸以 MCP `2025-11-25` 的 stdio、初始化及工具介面為基準。`initialize`／`notifications/initialized` 協商傳輸，`tools/list` 列出下列工具，`tools/call` 執行。此處的 `contract_version: 1` 是 Corgi 工具介面版號。Codex、Pi、Claude Code 的接線結果依 A4 分別驗證。[MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) · [MCP 初始化](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
+
+轉接器沿用[節點設定 v1](agent-nodes-v1.md#節點設定-v1)，固定 `kind: "worker"`、`model_route: "external"`、`capacity: 1`。`projects` 只設核發的 Project，按需配置 `tools`、`tool_urls` 或 `mcp`，並配置 `result_url`。模型設定由 Agent 宿主自行管理。`state_dir` 為部署者指定、由轉接器獨占的本機狀態目錄，用於保存租約對帳、工具執行與 finish 重送所需的紀錄。節點憑證以 `GATEWAY_NODE_TOKEN` 注入轉接器程序。每個轉接器程序只服務一個本機互動工作階段。
+
+## 工具輸入與輸出
+
+所有 `arguments` 都是 JSON 物件，表列欄位以外一律拒絕。`attempt_id`、`call_id`、`tool_id` 採用 [v1 識別碼格式](http-v1.md#通用格式與身分)。成功結果以 `isError: false`、`structuredContent` 的 JSON 物件及同一份 JSON 的文字內容回傳。[MCP 工具協定](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+| `tools/call` 的 `name` | `arguments` | 成功時的 `structuredContent` |
+| --- | --- | --- |
+| `corgi_worker_check_in` | `{}` | `{"status":"ready","node_id":"notes-agent","contract_version":1}` |
+| `corgi_worker_claim` | `{}` | `{"status":"empty"}`，或 `{"status":"assigned","assignment":{…}}`。 |
+| `corgi_worker_status` | 必填 `attempt_id` | `attempt_id`、`status`。執行中為 `running`、`cancelling`，附 `expires_at`；`cancelling` 另有 `reason_code`。終態為 `succeeded`、`failed`、`cancelled`。 |
+| `corgi_worker_call_tool` | 必填 `attempt_id`、`call_id`、`tool_id`、`arguments`（領域工具的 JSON 物件） | `{"output":…}`，`output` 為領域工具的 JSON 結果。 |
+| `corgi_worker_finish` | 必填 `attempt_id`、`status`。`succeeded` 須附 `output`（字串），`failed`、`cancelled` 省略 `output`。 | `{"attempt_id":"attempt-1","status":"succeeded"}`，`status` 為 Gateway 接受的終態。 |
+
+工作 Assignment 提供 `task_id`、`attempt_id`、`expires_at`、`project_id`、`workspace_id`、`capability`、`input`、`background`、`tools`，另可有 `resume_input`、`prior_result_ref`。`input` 與 `resume_input` 為 JSON 值，`expires_at` 為 UTC RFC 3339。`tools` 僅包含任務快照內已有本機綁定的工具，每筆為 `tool_id`、`description`、`input_schema`（領域工具的 JSON Schema）。空工具清單為 `[]`。Project、Workspace、使用者、端點及 lease_version 由轉接器使用 Gateway 的原始 Assignment 與部署綁定，Agent 不可在呼叫中自訂這些欄位。`attempt_id` 只供比對該工作階段的 assignment。
+
+領件成功的 `structuredContent` 範例。
+
+```json
+{
+  "status": "assigned",
+  "assignment": {
+    "task_id": "task-1",
+    "attempt_id": "attempt-1",
+    "expires_at": "2026-11-30T05:00:30Z",
+    "project_id": "notes-project",
+    "workspace_id": "qa",
+    "capability": "notes.summarize",
+    "input": {"note_id": "welcome"},
+    "background": "整理團隊筆記",
+    "tools": [{
+      "tool_id": "notes.read",
+      "description": "讀取一則筆記",
+      "input_schema": {
+        "type": "object",
+        "properties": {"note_id": {"type": "string"}},
+        "required": ["note_id"],
+        "additionalProperties": false
+      }
+    }]
+  }
+}
+```
+
+同一任務執行領域工具的 stdio 訊息範例，請求與回應各佔一行。
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"corgi_worker_call_tool","arguments":{"attempt_id":"attempt-1","call_id":"read-1","tool_id":"notes.read","arguments":{"note_id":"welcome"}}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"isError":false,"structuredContent":{"output":{"text":"任務可由本機節點處理。"}},"content":[{"type":"text","text":"{\"output\":{\"text\":\"任務可由本機節點處理。\"}}"}]}}
+```
+
+提交成功的 `arguments` 範例。
+
+```json
+{"attempt_id":"attempt-1","status":"succeeded","output":"筆記摘要：本機節點可處理任務。"}
+```
+
+## 一次領件與回收
+
+1. **報到與領件。** `check_in` 以 `register` 確認核發身分，對帳前一程序遺留的租約，成功後才允許 `claim`。重送 `check_in` 保留同一工作階段。`claim` 使用轉接器持有的固定 `request_id` 呼叫 Gateway。回應遺失時重送原 ID，成功只交付目前有效的同一 attempt。Gateway 回 204 時回 `empty` 並結束本次領件。一次工作階段只領一次，收到 `empty` 或終態後停止，重送只取得已有結果或對應狀態錯誤。
+2. **續租與工具。** 轉接器依 Gateway heartbeat interval 續租並依本地租約期限停止工作。呼叫領域工具前以目前租約及原始使用者範圍取得 grant，核對工具及參數，沿用 callback 或 MCP 消費 grant 後執行。以 `(attempt_id, call_id)` 綁定原 `tool_id` 及正規化的 JSON 參數。相同內容重送時，在仍有授權的租約內回已知結果；內容不同回 `idempotency_conflict`。領域執行結果不明時保留收據，禁止再次消費 grant 或以新 `call_id` 重做同一動作。
+3. **提交。** 轉接器核對活躍租約及工作已停止，再依 `attempt_id` 將 `succeeded` 的 `output` 保存到結果 callback。相同 attempt、內容重送，由 callback 回原 `result_ref`；內容不同拒絕。以同一個 `result_ref` 和原 lease_version 重送 `/finish`，直到 Gateway 確認終態或拒絕。租約過期或取消後，成功或失敗的舊提交回 `stale_lease`。與取消競態保存的輸出仍屬舊 attempt，只有 Gateway 接受 `/finish` 時任務才發布其結果參照。完成後由原任務使用者讀取結果。
+4. **取消、斷線與重啟。** 轉接器透過 `status` 回 `cancelling` 及原因，停止新工具呼叫並取消執行中操作。Gateway 斷線時暫停新工作，連線恢復以原 claim ID、租約與已保存的收據對帳；本地租約到期即停止並取消操作。持有原租約的轉接器只在本機確認 Agent 已停止執行且領域程序與資源已回收後，以 `cancelled`、`reclaimed: true` 回覆 Gateway。Agent 的 `finish(cancelled)` 表示它已停止，轉接器仍須核對其追蹤的外部動作。MCP 連線中止、程序關閉或 Gateway 租約到期本身無法證明外部動作已停止。若無法確認，保留租約回收狀態與席位。重啟先對帳舊 attempt，禁止重新執行舊工作、重複領件或提早回收。
+
+## 錯誤與驗收範例
+
+未知 MCP 工具或無效 `tools/call` 封包以 JSON-RPC `-32602` 回應。已知工具的參數與執行錯誤以 `isError: true` 回應，`structuredContent` 為 `{"code":"…","retryable":false}`，並將相同 JSON 放入文字內容。`retryable: true` 允許在條件恢復後重送原內容。回應與 stderr 僅使用安全的錯誤碼與必要識別碼，省略憑證、授權標頭、配置與後端錯誤本文。
+
+| `code` | `retryable` | 條件 |
+| --- | --- | --- |
+| `invalid_request` | `false` | 工具的必要欄位缺少、型別錯誤，或帶有 `lease_version`、`task_id` 等非表列參數。 |
+| `invalid_state` | `false` | 報到前領件、核發身分不符，或工作階段狀態不允許該操作。 |
+| `unauthenticated` | `false` | Gateway 拒絕節點憑證。 |
+| `not_found` | `false` | attempt 不屬於這個工作階段或超出授權範圍。 |
+| `policy_denied` | `false` | 工具未列於任務快照或本機綁定、政策撤銷，或領域後端拒絕授權。 |
+| `stale_lease` | `false` | 對已取消、過期或被替換的租約操作或提交成果。 |
+| `idempotency_conflict` | `false` | 重用 call ID 但改動工具或參數，或修改已提交的終態／輸出。 |
+| `gateway_unavailable` | `true` | Gateway 無法確認，轉接器暫停新工作並保留原請求及收據。 |
+| `result_store_unavailable` | `true` | 結果 callback 暫時無法確認，仍可在有效租約以原內容對帳。 |
+| `reclaim_pending` | `true` | 轉接器尚未確認執行已停止，繼續保留席位。 |
+| `tool_outcome_unknown` | `false` | 領域動作已放行但未取得可確認的結果，禁止重做同一動作。 |
+| `tool_failed` | `false` | 領域工具已回報確定失敗。 |
+
+若 `corgi_worker_call_tool` 改呼叫未授權的 `notes.delete`，回以下結果，且領域端點不執行。
+
+```json
+{"jsonrpc":"2.0","id":4,"result":{"isError":true,"structuredContent":{"code":"policy_denied","retryable":false},"content":[{"type":"text","text":"{\"code\":\"policy_denied\",\"retryable\":false}"}]}}
+```
+
+| A4 案例 | 預期結果 |
+| --- | --- |
+| 成功領件、領域工具與提交 | `check_in` 回 `ready`，`claim` 回 `assigned`，以 `read-1` 讀取授權筆記，`finish` 回 `succeeded`。原任務使用者可讀結果；同一完成請求重送不增加結果寫入。 |
+| 無件與越權 | 無符合任務時 `claim` 回 `empty`。僅有指定受管模型的任務或其他 Workspace 的任務也回 `empty`。修改工具、識別碼或加入跨範圍參數依上表拒絕。 |
+| 取消與過期 | Gateway 取消時 `status` 回 `cancelling`。晚到的 `finish(succeeded)` 回 `stale_lease`。確認工作及資源停止後才可用原 attempt 送出 `finish(cancelled)`。 |
+| 斷線與重送 | 領件回應遺失時重送原 claim，仍只有一個 attempt。結果 callback 或 finish 回應遺失時沿用同一份內容及 `result_ref`。若斷線後無法證明外部工具已停止，席位維持占用，即使租約已到期。 |

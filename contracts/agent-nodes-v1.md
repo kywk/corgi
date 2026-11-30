@@ -1,0 +1,136 @@
+# Corgi 執行節點 v1 擴充契約
+
+N0 定義後續實作的介面。現行 Gateway 路由與欄位以 [HTTP v1](http-v1.md) 及 [OpenAPI](openapi-v1.json) 為準。互動式外部 Agent 的介面見 [Worker MCP v1](worker-mcp-v1.md)。
+
+## 角色與模型路由
+
+Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管模型額度。Manager 以確定性 runtime 管理租約並呼叫同程序的 Worker。獨立 Worker 以自己的節點身分領件並管理其執行。兩者使用各自的 node ID 和 token，主動連 Gateway，可獨立啟停。一組憑證同時交由一個程序使用。共用實體資源時沿用 `pool_id` 的席位規則。
+
+| `kind` | `mode` | `model_route` | 可領取的任務與模型出口 |
+| --- | --- | --- | --- |
+| `manager` 或 `worker` | `managed` | `gateway` | 沿用既有派工。含模型的任務由 Gateway 呼叫 provider，逐次計量。 |
+| `manager` 或 `worker` | `managed` | `node_direct` | 領取含模型的任務，由節點呼叫部署綁定的 provider，Gateway 逐次放行與計量。 |
+| `manager` 或 `worker` | `self_managed` | `none` | 沿用既有 `self_managed` 節點行為，領取未指定受管模型的任務。 |
+| `worker` | `self_managed` | `external` | 領取未指定受管模型的任務。互動 Agent 使用自己的模型，Gateway 無法逐次計量。 |
+
+任務同時指定 `model_id` 與正整數 `model_requests` 即要求受管模型，沿用現行任務送件與 A2A 設定。其餘任務沿用兩欄皆省略的格式。Gateway 從管理者核准的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定一條模型路由及派工時的模型設定版本。連線或驗證失敗時禁止切換路由、端點、模型或憑證。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`；若範圍、能力或路由無任何相符節點，仍可回 `no_eligible_node`。
+
+## Gateway 配置與報到
+
+- 平台管理者可在 `POST /v1/admin/nodes` 提供 `model_route`。省略時，`managed` 對應 `gateway`，`self_managed` 對應 `none`。`node_direct` 與 `external` 必須明確設定，並用新 node ID 與 token 啟用。`PUT /v1/admin/nodes/{node_id}` 對這兩種身分保留原路由，變更 `kind`、`mode` 或 `model_route` 回 `409 invalid_state`。舊路由的節點可沿用原有管理介面更新 `kind` 或 `mode`，由 `mode` 決定相容路由。
+- 外部節點的管理請求須設定 `capacity: 1`、單一 `project_ids` 項目及非空 `workspace_ids`，Workspace 須屬於該 Project。明確配置 `external` 即為平台管理者對該範圍的允許。`PUT` 省略 `workspace_ids` 時沿用原範圍。Gateway 在主動或指定接單、續租、授權及完成時核對該範圍與現行政策。縮小範圍使不再符合的 attempt 進入取消與回收。互動操作者受信任處理核發範圍內的任務，領件沿用任務原本的使用者身分。
+- `PUT /v1/admin/projects/{project_id}/models/{model_id}` 的 `routes` 為非空陣列，可包含 `gateway`、`node_direct` 或兩者。建立時省略代表 `["gateway"]`，更新時省略沿用原值。受管模型仍須 `enabled: true` 且列於 Project 的 `model_ids` 政策。含 `gateway` 時沿用原有 `endpoint`、`model`、`credential` 設定，並須具備 Gateway 憑證才可在該路由派工。僅含 `node_direct` 時，Gateway 的 `endpoint`、`model`、`credential` 欄位須省略或為空字串，伺服器清除原 Gateway 綁定。模型更新依現行版本規則取消舊版本的執行中 attempt，後續 attempt 使用新版。
+- `POST /v1/nodes/{node_id}/register` 對 `node_direct` 與 `external` 要求 `kind` 和 `model_route` 明確符合核發身分。`node_direct` 以 `ready_models` 物件回報各 Project 的就緒 model ID 陣列。`heartbeat` 可更新同一欄，省略則沿用，`{}` 清空。Project 必須在節點的 `project_ids` 內。註冊時省略 `ready_models` 等同空物件。`ready_model_ids` 沿用於 `gateway`，`node_direct` 與 `external` 只接受省略或空陣列，`external` 也只接受省略或空的 `ready_models`。報到不傳 provider 設定或憑證。
+- 管理端模型回應帶 `routes`，管理端 Node 可查 `model_route`，直連 Node 另帶 `ready_models`、外部 Node 另帶 `workspace_ids`。節點的 `register`、`heartbeat` 回應以 `agent.model_route` 確認路由，`GET /v1/agents` 仍以 `ready_model_ids` 回傳該 Project 的政策與路由交集。`node_direct` 與 `external` 的工作 Assignment 新增 `model_route`，取消指示沿用既有精簡格式。舊版受管 Assignment 省略 `model_route` 即沿用 `gateway`。
+
+以下為直連 `assistant` 的三個請求主體。管理者先建立 `notes-project` 與 `qa` Workspace、開通 `notes.summarize` 能力、`assistant` 模型與 `local` 資源池，再提交含 `model_id: "assistant"` 的任務。
+
+`POST /v1/admin/nodes`
+
+```json
+{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"project_ids":["notes-project"]}
+```
+
+`PUT /v1/admin/projects/notes-project/models/assistant`
+
+```json
+{"name":"Assistant","enabled":true,"routes":["node_direct"]}
+```
+
+`POST /v1/nodes/notes-local-worker/register`
+
+```json
+{"kind":"worker","model_route":"node_direct","capabilities":["notes.summarize"],"ready_models":{"notes-project":["assistant"]}}
+```
+
+不支援的欄位組合回 `400 invalid_request`，報到身分或路由與核發值不符回 `409 invalid_state`。其他 node ID 的有效 token 回 `404 not_found`。
+
+## 節點設定 v1
+
+`gateway_url` 指向部署根路徑，例如 `https://gateway.example.internal/corgi`。節點保留 `/corgi`，附加 `/v1/nodes/...`，使用 `GATEWAY_NODE_TOKEN` 的 Bearer 憑證。遠端使用 HTTPS，沿用系統的 TLS 信任根，可用 `gateway_ca_file` 載入 Gateway 的私有 CA PEM。URL 不含帳密、query 或 fragment，Gateway 呼叫拒絕重新導向。`capacity` 是本機執行上限，須符合管理端核發的容量。新部署明確設定 `kind` 與 `model_route`。
+
+```json
+{
+  "gateway_url": "https://gateway.example.internal/corgi",
+  "gateway_ca_file": "/etc/corgi/gateway-ca.pem",
+  "node_id": "notes-local-worker",
+  "kind": "worker",
+  "model_route": "node_direct",
+  "capacity": 1,
+  "capabilities": ["notes.summarize"],
+  "projects": {
+    "notes-project": {
+      "result_url": "https://notes.example.internal/results",
+      "token_env": "NOTES_RESULT_TOKEN",
+      "models": {
+        "assistant": {
+          "endpoint": "https://provider.example/v1/chat/completions",
+          "model": "provider-assistant",
+          "credential_env": "NOTES_PROVIDER_TOKEN"
+        }
+      }
+    }
+  }
+}
+```
+
+`projects.<project_id>.models` 只用於 `node_direct`，以 `model_id` 查找完整 Chat Completions URL、供應商模型名稱及 Bearer 環境變數。節點按 Project 隔離同名模型，以有效端點與存在的憑證產生 `ready_models`，作業時以該 attempt 的 Project 和 model ID 精確查找，使用系統 TLS 信任根並拒絕重新導向。端點須使用 HTTPS，測試 fixture 可用 loopback HTTP。設定缺漏不得標記該模型就緒。`gateway` 使用既有 `ready_model_ids` 與 Gateway 模型設定。`tool_urls`、`mcp`、`result_url` 與 callback `token_env` 沿用[既有 runtime 配置與格式](../runtime/README.md#獨立節點)。
+
+設定由部署者持有。任務或 Agent 無法覆寫路由、provider 設定、節點憑證、工具或結果端點。啟動以 `register` 回應中的 `agent` 及後續心跳確認報到，依回傳的 TTL 及 heartbeat interval 管理租約。停止時先停派新件，再停止工作並對帳已知 attempt；重啟用相同身分前須確認前一個程序已停止，重新報到後先核對舊租約再領件。
+
+## 受管模型呼叫
+
+接單在同一交易保留席位及整筆 `model_requests`。逐次放行時，在同一交易核對節點、目前 attempt 與 lease_version、有效期限、取消、模型版本與政策、attempt 剩餘額度，以及 Project 現行額度（已結算用量加上未回收 attempt 已放行的用量）。一次放行扣一個 attempt 額度。被拒的請求不扣額度。`gateway` 沿用 `POST /v1/nodes/{node_id}/attempts/{attempt_id}/model`，由 Gateway 在呼叫 provider 前完成同樣檢查。相同 `request_id` 與原內容重送時沿用既有回應、`model_request_pending` 或 `model_provider_failed`，不會再次呼叫 provider。
+
+`node_direct` 使用以下接口。兩者皆以節點 Bearer 驗證，使用 `/v1/nodes/{node_id}/attempts/{attempt_id}/model` 為路徑前綴。
+
+| 方法與後綴 | JSON body | 200 回應 |
+| --- | --- | --- |
+| `POST /reserve` | `lease_version`（正整數）、`request_id`（v1 識別碼）、`request_sha256`（小寫 64 位十六進位 SHA-256） | `request_id`、`status`、`dispatch`；首次放行另有 `dispatch_before`（UTC RFC 3339）。 |
+| `POST /settle` | `lease_version`、`request_id`、`status`（`succeeded`、`failed`、`unknown`） | `request_id`、`status`。 |
+
+1. 節點準備單一非串流 Chat Completions 請求，沿用受管請求格式，注入本機綁定的供應商模型。`request_sha256` 為送出 JSON body 位元組的摘要。Gateway 只接收摘要及收據欄位，provider 憑證只放在節點送往已綁定 provider 的 Authorization 標頭。
+2. Gateway 以 `(attempt_id, request_id)` 去重，在首次放行時記錄 `reserved` 並回 `dispatch: true`、`dispatch_before`（核准時的租約到期時間）。節點只在收到這份回應、尚未達時限且本地租約仍有效時送一次 provider 請求。收到取消、撤權或到期時停止新呼叫並取消執行中的請求。放行與實際送出之間若發生取消競態，已放行用量仍保留。
+3. 以相同 ID 與摘要重送 `/reserve` 時，回既有狀態與 `dispatch: false`，即使原租約已停止也只查收據。沒有收到首次放行回應且連線恢復時，用原 ID 與摘要對帳。若先前交易未提交，仍可依有效租約首次放行。收到 `dispatch: false` 時禁止重送 provider，包含以新 ID 重試同一個結果不明的呼叫。
+4. 已收到可用結果以 `succeeded` 結算，已知 provider 拒絕或回覆無效以 `failed` 結算，斷線、逾時或程序中斷無法確認結果時以 `unknown` 結算。`/settle` 只更新原節點、attempt、lease_version 與 request ID 的收據。取消或過期後仍可結算原本已放行的呼叫。相同終態重送回原收據，不同終態回 `409 idempotency_conflict`。終態不得改寫。
+5. 已知結算尚未確認時，節點用原請求重送，並在清理時先對帳再 `/finish`。回收交易將殘留的 `reserved`（Gateway 路徑為尚未確認的 `pending`）以結果未知計入，釋放 attempt 的全部預留並將已放行數加入已使用額度。`failed` 與 `unknown` 各計一次，重送 `/finish` 不重複結算。模型收據與任務結果分開，舊 attempt 即使可對帳也無法發布新結果。
+
+### 直連範例與錯誤
+
+`POST /v1/nodes/notes-local-worker/attempts/attempt-1/model/reserve`
+
+```json
+{"lease_version":1,"request_id":"model-1","request_sha256":"5041bf1f713df204784353e82f6a4a535931cb64f1f4b4a5aeaffcb720918b22"}
+```
+
+```json
+{"request_id":"model-1","status":"reserved","dispatch":true,"dispatch_before":"2026-11-30T05:00:30Z"}
+```
+
+`POST /v1/nodes/notes-local-worker/attempts/attempt-1/model/settle`
+
+```json
+{"lease_version":1,"request_id":"model-1","status":"unknown"}
+```
+
+```json
+{"request_id":"model-1","status":"unknown"}
+```
+
+再次送出同一 `/reserve` 回 `{"request_id":"model-1","status":"unknown","dispatch":false}`。同一 ID 更改摘要回 `409 idempotency_conflict`。不屬於該節點的 attempt 或未放行的結算 ID 回 `404 not_found`。錯用模型路徑、模型政策遭撤銷回 `403 policy_denied`；使用過期、已取消的租約申請新放行回 `409 stale_lease`。新放行超過任一額度時回 HTTP 409。
+
+```json
+{"error":{"code":"model_budget_exhausted","message":"Model request budget exhausted"}}
+```
+
+用 `node_id`、`attempt_id`、`request_id`、`model_route` 與結果碼關聯放行及結算的稽核紀錄。provider 錯誤以去識別的錯誤碼回報，回應、稽核、日誌與結果不得包含憑證、Authorization 標頭或原始 provider 錯誤本文。
+
+## 舊節點升級與契約案例
+
+先升級同一資料庫的 Gateway 實例，再以新身分啟用直連或外部節點。既有 `managed`、`self_managed` 節點分別視為 `gateway`、`none`，既有模型預設 `routes: ["gateway"]`。保留原 node ID、token、`ready_model_ids`、模型憑證、工作與模型收據、租約版本及已用與預留額度。既有 `/model`、`/claim`、心跳與 `/finish` 輸入沿用原格式；舊 runtime 不需要新增設定。舊 Gateway 會拒絕新報到欄位，舊 runtime 也無法以舊格式註冊新路由的節點。直連回復時先令新節點 draining 並完成原 attempt 對帳；若 Gateway 達不到 provider，相關任務留在佇列候領。舊節點可繼續使用原路由。
+
+| 驗收 | 正例 | 反例 |
+| --- | --- | --- |
+| A2 | 先確認 Gateway 無法連 fixture provider，僅開 `node_direct`。按上述報到後，從節點看到一次 provider 呼叫、同一 attempt 的模型收據，以及 task owner 可讀的 `result_ref`。lab-masa 重跑時 `gateway_url` 含 `/corgi`。 | 移除該 Project 的就緒模型，claim 回 204、任務排隊。復原就緒後若 provider 中斷，對帳為 `unknown` 或 `failed`，Gateway 無 provider 呼叫。另一個 Project 的同名模型無法使任務就緒。 |
+| A3 | 舊設定的節點用 `/model` 完成任務且重送不再次呼叫 provider。直連 attempt 預留兩次，`succeeded` 一次、`unknown` 一次，重送後回收仍只增加兩次已使用額度。 | 兩條路徑對取消後的新呼叫回 `409 stale_lease`，超出額度回 `409 model_budget_exhausted`。更換直連摘要回 `409 idempotency_conflict`。直連 provider 失敗時可關聯收據，回應及紀錄不含憑證。 |
+| A5 | `manager/gateway` 與 `worker/node_direct` 各以獨立 ID、token 及設定報到。停止其中一個，另一個繼續心跳。重啟以原身分完成對帳再領件，兩者皆由節點主動連出。 | 用 Manager token 呼叫 Worker 的節點路徑回 `404 not_found`。以 Worker 的 token 提報 `kind: "manager"` 回 `409 invalid_state`。`/corgi` 路徑誤寫、TLS 未信任或憑證失效時皆無法完成報到。 |
