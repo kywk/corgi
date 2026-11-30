@@ -3083,6 +3083,40 @@
         }
       }
     },
+    "/v1/admin/release-inbox": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "查詢授權範圍的分配數與待審收件匣",
+        "operationId": "getReleaseInbox",
+        "description": "計數與清單使用同一資料庫快照。平台與 Project 管理者依有效 grant 及當前分配委派查看可讀草稿。目錄草稿限全域平台管理者。待審草稿須有當版有效基準的預檢、要求核准、無阻擋且當版尚無審查決定。依更新時間與草稿 ID 遞減。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"in": "query", "name": "view", "description": "只取計數時使用 counts，省略 limit 與 cursor。",
+            "schema": {"type": "string", "const": "counts"}},
+          {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+          {"in": "query", "name": "cursor", "description": "沿用篩選並原樣帶入上一頁的 next_cursor。",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 256}}
+        ],
+        "responses": {
+          "200": {
+            "description": "授權範圍的集合計數與當頁待審草稿。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseInbox"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/statistics": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
       "get": {
@@ -6860,6 +6894,32 @@
           "global_enabled": {"type": "boolean"},
           "project_enabled": {"type": "boolean"},
           "project_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "ReleaseInbox": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "observed_at", "assignment_count", "pending_review_count", "drafts"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/AdminScope", "description": "查詢篩選範圍。空物件查詢有效管理 grant 的聯集。"},
+          "observed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "assignment_count": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "pending_review_count": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "drafts": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseInboxDraft"}},
+          "next_cursor": {"type": "string"}
+        }
+      },
+      "ReleaseInboxDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "draft_id", "draft_version", "change_reason_code", "updated_at"],
+        "properties": {
+          "target": {"$ref": "#/components/schemas/ReleaseTarget"},
+          "agent_name": {"type": "string"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"}
         }
       },
       "ReleaseTarget": {

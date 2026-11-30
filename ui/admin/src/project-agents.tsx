@@ -11,16 +11,19 @@ import { AssignmentDelegationField, CustomizeAgentForm } from './assignment-form
 import { CompanyAgentStatus } from './company-agents';
 import { AdminForm, field, Panel, ReadFeedback, useAdminRead } from './components';
 import { projectHref, useRoute } from './routes';
+import type { AdminRoute } from './routes';
 
 export function ProjectAgents({ client, projectId, platformAdmin, enterprise, workspaceId, session, onAccessLost }: {
   client?: AdminClient; projectId: string; platformAdmin: boolean; enterprise?: EnterpriseResources;
   workspaceId?: string; session?: ScopedSession; onAccessLost?: () => void;
 }) {
+  const route = useRoute();
+  const directDraft = Boolean(workspaceId && route.agentId && route.query.get('draft_id'));
   const read = useCallback((signal: AbortSignal): Promise<ScopeWorkspace[]> =>
     enterprise ? enterprise.workspaces(projectId, signal) : client!.workspaces(projectId, signal), [enterprise, client, projectId]);
   const workspaces = useAdminRead(read);
   const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(projectId, signal), [enterprise, projectId]);
-  const projectModeAvailable = Boolean(enterprise?.releaseEnabled &&
+  const projectModeAvailable = Boolean(!directDraft && enterprise?.releaseEnabled &&
     (!session || hasGrant(session.grants, managementRoles, { project_id: projectId })));
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
   const denied = useAccessRecovery(workspaces.failure, onAccessLost);
@@ -48,21 +51,22 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
         </select>}</Field>
       </div>
       {projectModeAvailable && mode.data === undefined ? <ReadFeedback resource={mode} label="發布治理設定" />
-        : <WorkspaceAgentSection key={selected.id} client={client} enterprise={enterprise} session={session}
+        : <WorkspaceAgentSection key={selected.id} client={client} enterprise={enterprise} session={session} route={route}
           workspace={{ ...selected, project_id: projectId }} platformAdmin={platformForWorkspace}
-          checkAssignment={Boolean(enterprise?.releaseEnabled) && !projectModeAvailable} projectMode={mode.data} onAccessLost={onAccessLost} />}
+          checkAssignment={!directDraft && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
+          projectMode={mode.data} onAccessLost={onAccessLost} />}
     </> : workspaces.data && !workspaces.error ? <EmptyState title={workspaceId ? '目前無法存取這個 Workspace' : '尚無已授權的 Workspace'}
       action={workspaceId ? <a href={projectHref(projectId, 'agents')}>返回授權 Workspace</a>
         : platformAdmin ? <a href={projectHref(projectId, 'workspaces')}>前往 Workspace 設定</a> : undefined} /> : null}
   </>;
 }
 
-function WorkspaceAgentSection({ client, enterprise, session, workspace, platformAdmin, checkAssignment, projectMode, onAccessLost }: {
+function WorkspaceAgentSection({ client, enterprise, session, route, workspace, platformAdmin, checkAssignment, projectMode, onAccessLost }: {
   client?: AdminClient; enterprise?: EnterpriseResources; session?: ScopedSession;
+  route: AdminRoute;
   workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
   checkAssignment: boolean; projectMode?: boolean; onAccessLost?: () => void;
 }) {
-  const route = useRoute();
   const { project_id: project, id } = workspace;
   const list = useCallback((signal: AbortSignal) => enterprise!.workspaceAgents!(project, id, signal), [enterprise, project, id]);
   const assignments = useAdminRead(list, undefined, checkAssignment);

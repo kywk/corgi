@@ -31,6 +31,7 @@ type ReleaseRevision struct {
 }
 
 func (g *Gateway) releaseRoutes() {
+	g.mux.HandleFunc("GET /v1/admin/release-inbox", routeHandler(g.getReleaseInbox))
 	g.route("GET /v1/admin/release-governance", RolePlatformAdmin, "", getReleaseGovernance)
 	g.route("PUT /v1/admin/release-governance", RolePlatformAdmin, "release.governance.update", putReleaseGovernance)
 	g.route("GET /v1/admin/projects/{project_id}/release-governance", RoleProjectAdmin, "", getReleaseGovernance)

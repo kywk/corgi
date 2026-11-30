@@ -9,7 +9,7 @@ import { EnterpriseConsole } from './console';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, sessionKey, taskRoles } from './model';
 import type {
   AgentLifecycleFixture, AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft,
-  ReleasePreflight, ReleaseRevision, ReleaseTarget, ScopedSession,
+  ReleaseInboxDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget, ScopedSession,
 } from './model';
 import { inFixtureTaskFilter, overviewObservedAt, overviewTasks, overviewWorkspaces, readOverviewCostFixture, readOverviewFixture } from './overview-fixture';
 
@@ -151,6 +151,27 @@ function fixtureStore() {
       customization: { domain_instructions: '', skills: null },
     },
   }];
+  function previewDraft(target: ReleaseTarget, draft_id: string, settings: ReleaseConfig, changes: ReleasePreflight['changes']) {
+    const updated_at = '2026-12-01T09:10:00.000Z';
+    const preflight = {
+      preflight_id: `preflight-${draft_id}`, draft_id, draft_version: 1, base_revision: 0, at: updated_at,
+      affected_workspaces: target.project_id ? [{ project_id: target.project_id, workspace_id: target.workspace_id }] : [],
+      changes, approval_required: true,
+    };
+    const state = record(target);
+    state.drafts.push({
+      draft_id, draft_version: 1, base_revision: 0, updated_at, preflight, settings,
+      author_id: 'actor-admin-a', change_reason_code: 'fixture_inbox_review', state: 'draft',
+    });
+    state.preflights.set(draft_id, preflight);
+  }
+  const previewSettings = { ...initialAgentSettings(versions.release_flow.revisions[0].settings), name: '會議待辦檢查' };
+  previewDraft({ agent_id: 'notes-triage-preview' }, 'draft-inbox-catalog', previewSettings, [
+    { field: 'pricing.amount_minor', before: null, after: previewSettings.pricing.amount_minor },
+  ]);
+  previewDraft({ project_id: 'notes-project', workspace_id: 'demo', agent_id: catalogId }, 'draft-inbox-assignment',
+    { allow_project_customization: true, customization: { domain_instructions: '', skills: null } },
+    [{ field: 'allow_project_customization', before: null, after: true }]);
 
   return (session: ScopedSession): EnterpriseResources => {
     const actor = session.actor!.id;
@@ -192,6 +213,7 @@ function fixtureStore() {
       const draft: ReleaseDraft = {
         draft_id: `draft-fixture-${++nextDraft}`, draft_version: 1, base_revision: state.revisions[0]?.revision ?? 0,
         state: 'draft', author_id: actor, settings, change_reason_code: reason, restored_from_revision: restored,
+        updated_at: new Date().toISOString(),
       };
       state.drafts.unshift(draft);
       return draft;
@@ -251,7 +273,7 @@ function fixtureStore() {
         const draft = versioned(target, expected);
         const updated: ReleaseDraft = {
           ...draft, settings: editor.settings, change_reason_code: editor.change_reason_code,
-          draft_version: draft.draft_version + 1, state: 'draft', reviewer_id: undefined, preflight: undefined,
+          draft_version: draft.draft_version + 1, state: 'draft', reviewer_id: undefined, preflight: undefined, updated_at: new Date().toISOString(),
         };
         const state = record(target);
         state.drafts = state.drafts.map(candidate => candidate.draft_id === draft.draft_id ? updated : candidate);
@@ -270,12 +292,14 @@ function fixtureStore() {
           .map(({ target }) => ({ project_id: target.project_id, workspace_id: target.workspace_id }));
         const result = {
           draft_id: draft.draft_id, draft_version: draft.draft_version, base_revision: draft.base_revision,
+          at: new Date().toISOString(),
           affected_workspaces: affected, changes,
           approval_required: !target.project_id && changes.some(change =>
             ['model_route', 'tools', 'pricing.kind', 'pricing.amount_minor', 'pricing.currency'].includes(change.field)),
         };
         state.preflights.set(draft.draft_id, result);
-        state.drafts = state.drafts.map(candidate => candidate.draft_id === draft.draft_id ? { ...draft, preflight: result } : candidate);
+        state.drafts = state.drafts.map(candidate => candidate.draft_id === draft.draft_id
+          ? { ...draft, preflight: result, updated_at: result.at } : candidate);
         return result;
       },
       review: async (target, expected, decision, signal) => {
@@ -328,6 +352,7 @@ function fixtureStore() {
         if (baseRevision !== (state.revisions[0]?.revision ?? 0)) fail(409, 'version_conflict');
         const updated: ReleaseDraft = {
           ...draft, base_revision: baseRevision, draft_version: draft.draft_version + 1, state: 'draft', reviewer_id: undefined, preflight: undefined,
+          updated_at: new Date().toISOString(),
         };
         state.drafts = state.drafts.map(candidate => candidate.draft_id === draft.draft_id ? updated : candidate);
         return updated;
@@ -365,6 +390,44 @@ function fixtureStore() {
         await turn(signal);
         statisticsAccess(query);
         return readOverviewFixture(query, allowsStatistics);
+      },
+      releaseInbox: async ({ cursor, view, ...scope }, signal) => {
+        await turn(signal);
+        statisticsAccess(scope);
+        const pending: ReleaseInboxDraft[] = [];
+        let assignmentCount = 0;
+        for (const { target, revisions, drafts } of [...records.values()]) {
+          if (!matchesScope(target, scope) || !roleScope(managementRoles, target)) continue;
+          const active = revisions[0]?.settings;
+          const assignment = active && 'customization' in active ? active : undefined;
+          const catalog = records.get(scopeKey({ agent_id: target.agent_id }));
+          const agent = catalog && catalogAgent(catalog);
+          if (target.project_id && !agent) continue;
+          if (assignment) assignmentCount++;
+          for (const draft of drafts) {
+            const proof = draft.preflight;
+            const delegated = assignment?.allow_project_customization && draft.settings &&
+              'customization' in draft.settings && draft.settings.allow_project_customization;
+            if (!roleScope(platformRoles, target) && !delegated) continue;
+            if (draft.state !== 'draft' || draft.base_revision !== (revisions[0]?.revision ?? 0) ||
+                !proof?.approval_required || proof.blocked || proof.draft_version !== draft.draft_version || !draft.updated_at) continue;
+            const { draft_id, draft_version, change_reason_code, updated_at } = draft;
+            pending.push({ target, agent_name: agent?.name, draft_id, draft_version, change_reason_code, updated_at });
+          }
+        }
+        const key = (draft: ReleaseInboxDraft) => `${draft.updated_at}|${draft.draft_id}`;
+        pending.sort((a, b) => key(a) < key(b) ? 1 : -1);
+        let position: string | undefined;
+        if (cursor) {
+          try { position = atob(cursor); }
+          catch { fail(400, 'invalid_request'); }
+        }
+        const remaining = view === 'counts' ? [] : pending.filter(draft => !position || key(draft) < position);
+        const drafts = remaining.slice(0, 50);
+        return {
+          scope, observed_at: new Date().toISOString(), assignment_count: assignmentCount, pending_review_count: pending.length,
+          drafts, next_cursor: remaining.length > 50 ? btoa(key(drafts[49])) : undefined,
+        };
       },
       costs: async (query, signal) => {
         await turn(signal);
