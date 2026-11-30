@@ -1,0 +1,125 @@
+{
+  "scope": {},
+  "time_zone": "UTC",
+  "observed_at": "2025-05-06T00:00:00Z",
+  "available_groupings": ["day", "agent"],
+  "current": {
+    "from": "2025-05-03T00:00:00Z",
+    "before": "2025-05-05T00:00:00Z",
+    "tasks": {
+      "task_count": 7,
+      "succeeded": 3,
+      "failed": 1,
+      "cancelled": 1,
+      "running": 0,
+      "queued": 1,
+      "waiting_input": 0,
+      "cancelling": 1,
+      "success_rate": 0.75,
+      "active_workspaces": 3,
+      "first_wait": {"p95_ms": 4000, "sample_count": 4, "missing_sample_count": 1},
+      "oldest_queued_ms": 151200000
+    },
+    "costs": [
+      {
+        "source": "task_fee", "at_basis": "charged", "entry_count": 1, "currency": "EUR",
+        "successful_task_fees_minor": "250", "input_tokens": null, "output_tokens": null,
+        "estimated_cost_micros": null, "held_micros": null,
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 0
+      },
+      {
+        "source": "managed_model", "at_basis": "reserved", "entry_count": 2, "currency": "USD",
+        "successful_task_fees_minor": null, "input_tokens": "6", "output_tokens": "1",
+        "estimated_cost_micros": "60", "held_micros": "100",
+        "unresolved_model_attempts": 1, "incomplete_usage_attempts": 1, "external_attempts": 0
+      },
+      {
+        "source": "task_fee", "at_basis": "charged", "entry_count": 1, "currency": "USD",
+        "successful_task_fees_minor": "125", "input_tokens": null, "output_tokens": null,
+        "estimated_cost_micros": null, "held_micros": null,
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 0
+      },
+      {
+        "source": "external", "at_basis": "attempt_claimed", "entry_count": 1, "currency": null,
+        "successful_task_fees_minor": null, "input_tokens": null, "output_tokens": null,
+        "estimated_cost_micros": null, "held_micros": null,
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 1
+      },
+      {
+        "source": "legacy_model", "at_basis": "task_created", "entry_count": 1, "currency": null,
+        "successful_task_fees_minor": null, "input_tokens": null, "output_tokens": null,
+        "estimated_cost_micros": null, "held_micros": null,
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 1, "external_attempts": 0
+      }
+    ],
+    "availability": {"tasks": "available", "first_wait": "partial", "costs": "partial"}
+  },
+  "previous": {
+    "from": "2025-05-01T00:00:00Z",
+    "before": "2025-05-03T00:00:00Z",
+    "tasks": {
+      "task_count": 1,
+      "succeeded": 0,
+      "failed": 0,
+      "cancelled": 1,
+      "running": 0,
+      "queued": 0,
+      "waiting_input": 0,
+      "cancelling": 0,
+      "success_rate": null,
+      "active_workspaces": 1,
+      "first_wait": {"p95_ms": null, "sample_count": 0, "missing_sample_count": 0},
+      "oldest_queued_ms": null
+    },
+    "costs": [
+      {
+        "source": "task_fee", "at_basis": "charged", "entry_count": 1, "currency": "USD",
+        "successful_task_fees_minor": "50", "input_tokens": null, "output_tokens": null,
+        "estimated_cost_micros": null, "held_micros": null,
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 0
+      }
+    ],
+    "availability": {"tasks": "available", "first_wait": "empty", "costs": "available"}
+  },
+  "by_day": [
+    {"day": "2025-05-03", "from": "2025-05-03T00:00:00Z", "before": "2025-05-04T00:00:00Z", "task_count": 3},
+    {"day": "2025-05-04", "from": "2025-05-04T00:00:00Z", "before": "2025-05-05T00:00:00Z", "task_count": 4}
+  ],
+  "by_agent": [
+    {
+      "agent_id": "review",
+      "tasks": {
+        "task_count": 4, "succeeded": 1, "failed": 1, "cancelled": 1, "running": 0, "queued": 1,
+        "waiting_input": 0, "cancelling": 0, "success_rate": 0.5, "active_workspaces": 2,
+        "first_wait": {"p95_ms": 3000, "sample_count": 2, "missing_sample_count": 0},
+        "oldest_queued_ms": 151200000
+      }
+    },
+    {
+      "agent_id": "writer",
+      "tasks": {
+        "task_count": 2, "succeeded": 1, "failed": 0, "cancelled": 0, "running": 0, "queued": 0,
+        "waiting_input": 0, "cancelling": 1, "success_rate": 1, "active_workspaces": 2,
+        "first_wait": {"p95_ms": 4000, "sample_count": 2, "missing_sample_count": 0},
+        "oldest_queued_ms": null
+      }
+    },
+    {
+      "agent_id": null,
+      "tasks": {
+        "task_count": 1, "succeeded": 1, "failed": 0, "cancelled": 0, "running": 0, "queued": 0,
+        "waiting_input": 0, "cancelling": 0, "success_rate": 1, "active_workspaces": 1,
+        "first_wait": {"p95_ms": null, "sample_count": 0, "missing_sample_count": 1},
+        "oldest_queued_ms": null
+      }
+    }
+  ],
+  "budgets": [
+    {
+      "project_id": "alpha", "currency": "USD", "period": "day", "mode": "shadow",
+      "warning_micros": "1000", "limit_micros": "2000",
+      "period_start": "2025-05-06T00:00:00Z", "period_end": "2025-05-07T00:00:00Z",
+      "estimated_cost_micros": "0", "held_micros": "0", "status": "normal"
+    }
+  ]
+}

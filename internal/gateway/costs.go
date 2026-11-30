@@ -3,6 +3,7 @@ package gateway
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -56,6 +57,16 @@ type costTotal struct {
 	Unresolved      int64   `json:"unresolved_model_attempts"`
 	IncompleteUsage int64   `json:"incomplete_usage_attempts"`
 	External        int64   `json:"external_attempts"`
+}
+
+const costTotalFields = `currency,sum(task_fee)::text,sum(input_tokens)::text,sum(output_tokens)::text,
+	sum(estimate)::text,sum(hold)::text,count(*) FILTER (WHERE state IN ('reserved','started','pending')),
+	count(*) FILTER (WHERE source IN ('managed_model','legacy_model') AND state<>'released'
+		AND (input_tokens IS NULL OR output_tokens IS NULL)),count(*) FILTER (WHERE source='external')`
+
+func (v *costTotal) scanTargets() []any {
+	return []any{&v.Currency, &v.TaskFees, &v.InputTokens, &v.OutputTokens, &v.EstimatedCost, &v.Hold,
+		&v.Unresolved, &v.IncompleteUsage, &v.External}
 }
 
 type budgetAlert struct {
@@ -113,8 +124,26 @@ const costRows = `
 		'unknown','unknown','external_usage_unobservable',NULL,NULL,NULL,NULL,NULL,NULL
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id WHERE a.model_route='external'
 ), filtered AS (
-	SELECT * FROM entries WHERE ($3='' OR currency=$3) AND at >= $5 AND at < $6
+	SELECT * FROM entries WHERE ($3='' OR currency=$3 OR ($3='unknown' AND currency IS NULL))
+		AND at >= $5 AND at < $6 AND ($8='' OR source=$8) AND ($9='' OR at_basis=$9)
 )`
+
+type costQuery struct {
+	scope                             Scope
+	agentID                           *string
+	taskID, currency, source, atBasis string
+	from, before                      time.Time
+}
+
+func (op *operation) costQuery(filters costQuery) (string, []any) {
+	args := []any{filters.scope.ProjectID, filters.scope.WorkspaceID, filters.currency, filters.taskID,
+		filters.from, filters.before, filters.agentID, filters.source, filters.atBasis}
+	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	return `WITH scoped_tasks AS NOT MATERIALIZED (
+		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at FROM gateway_tasks t
+		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
+			AND ($7::text IS NULL OR t.agent_id=$7) AND ` + allowed + costRows, args
+}
 
 func scanCostEntry(row scanner) (costEntry, error) {
 	var e costEntry
@@ -132,25 +161,35 @@ func scanCostEntry(row scanner) (costEntry, error) {
 }
 
 func listCosts(op *operation) (reply, error) {
+	query, err := url.ParseQuery(op.request.URL.RawQuery)
+	if err != nil {
+		return reply{}, invalid("Invalid cost query")
+	}
 	scope, err := op.queryScope()
 	if err != nil {
 		return reply{}, err
 	}
-	if scope.ProjectID != "" {
-		var exists bool
-		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_projects p WHERE p.id=$1 AND
-			($2='' OR EXISTS (SELECT 1 FROM gateway_workspaces w WHERE w.project_id=p.id AND w.id=$2)))`,
-			scope.ProjectID, scope.WorkspaceID).Scan(&exists); err != nil {
-			return reply{}, err
-		}
-		if !exists {
-			return reply{}, errNotFound
-		}
+	if err := op.requireExistingScope(scope); err != nil {
+		return reply{}, err
 	}
-	query := op.request.URL.Query()
+	agentID, err := queryAgentID(query)
+	if err != nil {
+		return reply{}, err
+	}
 	currency, taskID := query.Get("currency"), query.Get("task_id")
-	if currency != "" && !agentCurrency.MatchString(currency) || taskID != "" && !validID(taskID) {
+	if currency != "" && currency != "unknown" && !agentCurrency.MatchString(currency) || taskID != "" && !validID(taskID) {
 		return reply{}, invalid("Invalid currency or task_id")
+	}
+	source, atBasis := query.Get("source"), query.Get("at_basis")
+	switch source {
+	case "", "task_fee", "managed_model", "legacy_model", "external":
+	default:
+		return reply{}, invalid("Invalid cost source")
+	}
+	switch atBasis {
+	case "", "charged", "reserved", "attempt_claimed", "task_created":
+	default:
+		return reply{}, invalid("Invalid cost at_basis")
 	}
 	limit, offset := 50, 0
 	if value := query.Get("limit"); value != "" {
@@ -184,11 +223,8 @@ func listCosts(op *operation) (reply, error) {
 	}
 	asUTC(&out.From)
 	asUTC(&out.Before)
-	args := []any{scope.ProjectID, scope.WorkspaceID, currency, taskID, out.From, out.Before}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
-	cte := `WITH scoped_tasks AS NOT MATERIALIZED (
-		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at FROM gateway_tasks t
-		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4) AND ` + allowed + costRows
+	cte, args := op.costQuery(costQuery{scope: scope, agentID: agentID, taskID: taskID, currency: currency,
+		source: source, atBasis: atBasis, from: out.From, before: out.Before})
 	pageArgs := append(append([]any{}, args...), limit+1, offset)
 	rows, err := op.rows(cte+` SELECT source,at,at_basis,project_id,workspace_id,agent_id,task_id,attempt_id,request_id,route_attempt,
 		route_key,model_route,model_id,model_version,agent_revision,assignment_revision,price_version,price_effective_at,
@@ -206,18 +242,13 @@ func listCosts(op *operation) (reply, error) {
 		next := offset + limit
 		out.NextOffset, out.Entries = &next, out.Entries[:limit]
 	}
-	rows, err = op.rows(cte+` SELECT currency,sum(task_fee)::text,sum(input_tokens)::text,sum(output_tokens)::text,
-		sum(estimate)::text,sum(hold)::text,count(*) FILTER (WHERE state IN ('reserved','started','pending')),
-		count(*) FILTER (WHERE source IN ('managed_model','legacy_model') AND state<>'released'
-			AND (input_tokens IS NULL OR output_tokens IS NULL)),count(*) FILTER (WHERE source='external')
-		FROM filtered GROUP BY currency ORDER BY currency NULLS LAST`, args...)
+	rows, err = op.rows(cte+` SELECT `+costTotalFields+` FROM filtered GROUP BY currency ORDER BY currency NULLS LAST`, args...)
 	if err != nil {
 		return reply{}, err
 	}
 	out.Totals, err = collect(rows, func(row scanner) (costTotal, error) {
 		var v costTotal
-		err := row.Scan(&v.Currency, &v.TaskFees, &v.InputTokens, &v.OutputTokens, &v.EstimatedCost, &v.Hold,
-			&v.Unresolved, &v.IncompleteUsage, &v.External)
+		err := row.Scan(v.scanTargets()...)
 		return v, err
 	})
 	if err != nil {
