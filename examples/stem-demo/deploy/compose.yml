@@ -1,0 +1,22 @@
+services:
+  classroom:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    command: ["python", "-B", "/app/server.py"]
+    environment:
+      STEM_STATE_DIR: /state
+      STEM_BIND: 0.0.0.0
+      STEM_ORIGIN: https://lab-masa.nanshan.com.tw
+      STEM_COOKIE_PATH: /classroom/
+      GATEWAY_URL: http://corgi-lab-server:8080
+    volumes:
+      - ./site:/app:ro
+      - ./state:/state:ro
+      - ./state/results:/state/results
+    networks:
+      edge:
+        aliases: [corgi-classroom-site]
+networks:
+  edge:
+    external: true
+    name: lab-masa_default
