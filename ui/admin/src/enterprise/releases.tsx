@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from '../api';
@@ -8,11 +8,13 @@ import { CompanyAgentForm, CompanyAgentStatus, modelRoutes } from '../company-ag
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
-import { auditRoles, hasGrant, managementRoles, platformRoles } from './model';
+import { auditRoles, hasGrant, managementRoles, platformRoles, roleLabels } from './model';
 import type {
-  EnterpriseResources, Governance, ReleaseDraft, ReleaseEditor, ReleasePreflight, ReleaseTarget, ReleaseVersions, ScopedSession,
+  EnterpriseResources, Governance, ReleaseConfig, ReleaseDiff, ReleaseDraft, ReleaseDrafts, ReleaseEditor,
+  ReleasePreflight, ReleaseRevision, ReleaseTarget, ReleaseVersions, ScopedSession,
 } from './model';
 import { useAccessRecovery } from './scoped-client';
+import './releases.css';
 
 const draftLabels: Record<ReleaseDraft['state'], string> = {
   draft: '草稿', approved: '已核准', rejected: '已駁回', published: '已發布',
@@ -34,6 +36,7 @@ export function AuditRevision({ governance, target, revision, linked, session, o
     revision, linked, signal), [governance, agent, project, workspace, revision, linked]);
   const result = useAdminRead(read, undefined, allowed);
   const denied = useAccessRecovery(allowed ? result.failure : new AdminError(404), onAccessLost);
+  const comparisonId = useId();
   if (denied) return null;
   const version = result.data;
   return <>
@@ -51,59 +54,170 @@ export function AuditRevision({ governance, target, revision, linked, session, o
             <div><dt>審查時間</dt><dd><DateTime value={version.review.at} /></dd></div>
           </> : null}
         </dl>
-        {version.preflight ? <Preflight result={version.preflight} historical /> : <p className="ag-hint">此版本尚無預檢資料。</p>}
+        {version.preflight ? <Preflight result={version.preflight} target={target} session={session} comparisonId={comparisonId}
+          beforeExists={version.preflight.base_revision > 0} afterExists={!version.deleted} historical /> : <p className="ag-hint">此版本尚無預檢資料。</p>}
       </div>
     </Panel> : null}
   </>;
 }
 
-type Issue = { message: string; refresh: boolean };
+type Issue = { message: string; recovery?: 'conflict' | 'unknown' | 'forbidden' };
+
+const releaseAccessMessage = '目前無法存取這個頁面。請從已授權的 Project 或 Workspace 重新選擇。';
+
+function revisionAuditHref(target: ReleaseTarget, revision: number) {
+  return adminHref('audit', { id: target.agent_id, detail: 'revision', query: {
+    ...scopeQuery(target), all: target.project_id ? undefined : '1', revision: String(revision),
+  } });
+}
 
 function useReleaseAction(onAccessLost?: () => void) {
   const active = useRef<AbortController | null>(null);
-  const mounted = useRef(false);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<Issue>();
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      active.current?.abort();
-      active.current = null;
-    };
+  useEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
   }, []);
 
-  async function run(action: (signal: AbortSignal) => Promise<void>, writing = true) {
+  async function run<T>(request: (signal: AbortSignal) => Promise<T>, apply: (result: T) => void, writing = true) {
     if (active.current) return;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     active.current = controller;
     setBusy(true);
     try {
-      await action(controller.signal);
-      if (mounted.current) setIssue(undefined);
+      const result = await request(controller.signal);
+      controller.signal.throwIfAborted();
+      if (active.current !== controller) return;
+      apply(result);
+      setIssue(undefined);
     } catch (error) {
-      if (!mounted.current) return;
-      if (error instanceof AdminError && [401, 404].includes(error.status)) onAccessLost?.();
-      if (error instanceof AdminError && error.code === 'version_conflict') {
-        setIssue({ message: '版本已變更。輸入仍保留，請重新讀取目前版本，再比較要送出的變更。', refresh: true });
-      } else if (error instanceof AdminError && error.code === 'invalid_state') {
-        setIssue({ message: '草稿狀態已變更。請重新讀取草稿和發布狀態。', refresh: true });
-      } else if (writing && (!(error instanceof AdminError) || error.status >= 500)) {
-        setIssue({ message: '未收到異動結果。請先查詢草稿和發布狀態，確認 Gateway 是否已處理。', refresh: true });
+      if (active.current !== controller) return;
+      if (error instanceof AdminError && [401, 404].includes(error.status)) {
+        setIssue({ message: releaseAccessMessage, recovery: 'forbidden' });
+        if (onAccessLost) onAccessLost();
+        else window.location.replace(adminHref('scope'));
+      } else if (error instanceof AdminError && error.status === 403) {
+        setIssue(previous => ({ message: '目前身分無法執行這項操作。可查看有權存取的版本，或請具名且有權限的管理者接手。',
+          recovery: previous?.recovery ?? (writing ? 'forbidden' : undefined) }));
+      } else if (writing && error instanceof AdminError && error.status === 409) {
+        const message = error.code === 'version_conflict'
+          ? '版本已變更。輸入仍保留，請重新讀取草稿與生效版本，再比對變更並重新預檢。'
+          : '草稿狀態已變更。請重新讀取草稿與生效版本，再確認下一步。';
+        setIssue({ message, recovery: 'conflict' });
+      } else if (writing && (!(error instanceof AdminError) || error.status === 408 || error.status >= 500)) {
+        setIssue({ message: '未收到異動結果。請先重新讀取草稿與生效版本，確認 Gateway 是否已處理。', recovery: 'unknown' });
       } else {
-        setIssue(previous => ({ message: describeAdminError(error), refresh: previous?.refresh ?? false }));
+        setIssue(previous => ({ message: describeAdminError(error), recovery: previous?.recovery }));
       }
     } finally {
       clearTimeout(timeout);
-      if (active.current === controller) active.current = null;
-      if (mounted.current) setBusy(false);
+      if (active.current === controller) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   }
 
   return { run, busy, issue };
 }
 
+function ReleaseIssue({ action, onRecover, label = '重新讀取發布狀態' }: {
+  action: ReturnType<typeof useReleaseAction>; onRecover?: () => void; label?: string;
+}) {
+  if (!action.issue) return null;
+  return <div className="notice release-issue">
+    <p role="alert">{action.issue.message}</p>
+    {action.issue.recovery && onRecover ? <Button compact disabled={action.busy} onClick={onRecover}>{label}</Button> : null}
+  </div>;
+}
+
+type NewDraft = {
+  target: ReleaseTarget; base: number;
+} & ({ editor: ReleaseEditor; restored?: never } | { restored: ReleaseRevision; editor?: never });
+
+function useDraftCreation(governance: Governance, actor: string | undefined, onCreated: (target: ReleaseTarget, draft: ReleaseDraft) => void,
+  onAccessLost?: () => void) {
+  const action = useReleaseAction(onAccessLost);
+  const attempt = useRef<{ input: NewDraft; knownIds?: Set<string> }>(undefined);
+  const [matches, setMatches] = useState<ReleaseDraft[]>([]);
+  const [message, setMessage] = useState('');
+
+  async function create(input: NewDraft) {
+    if (action.issue?.recovery || matches.length) return;
+    await action.run(async signal => {
+      setMessage('');
+      const pending: NonNullable<typeof attempt.current> = { input };
+      attempt.current = pending;
+      const before = await governance.drafts(input.target, signal);
+      signal.throwIfAborted();
+      pending.knownIds = new Set(before.drafts.map(draft => draft.draft_id));
+      return input.restored
+        ? governance.restore(input.target, input.restored.revision, input.base, signal)
+        : governance.save(input.target, { ...input.editor, base_revision: input.base }, undefined, signal);
+    }, draft => onCreated(input.target, draft));
+  }
+
+  function recover(onRead: (target: ReleaseTarget, versions: ReleaseVersions, drafts: ReleaseDrafts) => void) {
+    const previous = attempt.current;
+    if (!previous) return;
+    const { input, knownIds } = previous;
+    void action.run(signal => Promise.all([governance.versions(input.target, signal), governance.drafts(input.target, signal)]),
+      ([versions, drafts]) => {
+        onRead(input.target, versions, drafts);
+        const found = action.issue?.recovery === 'unknown' && knownIds ? drafts.drafts.filter(draft =>
+          !knownIds.has(draft.draft_id) && draft.author_id === actor && draft.base_revision === input.base && draft.draft_version === 1 &&
+          (input.restored ? draft.restored_from_revision === input.restored.revision &&
+            draft.change_reason_code === 'restore_previous_configuration' &&
+            (input.restored.settings === undefined || configChanges(input.restored.settings, draft.settings).length === 0) :
+            !draft.restored_from_revision && matchesEditor(draft, input.editor))) : [];
+        if (found.length === 1) {
+          onCreated(input.target, found[0]);
+          return;
+        }
+        setMatches(found);
+        setMessage(found.length ? '找到多筆符合的草稿。請開啟並確認要繼續的草稿。'
+          : action.issue?.recovery === 'unknown' ? '已重讀發布狀態，尚未找到相符的新草稿。確認目標與版本後，可以再次儲存。'
+            : '已讀取 Gateway 的最新發布狀態。請比對目前版本後再繼續。');
+      }, false);
+  }
+
+  return { action, create, recover, matches, message, target: attempt.current?.input.target };
+}
+
+function CreationFeedback({ creation, onRecover, label }: {
+  creation: ReturnType<typeof useDraftCreation>; onRecover: () => void; label?: string;
+}) {
+  const { action, matches, message, target } = creation;
+  return <>
+    <ReleaseIssue action={action} onRecover={onRecover} label={label} />
+    {message ? <p role="status">{message}</p> : null}
+    {target && matches.length ? <ul className="release-options">
+      {matches.map(draft => <li key={draft.draft_id}><a href={releaseHref(target, draft.draft_id)}>{draft.draft_id}</a></li>)}
+    </ul> : null}
+  </>;
+}
+
+function CreateCompanyDraft({ governance, session, onAccessLost }: {
+  governance: Governance; session: ScopedSession; onAccessLost: () => void;
+}) {
+  const [existing, setExisting] = useState<ReleaseTarget>();
+  const creation = useDraftCreation(governance, session.actor?.id, (target, draft) => {
+    window.location.hash = releaseHref(target, draft.draft_id);
+  }, onAccessLost);
+  return <Panel title="建立公司 Agent">
+    <div className="ag-stack">
+      <CreationFeedback creation={creation} label="確認草稿是否已建立"
+        onRecover={() => creation.recover((target, versions) => setExisting(versions.current_revision ? target : undefined))} />
+      {existing ? <a href={releaseHref(existing)}>查看此公司 Agent 的生效版本與草稿</a> : null}
+      <CompanyAgentForm release={{}} onCancel={() => { window.location.hash = '#company-agents'; }}
+        onSave={(id, settings, reason) => creation.create({
+          target: { agent_id: id }, base: 0, editor: { settings, change_reason_code: reason },
+        })} />
+    </div>
+  </Panel>;
+}
 type EditorProps = {
   draft?: ReleaseDraft;
   onSave: (editor: ReleaseEditor) => Promise<void>;
@@ -117,8 +231,6 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
 }) {
   const agents = useAdminRead(catalog);
   const denied = useAccessRecovery(agents.failure, onAccessLost);
-  const action = useReleaseAction(onAccessLost);
-  const [pendingCreate, setPendingCreate] = useState<{ target: ReleaseTarget; reason: string }>();
   const [keyword, setKeyword] = useState('');
   const named = session.actor?.kind === 'human';
   const create = named && route.query.has('create') && !route.id;
@@ -130,8 +242,7 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
   if (denied) return null;
   if (route.id) return <>
     <a className="admin-back" href="#company-agents">返回公司 Agent 目錄</a>
-    <PageHeader title={agent?.name ?? 'Agent 版本'} description={route.id} />
-    {agent ? <AgentEffective agent={agent} /> : <ReadFeedback resource={agents} label="公司 Agent" />}
+    <PageHeader title={agent?.name ?? 'Agent 版本'} />
     <ReleaseWorkbench key={route.id} target={target} governance={governance} session={session}
       route={route} writable edit={agent || route.query.has('draft_id') ? props => {
         const settings = props.draft?.settings;
@@ -139,29 +250,13 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
         return values ? <CompanyAgentForm agent={values} release={{ reason: props.draft?.change_reason_code }}
           onSave={(_, settings, reason) => props.onSave({ settings, change_reason_code: reason })} onCancel={props.onCancel} /> : null;
       } : undefined} onChanged={agents.reload} onAccessLost={onAccessLost} />
+    {agent ? <AgentEffective agent={agent} /> : <ReadFeedback resource={agents} label="公司 Agent" />}
   </>;
   return <>
     <PageHeader title="公司 Agent" description="管理 Agent 目錄、發布版本與 Workspace 分配。"
       actions={named ? <a className="button primary" href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined} />
     {named ? null : <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p>}
-    {create ? <Panel title="建立公司 Agent">
-      {action.issue ? <Notice message={action.issue.message} /> : null}
-      {action.issue?.refresh && pendingCreate ? <Button disabled={action.busy} onClick={() => { void action.run(async signal => {
-        const found = (await governance.drafts(pendingCreate.target, signal)).find(draft =>
-          draft.author_id === session.actor?.id && draft.change_reason_code === pendingCreate.reason);
-        if (found) window.location.hash = releaseHref(pendingCreate.target, found.draft_id);
-      }, false); }}>確認草稿是否已建立</Button> : null}
-      <CompanyAgentForm release={{}} onCancel={() => { window.location.hash = '#company-agents'; }}
-        onSave={async (id, settings, reason) => {
-          if (action.issue?.refresh) return;
-          const target = { agent_id: id };
-          setPendingCreate({ target, reason });
-          await action.run(async signal => {
-            const draft = await governance.save(target, { settings, change_reason_code: reason }, undefined, signal);
-            window.location.hash = releaseHref(target, draft.draft_id);
-          });
-        }} />
-    </Panel> : null}
+    {create ? <CreateCompanyDraft governance={governance} session={session} onAccessLost={onAccessLost} /> : null}
     <ReadFeedback resource={agents} label="公司 Agent" />
     <Panel title="公司 Agent 目錄" flush>
       <div className="ag-panel-body admin-filter-bar">
@@ -190,7 +285,6 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const route = useRoute();
   const read = useCallback((signal: AbortSignal) => resources.workspaceAgents!(project, workspace, signal), [resources, project, workspace]);
   const resource = useAdminRead(read);
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
   const governance = resources.governance!;
   const scope = { project_id: project, workspace_id: workspace };
   const platform = hasGrant(session.grants, platformRoles, scope);
@@ -199,13 +293,13 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const selected = resource.data?.find(assignment => assignment.agent_id === selectedId);
   const [choosing, setChoosing] = useState(false);
   const target = { ...scope, agent_id: selectedId };
-  const knownDraft = Boolean(route.query.get('draft_id'));
-  if (denied && onAccessLost) return null;
+  const missing = Boolean(resource.data && !resource.error && selectedId && !selected && !platform);
+  const denied = useAccessRecovery(resource.failure ?? (missing ? new AdminError(404) : undefined), onAccessLost);
+  if (denied) return onAccessLost ? null : <Notice message={releaseAccessMessage} />;
   return <>
     <ReadFeedback resource={resource} label="Agent 分配" />
     {selectedId ? <>
       <a href={projectHref(project, 'agents', workspace)}>返回 Agent 分配</a>
-      {selected ? <AgentEffective agent={selected.agent} assignment={selected} /> : null}
       {selected || platform ? <ReleaseWorkbench key={selectedId} target={target} governance={governance} session={session} route={route}
         writable={platform || Boolean(selected?.allow_project_customization)} onChanged={resource.reload} onAccessLost={onAccessLost}
         edit={platform ? ({ draft, onSave, onCancel }) => <AssignmentDraftForm agentId={selectedId} assignment={selected} draft={draft}
@@ -214,8 +308,8 @@ export function GovernedAssignments({ resources, project, workspace, session, on
             ...selected, customization: draft?.settings && 'customization' in draft.settings ? draft.settings.customization : selected.customization,
           }} release={{ reason: draft?.change_reason_code }} onCancel={onCancel} onSave={(customization, reason) => onSave({
             settings: { allow_project_customization: selected.allow_project_customization, customization }, change_reason_code: reason,
-          })} /> : undefined} /> :
-        resource.data && !knownDraft ? <EmptyState title="找不到這筆 Agent 分配" /> : null}
+          })} /> : undefined} /> : null}
+      {selected ? <AgentEffective agent={selected.agent} assignment={selected} /> : null}
     </> : <Panel title="Agent 分配" flush actions={canAssign ? <Button compact variant="primary" onClick={() => setChoosing(!choosing)}
       aria-expanded={choosing}>分配公司 Agent</Button> : undefined}>
       {choosing && canAssign ? <div className="ag-panel-body">
@@ -224,6 +318,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
             setChoosing(false);
             window.location.hash = releaseHref({ ...scope, agent_id: field(values, 'agent_id') });
           }}>
+          <ReleaseScope target={{ ...scope, agent_id: '' }} />
           <TextField label="公司 Agent ID" name="agent_id" required hint={idHint} {...identifier} />
           {hasGrant(session.grants, platformRoles, {}) ? <a href="#company-agents">前往公司 Agent 目錄</a> : null}
         </AdminForm>
@@ -264,6 +359,9 @@ function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: E
   agentId: string; assignment?: WorkspaceAgentAssignment;
 }) {
   const settings = draft?.settings && 'customization' in draft.settings ? draft.settings : assignment;
+  const [delegated, setDelegated] = useState(Boolean(settings?.allow_project_customization));
+  const overrides = settings?.customization;
+  const clearsOverrides = !delegated && (Boolean(overrides?.domain_instructions) || overrides?.skills != null);
   return <AdminForm title={`分配 ${agentId}`} submit="儲存草稿" focusOnMount onCancel={onCancel} onSave={values => onSave({
     change_reason_code: field(values, 'change_reason_code'),
     settings: {
@@ -273,9 +371,22 @@ function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: E
     },
   })}>
     <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={draft?.change_reason_code} {...identifier} />
-    <label className="admin-check"><input type="checkbox" name="allow_project_customization" defaultChecked={settings?.allow_project_customization} />
+    <label className="admin-check"><input type="checkbox" name="allow_project_customization" checked={delegated}
+      onChange={event => setDelegated(event.currentTarget.checked)} />
       允許 Project 自訂</label>
+    {clearsOverrides ? <p className="release-warning" role="status">關閉委派會清除領域指示與 Skill 覆寫。</p> : null}
+    <AssignmentPreview config={{ allow_project_customization: delegated, customization: delegated && overrides ?
+      overrides : { domain_instructions: '', skills: null } }} />
   </AdminForm>;
+}
+
+function ReleaseScope({ target, includeAgent = true }: { target: ReleaseTarget; includeAgent?: boolean }) {
+  return <dl className="release-scope">
+    {target.project_id ? <><div><dt>Project</dt><dd><code>{target.project_id}</code></dd></div>
+      <div><dt>Workspace</dt><dd><code>{target.workspace_id}</code></dd></div></>
+      : <div><dt>範圍</dt><dd>公司目錄</dd></div>}
+    {includeAgent && target.agent_id ? <div><dt>Agent ID</dt><dd><code>{target.agent_id}</code></dd></div> : null}
+  </dl>;
 }
 
 function ReleaseWorkbench({ target, governance, session, route, writable, edit, onChanged, onAccessLost }: {
@@ -284,298 +395,684 @@ function ReleaseWorkbench({ target, governance, session, route, writable, edit, 
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
   const [creating, setCreating] = useState<'edit' | 'remove'>();
-  const [showingRevision, setShowingRevision] = useState<number>();
+  const [olderVersions, setOlderVersions] = useState<ReleaseVersions>();
+  const [olderDrafts, setOlderDrafts] = useState<ReleaseDrafts>();
   const selectedDraft = route.query.get('draft_id') || undefined;
-  const selectedRevision = Number(route.query.get('revision')) || showingRevision;
+  const selectedRevision = Number(route.query.get('revision'));
+  const listId = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<string>(undefined);
   const loadVersions = useCallback((signal: AbortSignal) => governance.versions({ agent_id: agent, project_id: project, workspace_id: workspace }, signal),
     [governance, agent, project, workspace]);
   const loadDrafts = useCallback((signal: AbortSignal) => governance.drafts({ agent_id: agent, project_id: project, workspace_id: workspace }, signal),
     [governance, agent, project, workspace]);
   const versions = useAdminRead(loadVersions);
   const drafts = useAdminRead(loadDrafts, undefined, writable);
-  const denied = useAccessRecovery(versions.failure ?? drafts.failure, onAccessLost);
-  const restore = useReleaseAction(onAccessLost);
-  const older = useReleaseAction(onAccessLost);
-  const [olderVersions, setOlderVersions] = useState<ReleaseVersions>();
-  const history = versions.data ? [...versions.data.revisions, ...(olderVersions?.revisions ?? [])] : undefined;
-  const nextBefore = olderVersions ? olderVersions.next_before_revision : versions.data?.next_before_revision;
+  const denied = useAccessRecovery(versions.failure ?? (drafts.failure instanceof AdminError && drafts.failure.status === 404 ?
+    drafts.failure : undefined), onAccessLost);
+  const paging = useReleaseAction(onAccessLost);
+  const restore = useDraftCreation(governance, session.actor?.id, openDraft, onAccessLost);
   const active = versions.data?.current_revision ?? 0;
+  const current = versions.data?.revisions[0];
   const canWrite = writable && session.actor?.kind === 'human';
-  const canEdit = Boolean(canWrite && edit);
   const platform = hasGrant(session.grants, platformRoles, target);
-  const canRemove = Boolean(active && !history?.find(version => version.revision === active)?.deleted && platform);
+  const canRemove = Boolean(active && !current?.deleted && platform);
+  const baseReady = Boolean(versions.data && !versions.loading && !versions.error);
+  const viewingDraft = writable && Boolean(selectedDraft || creating);
+  const draftPage = olderDrafts ?? drafts.data;
+  const draftRows = new Map<string, ReleaseDraft>();
+  for (const draft of drafts.data ? [...drafts.data.drafts, ...(olderDrafts?.drafts ?? [])] : []) {
+    if (!draftRows.has(draft.draft_id)) draftRows.set(draft.draft_id, draft);
+  }
+  const versionCursor = (olderVersions ?? versions.data)?.next_before_revision;
+  const history = [...(versions.data?.revisions ?? []), ...(olderVersions?.revisions ?? [])];
+  const draftForbidden = drafts.failure instanceof AdminError && drafts.failure.status === 403;
 
-  function changed() {
-    onChanged();
-    setOlderVersions(undefined);
-    versions.reload();
+  useEffect(() => {
+    if (viewingDraft || !returnFocus.current) return;
+    (document.getElementById(returnFocus.current) ?? list.current)?.focus();
+    returnFocus.current = undefined;
+  }, [viewingDraft]);
+
+  function draftChanged() {
+    setOlderDrafts(undefined);
     drafts.reload();
   }
 
-  if (denied && onAccessLost) return null;
-  return <>
-    <Panel title="發布草稿" actions={canEdit && history && !versions.error && !creating && !selectedDraft ?
-      <div className="ag-actions">
-        <Button compact variant="primary" onClick={() => setCreating('edit')}>建立變更草稿</Button>
-        {canRemove ? <Button compact variant="danger-outline" onClick={() => setCreating('remove')}>建立移除草稿</Button> : null}
-      </div> : undefined}>
-      <div className="ag-stack">
-        {writable ? <ReadFeedback resource={drafts} label="發布草稿" /> : <p>此分配的發布由有權管理的角色處理。</p>}
-        {writable && !canWrite ? <p className="ag-hint">請使用具名管理身分調整或發布草稿。</p> : null}
-        {drafts.data?.length ? <ul className="enterprise-entry-links">
-          {drafts.data.map(draft => <li key={draft.draft_id}>
-            <a href={releaseHref(target, draft.draft_id)} onClick={() => setCreating(undefined)}>{draft.draft_id}</a>
-            <span>{draftLabels[draft.state]} · 草稿第 {draft.draft_version} 版</span>
-          </li>)}
-        </ul> : drafts.data && !creating && !selectedDraft ? <p className="ag-hint">尚無草稿。</p> : null}
-        {writable && (selectedDraft || creating) ? <DraftFlow key={selectedDraft ?? creating} id={selectedDraft}
-          target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove} canWrite={canWrite}
-          baseRevision={versions.data ? active : undefined} onChanged={changed} onAccessLost={onAccessLost}
-          onClose={() => { setCreating(undefined); if (selectedDraft) window.location.hash = releaseHref(target); }} /> : null}
+  function openDraft(draftTarget: ReleaseTarget, draft: ReleaseDraft) {
+    draftChanged();
+    setCreating(undefined);
+    window.location.hash = releaseHref(draftTarget, draft.draft_id);
+  }
+
+  function adoptVersions(result: ReleaseVersions, draftPage?: ReleaseDrafts) {
+    versions.replace(result);
+    setOlderVersions(undefined);
+    setOlderDrafts(undefined);
+    if (draftPage) drafts.replace(draftPage);
+    else drafts.reload();
+    onChanged();
+  }
+
+  function published() {
+    versions.reload();
+    setOlderVersions(undefined);
+    draftChanged();
+    onChanged();
+  }
+
+  function closeDraft() {
+    returnFocus.current = selectedDraft ? `${listId}-${selectedDraft}` : `${listId}-${creating}`;
+    setCreating(undefined);
+    if (selectedDraft) window.location.hash = releaseHref(target);
+  }
+
+  if (denied) return onAccessLost ? null : <Notice message={releaseAccessMessage} />;
+  return <div className="release-workbench">
+    <header className="release-target">
+      <h2>{project ? 'Workspace 分配發布' : '公司 Agent 發布'}</h2>
+      <ReleaseScope target={target} />
+    </header>
+    <ReadFeedback resource={versions} label="發布歷程" />
+    {viewingDraft ? <DraftFlow key={selectedDraft ?? creating} id={selectedDraft}
+      target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove}
+      canWrite={canWrite} current={current} baseReady={baseReady} onDraftChanged={draftChanged} onCreated={openDraft}
+      onPublished={published} onReadVersions={adoptVersions} onAccessLost={onAccessLost} onClose={closeDraft} /> : null}
+    {selectedDraft && !writable ? <div className="release-feedback">
+      <p role="alert">目前身分可查看分配版本。請由具名且有權限的管理者處理發布草稿。</p>
+      <a href={releaseHref(target)}>查看此目標的發布歷程</a>
+    </div> : null}
+    <ReleaseIssue action={paging} />
+    <div className="release-records">
+      <div ref={list} tabIndex={-1}>
+        <Panel title="發布草稿" actions={canWrite && edit && baseReady && !viewingDraft ? <div className="ag-actions">
+          <Button id={`${listId}-edit`} compact variant="primary" onClick={() => setCreating('edit')}>建立變更草稿</Button>
+          {canRemove ? <Button id={`${listId}-remove`} compact variant="danger-outline"
+            onClick={() => setCreating('remove')}>建立移除草稿</Button> : null}
+        </div> : undefined}>
+          <div className="ag-stack">
+            {draftForbidden ? <p role="alert">目前身分可查看發布歷程。請由有權限的管理者處理草稿。</p>
+              : writable ? <ReadFeedback resource={drafts} label="發布草稿" /> : <p>此分配的發布由有權管理的角色處理。</p>}
+            {writable && !canWrite ? <p className="ag-hint">請使用具名管理身分調整或發布草稿。</p> : null}
+            {draftRows.size ? <ul className="release-options">
+              {[...draftRows.values()].map(draft => <li key={draft.draft_id}>
+                <a id={`${listId}-${draft.draft_id}`} href={releaseHref(target, draft.draft_id)}
+                  aria-current={draft.draft_id === selectedDraft ? 'page' : undefined} onClick={() => setCreating(undefined)}>{draft.draft_id}</a>
+                <span>{draftLabels[draft.state]} · 草稿第 {draft.draft_version} 版</span>
+              </li>)}
+            </ul> : drafts.data && !viewingDraft ? <p className="ag-hint">尚無草稿。</p> : null}
+            {draftPage?.next_before_draft_id && drafts.data ? <div><Button compact disabled={paging.busy || drafts.loading}
+              onClick={() => { void paging.run(signal => governance.drafts(target, signal, { before: draftPage.next_before_draft_id }),
+                page => setOlderDrafts(previous => ({ ...page, drafts: [...(previous?.drafts ?? []), ...page.drafts] })), false); }}>
+              載入較舊草稿
+            </Button></div> : null}
+          </div>
+        </Panel>
       </div>
-    </Panel>
-    <Panel title="發布歷程">
-      <div className="ag-stack">
-        <ReadFeedback resource={versions} label="發布歷程" />
-        {restore.issue ? <Notice message={restore.issue.message} retry={restore.issue.refresh ? () => { void restore.run(async signal => {
-          const recovered = (await governance.drafts(target, signal)).find(draft =>
-            draft.restored_from_revision === selectedRevision && draft.author_id === session.actor?.id && draft.state !== 'published');
-          if (recovered) window.location.hash = releaseHref(target, recovered.draft_id);
-          changed();
-        }, false); } : undefined} retryLabel="確認回復草稿" /> : null}
-        {history?.length ? <ol className="enterprise-revisions">
-          {history.map(revision => <li key={revision.revision}>
-            <div className="enterprise-event-title">
-              <strong>版本 {revision.revision}</strong>
-              {active === revision.revision ? <StatusBadge tone={revision.deleted ? 'neutral' : 'success'}>
-                {revision.deleted ? '目前已移除' : '目前生效'}
-              </StatusBadge> : revision.deleted ? <StatusBadge>移除版本</StatusBadge> : null}
-              {revision.restored_from_revision != null ? <span>回復自版本 {revision.restored_from_revision}</span> : null}
-              {revision.published_at ? <DateTime value={revision.published_at} /> : null}
-            </div>
-            {revision.published_by || revision.change_reason_code ? <p>
-              <code>{revision.published_by}</code> <code>{revision.change_reason_code}</code>
-            </p> : null}
-            {canWrite && !revision.deleted && active !== revision.revision && (platform ||
-              revision.settings && 'customization' in revision.settings && revision.settings.allow_project_customization)
-              ? <Button compact disabled={restore.busy || Boolean(restore.issue?.refresh)}
-              onClick={() => {
-                setShowingRevision(revision.revision);
-                void restore.run(async signal => {
-                  const draft = await governance.restore(target, revision.revision, active, signal);
-                  changed();
-                  window.location.hash = releaseHref(target, draft.draft_id);
-                });
-              }}>從版本 {revision.revision} 建立回復草稿</Button> : null}
-          </li>)}
-        </ol> : history ? <p className="ag-hint">目前沒有生效版本。</p> : null}
-        {selectedRevision && history?.some(item => item.revision === selectedRevision) ?
-          <p className="ag-hint">目前選取版本 {selectedRevision}</p> : null}
-        {older.issue ? <Notice message={older.issue.message} /> : null}
-        {nextBefore ? <div><Button compact disabled={older.busy} onClick={() => { void older.run(async signal => {
-          const page = await governance.versions(target, signal, { before: nextBefore });
-          setOlderVersions(previous => ({ ...page, revisions: [...(previous?.revisions ?? []), ...page.revisions] }));
-        }, false); }}>載入較舊版本</Button></div> : null}
-      </div>
-    </Panel>
-  </>;
+      <Panel title="發布歷程">
+        <div className="ag-stack">
+          <CreationFeedback creation={restore} label="確認回復草稿"
+            onRecover={() => restore.recover((_, result, draftPage) => adoptVersions(result, draftPage))} />
+          {history.length ? <ol className="release-history">
+            {history.map(revision => <li key={revision.revision} aria-current={selectedRevision === revision.revision ? 'true' : undefined}>
+              <div className="release-history-title">
+                <strong>版本 {revision.revision}</strong>
+                {active === revision.revision ? <StatusBadge tone={revision.deleted ? 'neutral' : 'success'}>
+                  {revision.deleted ? '目前已移除' : '目前生效'}
+                </StatusBadge> : revision.deleted ? <StatusBadge>移除版本</StatusBadge> : null}
+                {revision.published_at ? <DateTime value={revision.published_at} /> : null}
+              </div>
+              {revision.published_by || revision.change_reason_code ? <p>
+                <code>{revision.published_by}</code> <code>{revision.change_reason_code}</code>
+              </p> : null}
+              {revision.restored_from_revision != null ? <p>回復自版本 {revision.restored_from_revision}</p> : null}
+              {hasGrant(session.grants, auditRoles, target) ? <a href={revisionAuditHref(target, revision.revision)}>查看版本 {revision.revision} 稽核</a> : null}
+              {canWrite && !revision.deleted && active !== revision.revision && (platform ||
+                revision.settings && 'customization' in revision.settings && revision.settings.allow_project_customization)
+                ? <div><Button compact disabled={!baseReady || restore.action.busy || Boolean(restore.action.issue?.recovery) || restore.matches.length > 0}
+                  onClick={() => { void restore.create({ target, base: active, restored: revision }); }}>
+                  從版本 {revision.revision} 建立回復草稿
+                </Button></div> : null}
+            </li>)}
+          </ol> : versions.data ? <p className="ag-hint">目前沒有生效版本。</p> : null}
+          {selectedRevision && history.some(item => item.revision === selectedRevision) ?
+            <p className="ag-hint">目前選取版本 {selectedRevision}</p> : null}
+          {versionCursor && versions.data ? <div><Button compact disabled={paging.busy || !baseReady}
+            onClick={() => { void paging.run(signal => governance.versions(target, signal, { before: versionCursor }),
+              page => setOlderVersions(previous => ({ ...page, revisions: [...(previous?.revisions ?? []), ...page.revisions] })), false); }}>
+            載入較舊版本
+          </Button></div> : null}
+        </div>
+      </Panel>
+    </div>
+  </div>;
 }
 
-function DraftFlow({ id, target, governance, session, edit, remove, canRemove, canWrite, baseRevision, onChanged, onClose, onAccessLost }: {
+type Editing = { draft?: ReleaseDraft; edit?: Editor; removal: boolean };
+type DraftAttempt =
+  | { kind: 'save'; editor: ReleaseEditor; expectedVersion: number }
+  | { kind: 'rebase'; base: number; expectedVersion: number }
+  | { kind: 'preflight'; previous?: ReleasePreflight }
+  | { kind: 'publish' };
+
+function DraftFlow({ id, target, governance, session, edit, remove, canRemove, canWrite, current, baseReady,
+  onDraftChanged, onCreated, onPublished, onReadVersions, onClose, onAccessLost }: {
   id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor;
-  remove: boolean; canRemove: boolean; canWrite: boolean; baseRevision?: number;
-  onChanged: () => void; onClose: () => void; onAccessLost?: () => void;
+  remove: boolean; canRemove: boolean; canWrite: boolean; current?: ReleaseRevision; baseReady: boolean;
+  onDraftChanged: () => void; onCreated: (target: ReleaseTarget, draft: ReleaseDraft) => void; onPublished: () => void;
+  onReadVersions: (versions: ReleaseVersions, drafts?: ReleaseDrafts) => void; onClose: () => void; onAccessLost?: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
   const read = useCallback((signal: AbortSignal) => governance.draft({ agent_id: agent, project_id: project, workspace_id: workspace }, id!, signal),
     [governance, agent, project, workspace, id]);
   const resource = useAdminRead(read, undefined, Boolean(id));
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
+  const forbidden = resource.failure instanceof AdminError && resource.failure.status === 403;
   const operation = useReleaseAction(onAccessLost);
-  const [editing, setEditing] = useState(!id);
+  const creation = useDraftCreation(governance, session.actor?.id, onCreated, onAccessLost);
+  const [editing, setEditing] = useState<Editing | undefined>(() => id ? undefined : { edit, removal: remove });
   const [editedByActor, setEditedByActor] = useState(false);
-  const [preflight, setPreflight] = useState<ReleasePreflight>();
+  const [reviewDenied, setReviewDenied] = useState(false);
+  const [recheck, setRecheck] = useState(false);
   const [notice, setNotice] = useState('');
+  const [publication, setPublication] = useState<ReleaseRevision>();
+  const [localCandidate, setLocalCandidate] = useState<ReleaseEditor>();
+  const attempt = useRef<DraftAttempt>(undefined);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focused = useRef(false);
+  const comparisonId = useId();
   const draft = resource.data;
-  const candidate = preflight ?? draft?.preflight;
-  const proof = candidate?.draft_version === draft?.draft_version ? candidate : undefined;
+  const base = current?.revision ?? 0;
+  const proof = draft?.preflight?.draft_id === draft?.draft_id && draft?.preflight?.draft_version === draft?.draft_version &&
+    draft?.preflight?.base_revision === draft?.base_revision ? draft?.preflight : undefined;
+  const reviewer = draft?.review?.draft_version === draft?.draft_version &&
+    (!draft?.review?.preflight_id || draft.review.preflight_id === proof?.preflight_id) ? draft?.review : undefined;
+  const approved = draft?.state === 'approved' && Boolean(reviewer || !draft.review);
   const author = Boolean(session.actor && session.actor.id === draft?.author_id);
-  const reviewable = Boolean(session.actor?.kind === 'human' && !author && !editedByActor &&
+  const reviewable = Boolean(canWrite && !author && !editedByActor && !reviewDenied &&
     hasGrant(session.grants, project ? managementRoles : platformRoles, target));
-  const locked = operation.busy || Boolean(operation.issue?.refresh);
+  const blocked = Boolean(proof?.blocked);
   const released = draft?.state === 'published';
-  const currentBase = draft && draft.base_revision === baseRevision;
-  const canPublish = Boolean(proof && !proof.blocked && draft && currentBase && draft.state !== 'rejected' && !released &&
-    (!proof.approval_required || draft.state === 'approved'));
+  const publishedRevision = released ? draft.published_revision : undefined;
+  const loadPublication = useCallback((signal: AbortSignal) =>
+    governance.version({ agent_id: agent, project_id: project, workspace_id: workspace }, publishedRevision!, false, signal),
+  [governance, agent, project, workspace, publishedRevision]);
+  const publishedRecord = useAdminRead(loadPublication, undefined, Boolean(publishedRevision && !publication && current?.revision !== publishedRevision));
+  const accessFailure = resource.failure ?? publishedRecord.failure;
+  const denied = useAccessRecovery(accessFailure instanceof AdminError && accessFailure.status === 404 ? accessFailure : undefined, onAccessLost);
+  const currentBase = baseReady && draft?.base_revision === base;
+  const locked = (id ? operation.busy || Boolean(operation.issue?.recovery) :
+    creation.action.busy || Boolean(creation.action.issue?.recovery) || creation.matches.length > 0) ||
+    !baseReady || Boolean(resource.error || resource.loading);
+  const removal = remove || draft?.settings === null;
+  const authoring = canWrite && (removal ? canRemove : Boolean(edit));
+  const canReview = Boolean(proof && !recheck && currentBase && draft?.state === 'draft' && (proof.approval_required || blocked));
+  const canPublish = Boolean(proof && !recheck && currentBase && draft?.state !== 'rejected' && !released &&
+    !blocked && (!(proof.approval_required || draft?.state === 'approved') || approved));
+  const shownProof = released || currentBase && !recheck ? proof : undefined;
+
+  useEffect(() => {
+    if (!draft || focused.current) return;
+    focused.current = true;
+    heading.current?.focus();
+  }, [draft]);
 
   async function save(editor: ReleaseEditor) {
     if (locked) return;
-    await operation.run(async signal => {
-      const result = await governance.save(target, { ...editor, base_revision: baseRevision }, draft, signal);
-      onChanged();
-      if (!id) window.location.hash = releaseHref(target, result.draft_id);
-      else {
-        resource.replace(result);
+    if (!draft) {
+      await creation.create({ target, editor, base });
+      return;
+    }
+    await operation.run(signal => {
+      attempt.current = { kind: 'save', editor, expectedVersion: draft.draft_version };
+      return governance.save(target, editor, draft, signal);
+    }, finishSave);
+  }
+
+  function finishSave(result: ReleaseDraft) {
+    attempt.current = undefined;
+    resource.replace(result);
+    setEditedByActor(true);
+    setLocalCandidate(undefined);
+    setEditing(undefined);
+    setNotice('已儲存草稿，請執行預檢。');
+    setRecheck(false);
+    onDraftChanged();
+  }
+
+  function reconcile() {
+    if (!id) return;
+    const pending = attempt.current;
+    const recovery = operation.issue?.recovery;
+    void operation.run(async signal => {
+      const [latest, versions] = await Promise.all([
+        governance.draft(target, id, signal).catch((error: unknown) => {
+          if (error instanceof AdminError && error.status === 403 && !signal.aborted) resource.reload();
+          throw error;
+        }),
+        governance.versions(target, signal),
+      ]);
+      const publishedRevision = latest.published_revision;
+      const revision = publishedRevision ? versions.revisions.find(item => item.revision === publishedRevision) ??
+        await governance.version(target, publishedRevision, false, signal) : undefined;
+      return { latest, versions, revision };
+    }, ({ latest, versions, revision }) => {
+      resource.replace(latest);
+      onReadVersions(versions);
+      setPublication(revision);
+      const saveConfirmed = recovery === 'unknown' && pending?.kind === 'save' && latest.draft_version > pending.expectedVersion &&
+        matchesEditor(latest, pending.editor);
+      if (latest.state === 'published') {
+        setEditing(undefined);
+        setLocalCandidate(undefined);
+      } else if (saveConfirmed) {
+        setEditing(undefined);
+        setLocalCandidate(undefined);
         setEditedByActor(true);
-        setPreflight(undefined);
-        setEditing(false);
-        setNotice('已儲存草稿。');
+      } else if (pending?.kind === 'save') {
+        setLocalCandidate(pending.editor);
       }
+      if (recovery === 'unknown' && pending?.kind === 'rebase' && latest.draft_version > pending.expectedVersion &&
+        latest.base_revision === pending.base) setEditedByActor(true);
+      const unchangedProof = pending?.kind === 'preflight' && pending.previous?.preflight_id === latest.preflight?.preflight_id;
+      if (recovery !== 'forbidden') {
+        setRecheck(recovery === 'conflict' || recovery === 'unknown' && (!latest.preflight || unchangedProof || pending?.kind === 'publish'));
+      }
+      attempt.current = undefined;
+      setNotice(saveConfirmed ? '已確認草稿儲存。請執行預檢。' :
+        recovery === 'unknown' && pending?.kind === 'publish' && latest.state !== 'published' ?
+          '已重讀發布狀態，草稿尚未發布。請重新預檢後再確認是否發布。' : '已讀取 Gateway 的最新發布狀態。');
+    }, false);
+  }
+
+  function runPreflight(candidate: ReleaseDraft) {
+    void operation.run(signal => {
+      attempt.current = { kind: 'preflight', previous: candidate.preflight };
+      return governance.preflight(target, candidate, signal);
+    }, result => {
+      attempt.current = undefined;
+      const changed = result.draft_version !== candidate.draft_version;
+      resource.replace({ ...candidate, draft_version: result.draft_version, preflight: result,
+        state: changed ? 'draft' : candidate.state, review: changed ? undefined : candidate.review,
+        reviewer_id: changed ? undefined : candidate.reviewer_id });
+      setRecheck(false);
+      setNotice(changed ? `預檢已更新為草稿第 ${result.draft_version} 版。請依當版結果繼續。` :
+        result.blocked ? '預檢完成，有阻擋項目。' : '預檢完成。');
+      onDraftChanged();
     });
   }
 
-  async function reconcile(signal: AbortSignal) {
-    const [latest] = await Promise.all([
-      id ? governance.draft(target, id, signal) : governance.drafts(target, signal),
-      governance.versions(target, signal),
-    ]);
-    setPreflight(undefined);
-    onChanged();
-    if (!Array.isArray(latest)) {
-      resource.replace(latest);
-      if (latest.state === 'published') setEditing(false);
-    } else if (latest.some(draft => draft.author_id === session.actor?.id && draft.state !== 'published')) {
-      const candidate = latest.find(draft => draft.author_id === session.actor?.id && draft.state !== 'published')!;
-      window.location.hash = releaseHref(target, candidate.draft_id);
+  function review(candidate: ReleaseDraft, decision: 'approve' | 'reject') {
+    void operation.run(signal => governance.review(target, candidate, decision, signal).catch((error: unknown) => {
+      if (error instanceof AdminError && error.status === 403 && !signal.aborted) setReviewDenied(true);
+      throw error;
+    }), result => {
+      resource.replace(result);
+      setNotice(decision === 'approve' ? '已核准這個草稿版本。' : '已駁回這個草稿版本。');
+      onDraftChanged();
+    });
+  }
+
+  function publish(candidate: ReleaseDraft) {
+    void operation.run(signal => {
+      attempt.current = { kind: 'publish' };
+      return governance.publish(target, candidate, signal);
+    }, revision => {
+      attempt.current = undefined;
+      resource.replace({ ...candidate, state: 'published', published_revision: revision.revision });
+      setPublication(revision);
+      setNotice('');
+      onPublished();
+    });
+  }
+
+  function rebase(candidate: ReleaseDraft) {
+    void operation.run(signal => {
+      attempt.current = { kind: 'rebase', base, expectedVersion: candidate.draft_version };
+      return governance.rebase(target, candidate, base, signal);
+    }, result => {
+      attempt.current = undefined;
+      resource.replace(result);
+      setEditedByActor(true);
+      setRecheck(false);
+      setNotice('已更新草稿基準，請重新預檢。');
+      onDraftChanged();
+    });
+  }
+
+  function startEditing(candidate: ReleaseDraft) {
+    setEditing({ draft: candidate, edit, removal });
+    setLocalCandidate(undefined);
+    setNotice('');
+  }
+
+  function cancelEdit() {
+    if (!id) onClose();
+    else {
+      setEditing(undefined);
+      setLocalCandidate(undefined);
+      attempt.current = undefined;
+      heading.current?.focus();
     }
-    setNotice('已讀取 Gateway 的最新發布狀態。');
   }
 
-  if (denied && onAccessLost) return null;
-  const removal = remove || draft?.settings === null;
-  const authoring = canWrite && (removal ? canRemove : Boolean(edit));
-  const reviewer = draft?.review?.actor_id ?? draft?.reviewer_id;
-  return <section className="enterprise-draft ag-stack">
-    <ReadFeedback resource={resource} label="草稿" />
-    {operation.issue ? <Notice message={operation.issue.message}
-      retry={operation.issue.refresh ? () => { void operation.run(reconcile, false); } : undefined} retryLabel="重新讀取發布狀態" /> : null}
-    {notice ? <p role="status" className="admin-success">{notice}</p> : null}
-    {draft ? <>
-      <h3>草稿 {draft.draft_id}</h3>
-      <p><StatusBadge>{draftLabels[draft.state]}</StatusBadge> 草稿第 {draft.draft_version} 版 · 基準版本 {draft.base_revision}</p>
-      <p className="ag-hint">作者 <code>{draft.author_id ?? '未回報'}</code> · 原因 <code>{draft.change_reason_code}</code>
-        {reviewer ? <> · 審查人 <code>{reviewer}</code></> : null}</p>
-      {draft.settings === null ? <p>此草稿會移除目前的生效設定。</p> : null}
-      {draft.restored_from_revision != null ? <p>回復自版本 {draft.restored_from_revision}，發布後會取得新的版本。</p> : null}
-    </> : null}
-    {editing && authoring && (!id || draft) && !released ? draftEditor() : null}
-    {draft && authoring && !released && baseRevision != null && !currentBase ? <div className="ag-stack">
-      <p>目前生效版本為 {baseRevision}。更新草稿基準後可重新預檢。</p>
-      <Button compact disabled={locked} onClick={() => { void operation.run(async signal => {
-        resource.replace(await governance.rebase(target, draft, baseRevision, signal));
-        setEditedByActor(true);
-        setPreflight(undefined);
-        setNotice('已更新草稿基準，請重新預檢。');
-        onChanged();
-      }); }}>更新草稿基準</Button>
-    </div> : null}
-    {!canWrite && proof ? <Preflight result={proof} historical /> : null}
-    {canWrite && draft && !editing && !released ? <>
-      <div className="ag-actions">
-        {authoring ? <Button compact disabled={locked} onClick={() => { setEditing(true); setNotice(''); }}>編輯草稿</Button> : null}
-        <Button compact disabled={locked || draft.state === 'rejected' || !currentBase} onClick={() => { void operation.run(async signal => {
-          const result = await governance.preflight(target, draft, signal);
-          if (result.draft_version !== draft.draft_version) resource.replace(await governance.draft(target, draft.draft_id, signal));
-          setPreflight(result);
-          setNotice(result.draft_version === draft.draft_version ? '預檢完成。' : `預檢已更新為草稿第 ${result.draft_version} 版。`);
-        }, false); }}>預檢差異</Button>
+  if (denied) return onAccessLost ? null : <Notice message={releaseAccessMessage} />;
+  if (forbidden) return <div className="release-feedback">
+    <p role="alert">目前身分無法查看此草稿。可查看此目標的發布歷程，或請有權限的管理者接手。</p>
+    <Button compact onClick={onClose}>返回發布草稿</Button>
+  </div>;
+
+  const publishedVersion = publication ?? (current?.revision === publishedRevision ? current : publishedRecord.data);
+  return <section className="release-draft" aria-labelledby={`${comparisonId}-title`}>
+    <header className="release-draft-header">
+      <div>
+        <h2 id={`${comparisonId}-title`} ref={heading} tabIndex={-1}>{draft
+          ? <>草稿 <code className="release-draft-id">{draft.draft_id}</code></> : id ? '發布審閱' : '建立發布草稿'}</h2>
+        {draft ? <p className="release-meta">
+          <StatusBadge tone={draft.state === 'approved' || released ? 'success' : draft.state === 'rejected' ? 'danger' : 'neutral'}>{draftLabels[draft.state]}</StatusBadge>
+          <span>草稿第 {draft.draft_version} 版</span><span>基準版本 {draft.base_revision}</span>
+        </p> : <p>基準版本 {baseReady ? base : '讀取中'}</p>}
       </div>
-      {proof ? <Preflight result={proof} /> : null}
-      {proof && currentBase && draft.state === 'draft' && (proof.approval_required || proof.blocked) ? <div className="ag-actions">
-        {reviewable ? (['approve', 'reject'] as const).filter(decision => !proof.blocked || decision === 'reject').map(decision =>
-          <Button key={decision} compact disabled={locked}
-          onClick={() => { void operation.run(async signal => {
-            resource.replace(await governance.review(target, draft, decision, signal));
-            setNotice(decision === 'approve' ? '已核准這個草稿版本。' : '已駁回這個草稿版本。');
-            onChanged();
-          }); }}>{decision === 'approve' ? '核准草稿' : '駁回草稿'}</Button>)
-          : <p className="ag-hint">此草稿須由未參與編輯的另一位具名管理者審查。</p>}
-      </div> : null}
-      {canPublish ? <div className="ag-actions"><Button variant="primary" disabled={locked}
-        onClick={() => { void operation.run(async signal => {
-          const revision = await governance.publish(target, draft, signal);
-          resource.replace({ ...draft, state: 'published', published_revision: revision.revision });
-          setNotice(`版本 ${revision.revision} 已發布。`);
-          onChanged();
-        }); }}>發布草稿</Button></div> : null}
+      <Button compact variant="quiet" disabled={operation.busy || creation.action.busy} onClick={onClose}>返回發布草稿</Button>
+    </header>
+    <ReadFeedback resource={resource} label="草稿" />
+    <ReleaseIssue action={operation} onRecover={reconcile} />
+    <CreationFeedback creation={creation} onRecover={() => creation.recover((_, result, draftPage) => onReadVersions(result, draftPage))} />
+    {notice && !operation.issue ? <p role="status" className={shownProof?.blocked ? 'release-warning' : 'admin-success'}>{notice}</p> : null}
+    {draft?.restored_from_revision != null ? <p>回復自版本 {draft.restored_from_revision}{released ? '。' : '，發布後會取得新的版本。'}</p> : null}
+    {removal ? <p>此草稿會移除目前的生效設定。</p> : null}
+    {released && publishedRevision != null ? <>
+      <ReadFeedback resource={publishedRecord} label="發布結果" />
+      <PublishedResult revision={publishedRevision} version={publishedVersion} draft={draft} target={target} session={session} />
     </> : null}
-    {released ? <p>已發布{draft.published_revision != null ? ` · 版本 ${draft.published_revision}` : ''} · <a
-      href={adminHref('audit', { query: { ...scopeQuery(target), all: target.project_id ? undefined : '1', q: target.agent_id } })}>查看發布稽核</a></p> : null}
+    {draft || editing ? <div className="release-review">
+      <div className="release-comparison">
+        {localCandidate && draft ? <div className="release-feedback">
+          <h3>本地輸入與最新草稿</h3>
+          <p>目前是草稿第 {draft.draft_version} 版。請確認下列差異後再儲存，儲存後需重新預檢。</p>
+          <p>變更原因 <code>{draft.change_reason_code}</code> ／ <code>{localCandidate.change_reason_code}</code></p>
+          <ReleaseComparison changes={configChanges(draft.settings, localCandidate.settings)} caption="本地輸入與最新草稿"
+            beforeLabel="最新草稿" afterLabel="本地輸入" beforeExists={draft.settings != null} afterExists={localCandidate.settings != null} />
+        </div> : null}
+        {draft && shownProof ? <Preflight result={shownProof} target={target} session={session} comparisonId={comparisonId}
+          historical={released} beforeExists={released ? shownProof.base_revision > 0 : Boolean(current && !current.deleted)}
+          afterExists={draft.settings != null} showInstructions /> : draft && !released ? <section className="release-surface">
+          <h3>設定比對</h3>
+          <p className="ag-hint">目前版本 {base}／草稿第 {draft.draft_version} 版</p>
+          {baseReady && (current?.settings !== undefined || !current || current.deleted) ?
+            <ReleaseComparison changes={configChanges(current?.settings, draft.settings)} caption="目前設定與草稿"
+              beforeExists={Boolean(current && !current.deleted)} afterExists={draft.settings != null} />
+            : <p className="ag-hint">生效設定未能讀取。取得可用版本後可比對草稿。</p>}
+        </section> : null}
+        {editing && canWrite && !released && (!id || draft) ? <section className="release-surface">
+          <fieldset className="release-editor-frame" disabled={locked} aria-label="草稿設定">
+            {editing.removal ? <AdminForm title="移除生效設定" submit="儲存移除草稿" danger focusOnMount onCancel={cancelEdit}
+              onSave={data => save({ settings: null, change_reason_code: field(data, 'change_reason_code') })}>
+              <p>發布後，新任務將無法使用此項設定。</p>
+              <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={editing.draft?.change_reason_code} {...identifier} />
+            </AdminForm> : editing.edit?.({ draft: editing.draft, onSave: save, onCancel: cancelEdit })}
+          </fieldset>
+        </section> : null}
+      </div>
+      <aside className="release-decision release-surface" aria-labelledby={`${comparisonId}-decision`}>
+        <h3 id={`${comparisonId}-decision`}>審閱與發布</h3>
+        <ReleaseScope target={target} includeAgent={false} />
+        <dl className="release-meta-list">
+          <div><dt>生效版本</dt><dd>{baseReady ? base || '尚無生效版本' : '待確認'}</dd></div>
+          {draft ? <>
+            <div><dt>草稿版本</dt><dd>{draft.draft_version}（基準 {draft.base_revision}）</dd></div>
+            <div><dt>作者</dt><dd><code>{draft.author_id ?? '未回報'}</code></dd></div>
+            <div><dt>變更原因</dt><dd><code>{draft.change_reason_code}</code></dd></div>
+            <div><dt>預檢</dt><dd>{shownProof ? <>
+              {blocked ? '有阻擋項目' : '已完成'} <DateTime value={shownProof.at} />
+            </> : proof || recheck ? '需要重新預檢' : '尚未預檢'}</dd></div>
+            {shownProof ? <div><dt>影響範圍</dt><dd>{affectedLabel(shownProof.affected_workspaces ?? [])}</dd></div> : null}
+            <div><dt>審查</dt><dd>{draft.state === 'approved' && !shownProof ? '核准待重新確認'
+              : draft.state === 'approved' || draft.state === 'rejected' ? draftLabels[draft.state]
+              : released ? (reviewer || draft.reviewer_id ? '已核准' : '已發布')
+              : canReview && !blocked ? '待核准' : shownProof && !shownProof.approval_required ? '可直接發布' : '待確認'}
+              {reviewer || draft.reviewer_id ? <span className="release-reviewer">
+                <code>{reviewer?.actor_id ?? draft.reviewer_id}</code>{reviewer?.actor_role ? ` · ${roleLabels[reviewer.actor_role]}` : null}
+                {reviewer?.at ? <><br /><DateTime value={reviewer.at} /></> : null}
+              </span> : null}
+            </dd></div>
+          </> : null}
+        </dl>
+        {draft && !released && baseReady && !currentBase ? <div className="release-feedback">
+          <p>生效版本已更新為 {base}。比對目前設定後，更新草稿基準再預檢。</p>
+          {authoring ? <Button compact variant="primary" disabled={locked} onClick={() => rebase(draft)}>更新草稿基準</Button> : null}
+        </div> : null}
+        {draft?.state === 'rejected' && !editing ? <p>請編輯並儲存新草稿版本後再預檢。</p> : null}
+        {shownProof?.blocked && !released ? <Button compact onClick={() => {
+          const issue = document.getElementById(`${comparisonId}-blocked`);
+          issue?.focus();
+        }}>查看阻擋項目</Button> : null}
+        {canReview && !reviewable && !blocked ? <p>此草稿須由未參與編輯的另一位具名管理者審查。</p> : null}
+        {draft && canWrite && !editing && !released ? <div className="release-actions">
+          {canPublish ? <Button variant="primary" disabled={locked} onClick={() => publish(draft)}>發布草稿</Button> : null}
+          {canReview && reviewable && !blocked ? <Button variant="primary" disabled={locked}
+            onClick={() => review(draft, 'approve')}>核准草稿</Button> : null}
+          <Button compact variant={!canPublish && (!canReview || !reviewable || blocked) && currentBase ? 'primary' : 'secondary'}
+            disabled={locked || draft.state === 'rejected' || !currentBase} onClick={() => runPreflight(draft)}>預檢差異</Button>
+          {canReview && reviewable ? <Button compact variant="danger-outline" disabled={locked}
+            onClick={() => review(draft, 'reject')}>駁回草稿</Button> : null}
+          {authoring ? <Button compact disabled={locked} onClick={() => startEditing(draft)}>編輯草稿</Button> : null}
+        </div> : null}
+      </aside>
+    </div> : null}
   </section>;
+}
 
-  function draftEditor() {
-    const onCancel = () => { if (id) setEditing(false); else onClose(); };
-    if (!removal) return edit?.({ draft, onSave: save, onCancel });
-    return <AdminForm title="移除生效設定" submit="儲存移除草稿" danger focusOnMount onCancel={onCancel}
-      onSave={data => save({ settings: null, change_reason_code: field(data, 'change_reason_code') })}>
-      <p>發布後，新任務將無法使用此項設定。</p>
-      <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={draft?.change_reason_code} {...identifier} />
-    </AdminForm>;
-  }
+function PublishedResult({ revision, version, draft, target, session }: {
+  revision: number; version?: ReleaseRevision; draft: ReleaseDraft; target: ReleaseTarget; session: ScopedSession;
+}) {
+  return <section className="release-published">
+    <p role="status"><strong>版本 {revision} 已發布。</strong></p>
+    <dl className="release-scope">
+      <div><dt>發布者</dt><dd><code>{version?.published_by ?? '未回報'}</code></dd></div>
+      <div><dt>發布時間</dt><dd><DateTime value={version?.published_at} /></dd></div>
+    </dl>
+    {hasGrant(session.grants, auditRoles, target) ? <a href={revisionAuditHref(target, revision)}>查看發布稽核</a> : null}
+    {!target.project_id && draft.settings && hasGrant(session.grants, platformRoles, {}) ? <div className="release-next">
+      <p>選擇 Project 與 Workspace，再以這個 Agent 建立分配草稿。</p>
+      <a href={adminHref('projects')}>前往 Workspace 分配</a>
+    </div> : null}
+  </section>;
 }
 
 const diffLabels: Record<string, string> = {
   name: '名稱', enabled: '啟用', capability: '能力', model_id: '模型 ID', model_route: '模型路由', model_requests: '模型請求上限',
   tools: '工具白名單', skills: '核准 Skill', pricing: '計價設定', 'pricing.kind': '計價方式',
-  'pricing.amount_minor': '費率金額', 'pricing.currency': '幣別', allow_project_customization: '允許 Project 自訂',
+  'pricing.amount_minor': '費率金額（最小貨幣單位）', 'pricing.currency': '幣別', allow_project_customization: '允許 Project 自訂',
   'customization.skills': 'Workspace Skill', deleted: '移除設定',
 };
 const privateDiffs: Record<string, string> = { harness: '平台 Harness', 'customization.domain_instructions': '領域指示' };
 
-function diffValue(value: unknown, field: string): ReactNode {
-  if (value == null) return '—';
+function configFields(settings?: ReleaseConfig | null): Record<string, unknown> {
+  if (!settings) return {};
+  if ('customization' in settings) return {
+    allow_project_customization: settings.allow_project_customization,
+    'customization.domain_instructions': settings.customization.domain_instructions,
+    'customization.skills': settings.customization.skills === null ? null : [...new Set(settings.customization.skills)].sort(),
+  };
+  const { name, enabled, capability, model_id, model_route, model_requests, tools, harness, skills, pricing } = settings;
+  return {
+    name, enabled, capability, model_id, model_route, model_requests: String(model_requests),
+    tools: [...new Set(tools)].sort(), harness, skills: [...new Set(skills)].sort(),
+    'pricing.kind': pricing.kind, 'pricing.amount_minor': String(pricing.amount_minor), 'pricing.currency': pricing.currency,
+  };
+}
+
+function configChanges(before?: ReleaseConfig | null, after?: ReleaseConfig | null): ReleaseDiff[] {
+  const first = configFields(before);
+  const second = configFields(after);
+  return [...new Set([...Object.keys(first), ...Object.keys(second)])].flatMap(field =>
+    JSON.stringify(first[field]) === JSON.stringify(second[field]) ? [] : [{ field, before: first[field], after: second[field] }]);
+}
+
+function matchesEditor(draft: ReleaseDraft, editor: ReleaseEditor) {
+  return draft.change_reason_code === editor.change_reason_code && configChanges(draft.settings, editor.settings).length === 0;
+}
+
+function diffValue(value: unknown, field: string, exists = false): ReactNode {
+  if (value == null) return exists && field === 'customization.skills' ? '繼承公司 Skill' : '—';
   if (typeof value === 'boolean') return value ? '是' : '否';
-  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value.length ? value.join('、') : '無';
-  if (typeof value === 'number' || typeof value === 'string') return <code>{String(value)}</code>;
+  if (Object.hasOwn(privateDiffs, field) && typeof value === 'string') {
+    return value ? <details className="release-instructions">
+      <summary>查看內容</summary><p>{value}</p>
+    </details> : '未設定';
+  }
+  if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
+    return value.length ? <IdentifierList values={value} /> : field === 'customization.skills' ? '明確指定零個 Skill' : '無';
+  }
+  if (field === 'model_route' && typeof value === 'string' && Object.hasOwn(modelRoutes, value)) {
+    return modelRoutes[value as keyof typeof modelRoutes];
+  }
+  if (field === 'pricing.kind' && value === 'free') return '免費';
+  if (field === 'pricing.kind' && value === 'fixed') return '固定費率';
+  if (typeof value === 'number' || typeof value === 'string') return value === '' ? '未設定' : <code>{String(value)}</code>;
   if (field === 'pricing' && typeof value === 'object' && 'kind' in value) {
     if (value.kind === 'free') return '免費';
     if (value.kind === 'fixed' && 'amount_minor' in value && 'currency' in value &&
-        (typeof value.amount_minor === 'number' || typeof value.amount_minor === 'string') && typeof value.currency === 'string') {
-      return <code>{value.currency} {value.amount_minor}</code>;
+      (typeof value.amount_minor === 'number' || typeof value.amount_minor === 'string') && typeof value.currency === 'string') {
+      return <><code>{value.currency} {value.amount_minor}</code>（最小貨幣單位）</>;
     }
   }
   return '設定已變更';
+}
+
+function AssignmentPreview({ config }: { config: Extract<ReleaseConfig, { customization: unknown }> }) {
+  return <dl className="release-meta-list release-assignment-preview">
+    <div><dt>委派預覽</dt><dd>{config.allow_project_customization ? 'Project 可自訂領域指示與核准 Skill' : '由平台管理'}</dd></div>
+    <div><dt>領域指示</dt><dd>{diffValue(config.customization.domain_instructions, 'customization.domain_instructions')}</dd></div>
+    <div><dt>Workspace Skill</dt><dd>{diffValue(config.customization.skills, 'customization.skills', true)}</dd></div>
+  </dl>;
+}
+
+function changeKind(change: ReleaseDiff, beforeExists: boolean, afterExists: boolean) {
+  if (change.field === 'customization.skills' && beforeExists && afterExists) return '調整';
+  if (change.before == null || change.before === '') return '新增';
+  if (change.after == null || change.after === '') return '移除';
+  return '調整';
+}
+
+function ReleaseComparison({ changes, caption, comparisonId, beforeLabel = '目前', afterLabel = '草稿',
+  beforeExists, afterExists, showInstructions = true }: {
+  changes: ReleaseDiff[]; caption: string; comparisonId?: string; beforeLabel?: string; afterLabel?: string;
+  beforeExists: boolean; afterExists: boolean; showInstructions?: boolean;
+}) {
+  if (!changes.length) return <p className="ag-hint">沒有欄位異動。</p>;
+  return <div className="release-table-wrap">
+    <table className="release-table" role="table">
+      <caption className="ag-sr-only">{caption}</caption>
+      <thead><tr><th scope="col">欄位</th><th scope="col">{beforeLabel}</th><th scope="col">{afterLabel}</th></tr></thead>
+      <tbody role="rowgroup">{changes.map((change, index) => {
+        const field = change.field;
+        const masked = !showInstructions && Object.hasOwn(privateDiffs, field);
+        const kind = changeKind(change, beforeExists, afterExists);
+        return <tr key={`${field}-${index}`} role="row"
+          data-change={kind === '新增' ? 'added' : kind === '移除' ? 'removed' : 'updated'}>
+          <th scope="row" role="rowheader" id={comparisonId ? `${comparisonId}-field-${index}` : undefined} tabIndex={comparisonId ? -1 : undefined}>
+            {diffLabels[field] ?? privateDiffs[field] ?? field}
+            <span className="release-change">{kind}</span>
+          </th>
+          <td role="cell"><span className="release-value-label">{beforeLabel}</span>
+            {masked ? '—' : diffValue(change.before, field, beforeExists)}</td>
+          <td role="cell"><span className="release-value-label">{afterLabel}</span>
+            {masked ? '內容已變更' : diffValue(change.after, field, afterExists)}</td>
+        </tr>;
+      })}</tbody>
+    </table>
+  </div>;
 }
 
 const readinessLabels: Record<string, string> = {
   ready: '就緒', removed: '移除', agent_disabled: 'Agent 已停用', workspace_disabled: 'Workspace 已停用',
   policy_denied: '政策未授權', model_not_ready: '模型尚未就緒', skill_not_allowed: 'Skill 未核准',
 };
+const blockingFields: Record<string, string[]> = {
+  policy_denied: ['capability', 'tools', 'model_id', 'model_route'],
+  model_not_ready: ['model_id', 'model_route'],
+  skill_not_allowed: ['customization.skills', 'skills'],
+};
 
-function Preflight({ result, historical }: { result: ReleasePreflight; historical?: boolean }) {
+function affectedLabel(affected: ReleasePreflight['affected_workspaces']) {
+  const projects = new Set(affected.map(scope => scope.project_id));
+  return `${projects.size} 個 Project、${affected.length} 個 Workspace`;
+}
+
+function WorkspaceCheck({ check, target, session, changes, comparisonId, historical }: {
+  check: NonNullable<ReleasePreflight['workspace_checks']>[number]; target: ReleaseTarget; session: ScopedSession;
+  changes: ReleaseDiff[]; comparisonId: string; historical?: boolean;
+}) {
+  const { project_id: project, workspace_id: workspace } = check;
+  const reason = check.after.reason_code;
+  const projectScope = { project_id: project };
+  const canManageProject = project && hasGrant(session.grants, managementRoles, projectScope);
+  const canManageModels = project && hasGrant(session.grants, platformRoles, projectScope);
+  const culprit = changes.findIndex(change => blockingFields[reason]?.includes(change.field));
+  const destination = reason === 'policy_denied' && canManageProject ? { href: projectHref(project, 'policy'), label: '前往政策與配額' }
+    : reason === 'model_not_ready' && canManageModels ? { href: projectHref(project, 'models'), label: '前往模型設定' }
+    : reason === 'skill_not_allowed' && hasGrant(session.grants, platformRoles, {}) ?
+      { href: releaseHref({ agent_id: target.agent_id }), label: '前往公司 Agent 設定' } : undefined;
+  return <li>
+    <h4><code>{project}/{workspace}</code></h4>
+    <dl className="release-check-values">
+      {([['目前', check.before], ['草稿', check.after]] as const).map(([label, value]) => <div key={label}>
+        <dt>{label}</dt><dd>{readinessLabels[value.reason_code] ?? value.reason_code}</dd>
+        {value.model_id ? <dd>模型 <code>{value.model_id}</code>
+          {value.model_route ? <> · <code>{value.model_route}</code></> : null}
+          {value.model_version != null ? <> · 版本 {value.model_version}</> : null}</dd> : null}
+        {value.tools?.length ? <dd>工具 <code>{value.tools.join('、')}</code></dd> : null}
+        {value.pricing ? <dd>費率 {diffValue(value.pricing, 'pricing')}</dd> : null}
+      </div>)}
+    </dl>
+    {!historical && Object.hasOwn(blockingFields, reason) ? <div className="release-check-actions">
+      {culprit >= 0 ? <Button compact onClick={() => document.getElementById(`${comparisonId}-field-${culprit}`)?.focus()}>
+        查看{diffLabels[changes[culprit].field]}差異
+      </Button> : null}
+      {destination ? <a href={destination.href}>{destination.label}</a> :
+        <p className="ag-hint">{reason === 'skill_not_allowed' ? '請調整 Workspace 的 Skill 覆寫，或請平台管理者確認核准清單。'
+          : '請由有權限的管理者確認此 Project 的設定。'}</p>}
+    </div> : null}
+  </li>;
+}
+
+function Preflight({ result, target, session, comparisonId, historical, beforeExists, afterExists, showInstructions }: {
+  result: ReleasePreflight; target: ReleaseTarget; session: ScopedSession; comparisonId: string; historical?: boolean;
+  beforeExists: boolean; afterExists: boolean; showInstructions?: boolean;
+}) {
   const affected = result.affected_workspaces ?? [];
   const changes = (result.changes ?? []).filter(change => Object.hasOwn(diffLabels, change.field) || Object.hasOwn(privateDiffs, change.field));
-  return <div className="enterprise-preflight ag-stack">
-    <h3>預檢差異</h3>
-    <p>比較基準版本 {result.base_revision} 與草稿第 {result.draft_version} 版。</p>
-    <p>影響 {new Set(affected.map(scope => scope.project_id)).size} 個 Project、{affected.length} 個 Workspace
-      {affected.length ? <> · {affected.map(scope => <code
-        key={`${scope.project_id}/${scope.workspace_id}`}>{scope.project_id}/{scope.workspace_id} </code>)}</> : null}</p>
-    {result.blocked ? <Notice message="預檢發現會阻擋發布的設定。請處理下列 Workspace 檢查結果後重新預檢。" />
-      : <p>{result.approval_required ? '發布前需要另一位具名管理者核准。' : '預檢允許直接發布。'}</p>}
-    {historical ? null : <p>新送件採用發布版本，進行中的任務保留送件時的快照。撤權於後續授權檢查生效。</p>}
-    {result.workspace_checks?.length ? <details className="admin-details" open={result.blocked || undefined}>
-      <summary>Workspace 檢查結果</summary>
-      <ul className="enterprise-events">{result.workspace_checks.map(check => <li key={`${check.project_id}/${check.workspace_id}`}>
-        <strong><code>{check.project_id}/{check.workspace_id}</code></strong>
-        <dl className="enterprise-values">
-          {([['目前版本', check.before], ['草稿版本', check.after]] as const).map(([label, value]) => <div key={label}>
-            <dt>{label}</dt><dd>{readinessLabels[value.reason_code] ?? value.reason_code}</dd>
-            {value.model_id ? <dd>模型 <code>{value.model_id}</code>{value.model_route ? <> · <code>{value.model_route}</code></> : null}
-              {value.model_version != null ? <> · 版本 {value.model_version}</> : null}</dd> : null}
-            {value.tools?.length ? <dd>工具 <code>{value.tools.join('、')}</code></dd> : null}
-            {value.pricing ? <dd>費率 {diffValue(value.pricing, 'pricing')}</dd> : null}
-          </div>)}
-        </dl>
-      </li>)}</ul>
-    </details> : null}
-    {changes.length ? <DataTable caption="草稿結構化差異" className="enterprise-diff-table">
-      <thead><tr><th scope="col">欄位</th><th scope="col">目前值</th><th scope="col">草稿值</th></tr></thead>
-      <tbody>{changes.map((change, index) => <tr key={`${change.field}-${index}`}>
-        <th scope="row">{diffLabels[change.field] ?? privateDiffs[change.field]}</th>
-        <td>{privateDiffs[change.field] ? '—' : diffValue(change.before, change.field)}</td>
-        <td>{privateDiffs[change.field] ? '內容已變更' : diffValue(change.after, change.field)}</td>
-      </tr>)}</tbody>
-    </DataTable> : <p className="ag-hint">{result.changes?.length ? '設定已變更。' : '沒有欄位異動。'}</p>}
-  </div>;
+  const checks = result.workspace_checks ?? [];
+  return <section className="release-surface release-preflight">
+    <header className="release-comparison-header">
+      <h3>預檢差異</h3>
+      <p className="ag-hint">基準版本 {result.base_revision}／草稿第 {result.draft_version} 版</p>
+    </header>
+    <ReleaseComparison changes={changes} caption="草稿結構化差異" comparisonId={comparisonId}
+      beforeExists={beforeExists} afterExists={afterExists} showInstructions={showInstructions}
+      beforeLabel={historical ? '發布前' : '目前'} />
+    <div className="release-impact">
+      <h4>Workspace 影響</h4>
+      <p>影響 {affectedLabel(affected)}</p>
+      {affected.length ? <details className="release-details">
+        <summary>查看受影響的 Workspace</summary>
+        <ul>{affected.map(scope => <li key={`${scope.project_id}/${scope.workspace_id}`}>
+          <code>{scope.project_id}/{scope.workspace_id}</code>
+        </li>)}</ul>
+      </details> : null}
+      {result.blocked ? <div id={`${comparisonId}-blocked`} className="release-blocked" tabIndex={-1}>
+        <p><strong>預檢阻擋發布</strong></p>
+        <p>請依 Workspace 檢查結果處理阻擋原因，完成後重新預檢。</p>
+      </div> : <p>{result.approval_required ? '發布前需要另一位具名管理者核准。' : '預檢允許直接發布。'}</p>}
+      {checks.length ? <details className="release-details" open={result.blocked || undefined}>
+        <summary>Workspace 檢查結果</summary>
+        <ul className="release-check-list">
+          {checks.map(check => <WorkspaceCheck key={`${check.project_id}/${check.workspace_id}`} check={check}
+            target={target} session={session} changes={changes} comparisonId={comparisonId} historical={historical} />)}
+        </ul>
+      </details> : null}
+    </div>
+    {historical ? null : <p className="ag-hint">新送件採用發布版本。既有任務保留送件時的快照。</p>}
+  </section>;
 }

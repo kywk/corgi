@@ -1,0 +1,209 @@
+.release-workbench {
+  container: release-workbench / inline-size;
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.release-target,
+.release-draft,
+.release-comparison,
+.release-review,
+.release-records {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+
+.release-target { gap: .5rem; }
+.release-target h2,
+.release-draft-header h2 { font-size: 1.25rem; line-height: 1.4; }
+.release-draft-id { font-size: .875rem; }
+
+.release-draft-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+}
+
+.release-draft-header > div {
+  flex: 1 1 18rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.release-scope,
+.release-meta,
+.release-history-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .25rem 1rem;
+}
+
+.release-meta { margin-block-start: .375rem; }
+.release-scope > div { display: flex; flex-wrap: wrap; gap: 0 .5rem; }
+.release-scope :is(dt, dd),
+.release-meta-list :is(dt, dd),
+.release-workbench code,
+.release-surface code {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.release-scope dt,
+.release-meta-list dt,
+.release-check-values dt,
+.release-meta,
+.release-history time {
+  color: var(--muted);
+  font-size: .875rem;
+}
+
+.release-review,
+.release-records { align-items: start; }
+.release-surface,
+.release-published,
+.release-feedback {
+  display: grid;
+  gap: .75rem;
+  min-inline-size: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.release-surface h3,
+.release-feedback h3 {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+.release-decision,
+.release-feedback { background: var(--ground); }
+.release-published { border-color: var(--ok); }
+.release-published > p { color: var(--ok); }
+.release-next { display: grid; gap: .25rem; padding-block-start: .75rem; border-block-start: 1px solid var(--line); }
+
+.release-meta-list {
+  display: grid;
+  gap: .5rem;
+  padding-block-start: .75rem;
+  border-block-start: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.release-meta-list > div {
+  display: grid;
+  grid-template-columns: minmax(4rem, auto) minmax(0, 1fr);
+  align-items: baseline;
+  gap: .25rem .75rem;
+}
+
+.release-reviewer { display: block; }
+.release-actions { display: grid; gap: .5rem; }
+.release-actions .button { inline-size: 100%; }
+.release-editor-frame { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.release-issue { overflow-wrap: anywhere; }
+.release-warning { color: var(--run); }
+
+.release-table-wrap { container: release-diff / inline-size; min-inline-size: 0; }
+.release-table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: start;
+}
+
+.release-table :is(th, td) {
+  padding: .75rem;
+  border-block-end: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.release-table thead th { background: var(--ground); color: var(--muted); font-size: .875rem; }
+.release-table thead th:first-child { inline-size: 28%; }
+.release-table tbody th { font-weight: 650; }
+.release-table tbody td:last-child { background: var(--subtle); }
+.release-value-label { display: none; }
+.release-change { display: block; color: var(--muted); font-size: .875rem; font-weight: 600; }
+.release-table [data-change="added"] .release-change { color: var(--ok); }
+.release-table [data-change="removed"] .release-change { color: var(--bad); }
+
+.release-impact { display: grid; gap: .5rem; padding-block-start: .75rem; }
+.release-impact h4,
+.release-check-list h4 { margin: 0; font-size: 1rem; }
+.release-details summary,
+.release-instructions summary { color: var(--blue); cursor: pointer; font-weight: 600; }
+.release-instructions p { margin-block-start: .25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.release-details ul { margin-block: .25rem; }
+
+.release-blocked {
+  padding: .75rem;
+  border: 1px solid var(--bad);
+  border-radius: var(--radius);
+}
+
+.release-blocked strong { color: var(--bad); }
+.release-check-list,
+.release-history,
+.release-options { padding: 0; margin: 0; list-style: none; }
+.release-check-list > li,
+.release-history > li,
+.release-options > li {
+  display: grid;
+  gap: .375rem;
+  padding-block: .625rem;
+  border-block-start: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.release-check-values,
+.release-check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: .5rem 1rem;
+}
+
+.release-check-values > div { flex: 1 1 10rem; min-inline-size: 0; }
+.release-check-values dd { overflow-wrap: anywhere; }
+.release-options a[aria-current="page"] { font-weight: 700; }
+.release-options span { color: var(--muted); font-size: .875rem; }
+.release-history > li[aria-current] { background: var(--subtle); }
+
+.release-workbench :is(a, [tabindex="-1"]),
+.release-surface [tabindex="-1"] { scroll-margin-block: 1rem; }
+.release-workbench [tabindex="-1"]:focus-visible,
+.release-surface [tabindex="-1"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@container release-workbench (min-width: 50rem) {
+  .release-review { grid-template-columns: minmax(0, 1fr) minmax(17rem, 31%); }
+  .release-decision > .release-scope { display: none; }
+  .release-records { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container release-diff (max-width: 32rem) {
+  .release-table,
+  .release-table :is(tbody, tr, th, td) { display: block; }
+  .release-table thead { display: none; }
+  .release-table tr + tr { margin-block-start: .75rem; }
+  .release-table tbody th { padding-block: .5rem; background: var(--ground); }
+  .release-table td { padding-block: .5rem; }
+  .release-value-label { display: block; color: var(--muted); font-size: .875rem; font-weight: 600; }
+}
+
+@media (max-width: 40rem), (pointer: coarse) {
+  .ag-ui :is(.release-workbench, .release-surface) .button.compact { min-block-size: 44px; }
+  .release-workbench :is(.button, a, summary),
+  .release-surface :is(.button, a, summary) { min-block-size: 44px; min-inline-size: 44px; }
+  .release-workbench a,
+  .release-surface a { display: inline-flex; align-items: center; justify-self: start; }
+  .release-workbench summary,
+  .release-surface summary { padding-block: .625rem; }
+}
