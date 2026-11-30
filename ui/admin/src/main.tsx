@@ -1,6 +1,6 @@
 import { lazy, StrictMode, Suspense, useCallback, useEffect, useId, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Button, ConsoleShell, Field, Loading, Notice } from '@agent-gateway/ui';
+import { Button, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, createAdminClient, describeAdminError } from './api';
 import type { AdminConnection, AdminSession, LoginRole } from './api';
 import { CompanyAgentsPage } from './company-agents';
@@ -8,10 +8,12 @@ import { field, TextField, useAdminAction } from './components';
 import { NodesPage } from './nodes';
 import { AuditPage, TasksPage } from './operations';
 import { ProjectPage, ProjectsPage } from './projects';
-import { useRoute } from './routes';
+import { adminHref, useRoute } from './routes';
 import { GatewayConsole } from './enterprise/console';
+import { WorkbenchShell } from './workbench-shell';
+import type { NavigationPage } from './workbench-shell';
 import '@agent-gateway/ui/styles.css';
-import { CorgiMark, NavIcon } from './brand';
+import { CorgiMark } from './brand';
 import './styles.css';
 
 type Session = 'checking' | 'anonymous' | AdminSession | { error: string };
@@ -53,8 +55,8 @@ function GatewayAdmin() {
 
   if (typeof session === 'object' && 'role' in session) {
     const legacyRole = legacyConsoleRole(session);
-    if (legacyRole) return <AdminPages client={client} role={legacyRole} onLogout={logout} />;
-    if (session.grants?.length) return <GatewayConsole connection={client} session={{ ...session, grants: session.grants }}
+    if (legacyRole) return <AdminPages client={client} role={legacyRole} projectId={session.grants?.[0]?.scope.project_id} onLogout={logout} />;
+    if (session.grants) return <GatewayConsole connection={client} session={{ ...session, grants: session.grants }}
       onSession={setSession} onDenied={denied} onLogout={logout} />;
   }
   return <main className="ag-ui ag-entry">
@@ -111,40 +113,32 @@ function Login({ client, onAuthenticated }: { client: AdminConnection; onAuthent
   </>;
 }
 
-const menu = [
-  ['projects', 'Projects', false], ['company-agents', '公司 Agent', true], ['nodes', '執行節點', true],
-  ['tasks', 'Agent 任務', false], ['audit', '稽核紀錄', false],
-] as const;
-
-function AdminPages({ client, role, onLogout }: { client: AdminConnection; role: LoginRole; onLogout: () => void }) {
+function AdminPages({ client, role, projectId, onLogout }: {
+  client: AdminConnection; role: LoginRole; projectId?: string; onLogout: () => void;
+}) {
   const route = useRoute();
-  const { busy, error, run } = useAdminAction();
   const platformAdmin = role === 'platform_admin';
-  const pages = menu.filter(([, , platformOnly]) => platformAdmin || !platformOnly);
-  const page = pages.some(([id]) => id === route.page) ? route.page : 'projects';
+  const canNavigate = (page: NavigationPage) => page === 'projects' || page === 'tasks' || page === 'audit' ||
+    (platformAdmin && (page === 'company-agents' || page === 'nodes'));
+  const wrongProject = Boolean(projectId && route.page === 'projects' && route.id && route.id !== projectId);
+  const denied = wrongProject || (route.page !== 'scope' && !canNavigate(route.page));
+  const page = denied || route.page === 'scope' ? 'projects' : route.page;
+  const selectedProject = !denied && route.page === 'projects' ? route.id : '';
   useEffect(() => {
-    const section = menu.find(([id]) => id === page)?.[1] ?? 'Projects';
-    document.title = `${section} · Corgi 管理台`;
-    return () => { document.title = 'Corgi 管理台'; };
-  }, [page]);
-  return <ConsoleShell brand={<a href="#projects" className="corgi-brand"><CorgiMark /><span>Corgi<small>Agent Gateway</small></span></a>}
-    navigation={pages.map(([id, label]) =>
-      <a href={`#${id}`} key={id} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>)}
-    identity={<div className="admin-identity"><span>{platformAdmin ? '平台管理者' : 'Project 管理者'}</span><button type="button" disabled={busy} onClick={() => {
-      void run(async () => {
-        await client.logout();
-        onLogout();
-      });
-    }}>{busy ? '登出中…' : '登出'}</button></div>}>
-    {error ? <Notice message={error} /> : null}
-    {page === 'projects' ? route.page === 'projects' && route.id
-      ? <ProjectPage key={route.id} client={client} id={route.id} detail={route.detail} platformAdmin={platformAdmin} />
+    if (denied) window.location.replace(adminHref('projects'));
+  }, [denied]);
+  return <WorkbenchShell page={page} home={adminHref('projects')} canNavigate={canNavigate} href={adminHref}
+    scope={<div className="admin-scope-label"><span>目前範圍</span>
+      <strong>{selectedProject || projectId || (platformAdmin ? '公司' : '授權 Project')}</strong></div>}
+    roles={platformAdmin ? '平台管理者' : 'Project 管理者'} onLogout={async () => { await client.logout(); onLogout(); }}>
+    {page === 'projects' ? selectedProject
+      ? <ProjectPage key={selectedProject} client={client} id={selectedProject} detail={route.detail} platformAdmin={platformAdmin} />
       : <ProjectsPage client={client} platformAdmin={platformAdmin} /> : null}
-    {page === 'company-agents' ? <CompanyAgentsPage client={client} /> : null}
+    {page === 'company-agents' ? <CompanyAgentsPage client={client} selectedId={route.agentId} /> : null}
     {page === 'nodes' ? <NodesPage client={client} /> : null}
     {page === 'tasks' ? <TasksPage client={client} id={route.id} /> : null}
     {page === 'audit' ? <AuditPage client={client} /> : null}
-  </ConsoleShell>;
+  </WorkbenchShell>;
 }
 
 const FixtureEntry = import.meta.env.DEV && import.meta.env.VITE_ENTERPRISE_FIXTURES === '1'

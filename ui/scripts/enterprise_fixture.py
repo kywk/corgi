@@ -85,6 +85,7 @@ def run(page, base):
     expect(page).to_have_url(base + "#scope")
     expect(page.get_by_text("task-ea8-failure", exact=True)).to_have_count(0)
     page.get_by_label("目前 Workspace").select_option("demo")
+    activate(page, "button", "導覽")
     activate(page, "link", "Agent 任務")
     expect(page.get_by_role("heading", name="此範圍尚無任務")).to_be_visible()
 

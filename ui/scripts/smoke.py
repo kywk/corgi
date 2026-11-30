@@ -240,6 +240,7 @@ def run(browser, url, admin_token, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / "gateway-task-mobile.png", full_page=True)
 
+    button("導覽").click()
     with page.expect_response(lambda response: "/v1/admin/audit?" in response.url) as audit:
         link("稽核紀錄").click()
     assert audit.value.status == 200
@@ -251,6 +252,7 @@ def run(browser, url, admin_token, screenshots):
     assert all("/v1/admin/" in request.url and not request.header_value("authorization")
                for request in browser_requests), "Browser used an unauthorized consumer transport"
     assert not errors, "Browser raised a JavaScript error"
+    page.get_by_text("帳戶", exact=True).click()
     button("登出").click()
     expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
     assert not any(item["name"] == "gateway_admin_session" for item in context.cookies())
