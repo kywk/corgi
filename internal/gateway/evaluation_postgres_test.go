@@ -195,17 +195,6 @@ func TestPostgresEvaluation(t *testing.T) {
 	taskID := f.submit(ordinary, submitTask{WorkspaceID: "qa", AgentID: "production-agent", Input: first.Input, IdempotencyKey: "ordinary"})
 	assignment := f.claim(200, "production-worker", node, "ordinary-claim")
 	f.finish(200, "production-worker", node, assignment, "succeeded", "fixture:ordinary")
-	window := statisticsWindow{From: time.Now().UTC().Truncate(time.Hour).Add(-time.Hour)}
-	stats := func() adminStatistics {
-		window.Before = time.Now().UTC().Truncate(time.Microsecond)
-		query := statisticsWindowParams(window).Encode() + "&project_id=alpha"
-		return unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?"+query, testAdmin, "", nil))
-	}
-	before := stats()
-	if before.Current.Tasks.TaskCount != 1 || before.Current.Tasks.ActiveWorkspaces != 1 ||
-		before.Current.Tasks.FirstWait.SampleCount != 1 || before.Current.Tasks.Succeeded != 1 || len(before.Current.Costs) != 1 {
-		t.Fatal("the statistics fixture did not include the ordinary task")
-	}
 
 	f.releaseWant(200, "PUT", evaluationPath+"/suite", writer, save(1, first, second))
 	checkFault(t, f.releaseWant(409, "POST", evaluationPath+"/runs", writer, getToken(oldQuote)), "evaluation_quote_stale")
@@ -240,13 +229,30 @@ func TestPostgresEvaluation(t *testing.T) {
 		result.Costs[0].PendingCeiling == nil || result.Costs[0].PendingCeiling.AmountMicros != "8432000" {
 		t.Fatal("metered evaluation costs or unknown usage were incorrectly attributed")
 	}
-	after := stats()
-	before.Current.Tasks.OldestQueuedMS, after.Current.Tasks.OldestQueuedMS = nil, nil
-	costs := ea5Costs(t, f, "project_id=alpha&"+statisticsWindowParams(window).Encode()).Entries
-	if !reflect.DeepEqual(before.Current.Tasks, after.Current.Tasks) || !reflect.DeepEqual(before.ByAgent, after.ByAgent) ||
-		!reflect.DeepEqual(before.Current.Costs, after.Current.Costs) || !reflect.DeepEqual(before.Current.Availability, after.Current.Availability) ||
+	// Take both bounds from PostgreSQL. Once the evaluation has finished, the
+	// production Workspace is a control for the same window at Project scope.
+	var window statisticsWindow
+	if err := db.QueryRow("SELECT created_at, clock_timestamp() FROM gateway_tasks WHERE id=$1", taskID).
+		Scan(&window.From, &window.Before); err != nil {
+		t.Fatal(err)
+	}
+	asUTC(&window.From)
+	asUTC(&window.Before)
+	if result.CreatedAt.Before(window.From) || !result.FinishedAt.Before(window.Before) {
+		t.Fatal("the statistics window did not include the completed evaluation")
+	}
+	query := "project_id=alpha&" + statisticsWindowParams(window).Encode()
+	production := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?"+query+"&workspace_id=qa", testAdmin, "", nil))
+	if production.Current.Tasks.TaskCount != 1 || production.Current.Tasks.ActiveWorkspaces != 1 ||
+		production.Current.Tasks.FirstWait.SampleCount != 1 || production.Current.Tasks.Succeeded != 1 || len(production.Current.Costs) != 1 {
+		t.Fatal("the statistics window did not include the ordinary task and its charge")
+	}
+	project := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?"+query, testAdmin, "", nil))
+	costs := ea5Costs(t, f, query).Entries
+	if !reflect.DeepEqual(production.Current, project.Current) || !reflect.DeepEqual(production.ByAgent, project.ByAgent) ||
+		!reflect.DeepEqual(production.ByDay, project.ByDay) ||
 		len(costs) != 1 || costs[0].TaskID != taskID {
-		t.Fatal("the evaluation changed production statistics, trends, or the production cost drill-down")
+		t.Fatal("the Project included evaluation data in production statistics, trends, or the cost drill-down")
 	}
 	var tasks, charges, modelUsed, evaluationCalls, auditEvents int
 	err := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_tasks), (SELECT count(*) FROM gateway_model_ledger),
@@ -296,7 +302,7 @@ func TestPostgresEvaluation(t *testing.T) {
 		interrupted.Costs[0].PendingCeiling.AmountMicros != "8432000" || calls.Load() != 8 {
 		t.Fatal("recovery lost completed evidence or replayed a possibly billed request")
 	}
-	t.Logf("verified two pinned versions, %d provider calls, TWD 150000 micros, JPY pending usage, unchanged production cohort, audit, retention and interruption recovery", calls.Load())
+	t.Logf("verified two pinned versions, %d provider calls, TWD 150000 micros, JPY pending usage, production statistics in a fixed PostgreSQL window, audit, retention and interruption recovery", calls.Load())
 }
 
 func TestPostgresEvaluationBrowser(t *testing.T) {
