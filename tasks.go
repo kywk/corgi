@@ -35,20 +35,21 @@ type AttemptLease struct {
 
 type taskState struct {
 	Task
-	Tools          []string
-	ResourcePools  []string
-	Input          json.RawMessage
-	ResumeInput    json.RawMessage
-	Background     string
-	PriorResultRef string
-	ModelID        string
-	ModelRequests  int64
+	Tools             []string
+	ResourcePools     []string
+	Input             json.RawMessage
+	ResumeInput       json.RawMessage
+	Background        string
+	PriorResultRef    string
+	ModelID           string
+	ModelRequests     int64
+	AttemptModelRoute string
 }
 
 const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,t.result_ref,
 	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,
-	a.id,a.node_id,a.lease_version,a.expires_at,
+	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools'))
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
@@ -62,7 +63,7 @@ func scanTask(row scanner) (taskState, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests,
-		&attemptID, &nodeID, &version, &expiry, pq.Array(&t.ResourcePools))
+		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, pq.Array(&t.ResourcePools))
 	if err != nil {
 		return t, missing(err)
 	}
@@ -294,10 +295,10 @@ func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
 
 // taskViewProject keeps live scheduling data within one read operation.
 type taskViewProject struct {
-	project       Project
-	occupied      *int
-	nodes         []Node
-	modelVersions map[string]int64
+	project  Project
+	occupied *int
+	nodes    []Node
+	models   map[string]schedulingModel
 }
 
 const (
@@ -340,24 +341,23 @@ func (v *taskViewProject) taskView(op *operation, t taskState) (Task, error) {
 		}
 		v.nodes = nodes
 	}
-	modelVersion, cached := v.modelVersions[t.ModelID]
-	if t.ModelID != "" && !cached {
-		version, err := op.readyModelVersion(p.ID, t.ModelID)
+	if t.ModelID != "" && v.models == nil {
+		models, err := op.schedulingModels(p)
 		if err != nil {
 			return t.Task, err
 		}
-		if v.modelVersions == nil {
-			v.modelVersions = make(map[string]int64)
-		}
-		v.modelVersions[t.ModelID] = version
-		modelVersion = version
+		v.models = models
 	}
+	model := v.models[t.ModelID]
 	t.ReasonCode = reasonNoNode
 	for _, node := range v.nodes {
 		if !node.eligible(p, t) {
 			continue
 		}
-		if t.ModelID != "" && !node.canRunModel(t.ModelID, modelVersion) {
+		if t.ModelID != "" && len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
+			continue
+		}
+		if t.ModelID != "" && !node.readyForModel(p.ID, t.ModelID, model) {
 			if t.ReasonCode == reasonNoNode {
 				t.ReasonCode = reasonModelNotReady
 			}
@@ -400,11 +400,13 @@ func (op *operation) expire() error {
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR (n.model_route='external' AND NOT (t.workspace_id=ANY(n.workspace_ids)))
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
 				OR (t.model_id<>'' AND
-					(n.mode<>'managed' OR m.version IS DISTINCT FROM a.model_version
-					OR NOT m.enabled OR m.credential IS NULL))) THEN 'policy_revoked'
+					(n.model_route<>a.model_route OR m.version IS DISTINCT FROM a.model_version
+					OR NOT m.enabled OR NOT (a.model_route=ANY(m.routes))
+					OR (a.model_route='gateway' AND m.credential IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t

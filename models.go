@@ -11,27 +11,38 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
+)
+
+const (
+	routeGateway    = "gateway"
+	routeNodeDirect = "node_direct"
+	routeNone       = "none"
+	routeExternal   = "external"
 )
 
 type Model struct {
-	ID                   string `json:"id"`
-	ProjectID            string `json:"project_id"`
-	Name                 string `json:"name"`
-	Endpoint             string `json:"endpoint"`
-	Model                string `json:"model"`
-	Enabled              bool   `json:"enabled"`
-	CredentialConfigured bool   `json:"credential_configured"`
-	Version              int64  `json:"version"`
+	ID                   string   `json:"id"`
+	ProjectID            string   `json:"project_id"`
+	Name                 string   `json:"name"`
+	Endpoint             string   `json:"endpoint"`
+	Model                string   `json:"model"`
+	Enabled              bool     `json:"enabled"`
+	CredentialConfigured bool     `json:"credential_configured"`
+	Version              int64    `json:"version"`
+	Routes               []string `json:"routes"`
 }
 
-const modelFields = `id,project_id,name,endpoint,model,enabled,credential IS NOT NULL,version`
+const modelFields = `id,project_id,name,endpoint,model,enabled,credential IS NOT NULL,version,routes`
 
 func scanModel(row scanner) (Model, error) {
 	var m Model
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Endpoint, &m.Model, &m.Enabled,
-		&m.CredentialConfigured, &m.Version)
+		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes))
 	return m, missing(err)
 }
 
@@ -55,40 +66,65 @@ func putModel(op *operation) (reply, error) {
 	}
 	id := op.request.PathValue("model_id")
 	var body struct {
-		Name       string  `json:"name"`
-		Endpoint   string  `json:"endpoint"`
-		Model      string  `json:"model"`
-		Enabled    *bool   `json:"enabled"`
-		Credential *string `json:"credential"`
+		Name       string          `json:"name"`
+		Endpoint   json.RawMessage `json:"endpoint"`
+		Model      json.RawMessage `json:"model"`
+		Enabled    *bool           `json:"enabled"`
+		Credential json.RawMessage `json:"credential"`
+		Routes     json.RawMessage `json:"routes"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	u, err := url.Parse(body.Endpoint)
-	if err != nil || !validID(id) || !validLabel(body.Name, 256) || !validLabel(body.Model, 256) ||
-		len(body.Endpoint) > 2048 || u.Hostname() == "" || u.User != nil || u.Fragment != "" ||
-		u.RawQuery != "" || u.ForceQuery || (u.Scheme != "https" && u.Scheme != "http") || body.Enabled == nil {
-		return reply{}, invalid("Invalid model id, name, endpoint, provider model or enabled state")
+	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
+		return reply{}, invalid("Invalid model id, name or enabled state")
 	}
-	var encrypted []byte
-	replaceCredential := body.Credential != nil
-	if replaceCredential && *body.Credential != "" {
-		if len(*body.Credential) > 8192 || strings.ContainsAny(*body.Credential, " \t\r\n\x00") {
+	routes, err := op.modelRoutesForPut(p.ID, id, body.Routes)
+	if err != nil {
+		return reply{}, err
+	}
+	gatewayRoute := slices.Contains(routes, routeGateway)
+	var endpoint, providerModel string
+	var credential *string
+	if gatewayRoute {
+		if json.Unmarshal(body.Endpoint, &endpoint) != nil || json.Unmarshal(body.Model, &providerModel) != nil {
+			return reply{}, invalid("Invalid model endpoint or provider model")
+		}
+		u, err := url.Parse(endpoint)
+		if err != nil || !validLabel(providerModel, 256) || len(endpoint) > 2048 ||
+			u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery ||
+			(u.Scheme != "https" && u.Scheme != "http") {
+			return reply{}, invalid("Invalid model endpoint or provider model")
+		}
+		if body.Credential != nil && json.Unmarshal(body.Credential, &credential) != nil {
 			return reply{}, invalid("Invalid model credential")
 		}
-		encrypted, err = op.gateway.sealCredential(p.ID, id, *body.Credential)
+	} else {
+		for _, input := range []json.RawMessage{body.Endpoint, body.Model, body.Credential} {
+			if input != nil && !bytes.Equal(input, []byte(`""`)) {
+				return reply{}, invalid("Gateway model settings require the gateway route")
+			}
+		}
+	}
+	var encrypted any
+	replaceCredential := credential != nil || !gatewayRoute
+	if credential != nil && *credential != "" {
+		if len(*credential) > 8192 || strings.ContainsAny(*credential, " \t\r\n\x00") {
+			return reply{}, invalid("Invalid model credential")
+		}
+		encrypted, err = op.gateway.sealCredential(p.ID, id, *credential)
 		if err != nil {
 			return reply{}, err
 		}
 	}
 	createOnly := op.request.Header.Get("If-None-Match") == "*"
-	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT (project_id,id) DO UPDATE SET
+	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version,routes)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,1,$10) ON CONFLICT (project_id,id) DO UPDATE SET
 			name=excluded.name,endpoint=excluded.endpoint,model=excluded.model,enabled=excluded.enabled,
 			credential=CASE WHEN $8 THEN excluded.credential ELSE gateway_models.credential END,
-			version=gateway_models.version+1
+			version=gateway_models.version+1,routes=excluded.routes
 		WHERE NOT $9 RETURNING `+modelFields,
-		id, p.ID, body.Name, body.Endpoint, body.Model, *body.Enabled, encrypted, replaceCredential, createOnly))
+		id, p.ID, body.Name, endpoint, providerModel, *body.Enabled, encrypted, replaceCredential, createOnly, pq.Array(routes)))
 	if createOnly && err == errNotFound {
 		return reply{}, errAlreadyExists
 	}
@@ -96,6 +132,23 @@ func putModel(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	return respond(200, m), op.expire()
+}
+
+func (op *operation) modelRoutesForPut(projectID, id string, input json.RawMessage) ([]string, error) {
+	var routes []string
+	if input == nil {
+		err := op.row("SELECT routes FROM gateway_models WHERE project_id=$1 AND id=$2", projectID, id).
+			Scan(pq.Array(&routes))
+		if errors.Is(err, sql.ErrNoRows) {
+			return []string{routeGateway}, nil
+		}
+		return routes, err
+	}
+	if err := json.Unmarshal(input, &routes); err != nil || len(routes) == 0 || len(routes) > 2 ||
+		!subset(routes, []string{routeGateway, routeNodeDirect}) || (len(routes) == 2 && routes[0] == routes[1]) {
+		return nil, invalid("Model routes must contain gateway, node_direct or both")
+	}
+	return routes, nil
 }
 
 func (g *Gateway) sealCredential(project, id, credential string) ([]byte, error) {
@@ -115,17 +168,34 @@ func (g *Gateway) openCredential(project, id string, encrypted []byte) (string, 
 	return string(plain), err
 }
 
-func (op *operation) readyModelVersion(project, id string) (int64, error) {
-	if id == "" {
-		return 0, nil
+type schedulingModel struct {
+	version    int64
+	routes     []string
+	enabled    bool
+	credential bool
+}
+
+func (m schedulingModel) readyOn(route string) bool {
+	return m.enabled && slices.Contains(m.routes, route) && (route != routeGateway || m.credential)
+}
+
+func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, error) {
+	rows, err := op.rows(`SELECT id,version,routes,enabled,credential IS NOT NULL FROM gateway_models
+		WHERE project_id=$1 AND id=ANY($2)`, p.ID, pq.Array(p.Policy.ModelIDs))
+	if err != nil {
+		return nil, err
 	}
-	var version int64
-	err := op.row(`SELECT version FROM gateway_models WHERE project_id=$1 AND id=$2
-		AND enabled AND credential IS NOT NULL`, project, id).Scan(&version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+	defer rows.Close()
+	models := make(map[string]schedulingModel)
+	for rows.Next() {
+		var id string
+		var m schedulingModel
+		if err := rows.Scan(&id, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential); err != nil {
+			return nil, err
+		}
+		models[id] = m
 	}
-	return version, err
+	return models, rows.Err()
 }
 
 var (
@@ -162,19 +232,19 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
 		out, err = g.execute(r.Clone(ctx), roleNode, "model.result", func(op *operation) (reply, error) {
-			a, t, err := op.ownedAttempt(call.Version)
+			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 			if err != nil {
 				return reply{}, err
 			}
 			if err := op.runningAttempt(a, t); err != nil {
 				return reply{}, err
 			}
-			status := "failed"
+			status := modelFailed
 			if succeeded {
-				status = "succeeded"
+				status = modelSucceeded
 			}
 			if _, err := op.exec(`UPDATE gateway_model_calls SET status=$3,response=$4
-				WHERE attempt_id=$1 AND request_id=$2`, a.ID, call.RequestID, status, []byte(response)); err != nil {
+				WHERE attempt_id=$1 AND request_id=$2 AND status='pending'`, a.ID, call.RequestID, status, []byte(response)); err != nil {
 				return reply{}, err
 			}
 			op.event.Outcome = status
@@ -197,18 +267,12 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error) {
-	if !validID(call.RequestID) || call.Version <= 0 {
-		return reply{}, nil, invalid("Invalid model request id or lease version")
-	}
-	a, t, err := op.ownedAttempt(call.Version)
+	a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 	if err != nil {
 		return reply{}, nil, err
 	}
 	if err := op.runningAttempt(a, t); err != nil {
 		return reply{}, nil, err
-	}
-	if t.ModelID == "" {
-		return reply{}, nil, errPolicy
 	}
 	input, err := canonicalJSON(call.Request)
 	if err != nil {
@@ -222,18 +286,15 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 		return reply{}, nil, err
 	}
 	hash := jsonHash(input)
-	var storedHash, response []byte
-	var status string
-	err = op.row(`SELECT request_hash,status,response FROM gateway_model_calls WHERE attempt_id=$1 AND request_id=$2`,
-		a.ID, call.RequestID).Scan(&storedHash, &status, &response)
+	receipt, err := op.modelReceipt(a.ID, call.RequestID)
 	if err == nil {
-		if !bytes.Equal(hash, storedHash) {
+		if !bytes.Equal(hash, receipt.hash) {
 			return reply{}, nil, errConflict
 		}
-		switch status {
-		case "succeeded":
-			return respond(200, json.RawMessage(response)), nil, nil
-		case "failed":
+		switch receipt.status {
+		case modelSucceeded:
+			return respond(200, receipt.response), nil, nil
+		case modelFailed, modelUnknown:
 			return reply{}, nil, errModelProvider
 		default:
 			return reply{}, nil, errModelPending
@@ -242,23 +303,8 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, nil, err
 	}
-	if a.Used >= a.Reserved {
-		return reply{}, nil, errBudget
-	}
-	// A lower policy ceiling applies to new provider requests, even when an
-	// attempt reserved a larger allowance before the policy change.
-	p, err := op.project(t.ProjectID)
-	if err != nil {
+	if err := op.checkModelBudget(a, t.ProjectID); err != nil {
 		return reply{}, nil, err
-	}
-	var activeUsage int64
-	if err := op.row(`SELECT COALESCE(sum(a.model_used),0) FROM gateway_attempts a
-		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.project_id=$1 AND a.reclaimed_at IS NULL`,
-		p.ID).Scan(&activeUsage); err != nil {
-		return reply{}, nil, err
-	}
-	if activeUsage >= p.Policy.ModelRequestBudget-p.ModelRequestsUsed {
-		return reply{}, nil, errBudget
 	}
 	var dispatch modelDispatch
 	var model string
@@ -274,11 +320,7 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	}
 	payload["model"], _ = json.Marshal(model)
 	dispatch.body, _ = json.Marshal(payload)
-	if _, err := op.exec(`INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status)
-		VALUES ($1,$2,$3,'pending')`, a.ID, call.RequestID, hash); err != nil {
-		return reply{}, nil, err
-	}
-	if _, err := op.exec("UPDATE gateway_attempts SET model_used=model_used+1 WHERE id=$1", a.ID); err != nil {
+	if err := op.recordModelCall(a.ID, call.RequestID, hash, modelPending); err != nil {
 		return reply{}, nil, err
 	}
 	return reply{}, &dispatch, nil
