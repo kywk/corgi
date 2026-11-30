@@ -161,9 +161,11 @@ export interface ReleaseDiff {
 }
 
 export interface ReleasePreflight {
+  preflight_id?: string;
   draft_id: string;
   draft_version: number;
   base_revision: number;
+  at?: string;
   affected_workspaces: AdminScope[];
   changes: ReleaseDiff[];
   approval_required: boolean;
@@ -189,9 +191,16 @@ export interface ReleaseEditor {
 export interface ReleaseReview {
   draft_id: string;
   draft_version: number;
+  preflight_id?: string;
   actor_id: string;
+  actor_role?: AdminRole;
   at: string;
   reason_code: 'approved' | 'rejected';
+}
+
+export interface ReleaseDrafts {
+  drafts: ReleaseDraft[];
+  next_before_draft_id?: string;
 }
 
 export interface ReleaseVersions {
@@ -204,7 +213,7 @@ export interface ReleaseVersions {
 export interface Governance {
   versions: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: number; limit?: number }) => Promise<ReleaseVersions>;
   version: (target: ReleaseTarget, revision: number, linked: boolean, signal: AbortSignal) => Promise<ReleaseRevision>;
-  drafts: (target: ReleaseTarget, signal: AbortSignal) => Promise<ReleaseDraft[]>;
+  drafts: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: string }) => Promise<ReleaseDrafts>;
   draft: (target: ReleaseTarget, id: string, signal: AbortSignal) => Promise<ReleaseDraft>;
   save: (target: ReleaseTarget, editor: ReleaseEditor, draft: ReleaseDraft | undefined, signal: AbortSignal) => Promise<ReleaseDraft>;
   preflight: (target: ReleaseTarget, draft: ReleaseDraft, signal: AbortSignal) => Promise<ReleasePreflight>;

@@ -1,6 +1,6 @@
 import { AdminError, agentConfigJSON, json, readAgentConfig } from '../api';
 import type { AdminRequest } from '../api';
-import type { Governance, ReleaseDraft, ReleasePreflight, ReleaseReview, ReleaseRevision, ReleaseTarget, ReleaseVersions } from './model';
+import type { Governance, ReleaseDraft, ReleaseDrafts, ReleasePreflight, ReleaseReview, ReleaseRevision, ReleaseTarget, ReleaseVersions } from './model';
 
 function releasePath(target: ReleaseTarget) {
   const agent = encodeURIComponent(target.agent_id);
@@ -28,8 +28,9 @@ export function releaseGovernance(request: AdminRequest): Governance {
     },
     version: (target, revision, linked, signal) => request<ReleaseRevision>(
       `${releasePath(target)}/${linked ? 'agent-revisions' : 'revisions'}/${revision}`, { signal }, readAgentConfig),
-    drafts: async (target, signal) => (await request<{ drafts: ReleaseDraft[] }>(
-      `${releasePath(target)}/drafts`, { signal }, readAgentConfig)).drafts,
+    drafts: (target, signal, options) => request<ReleaseDrafts>(
+      `${releasePath(target)}/drafts${options?.before ? `?before_draft_id=${encodeURIComponent(options.before)}` : ''}`,
+      { signal }, readAgentConfig),
     draft: (target, id, signal) => request<ReleaseDraft>(draftPath(target, id), { signal }, readAgentConfig),
     save: (target, editor, draft, signal) => {
       const { settings, change_reason_code } = editor;
