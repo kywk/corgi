@@ -15,3 +15,9 @@
 | N6 整合驗收 | N1–N5 | 先在乾淨環境重跑兩種網路拓撲，再於 lab-masa 以本機節點執行；逐項回填 A1–A6 證據及未驗項。 | A1–A6 | 待辦 |
 
 升級時先部署相容舊節點的 Gateway，再逐一以新身分註冊並驗證新節點。若節點直連失敗，停派新件並完成執行中 attempt 的對帳；在 Gateway 無外網的環境保留待處理任務，待可連線節點恢復後再領件。
+
+## N0 驗證紀錄
+
+- 以 `8431f17` 為基線核對目前節點報到、Gateway 模型請求、租約回收及舊設定的行為。
+- macOS arm64、Go 1.23.12 執行 `go test -count=1 -v ./...` 通過，包含 HTTP v1 路由覆蓋、runtime 租約對帳及既有 MCP 測試。環境未設定 `GATEWAY_TEST_DATABASE_URL`，PostgreSQL 測試依既有條件跳過。
+- 16 組 JSON 範例通過解析及交叉檢查，包含 provider 請求摘要、放行與結算收據、MCP 回應封包與 Project／Workspace 範圍。A2–A5 的程式與部署驗收證據於後續工作登記。
