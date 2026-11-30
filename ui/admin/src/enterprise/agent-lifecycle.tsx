@@ -1,4 +1,5 @@
 import { StatusBadge } from '@agent-gateway/ui';
+import type { ReactNode } from 'react';
 import type { AdminScope } from '../api';
 import { DateTime, Panel } from '../components';
 import { releaseReadinessLabel } from './model';
@@ -13,7 +14,7 @@ type DisableImpactProps = {
   impactRead?: 'loading' | 'failed';
 };
 
-export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSource } & DisableImpactProps) {
+export function AgentLifecycle({ source, evaluation, ...impact }: { source: AgentLifecycleSource; evaluation?: ReactNode } & DisableImpactProps) {
   const fixture = source.kind === 'fixture' ? source.data : undefined;
   const missing = source.kind === 'live' ? '尚未提供' : fixture ? '未設定' : '尚無示範資料';
 
@@ -32,9 +33,9 @@ export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSo
       </section>
       <section>
         <h3>測試案例與版本試跑</h3>
-        {fixture?.evaluation ? <EvaluationComparison evaluation={fixture.evaluation} /> : <p className="ag-hint">
-          {source.kind === 'live' ? '尚未提供。正式管理台尚未開放試跑與結果比較。' : '此 Agent 尚無示範試跑結果。'}
-        </p>}
+        {source.kind === 'live' ? evaluation ?? <p className="ag-hint">返回 Agent 設定即可查閱測試案例與試跑。</p>
+          : fixture?.evaluation ? <EvaluationComparison evaluation={fixture.evaluation} />
+          : <p className="ag-hint">此 Agent 尚無示範試跑結果。</p>}
       </section>
     </div>
   </Panel>;

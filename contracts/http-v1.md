@@ -315,6 +315,28 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 送件時保存 `agent_revision`、`assignment_revision`、`policy_version`、執行設定與費率快照。已接受任務沿用快照結算；仍符合送件授權的相同請求重送會取得原任務。政策、金鑰、Workspace 及節點撤權沿用現有檢查點。新快照的分配撤銷或目錄停用會在既有撤權檢查點生效；工具簽發與消費也會檢查目前目錄的工具授權。
 
+#### Agent 版本試跑
+
+試跑操作需要具名人員與全域平台管理 grant。每個讀取請求另驗目標範圍的 `agent.evaluation.read`。儲存案例、預估及送出同時需要 `agent.evaluation.run`。角色或權限缺少回 403，目標超出 grant、未加入隔離範圍或查無資料回 404。Gateway 的 `AdminConfig.EvaluationScopes`（命令列設定 `GATEWAY_ADMIN_CONFIG.evaluation_scopes`）列出專供試跑使用的 `{project_id,workspace_id}`。空陣列停用入口。隔離 Project 應配置評測專用的模型帳戶及憑證。
+
+所有路徑沿用 `/v1/admin` 前綴。表中的 `E` 代表 `/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation`。
+
+| 方法與路徑 | 請求 | 成功回應 |
+| --- | --- | --- |
+| `GET /company-agents/{agent_id}/evaluation` | | 200 `{enabled,scopes:[{project_id,workspace_id,project_name,workspace_name,can_run}]}` |
+| `GET E/suite` | | 200 目前案例集。無案例集回 `{suite_revision:0,cases:[]}` |
+| `PUT E/suite` | `{expected_suite_revision,cases}` | 200 新案例集，含 `suite_id`、`suite_revision`、`saved_by`、`saved_at`、`cases` |
+| `POST E/quotes` | `{suite_revision,baseline,candidate}` | 200 執行定義、`quote_token` 與 `expires_at` |
+| `POST E/runs` | `{quote_token}` | 202 試跑，含 `run_id`、`execution_kind:"evaluation"` 與目前狀態 |
+| `GET E/runs` | 選用 `limit`（1–200，預設 50）及 `before_run_id` | 200 `{runs,next_before_run_id?}`，依送出時間由新到舊 |
+| `GET E/runs/{run_id}` | | 200 試跑。完成或中斷時附 `cases`、`costs`、`estimated_impact` |
+
+- 案例集寫入使用完整陣列與樂觀鎖，首次 `expected_suite_revision:0`。成功建立不可變的新版本。可保存 0–20 筆案例，試跑至少需要一筆。案例固定 `case_id`、名稱、`input_kind`（`synthetic` 或 `approved_deidentified`）、JSON 物件 `input`、`match`（`contains` 或 `equals`）及 `expected`。判定比對原始文字，保留大小寫及空白。工具替身包含既有工具 ID、函式名稱、說明、參數 schema 與固定 JSON 回覆。
+- 版本參照是 `{revision}` 或 `{draft_id,draft_version}`，兩個參照須不同且屬同一公司 Agent。草稿須為當前版且尚未發布。使用版本的 Harness、Skill、工具白名單、模型與請求上限。兩版都須啟用 Gateway 代理，且各有 1–8 次模型請求上限。範圍的目前政策須允許兩版設定，啟用模型須有可計價的主路由及 token 上限。每個案例提供兩版工具的替身。內建 Chat Worker 執行真實模型與工具回合，工具回合只取已保存的替身回覆。試跑執行內容使用公司版本及案例資料。
+- 預估固定 `target`、案例集版本與數量、政策版本、兩版模型與費率版本、工具識別碼及試跑費用。預估自發出起十分鐘內有效。首次送出會重驗版本、案例、模型、價格與政策，任何變動回 409 `evaluation_quote_stale`。確認權杖綁定送出者及目標，已接受的同一權杖可查回原試跑。每個隔離 Workspace 同時容納一筆排隊或執行中的試跑，忙碌回 409 `evaluation_scope_busy`。試跑狀態為 `queued`、`running`、`completed`、`interrupted`，分別有 15 分鐘排隊及 10 分鐘執行期限。中斷後保留已確認結果與可能已送出的費用紀錄。可能已送出的模型呼叫維持待對帳。
+- 費用依送出者、Project、Workspace、Agent、版本、案例與幣別歸帳。首輪估計採每版每案例一次請求的保守輸入估算與輸出上限。上限採全部可用模型請求乘以核准的輸入、輸出 token 上限。費率金額提供精確字串 `amount_micros` 與向上取整的 `amount_minor`。供應商回報 token 乘以該次快照費率是模型費用估計。用量不明、超過核准上限或可能送出時，總費用保留 `null`，並列已知小計與待對帳上限。正式任務、節點領件、任務費、模型帳本、Project 配額與公司營運統計使用原有正式執行資料。
+- 結果含逐案例兩版的 `passed`、`failed`、`skipped` 或 `error`、原因、模型用量與選用的輸出節錄。影響估計以兩版都有通過或未通過判定的案例為分母，附缺漏數與計算時間。試跑輸入與輸出節錄保存 30 天。案例集的使用中版本保留，舊版本被取代後保存 30 天。到期清理加密內容，保留執行狀態、判定、帳務與稽核中繼資料。稽核以 `request_id` 關聯案例集或試跑，涵蓋案例讀寫、試跑送出與結束、結果讀取、費用結算。
+
 ### 管理任務查詢
 
 傳入 `limit`、`cursor`、`status`、`reason_code`、`q`、`agent_id`、`from`、`before` 或 `view=statistics` 即啟用分頁。分頁時 `limit` 預設 50，範圍 1–200。值班者預設分頁，既有管理者可省略這些參數取用完整清單。任務依 `created_at` 由新到舊排序，同一時間依 `task_id` 遞增。查詢下一頁時沿用篩選條件，並將 `next_cursor` 原樣帶入 `cursor`。

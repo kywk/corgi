@@ -3,6 +3,7 @@ import type {
   CompanyAgent, CompanyAgentSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
   WorkspaceAgentAssignment,
 } from '../api';
+import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
 
 export type ScopedSession = AdminSession & { grants: AdminGrant[] };
@@ -372,5 +373,6 @@ export interface EnterpriseResources {
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;
   governance?: Governance;
+  evaluation?: EvaluationAPI;
   lifecycleFixtures?: ReadonlyMap<string, AgentLifecycleFixture>;
 }

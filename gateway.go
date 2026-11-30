@@ -55,6 +55,8 @@ const (
 	RoleAuditor               = core.RoleAuditor
 	PermissionAuditExport     = core.PermissionAuditExport
 	PermissionWorkflowApprove = core.PermissionWorkflowApprove
+	PermissionEvaluationRead  = core.PermissionEvaluationRead
+	PermissionEvaluationRun   = core.PermissionEvaluationRun
 	A2APath                   = core.A2APath
 	A2AAgentCardPath          = core.A2AAgentCardPath
 )

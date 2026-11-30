@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
 import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
@@ -22,9 +23,10 @@ const positiveInteger = { inputMode: 'numeric', pattern: '[0-9]{1,19}', maxLengt
 
 type CatalogEditor = { kind: 'create' } | { kind: 'edit' | 'delete'; agent: CompanyAgent };
 
-export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLost }: {
+export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLost, evaluation }: {
   client: AdminClient; checkRelease?: (id: string, signal: AbortSignal) => Promise<boolean>;
   selectedId?: string; onAccessLost?: () => void;
+  evaluation?: (agent: string) => ReactNode;
 }) {
   const resource = useAdminRead(client.companyAgents);
   const selectedAgent = resource.data?.find(agent => agent.id === selectedId);
@@ -92,8 +94,11 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, onAccessLo
     </Panel> : null}
     {message ? <p className="admin-success" role="status">{message}</p> : null}
     <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selectedAgent?.name}
-      detail={selectedAgent ? <CompanyAgentSummary agent={selectedAgent} action={<Button disabled={locked}
-        onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>} />
+      detail={selectedAgent ? <>
+        <CompanyAgentSummary agent={selectedAgent} action={<Button disabled={locked}
+          onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>} />
+        {evaluation ? <Panel title="測試案例與版本試跑">{evaluation(selectedAgent.id)}</Panel> : null}
+      </>
         : resource.data ? <p>目前找不到這個 Agent。</p> : <ReadFeedback resource={resource} label="公司 Agent" />}
       list={<>
         <ReadFeedback resource={resource} label="公司 Agent" />

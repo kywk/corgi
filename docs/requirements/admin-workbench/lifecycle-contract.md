@@ -1,6 +1,6 @@
 # W6 Agent 生命週期資料契約提案
 
-本次交付將責任人、用途與版本試跑放進公司 Agent 詳情。開發預覽沿用 `VITE_ENTERPRISE_FIXTURES=1`，使用合成身分和唯讀案例。正式模式的責任人、用途與試跑顯示「尚未提供」。停用影響讀取現有發布預檢。以下新增欄位與權限供後續定義 Gateway 契約使用。
+公司 Agent 詳情提供責任人、用途、停用影響和試跑入口。開發預覽沿用 `VITE_ENTERPRISE_FIXTURES=1` 並使用唯讀案例。正式試跑需要 Gateway 配置隔離 Workspace 與具名授權。停用影響讀取發布預檢。責任人與用途的提案如下。
 
 ## 責任人與用途
 
@@ -23,7 +23,7 @@
 | 結果比較 | 每個 `case_id` 分別回傳兩版的 `outcome`（`passed`、`failed`、`skipped`、`error`）、`reason_code` 與可依權限顯示的摘要。回應帶有效案例數、缺漏數及估算時間。影響預估附計算依據，資料不足時標示未知。 |
 | 費用 | 執行前揭露 `estimated_cost` 及依幣別表示的上限，金額使用 `amount_minor`。執行後記錄實際模型用量和費用，標記 `execution_kind: evaluation`。試跑費用獨立歸帳，WB-03 正式任務量、成功率、活躍 Workspace、首次等待及正式費用依此標記排除。 |
 
-讀取和執行分別要求建議權限 `agent.evaluation.read` 與 `agent.evaluation.run`，逐一驗證 Agent、版本、測試集及執行範圍。試跑要在隔離環境以合成或經核准去識別化的輸入執行，工具使用隔離資源或替身。費用與執行範圍經確認後才可送件。同一執行請求以冪等鍵合併，接收後回傳可查詢的 `run_id`。輸入、輸出與摘要由服務端按保留政策清除，獨立保存執行、結果存取與費用稽核並套用授權投影。
+讀取與執行分別使用 `agent.evaluation.read`、`agent.evaluation.run`。具名平台管理者從公司 Agent 詳情開啟試跑，選擇隔離 Workspace，保存合成或已核准去識別化案例，選擇兩版並確認費用。內建 Chat Worker 使用核准的 Gateway 模型與案例工具替身，結果與費用透過試跑 ID 查詢。[上線契約](../../../contracts/http-v1.md#agent-版本試跑) · [驗收紀錄](evaluation-evidence.md)
 
 ## 讀取狀態
 
