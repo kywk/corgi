@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/base64"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -49,6 +50,8 @@ func decodeTaskCursor(raw string) (*taskCursor, error) {
 }
 
 type adminTaskQuery struct {
+	agentID             *string
+	from, before        *time.Time
 	status              string
 	keyword             string
 	canMatchQueueReason bool
@@ -60,9 +63,48 @@ type adminTaskQuery struct {
 
 var adminQueueReasons = []string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, errCostRoute.Code}
 
+func queryAgentID(query url.Values) (*string, error) {
+	if !query.Has("agent_id") {
+		return nil, nil
+	}
+	id := query.Get("agent_id")
+	if id != "" && !validID(id) {
+		return nil, invalid("Invalid agent_id")
+	}
+	return &id, nil
+}
+
+func queryTime(query url.Values, name string) (*time.Time, error) {
+	if !query.Has(name) {
+		return nil, nil
+	}
+	at, err := time.Parse(time.RFC3339Nano, query.Get(name))
+	if err != nil {
+		return nil, invalid("Invalid " + name)
+	}
+	at = at.UTC()
+	if at.Year() < 1 || at.Year() > 9999 {
+		return nil, invalid("Invalid " + name)
+	}
+	return &at, nil
+}
+
 func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
-	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") {
+	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") &&
+		!query.Has("agent_id") && !query.Has("from") && !query.Has("before") && query.Get("view") != "statistics" {
 		return opts, nil
+	}
+	if opts.agentID, err = queryAgentID(query); err != nil {
+		return opts, err
+	}
+	if opts.from, err = queryTime(query, "from"); err != nil {
+		return opts, err
+	}
+	if opts.before, err = queryTime(query, "before"); err != nil {
+		return opts, err
+	}
+	if opts.from != nil && opts.before != nil && !opts.from.Before(*opts.before) {
+		return opts, invalid("from must precede the end of the task interval")
 	}
 	opts.limit = defaultTaskPageLimit
 	if query.Has("limit") {
@@ -182,13 +224,26 @@ func getAdminTask(op *operation) (reply, error) {
 }
 
 func listTasks(op *operation) (reply, error) {
+	query, err := url.ParseQuery(op.request.URL.RawQuery)
+	if err != nil {
+		return reply{}, invalid("Invalid task query")
+	}
+	statisticsView := query.Get("view") == "statistics"
+	if statisticsView {
+		// Match the grants used for the aggregate, including for actors with a broader operator grant.
+		op.gate = adminCostRead
+		if len(op.adminGrants("")) == 0 {
+			return reply{}, errForbidden
+		}
+	}
 	scope, err := op.queryScope()
 	if err != nil {
 		return reply{}, err
 	}
-	query, err := url.ParseQuery(op.request.URL.RawQuery)
-	if err != nil {
-		return reply{}, invalid("Invalid task query")
+	if statisticsView {
+		if err := op.requireExistingScope(scope); err != nil {
+			return reply{}, err
+		}
 	}
 	opts, err := parseAdminTaskQuery(query)
 	if err != nil {
@@ -258,6 +313,18 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
 	filtered += " AND " + op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	if opts.agentID != nil {
+		args = append(args, *opts.agentID)
+		filtered += fmt.Sprintf(" AND t.agent_id=$%d", len(args))
+	}
+	if opts.from != nil {
+		args = append(args, *opts.from)
+		filtered += fmt.Sprintf(" AND t.created_at >= $%d", len(args))
+	}
+	if opts.before != nil {
+		args = append(args, *opts.before)
+		filtered += fmt.Sprintf(" AND t.created_at < $%d", len(args))
+	}
 	query := filtered + orderAndLimit
 	if cursorFilter != "" {
 		sameTime := filtered + cursorFilter + orderAndLimit
