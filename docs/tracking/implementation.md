@@ -23,3 +23,9 @@
 - 16 組 JSON 範例通過解析及交叉檢查，包含 provider 請求摘要、放行與結算收據、MCP 回應封包與 Project／Workspace 範圍。A2–A5 的程式與部署驗收證據於後續工作登記。
 
 N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrome 執行 Playwright，結果為 Gateway UI smoke passed。整合 N0 校訂後，使用同一測試資料庫執行 go test -race -count=1 ./... 通過。
+
+## lab-masa 跨主機驗收
+
+2026-11-30 以隔離的 PostgreSQL 與單一 internal Docker 網路部署 Gateway，從本工作站連入 /test-corgi/。TLS 以部署端公開憑證驗證。Manager 與 Worker 均在工作站啟動，各使用自己的節點 token、能力與 node_direct 模型綁定。測試 provider 和結果服務只監聽工作站 loopback。隔離 Gateway 無此模型端點與憑證。
+
+測試 Project accept-5bd22a1b 的兩個任務皆完成並取回對應結果引用。provider 收到兩次本機請求，Gateway 的 model_requests_used 為 2。測試使用固定回應的 Chat Completions provider。驗收完畢已移除測試路由、容器、資料庫、網路與遠端暫存檔，原 /corgi/healthz 回報正常。

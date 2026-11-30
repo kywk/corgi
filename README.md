@@ -37,8 +37,13 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務
 
 在 `ui/` 執行 `npm ci` 與 `npm run build`，再從 Gateway 專案根目錄以 `GATEWAY_ADMIN_DIR=ui/admin/dist go run ./cmd/gateway` 啟動。開啟 Gateway 監聽網址即可登入管理台。正式部署可將建置好的前台目錄與 Go 執行檔一併搬移，啟動時指定該目錄。建立 Project 及節點後，依[獨立節點設定](runtime/README.md)啟動節點。若由宿主完全自主管理，可直接執行[自治範例](examples/embedded/README.md)。
 
-## 執行節點開發規劃
+## 選擇執行方式
 
-外部 Agent Worker、節點直連模型與獨立部署的規劃見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
+| 需求 | 入口 |
+| --- | --- |
+| 在本機或 DMZ 啟動受管節點 | [Manager 快速部署](deploy/nodes/manager.md) · [Worker 快速部署](deploy/nodes/worker.md) |
+| 用互動 Agent 領一件工作 | [MCP 安裝與接線](docs/guides/worker-mcp.md) · [Worker Skill](skills/corgi-worker/SKILL.md) |
+| 自行整合 Pi、Hermes、dsh 等框架 | [Worker adapter 開發指南](docs/guides/worker-adapter.md) |
+| 決定模型出口與 Manager 職責 | [執行架構](docs/architecture/execution.md) · [節點契約](contracts/agent-nodes-v1.md) |
 
-部署前可依[執行架構與模型出口](docs/architecture/execution.md)選擇 Gateway、本機或 DMZ 的連線方式，並確認各端需要持有的憑證。
+內建的框架專用 Worker 暫停開發。通用 MCP 接單與內建 Go 節點各有自己的使用入口。需求、驗收與分工見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
