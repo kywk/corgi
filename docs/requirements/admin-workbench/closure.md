@@ -4,6 +4,8 @@
 
 2026-12-01 以 SSH 唯讀核對 lab-masa 執行中的 Compose 服務，映像為 `corgi:lab-8f9fb9df6216`，健康狀態為 healthy。於容器內僅檢查設定是否存在，結果為 `GATEWAY_ADMIN_CONFIG` 未設定、`GATEWAY_ADMIN_TOKEN` 已設定。具名治理的 lab 驗收尚待 OIDC 註冊與具名授權。
 
+WB-04 AC-05／06 與 WB-05 停用影響已在專用本機 schema 和具名 OIDC session 驗收。[治理驗收紀錄](governance-acceptance.md)
+
 | 設計來源 | 驗收項目 | 負責範圍 | 實作或檢查入口 | 本輪結果與證據 |
 |---|---|---|---|---|
 | WB-01／AC-01 | 全域平台首頁 | 部署 | console.tsx、main.tsx、enterprise_ea8.py | 待驗 |
@@ -39,16 +41,16 @@
 | WB-03／AC-04 | 任務下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
 | WB-03／AC-04 | 成本下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
 | WB-03／AC-04 | 空集合、403、未支援及查詢失敗 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-04／AC-05、06 | 草稿基準及原因 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 逐欄差異與作用域 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 預檢阻擋定位 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 當版核准與作者自審拒絕 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 駁回後重新編輯 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 發布者及稽核事件 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 公司與分配兩個 revision | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 歷史回復草稿 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 衝突保留輸入 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
-| WB-04／AC-05、06 | 遺失回應讀回與防重送 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
+| WB-04／AC-05、06 | 草稿基準及原因 | 發布 | releases.tsx、workbench_governance.py | 通過。公司與分配各從基準 0 開始 |
+| WB-04／AC-05、06 | 逐欄差異與作用域 | 發布 | releases.tsx、workbench_governance.py | 通過。核對公司目錄、Project／Workspace 與欄位差異 |
+| WB-04／AC-05、06 | 預檢阻擋定位 | 發布 | releases.tsx、workbench_governance.py | 通過。可從阻擋定位欄位差異與政策／模型設定 |
+| WB-04／AC-05、06 | 當版核准與作者自審拒絕 | 發布 | releases.tsx、workbench_governance.py | 通過。作者及參與編輯者自審 403，撤權後舊核准不可發布 |
+| WB-04／AC-05、06 | 駁回後重新編輯 | 發布 | releases.tsx、workbench_governance.py | 通過。駁回後須儲存新草稿版本再預檢 |
+| WB-04／AC-05、06 | 發布者及稽核事件 | 發布 | releases.tsx、workbench_governance.py | 通過。核對具名操作者、範圍、版本及變更原因 |
+| WB-04／AC-05、06 | 公司與分配兩個 revision | 發布 | releases.tsx、workbench_governance.py | 通過。公司 revision 2、分配 revision 1 |
+| WB-04／AC-05、06 | 歷史回復草稿 | 發布 | releases.tsx、workbench_governance.py | 通過。從 revision 1 回復，經核准發布為 revision 3 |
+| WB-04／AC-05、06 | 衝突保留輸入 | 發布 | releases.tsx、workbench_governance.py | 通過。另一人編輯後舊版儲存回 409，讀回保留輸入 |
+| WB-04／AC-05、06 | 遺失回應讀回與防重送 | 發布 | releases.tsx、workbench_governance.py | 通過。丟棄成功回應後讀回，只有一筆分配發布 |
 | WB-04、05／AC-07 | 跨 Agent 授權投影 | 收件匣 | Gateway 與 Agent 目錄 | 待驗 |
 | WB-04、05／AC-07 | 排序、分頁及深連結 | 收件匣 | Gateway 與 Agent 目錄 | 待驗 |
 | WB-04、05／AC-07 | 公司分配集合計數 | 收件匣 | Gateway 與 Agent 目錄 | 待驗 |
@@ -56,8 +58,8 @@
 | WB-05／AC-07 | 責任人身分來源及寫入 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
 | WB-05／AC-07 | 用途、版本及稽核 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
 | WB-05／AC-07 | 重新登入讀回 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 停用影響列舉與實際分配 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
-| WB-05／AC-07 | 空、未知、過期與失敗預檢 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
+| WB-05／AC-07 | 停用影響列舉與實際分配 | 生命週期 | agent-lifecycle.tsx、workbench_governance.py | 通過。兩個 Project 的同名 Workspace 各一筆，與實際分配一致 |
+| WB-05／AC-07 | 空、未知、過期與失敗預檢 | 生命週期 | agent-lifecycle.tsx、workbench_governance.py | 通過。可辨識空、未知、部分回報、過期和失敗 |
 | WB-05／AC-07 | 案例與測試集版本保存 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
 | WB-05／AC-07 | 固定兩版並隔離執行 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |
 | WB-05／AC-07 | 授權、冪等與保留期限 | 生命週期 | agent-lifecycle.tsx、lifecycle-contract.md | 待驗 |

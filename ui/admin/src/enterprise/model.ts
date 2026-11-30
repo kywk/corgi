@@ -167,20 +167,30 @@ export interface ReleasePreflight {
   draft_version: number;
   base_revision: number;
   at?: string;
-  affected_workspaces: AdminScope[];
+  affected_workspaces?: AdminScope[] | null;
   changes: ReleaseDiff[];
   approval_required: boolean;
   blocked?: boolean;
-  workspace_checks?: (AdminScope & { before: ReleaseAvailability; after: ReleaseAvailability })[];
+  workspace_checks?: (AdminScope & { before?: ReleaseAvailability | null; after?: ReleaseAvailability | null })[];
 }
 
 interface ReleaseAvailability {
-  reason_code: string;
+  reason_code?: string;
   model_id?: string;
   model_route?: string;
   model_version?: number;
   tools?: string[];
   pricing?: AgentPricing;
+}
+
+export function releaseAffectedWorkspaces(scopes: ReleasePreflight['affected_workspaces']) {
+  if (!Array.isArray(scopes)) return undefined;
+  const workspaces = new Map<string, Required<AdminScope>>();
+  for (const scope of scopes) {
+    if (!scope?.project_id || !scope.workspace_id) return undefined;
+    workspaces.set(`${scope.project_id}/${scope.workspace_id}`, { project_id: scope.project_id, workspace_id: scope.workspace_id });
+  }
+  return [...workspaces.values()];
 }
 
 const releaseReadinessLabels: Record<string, string> = {
