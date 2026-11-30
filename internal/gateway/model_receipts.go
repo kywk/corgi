@@ -90,6 +90,10 @@ type modelReserveReply struct {
 	LedgerState    string             `json:"ledger_state,omitempty"`
 	Limits         *modelmeter.Limits `json:"limits,omitempty"`
 	DispatchToken  string             `json:"dispatch_token,omitempty"`
+	RouteKey       string             `json:"route_key,omitempty"`
+	RouteDeadline  *time.Time         `json:"route_deadline,omitempty"`
+	NextRouteKeys  []string           `json:"next_route_keys,omitempty"`
+	RouteFailure   string             `json:"route_failure,omitempty"`
 }
 
 type nodeModelRequest struct {
@@ -97,9 +101,39 @@ type nodeModelRequest struct {
 	RequestID string `json:"request_id"`
 }
 
+type nodeRouteRequest struct {
+	nodeModelRequest
+	RouteAttempt int    `json:"route_attempt,omitempty"`
+	RouteKey     string `json:"route_key,omitempty"`
+}
+
+func (r nodeRouteRequest) key() (modelRouteAttempt, error) {
+	if r.RouteKey == "" && (r.RouteAttempt == 0 || r.RouteAttempt == 1) {
+		return primaryRouteAttempt(r.RequestID), nil
+	}
+	key := modelRouteAttempt{RequestID: r.RequestID, Sequence: r.RouteAttempt, RouteKey: r.RouteKey}
+	if !key.valid() || key.Sequence > maxModelRouteAttempts {
+		return key, invalid("Invalid direct model route attempt")
+	}
+	return key, nil
+}
+
+func (r *modelReserveReply) setRoute(entry modelLedgerEntry) {
+	if entry.RouteDeadline != nil {
+		r.RouteKey, r.RouteDeadline = entry.RouteKey, entry.RouteDeadline
+		r.Status = modelReserved
+		if entry.Outcome != "" {
+			r.Status = entry.Outcome
+		}
+		if fallbackReason(entry.Reason) {
+			r.RouteFailure = entry.Reason
+		}
+	}
+}
+
 func reserveModelCall(op *operation) (reply, error) {
 	var body struct {
-		nodeModelRequest
+		nodeRouteRequest
 		SHA256 string `json:"request_sha256"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
@@ -112,13 +146,28 @@ func reserveModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	hash, _ := hex.DecodeString(body.SHA256)
-	key := primaryRouteAttempt(body.RequestID)
+	key, err := body.key()
+	if err != nil {
+		return reply{}, err
+	}
 	optedIn := op.request.Header.Get(modelmeter.AccountingHeader) == "1"
-	binding := op.request.Header.Get(modelmeter.BindingHeader)
-	entry, created, err := op.reserveManagedModel(a, t, key, modelReservationOptions{
-		requestHash: hash, nodeAccounting: optedIn, bindingDigest: binding,
-	})
+	profile := op.request.Header.Get(modelmeter.FallbackHeader)
+	if (body.RouteAttempt != 0 || body.RouteKey != "") &&
+		(!optedIn || !modelmeter.SupportsProfile(profile, profile) || body.RouteKey == "") {
+		return reply{}, invalid("Route attempts require the model fallback and accounting protocol")
+	}
+	hash, _ := hex.DecodeString(body.SHA256)
+	opts := modelReservationOptions{
+		requestHash: hash, nodeAccounting: optedIn, bindingDigest: op.request.Header.Get(modelmeter.BindingHeader),
+	}
+	var policy *modelFallback
+	if optedIn && modelmeter.SupportsProfile(profile, profile) {
+		policy, err = op.directModelReservation(a, t, key, profile, body.RouteKey != "", &opts)
+		if err != nil {
+			return reply{}, err
+		}
+	}
+	entry, created, err := op.reserveManagedModel(a, t, key, opts)
 	if err != nil {
 		return reply{}, err
 	}
@@ -129,6 +178,10 @@ func reserveModelCall(op *operation) (reply, error) {
 	out := modelReserveReply{RequestID: body.RequestID, Status: receipt.status}
 	if optedIn && entry.State != "" {
 		out.Accounting, out.RouteAttempt, out.LedgerState = 1, key.Sequence, entry.State
+		out.setRoute(entry)
+		if out.RouteKey != "" && policy != nil {
+			out.NextRouteKeys = policy.nextKeys(routeNodeDirect, key.RouteKey)
+		}
 		if entry.Price != nil {
 			out.Limits = &entry.Price.Limits
 		}
@@ -141,32 +194,74 @@ func reserveModelCall(op *operation) (reply, error) {
 		}
 		out.Dispatch, out.DispatchBefore = true, &a.ExpiresAt
 	}
-	op.event.Outcome = receipt.status
+	op.event.Outcome = out.Status
 	return respond(200, out), nil
+}
+
+func (op *operation) directModelReservation(a attemptState, t taskState, key modelRouteAttempt, profile string,
+	explicitRoute bool, opts *modelReservationOptions) (*modelFallback, error) {
+	policy, err := op.attemptFallback(a, t)
+	if err != nil {
+		return nil, err
+	}
+	prior, err := op.modelLedger(a.ID, key)
+	if err == nil {
+		if explicitRoute && prior.RouteDeadline == nil {
+			return nil, errConflict
+		}
+		return policy, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if policy == nil || policy.DirectPrimaryBinding == "" || !modelmeter.SupportsProfile(policy.Profile, profile) {
+		if explicitRoute {
+			return nil, errPolicy
+		}
+		return nil, nil
+	}
+	binding := policy.DirectPrimaryBinding
+	if key.RouteKey != primaryModelRoute {
+		target := policy.target(routeNodeDirect, key.RouteKey)
+		if target == nil {
+			return nil, errPolicy
+		}
+		binding = target.BindingDigest
+	}
+	if opts.bindingDigest != binding {
+		return nil, errPolicy
+	}
+	opts.routeDeadline, err = op.nextModelDeadline(a, key, policy)
+	return policy, err
 }
 
 func startModelCall(op *operation) (reply, error) {
 	var body struct {
-		nodeModelRequest
-		RouteAttempt int    `json:"route_attempt"`
-		SHA256       string `json:"request_sha256"`
+		nodeRouteRequest
+		SHA256 string `json:"request_sha256"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if body.RouteAttempt != 1 || !modelDigest.MatchString(body.SHA256) ||
+	if body.RouteAttempt < 1 || !modelDigest.MatchString(body.SHA256) ||
 		op.request.Header.Get(modelmeter.AccountingHeader) != "1" {
 		return reply{}, invalid("Invalid direct model dispatch request")
+	}
+	key, err := body.key()
+	if err != nil {
+		return reply{}, err
 	}
 	a, t, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
 	if err != nil {
 		return reply{}, err
 	}
 	hash, _ := hex.DecodeString(body.SHA256)
-	key := primaryRouteAttempt(body.RequestID)
-	entry, token, err := op.startManagedModel(a, t, key, hash)
+	entry, token, err := op.startRoutedModel(a, t, key, hash)
 	if err != nil {
 		return reply{}, err
+	}
+	if (entry.RouteDeadline != nil) != (body.RouteKey != "") {
+		return reply{}, errConflict
 	}
 	receipt, err := op.modelReceipt(a.ID, body.RequestID)
 	if err != nil {
@@ -176,29 +271,43 @@ func startModelCall(op *operation) (reply, error) {
 		RequestID: body.RequestID, Status: receipt.status, Accounting: 1, RouteAttempt: key.Sequence,
 		LedgerState: entry.State, Dispatch: token != "", DispatchToken: token,
 	}
+	out.setRoute(entry)
+	if out.RouteFailure != "" {
+		op.event.Outcome, op.taskEvent.reason = entry.Outcome, entry.Reason
+	}
 	if token != "" {
-		out.DispatchBefore = &a.ExpiresAt
+		before := a.ExpiresAt
+		if entry.RouteDeadline != nil && entry.RouteDeadline.Before(before) {
+			before = *entry.RouteDeadline
+		}
+		out.DispatchBefore = &before
 	}
 	return respond(200, out), nil
 }
 
 func settleModelCall(op *operation) (reply, error) {
 	var body struct {
-		nodeModelRequest
+		nodeRouteRequest
 		modelObservation
-		RouteAttempt  int    `json:"route_attempt,omitempty"`
 		DispatchToken string `json:"dispatch_token,omitempty"`
+		RouteFailure  string `json:"route_failure,omitempty"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	modern := op.request.Header.Get(modelmeter.AccountingHeader) == "1" && body.RouteAttempt == 1
+	modern := op.request.Header.Get(modelmeter.AccountingHeader) == "1" && body.RouteAttempt > 0
+	body.Failure = body.RouteFailure
 	if !body.modelObservation.valid() ||
 		!modern && (body.RouteAttempt != 0 || body.Status == modelNotSent ||
-			body.Usage.InputTokens != nil || body.Usage.OutputTokens != nil || body.Usage.Invalid || body.DispatchToken != "") {
+			body.Usage.InputTokens != nil || body.Usage.OutputTokens != nil || body.Usage.Invalid || body.DispatchToken != "" || body.RouteKey != "") ||
+		body.RouteFailure != "" && (body.RouteFailure != modelmeter.ProviderConnectFailed || body.RouteKey == "" || body.DispatchToken == "") {
 		return reply{}, invalid("Invalid model settlement")
 	}
-	a, _, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
+	key, err := body.key()
+	if err != nil {
+		return reply{}, err
+	}
+	a, t, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
 	if err != nil {
 		return reply{}, err
 	}
@@ -206,8 +315,7 @@ func settleModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	key := primaryRouteAttempt(body.RequestID)
-	_, err = op.modelLedger(a.ID, key)
+	entry, err := op.modelLedger(a.ID, key)
 	switch {
 	case errors.Is(err, sql.ErrNoRows) && !modern:
 		switch receipt.status {
@@ -222,15 +330,26 @@ func settleModelCall(op *operation) (reply, error) {
 	case err != nil:
 		return reply{}, missing(err)
 	default:
+		if (entry.RouteDeadline != nil) != (body.RouteKey != "") {
+			return reply{}, errConflict
+		}
 		if !modern && receipt.status != modelReserved && receipt.status != body.Status {
 			return reply{}, errConflict
 		}
-		if _, err := op.reconcileManagedModel(a.ID, key, body.modelObservation, nil, body.DispatchToken, false); err != nil {
+		entry, err = op.reconcileRoutedModel(a, t, key, body.modelObservation, nil, body.DispatchToken, false)
+		if err != nil {
 			return reply{}, err
 		}
 	}
 	op.event.Outcome = body.Status
-	return respond(200, map[string]string{"request_id": body.RequestID, "status": body.Status}), nil
+	out := map[string]any{"request_id": body.RequestID, "status": body.Status}
+	if body.RouteKey != "" {
+		out["route_attempt"], out["route_key"] = key.Sequence, key.RouteKey
+		if fallbackReason(entry.Reason) {
+			op.taskEvent.reason = entry.Reason
+		}
+	}
+	return respond(200, out), nil
 }
 
 func (op *operation) reclaimModelCalls(a attemptState, t taskState) error {

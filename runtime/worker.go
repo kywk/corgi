@@ -134,7 +134,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	if a.ModelID == "" || a.ModelRequests < 1 {
 		return Outcome{}, errors.New("task has no managed model")
 	}
-	var provider directProvider
+	var model directModel
 	if w.direct != nil {
 		if !identifier.MatchString(a.AttemptID) || a.LeaseVersion < 1 {
 			return Outcome{}, errors.New("invalid attempt lease")
@@ -142,8 +142,8 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		if a.ModelRoute != ModelRouteNodeDirect {
 			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_route_mismatch", 0)
 		}
-		provider = w.direct.projects[a.ProjectID][a.ModelID]
-		if provider.endpoint == "" || provider.credential == w.client.token {
+		model = w.direct.projects[a.ProjectID][a.ModelID]
+		if model.primary.endpoint == "" || model.primary.credential == w.client.token {
 			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_not_ready", 0)
 		}
 		if a.CancelRequested {
@@ -227,7 +227,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		requestID := "model-" + strconv.FormatInt(round, 10)
 		var choice chatChoice
 		if w.direct != nil {
-			choice, err = w.direct.complete(ctx, w.client, a.Lease, provider, requestID, request, decode)
+			choice, err = w.direct.complete(ctx, w.client, a.Lease, model, requestID, request, decode)
 		} else {
 			choice, err = w.gatewayCompletion(ctx, a.Lease, requestID, request, decode)
 		}
