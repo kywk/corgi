@@ -212,7 +212,7 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 ### 公司 Agent 目錄與 Workspace 分配
 
-以下路徑皆以 `/v1/admin` 開頭。平台管理者維護 `/company-agents` 目錄。平台與所屬 Project 管理者可查詢 `/projects/{project_id}/workspaces/{workspace_id}/agents` 的分配。回應中的 CompanyAgent 與 Assignment 各自帶有遞增的 `revision`。遷移 `010` 把既有目錄與分配初始化為各自的 revision 1。
+以下路徑皆以 `/v1/admin` 開頭。平台管理者維護 `/company-agents` 目錄。平台與所屬 Project 管理者可查詢 `/projects/{project_id}/workspaces/{workspace_id}/agents` 的分配。查詢回應中的 CompanyAgent 與 Assignment 各自帶有遞增的 `revision`。公司 Agent 的傳統建立與修改入口沿用原成功回應格式。遷移 `010` 把既有目錄與分配初始化為各自的 revision 1。
 
 | 方法與路徑 | Body／參數 | 成功回應 |
 | --- | --- | --- |
