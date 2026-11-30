@@ -82,7 +82,7 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 
 接單在同一交易保留席位及整筆 `model_requests`。逐次放行時，在同一交易核對節點、目前 attempt 與 lease_version、有效期限、取消、模型版本與政策、attempt 剩餘額度，以及 Project 現行額度（已結算用量加上未回收 attempt 已放行的用量）。一次放行扣一個 attempt 額度。被拒的請求不扣額度。`gateway` 沿用 `POST /v1/nodes/{node_id}/attempts/{attempt_id}/model`，由 Gateway 在呼叫 provider 前完成同樣檢查。相同 `request_id` 與原內容重送時沿用既有回應、`model_request_pending` 或 `model_provider_failed`，不會再次呼叫 provider。
 
-`node_direct` 使用以下介面。兩者皆以節點 Bearer 驗證，使用 `/v1/nodes/{node_id}/attempts/{attempt_id}/model` 為路徑前綴。
+未選用分階段帳務協定的 `node_direct` 使用以下介面。兩者皆以節點 Bearer 驗證，使用 `/v1/nodes/{node_id}/attempts/{attempt_id}/model` 為路徑前綴。
 
 | 方法與後綴 | JSON body | 200 回應 |
 | --- | --- | --- |
@@ -94,6 +94,20 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 3. 以相同 ID 與摘要重送 `/reserve` 時，回既有狀態與 `dispatch: false`，即使原租約已停止也只查收據。沒有收到首次放行回應且連線恢復時，用原 ID 與摘要對帳。若先前交易未提交，仍可依有效租約首次放行。已提交的放行交易保留一次用量。收到 `dispatch: false` 時禁止重送 provider，包含以新 ID 重試同一個結果不明的呼叫。
 4. 已收到可用結果以 `succeeded` 結算。可確認請求未送出、provider 拒絕或回覆無效時以 `failed` 結算。斷線、逾時或程序中斷而無法確認結果時以 `unknown` 結算。`/settle` 只更新原節點、attempt、lease_version 與 request ID 的收據。取消或過期後仍可結算原本已放行的呼叫。相同終態重送回原收據，不同終態回 `409 idempotency_conflict`。終態不得改寫。
 5. 已知結算尚未確認時，節點用原請求重送，並在清理時先對帳再 `/finish`。回收交易將殘留的 `reserved`（Gateway 路徑為尚未確認的 `pending`）以結果未知計入，釋放 attempt 的全部預留並將已放行數加入已使用額度。`failed` 與 `unknown` 各計一次，重送 `/finish` 不重複結算。模型收據與任務結果分開，舊 attempt 即使可對帳也無法發布新結果。
+
+### 受管模型帳務與路由嘗試
+
+支援帳務的 `node_direct` runtime 在報到、心跳、領件與模型請求帶 `X-Gateway-Model-Accounting: 1`。預留另帶 `X-Gateway-Model-Binding-SHA256`，以核對核准的供應商綁定。舊版節點與 Gateway 沿用上方 v1 協定。只有回應帶有 `accounting_version: 1` 時，runtime 才使用下列分階段協定。硬上限下，直連必須使用此協定並核對綁定。
+
+| 方法 | 行為 |
+| --- | --- |
+| `POST /reserve` | 沿用原 body，`request_sha256` 為套用供應商上限前的請求摘要。回 `accounting_version:1`、`route_attempt:1`、`ledger_state` 及適用的 `limits`（輸入上界、輸出上界及輸出限制欄位）。此階段 `dispatch:false`。 |
+| `POST /start` | 提供 `lease_version`、`request_id`、`route_attempt:1`、套用限制後的實際送出 JSON 摘要 `request_sha256`。首次同時回 `dispatch:true`、`dispatch_before` 及 `dispatch_token`。相同請求重送只回狀態。 |
+| `POST /settle` | 以原識別碼與 `route_attempt:1` 回報 `status` 及選用的 `usage`。未取得許可即可確認 `not_sent`。若已取得許可但可證明未送出，附該次的 `dispatch_token`。 |
+
+runtime 套用核准的 `max_tokens` 或 `max_completion_tokens`，由供應商綁定限制所有可計價輸入。只有取得一次性許可且租約仍有效時才送出。供應商回應提供可驗證的 `prompt_tokens` 或 `completion_tokens` 時，分別回報為 `input_tokens`、`output_tokens`。缺少的值保持未知，無效或無法表示的供應商用量以 `usage.invalid: true` 記錄。傳輸中止或回應逾時可能已送出，保留待對帳，收到更明確的證據可用原識別碼補充。回收及再接單沿用原租約流程。
+
+E6 在 Gateway 交易內使用 `reserveManagedModel`、`startManagedModel` 與 `reconcileManagedModel`。邏輯識別為 `(attempt_id, request_id)` 加原請求摘要。實體嘗試加上從 1 起依序遞增的 `route_attempt`，且在預留時固定該次核准的 `route_key`。v1 路徑使用 `primary`、序號 1。E6 替代路由須先通過與原任務相容的供應商綁定及政策檢查。只有前次已核實 `not_sent` 並釋放預留時才可使用下一序號。同三元組只讀既有預留或送出狀態，請求摘要、實際送出摘要或路由綁定衝突回 409。 `startManagedModel` 所回許可在交易提交後才能使用。完成、未知與後續人工證據皆對到該次嘗試與原週期。
 
 ### 直連範例與錯誤
 

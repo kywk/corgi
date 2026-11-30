@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 const directTestToken = "fixture-provider-secret"
@@ -315,5 +317,92 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 	defer mu.Unlock()
 	if err != nil || !finished || reserves != 2 || settles != 2 {
 		t.Fatalf("shutdown = %v, finished = %t, reserves = %d, settles = %d", err, finished, reserves, settles)
+	}
+}
+
+func TestDirectWorkerAccountingPermitAndProviderUsage(t *testing.T) {
+	t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)
+	const endpoint = "https://provider.test/chat/completions"
+	const model = "bound-model"
+	binding := DirectModelBinding{endpoint, model, "DIRECT_PROVIDER_TEST_TOKEN"}
+	models, err := NewDirectModels(map[string]map[string]DirectModelBinding{"notes": {"assistant": binding}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reserveDigest, dispatchDigest string
+	var sent, settled bool
+	node := testNode(t, func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get(modelmeter.AccountingHeader) != "1" {
+			t.Fatal("node omitted accounting capability")
+		}
+		var body struct {
+			ID      string           `json:"request_id"`
+			Digest  string           `json:"request_sha256"`
+			Attempt int              `json:"route_attempt"`
+			Status  string           `json:"status"`
+			Usage   modelmeter.Usage `json:"usage"`
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]any{"request_id": body.ID, "status": modelReserved, "accounting_version": 1, "route_attempt": 1}
+		switch {
+		case strings.HasSuffix(req.URL.Path, "/reserve"):
+			if req.Header.Get(modelmeter.BindingHeader) != modelmeter.BindingDigest(endpoint, model) {
+				t.Fatal("node did not bind its reservation to the provider")
+			}
+			reserveDigest = body.Digest
+			out["dispatch"], out["ledger_state"] = false, "reserved"
+			out["limits"] = modelmeter.Limits{InputTokens: 10, OutputTokens: 5, OutputField: "max_completion_tokens"}
+		case strings.HasSuffix(req.URL.Path, "/start"):
+			if reserveDigest == "" || body.Digest == reserveDigest || body.Attempt != 1 {
+				t.Fatal("node did not bind the start to the actual capped request")
+			}
+			dispatchDigest = body.Digest
+			out["dispatch"], out["ledger_state"], out["dispatch_token"] = true, "started", "permit-fixture"
+			out["dispatch_before"] = time.Now().Add(time.Minute).UTC()
+		case strings.HasSuffix(req.URL.Path, "/settle"):
+			if !sent || body.Status != modelSucceeded || body.Attempt != 1 || body.Usage.InputTokens == nil ||
+				*body.Usage.InputTokens != 0 || body.Usage.OutputTokens != nil || !body.Usage.Invalid {
+				t.Fatalf("node did not distinguish measured zero from an unrepresentable provider value: %+v", body)
+			}
+			settled = true
+			out["status"] = body.Status
+		default:
+			t.Fatalf("unexpected accounting endpoint %s", req.URL.Path)
+		}
+		return respond(http.StatusOK, out)
+	})
+	models.client.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+		if sent || req.URL.String() != endpoint || req.GetBody != nil {
+			t.Fatal("direct dispatch must be sent once to the bound provider")
+		}
+		raw, _ := io.ReadAll(req.Body)
+		digest := sha256.Sum256(raw)
+		var body map[string]json.RawMessage
+		if hex.EncodeToString(digest[:]) != dispatchDigest || json.Unmarshal(raw, &body) != nil ||
+			string(body["max_completion_tokens"]) != "5" || body["max_tokens"] != nil {
+			t.Fatalf("provider received the wrong request shape: %s", raw)
+		}
+		sent = true
+		content := "fixture"
+		return respond(200, map[string]any{
+			"choices": []chatChoice{{Message: chatMessage{Role: "assistant", Content: &content}, FinishReason: "stop"}},
+			"usage":   json.RawMessage(`{"prompt_tokens":0,"completion_tokens":9223372036854775808}`),
+		})
+	})
+	worker, err := NewDirectChatWorker(node, nil, nil, func(context.Context, Assignment, string) (string, error) {
+		if !settled {
+			t.Fatal("output was stored before reconciling the model call")
+		}
+		return "fixture-result", nil
+	}, nil, models)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignment := Assignment{Lease: Lease{"attempt-1", 1}, ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
+		ModelRoute: ModelRouteNodeDirect, ExpiresAt: time.Now().Add(time.Minute), Input: json.RawMessage(`{}`)}
+	if outcome, err := worker(context.Background(), assignment); err != nil || outcome.Status != Succeeded {
+		t.Fatalf("accounted direct completion = %v, %v", outcome, err)
 	}
 }

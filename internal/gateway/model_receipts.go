@@ -1,13 +1,14 @@
 package gateway
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
 	"time"
+
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 const (
@@ -80,17 +81,26 @@ func (op *operation) recordModelCall(attemptID, requestID string, hash []byte, s
 var modelDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 type modelReserveReply struct {
-	RequestID      string     `json:"request_id"`
-	Status         string     `json:"status"`
-	Dispatch       bool       `json:"dispatch"`
-	DispatchBefore *time.Time `json:"dispatch_before,omitempty"`
+	RequestID      string             `json:"request_id"`
+	Status         string             `json:"status"`
+	Dispatch       bool               `json:"dispatch"`
+	DispatchBefore *time.Time         `json:"dispatch_before,omitempty"`
+	Accounting     int                `json:"accounting_version,omitempty"`
+	RouteAttempt   int                `json:"route_attempt,omitempty"`
+	LedgerState    string             `json:"ledger_state,omitempty"`
+	Limits         *modelmeter.Limits `json:"limits,omitempty"`
+	DispatchToken  string             `json:"dispatch_token,omitempty"`
+}
+
+type nodeModelRequest struct {
+	Version   int64  `json:"lease_version"`
+	RequestID string `json:"request_id"`
 }
 
 func reserveModelCall(op *operation) (reply, error) {
 	var body struct {
-		Version   int64  `json:"lease_version"`
-		RequestID string `json:"request_id"`
-		SHA256    string `json:"request_sha256"`
+		nodeModelRequest
+		SHA256 string `json:"request_sha256"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -103,46 +113,90 @@ func reserveModelCall(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	hash, _ := hex.DecodeString(body.SHA256)
+	key := primaryRouteAttempt(body.RequestID)
+	optedIn := op.request.Header.Get(modelmeter.AccountingHeader) == "1"
+	binding := op.request.Header.Get(modelmeter.BindingHeader)
+	entry, created, err := op.reserveManagedModel(a, t, key, modelReservationOptions{
+		requestHash: hash, nodeAccounting: optedIn, bindingDigest: binding,
+	})
+	if err != nil {
+		return reply{}, err
+	}
 	receipt, err := op.modelReceipt(a.ID, body.RequestID)
-	if err == nil {
-		if !bytes.Equal(hash, receipt.hash) {
-			return reply{}, errConflict
+	if err != nil {
+		return reply{}, err
+	}
+	out := modelReserveReply{RequestID: body.RequestID, Status: receipt.status}
+	if optedIn && entry.State != "" {
+		out.Accounting, out.RouteAttempt, out.LedgerState = 1, key.Sequence, entry.State
+		if entry.Price != nil {
+			out.Limits = &entry.Price.Limits
 		}
-		op.event.Outcome = receipt.status
-		return respond(200, modelReserveReply{RequestID: body.RequestID, Status: receipt.status}), nil
 	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return reply{}, err
+	if created && !optedIn {
+		// The original endpoint grants dispatch during reserve. Once granted,
+		// an old node cannot tell Gateway that no bytes were sent.
+		if _, _, err := op.startManagedModel(a, t, key, hash); err != nil {
+			return reply{}, err
+		}
+		out.Dispatch, out.DispatchBefore = true, &a.ExpiresAt
 	}
-	// Receipt replay only reads prior state. New dispatch requires a live lease.
-	if err := op.checkAttemptPolicy(a, t); err != nil {
-		return reply{}, err
-	}
-	if err := op.checkModelBudget(a, t.ProjectID); err != nil {
-		return reply{}, err
-	}
-	if err := op.recordModelCall(a.ID, body.RequestID, hash, modelReserved); err != nil {
-		return reply{}, err
-	}
-	op.event.Outcome = modelReserved
-	return respond(200, modelReserveReply{
-		RequestID: body.RequestID, Status: modelReserved, Dispatch: true, DispatchBefore: &a.ExpiresAt,
-	}), nil
+	op.event.Outcome = receipt.status
+	return respond(200, out), nil
 }
 
-func settleModelCall(op *operation) (reply, error) {
+func startModelCall(op *operation) (reply, error) {
 	var body struct {
-		Version   int64  `json:"lease_version"`
-		RequestID string `json:"request_id"`
-		Status    string `json:"status"`
+		nodeModelRequest
+		RouteAttempt int    `json:"route_attempt"`
+		SHA256       string `json:"request_sha256"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	switch body.Status {
-	case modelSucceeded, modelFailed, modelUnknown:
-	default:
-		return reply{}, invalid("Invalid model settlement status")
+	if body.RouteAttempt != 1 || !modelDigest.MatchString(body.SHA256) ||
+		op.request.Header.Get(modelmeter.AccountingHeader) != "1" {
+		return reply{}, invalid("Invalid direct model dispatch request")
+	}
+	a, t, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
+	if err != nil {
+		return reply{}, err
+	}
+	hash, _ := hex.DecodeString(body.SHA256)
+	key := primaryRouteAttempt(body.RequestID)
+	entry, token, err := op.startManagedModel(a, t, key, hash)
+	if err != nil {
+		return reply{}, err
+	}
+	receipt, err := op.modelReceipt(a.ID, body.RequestID)
+	if err != nil {
+		return reply{}, err
+	}
+	out := modelReserveReply{
+		RequestID: body.RequestID, Status: receipt.status, Accounting: 1, RouteAttempt: key.Sequence,
+		LedgerState: entry.State, Dispatch: token != "", DispatchToken: token,
+	}
+	if token != "" {
+		out.DispatchBefore = &a.ExpiresAt
+	}
+	return respond(200, out), nil
+}
+
+func settleModelCall(op *operation) (reply, error) {
+	var body struct {
+		nodeModelRequest
+		modelObservation
+		RouteAttempt  int    `json:"route_attempt,omitempty"`
+		DispatchToken string `json:"dispatch_token,omitempty"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	modern := op.request.Header.Get(modelmeter.AccountingHeader) == "1" && body.RouteAttempt == 1
+	if !body.modelObservation.valid() ||
+		!modern && (body.RouteAttempt != 0 || body.Status == modelNotSent ||
+			body.Usage.InputTokens != nil || body.Usage.OutputTokens != nil || body.Usage.Invalid || body.DispatchToken != "") {
+		return reply{}, invalid("Invalid model settlement")
 	}
 	a, _, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
 	if err != nil {
@@ -152,21 +206,37 @@ func settleModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	switch receipt.status {
-	case modelReserved:
-		if _, err := op.exec(`UPDATE gateway_model_calls SET status=$3
-			WHERE attempt_id=$1 AND request_id=$2`, a.ID, body.RequestID, body.Status); err != nil {
+	key := primaryRouteAttempt(body.RequestID)
+	_, err = op.modelLedger(a.ID, key)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && !modern:
+		switch receipt.status {
+		case modelReserved:
+			if err := op.updateManagedReceipt(a.ID, key, body.Status, nil); err != nil {
+				return reply{}, err
+			}
+		case body.Status:
+		default:
+			return reply{}, errConflict
+		}
+	case err != nil:
+		return reply{}, missing(err)
+	default:
+		if !modern && receipt.status != modelReserved && receipt.status != body.Status {
+			return reply{}, errConflict
+		}
+		if _, err := op.reconcileManagedModel(a.ID, key, body.modelObservation, nil, body.DispatchToken, false); err != nil {
 			return reply{}, err
 		}
-	case body.Status:
-	default:
-		return reply{}, errConflict
 	}
 	op.event.Outcome = body.Status
 	return respond(200, map[string]string{"request_id": body.RequestID, "status": body.Status}), nil
 }
 
 func (op *operation) reclaimModelCalls(a attemptState, t taskState) error {
+	if err := op.interruptManagedModels(a.ID); err != nil {
+		return err
+	}
 	if a.Used == 0 {
 		return nil
 	}

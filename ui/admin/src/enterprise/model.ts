@@ -214,6 +214,78 @@ export interface Governance {
   rebase: (target: ReleaseTarget, draft: ReleaseDraft, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft>;
 }
 
+export interface CostQuery extends AdminScope {
+  currency?: string;
+  from?: string;
+  before?: string;
+  offset?: string;
+}
+
+export interface CostEntry {
+  source: 'task_fee' | 'managed_model' | 'legacy_model' | 'external';
+  at: string;
+  at_basis: 'charged' | 'reserved' | 'attempt_claimed' | 'task_created';
+  project_id: string;
+  workspace_id: string;
+  agent_id?: string;
+  task_id: string;
+  attempt_id?: string;
+  request_id?: string;
+  route_attempt?: number;
+  route_key?: string;
+  model_id?: string;
+  model_route?: string;
+  model_version?: number;
+  agent_revision?: number;
+  price_version?: number;
+  price_effective_at?: string;
+  period_start?: string;
+  period_end?: string;
+  state: 'reserved' | 'started' | 'pending' | 'settled' | 'released' | 'unknown';
+  outcome?: string;
+  reason_code: string;
+  currency: string | null;
+  task_fee_minor: string | null;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  estimated_cost_micros: string | null;
+  held_micros: string | null;
+}
+
+export interface CostTotals {
+  currency: string | null;
+  successful_task_fees_minor: string | null;
+  input_tokens: string | null;
+  output_tokens: string | null;
+  estimated_cost_micros: string | null;
+  held_micros: string | null;
+  unresolved_model_attempts: number;
+  incomplete_usage_attempts: number;
+  external_attempts: number;
+}
+
+export interface CostBudgetAlert {
+  project_id: string;
+  currency: string;
+  mode: 'shadow' | 'hard';
+  period_start: string;
+  period_end: string;
+  status: 'normal' | 'warning' | 'shadow_limit_reached' | 'hard_limit_reached';
+  warning_micros: string;
+  limit_micros: string;
+  estimated_cost_micros: string;
+  held_micros: string;
+}
+
+export interface CostReport {
+  entries: CostEntry[];
+  totals: CostTotals[];
+  budgets: CostBudgetAlert[];
+  from: string;
+  before: string;
+  next_offset?: number;
+}
+
 export interface EnterpriseResources {
   projects: (signal: AbortSignal) => Promise<ProjectOption[]>;
   workspaces: (project: string, signal: AbortSignal) => Promise<ScopeWorkspace[]>;
@@ -221,6 +293,7 @@ export interface EnterpriseResources {
   task: (id: string, signal: AbortSignal, scope: AdminScope) => Promise<GatewayTask>;
   diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
+  costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;

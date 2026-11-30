@@ -108,6 +108,8 @@ rpc '{"jsonrpc":"2.0","id":5,"method":"CancelTask","params":{"id":"TASK_ID"}}'
 
 排隊或等待輸入的任務可立即取消。執行中的任務在收到取消請求後維持 `TASK_STATE_WORKING`，直到節點確認回收原租約才進入 `TASK_STATE_CANCELED`。已終止的任務回 `-32002`。若任務有結果參照，`artifacts` 包含 `artifactId: "result"`，其 `parts[0].data.resultRef` 為宿主管理的結果識別碼。結果內容仍由宿主依原授權提供。
 
+A2A 取消與 HTTP 任務取消共用受管模型預留處理。取消時尚未核發送出許可的預留會釋放，可能已送出的呼叫保留待對帳。成功任務費沿用原送件快照並依任務 ID 只結算一筆。帳務資料由授權的管理端讀取。[成本與預算](http-v1.md#模型成本預算與對帳)
+
 此介面使用單筆 JSON-RPC 請求，Agent Card 的串流、推播及延伸名片能力為 `false`。
 
 ## 驗證
