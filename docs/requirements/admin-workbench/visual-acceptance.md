@@ -1,8 +1,8 @@
 # B／A／C 視覺互動驗收
 
-基準為 `8f9fb9d`。用正式 Admin 建置、實際 Gateway 與一次性 PostgreSQL 驗收。兩名具名管理者從本機合成 OIDC 入口登入，Project、Workspace、Agent、歷史任務與帳務都是專用合成資料。錄影使用同一資料集，保存的畫面與結果不含登入憑證。
+設計修正前基準為 `8f9fb9d`。三個主畫面的截圖、量測及流程錄影於整合版 `94c9b8e` 的正式建置重新取得。用正式 Admin 建置、實際 Gateway 與一次性 PostgreSQL 驗收。兩名具名管理者從本機合成 OIDC 入口登入，Project、Workspace、Agent、歷史任務與帳務都是專用合成資料。錄影使用同一資料集，保存的畫面與結果不含登入憑證。
 
-[設計規範](../../../ui/admin/DESIGN.md) · [功能規格](spec.md) · [檢查結果 JSON](visual-evidence/checks.json) · [操作錄影（24 秒）](visual-evidence/workbench-journey.webm)
+[設計規範](../../../ui/admin/DESIGN.md) · [功能規格](spec.md) · [檢查結果 JSON](visual-evidence/checks.json) · [具名操作錄影](visual-evidence/workbench-journey.webm)
 
 ## 互動與證據
 
