@@ -1,10 +1,9 @@
-import { Activity, useCallback, useEffect, useRef, useState } from 'react';
-import { Button, DataTable, EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
-import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from '../agent-workbench';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRole, AdminScope, AdminSession } from '../api';
 import { CompanyAgentsPage } from '../company-agents';
-import { AdminForm, field, identifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
 import { ProjectAgents } from '../project-agents';
@@ -311,71 +310,12 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   const denied = useAccessRecovery(mode.failure, onAccessLost);
   if (denied) return null;
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
-  const releaseView = Boolean(route.id || (route.query.has('create') && session.actor?.kind === 'human'));
   if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
-    return <>
-      <Activity mode={releaseView ? 'hidden' : 'visible'}>
-        <CatalogWorkbench catalog={resources.companyAgents} selectedId={route.agentId}
-          named={session.actor?.kind === 'human'} onAccessLost={onAccessLost} />
-      </Activity>
-      {releaseView ? <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
-        session={session} lifecycleFixtures={resources.lifecycleFixtures} onAccessLost={onAccessLost} /> : null}
-    </>;
+    return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
+      session={session} lifecycleFixtures={resources.lifecycleFixtures} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}
     selectedId={route.agentId} onAccessLost={onAccessLost} /> : null;
-}
-
-function CatalogWorkbench({ catalog, selectedId, named, onAccessLost }: {
-  catalog: NonNullable<EnterpriseResources['companyAgents']>; selectedId?: string; named: boolean; onAccessLost: () => void;
-}) {
-  const agents = useAdminRead(catalog);
-  const denied = useAccessRecovery(agents.failure, onAccessLost);
-  const [keyword, setKeyword] = useState('');
-  const [status, setStatus] = useState('');
-  const [descending, setDescending] = useState(false);
-  const search = useRef<HTMLInputElement>(null);
-  const term = keyword.trim().toLowerCase();
-  const matches = agents.data?.filter(agent => (!status || agent.enabled === (status === 'enabled')) &&
-    [agent.id, agent.name].some(value => value.toLowerCase().includes(term)))
-    .sort((left, right) => (descending ? -1 : 1) * left.name.localeCompare(right.name, 'zh-TW'));
-  const selected = agents.data?.find(agent => agent.id === selectedId);
-  const releaseHref = (id: string) => adminHref('company-agents', { id });
-  if (denied) return null;
-
-  return <>
-    <PageHeader title="公司 Agent" actions={named ? <a className="button primary" href={adminHref('company-agents', { query: { create: '1' } })}>建立 Agent 草稿</a> : undefined} />
-    <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selected?.name}
-      detail={selected ? <CompanyAgentSummary agent={selected} action={<a className="button secondary" href={releaseHref(selected.id)}>查看版本與草稿</a>} />
-        : agents.data ? <p>目前找不到這個 Agent。</p> : <ReadFeedback resource={agents} label="公司 Agent" />}
-      list={<Panel title="公司 Agent 目錄" flush>
-        <div className="ag-panel-body admin-filter-bar">
-          <Field label="搜尋目錄 Agent">{control => <input {...control} ref={search} name="catalog_search" type="search"
-            value={keyword} onChange={event => setKeyword(event.target.value)} />}</Field>
-          <Field label="狀態">{control => <select {...control} value={status} onChange={event => setStatus(event.target.value)}>
-            <option value="">全部狀態</option><option value="enabled">已啟用</option><option value="disabled">已停用</option>
-          </select>}</Field>
-        </div>
-        {!agents.data || agents.error ? <div className="ag-panel-body"><ReadFeedback resource={agents} label="公司 Agent" /></div> : null}
-        {matches?.length ? <DataTable caption="公司 Agent 目錄" className="agent-catalog-table">
-          <thead><tr><th scope="col" aria-sort={descending ? 'descending' : 'ascending'}>
-            <button type="button" className="agent-sort" onClick={() => setDescending(value => !value)}>Agent 名稱</button>
-          </th><th scope="col">狀態</th><th scope="col" className="agent-version">生效版本</th><th scope="col" className="agent-extra">能力</th></tr></thead>
-          <tbody>{matches.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
-            <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink><code className="admin-subline">{agent.id}</code></th>
-            <td><CompanyAgentStatus enabled={agent.enabled} /></td>
-            <td className="agent-version">{agent.revision == null ? '—' : `v${agent.revision}`}</td>
-            <td className="agent-extra"><code>{agent.capability}</code></td>
-          </tr>)}</tbody>
-        </DataTable> : agents.data ? <EmptyState title={agents.data.length ? '找不到符合條件的 Agent' : '尚無已發布的公司 Agent'} heading="h3"
-          action={agents.data.length ? <Button compact onClick={() => { setStatus(''); setKeyword(''); search.current?.focus(); }}>清除篩選</Button> : undefined} /> : null}
-        <details className="catalog-lookup"><summary>以 Agent ID 開啟版本與草稿</summary>
-          <AdminForm title="查詢版本與草稿" submit="開啟" onSave={async values => { window.location.hash = releaseHref(field(values, 'agent_id')); }}>
-            <TextField label="查詢 Agent ID" name="agent_id" required {...identifier} />
-          </AdminForm>
-        </details>
-      </Panel>} />
-  </>;
 }
 
 function AuthorizedProjects({ resources, session }: { resources: EnterpriseResources; session: ScopedSession }) {
