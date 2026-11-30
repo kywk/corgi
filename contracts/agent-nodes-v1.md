@@ -13,7 +13,7 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 | `manager` 或 `worker` | `self_managed` | `none` | 沿用既有 `self_managed` 節點行為，領取未指定受管模型的任務。 |
 | `worker` | `self_managed` | `external` | 領取未指定受管模型的任務。互動 Agent 使用自己的模型，Gateway 無法逐次計量。 |
 
-平台管理者為公司 Agent 指定 `model_route`。`gateway` 和 `node_direct` 另需模型 ID 與正整數 `model_requests`，`none` 和 `external` 採空模型 ID 與零額度。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型路由及派工時的模型設定版本。連線或驗證失敗時禁止切換路由、端點、模型或憑證。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-workspace-分配)
+平台管理者為公司 Agent 指定 `model_route`。`gateway` 和 `node_direct` 另需模型 ID 與正整數 `model_requests`，`none` 和 `external` 採空模型 ID 與零額度。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由平台管理者在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-workspace-分配) · [受管模型備援](http-v1.md#受管模型備援)
 
 ## Gateway 配置與報到
 
@@ -107,7 +107,19 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 
 runtime 套用核准的 `max_tokens` 或 `max_completion_tokens`，由供應商綁定限制所有可計價輸入。只有取得一次性許可且租約仍有效時才送出。供應商回應提供可驗證的 `prompt_tokens` 或 `completion_tokens` 時，分別回報為 `input_tokens`、`output_tokens`。缺少的值保持未知，無效或無法表示的供應商用量以 `usage.invalid: true` 記錄。傳輸中止或回應逾時可能已送出，保留待對帳，收到更明確的證據可用原識別碼補充。回收及再接單沿用原租約流程。
 
-E6 在 Gateway 交易內使用 `reserveManagedModel`、`startManagedModel` 與 `reconcileManagedModel`。邏輯識別為 `(attempt_id, request_id)` 加原請求摘要。實體嘗試加上從 1 起依序遞增的 `route_attempt`，且在預留時固定該次核准的 `route_key`。v1 路徑使用 `primary`、序號 1。E6 替代路由須先通過與原任務相容的供應商綁定及政策檢查。只有前次已核實 `not_sent` 並釋放預留時才可使用下一序號。同三元組只讀既有預留或送出狀態，請求摘要、實際送出摘要或路由綁定衝突回 409。 `startManagedModel` 所回許可在交易提交後才能使用。完成、未知與後續人工證據皆對到該次嘗試與原週期。
+### 路由嘗試與備援協定
+
+受管請求以 `(attempt_id, request_id)` 關聯原始請求摘要及模型請求額度。每次路由嘗試使用 `(attempt_id, request_id, route_attempt)` 識別，從 1 依序遞增。Reserve 固定該次核准的 `route_key`、價目及計費週期，Start 提交後才回一次性送出許可，Reconcile 由 `POST /settle` 接受該次結果與可取得的用量。Reserve 和 Start 重送皆讀該次嘗試的狀態，已釋放的回 `not_sent`。摘要或已綁定的路由鍵衝突回 409。先前的送出許可與 token 無法透過重送重新取得。
+
+支援備援的直連 runtime 在第一次 `POST /reserve` 加上 `X-Gateway-Model-Fallback`，值為本次請求所需的 `chat` 或 `chat_tools`。初次 body 使用 E5 格式，會套用 `route_attempt: 1` 與 `route_key: "primary"`。Gateway 核對主綁定摘要及 Project 模型政策。符合備援配置時，回應另含 `route_key`、`route_deadline` 及按核准順序排列的 `next_route_keys`。沒有核准的後續目標時省略 `next_route_keys`。未協商備援時沿用上方 v1 或 E5 格式。
+
+| 請求 | 備援協定增加的欄位與行為 |
+| --- | --- |
+| `POST /reserve` | 後續預留送出新的 `route_attempt`、核准的 `route_key` 及對應的 `X-Gateway-Model-Binding-SHA256`，沿用第一筆的邏輯 `request_sha256`。新預留必須有上一筆已釋放且明確未送出的收據，並通過同出口、順序、總時限及帳務檢查。 |
+| `POST /start` | 帶該次 `route_attempt`、`route_key` 及實際送出 JSON 摘要。許可最晚可在 `dispatch_before` 前使用，以租約與共用總時限較早者為準。冷卻閘門回 `dispatch: false`、`ledger_state: "released"`、`route_failure: "model_route_cooldown"`。 |
+| `POST /settle` | 帶該次 `route_attempt`、`route_key`。若已有許可且傳輸證明 DNS／TCP 建立失敗，送出 `status: "not_sent"`、`route_failure: "provider_connect_failed"` 及該次 `dispatch_token`。回應帶同一組路由識別碼。 |
+
+節點收到釋放確認後，才在 `next_route_keys` 依順序選取已部署且有本機憑證的目標。總時限適用整個邏輯請求，連線故障、部分發送或失去送出許可回應時，節點依證據回報 `not_sent` 或保留待對帳。可能已送出的請求維持原嘗試與週期。直連備援沿用原節點及 Project 設定，端點、供應商名稱和憑證由本機持有。[備援政策與冷卻](http-v1.md#受管模型備援)
 
 ### 直連範例與錯誤
 

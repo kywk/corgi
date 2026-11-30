@@ -47,6 +47,7 @@ type modelReservationOptions struct {
 	unbounded       bool
 	nodeAccounting  bool
 	bindingDigest   string
+	routeDeadline   *time.Time
 }
 
 type modelLedgerEntry struct {
@@ -55,15 +56,20 @@ type modelLedgerEntry struct {
 	ReservedAt                       time.Time
 	Usage                            modelmeter.Usage
 	WireHash, DispatchTokenHash      []byte
+	RouteDeadline                    *time.Time
+	RouteBinding                     string
+	changed                          bool
 }
 
 func (op *operation) modelLedger(attemptID string, key modelRouteAttempt) (modelLedgerEntry, error) {
 	var entry modelLedgerEntry
 	var price []byte
 	err := op.row(`SELECT state,COALESCE(outcome,''),reason_code,route_key,price_snapshot,reserved_at,input_tokens,output_tokens,
-		wire_hash,dispatch_token_hash FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2 AND route_attempt=$3`,
+		wire_hash,dispatch_token_hash,route_deadline,route_binding_sha256
+		FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2 AND route_attempt=$3`,
 		attemptID, key.RequestID, key.Sequence).Scan(&entry.State, &entry.Outcome, &entry.Reason, &entry.RouteKey,
-		&price, &entry.ReservedAt, &entry.Usage.InputTokens, &entry.Usage.OutputTokens, &entry.WireHash, &entry.DispatchTokenHash)
+		&price, &entry.ReservedAt, &entry.Usage.InputTokens, &entry.Usage.OutputTokens, &entry.WireHash, &entry.DispatchTokenHash,
+		&entry.RouteDeadline, &entry.RouteBinding)
 	if err != nil {
 		return entry, err
 	}
@@ -72,6 +78,9 @@ func (op *operation) modelLedger(attemptID string, key modelRouteAttempt) (model
 	}
 	if price != nil {
 		err = json.Unmarshal(price, &entry.Price)
+	}
+	if entry.RouteDeadline != nil {
+		asUTC(entry.RouteDeadline)
 	}
 	return entry, err
 }
@@ -104,19 +113,22 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 	case !newRequest:
 		prior, err := op.modelLedger(a.ID, key)
 		if !errors.Is(err, sql.ErrNoRows) {
+			if err == nil && prior.RouteBinding != "" && prior.RouteBinding != opts.bindingDigest {
+				return prior, false, errConflict
+			}
 			return prior, false, err
 		}
 		var sequence int
-		var state string
-		err = op.row(`SELECT route_attempt,state FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2
-			ORDER BY route_attempt DESC LIMIT 1`, a.ID, key.RequestID).Scan(&sequence, &state)
+		var state, outcome string
+		err = op.row(`SELECT route_attempt,state,COALESCE(outcome,'') FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2
+			ORDER BY route_attempt DESC LIMIT 1`, a.ID, key.RequestID).Scan(&sequence, &state, &outcome)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			// An old v1 receipt has no dispatch ledger. Its request ID stays taken.
 			return modelLedgerEntry{}, false, nil
 		case err != nil:
 			return modelLedgerEntry{}, false, err
-		case sequence != key.Sequence-1 || state != ledgerReleased:
+		case sequence != key.Sequence-1 || state != ledgerReleased || outcome != modelNotSent:
 			return modelLedgerEntry{}, false, errState
 		}
 	}
@@ -167,13 +179,18 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 		return modelLedgerEntry{}, false, err
 	}
 	start, end := budget.window(op.now)
+	var routeBinding string
+	if opts.routeDeadline != nil && a.ModelRoute == routeNodeDirect {
+		routeBinding = opts.bindingDigest
+	}
 	_, err = op.exec(`INSERT INTO gateway_model_ledger
 		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,
-		 reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,reason_code)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'reserved','awaiting_dispatch')`,
+		 reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,reason_code,route_deadline,route_binding_sha256)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'reserved','awaiting_dispatch',$15,$16)`,
 		a.ID, key.RequestID, key.Sequence, key.RouteKey, t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute,
-		op.now, start, end, currency, snapshot, cost)
-	entry := modelLedgerEntry{State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now, RouteKey: key.RouteKey}
+		op.now, start, end, currency, snapshot, cost, opts.routeDeadline, routeBinding)
+	entry := modelLedgerEntry{State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now,
+		RouteKey: key.RouteKey, RouteDeadline: opts.routeDeadline, RouteBinding: routeBinding}
 	return entry, err == nil, err
 }
 
@@ -193,6 +210,9 @@ func (op *operation) startManagedModel(a attemptState, t taskState, key modelRou
 	}
 	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return entry, "", err
+	}
+	if entry.RouteDeadline != nil && !op.now.Before(*entry.RouteDeadline) {
+		return entry, "", errState
 	}
 	hard, err := op.hasHardCostBudget(t.ProjectID)
 	if err != nil {
@@ -220,16 +240,18 @@ func (op *operation) startManagedModel(a attemptState, t taskState, key modelRou
 }
 
 type modelObservation struct {
-	Status string           `json:"status"`
-	Usage  modelmeter.Usage `json:"usage"`
+	Status  string           `json:"status"`
+	Usage   modelmeter.Usage `json:"usage"`
+	Failure string           `json:"-"`
 }
 
 func (o modelObservation) valid() bool {
 	switch o.Status {
 	case modelSucceeded, modelFailed, modelUnknown:
-		return o.Usage.Valid()
+		return o.Failure == "" && o.Usage.Valid()
 	case modelNotSent:
-		return !o.Usage.Invalid && o.Usage.InputTokens == nil && o.Usage.OutputTokens == nil
+		return (o.Failure == "" || fallbackReason(o.Failure)) &&
+			!o.Usage.Invalid && o.Usage.InputTokens == nil && o.Usage.OutputTokens == nil
 	}
 	return false
 }
@@ -246,7 +268,7 @@ func (op *operation) reconcileManagedModel(attemptID string, key modelRouteAttem
 		return entry, missing(err)
 	}
 	if entry.State == ledgerReleased && observation.Status != modelNotSent ||
-		entry.State == ledgerReserved && observation.Status != modelNotSent {
+		entry.State == ledgerReserved && (observation.Status != modelNotSent || observation.Failure == modelmeter.ProviderConnectFailed) {
 		return entry, errState
 	}
 	if entry.Outcome == modelSucceeded || entry.Outcome == modelFailed {
@@ -259,7 +281,7 @@ func (op *operation) reconcileManagedModel(attemptID string, key modelRouteAttem
 		return entry, errConflict
 	}
 	if entry.State == ledgerSettled || entry.State == ledgerReleased {
-		if observation.Usage.Invalid {
+		if observation.Usage.Invalid || observation.Failure != "" && observation.Failure != entry.Reason {
 			return entry, errConflict
 		}
 		return entry, nil
@@ -285,6 +307,9 @@ func (op *operation) reconcileManagedModel(attemptID string, key modelRouteAttem
 	switch {
 	case entry.Outcome == modelNotSent:
 		entry.State, entry.Reason = ledgerReleased, modelNotSent
+		if observation.Failure != "" {
+			entry.Reason = observation.Failure
+		}
 	case entry.Price != nil && outsideLimits(entry.Usage, entry.Price.Limits):
 		entry.Reason = "usage_out_of_bounds"
 	case invalidUsage:
@@ -299,14 +324,20 @@ func (op *operation) reconcileManagedModel(attemptID string, key modelRouteAttem
 			entry.Reason = "estimated"
 		}
 	}
-	if _, err := op.exec(`UPDATE gateway_model_ledger SET state=$4,outcome=$5,reason_code=$6,input_tokens=$7,
+	updated, err := op.exec(`UPDATE gateway_model_ledger SET state=$4,outcome=$5,reason_code=$6,input_tokens=$7,
 		output_tokens=$8,estimated_cost_micros=$9,reconciled_at=$10
 		WHERE attempt_id=$1 AND request_id=$2 AND route_attempt=$3 AND
 			(state,outcome,reason_code,input_tokens,output_tokens,estimated_cost_micros) IS DISTINCT FROM ($4,$5,$6,$7,$8,$9)`,
 		attemptID, key.RequestID, key.Sequence, entry.State, entry.Outcome, entry.Reason,
-		entry.Usage.InputTokens, entry.Usage.OutputTokens, amount, op.now); err != nil {
+		entry.Usage.InputTokens, entry.Usage.OutputTokens, amount, op.now)
+	if err != nil {
 		return entry, err
 	}
+	count, err := updated.RowsAffected()
+	if err != nil {
+		return entry, err
+	}
+	entry.changed = count != 0
 	status := entry.Outcome
 	if status == modelNotSent {
 		status = modelFailed
