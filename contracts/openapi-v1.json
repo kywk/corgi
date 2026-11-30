@@ -1012,7 +1012,7 @@
         "tags": ["公司 Agent 管理"],
         "summary": "刪除公司 Agent 及其分配",
         "operationId": "deleteCompanyAgent",
-        "description": "刪除后保留該 ID 給歷史任務。相同 ID 無法重新建立。",
+        "description": "刪除後保留該 ID 給歷史任務。相同 ID 無法重新建立。",
         "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
         "responses": {
           "204": {"$ref": "#/components/responses/CompanyAgentRemoved"},
@@ -2169,6 +2169,29 @@
       }
     },
     "responses": {
+      "CompanyAgent": {
+        "description": "公司 Agent 的完整平台設定。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompanyAgent"}}}
+      },
+      "WorkspaceAgentAssignment": {
+        "description": "Workspace 的 Agent 分配、委派權限及自訂設定。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkspaceAgentAssignment"}}}
+      },
+      "CompanyAgentRemoved": {
+        "description": "移除成功。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        }
+      },
       "InvalidRequest": {
         "description": "請求欄位、查詢參數或 JSON 格式不合規。",
         "headers": {
@@ -3974,6 +3997,168 @@
           }
         }
       },
+      "AgentInstructions": {
+        "type": "string",
+        "maxLength": 32768,
+        "pattern": "^[^\\u0000]*$",
+        "description": "最多 32,768 個 UTF-8 位元組，且不可含 NUL。"
+      },
+      "AgentPricingInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["free", "fixed"]},
+          "amount_minor": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "currency": {"type": ["string", "null"]}
+        },
+        "if": {"properties": {"kind": {"const": "fixed"}}},
+        "then": {
+          "required": ["amount_minor", "currency"],
+          "properties": {
+            "amount_minor": {"$ref": "#/components/schemas/PositiveInteger"},
+            "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+          }
+        },
+        "else": {
+          "properties": {"amount_minor": {"enum": [0, null]}, "currency": {"enum": ["", null]}}
+        },
+        "description": "fixed 依每個成功任務收取固定金額，金額使用整數最小貨幣單位。free 的金額與幣別分別預設為零與空字串。"
+      },
+      "AgentPricing": {
+        "allOf": [
+          {"$ref": "#/components/schemas/AgentPricingInput"},
+          {
+            "required": ["amount_minor", "currency"],
+            "properties": {"amount_minor": {"type": "integer"}, "currency": {"type": "string"}}
+          }
+        ]
+      },
+      "CompanyAgent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "enabled", "capability", "model_id", "model_route", "model_requests", "tools", "harness", "skills", "pricing"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {
+            "anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"const": ""}],
+            "description": "由分配所在 Project 解析的受管模型 ID。"
+          },
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_requests": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "tools": {"$ref": "#/components/schemas/IdentifierList"},
+          "harness": {"$ref": "#/components/schemas/AgentInstructions"},
+          "skills": {"$ref": "#/components/schemas/IdentifierList"},
+          "pricing": {"$ref": "#/components/schemas/AgentPricing"}
+        }
+      },
+      "CompanyAgentCatalog": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["agents"],
+        "properties": {
+          "agents": {"type": "array", "items": {"$ref": "#/components/schemas/CompanyAgent"}}
+        }
+      },
+      "CreateCompanyAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "enabled", "capability", "model_route", "pricing"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "enabled": {"type": "boolean"},
+          "capability": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"enum": ["", null]}]},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_requests": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "tools": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "harness": {"anyOf": [{"$ref": "#/components/schemas/AgentInstructions"}, {"type": "null"}]},
+          "skills": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "pricing": {"$ref": "#/components/schemas/AgentPricingInput"}
+        },
+        "if": {"properties": {"model_route": {"enum": ["gateway", "node_direct"]}}},
+        "then": {
+          "required": ["model_id", "model_requests"],
+          "properties": {
+            "model_id": {"$ref": "#/components/schemas/Identifier"},
+            "model_requests": {"$ref": "#/components/schemas/PositiveInteger"}
+          }
+        },
+        "else": {
+          "properties": {"model_id": {"enum": ["", null]}, "model_requests": {"enum": [0, null]}}
+        }
+      },
+      "UpdateCompanyAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "省略的欄位沿用。pricing 以整個物件取代。更新後的 model_id 及 model_requests 須與 model_route 相符。tools 或 skills 為 null 時清空，其餘欄位為 null 時沿用。",
+        "properties": {
+          "name": {"anyOf": [{"$ref": "#/components/schemas/Label"}, {"type": "null"}]},
+          "enabled": {"type": ["boolean", "null"]},
+          "capability": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"type": "null"}]},
+          "model_id": {"$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/model_id"},
+          "model_route": {"anyOf": [{"$ref": "#/components/schemas/NodeModelRoute"}, {"type": "null"}]},
+          "model_requests": {"$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/model_requests"},
+          "tools": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "harness": {"$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/harness"},
+          "skills": {"$ref": "#/components/schemas/NullableIdentifierList"},
+          "pricing": {"anyOf": [{"$ref": "#/components/schemas/AgentPricingInput"}, {"type": "null"}]}
+        }
+      },
+      "AgentCustomization": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["domain_instructions", "skills"],
+        "properties": {
+          "domain_instructions": {"$ref": "#/components/schemas/AgentInstructions"},
+          "skills": {"$ref": "#/components/schemas/NullableIdentifierList", "description": "null 繼承平台清單，空陣列表示未選任何 Skill。"}
+        }
+      },
+      "WorkspaceAgentAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["project_id", "workspace_id", "agent_id", "allow_project_customization", "customization", "agent"],
+        "properties": {
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "allow_project_customization": {"type": "boolean"},
+          "customization": {"$ref": "#/components/schemas/AgentCustomization"},
+          "agent": {"$ref": "#/components/schemas/CompanyAgent"}
+        }
+      },
+      "WorkspaceAgentAssignments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["assignments"],
+        "properties": {
+          "assignments": {"type": "array", "items": {"$ref": "#/components/schemas/WorkspaceAgentAssignment"}}
+        }
+      },
+      "PutWorkspaceAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["allow_project_customization"],
+        "properties": {"allow_project_customization": {"type": "boolean"}}
+      },
+      "CustomizeWorkspaceAgentRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "domain_instructions": {
+            "anyOf": [{"$ref": "#/components/schemas/AgentInstructions"}, {"type": "null"}],
+            "description": "省略或為 null 時沿用。空字串會清除。"
+          },
+          "skills": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "省略時沿用，null 繼承平台清單，空陣列清除選取。選取的 Skill 須在平台核准清單內。"
+          }
+        }
+      },
       "AdminTaskPage": {
         "type": "object",
         "additionalProperties": false,
@@ -4006,6 +4191,7 @@
           "workspace_id": {"$ref": "#/components/schemas/Identifier"},
           "user_id": {"$ref": "#/components/schemas/Identifier"},
           "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
           "attempt_id": {"$ref": "#/components/schemas/Identifier"},
           "node_id": {"$ref": "#/components/schemas/Identifier"},
           "tool_id": {"$ref": "#/components/schemas/Identifier"},
