@@ -18,11 +18,12 @@ import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace 
 import { releaseTargetEnabled } from './release-api';
 import { AuditRevision, GovernedCatalog } from './releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './scoped-client';
+import { WorkflowPage } from './workflows';
 
 type MenuPage = Exclude<AdminPage, 'scope'>;
 const menu: readonly { label: string; pages: readonly (readonly [MenuPage, string])[] }[] = [
   { label: '治理', pages: [['projects', 'Projects'], ['company-agents', '公司 Agent']] },
-  { label: '維運', pages: [['nodes', '執行節點'], ['tasks', 'Agent 任務']] },
+  { label: '維運', pages: [['nodes', '執行節點'], ['tasks', 'Agent 任務'], ['workflows', '工作流程']] },
   { label: '查證', pages: [['audit', '稽核紀錄'], ['costs', '成本與預算']] },
 ] as const;
 
@@ -35,7 +36,8 @@ function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope)
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
     case 'projects':
     case 'costs': return canList(session.grants, managementRoles, scope);
-    case 'tasks': return canList(session.grants, taskRoles, scope);
+    case 'tasks':
+    case 'workflows': return canList(session.grants, taskRoles, scope);
     case 'audit': return canList(session.grants, auditRoles, scope);
   }
 }
@@ -233,6 +235,9 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     : <EmptyState title="目前無成本資料" />;
   if (route.page === 'tasks') return <DiagnosticsPage resources={resources} route={route} scope={scope}
     policyAccess={projectId => hasGrant(session.grants, managementRoles, { project_id: projectId })} onAccessLost={onAccessLost} />;
+  if (route.page === 'workflows') return resources.workflows
+    ? <WorkflowPage reads={resources.workflows} id={route.id} scope={scope} onAccessLost={onAccessLost} />
+    : <EmptyState title="目前沒有工作流資料" />;
   if (route.page === 'audit') {
     if (route.detail === 'revision' && resources.governance) return <AuditRevision governance={resources.governance}
       target={{ ...scope, agent_id: route.id }} revision={Number(route.query.get('revision'))}

@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope } from './api';
 
-export type AdminPage = 'projects' | 'company-agents' | 'nodes' | 'tasks' | 'audit' | 'costs' | 'scope';
+export type AdminPage = 'projects' | 'company-agents' | 'nodes' | 'tasks' | 'workflows' | 'audit' | 'costs' | 'scope';
 export interface AdminRoute {
   page: AdminPage;
   id: string;
@@ -36,7 +36,7 @@ export function useRoute(): AdminRoute {
   let id = '';
   try { id = decodeURIComponent(encodedId ?? ''); } catch { /* Malformed URL fragments have no selection. */ }
   return {
-    page: page === 'company-agents' || page === 'nodes' || page === 'tasks' || page === 'audit' || page === 'costs' || page === 'scope'
+    page: page === 'company-agents' || page === 'nodes' || page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'costs' || page === 'scope'
       ? page : page ? 'projects' : 'scope',
     id, detail, query,
     scope: { project_id: query.get('project_id') || undefined, workspace_id: query.get('workspace_id') || undefined },

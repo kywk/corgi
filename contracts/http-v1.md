@@ -50,6 +50,31 @@ Content-Type: application/json
 
 成功回 202 `{"task_id":"task-…"}`。以同一 Project key 替換使用者讀取此任務回 404。以同一使用者及冪等鍵修改輸入回 409。暫無符合資格的執行節點時，任務保留在佇列。
 
+### 固定兩步工作流試點
+
+本機合成案例為「整理文件摘要 → 主管核准 → 產出交接草稿」。正式宿主待簽認。宿主保存流程定義，Gateway 用 `workflow_id` 與 `workflow_version` 識別宿主版本。Gateway 保存執行狀態與授權快照。所有路徑使用 `/v1` 前綴。
+
+| 方法與後綴 | 請求 | 成功回應 |
+| --- | --- | --- |
+| POST `/workflow-runs` | `workspace_id`、`workflow_id`、正整數 `workflow_version`、`parent_agent_id`、`summary_agent_id`、`draft_agent_id`、`approver_id`、RFC 3339 `approval_deadline`、非負整數 `model_request_limit`、`idempotency_key` | 201 WorkflowRun，原請求重送回 200 |
+| GET `/workflow-runs/{run_id}` | 同 Project／Workspace 的原使用者 | 200 WorkflowRun |
+| POST `/workflow-runs/{run_id}/steps/1/dispatch` | `workflow_version`、`idempotency_key`、`input`（JSON） | 202 WorkflowRun |
+| POST `/admin/workflow-runs/{run_id}/approval` | `workflow_version`、`approval_version` | 200 WorkflowRun |
+| POST `/workflow-runs/{run_id}/steps/2/dispatch` | `workflow_version`、`idempotency_key` | 202 WorkflowRun |
+| POST `/workflow-runs/{run_id}/reports` | `workflow_version`、`event_id`、第二步的 `task_id`、`attempt_id`、`outcome` | 200 WorkflowRun |
+
+原使用者建立工作流、派工與補件。父任務經由 `POST /tasks/{id}/cancel` 取消。它在工作流開放期間使用既有 Task 的 `waiting_input` 與原因 `workflow_managed` 表示暫停，Gateway 不會派出父任務，也拒絕透過任務續行 API 啟動它。開始後只能建立兩個直接子任務。第一步為無工具的摘要，可用原使用者的 `POST /tasks/{id}/resume` 補件，並保留同一子任務 ID。第二步的輸入由 Gateway 以已核准摘要的 `prior_task_id` 及 `prior_result_ref` 組成。第二步只核發一次 attempt，遇到補件回應會關閉 run 並保留待對帳狀態。
+
+子任務沿用原使用者、原憑證及 Project／Workspace。能力與 Harness 相同，工具、Skill 及模型使用權限在父層內，試點限受管路由或無模型。所有預留以當次生效版本與政策為準。Gateway 在第二步領件前檢查 E2 Project 政策、目錄和分配版本。父 Agent 的模型請求上限限制整個 run，每筆子任務 attempt 計入核發的請求額度，包含摘要補件。發出 worker 租約仍須通過 Project 請求數預留，受管模型呼叫沿用 E5 預留、許可及結算。
+
+摘要完成且有結果參照後才開放核准。`approval.version` 綁定摘要完成的租約版本。核准者須為 `approver_id` 指定的具名人員，使用與原使用者可比對的身分 ID，且在同一 scope 擁有帶 `workflow.approve` 的 `platform_admin` 或 `project_admin` grant。核准本身不會建立子任務。準備、核准與尚未領件的工作在 `approval_deadline` 到期後停止。有效範圍內，過期回 409 `workflow_expired`，生效版本不符回 409 `version_conflict`，跳步或終止後的新派工回 409 `invalid_state`。
+
+建立冪等範圍為 Project／Workspace／原使用者。派工冪等範圍為 run。同鍵同內容重送回同一 run 與子任務 ID，並反映當前狀態。同鍵異內容或跨步重用回 409 `idempotency_conflict`。同版本的核准重送回目前狀態。父任務取消時，排隊子任務直接取消，執行中子任務沿用 v1 取消與回收。歷史派工的精確重送只確認既有受理。
+
+宿主流程回報使用原使用者憑證。`event_id` 為宿主的 run 內冪等識別碼，可在取消、逾期或重啟後重送。草稿租約核發後即顯示 `pending_host`。宿主無法確認時回報 `unknown`，持久確認已寫入後回報 `applied`，確認未寫入且後續無法再寫入時回報 `not_applied`。兩種確認結果為終態。相同回報可重送，異內容重用 `event_id` 回 409 `idempotency_conflict`。回報更新對帳狀態，執行狀態與核准維持各自的生命週期。宿主記錄證據並負責對帳；HTTP 回報僅接受表列中繼資料。
+
+[可重跑的合成範例](../examples/workflow-pilot/README.md)
+
 ## 節點與租約
 
 管理者先於 `POST /admin/nodes` 建立節點並交付專用 token。所有方法皆為 POST，路徑以 `/nodes/{node_id}` 開頭。
@@ -144,6 +169,8 @@ ToolGrant 包含 `grant_id`, `project_id`, `workspace_id`, `user_id`, `task_id`,
 IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token 中提供字串陣列 `groups`。Gateway 固定要求 `openid`，可透過 `scopes` 加上 IdP 發出群組所需的 scope。有 secret 時預設用 `client_secret_basic`，可用 `token_auth_method` 選擇 `client_secret_post`。公用 client 省略 secret，仍須用 PKCE。HTTP 僅供 loopback 測試。IdP 群組成員資格在登入時取得，Gateway 群組對應及撤權紀錄在每次操作套用。IdP 除權時，可先用 Gateway 的撤權入口立即阻擋既有會話。
 
 平台可用 `PUT /v1/admin/actors/{actor_id}/grant-revocations` 即時撤銷已知 OIDC actor 的一筆 `role` 與 `scope`，例如 `{"role":"operator","scope":{"project_id":"notes-project","workspace_id":"qa"},"revoked":true}`。加上 `"permission":"audit.export"` 可只撤銷匯出。將 `revoked` 改為 `false` 可移除撤權紀錄。較廣範圍或其他角色的 grant 按其自身條件繼續生效。平台也可用 `DELETE /v1/admin/actors/{actor_id}/sessions` 撤銷該位具名操作者的現有會話。兩條入口成功皆回 204。
+
+工作流核准可用同一撤權入口和 `"permission":"workflow.approve"` 撤銷指定管理角色的核准權。
 
 原有 `POST /v1/admin/session` 仍接受 `{"admin_token":"…"}`，建立 8 小時的 v1 平台會話。緊急登入使用同一路徑，帶入部署設定 `emergency_tokens` 中屬於該操作者的專用 token，並提供非空 `reason`。成功時建立 1 小時的具名會話，稽核記錄操作者、憑證 ID 與理由。v1 共享權杖和 Project 管理 Key 屬於機器身分。 `DELETE /v1/admin/session` 登出回 204 並清除管理 cookie。
 
@@ -296,6 +323,14 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
+### 管理工作流檢視
+
+`GET /v1/admin/workflow-runs` 回 200 `{"runs":[…]}`，`GET /v1/admin/workflow-runs/{run_id}` 回 200 WorkflowRun。平台管理者、專案管理者和值班者都依當前 Project／Workspace grant 查詢。兩個入口都可選用 `project_id` 與 `workspace_id`，指定 Workspace 時須一起指定 Project。清單先限域再按 `created_at` 與 `run_id` 遞減排序。可使用 `limit` 取最近 1–200 筆，預設 50。明細跨域或不存在回 404，角色不符回 403。
+
+WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_version`、`parent_task_id`、`policy_version`、`status`、適用的 `reason_code`、`created_at`、`updated_at` 和 `reconciliation`。 `approval` 提供 `status`、`deadline` 及適用的 `version` 與 `approved_at`。 `steps` 依序提供兩筆步驟編號、狀態、Agent ID 與 E2 版本，以及適用的 task 與 attempt ID。工作流狀態為 `ready`、`summarizing`、`waiting_input`、`waiting_approval`、`approved`、`drafting`、`succeeded`、`failed`、`cancelled` 或 `expired`。對帳狀態為 `not_dispatched`、`pending_host`、`unknown`、`applied` 或 `not_applied`。
+
+清單、明細及宿主操作共用此中繼資料投影。使用者及核准人 ID、請求冪等鍵、輸入與結果參照均不在投影內。工作流稽核事件沿用 E3 scope，透過事件的 `request_id`（run ID）及 `task_id` 查詢。符合稽核權限的使用者可追溯核准者。
+
 ### 企業任務診斷與稽核
 
 所有路徑以 `/v1/admin` 開頭。使用當次驗證的角色與授權範圍。指定 Workspace 時同時提供 `project_id` 與 `workspace_id`，兩者一起識別 Workspace。清單按當前授權在資料庫篩選後才分頁。動作不允許回 403 `forbidden`，超出授權範圍或明細查無資料回 404 `not_found`。
@@ -328,7 +363,7 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保存窗口的最早事件開始，依寫入順序送出。接收端可省略 `cursor` 以服務端最近確認的進度續傳。送出的頁面在 ACK 前會以同一批 `event_id` 與 `delivery_cursor` 重送，接收端以 `event_id` 去重。重送目前已確認的 ACK 會成功，空頁省略 `delivery_cursor`。不符該 checkpoint 的游標回 400 `invalid_request`。清理移除該查詢尚未確認的事件時，合法游標回 410 `cursor_expired`。接收端確認缺口後，可用原 scope 及 query 新建 checkpoint。
 
-清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
+清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。進行中的工作流會保留摘要步驟內容。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
 
 ### 模型成本、預算與對帳
 
@@ -364,3 +399,5 @@ ResourcePool 為 `{pool_id,capacity,occupied_slots,available_slots}`。未設定
 ## 升級與回復
 
 使用同一資料庫的 Gateway 一起升級。完成 `007` 與 `008` 遷移後檢查 `/healthz`，以原使用者及 `task_id` 抽驗既有任務。平台完成各 Workspace 的 Agent 分配後，再切換產品送件。A2A 部署需更新 Agent ID 設定，宿主查詢 Agent Card 時需帶 Workspace 的 Project key 與原使用者身分。[切換、回復及宿主交接步驟](../docs/company-agent-cutover.md) · [A2A 設定](a2a.md#設定)
+
+完成 `014.sql` 遷移並將共用資料庫的 Gateway 實例升級到支援工作流的版本後，再開啟宿主試點流量。HTTP 任務、A2A 與 Worker 仍使用原 v1 契約。

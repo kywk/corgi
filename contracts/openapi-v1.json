@@ -177,7 +177,7 @@
         "tags": ["消費端"],
         "summary": "續行等待輸入的任務",
         "operationId": "resumeTask",
-        "description": "補充輸入後沿用原任務執行快照重新入列，下一次實際執行使用新的 attempt。冪等範圍為該任務。",
+        "description": "補充輸入後沿用原任務執行快照重新入列，下一次實際執行使用新的 attempt。冪等範圍為該任務。工作流試點僅原使用者可補充摘要步驟，須符合 run 額度。",
         "security": [
           {"ProjectBearer": [], "GatewayUserID": []}
         ],
@@ -207,6 +207,95 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/ResumeConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/workflow-runs": {
+      "post": {
+        "tags": ["消費端"],
+        "summary": "建立固定兩步試點執行",
+        "operationId": "startWorkflowRun",
+        "description": "原使用者提交宿主流程版本及三個已獲配 Agent 的授權參照。Gateway 固定兩個直接子任務，並保存限域授權。正式宿主待簽認。",
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowStartRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "201": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/WorkflowConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}": {
+      "parameters": [{"$ref": "#/components/parameters/WorkflowRunId"}],
+      "get": {
+        "tags": ["消費端"],
+        "summary": "查詢自己的工作流",
+        "operationId": "getWorkflowRun",
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
+      "parameters": [
+        {"$ref": "#/components/parameters/WorkflowRunId"},
+        {"in": "path", "name": "step", "required": true, "schema": {"type": "string", "enum": ["1", "2"]}}
+      ],
+      "post": {
+        "tags": ["消費端"],
+        "summary": "依序派出一個子任務",
+        "operationId": "dispatchWorkflowStep",
+        "description": "摘要步驟須提供 input。草稿步驟使用核准摘要的參照且請求須省略 input。重送不會重複派工。超過期限或 E2 版本改變時，不接受新派工。",
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDispatchRequest"}}}
+        },
+        "responses": {
+          "202": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/WorkflowConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/workflow-runs/{run_id}/reports": {
+      "parameters": [{"$ref": "#/components/parameters/WorkflowRunId"}],
+      "post": {
+        "tags": ["消費端"],
+        "summary": "回報草稿副作用的對帳結果",
+        "operationId": "reportWorkflowEffect",
+        "description": "原使用者的宿主身分以持久事件 ID 回報。必須符合已核發的第二步 task 與 attempt。可於取消或重啟後回報並更新對帳狀態。",
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowReportRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/WorkflowConflict"},
           "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
@@ -2919,6 +3008,80 @@
         }
       }
     },
+    "/v1/admin/workflow-runs": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "列出授權範圍內最近的工作流執行",
+        "operationId": "listAdminWorkflowRuns",
+        "description": "依當前 Project／Workspace grant 篩選。僅平台管理、專案管理和值班角色可讀取。",
+        "security": [{"AdminSessionCookie": []}, {"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}}
+        ],
+        "responses": {
+          "200": {
+            "description": "依建立時間及 run ID 遞減排序的安全中繼資料。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRunList"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workflow-runs/{run_id}": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/WorkflowRunId"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢授權範圍內的工作流執行",
+        "operationId": "getAdminWorkflowRun",
+        "security": [{"AdminSessionCookie": []}, {"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workflow-runs/{run_id}/approval": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/WorkflowRunId"}],
+      "post": {
+        "tags": ["任務與稽核管理"],
+        "summary": "核准此版本的摘要以開放草稿步驟",
+        "operationId": "approveWorkflowRun",
+        "description": "限指定的具名管理者，須有涵蓋 run scope 的 workflow.approve，且身分不同於原使用者。嵌入宿主可提供同等具名授權。核准後由宿主派工。",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowApprovalRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/WorkflowConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/costs": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
       "get": {
@@ -3472,6 +3635,12 @@
       }
     },
     "parameters": {
+      "WorkflowRunId": {
+        "name": "run_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
       "TaskId": {
         "name": "id",
         "in": "path",
@@ -3722,6 +3891,27 @@
       }
     },
     "responses": {
+      "WorkflowRunView": {
+        "description": "工作流執行狀態與相關工作識別碼。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowRun"}}}
+      },
+      "WorkflowConflict": {
+        "description": "期限已過、版本或順序不符、冪等衝突或額度不足。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"allOf": [
+          {"$ref": "#/components/schemas/Error"},
+          {"properties": {"error": {"properties": {"code": {
+            "enum": ["workflow_expired", "invalid_state", "version_conflict", "idempotency_conflict", "model_budget_exhausted"]
+          }}}}}
+        ]}}}
+      },
       "CompanyAgent": {
         "description": "公司 Agent 的完整平台設定。",
         "headers": {
@@ -3949,7 +4139,7 @@
         }
       },
       "ResumeConflict": {
-        "description": "續行內容與原冪等請求不同，或任務未在等待輸入。",
+        "description": "續行內容與原冪等請求不同、任務無法續行，或工作流試點的剩餘額度不足。",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -3964,7 +4154,7 @@
                     "error": {
                       "properties": {
                         "code": {
-                          "enum": ["idempotency_conflict", "invalid_state"]
+                          "enum": ["idempotency_conflict", "invalid_state", "model_budget_exhausted"]
                         }
                       }
                     }
@@ -4284,6 +4474,110 @@
       }
     },
     "schemas": {
+      "WorkflowStartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workspace_id", "workflow_id", "workflow_version", "parent_agent_id", "summary_agent_id", "draft_agent_id",
+          "approver_id", "approval_deadline", "model_request_limit", "idempotency_key"],
+        "properties": {
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "workflow_id": {"$ref": "#/components/schemas/Identifier"},
+          "workflow_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "parent_agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "summary_agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "approver_id": {"$ref": "#/components/schemas/Identifier"},
+          "approval_deadline": {"type": "string", "format": "date-time"},
+          "model_request_limit": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "WorkflowDispatchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow_version", "idempotency_key"],
+        "properties": {
+          "workflow_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"},
+          "input": {"description": "任意 JSON 值。步驟 1 必填，步驟 2 禁填。"}
+        }
+      },
+      "WorkflowApprovalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow_version", "approval_version"],
+        "properties": {
+          "workflow_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "approval_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "WorkflowReportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["workflow_version", "event_id", "task_id", "attempt_id", "outcome"],
+        "properties": {
+          "workflow_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "event_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "outcome": {"type": "string", "enum": ["unknown", "applied", "not_applied"]}
+        }
+      },
+      "WorkflowRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run_id", "scope", "workflow_id", "workflow_version", "parent_task_id", "policy_version", "status",
+          "approval", "steps", "reconciliation", "created_at", "updated_at"],
+        "properties": {
+          "run_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {
+            "allOf": [{"$ref": "#/components/schemas/AdminScope"}, {"required": ["project_id", "workspace_id"]}]
+          },
+          "workflow_id": {"$ref": "#/components/schemas/Identifier"},
+          "workflow_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "parent_task_id": {"$ref": "#/components/schemas/Identifier"},
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {"type": "string", "enum": ["ready", "summarizing", "waiting_input", "waiting_approval", "approved",
+            "drafting", "succeeded", "failed", "cancelled", "expired"]},
+          "reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "approval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["status", "deadline"],
+            "properties": {
+              "status": {"type": "string", "enum": ["not_ready", "waiting", "approved", "expired", "closed"]},
+              "deadline": {"$ref": "#/components/schemas/Timestamp"},
+              "version": {"$ref": "#/components/schemas/PositiveInteger"},
+              "approved_at": {"$ref": "#/components/schemas/Timestamp"}
+            }
+          },
+          "steps": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/components/schemas/WorkflowStep"}},
+          "reconciliation": {"type": "string", "enum": ["not_dispatched", "pending_host", "unknown", "applied", "not_applied"]},
+          "created_at": {"$ref": "#/components/schemas/Timestamp"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "WorkflowStep": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "status", "agent_id", "agent_revision", "assignment_revision"],
+        "properties": {
+          "step": {"type": "integer", "enum": [1, 2]},
+          "status": {"type": "string", "enum": ["undispatched", "queued", "running", "waiting_input", "cancelling",
+            "succeeded", "failed", "cancelled"]},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "WorkflowRunList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["runs"],
+        "properties": {"runs": {"type": "array", "items": {"$ref": "#/components/schemas/WorkflowRun"}}}
+      },
       "Identifier": {
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
@@ -5500,7 +5794,7 @@
           "permissions": {
             "type": "array",
             "uniqueItems": true,
-            "items": {"type": "string", "const": "audit.export"}
+            "items": {"type": "string", "enum": ["audit.export", "workflow.approve"]}
           }
         }
       },
@@ -5511,7 +5805,7 @@
         "properties": {
           "role": {"$ref": "#/components/schemas/AdminRole"},
           "scope": {"$ref": "#/components/schemas/AdminScope"},
-          "permission": {"type": "string", "const": "audit.export"},
+          "permission": {"type": "string", "enum": ["audit.export", "workflow.approve"]},
           "revoked": {"type": "boolean"}
         }
       },

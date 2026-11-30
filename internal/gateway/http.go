@@ -124,6 +124,7 @@ func (g *Gateway) routes() {
 	g.projectRoutes()
 	g.companyAgentRoutes()
 	g.taskRoutes()
+	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
 	g.nodeRoutes()
