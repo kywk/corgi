@@ -40,10 +40,12 @@
 }
 ```
 
-在 `agent-gateway/` 執行 `go run ./runtime/cmd/node -config /path/to/node.json`。`token_env` 是領域 callback 的選用 Bearer 環境變數名稱。
+從專案根目錄執行 `go run ./runtime/cmd/node -config /path/to/node.json`。`token_env` 是領域 callback 的選用 Bearer 環境變數名稱。
 
 - 工具 callback 接收 `POST` JSON `{"grant":{...},"arguments":{...}}`。領域後端以自己的 Project key 和已驗證的使用者身分消費 grant，核對工具及當前領域權限後才執行，並回傳 JSON 結果。
 - 結果 callback 接收 `POST` JSON，包含 `project_id`、`workspace_id`、`user_id`、`task_id`、`attempt_id` 與 `output`。宿主保存輸出並回 `{"result_ref":"…"}`，依 Gateway 任務與原使用者授權提供結果。以 attempt ID 作為領域結果寫入的冪等依據。
 - Context 取消會停止本機 HTTP 呼叫。領域後端另負責其外部程序和資源租約的回收確認。
 
-自治宿主可直接注入 `ToolExecutor`、`ResultStore`，或提供自訂 `Worker` 處理其他能力及 `waiting_input`。Worker 必須等待本機資源回收才回傳。[自治宿主範例](../examples/embedded/README.md)
+若工具由 MCP 伺服器提供，可在 `projects` 的對應 Project 下加入 `mcp` 設定。Worker 從伺服器探索工具 schema，使用該 Project 的 key 消費 grant，再透過 Streamable HTTP 呼叫工具。[MCP 設定範例與契約](../contracts/mcp.md)
+
+自治宿主可直接注入 `ToolExecutor`、`ResultStore`，用 `NewMCPChatWorker` 加入 MCP，或提供自訂 `Worker` 處理其他能力及 `waiting_input`。Worker 必須等待本機資源回收才回傳。[自治宿主範例](../examples/embedded/README.md)

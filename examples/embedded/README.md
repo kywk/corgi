@@ -20,3 +20,13 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 第二次使用 `first-note` 會回傳同一筆任務。改用新的冪等鍵可提交下一筆任務。
 
 使用自己的 Chat Completions 端點時，設定 `GATEWAY_MODEL_ENDPOINT`、`GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY`，並省略 `-demo`。宿主會設定指定的模型與憑證，`-input` 可替換任務內容。
+
+## 透過 MCP 讀取筆記
+
+加上 `-mcp` 後，宿主會在 loopback 啟動 Streamable HTTP MCP 伺服器，用專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器核對使用者範圍與 `note_id` 後回傳筆記。
+
+```sh
+go run ./examples/embedded -state "$demo_state" -demo -mcp run first-note-mcp
+```
+
+預期收到 `status: succeeded`，輸出包含 `Welcome note: The notes stay in the host's local collection.`。使用新的冪等鍵可以再次跑過 MCP 工具流程。省略 `-mcp` 時由既有 Go 工具轉接器執行。[MCP 設定與授權契約](../../contracts/mcp.md)
