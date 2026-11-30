@@ -59,7 +59,7 @@ func TestOpenAPIV1MatchesRoutes(t *testing.T) {
 	}
 }
 
-func registeredV1Routes(t *testing.T) map[string]struct{} {
+func registeredV1Routes(t *testing.T) map[string]string {
 	t.Helper()
 	packages, err := parser.ParseDir(token.NewFileSet(), "../internal/gateway", func(info fs.FileInfo) bool {
 		return !strings.HasSuffix(info.Name(), "_test.go")
@@ -72,7 +72,7 @@ func registeredV1Routes(t *testing.T) map[string]struct{} {
 		t.Fatal("could not find gateway source files")
 	}
 
-	routes := make(map[string]struct{})
+	routes := make(map[string]string)
 	for _, file := range gateway.Files {
 		ast.Inspect(file, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
@@ -92,7 +92,16 @@ func registeredV1Routes(t *testing.T) map[string]struct{} {
 				t.Fatal(err)
 			}
 			if _, path, ok := strings.Cut(pattern, " "); ok && strings.HasPrefix(path, "/v1/") {
-				routes[pattern] = struct{}{}
+				var role string
+				if selector.Sel.Name == "route" && len(call.Args) > 1 {
+					switch value := call.Args[1].(type) {
+					case *ast.Ident:
+						role = value.Name
+					case *ast.BasicLit:
+						role = value.Value
+					}
+				}
+				routes[pattern] = role
 			}
 			return true
 		})
