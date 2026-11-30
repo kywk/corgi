@@ -212,7 +212,4 @@ ResourcePool 為 `{pool_id,capacity,occupied_slots,available_slots}`。未設定
 
 ## 升級與回復
 
-1. 盤點宿主目前各 Workspace 送件所使用的能力、工具、模型、路由及配額，規劃對應的穩定 Agent ID。保留已受理的 `task_id`、原使用者與冪等鍵。切換前暫停舊格式的新送件，備份 PostgreSQL 與 Gateway 加密金鑰。
-2. 一起升級使用同一資料庫的 Gateway，完成 `007` 與 `008` 遷移後檢查 `/healthz`，以原使用者抽驗既有任務查詢。平台建立 Agent、確認 Project 的模型設定，並為每個目標 Workspace 建立分配。保留原有節點註冊及 provider 路由。
-3. 為宿主交接 Agent ID、Workspace 範圍的 Project key、原使用者來源、業務輸入與結果參照處理方式。宿主以探索及測試任務驗證每個分配，再切換送件。A2A 部署的設定也改用對應 Agent ID。切換前已受理的工作以原 `task_id` 追蹤，新的工作使用新的冪等鍵。[消費端快速入門](../README.md#消費端快速入門) · [A2A 設定](a2a.md#設定)
-4. 若切換後模型或節點有問題，平台可恢復先前可用的 Agent 設定與節點，先以同一 ID 驗證新送件。若必須回到舊版 API，先停止新送件，讓已受理任務完成或確認取消回收，備份切換後的任務與費用資料。成套回復切換前的資料庫備份、加密金鑰、Gateway、A2A 設定與宿主版本。恢復送件前比對切換後已受理的工作及已結算費用，以免重複處理。
+使用同一資料庫的 Gateway 一起升級。完成 `007` 與 `008` 遷移後檢查 `/healthz`，以原使用者及 `task_id` 抽驗既有任務。平台完成各 Workspace 的 Agent 分配後，再切換產品送件。A2A 部署需更新 Agent ID 設定，宿主查詢 Agent Card 時需帶 Workspace 的 Project key 與原使用者身分。[切換、回復及宿主交接步驟](../docs/company-agent-cutover.md) · [A2A 設定](a2a.md#設定)
