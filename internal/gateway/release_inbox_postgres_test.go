@@ -1,0 +1,186 @@
+package gateway
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPostgresReleaseInbox(t *testing.T) {
+	const inbox = "/admin/release-inbox"
+	const author, reviewer = "inbox-author", "inbox-reviewer"
+	alphaQA, betaQA := Scope{"alpha", "qa"}, Scope{"beta", "qa"}
+	grants := map[string][]Grant{
+		author:      {{Role: RolePlatformAdmin}},
+		reviewer:    {{Role: RolePlatformAdmin}},
+		"project":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}},
+		"workspace": {{Role: RoleProjectAdmin, Scope: alphaQA}},
+		"mixed":     {{Role: RoleProjectAdmin, Scope: alphaQA}, {Role: RolePlatformAdmin, Scope: betaQA}, {Role: RoleOperator}},
+		"overlap":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}, {Role: RoleProjectAdmin, Scope: alphaQA}},
+		"operator":  {{Role: RoleOperator}},
+		"auditor":   {{Role: RoleAuditor}},
+		"no-grants": {},
+	}
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))
+	f.project("alpha", basicPolicy("qa", "ops"), basicPolicy("qa", "ops"))
+	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("empty", basicPolicy("qa"), basicPolicy("qa"))
+
+	catalog := companyAgentCatalogPath + "/agent-a"
+	config := companyAgentConfig{
+		Name: "Inbox fixture agent", Enabled: true, Capability: "work", ModelRoute: routeNone,
+		Tools: []string{}, Skills: []string{"format", "review"}, Pricing: AgentPricing{Kind: "free"},
+	}
+	for _, id := range []string{"agent-a", "agent-b", "agent-disabled"} {
+		f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", CompanyAgent{ID: id, companyAgentConfig: config})
+	}
+	f.assignAgent("alpha", "qa", "agent-disabled")
+	f.want(200, "PATCH", companyAgentCatalogPath+"/agent-disabled", testAdmin, "", map[string]bool{"enabled": false})
+	const alphaAgent = "/admin/projects/alpha/workspaces/qa/agents/agent-a"
+	const opsAgent = "/admin/projects/alpha/workspaces/ops/agents/agent-a"
+	const betaAgent = "/admin/projects/beta/workspaces/qa/agents/agent-a"
+	for _, path := range []string{alphaAgent, opsAgent, betaAgent} {
+		f.want(200, "PUT", path, testAdmin, "", map[string]bool{"allow_project_customization": true})
+		f.want(200, "PATCH", path, testAdmin, "", map[string][]string{"skills": {"format"}})
+	}
+
+	create := func(path string, base int64, reason string, settings any) ReleaseDraft {
+		t.Helper()
+		return unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", author, releaseBody(base, reason, settings)))
+	}
+	preflight := func(path string, draft ReleaseDraft) ReleasePreflight {
+		t.Helper()
+		return unpack[ReleasePreflight](t, f.releaseWant(200, "POST", path+"/drafts/"+draft.DraftID+"/preflight", author, releaseExpected(draft.DraftVersion)))
+	}
+	pending := func(path string, base int64, reason string, settings any) ReleaseDraft {
+		t.Helper()
+		draft := create(path, base, reason, settings)
+		if proof := preflight(path, draft); !proof.ApprovalRequired || proof.Blocked {
+			t.Fatalf("%s should be ready for approval: %+v", reason, proof)
+		}
+		return draft
+	}
+	config.Pricing = AgentPricing{Kind: "fixed", Currency: "TWD", AmountMinor: 100}
+	catalogDraft := pending(catalog, 1, "catalog-price", config)
+	delegated := releaseAssignmentSettings{true, AgentCustomization{
+		DomainInstructions: "synthetic-inbox-private-instructions", Skills: []string{"format", "review"},
+	}}
+	qaDraft := pending(alphaAgent, 2, "alpha-qa", delegated)
+	opsDraft := pending(opsAgent, 2, "alpha-ops", delegated)
+	betaDraft := pending(betaAgent, 2, "beta-qa", delegated)
+	alphaPrivatePath := strings.Replace(alphaAgent, "agent-a", "agent-b", 1)
+	betaPrivatePath := strings.Replace(betaAgent, "agent-a", "agent-b", 1)
+	alphaPrivate := pending(alphaPrivatePath, 0, "alpha-platform", delegated)
+	betaPrivate := pending(betaPrivatePath, 0, "beta-platform", delegated)
+
+	create(catalog, 1, "unsubmitted", config)
+	blockedSettings := config
+	blockedSettings.Capability = "unsupported"
+	if proof := preflight(catalog, create(catalog, 1, "blocked", blockedSettings)); !proof.Blocked {
+		t.Fatal("expected a blocked preflight")
+	}
+	directSettings := config
+	directSettings.Pricing = AgentPricing{Kind: "free"}
+	directSettings.Name = "Direct publish fixture"
+	if proof := preflight(catalog, create(catalog, 1, "direct", directSettings)); proof.ApprovalRequired {
+		t.Fatal("expected a preflight without an approval requirement")
+	}
+	for _, decision := range []string{"approve", "reject"} {
+		draft := pending(catalog, 1, decision, config)
+		f.releaseWant(200, "POST", catalog+"/drafts/"+draft.DraftID+"/"+decision, reviewer, releaseExpected(1))
+	}
+
+	read := func(actor, query string) releaseInbox {
+		t.Helper()
+		body := f.releaseWant(200, "GET", inbox+query, actor, nil)
+		if strings.Contains(string(body.body), "synthetic-inbox-private-instructions") || strings.Contains(string(body.body), `"settings"`) {
+			t.Fatal("inbox included full draft settings")
+		}
+		out := unpack[releaseInbox](t, body)
+		if out.Drafts == nil || out.ObservedAt.IsZero() {
+			t.Fatalf("missing response metadata: %+v", out)
+		}
+		return out
+	}
+	check := func(page releaseInbox, assignmentCount, total int64, wantIDs ...string) {
+		t.Helper()
+		gotIDs := make([]string, 0, len(page.Drafts))
+		for _, draft := range page.Drafts {
+			gotIDs = append(gotIDs, draft.DraftID)
+		}
+		if page.AssignmentCount != assignmentCount || page.PendingReviewCount != total || !slices.Equal(gotIDs, wantIDs) {
+			t.Fatalf("assignments=%d pending=%d drafts=%v, want %d %d %v", page.AssignmentCount, page.PendingReviewCount, gotIDs, assignmentCount, total, wantIDs)
+		}
+	}
+
+	t.Run("grants and projection", func(t *testing.T) {
+		check(read("workspace", "?project_id=alpha"), 2, 1, qaDraft.DraftID)
+		check(read("project", "?project_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
+		check(read("overlap", ""), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
+		check(read("mixed", ""), 3, 3, betaPrivate.DraftID, betaDraft.DraftID, qaDraft.DraftID)
+		check(read("mixed", "?project_id=beta&workspace_id=qa"), 1, 2, betaPrivate.DraftID, betaDraft.DraftID)
+		check(read(author, "?project_id=empty&workspace_id=qa"), 0, 0)
+		check(read(author, "?view=counts"), 4, 6)
+		f.releaseWant(200, "GET", alphaAgent+"/drafts/"+qaDraft.DraftID, "workspace", nil)
+		checkFault(t, f.releaseWant(403, "GET", alphaPrivatePath+"/drafts/"+alphaPrivate.DraftID, "workspace", nil), "forbidden")
+		checkFault(t, f.releaseWant(404, "GET", catalog+"/drafts/"+catalogDraft.DraftID, "mixed", nil), "not_found")
+		for _, query := range []string{"?project_id=missing", "?project_id=alpha&workspace_id=ops", "?project_id=beta"} {
+			checkFault(t, f.releaseWant(404, "GET", inbox+query, "workspace", nil), "not_found")
+		}
+		for _, actor := range []string{"operator", "auditor", "no-grants"} {
+			checkFault(t, f.releaseWant(403, "GET", inbox, actor, nil), "forbidden")
+		}
+		anonymous, err := f.exchange("GET", inbox, "", "", nil, func(r *http.Request) {
+			r.Header.Del("X-Test-Host-Session")
+		})
+		if err != nil || anonymous.code != 401 {
+			t.Fatalf("anonymous inbox: HTTP %d (%v)", anonymous.code, err)
+		}
+		checkFault(t, anonymous, "unauthenticated")
+		for _, query := range []string{"?workspace_id=qa", "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=alpha&project_id=beta"} {
+			checkFault(t, f.releaseWant(400, "GET", inbox+query, author, nil), "invalid_request")
+		}
+	})
+
+	t.Run("cursor and state transitions", func(t *testing.T) {
+		db := f.releaseDB()
+		releaseExec(t, db, `UPDATE gateway_release_drafts SET updated_at=(SELECT max(updated_at) FROM gateway_release_drafts)
+			WHERE id IN ($1,$2)`, alphaPrivate.DraftID, betaPrivate.DraftID)
+		tied := []string{alphaPrivate.DraftID, betaPrivate.DraftID}
+		slices.Sort(tied)
+		slices.Reverse(tied)
+		first := read(author, "?limit=2")
+		check(first, 4, 6, tied...)
+		if first.NextCursor == "" {
+			t.Fatal("expected a cursor after the tied rows")
+		}
+		for id, path := range map[string]string{alphaPrivate.DraftID: alphaPrivatePath, betaPrivate.DraftID: betaPrivatePath} {
+			if id == tied[1] {
+				f.releaseWant(200, "POST", path+"/drafts/"+id+"/approve", reviewer, releaseExpected(1))
+				f.releaseWant(200, "POST", path+"/drafts/"+id+"/publish", author, releaseExpected(1))
+			}
+		}
+		next := read(author, "?limit=2&cursor="+url.QueryEscape(first.NextCursor))
+		check(next, 5, 5, betaDraft.DraftID, opsDraft.DraftID)
+		last := read(author, "?limit=2&cursor="+url.QueryEscape(next.NextCursor))
+		check(last, 5, 5, qaDraft.DraftID, catalogDraft.DraftID)
+		if last.NextCursor != "" {
+			t.Fatal("unexpected cursor after the final page")
+		}
+		f.releaseWant(200, "POST", opsAgent+"/drafts/"+opsDraft.DraftID+"/reject", reviewer, releaseExpected(1))
+		check(read(author, "?view=counts"), 5, 4)
+		edited := unpack[ReleaseDraft](t, f.releaseWant(200, "PATCH", alphaAgent+"/drafts/"+qaDraft.DraftID, author,
+			map[string]any{"expected_draft_version": 1, "change_reason_code": "recheck"}))
+		check(read(author, "?view=counts"), 5, 3)
+		preflight(alphaAgent, edited)
+		check(read(author, "?view=counts"), 5, 4)
+		f.want(200, "PATCH", catalog, testAdmin, "", map[string]string{"name": "New active baseline"})
+		check(read(author, "?view=counts"), 5, 3)
+		before := read("workspace", "?view=counts")
+		f.want(200, "PUT", alphaAgent, testAdmin, "", map[string]bool{"allow_project_customization": false})
+		check(before, before.AssignmentCount, 1)
+		check(read("workspace", "?view=counts"), before.AssignmentCount, 0)
+	})
+}

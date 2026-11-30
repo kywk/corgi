@@ -120,6 +120,26 @@ export interface ReleaseTarget extends AdminScope {
   agent_id: string;
 }
 
+export interface ReleaseInboxDraft {
+  target: ReleaseTarget;
+  agent_name?: string;
+  draft_id: string;
+  draft_version: number;
+  change_reason_code: string;
+  updated_at: string;
+}
+
+export interface ReleaseInbox {
+  scope: AdminScope;
+  observed_at: string;
+  assignment_count: number;
+  pending_review_count: number;
+  drafts: ReleaseInboxDraft[];
+  next_cursor?: string;
+}
+
+export type ReleaseInboxRead = (query: AdminScope & { cursor?: string; view?: 'counts' }, signal: AbortSignal) => Promise<ReleaseInbox>;
+
 export interface AssignmentConfig {
   allow_project_customization: boolean;
   customization: AgentCustomization;
@@ -146,6 +166,7 @@ export interface ReleaseDraft {
   base_revision: number;
   author_id?: string;
   reviewer_id?: string;
+  updated_at?: string;
   state: 'draft' | 'approved' | 'rejected' | 'published';
   change_reason_code: string;
   settings: ReleaseConfig | null;
@@ -370,6 +391,7 @@ export interface EnterpriseResources {
   workflows?: WorkflowReads;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
+  releaseInbox?: ReleaseInboxRead;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;
   governance?: Governance;
   lifecycleFixtures?: ReadonlyMap<string, AgentLifecycleFixture>;

@@ -1,0 +1,50 @@
+.release-inbox-summary dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem 1.5rem;
+  margin: 0;
+}
+
+.release-inbox-summary dl > div {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+}
+
+.release-inbox-summary dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ag-ui .release-inbox-table .ag-table {
+  table-layout: fixed;
+  min-width: 0;
+}
+
+.release-inbox-table :is(th, td) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.release-inbox-table thead th:first-child {
+  width: 44%;
+}
+
+.release-inbox-table th[scope="row"] a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 36px;
+  max-inline-size: 100%;
+}
+
+@media (pointer: coarse), (max-width: 560px) {
+  .release-inbox-table th[scope="row"] a {
+    min-block-size: 44px;
+  }
+}
+
+@media (max-width: 560px) {
+  .release-inbox-table .ag-table :is(th, td) {
+    padding-inline: 8px;
+  }
+}

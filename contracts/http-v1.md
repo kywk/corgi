@@ -288,6 +288,7 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 | 方法與路徑 | 請求 | 成功回應 |
 | --- | --- | --- |
+| `GET /release-inbox` | 選用 `project_id`、`workspace_id`、`limit`、`cursor`，或以 `view=counts` 省略分頁 | 200 ReleaseInbox |
 | `GET B/drafts` | 選用 `limit`、`before_draft_id` | 200 `{drafts:[ReleaseDraft],next_before_draft_id?}` |
 | `POST B/drafts` | `{base_revision,change_reason_code,settings}` | 201 ReleaseDraft |
 | `GET B/drafts/{draft_id}` | | 200 ReleaseDraft |
@@ -310,6 +311,12 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 - **ReleaseGovernance** 回傳 `{enabled,global_enabled,project_enabled,project_id?}`。預設允許舊寫入並保留每次設定異動的版本。具名平台管理者可先對測試 Project 設 `enabled:true`，使該 Project 的分配及已分配到該 Project 的目錄設定走草稿。全域開關套用到所有目標。啟用後，既有 POST、PUT、PATCH、DELETE 回 409 `invalid_state`。共用資料庫的實例升級至 E2 後可使用治理入口。即使只持 Workspace grant，在自己的版本清單也能以 `governance_enabled` 確認該目標是否受治理。
 
 草稿異動、預檢、審查與發布需要具名管理者，草稿作者與編輯者皆可追溯。目錄草稿由全域平台管理者處理。分配的新增、移除或委派異動需要目標範圍的平台管理 grant。具有效委派的 Project 管理者可處理已委派的領域指示與 Skill。稽核角色可依範圍查發布歷史及核准的結構化差異，完整設定與指示文字依配置治理權限投影。分配的目錄歷史只回在該 Workspace 生效過的關聯版本，影響範圍也限該 Workspace。發布稽核使用 `revision.approve`、`revision.reject`、`revision.publish` 或 `revision.rollback`，包含草稿、變更原因及適用的版本關聯。
+
+**ReleaseInbox** 回傳 `{scope,observed_at,assignment_count,pending_review_count,drafts,next_cursor?}`。分配數以已生效的 `(project_id,workspace_id,agent_id)` 為單位，停用 Agent 時仍保留原分配。待審指已有當版、當基準的預檢，要求核准、沒有阻擋，且該預檢尚無核准或駁回紀錄的未發布草稿。草稿作者仍可看到自己的待審項目，審查時沿用具名、作者與編輯者檢查。審查及發布會重新檢查預檢依賴。
+
+平台與 Project 管理者可查詢有效管理 grants 的聯集，或選用 Project 與 Workspace 篩選。整個 Project 的查詢仍依個別 Workspace grant 限域。公司草稿只供全域平台管理者查看。只有涵蓋分配目標的平台 grant 能查看平台專屬草稿，其餘 Project 管理者只看可自訂且仍開放委派的分配草稿。缺少管理角色回 403，指定範圍不存在或超出授權回 404。
+
+分配數、待審總數及當頁清單取自同一資料庫快照。每筆清單回傳 `target`、`agent_name?`、`draft_id`、`draft_version`、`change_reason_code` 與 `updated_at`。清單依 `updated_at`、`draft_id` 由大到小排列。每頁預設 50 筆，範圍 1–200。下一頁沿用篩選條件並將 `next_cursor` 原樣帶入 `cursor`。每一頁會重新核對授權與目前集合。使用 `view=counts` 時 `drafts` 為空陣列，並省略 `next_cursor`。
 
 草稿版本、基準版本或預檢依賴變動回 409 `version_conflict`。重讀目前設定與草稿後可重設基準或再次預檢。缺少目前預檢、有效核准，或遭駁回回 409 `invalid_state`。角色不足、自核或匿名審查回 403 `forbidden`，超出授權範圍回 404 `not_found`。
 
