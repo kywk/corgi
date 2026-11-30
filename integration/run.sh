@@ -3,12 +3,12 @@ set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 case "${1:-all}" in
-  all) export CORGI_N6_TEST_PATTERN='^Test(A2|A4)' ;;
-  A2|A4) export CORGI_N6_TEST_PATTERN="^Test${1}" ;;
-  *) echo 'Usage: integration/run.sh [A2|A4|all]' >&2; exit 2 ;;
+  all) export CORGI_N6_TEST_PATTERN='^Test(A2|A4|PT)' ;;
+  A2|A4|PT) export CORGI_N6_TEST_PATTERN="^Test${1}" ;;
+  *) echo 'Usage: integration/run.sh [A2|A4|PT|all]' >&2; exit 2 ;;
 esac
 if (( $# > 1 )); then
-  echo 'Usage: integration/run.sh [A2|A4|all]' >&2
+  echo 'Usage: integration/run.sh [A2|A4|PT|all]' >&2
   exit 2
 fi
 

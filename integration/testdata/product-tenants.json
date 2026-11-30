@@ -1,0 +1,54 @@
+{
+  "workspace_id": "qa",
+  "ungranted_workspace_id": "pt-key-check",
+  "user_id": "pt-fixture-user",
+  "tool_id": "pt.samples.read",
+  "baseline_skill_id": "pt-evidence-format.1",
+  "upgrade": {"project_id": "pt-bloodhound", "skill_id": "pt-evidence-format.2"},
+  "skills": {
+    "pt-evidence-format.1": "evidence-v1",
+    "pt-evidence-format.2": "evidence-v2"
+  },
+  "tenants": [
+    {
+      "product": "Bloodhound",
+      "project_id": "pt-bloodhound",
+      "agent_id": "pt-field-impact",
+      "agent_name": "欄位影響證據解讀",
+      "capability": "bloodhound.field-impact",
+      "model_id": "pt-bloodhound-assistant",
+      "model_request_budget": 3,
+      "pool_id": "pt-bloodhound-pool",
+      "private_sample_id": "bloodhound-private"
+    },
+    {
+      "product": "Charlotte",
+      "project_id": "pt-charlotte",
+      "agent_id": "pt-case-hypothesis",
+      "agent_name": "案件假設分析",
+      "capability": "charlotte.case-hypothesis",
+      "model_id": "pt-charlotte-assistant",
+      "model_request_budget": 5,
+      "pool_id": "pt-charlotte-pool",
+      "private_sample_id": "charlotte-private"
+    },
+    {
+      "product": "LADDI",
+      "project_id": "pt-laddi",
+      "agent_id": "pt-widget-draft",
+      "agent_name": "Widget 草稿生成",
+      "capability": "laddi.widget-draft",
+      "model_id": "pt-laddi-assistant",
+      "model_request_budget": 7,
+      "pool_id": "pt-laddi-pool",
+      "private_sample_id": "laddi-private"
+    }
+  ],
+  "shared_sample_id": "shared-evidence",
+  "samples": {
+    "shared-evidence": {"allowed_projects": ["pt-bloodhound", "pt-charlotte", "pt-laddi"], "text": "Synthetic shared evidence"},
+    "bloodhound-private": {"allowed_projects": ["pt-bloodhound"], "text": "Synthetic field impact"},
+    "charlotte-private": {"allowed_projects": ["pt-charlotte"], "text": "Synthetic case hypothesis"},
+    "laddi-private": {"allowed_projects": ["pt-laddi"], "text": "Synthetic widget requirement"}
+  }
+}

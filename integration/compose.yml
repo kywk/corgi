@@ -41,7 +41,7 @@ services:
 
   acceptance:
     <<: *harness
-    command: [acceptance, -test.v, -test.timeout=2m, '-test.run=${CORGI_N6_TEST_PATTERN:-^Test(A2|A4)}']
+    command: [acceptance, -test.v, -test.timeout=2m, '-test.run=${CORGI_N6_TEST_PATTERN:-^Test(A2|A4|PT)}']
     environment:
       <<: *fixture
       CORGI_N6_ACCEPTANCE: '1'
