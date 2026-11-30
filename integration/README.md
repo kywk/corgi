@@ -39,3 +39,5 @@ Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼�
 ## 實機結果
 
 測試環境的隔離部署、本機兩個角色的結果、三個 Agent 客戶端的接線與待驗項目記於[整合驗收紀錄](../docs/tracking/implementation.md)。
+
+企業版單／雙實例容量量測使用獨立的 [E0／E4 基線腳本與操作指南](../docs/guides/enterprise-capacity-baseline.md)。
