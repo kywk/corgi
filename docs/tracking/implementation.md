@@ -93,6 +93,7 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | E0 容量基線 | `4aac0f6299c1bd40327c080e3abc121cbb6051da`（t15x） | `38ae7d1c23d13e046fcd3ce4b33bec4961333803` | 單／雙實例量測、PostgreSQL race 及離線 A2／A4 整合通過。試行門檻待實機簽認。 |
 | E1 身分 | `f89ef2241e1c524963bc5a21e37a633c948284f0`（t160） | `84ae6c09be02d7c3f65a409f64f35f43163579e0` | 隔離 EA1 身分、作用域與憑證測試通過。PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
 | E2 發布 | `6fbb2c567302543529bfdfeba2f22cfc18b3c356`（t163） | `fd8d35a6492d99e3ef6d6788436fb522065e671a`，相容修正 `a05189095043d7d137dc2e6f9833a4b5505a33c9` | 隔離 EA2、PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
+| E3 診斷與保存 | `890c24090f4400a17bb7d9beff49ef85f8940426`（t161） | `07063939334662611930fbeb912f1704fcbe4cfa` | 隔離 EA3 與 E2 發布、回復事件投影通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
@@ -130,6 +131,12 @@ t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Li
 以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA2' -count=1`。兩個 Gateway 實例並行編輯同一草稿，拒絕過期版本與作者自核。發布及回復後，三筆送件分別保留 Agent 版本 1、2、3，固定任務費率以 TWD 最小單位入帳 125、175、125。涵蓋分配治理、領域資料遮蔽、既有 Agent ID 及 A2A／MCP 客戶端。[發布契約](../../contracts/http-v1.md#配置治理與版本)
 
 管理台回歸發現建立公司 Agent 的 v1 回應新增了 `revision`。建立及修改入口在 `a051890` 恢復原回應格式，版本查詢照常，Go race、Chrome smoke 與離線 A2／A4 重跑通過。治理試行範圍以及歷史保存與回復窗口待實機簽認。
+
+#### E3 診斷與保存驗收
+
+以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA3' -count=1`。從等待原因追查 `model_not_ready`、特定節點與生效版本。確認同名 Workspace 及同時序事件的分頁隔離，合成敏感值掃描零命中。[任務與稽核契約](../../contracts/http-v1.md#企業任務診斷與稽核)
+
+關閉及重開 Gateway 後以持久 checkpoint 重送同一批事件並 ACK，查詢與匯出對應相同 `event_id`。撤銷匯出授權後存取遭拒。獨立清理任務內容、稽核查詢及匯出窗口，保留待對帳及可重送資料。清理失敗會回滾並留稽核，過期游標回 410。E2 的發布及回復事件帶入正確的審查身分、作用域和版本。正式保存期限與接收端服務待實機簽認。[匯出與清理契約](../../contracts/http-v1.md#稽核匯出與清理)
 
 ### 初版重新發佈紀錄
 
