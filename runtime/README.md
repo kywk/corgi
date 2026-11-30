@@ -1,22 +1,30 @@
 # Corgi Runtime
 
-`runtime.Manager` 使用節點憑證註冊能力與模型 ID，依 Gateway 回傳的間隔發送心跳。Manager 可執行管理端建立的 `manager` 或 `worker` 節點。每組節點憑證由單一程序使用，`capacity` 對應本機可同時執行的 Worker 數量。Gateway 另外核對實體與 Project 席位。[HTTP v1 節點契約](../contracts/http-v1.md#節點與租約)
+`runtime.Manager` 使用節點憑證註冊能力與模型 ID，依 Gateway 回傳的間隔發送心跳。Manager 可執行管理端建立的 `manager` 或 `worker` 節點。每個節點使用自己的 ID、token 與設定檔主動連 Gateway，可獨立啟停。每組節點憑證由單一程序使用，`capacity` 對應本機可同時執行的 Worker 數量。Gateway 另外核對實體與 Project 席位。[執行節點契約](../contracts/agent-nodes-v1.md)
 
-註冊時回收前一個程序遺留的 attempt。執行中的租約由心跳續期，租約逾時或 Gateway 要求取消時會取消 Worker context。Worker 回傳後才送出回收確認。Manager 使用原 `request_id` 重送結果未知的 claim，並重送未確認的 finish。既有 attempt 的模型或工具執行各由原 Worker 完成。
+註冊時先回收前一個程序遺留的 attempt，再開始領件。執行中的租約由心跳續期，租約逾時或 Gateway 要求取消時會取消 Worker context。Worker 回傳後才送出回收確認。Manager 使用原 `request_id` 重送結果未知的 claim，並重送未確認的 finish。
 
-`runtime.NewChatWorker` 使用 Gateway 的受管 Chat Completions 路徑。管理者透過 Gateway 設定模型端點、供應商名稱與 API key。Gateway 注入憑證並計量模型請求，runtime 設定只需要 `ready_model_ids`。Worker 只向模型宣告任務快照所列且本機已註冊的工具，逐次通過 Gateway grant 後交給部署時指定的領域 adapter。[HTTP v1 模型設定](../contracts/http-v1.md#管理登入與設定) · [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)
+內建 Chat Worker 有兩種受管模型路由。兩種路由都只向模型宣告任務快照所列且本機已註冊的工具，逐次取得 Gateway grant 後交給配置的領域 adapter。
+
+- `gateway` 使用 `NewChatWorker` 或 `NewMCPChatWorker`。供應商端點、模型名稱與憑證由 Gateway 配置，節點以 `ready_model_ids` 回報可用模型。
+- `node_direct` 使用 `NewDirectModels` 載入 Project 的端點、供應商模型名稱與本機憑證，並用同一物件產生 `ManagerConfig.ReadyModels` 及設定 `NewDirectChatWorker`。Gateway 先按租約與額度放行，節點才呼叫綁定的供應商。節點以同一 `request_id` 對帳及重送結算，在 finish 前處理待確認收據。若程序中斷，Gateway 在回收時將仍處於 `reserved` 的收據以 `unknown` 計入。[直連模型契約](../contracts/agent-nodes-v1.md#受管模型呼叫)
 
 ## 獨立節點
 
-管理者先在 Gateway 建立 `managed` 節點及 Project 模型，將節點 token 注入 `GATEWAY_NODE_TOKEN`。以下 `node.json` 中的工具與結果端點由部署者針對各 Project 設定。
+按角色選擇啟動入口。兩者共用 `corgi-node` 執行檔，分別載入各自的設定與 `GATEWAY_NODE_TOKEN`。
+
+- Manager 由 Gateway 呼叫模型。[快速指南](../deploy/nodes/manager.md) · [設定樣板](../deploy/nodes/manager.example.json)
+- Worker 從本機直連模型。[快速指南](../deploy/nodes/worker.md) · [設定樣板](../deploy/nodes/worker.example.json)
+- [lab-masa 本機連線與驗收](../deploy/lab-masa/README.md#本機直連節點)
+
+原有 Gateway 路由設定可繼續 `go run ./runtime/cmd/node -config /path/to/node.json`，省略 `kind` 與 `model_route` 即送出原註冊格式。遠端 `gateway_url` 使用 HTTPS，可包含部署子路徑。Loopback HTTP 可供測試。
+
+各 Project 的 `result_url` 與 `tool_urls` 由部署者設定。`token_env` 是領域 callback 的選用 Bearer 環境變數名稱。靜態工具須在 `tools` 宣告 `id`、`name`、`description` 及 `parameters` 的 JSON schema，並將工具 ID 對應至各 Project 的 `tool_urls`。
+
+`notes.read` 的工具設定可加入任一角色的設定檔。
 
 ```json
 {
-  "gateway_url": "https://gateway.example.internal",
-  "node_id": "notes-node",
-  "capacity": 1,
-  "capabilities": ["notes.summarize"],
-  "ready_model_ids": ["assistant"],
   "tools": [
     {
       "id": "notes.read",
@@ -32,15 +40,11 @@
   ],
   "projects": {
     "notes-project": {
-      "result_url": "https://notes.example.internal/results",
-      "tool_urls": {"notes.read": "https://notes.example.internal/tools/read"},
-      "token_env": "NOTES_CALLBACK_TOKEN"
+      "tool_urls": {"notes.read": "https://notes.example.internal/tools/read"}
     }
   }
 }
 ```
-
-從專案根目錄執行 `go run ./runtime/cmd/node -config /path/to/node.json`。`token_env` 是領域 callback 的選用 Bearer 環境變數名稱。
 
 - 工具 callback 接收 `POST` JSON `{"grant":{...},"arguments":{...}}`。領域後端以自己的 Project key 和已驗證的使用者身分消費 grant，核對工具及當前領域權限後才執行，並回傳 JSON 結果。
 - 結果 callback 接收 `POST` JSON，包含 `project_id`、`workspace_id`、`user_id`、`task_id`、`attempt_id` 與 `output`。宿主保存輸出並回 `{"result_ref":"…"}`，依 Gateway 任務與原使用者授權提供結果。以 attempt ID 作為領域結果寫入的冪等依據。
