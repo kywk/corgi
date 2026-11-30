@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"slices"
 	"time"
 
@@ -97,11 +98,11 @@ func (g *Gateway) taskRoutes() {
 }
 
 func listAgents(op *operation) (reply, error) {
-	query := op.request.URL.Query()
-	if len(query) != 1 || len(query["workspace_id"]) != 1 || !validID(query.Get("workspace_id")) {
+	query, err := url.ParseQuery(op.request.URL.RawQuery)
+	id := query.Get("workspace_id")
+	if err != nil || len(query) != 1 || len(query["workspace_id"]) != 1 || !validID(id) {
 		return reply{}, invalid("A single workspace_id is required")
 	}
-	id := query.Get("workspace_id")
 	p, err := op.workspace(id, false)
 	if err != nil {
 		return reply{}, err
