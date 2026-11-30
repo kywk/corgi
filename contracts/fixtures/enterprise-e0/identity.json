@@ -1,0 +1,181 @@
+{
+  "admin_routes": [
+    {
+      "v1_role": "bootstrap",
+      "enterprise_roles": ["bootstrap"],
+      "routes": ["POST /v1/admin/session"]
+    },
+    {
+      "v1_role": "project_admin",
+      "enterprise_roles": ["platform_admin", "project_admin", "operator", "auditor"],
+      "routes": [
+        "GET /v1/admin/session",
+        "DELETE /v1/admin/session",
+        "GET /v1/admin/projects",
+        "GET /v1/admin/projects/{project_id}/workspaces"
+      ]
+    },
+    {
+      "v1_role": "project_admin",
+      "enterprise_roles": ["platform_admin", "project_admin", "operator"],
+      "routes": ["GET /v1/admin/tasks", "GET /v1/admin/tasks/{id}"]
+    },
+    {
+      "v1_role": "project_admin",
+      "enterprise_roles": ["platform_admin", "project_admin", "auditor"],
+      "routes": ["GET /v1/admin/audit"]
+    },
+    {
+      "v1_role": "project_admin",
+      "enterprise_roles": ["platform_admin", "project_admin"],
+      "routes": [
+        "GET /v1/admin/projects/{project_id}",
+        "PATCH /v1/admin/projects/{project_id}",
+        "PUT /v1/admin/projects/{project_id}/policy",
+        "PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}",
+        "GET /v1/admin/projects/{project_id}/keys",
+        "POST /v1/admin/projects/{project_id}/keys",
+        "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
+        "DELETE /v1/admin/projects/{project_id}/keys/{key_id}",
+        "GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents",
+        "GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}",
+        "PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}"
+      ]
+    },
+    {
+      "v1_role": "platform_admin",
+      "enterprise_roles": ["platform_admin"],
+      "routes": [
+        "POST /v1/admin/projects",
+        "GET /v1/admin/projects/{project_id}/models",
+        "PUT /v1/admin/projects/{project_id}/models/{model_id}",
+        "GET /v1/admin/nodes",
+        "POST /v1/admin/nodes",
+        "PUT /v1/admin/nodes/{node_id}",
+        "GET /v1/admin/resource-pools/{pool_id}",
+        "PUT /v1/admin/resource-pools/{pool_id}",
+        "GET /v1/admin/company-agents",
+        "POST /v1/admin/company-agents",
+        "GET /v1/admin/company-agents/{agent_id}",
+        "PATCH /v1/admin/company-agents/{agent_id}",
+        "DELETE /v1/admin/company-agents/{agent_id}",
+        "PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}",
+        "DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}"
+      ]
+    }
+  ],
+  "workspaces": [
+    {"project_id": "notes-project", "workspace_id": "qa", "name": "QA"},
+    {"project_id": "records-project", "workspace_id": "qa", "name": "QA"},
+    {"project_id": "notes-project", "workspace_id": "staging", "name": "Staging"},
+    {"project_id": "notes-project", "workspace_id": "demo", "name": "Demo"}
+  ],
+  "tasks": [
+    {"task_id": "task-notes-b", "project_id": "notes-project", "workspace_id": "qa"},
+    {"task_id": "task-records-b", "project_id": "records-project", "workspace_id": "qa"},
+    {"task_id": "task-notes-staging", "project_id": "notes-project", "workspace_id": "staging"}
+  ],
+  "actors": {
+    "actor-admin-a": {"kind": "human", "role": "platform_admin", "scopes": [{}]},
+    "actor-admin-b": {"kind": "human", "role": "platform_admin", "scopes": [{}]},
+    "actor-project-notes": {"kind": "human", "role": "project_admin", "scopes": [{"project_id": "notes-project"}]},
+    "actor-ops": {
+      "kind": "human", "role": "operator",
+      "scopes": [{"project_id": "notes-project", "workspace_id": "qa"}, {"project_id": "notes-project", "workspace_id": "demo"}]
+    },
+    "actor-audit": {"kind": "human", "role": "auditor", "scopes": [{"project_id": "notes-project", "workspace_id": "qa"}], "permissions": ["audit.export"]},
+    "actor-audit-readonly": {"kind": "human", "role": "auditor", "scopes": [{"project_id": "notes-project", "workspace_id": "qa"}]},
+    "actor-host-notes": {"kind": "consumer", "role": "project", "scopes": [{"project_id": "notes-project", "workspace_id": "qa"}]},
+    "node-notes-1": {"kind": "node", "role": "node"},
+    "gateway": {"kind": "system"}
+  },
+  "cases": [
+    {
+      "id": "operator-list-scope",
+      "actor_id": "actor-ops",
+      "surfaces": ["browser", "http", "embedded"],
+      "request": {"method": "GET", "path": "/v1/admin/tasks", "query": {"limit": "50"}},
+      "expect": {"status": 200, "task_ids": ["task-notes-b"]}
+    },
+    {
+      "id": "operator-deep-link-other-project",
+      "actor_id": "actor-ops",
+      "surfaces": ["deep_link", "http"],
+      "request": {"method": "GET", "path": "/v1/admin/tasks/task-records-b"},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    },
+    {
+      "id": "operator-deep-link-other-workspace",
+      "actor_id": "actor-ops",
+      "surfaces": ["deep_link", "http"],
+      "request": {"method": "GET", "path": "/v1/admin/tasks/task-notes-staging"},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    },
+    {
+      "id": "operator-deep-link-missing-task",
+      "actor_id": "actor-ops",
+      "surfaces": ["deep_link", "http"],
+      "request": {"method": "GET", "path": "/v1/admin/tasks/task-missing"},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    },
+    {
+      "id": "operator-write-policy",
+      "actor_id": "actor-ops",
+      "surfaces": ["http"],
+      "request": {"method": "PUT", "path": "/v1/admin/projects/notes-project/policy"},
+      "expect": {"status": 403, "body": {"error": {"code": "forbidden", "message": "Access denied"}}}
+    },
+    {
+      "id": "project-admin-other-project",
+      "actor_id": "actor-project-notes",
+      "surfaces": ["browser", "http", "embedded"],
+      "request": {"method": "GET", "path": "/v1/admin/projects/records-project/workspaces/qa/agents"},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    },
+    {
+      "id": "auditor-export-scope",
+      "actor_id": "actor-audit",
+      "request": {"operation": "audit.export", "scope": {"project_id": "notes-project", "workspace_id": "qa"}},
+      "expect": {"status": 200, "scope": {"project_id": "notes-project", "workspace_id": "qa"}}
+    },
+    {
+      "id": "auditor-export-other-project",
+      "actor_id": "actor-audit",
+      "request": {"operation": "audit.export", "scope": {"project_id": "records-project", "workspace_id": "qa"}},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    },
+    {
+      "id": "auditor-export-without-grant",
+      "actor_id": "actor-audit-readonly",
+      "request": {"operation": "audit.export", "scope": {"project_id": "notes-project", "workspace_id": "qa"}},
+      "expect": {"status": 403, "body": {"error": {"code": "forbidden", "message": "Access denied"}}}
+    },
+    {
+      "id": "operator-revoked-after-list",
+      "actor_id": "actor-ops",
+      "state": {"scope_revoked": {"project_id": "notes-project", "workspace_id": "qa"}},
+      "surfaces": ["browser", "http", "embedded"],
+      "request": {"method": "GET", "path": "/v1/admin/tasks/task-notes-b"},
+      "expect": {"status": 404, "body": {"error": {"code": "not_found", "message": "Resource not found"}}}
+    }
+  ],
+  "rotation": {
+    "operation": "agent.list",
+    "actor_id": "actor-host-notes",
+    "user_id": "user-notes-1",
+    "role": "project",
+    "purpose": "consumer",
+    "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+    "keys": [
+      {"key_id": "key-old", "issued_at": "2026-12-01T09:00:00Z", "expires_at": "2026-12-01T11:00:00Z", "revoked_at": "2026-12-01T10:05:00Z"},
+      {"key_id": "key-new", "issued_at": "2026-12-01T10:00:00Z", "expires_at": "2026-12-01T12:00:00Z"}
+    ],
+    "checks": [
+      {"at": "2026-12-01T10:01:00Z", "key_id": "key-old", "expect": {"status": 200}},
+      {"at": "2026-12-01T10:01:00Z", "key_id": "key-new", "expect": {"status": 200}},
+      {"at": "2026-12-01T10:05:00Z", "key_id": "key-old", "expect": {"status": 401, "body": {"error": {"code": "unauthenticated", "message": "Authentication required"}}}},
+      {"at": "2026-12-01T10:05:00Z", "key_id": "key-new", "expect": {"status": 200}},
+      {"at": "2026-12-01T12:00:00Z", "key_id": "key-new", "expect": {"status": 401, "body": {"error": {"code": "unauthenticated", "message": "Authentication required"}}}}
+    ]
+  }
+}
