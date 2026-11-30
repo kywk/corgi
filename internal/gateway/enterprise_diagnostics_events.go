@@ -46,20 +46,21 @@ type telemetryEvent struct {
 
 type enterpriseEvent struct {
 	telemetryEvent
-	Actor                *eventActor `json:"actor,omitempty"`
-	CredentialID         string      `json:"credential_id,omitempty"`
-	ModelRoute           string      `json:"model_route,omitempty"`
-	DraftID              string      `json:"draft_id,omitempty"`
-	DraftVersion         int64       `json:"draft_version,omitempty"`
-	ChangeReasonCode     string      `json:"change_reason_code,omitempty"`
-	Revision             int64       `json:"revision,omitempty"`
-	PreviousRevision     int64       `json:"previous_revision,omitempty"`
-	RestoredFromRevision int64       `json:"restored_from_revision,omitempty"`
-	RetentionClass       string      `json:"retention_class,omitempty"`
-	BatchID              string      `json:"batch_id,omitempty"`
-	CutoffAt             *time.Time  `json:"cutoff_at,omitempty"`
-	WindowStartAt        *time.Time  `json:"window_start_at,omitempty"`
-	PurgedCount          *int64      `json:"purged_count,omitempty"`
+	Actor                *eventActor           `json:"actor,omitempty"`
+	CredentialID         string                `json:"credential_id,omitempty"`
+	ModelRoute           string                `json:"model_route,omitempty"`
+	DraftID              string                `json:"draft_id,omitempty"`
+	DraftVersion         int64                 `json:"draft_version,omitempty"`
+	ChangeReasonCode     string                `json:"change_reason_code,omitempty"`
+	Revision             int64                 `json:"revision,omitempty"`
+	PreviousRevision     int64                 `json:"previous_revision,omitempty"`
+	RestoredFromRevision int64                 `json:"restored_from_revision,omitempty"`
+	RetentionClass       string                `json:"retention_class,omitempty"`
+	BatchID              string                `json:"batch_id,omitempty"`
+	CutoffAt             *time.Time            `json:"cutoff_at,omitempty"`
+	WindowStartAt        *time.Time            `json:"window_start_at,omitempty"`
+	PurgedCount          *int64                `json:"purged_count,omitempty"`
+	LifecycleChange      *AgentLifecycleChange `json:"lifecycle_change,omitempty"`
 }
 
 type storedEvent struct {
@@ -76,6 +77,13 @@ const enterpriseEventColumns = `e.id,` + telemetryColumns + `,
 	e.actor_kind,e.actor_id,e.actor_role,e.credential_id,e.model_route,e.draft_id,e.draft_version,e.change_reason_code,
 	e.revision,e.previous_revision,e.restored_from_revision,e.retention_class,e.batch_id,e.cutoff_at,e.window_start_at,e.purged_count`
 
+func (op *operation) lifecycleAuditColumn() string {
+	if !op.canReadAgentLifecycle() {
+		return `, NULL::jsonb`
+	}
+	return `, (SELECT a.lifecycle_change FROM gateway_audit a WHERE a.id=e.id AND e.project_id='' AND e.workspace_id='')`
+}
+
 func (e *telemetryEvent) destinations() []any {
 	e.SchemaVersion = 1
 	return []any{
@@ -88,17 +96,21 @@ func (e *telemetryEvent) destinations() []any {
 func scanEnterpriseEvent(row scanner) (storedEvent, error) {
 	var e storedEvent
 	var actor eventActor
+	var lifecycle []byte
 	targets := append([]any{&e.sequence}, e.telemetryEvent.destinations()...)
 	err := row.Scan(append(targets, &actor.Kind, &actor.ID, &actor.Role,
 		&e.CredentialID, &e.ModelRoute, &e.DraftID, &e.DraftVersion, &e.ChangeReasonCode,
 		&e.Revision, &e.PreviousRevision, &e.RestoredFromRevision, &e.RetentionClass, &e.BatchID,
-		&e.CutoffAt, &e.WindowStartAt, &e.PurgedCount)...)
+		&e.CutoffAt, &e.WindowStartAt, &e.PurgedCount, &lifecycle)...)
 	if actor.Kind != "" && actor.ID != "" {
 		e.Actor = &actor
 	}
 	asUTC(&e.At)
 	asUTC(e.CutoffAt)
 	asUTC(e.WindowStartAt)
+	if err == nil && len(lifecycle) != 0 {
+		err = json.Unmarshal(lifecycle, &e.LifecycleChange)
+	}
 	return e, err
 }
 
@@ -250,7 +262,7 @@ type auditEventPage struct {
 // args starts with the fixed CTE, scope, keyword and pagination parameters.
 // Access is a SQL predicate from the authorization layer, before ordering or limiting.
 func (op *operation) readAuditEventPage(args []any, access string, limit int) (auditEventPage, error) {
-	rows, err := op.rows(`SELECT `+enterpriseEventColumns+` FROM gateway_diagnostic_events e
+	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_diagnostic_events e
 		CROSS JOIN jsonb_to_record($1::jsonb)`+eventFilterRecord+`
 		WHERE e.audit_retained AND (`+access+`) AND `+eventScopePredicate+` AND `+eventFilterPredicate+`
 		AND `+eventKeywordPredicate+` AND ($5::timestamptz IS NULL OR (e.at,e.event_id)<($5,$6::uuid))

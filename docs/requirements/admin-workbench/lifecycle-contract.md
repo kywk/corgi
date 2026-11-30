@@ -1,12 +1,12 @@
-# W6 Agent 生命週期資料契約提案
+# W6 Agent 生命週期資料契約
 
-本次交付將責任人、用途與版本試跑放進公司 Agent 詳情。開發預覽沿用 `VITE_ENTERPRISE_FIXTURES=1`，使用合成身分和唯讀案例。正式模式的責任人、用途與試跑顯示「尚未提供」。停用影響讀取現有發布預檢。以下新增欄位與權限供後續定義 Gateway 契約使用。
+正式公司 Agent 詳情讀取 Gateway 的生效責任人與用途。停用影響讀取發布預檢。版本試跑與結果比較採提案契約，開發預覽 `VITE_ENTERPRISE_FIXTURES=1` 顯示合成身分與唯讀案例。
 
 ## 責任人與用途
 
-- 建議在公司 Agent 的已發布版本與草稿設定加入 `lifecycle: { owner_actor_id: string | null, purpose: string | null }`。`owner_actor_id` 由 Gateway 對應企業身分來源的穩定員工識別碼。若授權允許顯示名稱，由服務端查詢。員工離職或停權時，歷史版本仍保留原識別碼。
-- 值跟著公司 revision 生效。由具名平台管理者以新增的 `agent.lifecycle.edit` 權限編輯公司草稿，沿用 `expected_draft_version`、預檢、發布與回復。舊版客戶端更新時若省略 `lifecycle`，保留該草稿原值。建立草稿時若省略欄位，使用基準版本的值，無基準版本時使用 `null`。有權者明確送 `null` 可清除單一欄位。
-- 投影以資源與欄位授權為準。對已支援也可讀取的欄位，`null` 表示未設定。稽核記錄保存 Agent、草稿與生效版本、具名操作者、時間、使用的授權範圍、變更原因及欄位異動。原值與新值依欄位讀取權限投影。
+- 公司草稿與版本保存 `lifecycle: { owner_actor_id: string | null, purpose: string | null }`。`owner_actor_id` 使用 Gateway 依驗證過的 OIDC 身分映射產生的穩定識別碼，介面可從帳戶選單查閱自己的識別碼。撤權後，歷史版本仍保留原識別碼。用途上限為 1,000 個 UTF-16 碼元。
+- 值隨公司版本發布生效。具名全域平台管理者持 `agent.lifecycle.edit` 時可編輯公司草稿。UI 編輯另須持欄位讀權，以取得目前值。省略欄位沿用草稿或建立時的基準版本，無基準時為 `null`。個別欄位可用 `null` 清除。回復及重設基準沿用既有發布與版本檢查。
+- `agent.lifecycle.read` 搭配資源權限決定單筆目錄、草稿、版本及預檢的欄位投影。有讀權時，`null` 表示未設定。稽核的 `lifecycle_change` 回傳實際授權範圍、基準版本與欄位異動，原值與新值使用相同的欄位讀權。 [HTTP v1 責任人與用途](../../../contracts/http-v1.md#公司-agent-責任人與用途)
 
 ## 停用影響
 

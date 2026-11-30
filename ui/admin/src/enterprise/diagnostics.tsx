@@ -7,6 +7,7 @@ import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '.
 import { taskReasons, taskStatusLabels } from '../operations';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
+import { lifecycleFieldLabels } from './agent-lifecycle';
 import { auditRoles, hasGrant, managementRoles, taskRoles } from './model';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
 import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
@@ -23,6 +24,7 @@ const actionLabels: Record<string, string> = {
   'model.result': '模型結果', 'model.reserve': '保留模型額度', 'model.settle': '結算模型用量',
   'revision.approve': '核准版本', 'revision.reject': '駁回版本', 'revision.publish': '發布版本',
   'revision.rollback': '回復版本', 'auth.login': '管理登入',
+  'revision.draft.create': '建立草稿', 'revision.draft.update': '更新草稿',
 };
 const reasonLabels: Record<string, string> = {
   ...taskReasons, accepted: '已受理', claimed: '已領取', succeeded: '已成功',
@@ -457,6 +459,7 @@ function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, leg
 }
 
 function AuditReferences({ event, session }: { event: DiagnosticEvent; session: ScopedSession }) {
+  const lifecycle = event.lifecycle_change;
   const taskLink = event.task_id && hasGrant(session.grants, taskRoles, event.scope)
     ? <a href={adminHref('tasks', { id: event.task_id, query: scopeQuery(event.scope) })}>{event.task_id}</a> : event.task_id;
   function revisionLink(revision?: number, linked = false) {
@@ -473,6 +476,14 @@ function AuditReferences({ event, session }: { event: DiagnosticEvent; session: 
       ['Agent', event.agent_id], ['發布版本', revisionLink(event.revision)],
       ['Agent 版本', revisionLink(event.agent_revision, Boolean(event.scope.project_id))], ['分配版本', revisionLink(event.assignment_revision)],
       ['草稿', event.draft_id], ['草稿版本', event.draft_version], ['變更原因', event.change_reason_code],
+      ['基準版本', lifecycle?.base_revision], ['授權範圍', lifecycle ? lifecycle.scope.project_id ?? '公司目錄' : undefined],
     ]} />
+    {lifecycle?.changes.map(({ field, before, after }) => <div key={field}>
+      <strong>{lifecycleFieldLabels[field] ?? field}</strong>
+      <dl className="enterprise-values">
+        <div><dt>原值</dt><dd className="agent-lifecycle-purpose">{typeof before === 'string' ? before : '未設定'}</dd></div>
+        <div><dt>新值</dt><dd className="agent-lifecycle-purpose">{typeof after === 'string' ? after : '未設定'}</dd></div>
+      </dl>
+    </div>)}
   </details>;
 }

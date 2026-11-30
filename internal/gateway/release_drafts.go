@@ -123,6 +123,14 @@ func (op *operation) auditReleaseDraft(d ReleaseDraft) {
 	op.event.RestoredFromRevision = d.RestoredFromRevision
 }
 
+func projectReleaseDraft(d ReleaseDraft, lifecycleRead bool) ReleaseDraft {
+	if d.Target.ProjectID == "" {
+		d.Settings, _ = projectLifecycleSettings(d.Settings, lifecycleRead)
+		d.Preflight = projectLifecyclePreflight(d.Preflight, lifecycleRead)
+	}
+	return d
+}
+
 func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, Grant, error) {
 	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
 	if err != nil {
@@ -183,9 +191,10 @@ func listReleaseDrafts(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	lifecycleRead := target.ProjectID == "" && op.canReadAgentLifecycle()
 	drafts, err := collect(rows, func(row scanner) (ReleaseDraft, error) {
 		d, err := scanReleaseDraft(row)
-		return d.ReleaseDraft, err
+		return projectReleaseDraft(d.ReleaseDraft, lifecycleRead), err
 	})
 	if err != nil {
 		return reply{}, err
@@ -203,7 +212,7 @@ func listReleaseDrafts(op *operation) (reply, error) {
 
 func getReleaseDraft(op *operation) (reply, error) {
 	d, _, err := op.authorizedReleaseDraft()
-	return respond(http.StatusOK, d.ReleaseDraft), err
+	return respond(http.StatusOK, projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), err
 }
 
 type createReleaseRequest struct {
@@ -310,7 +319,12 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	if err != nil {
 		return reply{}, err
 	}
-	candidate, err := decodeReleaseSettings(target, raw)
+	inherited := before.lifecycle
+	if restored != 0 {
+		// A historical revision without lifecycle represents unset fields.
+		inherited = AgentLifecycle{}
+	}
+	candidate, err := decodeReleaseCandidate(target, raw, inherited)
 	if err != nil {
 		return reply{}, err
 	}
@@ -320,6 +334,17 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	}
 	if active.Revision != *body.BaseRevision {
 		return reply{}, errReleaseBase
+	}
+	changes := lifecycleChanges(before.lifecycle, candidate.lifecycle)
+	if len(changes) != 0 || restored == 0 && candidate.lifecycleProvided {
+		if err := op.requireAgentLifecycleEdit(target); err != nil {
+			return reply{}, err
+		}
+		if restored == 0 && !equalLifecycleField(before.lifecycle.OwnerActorID, candidate.lifecycle.OwnerActorID) {
+			if err := op.validateAgentLifecycleOwner(candidate.lifecycle.OwnerActorID); err != nil {
+				return reply{}, err
+			}
+		}
 	}
 	id, err := randomID("draft-")
 	if err != nil {
@@ -336,10 +361,13 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 		target.AgentID, d.BaseRevision, nullableReleaseJSON(d.Settings), platformOnly, d.ChangeReasonCode,
 		d.AuthorID, d.UpdatedAt, restored)
 	op.auditReleaseDraft(d)
+	if err == nil {
+		op.auditAgentLifecycle(grant, d.BaseRevision, changes)
+	}
 	if op.event.Actor != nil {
 		op.event.Actor.Role = grant.Role
 	}
-	return respond(http.StatusCreated, d), err
+	return respond(http.StatusCreated, projectReleaseDraft(d, op.canReadAgentLifecycle())), err
 }
 
 func (d ReleaseDraft) checkExpectedVersion(expected int64) error {
@@ -388,6 +416,7 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	rebased := body.BaseRevision != nil && *body.BaseRevision != d.BaseRevision
 	if body.BaseRevision != nil {
 		if *body.BaseRevision < 0 {
 			return reply{}, invalid("Invalid base_revision")
@@ -405,11 +434,14 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	originalLifecycle := candidate.lifecycle
+	lifecycleProvided := false
 	if body.Settings != nil {
-		replacement, err := decodeReleaseSettings(d.Target, body.Settings)
+		replacement, err := decodeReleaseCandidate(d.Target, body.Settings, originalLifecycle)
 		if err != nil {
 			return reply{}, err
 		}
+		lifecycleProvided = replacement.lifecycleProvided
 		if !bytes.Equal(replacement.json(), candidate.json()) {
 			d.RestoredFromRevision = 0
 		}
@@ -418,6 +450,21 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	grant, platformOnly, err := op.releaseCandidateGrant(d.Target, before, candidate)
 	if err != nil {
 		return reply{}, err
+	}
+	changes := lifecycleChanges(originalLifecycle, candidate.lifecycle)
+	if rebased && len(changes) == 0 {
+		// Rebasing can make an unchanged draft overwrite newly published values.
+		changes = lifecycleChanges(before.lifecycle, candidate.lifecycle)
+	}
+	if len(changes) != 0 || lifecycleProvided {
+		if err := op.requireAgentLifecycleEdit(d.Target); err != nil {
+			return reply{}, err
+		}
+		if !equalLifecycleField(originalLifecycle.OwnerActorID, candidate.lifecycle.OwnerActorID) {
+			if err := op.validateAgentLifecycleOwner(candidate.lifecycle.OwnerActorID); err != nil {
+				return reply{}, err
+			}
+		}
 	}
 	d.DraftVersion++
 	d.Settings, d.UpdatedAt = candidate.json(), op.now
@@ -436,8 +483,9 @@ func updateReleaseDraft(op *operation) (reply, error) {
 		return reply{}, errReleaseDraftVersion
 	}
 	op.auditReleaseDraft(d.ReleaseDraft)
+	op.auditAgentLifecycle(grant, d.BaseRevision, changes)
 	if op.event.Actor != nil {
 		op.event.Actor.Role = grant.Role
 	}
-	return respond(http.StatusOK, d.ReleaseDraft), nil
+	return respond(http.StatusOK, projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), nil
 }
