@@ -123,6 +123,7 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
   const named = session.actor?.kind === 'human';
   const create = named && route.query.has('create') && !route.id;
   const term = keyword.trim().toLowerCase();
+  const matches = agents.data?.filter(item => [item.id, item.name].some(value => value.toLowerCase().includes(term)));
   const agent = agents.data?.find(candidate => candidate.id === route.id);
   const target = { agent_id: route.id };
 
@@ -166,18 +167,18 @@ export function GovernedCatalog({ catalog, governance, route, session, onAccessL
       <div className="ag-panel-body admin-filter-bar">
         <TextField label="搜尋目錄 Agent" name="catalog_search" type="search" value={keyword} onChange={event => setKeyword(event.target.value)} />
       </div>
-      {agents.data?.length ? <DataTable caption="公司 Agent 目錄">
+      {matches?.length ? <DataTable caption="公司 Agent 目錄">
         <thead><tr><th scope="col">Agent</th><th scope="col">狀態</th><th scope="col">生效版本</th><th scope="col">能力</th></tr></thead>
-        <tbody>{agents.data.filter(item => !term || [item.id, item.name].some(value => value.toLowerCase().includes(term))).map(item => <tr key={item.id}>
+        <tbody>{matches.map(item => <tr key={item.id}>
           <th scope="row"><a href={releaseHref({ agent_id: item.id })}>{item.name}</a><code className="admin-subline">{item.id}</code></th>
           <td><CompanyAgentStatus enabled={item.enabled} /></td><td>{item.revision ?? '—'}</td><td><code>{item.capability}</code></td>
         </tr>)}</tbody>
-      </DataTable> : agents.data ? <EmptyState title="尚無已發布的公司 Agent" heading="h3" /> : null}
-      <div className="ag-panel-body"><AdminForm title="開啟指定 Agent 的版本與草稿" submit="開啟" onSave={async values => {
+      </DataTable> : agents.data ? <EmptyState title={agents.data.length ? "找不到符合條件的 Agent" : "尚無已發布的公司 Agent"} text={agents.data.length ? "試試其他名稱或 Agent ID。" : undefined} heading="h3" /> : null}
+      <details className="catalog-lookup"><summary>以 Agent ID 開啟版本與草稿</summary><AdminForm title="查詢版本與草稿" submit="開啟" onSave={async values => {
         window.location.hash = releaseHref({ agent_id: field(values, 'agent_id') });
       }}>
         <TextField label="查詢 Agent ID" name="agent_id" required {...identifier} />
-      </AdminForm></div>
+      </AdminForm></details>
     </Panel>
   </>;
 }
