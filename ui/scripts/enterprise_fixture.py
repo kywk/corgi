@@ -44,6 +44,7 @@ def run(page, base):
     activate(page, "button", "儲存草稿")
     activate(page, "button", "預檢差異")
     activate(page, "button", "發布草稿")
+    activate(page, "link", "返回 Agent 設定")
     expect(page.get_by_role("heading", name="生效分配")).to_be_visible()
 
     actor.select_option("actor-project-notes")
