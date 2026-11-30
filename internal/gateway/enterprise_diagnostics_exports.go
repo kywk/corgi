@@ -79,7 +79,7 @@ func (op *operation) deliverAuditPage(c auditCheckpoint, cursor string, limit in
 	if c.expiredAt != nil {
 		return auditDelivery{}, errAuditCursorExpired
 	}
-	rows, err := op.rows(`SELECT `+enterpriseEventColumns+` FROM gateway_diagnostic_events e
+	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_diagnostic_events e
 		CROSS JOIN jsonb_to_record($1::jsonb)`+eventFilterRecord+`
 		WHERE e.export_retained AND `+eventScopePredicate+` AND `+eventFilterPredicate+`
 		AND e.id>$4 AND ($5::bigint IS NULL OR e.id<=$5)

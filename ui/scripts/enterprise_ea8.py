@@ -351,6 +351,90 @@ def verify_auditor(page, base, project, task, agent):
     expect(page.get_by_role("region", name="發布紀錄")).to_contain_text("ea8_workspace_rollout")
 
 
+def verify_lifecycle(author, reader, base, project, evidence):
+    agent = f"{project}-agent"
+    release_fragment = f"#company-agents/{agent}"
+    detail_fragment = f"#company-agents?agent_id={agent}"
+    path = f"/admin/company-agents/{agent}"
+    purpose = "彙整測試筆記並保留版本依據。"
+    actor = sign_in(author, base, "platform", "#company-agents?create=1")
+    owner = sign_in(reader, base, "reviewer", release_fragment)
+    textbox(author, "Agent ID").fill(agent)
+    textbox(author, "名稱").fill("生命週期測試 Agent")
+    textbox(author, "能力").fill(CAPABILITY)
+    textbox(author, "變更原因代碼").fill("lifecycle_baseline")
+    save_draft(author)
+    preflight(author)
+    review_and_publish(author, reader, base)
+
+    author.goto(base + detail_fragment)
+    fields = author.get_by_role("region", name="Agent 生命週期")
+    expect(fields.get_by_text("未設定", exact=True)).to_have_count(2)
+    press(link(author, "查看版本與草稿"))
+    press(button(author, "建立變更草稿"))
+    textbox(author, "變更原因代碼").fill("lifecycle_owner_and_purpose")
+    textbox(author, "責任人識別碼").fill(owner)
+    textbox(author, "用途").fill(purpose)
+    if evidence:
+        author.get_by_role("group", name="責任人與用途").screenshot(path=evidence / "lifecycle-draft.png")
+    draft = save_draft(author)
+    preflight(author)
+    difference = author.get_by_role("table", name="草稿結構化差異")
+    expect(difference).to_contain_text(owner)
+    expect(difference).to_contain_text(purpose)
+    publish(author)
+    assert call(author.context, base, "GET", path)["revision"] == 2
+
+    reader.goto(base + release_fragment)
+    press(button(reader, "建立變更草稿"))
+    expect(textbox(reader, "責任人識別碼")).to_have_count(0)
+    expect(textbox(reader, "用途")).to_have_count(0)
+    reader.goto(base + detail_fragment)
+    reader_fields = reader.get_by_role("region", name="Agent 生命週期")
+    expect(reader_fields).to_contain_text(purpose)
+
+    author.get_by_text("帳戶", exact=True).click()
+    press(button(author, "登出"))
+    expect(link(author, "使用企業帳號登入")).to_be_visible()
+    author.set_viewport_size({"width": 390, "height": 844})
+    assert sign_in(author, base, "platform", detail_fragment) == actor
+    expect(fields).to_contain_text(owner)
+    expect(fields).to_contain_text(purpose)
+    assert call(author.context, base, "GET", path)["lifecycle"] == {"owner_actor_id": owner, "purpose": purpose}
+    assert author.evaluate("document.documentElement.scrollWidth === innerWidth")
+    if evidence:
+        fields.screenshot(path=evidence / "lifecycle-published-mobile.png")
+
+    call(author.context, base, "PUT", f"/admin/actors/{owner}/grant-revocations", {
+        "role": "platform_admin", "scope": {}, "permission": "agent.lifecycle.read", "revoked": True,
+    }, status=204)
+    assert "lifecycle" not in call(reader.context, base, "GET", path)
+    assert "lifecycle" not in call(reader.context, base, "GET", f"{path}/drafts/{draft}")["settings"]
+    expect(reader.get_by_text(purpose, exact=True)).to_have_count(0, timeout=10000)
+    reader.goto(base + release_fragment)
+    expect(reader_fields).to_contain_text("目前身分無權讀取責任人與用途。")
+
+    author.set_viewport_size({"width": 1280, "height": 900})
+    author.goto(base + f"#audit?all=1&q={agent}&action=revision.publish")
+    row = author.get_by_role("row").filter(has_text="lifecycle_owner_and_purpose")
+    press(row.get_by_text("查看關聯資料", exact=True))
+    expect(row).to_contain_text(purpose)
+    expect(row).to_contain_text(owner)
+    if evidence:
+        row.screenshot(path=evidence / "lifecycle-audit.png")
+
+    call(author.context, base, "PUT", f"/admin/actors/{actor}/grant-revocations", {
+        "role": "platform_admin", "scope": {}, "permission": "agent.lifecycle.edit", "revoked": True,
+    }, status=204)
+    active = call(author.context, base, "GET", path)
+    settings = call(author.context, base, "GET", f"{path}/revisions/{active['revision']}")["settings"]
+    settings["lifecycle"] = {"purpose": None}
+    call(author.context, base, "POST", f"{path}/drafts", {
+        "base_revision": active["revision"], "change_reason_code": "lifecycle_revocation", "settings": settings,
+    }, status=403)
+    print("Lifecycle passed · OIDC edit, version 2 publish, sign-out and mobile sign-in, read-only and revoked projection, audit.")
+
+
 def run(browser, base, project, auditor):
     other, agent, node = f"{project}-other", f"{project}-agent", f"{project}-node"
     contexts = []
@@ -419,11 +503,24 @@ if __name__ == "__main__":
     parser.add_argument("--admin-dir", type=Path, default=Path(__file__).resolve().parents[1] / "admin" / "dist")
     parser.add_argument("--browser-channel")
     parser.add_argument("--auditor", action="store_true")
+    parser.add_argument("--lifecycle", action="store_true", help="Run only company Agent owner and purpose acceptance")
+    parser.add_argument("--evidence-dir", type=Path, help="Save lifecycle screenshots in this directory")
     args = parser.parse_args()
     database_url = os.getenv("GATEWAY_DATABASE_URL")
     if not database_url:
         parser.error("Set GATEWAY_DATABASE_URL to an isolated local PostgreSQL database or schema")
     project = "ea8-" + uuid4().hex[:10]
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project) as (base, _):
+    lifecycle_permissions = {"platform": ["agent.lifecycle.read", "agent.lifecycle.edit"], "reviewer": ["agent.lifecycle.read"]}
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project,
+                       group_permissions=lifecycle_permissions if args.lifecycle else None) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
-            run(browser, base, project, args.auditor)
+            if args.lifecycle:
+                if args.evidence_dir:
+                    args.evidence_dir.mkdir(parents=True, exist_ok=True)
+                def lifecycle_page():
+                    page = browser.new_page(viewport={"width": 1280, "height": 900})
+                    page.set_default_timeout(10000)
+                    return page
+                verify_lifecycle(lifecycle_page(), lifecycle_page(), base, project, args.evidence_dir)
+            else:
+                run(browser, base, project, args.auditor)

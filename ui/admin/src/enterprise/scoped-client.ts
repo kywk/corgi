@@ -51,6 +51,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     tasks: client.tasks,
     task: client.task,
     companyAgents: client.companyAgents,
+    companyAgent: client.companyAgent,
     workspaceAgents: client.workspaceAgents,
     governance: releaseGovernance(request),
     releaseEnabled: (project, signal) => releaseEnabled(request, project, signal),

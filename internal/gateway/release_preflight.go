@@ -44,9 +44,12 @@ type releaseAvailability struct {
 	Pricing      *AgentPricing `json:"pricing,omitempty"`
 }
 
-func (p *ReleasePreflight) projectHistory(full bool, scope Scope, linked bool) {
+func (p *ReleasePreflight) projectHistory(full, lifecycle bool, scope Scope, linked bool) {
 	if !full {
 		p.Changes = slices.DeleteFunc(p.Changes, func(change ReleaseChange) bool {
+			if lifecycleField(change.Field) {
+				return !lifecycle
+			}
 			switch change.Field {
 			case "enabled", "capability", "model_id", "model_route", "model_requests", "tools", "skills",
 				"pricing.kind", "pricing.amount_minor", "pricing.currency", "allow_project_customization", "customization.skills":
@@ -68,11 +71,17 @@ type releaseAssignmentSettings struct {
 }
 
 type releaseSettings struct {
-	agent      *CompanyAgent
-	assignment *releaseAssignmentSettings
+	agent             *CompanyAgent
+	assignment        *releaseAssignmentSettings
+	lifecycle         AgentLifecycle
+	lifecycleProvided bool
 }
 
 func decodeReleaseSettings(target ReleaseTarget, raw json.RawMessage) (releaseSettings, error) {
+	return decodeReleaseCandidate(target, raw, AgentLifecycle{})
+}
+
+func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited AgentLifecycle) (releaseSettings, error) {
 	var settings releaseSettings
 	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return settings, nil
@@ -82,7 +91,8 @@ func decodeReleaseSettings(target ReleaseTarget, raw json.RawMessage) (releaseSe
 	if target.ProjectID == "" {
 		var body struct {
 			companyAgentConfig
-			Enabled *bool `json:"enabled"`
+			Enabled   *bool           `json:"enabled"`
+			Lifecycle json.RawMessage `json:"lifecycle"`
 		}
 		if decoder.Decode(&body) != nil || body.Enabled == nil {
 			return settings, invalid("Invalid company agent settings or missing enabled")
@@ -92,7 +102,12 @@ func decodeReleaseSettings(target ReleaseTarget, raw json.RawMessage) (releaseSe
 		if err := a.normalize(); err != nil {
 			return settings, err
 		}
+		lifecycle, err := decodeAgentLifecycle(body.Lifecycle, inherited)
+		if err != nil {
+			return settings, err
+		}
 		settings.agent = &a
+		settings.lifecycle, settings.lifecycleProvided = lifecycle, body.Lifecycle != nil
 		return settings, nil
 	}
 	var body struct {
@@ -116,7 +131,14 @@ func (s releaseSettings) json() json.RawMessage {
 	// Both settings types contain only JSON-native values.
 	switch {
 	case s.agent != nil:
-		raw, _ := json.Marshal(s.agent.companyAgentConfig)
+		body := struct {
+			companyAgentConfig
+			Lifecycle *AgentLifecycle `json:"lifecycle,omitempty"`
+		}{companyAgentConfig: s.agent.companyAgentConfig}
+		if !s.lifecycle.empty() {
+			body.Lifecycle = &s.lifecycle
+		}
+		raw, _ := json.Marshal(body)
 		return raw
 	case s.assignment != nil:
 		raw, _ := json.Marshal(s.assignment)
@@ -142,7 +164,7 @@ func (s releaseSettings) effectiveSkills(agent *CompanyAgent) []string {
 func releaseFields(raw json.RawMessage) map[string]json.RawMessage {
 	fields := map[string]json.RawMessage{}
 	_ = json.Unmarshal(raw, &fields)
-	for _, parent := range []string{"pricing", "customization"} {
+	for _, parent := range []string{"pricing", "customization", "lifecycle"} {
 		if value, ok := fields[parent]; ok {
 			var nested map[string]json.RawMessage
 			_ = json.Unmarshal(value, &nested)

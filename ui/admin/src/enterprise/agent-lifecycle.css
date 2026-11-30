@@ -15,3 +15,4 @@
   margin-block-start: 8px;
 }
 .agent-lifecycle .admin-details summary { padding-block: 4px; }
+.agent-lifecycle-purpose { white-space: pre-wrap; overflow-wrap: anywhere; }
