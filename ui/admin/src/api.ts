@@ -163,6 +163,10 @@ export interface TaskPageQuery {
   status: GatewayTask['status'] | '';
   query: string;
   reason?: string;
+  agentId?: string;
+  from?: string;
+  before?: string;
+  view?: 'statistics';
   cursor?: string;
   limit: number;
 }
@@ -345,13 +349,17 @@ export function adminResources(request: AdminRequest) {
     resourcePool: (id: string, signal: AbortSignal) => request<ResourcePool>(`/resource-pools/${pathPart(id)}`, { signal }),
     saveResourcePool: (id: string, capacity: ResourcePool['capacity']) =>
       request<ResourcePool>(`/resource-pools/${pathPart(id)}`, json('PUT', { capacity })),
-    tasks: ({ project, workspace, status, query, reason, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
+    tasks: ({ project, workspace, status, query, reason, agentId, from, before, view, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (project) params.set('project_id', project);
       if (workspace) params.set('workspace_id', workspace);
       if (status) params.set('status', status);
       if (query) params.set('q', query);
       if (reason) params.set('reason_code', reason);
+      if (agentId !== undefined) params.set('agent_id', agentId);
+      if (from) params.set('from', from);
+      if (before) params.set('before', before);
+      if (view) params.set('view', view);
       if (cursor) params.set('cursor', cursor);
       return request<TaskPage>(`/tasks?${params}`, { signal });
     },
