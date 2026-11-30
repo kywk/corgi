@@ -11,25 +11,17 @@ import (
 	"time"
 )
 
-// MetricsConfig enables the optional monitoring handler. ExportBacklog reads the
-// number of events awaiting delivery from the exporter's durable checkpoint.
-// It must honor context cancellation and return an error when delivery state is unavailable.
-type MetricsConfig struct {
-	ExportBacklog func(context.Context) (int64, error)
-}
-
 type transactionMetrics struct {
 	taskIssued, taskExpired         uint64
 	resourceIssued, resourceExpired uint64
 }
 
 type gatewayMetrics struct {
-	mu            sync.Mutex
-	routes        map[string]*routeMetrics
-	leases        transactionMetrics
-	lockLatency   latencyDistribution
-	lockErrors    uint64
-	exportBacklog func(context.Context) (int64, error)
+	mu          sync.Mutex
+	routes      map[string]*routeMetrics
+	leases      transactionMetrics
+	lockLatency latencyDistribution
+	lockErrors  uint64
 }
 
 type routeMetrics struct {
@@ -49,8 +41,8 @@ func (d *latencyDistribution) observe(seconds float64) {
 	d.sum += seconds
 }
 
-func newGatewayMetrics(backlog func(context.Context) (int64, error)) *gatewayMetrics {
-	return &gatewayMetrics{routes: make(map[string]*routeMetrics), exportBacklog: backlog}
+func newGatewayMetrics() *gatewayMetrics {
+	return &gatewayMetrics{routes: make(map[string]*routeMetrics)}
 }
 
 func (op *operation) commit() error {
@@ -151,15 +143,7 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		SELECT GREATEST(0, EXTRACT(EPOCH FROM clock_timestamp()-updated_at))::float8
 		FROM gateway_tasks WHERE status='queued' ORDER BY queue_order LIMIT 1
 	), 0)`).Scan(&oldest)
-	m := g.metrics
-	var backlog int64
-	exportAvailable := false
-	if m.exportBacklog != nil {
-		events, err := m.exportBacklog(ctx)
-		if err == nil && events >= 0 {
-			backlog, exportAvailable = events, true
-		}
-	}
+	backlog, exportErr := g.exportBacklog(ctx)
 	pool := g.db.Stats()
 	var out metricText
 	out.gauge("queue_sample_available", "Whether the shared queue snapshot was read.", available(queueErr == nil))
@@ -173,11 +157,11 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	out.gauge("db_connection_limit", "Configured maximum open database connections per instance.", pool.MaxOpenConnections)
 	out.counter("db_pool_wait_total", "Number of waits for a Go database pool connection.", pool.WaitCount)
 	out.counter("db_pool_wait_seconds_total", "Total time waiting for a Go database pool connection.", pool.WaitDuration.Seconds())
-	out.gauge("export_backlog_available", "Whether the exporter's durable backlog was read.", available(exportAvailable))
-	if exportAvailable {
+	out.gauge("export_backlog_available", "Whether the exporters' durable backlog was read.", available(exportErr == nil))
+	if exportErr == nil {
 		out.gauge("export_backlog_events", "Events awaiting delivery from the durable checkpoint.", backlog)
 	}
-	m.writeProcessMetrics(&out)
+	g.metrics.writeProcessMetrics(&out)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(out.Bytes())

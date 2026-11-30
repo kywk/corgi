@@ -217,6 +217,9 @@ func run(ctx context.Context, p profile, instances int, rehearsal bool) error {
 		}
 		if cutover.err == nil {
 			cutover.err = a.verifyMetrics(ctx, recovery.history, recovery.token, keys[large], keys[small], probe.token)
+		}
+		if cutover.err == nil {
+			cutover.result.ExportBacklogEvents, cutover.err = a.verifyExportBacklog(ctx, db)
 			cutover.result.MetricsVerified = cutover.err == nil
 		}
 		if cutover.err != nil {

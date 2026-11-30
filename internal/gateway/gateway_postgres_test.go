@@ -29,12 +29,12 @@ type fixture struct {
 
 func postgresFixture(t *testing.T) fixture {
 	t.Helper()
-	f := postgresFixtureConfig(t)
+	f := newPostgresFixture(t)
 	f.base = f.start()
 	return f
 }
 
-func postgresFixtureConfig(t *testing.T) fixture {
+func newPostgresFixture(t *testing.T) fixture {
 	t.Helper()
 	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
 	if raw == "" {

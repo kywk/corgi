@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/whippet/corgi"
 )
 
 type metricsListener struct {
@@ -14,14 +16,31 @@ type metricsListener struct {
 	hash [sha256.Size]byte
 }
 
-func monitorSettings(addr, token, adminToken string) (*metricsListener, error) {
+func monitorSettings(addr, token, adminToken string, admin gateway.AdminConfig) (*metricsListener, error) {
 	if addr == "" {
 		return nil, nil
 	}
-	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || token == adminToken {
+	if len(token) < 32 || strings.ContainsAny(token, " \t\r\n") || isAdminSecret(token, adminToken, admin) {
 		return nil, errors.New("GATEWAY_METRICS_ADDR requires a distinct GATEWAY_METRICS_TOKEN of at least 32 bytes without spaces")
 	}
 	return &metricsListener{addr: addr, hash: sha256.Sum256([]byte(token))}, nil
+}
+
+func isAdminSecret(token, adminToken string, admin gateway.AdminConfig) bool {
+	if token == adminToken || admin.OIDC != nil && token == admin.OIDC.ClientSecret {
+		return true
+	}
+	for _, credential := range admin.BootstrapTokens {
+		if token == credential.Token {
+			return true
+		}
+	}
+	for _, emergency := range admin.EmergencyTokens {
+		if token == emergency {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *metricsListener) server(metrics http.Handler) *http.Server {

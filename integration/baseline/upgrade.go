@@ -42,6 +42,7 @@ type upgradeResult struct {
 	SmallMaxClaimGapMS   float64                          `json:"mixed_small_max_claim_gap_ms"`
 	DataCrossRead        bool                             `json:"old_and_new_data_cross_read"`
 	MetricsVerified      bool                             `json:"metrics_verified"`
+	ExportBacklogEvents  int64                            `json:"export_backlog_events"`
 	HTTP                 map[string]map[string]*httpStats `json:"http"`
 }
 
@@ -184,16 +185,34 @@ func (a *api) verifyMetrics(ctx context.Context, secrets ...string) error {
 			return fmt.Errorf("missing or invalid metric %s", metric)
 		}
 	}
-	if value, found := metricValue(body, "corgi_gateway_export_backlog_available"); !found || value != 0 ||
-		strings.Contains(body, "corgi_gateway_export_backlog_events") {
-		return errors.New("unwired export backlog must be reported as unavailable")
-	}
 	for _, secret := range append(secrets, adminToken, metricsToken, modelCredential, "baseline-consumer") {
 		if secret != "" && strings.Contains(body, secret) {
 			return errors.New("metrics included a fixture identifier or credential")
 		}
 	}
 	return nil
+}
+
+func (a *api) verifyExportBacklog(ctx context.Context, db *sql.DB) (int64, error) {
+	// Use an isolated fixture checkpoint scoped to the old and new model
+	// history. The focused PostgreSQL test covers the E3 authorization/ACK API.
+	if _, err := db.ExecContext(ctx, `INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor)
+		VALUES ('ea4-checkpoint',$1,$2,'{"action":"task.create"}','ea4-cursor')`, recoveryProject, workspace); err != nil {
+		return 0, err
+	}
+	body, err := a.scrape(ctx, metricsToken, http.StatusOK)
+	if err != nil {
+		return 0, err
+	}
+	available, found := metricValue(body, "corgi_gateway_export_backlog_available")
+	if !found || available != 1 {
+		return 0, errors.New("candidate export backlog is unavailable")
+	}
+	events, found := metricValue(body, "corgi_gateway_export_backlog_events")
+	if !found || events != 2 || strings.Contains(body, "ea4-checkpoint") || strings.Contains(body, "ea4-cursor") {
+		return 0, errors.New("candidate did not expose the expected two pending deliveries without checkpoint identifiers")
+	}
+	return int64(events), nil
 }
 
 func (a *api) checkUpgrade(ctx context.Context, db *sql.DB, result *upgradeResult, end time.Time) error {

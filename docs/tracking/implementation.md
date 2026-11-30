@@ -83,6 +83,54 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | 部署拓撲、預期 Project／Workspace 數、尖峰流量、容量與延遲門檻、值班調查目標 | 平台、SRE、宿主 | 待簽認 |
 | 復原目標 RPO／RTO、備份及金鑰備援流程 | 平台、資安、SRE | 待簽認 |
 
+### 各波合併與驗收
+
+原始 `develop` 為 `e196bad718728ba3dfe45f093ad5b8ee587ee5d9`，規劃基線為 `4472eac242b376f3e8f1c99ea80552d1b5e37ebd`。各波合入 `feature/enterprise-agent-gateway` 後驗收。以下結果來自本機隔離環境與合成資料。
+
+| 工作 | 來源提交 | Feature 合併提交 | 驗收結果 |
+| --- | --- | --- | --- |
+| E0 契約 | `a93e77c6b4b1927321f2c1f5ff8b94b4edfdd687`（t15w） | `247b5d5feeb0d71c59936320aa6ceee34efb8ef7` | 管理路由矩陣、版本與事件 fixture、PostgreSQL race 回歸通過。 |
+| E0 容量基線 | `4aac0f6299c1bd40327c080e3abc121cbb6051da`（t15x） | `38ae7d1c23d13e046fcd3ce4b33bec4961333803` | 單／雙實例量測、PostgreSQL race 及離線 A2／A4 整合通過。試行門檻待實機簽認。 |
+| E1 身分 | `f89ef2241e1c524963bc5a21e37a633c948284f0`（t160） | `84ae6c09be02d7c3f65a409f64f35f43163579e0` | 隔離 EA1 身分、作用域與憑證測試通過。PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
+| E2 發布 | `6fbb2c567302543529bfdfeba2f22cfc18b3c356`（t163） | `fd8d35a6492d99e3ef6d6788436fb522065e671a`，相容修正 `a05189095043d7d137dc2e6f9833a4b5505a33c9` | 隔離 EA2、PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
+
+規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
+
+#### E0 容量量測
+
+t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Linux arm64、Go 1.23.12、PostgreSQL 16.16，runner 可用 15 CPU。兩次皆使用以下負載。 [容量量測指南](../guides/enterprise-capacity-baseline.md)
+
+```sh
+./integration/baseline/run.sh 1 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+./integration/baseline/run.sh 2 -duration 4s -large-rate 16 -small-rate 2 \
+  -workers 2 -work-time 200ms -drain-timeout 15s
+```
+
+| 指標 | 單實例 | 雙實例 |
+| --- | ---: | ---: |
+| 大／小 Project 成功件數 | 64／8 | 64／8 |
+| 負載任務入帳筆數 | 72 | 72 |
+| 領件 API p95（ms） | 26.17 | 28.20 |
+| 大／小 Project 佇列 p95（ms，含排空） | 4,110.04／3,943.70 | 4,268.17／3,889.33 |
+| 大 Project 積壓時小 Project 領件數 | 3 | 4 |
+| API 錯誤／租約逾期 | 0／0 | 0／0 |
+| 續租探測成功數 | 3／3 | 3／3 |
+
+雙實例以另一台重送同一筆探測任務完成請求，該任務維持一筆結算。值班調查耗時、RPO／RTO 與現場容量門檻留待 EA4 演練及正式簽認。
+
+#### E1 身分驗收
+
+在隔離 PostgreSQL 16 上執行 `go test -race -count=1 ./...`，以 Playwright 和本機 Chrome 實際完成 `/` 與 `/corgi/` 的合成 OIDC 回呼、原 hash 深連結、同名 Workspace 隔離及登出。資料庫案例另驗證簽發者與受眾、有效期、未核准群組、內嵌身分、緊急會話、Gateway 撤權和憑證重疊輪替。遷移 `009` 套用後由舊 Gateway 新增的節點可向新版認證，撤銷及到期的憑證回 401，在途呼叫完成對帳。[身分契約](../../contracts/http-v1.md#管理登入與設定)
+
+套用 Gateway 撤權後，下一次存取即拒絕。IdP 群組變動在下次登入載入。正式 IdP、群組對應以及外部 IdP 撤權時效待實機簽認。匯出與管理台的整合證據登記於 E3 與 U1。
+
+#### E2 發布驗收
+
+以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA2' -count=1`。兩個 Gateway 實例並行編輯同一草稿，拒絕過期版本與作者自核。發布及回復後，三筆送件分別保留 Agent 版本 1、2、3，固定任務費率以 TWD 最小單位入帳 125、175、125。涵蓋分配治理、領域資料遮蔽、既有 Agent ID 及 A2A／MCP 客戶端。[發布契約](../../contracts/http-v1.md#配置治理與版本)
+
+管理台回歸發現建立公司 Agent 的 v1 回應新增了 `revision`。建立及修改入口在 `a051890` 恢復原回應格式，版本查詢照常，Go race、Chrome smoke 與離線 A2／A4 重跑通過。治理試行範圍以及歷史保存與回復窗口待實機簽認。
+
 ### 初版重新發佈紀錄
 
-2026-11-30，lab-masa 已部署初版提交 `e196bad718728ba3dfe45f093ad5b8ee587ee5d9`，映像 `corgi:lab-e196bad71872`。容器為 healthy，由工作站驗證 TLS，管理台與健康端點皆回 HTTP 200，健康內容為 `{"status":"ok"}`。備份位於 `/nfs/var/corgi/backups/20261130T094606Z.JmyxlU43`。本次驗證涵蓋發佈與入口，未送出真實模型任務；E0–E7、U1 為後續規劃。
+2026-11-30，lab-masa 已部署初版提交 `e196bad718728ba3dfe45f093ad5b8ee587ee5d9`，映像 `corgi:lab-e196bad71872`。容器為 healthy，由工作站驗證 TLS，管理台與健康端點皆回 HTTP 200，健康內容為 `{"status":"ok"}`。備份位於 `/nfs/var/corgi/backups/20261130T094606Z.JmyxlU43`。當時驗證涵蓋發布與入口，企業版演練另見各波驗收紀錄。

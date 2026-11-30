@@ -218,6 +218,7 @@ type modelDispatch struct {
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 	var call modelCall
 	var dispatch *modelDispatch
+	var actor principal
 	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
 		if err := decode(r, &call, false); err != nil {
 			return reply{}, err
@@ -225,18 +226,26 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		var out reply
 		var err error
 		out, dispatch, err = op.prepareModel(call)
+		actor = op.actor
 		return out, err
 	})
 	if err == nil && dispatch != nil {
+		started := time.Now()
 		response, succeeded := g.invokeModel(r.Context(), dispatch)
+		elapsed := time.Since(started).Milliseconds()
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 		defer cancel()
-		out, err = g.execute(r.Clone(ctx), roleNode, "model.result", func(op *operation) (reply, error) {
+		// Reconcile the request already authorized and sent to the provider,
+		// even if the node rotates or loses the credential during that call.
+		out, err = g.execute(r.Clone(ctx), "", "model.result", func(op *operation) (reply, error) {
+			op.actor = actor
+			op.event.Actor = &actor.Actor
+			op.event.NodeID, op.event.CredentialID = actor.nodeID, actor.credentialID
 			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 			if err != nil {
 				return reply{}, err
 			}
-			if err := op.runningAttempt(a, t); err != nil {
+			if err := op.checkAttemptPolicy(a, t); err != nil {
 				return reply{}, err
 			}
 			status := modelFailed
@@ -248,6 +257,7 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 				return reply{}, err
 			}
 			op.event.Outcome = status
+			op.taskEvent.durationMS = &elapsed
 			if !succeeded {
 				return respond(errModelProvider.status, map[string]*apiError{"error": errModelProvider}), nil
 			}
@@ -271,7 +281,7 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if err != nil {
 		return reply{}, nil, err
 	}
-	if err := op.runningAttempt(a, t); err != nil {
+	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return reply{}, nil, err
 	}
 	input, err := canonicalJSON(call.Request)
@@ -323,6 +333,7 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if err := op.recordModelCall(a.ID, call.RequestID, hash, modelPending); err != nil {
 		return reply{}, nil, err
 	}
+	op.taskEvent.reason = "reserved"
 	return reply{}, &dispatch, nil
 }
 

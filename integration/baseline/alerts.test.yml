@@ -1,0 +1,45 @@
+rule_files:
+  - ../../deploy/enterprise-e4-alerts.example.yml
+evaluation_interval: 30s
+tests:
+  - name: shared queue and scoped export create and clear alerts
+    interval: 30s
+    input_series:
+      - series: 'corgi_gateway_queue_oldest_wait_seconds{job="corgi-gateway",instance="gateway-1"}'
+        values: '45x7 0x4'
+      - series: 'corgi_gateway_queue_oldest_wait_seconds{job="corgi-gateway",instance="gateway-2"}'
+        values: '45x7 0x4'
+      - series: 'corgi_gateway_lease_issued_total{job="corgi-gateway",instance="gateway-1",kind="task"}'
+        values: '0+1x12'
+      - series: 'corgi_gateway_export_backlog_available{job="corgi-gateway",instance="gateway-1"}'
+        values: '1x7 0x4'
+      - series: 'corgi_gateway_export_backlog_events{job="corgi-gateway",instance="gateway-1"}'
+        values: '1001x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CorgiQueueOldestWait
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: CorgiQueueOldestWait
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 佇列最老任務等待超過 30 秒}
+      - eval_time: 3m
+        alertname: CorgiDispatchStalled
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 有任務積壓且派工速率低於每秒 0.1 件}
+      - eval_time: 3m
+        alertname: CorgiExportBacklog
+        exp_alerts:
+          - exp_labels: {job: corgi-gateway, severity: warning}
+            exp_annotations: {summary: 可觀測的稽核外送積壓超過 1000 件}
+      - eval_time: 5m
+        alertname: CorgiQueueOldestWait
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: CorgiDispatchStalled
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: CorgiExportBacklog
+        exp_alerts: []
