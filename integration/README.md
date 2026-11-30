@@ -1,6 +1,6 @@
 # N6 跨元件驗收
 
-這套驗收以真實 Gateway、PostgreSQL、內建 Worker 與外部 Worker MCP 轉接器，重跑 [A2 節點直連](../contracts/agent-nodes-v1.md#舊節點升級與契約案例)及 [A4 外部 Worker](../contracts/worker-mcp-v1.md#錯誤與驗收範例)。模型供應商與領域服務使用本機 fixture。所有識別與憑證皆在測試環境中建立或設定。
+這套驗收以真實 Gateway、PostgreSQL、內建 Worker 與外部 Worker MCP 轉接器，重跑 A2 節點直連及 A4 外部 Worker。平台管理者在 fixture 中建立並分配公司 Agent，HTTP 與 A2A 消費端以 Workspace 的 Project key 及原使用者送件。模型供應商與領域服務使用本機 fixture。所有識別與憑證皆在測試環境中建立或設定。[A2 節點直連](../contracts/agent-nodes-v1.md#舊節點升級與契約案例) · [A4 外部 Worker](../contracts/worker-mcp-v1.md#錯誤與驗收範例)
 
 ## 執行
 
@@ -26,14 +26,15 @@ bash -n integration/run.sh
 
 ## 驗收內容
 
-Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼叫正式的 `gateway.Open` 並套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。Worker 與 MCP 轉接器各由部署用的執行檔啟動。驗收環境使用一秒心跳、五秒租約。
+Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 呼叫正式的 `gateway.Open` 並套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。Worker 與 MCP 轉接器各由部署用的執行檔啟動。A4 的費率斷言透過 PostgreSQL socket 讀取測試資料庫的入帳紀錄。驗收環境使用一秒心跳、五秒租約。
 
 | 案例 | 驗收證據 |
 | --- | --- |
 | A2 離線 Gateway | Runner 能連到假 provider，Gateway 從自己的網路命名空間探測同一位址時失敗。實際節點以 `node_direct` 完成任務，provider 收到一次請求，以實收位元組的 SHA-256 查得同 attempt 的已結算收據，任務擁有者可透過 `result_ref` 讀取領域結果。 |
 | A2 就緒隔離與中斷 | 用同一節點身分重啟並移除任務 Project 的本機模型，另一個 Project 保有同名就緒模型。實際 claim 回 `204`，任務維持 `queued`／`model_not_ready`。恢復本機模型後，讓 provider 在收到請求後中斷連線，核對 `unknown` 或 `failed` 收據、無 Gateway 模型呼叫與無新結果。 |
-| A4 完成、越權與重送 | 以 MCP stdio 報到、領件、呼叫授權的領域工具，再提交結果。領域服務透過 Gateway 消費 grant，另驗未授權工具、其他 attempt 及自訂 Workspace 不會觸發回呼。依序丟棄已提交的 claim、結果回呼與 finish 回應，確認只有一個 attempt、一次領域結果寫入，任務擁有者仍可讀取結果。 |
-| A4 無件、取消與過期 | 只有受管模型或其他 Workspace 的任務時取得 `empty`。取消後晚到的成功提交回 `stale_lease`，確認停止後可回收席位。對結果未知的領域工具模擬 Gateway 斷線，原租約過期後成功提交遭拒，MCP 斷線及轉接器重啟後仍保留席位。 |
+| A2 設定覆寫與節點替換 | HTTP 拒絕舊送件格式、額外執行欄位及未分配的 Agent。兩個 A2A 路徑都拒絕執行覆寫，並將合法請求解析成同一個 Agent 任務。更換節點後，重送原請求仍取回原任務，同一 Agent 的新任務由替換節點完成。 |
+| A4 完成、越權與重送 | 以 MCP stdio 報到、領件、呼叫授權的領域工具，再提交結果。領域服務透過 Gateway 消費 grant，另驗未授權工具、其他 attempt 及自訂 Workspace 不會觸發回呼。依序丟棄已提交的 claim、結果回呼與 finish 回應，確認只有一個 attempt、一次領域結果寫入，任務擁有者仍可讀取結果。領件後改價，完成及重送後仍只按原費率入帳一次。 |
+| A4 無件、失敗、取消與過期 | 只有受管模型或其他 Workspace 的任務時取得 `empty`。失敗及取消任務產生零筆費用。取消後晚到的成功提交回 `stale_lease`，確認停止後可回收席位。對結果未知的領域工具模擬 Gateway 斷線，原租約過期後成功提交遭拒，MCP 斷線及轉接器重啟後仍保留席位。 |
 
 ## 實機結果
 
