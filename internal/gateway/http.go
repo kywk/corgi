@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 type apiError struct {
@@ -146,6 +148,9 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		out, err := handle(r)
 		if err != nil {
+			if canceledRequest(r.Context(), err) {
+				return
+			}
 			var fault *apiError
 			if !errors.As(err, &fault) {
 				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
@@ -156,6 +161,18 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 		}
 		writeReply(w, out)
 	}
+}
+
+func canceledRequest(ctx context.Context, err error) bool {
+	if ctx.Err() != context.Canceled {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, sql.ErrTxDone) {
+		return true
+	}
+	// PostgreSQL also uses query_canceled for server-side interruption.
+	var queryErr *pq.Error
+	return errors.As(err, &queryErr) && queryErr.Code.Name() == "query_canceled"
 }
 
 func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint) (reply, error) {

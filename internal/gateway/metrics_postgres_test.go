@@ -9,6 +9,108 @@ import (
 	"time"
 )
 
+func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
+	f := newPostgresFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	g, err := OpenWithMetrics(ctx, f.config, AdminConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+
+	var tableOID int
+	if err := g.db.QueryRowContext(ctx, `SELECT 'gateway_projects'::regclass::oid`).Scan(&tableOID); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := g.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err := lock.ExecContext(ctx, `LOCK TABLE gateway_projects IN ACCESS EXCLUSIVE MODE`); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(requestContext context.Context) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/admin/projects?view=menu", nil).WithContext(requestContext)
+		r.Header.Set("Authorization", "Bearer "+testAdmin)
+		w := httptest.NewRecorder()
+		g.ServeHTTP(w, r)
+		return w
+	}
+	waitForBlockedRead := func(t *testing.T) int {
+		t.Helper()
+		for {
+			var pid int
+			if err := g.db.QueryRowContext(ctx, `SELECT COALESCE(min(pid), 0) FROM pg_locks
+				WHERE relation=$1 AND NOT granted`, tableOID).Scan(&pid); err != nil {
+				t.Fatal(err)
+			}
+			if pid != 0 {
+				return pid
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	blockedRead := func(t *testing.T, interrupt func(pid int, cancelRequest context.CancelFunc)) *httptest.ResponseRecorder {
+		t.Helper()
+		requestContext, cancelRequest := context.WithCancel(ctx)
+		defer cancelRequest()
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- read(requestContext) }()
+		interrupt(waitForBlockedRead(t), cancelRequest)
+		select {
+		case response := <-done:
+			return response
+		case <-ctx.Done():
+			t.Fatal("Gateway did not finish the interrupted request")
+			return nil
+		}
+	}
+	t.Run("canceled before database checkout", func(t *testing.T) {
+		requestContext, cancelRequest := context.WithCancel(ctx)
+		cancelRequest()
+		if read(requestContext).Body.Len() != 0 {
+			t.Error("canceled request wrote an HTTP error body")
+		}
+	})
+	t.Run("caller disconnect", func(t *testing.T) {
+		response := blockedRead(t, func(_ int, cancelRequest context.CancelFunc) { cancelRequest() })
+		if response.Body.Len() != 0 {
+			t.Error("canceled request wrote an HTTP error body")
+		}
+	})
+	t.Run("database cancels query for active caller", func(t *testing.T) {
+		response := blockedRead(t, func(pid int, _ context.CancelFunc) {
+			var canceled bool
+			if err := g.db.QueryRowContext(ctx, `SELECT pg_cancel_backend($1)`, pid).Scan(&canceled); err != nil || !canceled {
+				t.Fatalf("cancel the blocked PostgreSQL statement: %t (%v)", canceled, err)
+			}
+		})
+		if response.Code != http.StatusInternalServerError || !strings.Contains(response.Body.String(), `"code":"internal_error"`) {
+			t.Errorf("database failure returned status %d", response.Code)
+		}
+	})
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	if response := read(ctx); response.Code != http.StatusOK {
+		t.Errorf("retry after releasing the lock returned status %d", response.Code)
+	}
+	var metrics metricText
+	g.metrics.writeProcessMetrics(&metrics)
+	for _, sample := range []string{
+		`corgi_gateway_http_requests_total{route="GET /v1/admin/projects",status_class="2xx"} 1`,
+		`corgi_gateway_http_requests_total{route="GET /v1/admin/projects",status_class="5xx"} 1`,
+		`corgi_gateway_http_request_duration_seconds_count{route="GET /v1/admin/projects"} 2`,
+	} {
+		if !strings.Contains(metrics.String(), "\n"+sample+"\n") {
+			t.Errorf("metrics omitted %s", sample)
+		}
+	}
+}
+
 func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 30 * time.Second
