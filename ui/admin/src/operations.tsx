@@ -12,6 +12,7 @@ export const taskReasons: Record<string, string> = {
   project_concurrency_exhausted: 'Project 已達併行上限。',
   model_not_ready: '等待模型憑證與節點就緒。',
   model_budget_exhausted: 'Project 模型請求額度已用完。',
+  model_cost_route_unavailable: '等待符合 Project 成本預算的受管模型路由。',
   cancelled: '任務已取消。',
   policy_revoked: 'Project 政策已撤銷此任務的授權。',
   lease_expired: '執行租約已逾時。',

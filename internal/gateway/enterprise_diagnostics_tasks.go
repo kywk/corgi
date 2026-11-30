@@ -112,6 +112,13 @@ func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecisi
 	if err := v.loadSchedulingNodes(op); err != nil {
 		return result, err
 	}
+	if v.hardCost == nil {
+		hard, err := op.hasHardCostBudget(p.ID)
+		if err != nil {
+			return result, err
+		}
+		v.hardCost = &hard
+	}
 	model := v.models[t.ModelID]
 	result.reason = reasonNoNode
 	configurationBlocked, readinessBlocked := 0, 0
@@ -132,6 +139,16 @@ func (v *taskViewProject) queueDecision(op *operation, t taskState) (queueDecisi
 				blockedNode = node
 			} else {
 				configurationBlocked++
+			}
+			continue
+		}
+		costEligible, err := op.costRouteEligible(p.ID, t.ModelID, model.version, node, *v.hardCost)
+		if err != nil {
+			return result, err
+		}
+		if !costEligible {
+			if result.reason == reasonNoNode {
+				result.reason = errCostRoute.Code
 			}
 			continue
 		}

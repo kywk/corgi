@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$`)
@@ -205,29 +207,32 @@ func (c *NodeClient) GrantTool(ctx context.Context, lease Lease, callID, toolID 
 	return grant, err
 }
 
-func (c *NodeClient) attempt(ctx context.Context, lease Lease, endpoint string, body, result any) error {
+func (c *NodeClient) attempt(ctx context.Context, lease Lease, endpoint string, body, result any, headers ...func(*http.Request)) error {
 	if !identifier.MatchString(lease.AttemptID) || lease.LeaseVersion < 1 {
 		return errors.New("invalid attempt lease")
 	}
-	_, err := c.post(ctx, "/attempts/"+url.PathEscape(lease.AttemptID)+endpoint, body, result)
+	_, err := c.post(ctx, "/attempts/"+url.PathEscape(lease.AttemptID)+endpoint, body, result, headers...)
 	return err
 }
 
-func (c *NodeClient) post(ctx context.Context, path string, body, result any) (int, error) {
+func (c *NodeClient) post(ctx context.Context, path string, body, result any, headers ...func(*http.Request)) (int, error) {
 	timeout := 5 * time.Second
 	if strings.HasSuffix(path, "/model") {
 		timeout = 65 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	status, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result)
+	headers = append(headers, func(req *http.Request) {
+		req.Header.Set(modelmeter.AccountingHeader, "1")
+	})
+	status, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result, headers...)
 	if status == http.StatusNoContent && path != "/claim" {
 		return status, errors.New("unexpected empty Gateway response")
 	}
 	return status, err
 }
 
-func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any) (int, error) {
+func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any, headers ...func(*http.Request)) (int, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, fmt.Errorf("encode Gateway request: %w", err)
@@ -241,6 +246,9 @@ func postGateway(ctx context.Context, client *http.Client, endpoint, token, user
 		req.Header.Set("X-Gateway-User-ID", userID)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for _, configure := range headers {
+		configure(req)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err

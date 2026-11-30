@@ -11,6 +11,7 @@ import { ProjectAgents } from '../project-agents';
 import { ProjectPage, ProjectsPage } from '../projects';
 import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminPage, AdminRoute } from '../routes';
+import { CostPage } from './costs';
 import { AuditSearchPage, DiagnosticsPage } from './diagnostics';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabels, sessionKey, taskRoles } from './model';
 import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace } from './model';
@@ -22,7 +23,7 @@ type MenuPage = Exclude<AdminPage, 'scope'>;
 const menu: readonly { label: string; pages: readonly (readonly [MenuPage, string])[] }[] = [
   { label: '治理', pages: [['projects', 'Projects'], ['company-agents', '公司 Agent']] },
   { label: '維運', pages: [['nodes', '執行節點'], ['tasks', 'Agent 任務']] },
-  { label: '查證', pages: [['audit', '稽核紀錄']] },
+  { label: '查證', pages: [['audit', '稽核紀錄'], ['costs', '成本與預算']] },
 ] as const;
 
 const roles = Object.keys(roleLabels) as AdminRole[];
@@ -32,7 +33,8 @@ function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope)
     case 'scope': return true;
     case 'company-agents':
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
-    case 'projects': return canList(session.grants, managementRoles, scope);
+    case 'projects':
+    case 'costs': return canList(session.grants, managementRoles, scope);
     case 'tasks': return canList(session.grants, taskRoles, scope);
     case 'audit': return canList(session.grants, auditRoles, scope);
   }
@@ -226,6 +228,9 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     (!fullProject || (route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
+  if (route.page === 'costs') return resources.costs
+    ? <CostPage read={resources.costs} route={route} scope={scope} onAccessLost={onAccessLost} />
+    : <EmptyState title="目前無成本資料" />;
   if (route.page === 'tasks') return <DiagnosticsPage resources={resources} route={route} scope={scope}
     policyAccess={projectId => hasGrant(session.grants, managementRoles, { project_id: projectId })} onAccessLost={onAccessLost} />;
   if (route.page === 'audit') {

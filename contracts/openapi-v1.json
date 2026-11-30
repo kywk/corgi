@@ -325,7 +325,8 @@
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
-        }
+        },
+        "parameters": [{"$ref": "#/components/parameters/ModelAccountingHeader"}]
       }
     },
     "/v1/nodes/{node_id}/heartbeat": {
@@ -368,7 +369,8 @@
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/InvalidState"},
           "500": {"$ref": "#/components/responses/InternalError"}
-        }
+        },
+        "parameters": [{"$ref": "#/components/parameters/ModelAccountingHeader"}]
       }
     },
     "/v1/nodes/{node_id}/claim": {
@@ -427,7 +429,8 @@
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/AttemptInteractionConflict"},
           "500": {"$ref": "#/components/responses/InternalError"}
-        }
+        },
+        "parameters": [{"$ref": "#/components/parameters/ModelAccountingHeader"}]
       }
     },
     "/v1/nodes/{node_id}/attempts/{attempt_id}/tool-grants": {
@@ -482,7 +485,7 @@
         "tags": ["執行節點"],
         "summary": "呼叫 Gateway 受管模型",
         "operationId": "callModel",
-        "description": "限綁定 gateway 路由的受管 attempt。Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。",
+        "description": "限綁定 gateway 路由的受管 attempt。Gateway 以設定的模型名稱與憑證送出單一非串流 completion，依 attempt 與 request_id 去重。已放行的供應商請求會計入額度，包含供應商失敗的請求。工具執行須透過工具授權流程。 價目啟用時先預留最壞成本，核發許可後送出。可能已送出的逾時與未回報用量保留原預留待對帳。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -509,7 +512,7 @@
           },
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "401": {"$ref": "#/components/responses/Unauthenticated"},
-          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "403": {"$ref": "#/components/responses/ManagedModelForbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/ModelCallConflict"},
           "500": {"$ref": "#/components/responses/InternalError"},
@@ -524,9 +527,9 @@
       ],
       "post": {
         "tags": ["執行節點"],
-        "summary": "放行一次節點直連模型請求",
+        "summary": "預留節點直連模型請求",
         "operationId": "reserveModelCall",
-        "description": "限綁定 node_direct 路由的受管 attempt。初次放行扣一次額度並回傳送出時限，dispatch 欄位為 true。以相同 ID 與摘要重送可在租約結束後查詢收據。",
+        "description": "限 node_direct 路由。v1 首次預留同時回 dispatch:true。支援帳務的節點帶版本標頭，獲得 accounting_version:1 時改用 /start 取得一次性許可。相同 ID 和摘要重送只讀既有收據。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -540,7 +543,7 @@
         },
         "responses": {
           "200": {
-            "description": "直連放行或既有收據狀態。",
+            "description": "直連預留、v1 放行或既有收據狀態。",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -553,11 +556,15 @@
           },
           "400": {"$ref": "#/components/responses/InvalidRequest"},
           "401": {"$ref": "#/components/responses/Unauthenticated"},
-          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "403": {"$ref": "#/components/responses/ManagedModelForbidden"},
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/ModelReserveConflict"},
           "500": {"$ref": "#/components/responses/InternalError"}
-        }
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/ModelAccountingHeader"},
+          {"$ref": "#/components/parameters/ModelBindingHeader"}
+        ]
       }
     },
     "/v1/nodes/{node_id}/attempts/{attempt_id}/model/settle": {
@@ -569,7 +576,7 @@
         "tags": ["執行節點"],
         "summary": "結算節點直連模型收據",
         "operationId": "settleModelCall",
-        "description": "節點可用原租約版本結算已放行的直連呼叫，包含取消或過期後的對帳。相同終態重送回原收據，變更終態回 idempotency_conflict。",
+        "description": "使用原租約及 request_id 對帳。已知的用量事實保持不變，新證據可補充未知結果或缺少的 token。新版可回報有證據的 not_sent，可能已送出或缺少用量時保留原週期。",
         "security": [
           {"NodeBearer": []}
         ],
@@ -583,7 +590,7 @@
         },
         "responses": {
           "200": {
-            "description": "已結算的直連收據。",
+            "description": "該次對帳的原請求識別與回報狀態。",
             "headers": {
               "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
               "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -600,7 +607,8 @@
           "404": {"$ref": "#/components/responses/NotFound"},
           "409": {"$ref": "#/components/responses/AttemptInteractionConflict"},
           "500": {"$ref": "#/components/responses/InternalError"}
-        }
+        },
+        "parameters": [{"$ref": "#/components/parameters/ModelAccountingHeader"}]
       }
     },
     "/v1/nodes/{node_id}/attempts/{attempt_id}/finish": {
@@ -2873,6 +2881,186 @@
         }
       }
     },
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/model/start": {
+      "parameters": [{"$ref": "#/components/parameters/NodeId"}, {"$ref": "#/components/parameters/AttemptId"}],
+      "post": {
+        "tags": ["執行節點"],
+        "summary": "核發一次性直連送出許可",
+        "operationId": "startModelCall",
+        "description": "使用預留識別與實際送出的 JSON 摘要。僅首次提交有效租約的許可回 dispatch:true。重送、取消及過期釋放只回收據。",
+        "security": [{"NodeBearer": []}],
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Gateway-Model-Accounting",
+            "required": true,
+            "schema": {"type": "string", "const": "1"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StartModelCallRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "一次性許可或既有收據。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReserveModelCallResponse"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ManagedModelForbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ModelReserveConflict"}
+        }
+      }
+    },
+    "/v1/admin/costs": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["任務與稽核管理"],
+        "summary": "查詢授權範圍的成本、用量與預算",
+        "operationId": "listCosts",
+        "description": "先按有效 Project／Workspace 授權過濾明細與彙總。Project 警示僅供具整個 Project 授權的管理者於 Project 檢視讀取。預設取 UTC 當月。",
+        "security": [{"ProjectAdminBearer": []}, {"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/ProjectFilter"},
+          {"$ref": "#/components/parameters/AdminWorkspaceFilter"},
+          {"in": "query", "name": "task_id", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"in": "query", "name": "currency", "schema": {"$ref": "#/components/schemas/CostCurrency"}},
+          {
+            "in": "query",
+            "name": "from",
+            "description": "起始時間，含邊界。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "description": "結束時間，不含邊界。",
+            "schema": {"$ref": "#/components/schemas/Timestamp"}
+          },
+          {"in": "query", "name": "limit", "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+          {"in": "query", "name": "offset", "schema": {"type": "integer", "minimum": 0, "maximum": 1000000000}}
+        ],
+        "responses": {
+          "200": {
+            "description": "逐筆明細、按幣別彙總及目前週期的預算警示。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/AdminCostPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/models/{model_id}/prices": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/ModelId"}
+      ],
+      "post": {
+        "tags": ["Project 管理"],
+        "summary": "登錄不可變的模型價目",
+        "description": "生效時間與模型版本綁定核准的 provider／model。相同版本與內容可重送。",
+        "operationId": "createModelPrice",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagedModelPrice"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "登錄不可變的模型價目。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ManagedModelPrice"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ModelAccountingConflict"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/cost-budgets/{currency}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"in": "path", "required": true, "name": "currency", "schema": {"$ref": "#/components/schemas/CostCurrency"}}
+      ],
+      "put": {
+        "tags": ["Project 管理"],
+        "summary": "設定 Project 的週期預算",
+        "description": "按 Project 與幣別設定 UTC 週期、影子或硬上限及警示門檻。",
+        "operationId": "putCostBudget",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectCostBudget"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "設定 Project 的週期預算。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectCostBudget"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/cost-reconciliations": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}, {"$ref": "#/components/parameters/ProjectId"}],
+      "post": {
+        "tags": ["Project 管理"],
+        "summary": "以原路由嘗試識別對帳",
+        "description": "只使用可核實的證據。未知曾送出及未回報用量保留原預留。",
+        "operationId": "reconcileProjectModel",
+        "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectModelReconciliationRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "以原路由嘗試識別對帳。",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ProjectModelReconciliation"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ModelAccountingConflict"}
+        }
+      }
+    },
     "/v1/admin/tasks": {
       "parameters": [
         {"$ref": "#/components/parameters/AdminOrigin"}
@@ -3304,6 +3492,18 @@
         "required": true,
         "description": "外部資源租約 ID。",
         "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "ModelAccountingHeader": {
+        "in": "header",
+        "name": "X-Gateway-Model-Accounting",
+        "description": "設定為 1 宣告支援分階段受管模型帳務。",
+        "schema": {"type": "string", "const": "1"}
+      },
+      "ModelBindingHeader": {
+        "in": "header",
+        "name": "X-Gateway-Model-Binding-SHA256",
+        "description": "直連已核准端點字串、換行及供應商模型名稱之 SHA-256。",
+        "schema": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
       },
       "NodeId": {
         "name": "node_id",
@@ -3830,7 +4030,7 @@
         }
       },
       "ModelCallConflict": {
-        "description": "冪等內容不符、租約失效、模型請求額度用盡，或相同請求仍在處理中。",
+        "description": "冪等內容不符、租約失效、模型請求額度用盡，或相同請求仍在處理中，或 Project 幣別成本額度不足。",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -3845,7 +4045,14 @@
                     "error": {
                       "properties": {
                         "code": {
-                          "enum": ["idempotency_conflict", "stale_lease", "model_budget_exhausted", "model_request_pending"]
+                          "enum": [
+                            "idempotency_conflict",
+                            "stale_lease",
+                            "model_budget_exhausted",
+                            "model_request_pending",
+                            "model_cost_budget_exhausted",
+                            "invalid_state"
+                          ]
                         }
                       }
                     }
@@ -3856,8 +4063,46 @@
           }
         }
       },
+      "ManagedModelForbidden": {
+        "description": "政策不允許操作或路由無法在硬上限下對帳。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {"error": {"properties": {"code": {"enum": ["forbidden", "policy_denied", "model_cost_route_unavailable"]}}}}
+                }
+              ]
+            }
+          }
+        }
+      },
+      "ModelAccountingConflict": {
+        "description": "版本、嘗試狀態或重送的證據發生衝突。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {"$ref": "#/components/schemas/Error"},
+                {
+                  "properties": {"error": {"properties": {"code": {"enum": ["version_conflict", "invalid_state", "idempotency_conflict"]}}}}
+                }
+              ]
+            }
+          }
+        }
+      },
       "ModelReserveConflict": {
-        "description": "同一請求 ID 的摘要不符、租約已失效，或模型請求額度用盡。",
+        "description": "同一請求 ID 的摘要不符、租約已失效，或模型請求額度用盡，或 Project 幣別成本額度不足。",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -3871,7 +4116,15 @@
                   "properties": {
                     "error": {
                       "properties": {
-                        "code": {"enum": ["idempotency_conflict", "stale_lease", "model_budget_exhausted"]}
+                        "code": {
+                          "enum": [
+                            "idempotency_conflict",
+                            "stale_lease",
+                            "model_budget_exhausted",
+                            "model_cost_budget_exhausted",
+                            "invalid_state"
+                          ]
+                        }
                       }
                     }
                   }
@@ -4136,6 +4389,7 @@
           "project_concurrency_exhausted",
           "model_not_ready",
           "model_budget_exhausted",
+          "model_cost_route_unavailable",
           "cancelled",
           "policy_revoked",
           "lease_expired",
@@ -4769,7 +5023,7 @@
             "minLength": 64,
             "maxLength": 64,
             "pattern": "^[0-9a-f]{64}$",
-            "description": "節點送往供應商的原始 JSON body 位元組之 SHA-256 十六進位摘要。"
+            "description": "v1 為實際送出的 JSON。帳務協定預留時為套用限制前的 JSON。"
           }
         }
       },
@@ -4787,7 +5041,12 @@
           "dispatch_before": {
             "$ref": "#/components/schemas/Timestamp",
             "description": "首次放行時的租約到期時間。"
-          }
+          },
+          "accounting_version": {"type": "integer", "const": 1},
+          "route_attempt": {"type": "integer", "const": 1},
+          "ledger_state": {"$ref": "#/components/schemas/ManagedModelLedgerState"},
+          "limits": {"$ref": "#/components/schemas/ManagedModelLimits"},
+          "dispatch_token": {"type": "string", "description": "新版首次取得送出許可時簽發，用於證明已核發但未送出。"}
         },
         "if": {"properties": {"dispatch": {"const": true}}},
         "then": {
@@ -4798,7 +5057,7 @@
       },
       "SettledModelStatus": {
         "type": "string",
-        "enum": ["succeeded", "failed", "unknown"]
+        "enum": ["succeeded", "failed", "unknown", "not_sent"]
       },
       "SettleModelCallRequest": {
         "type": "object",
@@ -4807,7 +5066,10 @@
         "properties": {
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "request_id": {"$ref": "#/components/schemas/Identifier"},
-          "status": {"$ref": "#/components/schemas/SettledModelStatus"}
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"},
+          "route_attempt": {"type": "integer", "const": 1},
+          "dispatch_token": {"type": "string"},
+          "usage": {"$ref": "#/components/schemas/ManagedModelUsage"}
         }
       },
       "SettleModelCallResponse": {
@@ -4817,6 +5079,223 @@
         "properties": {
           "request_id": {"$ref": "#/components/schemas/Identifier"},
           "status": {"$ref": "#/components/schemas/SettledModelStatus"}
+        }
+      },
+      "StartModelCallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["lease_version", "request_id", "request_sha256", "route_attempt"],
+        "properties": {
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_sha256": {"type": "string", "description": "實際送出的 JSON 位元組摘要。", "pattern": "^[0-9a-f]{64}$"},
+          "route_attempt": {"type": "integer", "const": 1}
+        }
+      },
+      "ManagedModelLimits": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["input_token_limit", "output_token_limit", "output_limit_field"],
+        "properties": {
+          "input_token_limit": {"type": "integer", "minimum": 1, "maximum": 10000000},
+          "output_token_limit": {"type": "integer", "minimum": 1, "maximum": 10000000},
+          "output_limit_field": {"type": "string", "enum": ["max_tokens", "max_completion_tokens"]}
+        }
+      },
+      "ManagedModelLedgerState": {"type": "string", "enum": ["reserved", "started", "pending", "settled", "released"]},
+      "ManagedModelUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "input_tokens": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "output_tokens": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "invalid": {"type": "boolean", "description": "供應商回報的資料有無法驗證或表示的 token。"}
+        }
+      },
+      "CostCurrency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+      "CostUnsigned": {"type": "string", "description": "精確的非負十進位整數。成本微單位為最小貨幣單位的百萬分之一。", "pattern": "^[0-9]+$"},
+      "ManagedModelPrice": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_version",
+          "model_route",
+          "version",
+          "effective_at",
+          "currency",
+          "input_micros_per_token",
+          "output_micros_per_token",
+          "input_token_limit",
+          "output_token_limit",
+          "output_limit_field"
+        ],
+        "properties": {
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_route": {"type": "string", "enum": ["gateway", "node_direct"]},
+          "version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "effective_at": {"$ref": "#/components/schemas/Timestamp"},
+          "currency": {"$ref": "#/components/schemas/CostCurrency"},
+          "input_micros_per_token": {"$ref": "#/components/schemas/CostUnsigned"},
+          "output_micros_per_token": {"$ref": "#/components/schemas/CostUnsigned"},
+          "input_token_limit": {"type": "integer", "minimum": 1, "maximum": 10000000},
+          "output_token_limit": {"type": "integer", "minimum": 1, "maximum": 10000000},
+          "output_limit_field": {"type": "string", "enum": ["max_tokens", "max_completion_tokens"]},
+          "binding_sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$"}
+        }
+      },
+      "ProjectCostBudget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["period", "mode", "warning_micros", "limit_micros"],
+        "properties": {
+          "period": {"type": "string", "enum": ["day", "month"]},
+          "mode": {"type": "string", "enum": ["shadow", "hard"]},
+          "warning_micros": {"$ref": "#/components/schemas/CostUnsigned"},
+          "limit_micros": {"$ref": "#/components/schemas/CostUnsigned"}
+        }
+      },
+      "ProjectModelReconciliation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["status", "ledger_state", "reason_code"],
+        "properties": {
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"},
+          "ledger_state": {"$ref": "#/components/schemas/ManagedModelLedgerState"},
+          "reason_code": {"type": "string"}
+        }
+      },
+      "ProjectModelReconciliationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["attempt_id", "request_id", "route_attempt", "route_key", "status"],
+        "properties": {
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "route_attempt": {"$ref": "#/components/schemas/PositiveInteger"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"$ref": "#/components/schemas/SettledModelStatus"},
+          "usage": {"$ref": "#/components/schemas/ManagedModelUsage"}
+        }
+      },
+      "AdminCostEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "at",
+          "at_basis",
+          "project_id",
+          "workspace_id",
+          "task_id",
+          "state",
+          "reason_code",
+          "currency",
+          "task_fee_minor",
+          "input_tokens",
+          "output_tokens",
+          "estimated_cost_micros",
+          "held_micros"
+        ],
+        "properties": {
+          "source": {"type": "string", "enum": ["task_fee", "managed_model", "legacy_model", "external"]},
+          "at": {"$ref": "#/components/schemas/Timestamp"},
+          "at_basis": {"type": "string", "enum": ["charged", "reserved", "attempt_claimed", "task_created"]},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "request_id": {"$ref": "#/components/schemas/Identifier"},
+          "route_attempt": {"$ref": "#/components/schemas/PositiveInteger"},
+          "route_key": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"type": "string"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "price_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "price_effective_at": {"$ref": "#/components/schemas/Timestamp"},
+          "period_start": {"$ref": "#/components/schemas/Timestamp"},
+          "period_end": {"$ref": "#/components/schemas/Timestamp"},
+          "state": {"type": "string", "enum": ["reserved", "started", "pending", "settled", "released", "unknown"]},
+          "outcome": {"type": "string", "enum": ["pending", "reserved", "succeeded", "failed", "unknown", "not_sent"]},
+          "reason_code": {"type": "string"},
+          "currency": {"anyOf": [{"$ref": "#/components/schemas/CostCurrency"}, {"type": "null"}]},
+          "task_fee_minor": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "input_tokens": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "output_tokens": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "estimated_cost_micros": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "held_micros": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]}
+        }
+      },
+      "AdminCostTotal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "successful_task_fees_minor",
+          "input_tokens",
+          "output_tokens",
+          "estimated_cost_micros",
+          "held_micros",
+          "unresolved_model_attempts",
+          "incomplete_usage_attempts",
+          "external_attempts"
+        ],
+        "properties": {
+          "currency": {"anyOf": [{"$ref": "#/components/schemas/CostCurrency"}, {"type": "null"}]},
+          "successful_task_fees_minor": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "input_tokens": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "output_tokens": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "estimated_cost_micros": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "held_micros": {"anyOf": [{"$ref": "#/components/schemas/CostUnsigned"}, {"type": "null"}]},
+          "unresolved_model_attempts": {"type": "integer", "minimum": 0},
+          "incomplete_usage_attempts": {"type": "integer", "minimum": 0},
+          "external_attempts": {"type": "integer", "minimum": 0}
+        }
+      },
+      "AdminCostBudgetAlert": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "period",
+          "mode",
+          "warning_micros",
+          "limit_micros",
+          "project_id",
+          "currency",
+          "period_start",
+          "period_end",
+          "estimated_cost_micros",
+          "held_micros",
+          "status"
+        ],
+        "properties": {
+          "period": {"type": "string", "enum": ["day", "month"]},
+          "mode": {"type": "string", "enum": ["shadow", "hard"]},
+          "warning_micros": {"$ref": "#/components/schemas/CostUnsigned"},
+          "limit_micros": {"$ref": "#/components/schemas/CostUnsigned"},
+          "project_id": {"$ref": "#/components/schemas/Identifier"},
+          "currency": {"$ref": "#/components/schemas/CostCurrency"},
+          "period_start": {"$ref": "#/components/schemas/Timestamp"},
+          "period_end": {"$ref": "#/components/schemas/Timestamp"},
+          "estimated_cost_micros": {"$ref": "#/components/schemas/CostUnsigned"},
+          "held_micros": {"$ref": "#/components/schemas/CostUnsigned"},
+          "status": {"type": "string", "enum": ["normal", "warning", "shadow_limit_reached", "hard_limit_reached"]}
+        }
+      },
+      "AdminCostPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["entries", "totals", "budgets", "from", "before"],
+        "properties": {
+          "entries": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostEntry"}},
+          "totals": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostTotal"}},
+          "budgets": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostBudgetAlert"}},
+          "from": {"$ref": "#/components/schemas/Timestamp"},
+          "before": {"$ref": "#/components/schemas/Timestamp"},
+          "next_offset": {"type": "integer", "minimum": 0}
         }
       },
       "ChatCompletionsRequest": {

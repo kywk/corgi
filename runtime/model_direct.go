@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 // DirectModelBinding is the deployment configuration for one Project model.
@@ -84,19 +86,29 @@ const (
 	modelSucceeded = "succeeded"
 	modelFailed    = "failed"
 	modelUnknown   = "unknown"
+	modelNotSent   = "not_sent"
 )
 
 type modelReservation struct {
-	RequestID      string    `json:"request_id"`
-	Status         string    `json:"status"`
-	Dispatch       *bool     `json:"dispatch"`
-	DispatchBefore time.Time `json:"dispatch_before"`
+	RequestID      string             `json:"request_id"`
+	Status         string             `json:"status"`
+	Dispatch       *bool              `json:"dispatch"`
+	DispatchBefore time.Time          `json:"dispatch_before"`
+	Accounting     int                `json:"accounting_version"`
+	RouteAttempt   int                `json:"route_attempt"`
+	LedgerState    string             `json:"ledger_state"`
+	Limits         *modelmeter.Limits `json:"limits"`
+	DispatchToken  string             `json:"dispatch_token"`
 }
 
 type modelReceipt struct {
-	requestID string
-	sha256    string
-	status    string // Empty until the Gateway has acknowledged the reservation.
+	requestID     string
+	sha256        string
+	bindingDigest string
+	status        string
+	accounting    int
+	dispatchToken string
+	usage         modelmeter.Usage
 }
 
 func (r *modelReceipt) reserve(ctx context.Context, client *NodeClient, lease Lease) (modelReservation, error) {
@@ -105,24 +117,59 @@ func (r *modelReceipt) reserve(ctx context.Context, client *NodeClient, lease Le
 		LeaseVersion int64  `json:"lease_version"`
 		RequestID    string `json:"request_id"`
 		SHA256       string `json:"request_sha256"`
-	}{lease.LeaseVersion, r.requestID, r.sha256}, &reservation)
+	}{lease.LeaseVersion, r.requestID, r.sha256}, &reservation, func(req *http.Request) {
+		req.Header.Set(modelmeter.BindingHeader, r.bindingDigest)
+	})
 	if err != nil {
 		return modelReservation{}, err
 	}
 	if reservation.RequestID != r.requestID || reservation.Dispatch == nil {
 		return modelReservation{}, errors.New("invalid Gateway model reservation")
 	}
-	switch reservation.Status {
-	case modelReserved:
-		if !*reservation.Dispatch || !reservation.DispatchBefore.IsZero() {
-			return reservation, nil
+	switch reservation.Accounting {
+	case 1:
+		if reservation.RouteAttempt == 1 && !*reservation.Dispatch &&
+			(reservation.Limits == nil || reservation.Limits.Valid()) {
+			switch reservation.LedgerState {
+			case "reserved", "started", "pending", "settled", "released":
+				r.accounting = 1
+				return reservation, nil
+			}
 		}
-	case modelSucceeded, modelFailed, modelUnknown:
-		if !*reservation.Dispatch {
-			return reservation, nil
+	case 0:
+		switch reservation.Status {
+		case modelReserved:
+			if !*reservation.Dispatch || !reservation.DispatchBefore.IsZero() {
+				return reservation, nil
+			}
+		case modelSucceeded, modelFailed, modelUnknown:
+			if !*reservation.Dispatch {
+				return reservation, nil
+			}
 		}
 	}
 	return modelReservation{}, errors.New("invalid Gateway model reservation")
+}
+
+func (r *modelReceipt) start(ctx context.Context, client *NodeClient, lease Lease, payload []byte) (modelReservation, error) {
+	digest := sha256.Sum256(payload)
+	var reservation modelReservation
+	err := client.attempt(ctx, lease, "/model/start", struct {
+		LeaseVersion int64  `json:"lease_version"`
+		RequestID    string `json:"request_id"`
+		RouteAttempt int    `json:"route_attempt"`
+		SHA256       string `json:"request_sha256"`
+	}{lease.LeaseVersion, r.requestID, 1, hex.EncodeToString(digest[:])}, &reservation)
+	if err != nil {
+		return modelReservation{}, err
+	}
+	if reservation.RequestID != r.requestID || reservation.Accounting != 1 || reservation.RouteAttempt != 1 ||
+		reservation.Dispatch == nil || (*reservation.Dispatch &&
+		(reservation.DispatchBefore.IsZero() || reservation.DispatchToken == "" || reservation.LedgerState != "started")) {
+		return modelReservation{}, errors.New("invalid Gateway model dispatch permit")
+	}
+	r.dispatchToken = reservation.DispatchToken
+	return reservation, nil
 }
 
 func (r *modelReceipt) settle(ctx context.Context, client *NodeClient, lease Lease) error {
@@ -130,26 +177,44 @@ func (r *modelReceipt) settle(ctx context.Context, client *NodeClient, lease Lea
 		RequestID string `json:"request_id"`
 		Status    string `json:"status"`
 	}
-	err := client.attempt(ctx, lease, "/model/settle", struct {
-		LeaseVersion int64  `json:"lease_version"`
-		RequestID    string `json:"request_id"`
-		Status       string `json:"status"`
-	}{lease.LeaseVersion, r.requestID, r.status}, &response)
+	request := struct {
+		LeaseVersion  int64             `json:"lease_version"`
+		RequestID     string            `json:"request_id"`
+		Status        string            `json:"status"`
+		RouteAttempt  int               `json:"route_attempt,omitempty"`
+		DispatchToken string            `json:"dispatch_token,omitempty"`
+		Usage         *modelmeter.Usage `json:"usage,omitempty"`
+	}{LeaseVersion: lease.LeaseVersion, RequestID: r.requestID, Status: r.status}
+	if r.accounting == 1 {
+		request.RouteAttempt = 1
+		request.Usage = &r.usage
+		if r.status == modelNotSent {
+			request.DispatchToken = r.dispatchToken
+		}
+	}
+	err := client.attempt(ctx, lease, "/model/settle", request, &response)
 	if err == nil && (response.RequestID != r.requestID || response.Status != r.status) {
 		return errors.New("invalid Gateway model settlement")
 	}
 	return err
 }
 
-// Reconciliation never dispatches. If a reservation existed without a known
-// outcome, the Gateway must account for it as unknown before finish.
+// Reconciliation never dispatches. The v1 receipt combines reservation and
+// dispatch permission, while the newer protocol can release an unused hold.
 func (r *modelReceipt) reconcile(ctx context.Context, client *NodeClient, lease Lease) error {
 	if r.status == "" {
 		reservation, err := r.reserve(ctx, client, lease)
 		if err != nil || reservation.Status != modelReserved {
 			return err
 		}
-		r.status = modelUnknown
+		if r.accounting == 1 {
+			if reservation.LedgerState != "reserved" {
+				return nil
+			}
+			r.status = modelNotSent
+		} else {
+			r.status = modelUnknown
+		}
 	}
 	return r.settle(ctx, client, lease)
 }
@@ -214,7 +279,9 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 		return chatChoice{}, client.directModelError(lease, requestID, "stale_lease", 0)
 	}
 	digest := sha256.Sum256(payload)
-	receipt := &modelReceipt{requestID: requestID, sha256: hex.EncodeToString(digest[:])}
+	receipt := &modelReceipt{
+		requestID: requestID, sha256: hex.EncodeToString(digest[:]), bindingDigest: modelmeter.BindingDigest(provider.endpoint, provider.model),
+	}
 	if guard != nil {
 		guard.model = receipt
 	}
@@ -230,7 +297,7 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 		}
 		return chatChoice{}, client.directModelError(lease, requestID, modelControlCode(err), 0)
 	}
-	if reservation.Status != modelReserved {
+	if reservation.Status != modelReserved || receipt.accounting == 1 && reservation.LedgerState != "reserved" {
 		if guard != nil {
 			guard.model = nil
 		}
@@ -238,10 +305,24 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 	}
 
 	result := providerResult{status: modelUnknown, code: "model_request_outcome_unknown"}
-	if *reservation.Dispatch {
+	if receipt.accounting == 1 {
+		reservation, payload, result = prepareDirectDispatch(ctx, client, lease, receipt, reservation, payload)
+	}
+	if reservation.Dispatch != nil && *reservation.Dispatch {
 		result = m.dispatch(ctx, guard, provider, reservation.DispatchBefore, payload, decode)
 	}
-	receipt.status = result.status
+	if result.status == "" {
+		// A replayed or unacknowledged start may belong to another caller
+		// holding the only permit. Leave possible dispatches to reconciliation.
+		return chatChoice{}, client.directModelError(lease, requestID, result.code, 0)
+	}
+	if receipt.accounting == 0 && result.status == modelNotSent {
+		result.status = modelUnknown
+		if result.code == "provider_request_invalid" {
+			result.status = modelFailed
+		}
+	}
+	receipt.status, receipt.usage = result.status, result.usage
 	err = retryModelControl(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		return receipt.settle(ctx, client, lease)
 	})
@@ -257,6 +338,30 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 	return result.choice, nil
 }
 
+func prepareDirectDispatch(ctx context.Context, client *NodeClient, lease Lease, receipt *modelReceipt,
+	reservation modelReservation, payload []byte) (modelReservation, []byte, providerResult) {
+	if reservation.Limits != nil {
+		var body map[string]json.RawMessage
+		if err := json.Unmarshal(payload, &body); err != nil {
+			return modelReservation{}, nil, providerResult{status: modelNotSent, code: "provider_request_invalid"}
+		}
+		reservation.Limits.Apply(body)
+		payload, _ = json.Marshal(body)
+	}
+	if ctx.Err() != nil {
+		return modelReservation{}, nil, providerResult{status: modelNotSent, code: "model_dispatch_expired"}
+	}
+	err := retryModelControl(ctx, func(ctx context.Context) error {
+		var err error
+		reservation, err = receipt.start(ctx, client, lease, payload)
+		return err
+	})
+	if err != nil {
+		return modelReservation{}, nil, providerResult{code: modelControlCode(err)}
+	}
+	return reservation, payload, providerResult{code: "model_request_outcome_unknown"}
+}
+
 func directLeaseActive(ctx context.Context, guard *leaseGuard) bool {
 	return ctx.Err() == nil && (guard == nil || guard.active())
 }
@@ -266,6 +371,7 @@ type providerResult struct {
 	status     string
 	code       string
 	httpStatus int
+	usage      modelmeter.Usage
 }
 
 func (m *DirectModels) dispatch(ctx context.Context, guard *leaseGuard, provider directProvider, before time.Time,
@@ -274,37 +380,42 @@ func (m *DirectModels) dispatch(ctx context.Context, guard *leaseGuard, provider
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, provider.endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return providerResult{status: modelFailed, code: "provider_request_invalid"}
+		return providerResult{status: modelNotSent, code: "provider_request_invalid"}
 	}
 	// The reservation authorizes one provider dispatch, so the body cannot be replayed.
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+provider.credential)
 	if !directLeaseActive(ctx, guard) || !time.Now().Before(before) {
-		return providerResult{status: modelUnknown, code: "model_dispatch_expired"}
+		return providerResult{status: modelNotSent, code: "model_dispatch_expired"}
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return providerResult{status: modelUnknown, code: "provider_transport_error"}
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return providerResult{status: modelFailed, code: "provider_http_error", httpStatus: resp.StatusCode}
-	}
 	const maxReply = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReply+1))
 	if err != nil {
 		return providerResult{status: modelUnknown, code: "provider_transport_error"}
 	}
 	var response any
-	if len(body) > maxReply || json.Unmarshal(body, &response) != nil || providerEchoesCredential(response, provider.credential) {
+	valid := len(body) <= maxReply && json.Unmarshal(body, &response) == nil && !providerEchoesCredential(response, provider.credential)
+	var usage modelmeter.Usage
+	if valid {
+		usage = modelmeter.ChatUsage(body)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return providerResult{status: modelFailed, code: "provider_http_error", httpStatus: resp.StatusCode, usage: usage}
+	}
+	if !valid {
 		return providerResult{status: modelFailed, code: "provider_response_invalid"}
 	}
 	choice, err := decode(body)
 	if err != nil {
-		return providerResult{status: modelFailed, code: "provider_response_invalid"}
+		return providerResult{status: modelFailed, code: "provider_response_invalid", usage: usage}
 	}
-	return providerResult{choice: choice, status: modelSucceeded}
+	return providerResult{choice: choice, status: modelSucceeded, usage: usage}
 }
 
 func providerEchoesCredential(value any, secret string) bool {

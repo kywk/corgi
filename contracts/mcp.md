@@ -50,6 +50,8 @@ Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 
 
 `tools/call` 在 `params._meta["com.github.whippet.corgi/grant"]` 攜帶 Gateway 回傳的 grant，包括 `grant_id`、`task_id`、`attempt_id`、`project_id`、`workspace_id`、`user_id`、`tool_id` 與 `expires_at`。領域伺服器先驗證轉接器的身分，再用這份中繼資料核對領域權限及資源。Gateway Project key 與 node token 都保留在 Gateway 連線。`grant_id` 用來關聯與去重，持有該 ID 本身無法證明呼叫端身分。
 
+模型發起工具呼叫前，Gateway 或直連 runtime 已依受管模型契約處理該次送出。計價可包含供應商實測的工具宣告與工具回覆 token。MCP 工具授權與執行回執各自沿用原識別碼。模型呼叫逾時、取消或用量未回報時，以原模型收據對帳。[受管模型帳務](agent-nodes-v1.md#受管模型帳務與路由嘗試)
+
 ## `2026-07-28` Streamable HTTP
 
 每筆 POST 的 `params._meta` 皆攜帶 `io.modelcontextprotocol/protocolVersion`、`io.modelcontextprotocol/clientInfo` 及 `io.modelcontextprotocol/clientCapabilities`。HTTP `MCP-Protocol-Version` 與 `_meta` 版本相符，`Mcp-Method` 與 JSON-RPC `method` 相符。`tools/call` 也以 `Mcp-Name` 傳送 `params.name`。每筆請求獨立處理，取消時由 context 關閉當次回應串流。[MCP 伺服器探索](https://modelcontextprotocol.io/specification/2026-07-28/server/discover) · [Streamable HTTP 標頭與取消](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
