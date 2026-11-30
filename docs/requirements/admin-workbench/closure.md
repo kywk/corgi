@@ -24,18 +24,18 @@
 | WB-02／AC-02、03 | 費率及幣別最小單位 | 工作台 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
 | WB-02／AC-02、03 | 當前值與任務快照的版本、時間 | 工作台 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
 | WB-02／AC-02、03 | 公司與分配版本及覆寫來源 | 工作台 | agent-inspector.tsx、agent-workbench.tsx、assignment-form.tsx | 待驗 |
-| WB-03／AC-04 | UTC 期間、範圍及觀測時間 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | UTC 期間、範圍及觀測時間 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 等長前期及零基準 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 日趨勢與含零日期 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 日趨勢與含零日期 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 成功率與零分母 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 跨 Project 同名 Workspace 去重 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 首次等待 P95、缺樣本與排隊 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 排行排序及分頁 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 跨 Project 同名 Workspace 去重 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
+| WB-03／AC-04 | 首次等待 P95、缺樣本與排隊 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
+| WB-03／AC-04 | 排行排序及分頁 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（filters, availability and pagination），瀏覽器操作待驗 |
 | WB-03／AC-04 | 待處理事項與原因 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 成本來源、異幣及未知用量 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 預算限域 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 任務下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
-| WB-03／AC-04 | 成本下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
+| WB-03／AC-04 | 成本來源、異幣及未知用量 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（cost drilldown matches aggregate），瀏覽器操作待驗 |
+| WB-03／AC-04 | 預算限域 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
+| WB-03／AC-04 | 任務下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（scope and roles），瀏覽器操作待驗 |
+| WB-03／AC-04 | 成本下鑽及返回 | 概況 | overview.tsx、admin_statistics.go | PostgreSQL 16 已通過 TestPostgresAdminStatistics（cost drilldown matches aggregate），瀏覽器操作待驗 |
 | WB-03／AC-04 | 空集合、403、未支援及查詢失敗 | 概況 | overview.tsx、admin_statistics.go | 待驗 |
 | WB-04／AC-05、06 | 草稿基準及原因 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
 | WB-04／AC-05、06 | 逐欄差異與作用域 | 發布 | releases.tsx、release-api.ts、enterprise_ea8.py | 待驗 |
