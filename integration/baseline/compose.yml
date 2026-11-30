@@ -1,0 +1,52 @@
+x-gateway: &gateway
+  image: ${COMPOSE_PROJECT_NAME}-baseline
+  command: [/gateway]
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+x-gateway-env: &gateway-env
+  GATEWAY_ADDR: :8080
+  GATEWAY_ADMIN_TOKEN: baseline-admin
+  GATEWAY_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: baseline
+      POSTGRES_PASSWORD: baseline-only
+      POSTGRES_DB: baseline
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, baseline, -d, baseline]
+      interval: 1s
+      timeout: 2s
+      retries: 40
+    volumes:
+      - data:/var/lib/postgresql/data
+
+  gateway-1:
+    <<: *gateway
+    build:
+      context: ../..
+      dockerfile: integration/baseline/Dockerfile
+    environment:
+      <<: *gateway-env
+      GATEWAY_DATABASE_URL: host=postgres user=baseline password=baseline-only dbname=baseline sslmode=disable connect_timeout=5 application_name=gateway-1
+
+  gateway-2:
+    <<: *gateway
+    environment:
+      <<: *gateway-env
+      GATEWAY_DATABASE_URL: host=postgres user=baseline password=baseline-only dbname=baseline sslmode=disable connect_timeout=5 application_name=gateway-2
+
+  runner:
+    image: ${COMPOSE_PROJECT_NAME}-baseline
+    entrypoint: [/baseline]
+
+networks:
+  default:
+    internal: true
+
+volumes:
+  data:
