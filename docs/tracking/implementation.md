@@ -88,6 +88,8 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | E1 身分 | `f89ef2241e1c524963bc5a21e37a633c948284f0`（t160） | `84ae6c09be02d7c3f65a409f64f35f43163579e0` | 隔離 EA1 身分、作用域與憑證測試通過。PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
 | E2 發布 | `6fbb2c567302543529bfdfeba2f22cfc18b3c356`（t163） | `fd8d35a6492d99e3ef6d6788436fb522065e671a`，相容修正 `a05189095043d7d137dc2e6f9833a4b5505a33c9` | 隔離 EA2、PostgreSQL race、管理台及公司 Agent 瀏覽器回歸、離線 A2／A4 通過。 |
 | E3 診斷與保存 | `890c24090f4400a17bb7d9beff49ef85f8940426`（t161） | `07063939334662611930fbeb912f1704fcbe4cfa` | 隔離 EA3 與 E2 發布、回復事件投影通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
+| U1 後台 | `c1c42ceda9ab37b7a6836bdeb65d22e1a86f2b9b`、`8175e4eda485ef40ed069ad0df383bc69abb7f43`（t162） | `1b5074c4bb299d2581244b2df29adc33e05d1541`，相容修正合併 `ad269d6d1fd995442c39270b333c2bcf2c430699` | 真 Gateway EA8 與既有權杖流程通過。PostgreSQL race、雙 Chrome smoke、離線 A2／A4 通過。 |
+| E4 維運與升級 | `e6cf04c88b470d754284e37dda577de3b73b268b`（t15x） | `7122f6d3f09d387ade1e94f57082aca8705bbf4e` | 隔離 EA4 雙實例升級、資料還原、解密與告警通過。首波合併版通過 PostgreSQL race、雙 Chrome smoke、真 EA8 及離線 A2／A4。 |
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
@@ -131,4 +133,24 @@ t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Li
 以隔離 PostgreSQL 執行 `go test ./internal/gateway -run '^TestPostgresEA3' -count=1`。從等待原因追查 `model_not_ready`、特定節點與生效版本。確認同名 Workspace 及同時序事件的分頁隔離，合成敏感值掃描零命中。[任務與稽核契約](../../contracts/http-v1.md#企業任務診斷與稽核)
 
 關閉及重開 Gateway 後以持久 checkpoint 重送同一批事件並 ACK，查詢與匯出對應相同 `event_id`。撤銷匯出授權後存取遭拒。獨立清理任務內容、稽核查詢及匯出窗口，保留待對帳及可重送資料。清理失敗會回滾並留稽核，過期游標回 410。E2 的發布及回復事件帶入正確的審查身分、作用域和版本。正式保存期限與接收端服務待實機簽認。[匯出與清理契約](../../contracts/http-v1.md#稽核匯出與清理)
+
+#### U1 管理台驗收
+
+以合併修正 `ad269d6` 建置管理台，使用 `ui/scripts/enterprise_ea8.py --browser-channel chrome --auditor`、實際 Gateway 執行檔、隔離 PostgreSQL 及合成 IdP。鍵盤操作和 `/corgi/` 深連結通過。平台上架與分配、Project 生效與限域、值班診斷與撤權、稽核搜尋的自動化操作耗時分別為 4.90、1.53、6.56、1.46 秒。涵蓋版本衝突後保留輸入、回復、離線、缺用量與密值遮蔽。[管理台驗收指令](../../ui/README.md#企業管理台與-ea8)
+
+合併後發現既有權杖登入也會取得 grants，導致根路徑開啟授權範圍頁。依行為人、角色及範圍辨識既有權杖身分後，根路徑「新增 Project」、舊任務與稽核入口及真 EA8 重跑通過。正式操作者的上架與值班調查目標待實機簽認。
+
+#### E4 維運與升級驗收
+
+t15x 以 E1–E3 整合候選加入 E4，保留既有 Go `Config`、`Open` 與 `OpenWithAdmin`，另提供 `OpenWithMetrics`。隔離雙實例由 `ecbd571` 排空升級到 `e6cf04c`，使用下列負載。[監控與還原演練](../../deploy/enterprise-e4.md)
+
+```sh
+corgi_ea4_report_dir=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
+./integration/baseline/run.sh ea4 "$corgi_ea4_report_dir" -duration 20s -large-rate 12 \
+  -small-rate 2 -workers 2 -work-time 150ms -drain-timeout 25s
+promtool check rules deploy/enterprise-e4-alerts.example.yml
+promtool test rules integration/baseline/alerts.test.yml
+```
+
+大／小 Project 完成 240／40 件且逐件入帳，同一完成請求跨實例重送仍只入帳一次。舊節點經新版提交 41 次，小 Project 在混跑期間遇大 Project 積壓仍領件 21 次。大小 Project 送件 p95 分別為 28.50／30.61 ms，E3 checkpoint 的限域積壓為 2 筆。獨立 PostgreSQL 完成還原、舊新歷史讀取與模型解密，RPO 0.648 秒、RTO 5.738 秒。9 條告警規則通過檢查，合成佇列、派工與積壓的觸發及解除通過。正式門檻、告警啟用及站點操作待實機簽認。
 
