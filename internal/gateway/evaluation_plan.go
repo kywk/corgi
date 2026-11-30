@@ -1,0 +1,356 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"slices"
+	"sort"
+	"strconv"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentchat"
+)
+
+var (
+	errEvaluationRoute = &apiError{409, "evaluation_route_unavailable", "Both versions require an enabled Gateway model in this evaluation Workspace"}
+	errEvaluationPrice = &apiError{409, "evaluation_price_unavailable", "Both versions require a current model price and token limits"}
+	errEvaluationTools = &apiError{409, "evaluation_tool_fixture_missing", "Every case needs fixtures for all tools used by either version"}
+	errEvaluationInput = &apiError{409, "evaluation_input_limit", "The request exceeds the approved evaluation model input limit"}
+)
+
+type evaluationVersion struct {
+	Revision     int64  `json:"revision,omitempty"`
+	DraftID      string `json:"draft_id,omitempty"`
+	DraftVersion int64  `json:"draft_version,omitempty"`
+}
+
+func (v evaluationVersion) valid() bool {
+	if v.DraftID == "" {
+		return v.Revision > 0 && v.DraftVersion == 0
+	}
+	return v.Revision == 0 && validID(v.DraftID) && v.DraftVersion > 0
+}
+
+type evaluationRequest struct {
+	SuiteRevision int64             `json:"suite_revision"`
+	Baseline      evaluationVersion `json:"baseline"`
+	Candidate     evaluationVersion `json:"candidate"`
+}
+
+type evaluationBinding struct {
+	evaluationVersion
+	ModelID      string   `json:"model_id"`
+	ModelVersion int64    `json:"model_version"`
+	PriceVersion int64    `json:"price_version"`
+	Currency     string   `json:"currency"`
+	MaxRequests  int64    `json:"max_requests"`
+	Tools        []string `json:"tool_ids"`
+}
+
+type evaluationMoney struct {
+	Currency     string `json:"currency"`
+	AmountMinor  string `json:"amount_minor"`
+	AmountMicros string `json:"amount_micros"`
+}
+
+type evaluationDefinition struct {
+	Target        ReleaseTarget     `json:"target"`
+	SuiteID       string            `json:"suite_id"`
+	SuiteRevision int64             `json:"suite_revision"`
+	CaseCount     int               `json:"case_count"`
+	PolicyVersion int64             `json:"policy_version"`
+	Baseline      evaluationBinding `json:"baseline"`
+	Candidate     evaluationBinding `json:"candidate"`
+	EstimatedCost []evaluationMoney `json:"estimated_cost"`
+	CostCeiling   []evaluationMoney `json:"cost_ceiling"`
+}
+
+type evaluationExecution struct {
+	Cases  []evaluationCase
+	Agents [2]CompanyAgent
+	Prices [2]modelPrice
+}
+
+type evaluationPlan struct {
+	Definition evaluationDefinition
+	Execution  evaluationExecution
+}
+
+func (p evaluationPlan) fingerprint() []byte { return jsonHash(p) }
+
+type evaluationTicket struct {
+	Target      ReleaseTarget
+	Actor       string
+	ExpiresAt   time.Time
+	Request     evaluationRequest
+	Fingerprint []byte
+}
+
+func evaluationSuiteKey(id string, revision int64) string {
+	return id + "/" + strconv.FormatInt(revision, 10)
+}
+
+func (op *operation) evaluationAgent(agentID string, v evaluationVersion) (*CompanyAgent, error) {
+	target := ReleaseTarget{AgentID: agentID}
+	var settings json.RawMessage
+	if v.Revision > 0 {
+		var raw []byte
+		err := op.row(`SELECT settings FROM gateway_release_revisions WHERE project_id='' AND workspace_id=''
+			AND agent_id=$1 AND revision=$2`, agentID, v.Revision).Scan(&raw)
+		if err != nil {
+			return nil, missing(err)
+		}
+		settings = raw
+	} else {
+		d, err := scanReleaseDraft(op.row("SELECT "+releaseDraftFields+releaseDraftData+" AND d.id=$4",
+			"", "", agentID, v.DraftID))
+		if err != nil {
+			return nil, err
+		}
+		if d.DraftVersion != v.DraftVersion || d.PublishedRevision != 0 {
+			return nil, errReleaseDraftVersion
+		}
+		settings = d.Settings
+	}
+	out, err := decodeReleaseSettings(target, settings)
+	if err != nil {
+		return nil, err
+	}
+	if out.agent == nil || !out.agent.Enabled || out.agent.ModelRoute != routeGateway ||
+		out.agent.ModelRequests < 1 || out.agent.ModelRequests > evaluationMaxRounds {
+		return nil, errEvaluationRoute
+	}
+	return out.agent, nil
+}
+
+func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequest) (evaluationPlan, error) {
+	var plan evaluationPlan
+	if request.SuiteRevision < 1 || !request.Baseline.valid() || !request.Candidate.valid() ||
+		request.Baseline == request.Candidate {
+		return plan, invalid("Select a saved suite and two distinct version references")
+	}
+	suite, err := op.currentEvaluationSuite(target)
+	if err != nil {
+		return plan, err
+	}
+	if suite.Revision != request.SuiteRevision {
+		return plan, errVersion
+	}
+	if len(suite.Cases) == 0 {
+		return plan, invalid("The evaluation suite has no cases")
+	}
+	project, err := op.project(target.ProjectID)
+	if err != nil {
+		return plan, err
+	}
+	var enabled bool
+	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`,
+		target.ProjectID, target.WorkspaceID).Scan(&enabled); err != nil {
+		return plan, missing(err)
+	}
+	if !enabled || !slices.Contains(project.Policy.WorkspaceIDs, target.WorkspaceID) {
+		return plan, errPolicy
+	}
+	def := &plan.Definition
+	def.Target, def.SuiteID, def.SuiteRevision = target, suite.ID, suite.Revision
+	def.PolicyVersion, def.CaseCount = project.PolicyVersion, len(suite.Cases)
+	plan.Execution.Cases = suite.Cases
+	estimate, ceiling := map[string]*big.Int{}, map[string]*big.Int{}
+	for side, ref := range []evaluationVersion{request.Baseline, request.Candidate} {
+		agent, err := op.evaluationAgent(target.AgentID, ref)
+		if err != nil {
+			return plan, err
+		}
+		if !agent.allowedBy(project.Policy) {
+			return plan, errPolicy
+		}
+		var version int64
+		var model string
+		err = op.row(`SELECT version,model FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled
+			AND 'gateway'=ANY(routes) AND credential IS NOT NULL`, project.ID, agent.ModelID).Scan(&version, &model)
+		if missing(err) == errNotFound {
+			return plan, errEvaluationRoute
+		}
+		if err != nil {
+			return plan, err
+		}
+		price, err := op.modelPrice(project.ID, agent.ModelID, version, routeGateway, primaryModelRoute)
+		if err != nil {
+			return plan, err
+		}
+		if price == nil {
+			return plan, errEvaluationPrice
+		}
+		perRequest := price.cost(price.InputTokens, price.OutputTokens)
+		for _, test := range suite.Cases {
+			initial, _, err := evaluationChat(test, *agent)
+			if err != nil {
+				return plan, err
+			}
+			_, inputBound, err := evaluationWire(initial, model, *price)
+			if err != nil {
+				return plan, err
+			}
+			addEvaluationCost(estimate, price.Currency, price.cost(inputBound, price.OutputTokens), 1)
+			addEvaluationCost(ceiling, price.Currency, perRequest, agent.ModelRequests)
+		}
+		binding := evaluationBinding{
+			evaluationVersion: ref, ModelID: agent.ModelID, ModelVersion: version, PriceVersion: price.Version,
+			Currency: price.Currency, MaxRequests: agent.ModelRequests, Tools: append([]string{}, agent.Tools...),
+		}
+		if side == 0 {
+			def.Baseline = binding
+		} else {
+			def.Candidate = binding
+		}
+		plan.Execution.Agents[side], plan.Execution.Prices[side] = *agent, *price
+	}
+	def.EstimatedCost, def.CostCeiling = evaluationCosts(estimate), evaluationCosts(ceiling)
+	return plan, nil
+}
+
+func evaluationChat(test evaluationCase, agent CompanyAgent) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
+	request, err := agentchat.NewRequest(agent.Harness, agentchat.Input{Input: test.Input, Skills: agent.Skills})
+	if err != nil {
+		return request, nil, err
+	}
+	tools := make(map[string]agentchat.ToolHandler, len(agent.Tools))
+	for _, id := range agent.Tools {
+		index := slices.IndexFunc(test.Tools, func(tool evaluationTool) bool { return tool.ID == id })
+		if index < 0 {
+			return request, nil, errEvaluationTools
+		}
+		fixture := test.Tools[index]
+		request.AddTool(fixture.ToolDefinition)
+		tools[fixture.Name] = func(ctx context.Context, _ int64, _ int, _ json.RawMessage) (string, error) {
+			return string(fixture.Response), ctx.Err()
+		}
+	}
+	return request, tools, nil
+}
+
+func evaluationWire(request agentchat.Request, model string, price modelPrice) ([]byte, int64, error) {
+	// Encode only the built-in text Chat Completions request. No client URL,
+	// provider tools, or provider-side storage is part of the wire protocol.
+	wire := struct {
+		agentchat.Request
+		Model               string `json:"model"`
+		MaxTokens           int64  `json:"max_tokens,omitempty"`
+		MaxCompletionTokens int64  `json:"max_completion_tokens,omitempty"`
+	}{Request: request, Model: model}
+	if price.OutputField == "max_tokens" {
+		wire.MaxTokens = price.OutputTokens
+	} else {
+		wire.MaxCompletionTokens = price.OutputTokens
+	}
+	body, err := json.Marshal(wire)
+	// UTF-8 wire bytes plus per-message framing give a conservative estimate
+	// for the approved text profile. Settlement checks the reported count.
+	bound := int64(len(body)) + 32*int64(len(request.Messages))
+	if err == nil && bound > price.InputTokens {
+		err = errEvaluationInput
+	}
+	return body, bound, err
+}
+
+func addEvaluationCost(totals map[string]*big.Int, currency string, micros, count int64) {
+	if totals[currency] == nil {
+		totals[currency] = new(big.Int)
+	}
+	totals[currency].Add(totals[currency], new(big.Int).Mul(big.NewInt(micros), big.NewInt(count)))
+}
+
+func evaluationCosts(totals map[string]*big.Int) []evaluationMoney {
+	out := make([]evaluationMoney, 0, len(totals))
+	for currency, micros := range totals {
+		out = append(out, evaluationCost(currency, micros))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Currency < out[j].Currency })
+	return out
+}
+
+func evaluationCost(currency string, micros *big.Int) evaluationMoney {
+	// ISO 4217 currencies with a numeric minor unit other than two digits.
+	divisor := int64(10_000)
+	switch currency {
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG",
+		"RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
+		divisor = 1_000_000
+	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
+		divisor = 1_000
+	case "CLF", "UYW":
+		divisor = 100
+	}
+	minor := new(big.Int).Add(micros, big.NewInt(divisor-1))
+	minor.Quo(minor, big.NewInt(divisor))
+	return evaluationMoney{currency, minor.String(), micros.String()}
+}
+
+func (op *operation) acceptEvaluation(ticket evaluationTicket, hash []byte) (reply, error) {
+	run, err := scanEvaluationRun(op.row("SELECT "+evaluationRunFields+" FROM gateway_evaluation_runs WHERE quote_hash=$1", hash))
+	if err == nil {
+		op.event.Action = ""
+		return respond(http.StatusAccepted, run), nil
+	}
+	if err != errNotFound {
+		return reply{}, err
+	}
+	if !ticket.ExpiresAt.After(op.now) {
+		return reply{}, errEvaluationQuote
+	}
+	plan, err := op.planEvaluation(ticket.Target, ticket.Request)
+	if err != nil {
+		var fault *apiError
+		if errors.As(err, &fault) {
+			return reply{}, errEvaluationQuote
+		}
+		return reply{}, err
+	}
+	if !bytes.Equal(plan.fingerprint(), ticket.Fingerprint) {
+		return reply{}, errEvaluationQuote
+	}
+	var active bool
+	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_evaluation_runs WHERE project_id=$1 AND workspace_id=$2
+		AND status IN ('queued','running'))`, ticket.Target.ProjectID, ticket.Target.WorkspaceID).Scan(&active); err != nil {
+		return reply{}, err
+	}
+	if active {
+		return reply{}, errEvaluationBusy
+	}
+	id, err := randomID("eval_")
+	if err != nil {
+		return reply{}, err
+	}
+	raw, err := json.Marshal(plan.Definition)
+	if err != nil {
+		return reply{}, err
+	}
+	execution, err := op.gateway.sealEvaluation("run", id, plan.Execution)
+	if err != nil {
+		return reply{}, err
+	}
+	expires := op.now.Add(evaluationRetention)
+	_, err = op.exec(`INSERT INTO gateway_evaluation_runs
+		(id,project_id,workspace_id,agent_id,suite_revision,requested_by,quote_hash,definition,execution_ciphertext,status,
+		 created_at,deadline,expires_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11,$12)`, id, ticket.Target.ProjectID,
+		ticket.Target.WorkspaceID, ticket.Target.AgentID, ticket.Request.SuiteRevision, ticket.Actor,
+		hash, raw, execution, op.now, op.now.Add(evaluationQueueTTL), expires)
+	if err != nil {
+		return reply{}, err
+	}
+	for index, test := range plan.Execution.Cases {
+		if _, err := op.exec(`INSERT INTO gateway_evaluation_results (run_id,case_id,case_order,side)
+			VALUES ($1,$2,$3,'baseline'),($1,$2,$3,'candidate')`, id, test.ID, index); err != nil {
+			return reply{}, err
+		}
+	}
+	op.event.RequestID, op.event.PolicyVersion = id, plan.Definition.PolicyVersion
+	run = evaluationRun{evaluationDefinition: plan.Definition, ID: id, Kind: "evaluation", RequestedBy: ticket.Actor,
+		Status: "queued", CreatedAt: op.now, ExpiresAt: expires}
+	return respond(http.StatusAccepted, run), nil
+}

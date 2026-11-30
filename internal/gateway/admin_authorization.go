@@ -15,6 +15,8 @@ const (
 
 	PermissionAuditExport     = "audit.export"
 	PermissionWorkflowApprove = "workflow.approve"
+	PermissionEvaluationRead  = "agent.evaluation.read"
+	PermissionEvaluationRun   = "agent.evaluation.run"
 
 	adminSession     Role = "admin.session"
 	adminScopeRead   Role = "admin.scope.read"
@@ -90,6 +92,8 @@ func validGrant(g Grant) bool {
 			gate = adminAuditRead
 		case PermissionWorkflowApprove:
 			gate = RoleProjectAdmin
+		case PermissionEvaluationRead, PermissionEvaluationRun:
+			gate = RolePlatformAdmin
 		}
 		if !slices.Contains(rolesForGate(gate), g.Role) {
 			return false

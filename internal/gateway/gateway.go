@@ -12,6 +12,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,30 +54,32 @@ type Config struct {
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
 type AdminConfig struct {
-	BasePath        string                `json:"base_path,omitempty"`
-	Identity        AdminIdentityProvider `json:"-"`
-	OIDC            *OIDCConfig           `json:"oidc,omitempty"`
-	BootstrapTokens []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
-	EmergencyTokens map[string]string     `json:"emergency_tokens,omitempty"`
+	BasePath         string                `json:"base_path,omitempty"`
+	Identity         AdminIdentityProvider `json:"-"`
+	OIDC             *OIDCConfig           `json:"oidc,omitempty"`
+	BootstrapTokens  []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
+	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
+	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
 }
 
 type Gateway struct {
-	db            *sql.DB
-	mux           *http.ServeMux
-	cipher        cipher.AEAD
-	adminOrigin   string
-	identity      IdentityProvider
-	adminIdentity AdminIdentityProvider
-	adminBasePath string
-	bootstrap     []bootstrapCredential
-	oidc          *oidcLogin
-	a2a           *a2aAgent
-	heartbeat     time.Duration
-	leaseTTL      time.Duration
-	modelHTTP     *http.Client
-	stop          context.CancelFunc
-	background    sync.WaitGroup
-	metrics       *gatewayMetrics
+	db               *sql.DB
+	mux              *http.ServeMux
+	cipher           cipher.AEAD
+	adminOrigin      string
+	identity         IdentityProvider
+	adminIdentity    AdminIdentityProvider
+	adminBasePath    string
+	bootstrap        []bootstrapCredential
+	oidc             *oidcLogin
+	a2a              *a2aAgent
+	heartbeat        time.Duration
+	leaseTTL         time.Duration
+	modelHTTP        *http.Client
+	evaluationScopes []Scope
+	stop             context.CancelFunc
+	background       sync.WaitGroup
+	metrics          *gatewayMetrics
 }
 
 //go:embed migrations/*.sql
@@ -100,6 +103,15 @@ func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gatew
 func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
+	}
+	var evaluationScopes []Scope
+	for _, scope := range admin.EvaluationScopes {
+		if !scope.valid() || scope.WorkspaceID == "" {
+			return nil, fmt.Errorf("evaluation scopes require a Project and Workspace")
+		}
+		if !slices.Contains(evaluationScopes, scope) {
+			evaluationScopes = append(evaluationScopes, scope)
+		}
 	}
 	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
@@ -154,6 +166,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
 		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
+		evaluationScopes: evaluationScopes,
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
@@ -172,8 +185,9 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
 	g.stop = stop
-	g.background.Add(1)
+	g.background.Add(2)
 	go g.sweep(runCtx)
+	go g.runEvaluations(runCtx)
 	return g, nil
 }
 

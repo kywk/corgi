@@ -3,6 +3,7 @@ import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/u
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRole, AdminScope, AdminSession } from '../api';
 import { CompanyAgentsPage } from '../company-agents';
+import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
@@ -307,13 +308,18 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   const mode = useAdminRead(inspect, undefined, Boolean(resources.releaseEnabled));
   const denied = useAccessRecovery(mode.failure, onAccessLost);
   if (denied) return null;
+  if (route.id && route.detail === 'evaluation' && resources.governance && !resources.lifecycleFixtures) {
+    return <CompanyEvaluation key={route.id} agent={route.id} api={resources.evaluation} governance={resources.governance}
+      session={session} />;
+  }
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
       session={session} lifecycleFixtures={resources.lifecycleFixtures} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}
-    selectedId={route.agentId} onAccessLost={onAccessLost} /> : null;
+    selectedId={route.agentId} onAccessLost={onAccessLost}
+    evaluation={resources.evaluation ? agent => <CompanyEvaluationEntry agent={agent} session={session} /> : undefined} /> : null;
 }
 
 function AuthorizedProjects({ resources, session }: { resources: EnterpriseResources; session: ScopedSession }) {

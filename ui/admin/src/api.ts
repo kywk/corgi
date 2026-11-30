@@ -208,6 +208,14 @@ const errors: Record<string, string> = {
   already_exists: '此識別碼已存在。請更換識別碼後再試。',
   invalid_state: '資料目前無法執行這項操作。請重新載入後再確認。',
   cursor_expired: '目前的分頁位置已失效。請回到第一頁重新查詢。',
+  evaluation_quote_stale: '這筆預估已過期，或相關版本、政策與費率有變動。請重新預估。',
+  evaluation_scope_busy: '此試跑 Workspace 已有進行中的試跑，請等候完成後重試。',
+  evaluation_route_unavailable: '兩版都須啟用 Gateway 代理模型，並各允許 1 至 8 次模型請求。請檢查選定版本和隔離範圍的模型。',
+  evaluation_price_unavailable: '選定的模型版本缺少已生效費率與 token 上限。',
+  evaluation_tool_fixture_missing: '每個案例都需要兩版使用的所有工具替身。請儲存案例後重新預估。',
+  evaluation_input_limit: '案例與 Agent 設定超過核准的模型輸入上限。',
+  evaluation_case_json: '請確認案例輸入是 JSON 物件，工具替身是 JSON 陣列。',
+  evaluation_same_version: '請分別選擇兩個不同的版本。',
 };
 
 export function describeAdminError(error: unknown): string {
