@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { AdminError, adminResources } from '../api';
 import type { AdminConnection, AdminRequest } from '../api';
 import type { AuditResults, CostReport, EnterpriseResources, ProjectOption, ScopeWorkspace, TaskDiagnostics, WorkflowRunView } from './model';
+import type { OverviewReport } from './overview-model';
 import { releaseEnabled, releaseGovernance } from './release-api';
 
 function scopedRequest(request: AdminRequest, scopeSignal: () => AbortSignal): AdminRequest {
@@ -56,6 +57,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     diagnostics: (id, scope, cursor, signal) => request<TaskDiagnostics>(
       `/tasks/${encodeURIComponent(id)}/diagnostics?${parameters({ ...scope, cursor, limit: '50' })}`, { signal }),
     costs: (filters, signal) => request<CostReport>(`/costs?${parameters({ ...filters })}`, { signal }),
+    overview: (filters, signal) => request<OverviewReport>(`/statistics?${parameters({ ...filters })}`, { signal }),
     workflows: {
       list: async (scope, signal) => (await request<{ runs: WorkflowRunView[] }>(
         `/workflow-runs?${parameters({ ...scope })}`, { signal })).runs,
@@ -68,7 +70,8 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
 }
 
 function parameters(values: Record<string, string | undefined>) {
-  return new URLSearchParams(Object.entries(values).filter((entry): entry is [string, string] => Boolean(entry[1])));
+  return new URLSearchParams(Object.entries(values).filter((entry): entry is [string, string] =>
+    Boolean(entry[1]) || entry[0] === 'agent_id' && entry[1] === ''));
 }
 
 export function useAccessRecovery(failure: unknown, onAccessLost?: () => void) {

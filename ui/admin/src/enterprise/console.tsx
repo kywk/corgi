@@ -16,6 +16,8 @@ import { CostPage } from './costs';
 import { AuditSearchPage, DiagnosticsPage } from './diagnostics';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabels, sessionKey, taskRoles } from './model';
 import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace } from './model';
+import { OverviewPage } from './overview';
+import { overviewScopeFilters } from './overview-links';
 import { releaseTargetEnabled } from './release-api';
 import { AuditRevision, GovernedCatalog } from './releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './scoped-client';
@@ -26,7 +28,7 @@ const roles = Object.keys(roleLabels) as AdminRole[];
 function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope) {
   switch (page) {
     case 'scope': return true;
-    case 'overview':
+    case 'overview': return canList(session.grants, managementRoles, scope);
     case 'company-agents':
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
     case 'projects':
@@ -162,19 +164,27 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
         ? projectHref(next.project_id, 'agents', next.workspace_id) : entryHref(page, next, session);
       return;
     }
-    const period = page === current && (page === 'overview' || page === 'audit' || page === 'costs')
+    if (page === 'overview') {
+      window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...overviewScopeFilters(route.query) } });
+      return;
+    }
+    const period = page === current && (page === 'audit' || page === 'costs')
       ? { from: route.query.get('from') ?? undefined, before: route.query.get('before') ?? undefined } : {};
     window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...period, all: next.project_id ? undefined : '1' } });
   }
 
   const headerScope = inaccessible ? {} : scope;
+  const projectOptions = (projects.data ?? []).filter(item =>
+    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: item.id }));
+  const workspaceOptions = (workspaces.data ?? []).filter(item =>
+    route.page !== 'overview' || canList(session.grants, managementRoles, { project_id: project, workspace_id: item.id }));
   const grantScopeKey = JSON.stringify([scope.project_id, scope.workspace_id]);
   return <WorkbenchShell page={needsScope ? 'scope' : route.page} home={home} canNavigate={page => pageAllowed(page, session, {})}
     href={page => pageAllowed(page, session, headerScope) ? entryHref(page, headerScope, session) : adminHref(page, { query: { all: '1' } })}
     roles={visibleRoles.map(role => roleLabels[role]).join('、') || '無有效授權'}
     actor={session.actor?.kind === 'human' ? session.actor.id : undefined} deployment={mode} onLogout={onLogout}
     controls={fixtureControls ? <div className="admin-demo"><strong>示範資料</strong>{fixtureControls}</div> : undefined}
-    scope={<ScopePicker scope={headerScope} projects={projects.data ?? []} workspaces={inaccessible ? [] : workspaces.data ?? []}
+    scope={<ScopePicker scope={headerScope} projects={projectOptions} workspaces={inaccessible ? [] : workspaceOptions}
       workspaceLoading={workspaces.loading} onChange={changeScope} />}>
     {projects.error && !projectFault ? <ReadFeedback resource={projects} label="授權 Project" /> : null}
     {workspaces.error && !workspaceFault ? <ReadFeedback resource={workspaces} label="授權 Workspace" /> : null}
@@ -250,8 +260,8 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     (!fullProject || (route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
-  // W5 mounts the overview here, under the authorized scope and scoped client lifetime.
-  if (route.page === 'overview') return <OverviewSlot scope={scope} />;
+  if (route.page === 'overview') return <OverviewPage resources={resources} route={route} scope={scope} session={session}
+    onAccessLost={onAccessLost} />;
   if (route.page === 'costs') return resources.costs
     ? <CostPage read={resources.costs} route={route} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前無成本資料" />;
@@ -285,18 +295,6 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     <PageHeader title="已分配 Agent" />
     <ProjectAgents client={client} enterprise={resources} session={session} projectId={project}
       platformAdmin={platformAdmin} workspaceId={workspace} onAccessLost={onAccessLost} />
-  </>;
-}
-
-function OverviewSlot({ scope }: { scope: AdminScope }) {
-  return <>
-    <PageHeader title="公司概況" actions={<a className="button primary" href={agentSelectionHref()}>開啟 Agent 工作台</a>} />
-    <Panel title="公司營運統計">
-      <div className="ag-stack">
-        <p>公司營運統計尚未提供。</p>
-        <a className="admin-back" href={adminHref('costs', { query: scopeQuery(scope) })}>查看成本與預算</a>
-      </div>
-    </Panel>
   </>;
 }
 
