@@ -44,10 +44,19 @@ func run() error {
 			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
 		}
 	}
-	app, err := gateway.Open(ctx, gateway.Config{
+	var admin gateway.AdminConfig
+	if raw := os.Getenv("GATEWAY_ADMIN_CONFIG"); raw != "" {
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if !strings.HasPrefix(strings.TrimSpace(raw), "{") || decoder.Decode(&admin) != nil ||
+			decoder.Decode(new(json.RawMessage)) != io.EOF {
+			return errors.New("GATEWAY_ADMIN_CONFIG must contain one valid admin configuration JSON object")
+		}
+	}
+	app, err := gateway.OpenWithAdmin(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: os.Getenv("GATEWAY_ADMIN_TOKEN"),
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
-	})
+	}, admin)
 	if err != nil {
 		return err
 	}
@@ -71,6 +80,12 @@ func run() error {
 			mux.Handle(gateway.A2AAgentCardPath, handler)
 		}
 		mux.Handle("/", http.FileServer(http.Dir(dir)))
+		handler = mux
+	}
+	if prefix := app.AdminBasePath(); prefix != "" {
+		mux := http.NewServeMux()
+		mux.Handle(prefix+"/", http.StripPrefix(prefix, handler))
+		mux.Handle("/", handler)
 		handler = mux
 	}
 	server := &http.Server{

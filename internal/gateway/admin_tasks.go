@@ -129,6 +129,9 @@ func scanAdminTask(row scanner) (taskState, error) {
 type adminTaskViews map[string]*taskViewProject
 
 func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
+	if op.authorize(Scope{t.ProjectID, t.WorkspaceID}, RolePlatformAdmin, RoleProjectAdmin) != nil {
+		t.UserID = ""
+	}
 	if t.Status != "queued" {
 		return t.Task, nil
 	}
@@ -145,7 +148,7 @@ func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
 }
 
 func getAdminTask(op *operation) (reply, error) {
-	project, err := op.projectFilter()
+	scope, err := op.queryScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -153,7 +156,10 @@ func getAdminTask(op *operation) (reply, error) {
 	if !validID(id) {
 		return reply{}, errNotFound
 	}
-	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)`, id, project))
+	args := []any{id, scope.ProjectID, scope.WorkspaceID}
+	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
+		AND ($3='' OR t.workspace_id=$3) AND `+allowed, args...))
 	if err != nil {
 		return reply{}, err
 	}
@@ -162,7 +168,7 @@ func getAdminTask(op *operation) (reply, error) {
 }
 
 func listTasks(op *operation) (reply, error) {
-	project, err := op.projectFilter()
+	scope, err := op.queryScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -174,6 +180,9 @@ func listTasks(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if opts.limit == 0 && len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0 {
+		opts.limit = defaultTaskPageLimit
+	}
 	page := adminTaskPage{Tasks: make([]Task, 0, opts.limit)}
 	views := make(adminTaskViews)
 	batchSize := 0 // An omitted page size keeps the original v1 list behavior.
@@ -184,7 +193,7 @@ func listTasks(op *operation) (reply, error) {
 		}
 	}
 	for {
-		batch, err := op.adminTaskCandidates(project, opts, batchSize)
+		batch, err := op.adminTaskCandidates(scope, opts, batchSize)
 		if err != nil {
 			return reply{}, err
 		}
@@ -210,10 +219,11 @@ func listTasks(op *operation) (reply, error) {
 	}
 }
 
-func (op *operation) adminTaskCandidates(project string, opts adminTaskQuery, limit int) ([]taskState, error) {
+func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit int) ([]taskState, error) {
 	const orderAndLimit = ` ORDER BY created_at DESC,id ASC LIMIT NULLIF($5::integer, 0)`
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
 	filtered := adminTaskSelect + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
+		AND ($6='' OR t.workspace_id=$6)
 		AND ($3='' OR ($4 AND t.status='queued')
 			OR strpos(lower(t.id COLLATE "C"), $3)>0
 			OR strpos(lower(t.capability COLLATE "C"), $3)>0
@@ -221,14 +231,19 @@ func (op *operation) adminTaskCandidates(project string, opts adminTaskQuery, li
 			OR strpos(lower(t.project_id COLLATE "C"), $3)>0
 			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
 			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
-	args := []any{project, opts.status, opts.keyword, opts.canMatchQueueReason, limit}
-	query := filtered + orderAndLimit
+	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID}
+	var cursorFilter string
 	if cursor := opts.position; cursor != nil {
 		// Use separate index ranges so a page can seek past earlier IDs at the same timestamp.
-		sameTime := filtered + ` AND t.created_at=$6 AND t.id>$7` + orderAndLimit
-		older := filtered + ` AND t.created_at<$6` + orderAndLimit
-		query = `SELECT * FROM ((` + sameTime + `) UNION ALL (` + older + `)) AS page` + orderAndLimit
 		args = append(args, cursor.createdAt, cursor.id)
+		cursorFilter = " AND t.created_at=$7 AND t.id>$8"
+	}
+	filtered += " AND " + op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	query := filtered + orderAndLimit
+	if cursorFilter != "" {
+		sameTime := filtered + cursorFilter + orderAndLimit
+		older := filtered + ` AND t.created_at<$7` + orderAndLimit
+		query = `SELECT * FROM ((` + sameTime + `) UNION ALL (` + older + `)) AS page` + orderAndLimit
 	}
 	rows, err := op.rows(query, args...)
 	if err != nil {
