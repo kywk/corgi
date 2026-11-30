@@ -1,6 +1,6 @@
 # Corgi
 
-Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務、執行節點、工具授權與共享席位。此 Go module 可單獨建置，並提供獨立服務與自治宿主共用的 [HTTP v1 契約](contracts/http-v1.md)。
+Corgi 是可獨立部署或內嵌的 Agent Gateway，為各 Project 管理任務、執行節點、工具授權與共享席位。此 Go module 可單獨建置。獨立服務與自治宿主共用 [HTTP v1 契約](contracts/http-v1.md)，也可設定 [A2A 1.0 介面](contracts/a2a.md)公開一項邏輯能力。
 
 ## 啟動獨立服務
 

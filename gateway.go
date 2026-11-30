@@ -47,6 +47,7 @@ type Config struct {
 	EncryptionKey     []byte
 	AdminOrigin       string
 	Identity          IdentityProvider
+	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
 }
@@ -59,6 +60,7 @@ type Gateway struct {
 	adminBearer bool
 	adminOrigin string
 	identity    IdentityProvider
+	a2a         *a2aAgent
 	heartbeat   time.Duration
 	leaseTTL    time.Duration
 	modelHTTP   *http.Client
@@ -95,6 +97,10 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 		cfg.HeartbeatInterval%time.Second != 0 || cfg.LeaseTTL%time.Second != 0 {
 		return nil, fmt.Errorf("configure whole-second intervals with a lease longer than the heartbeat")
 	}
+	a2a, err := newA2AAgent(cfg.A2A, cfg.EncryptionKey)
+	if err != nil {
+		return nil, err
+	}
 
 	block, err := aes.NewCipher(cfg.EncryptionKey)
 	if err != nil {
@@ -112,7 +118,7 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminHash: sha256.Sum256([]byte(cfg.AdminToken)), adminBearer: cfg.AdminToken != "",
-		adminOrigin: cfg.AdminOrigin, identity: cfg.Identity,
+		adminOrigin: cfg.AdminOrigin, identity: cfg.Identity, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse

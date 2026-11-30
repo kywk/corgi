@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -28,9 +30,16 @@ func run() error {
 	if err != nil {
 		return errors.New("GATEWAY_ENCRYPTION_KEY must be base64")
 	}
+	var a2a *gateway.A2AConfig
+	if raw := os.Getenv("GATEWAY_A2A_CONFIG"); raw != "" {
+		a2a = new(gateway.A2AConfig)
+		if err := json.Unmarshal([]byte(raw), a2a); err != nil {
+			return fmt.Errorf("decode GATEWAY_A2A_CONFIG: %w", err)
+		}
+	}
 	app, err := gateway.Open(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: os.Getenv("GATEWAY_ADMIN_TOKEN"),
-		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"),
+		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
 	})
 	if err != nil {
 		return err
@@ -49,6 +58,11 @@ func run() error {
 		mux := http.NewServeMux()
 		mux.Handle("/v1/", handler)
 		mux.Handle("/healthz", handler)
+		if a2a != nil {
+			mux.Handle(gateway.A2APath, handler)
+			mux.Handle(gateway.A2APath+"/{$}", handler)
+			mux.Handle(gateway.A2AAgentCardPath, handler)
+		}
 		mux.Handle("/", http.FileServer(http.Dir(dir)))
 		handler = mux
 	}
