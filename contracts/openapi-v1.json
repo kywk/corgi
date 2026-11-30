@@ -927,7 +927,7 @@
                 "name": "招募助理",
                 "enabled": true,
                 "capability": "assist",
-                "model_id": "assistant",
+                "model_id": "assist",
                 "model_route": "gateway",
                 "model_requests": 2,
                 "tools": ["directory.search"],
@@ -971,7 +971,7 @@
         "tags": ["公司 Agent 管理"],
         "summary": "更新或停用公司 Agent",
         "operationId": "updateCompanyAgent",
-        "description": "ID 永久有效。停用會保留分配。移除核准 Skill 時，同步移除各分配自訂中的該項 Skill。",
+        "description": "Agent ID 於建立後固定。停用會保留分配。移除核准 Skill 時，同步移除各分配自訂中的該項 Skill。",
         "security": [{"PlatformAdminBearer": []}, {"AdminSessionCookie": []}],
         "requestBody": {
           "required": true,
