@@ -16,11 +16,12 @@ interface InspectorProps {
   readDrafts?: boolean;
   scope?: { project: string; workspace: string };
   sourceHref?: string;
+  taskHistoryHref?: string;
   children?: ReactNode;
 }
 
 export function AgentInspector({ id, agent, assignment, backHref, backLabel, releaseHref, releaseOpen, readDrafts = true,
-  scope, sourceHref, children }: InspectorProps) {
+  scope, sourceHref, taskHistoryHref, children }: InspectorProps) {
   const headingId = useId();
   const releaseLabel = releaseOpen ? '返回 Agent 設定' : readDrafts ? '查看版本與草稿' : '查看發布歷程';
   return <section className="agent-inspector ag-stack" aria-labelledby={headingId}>
@@ -40,6 +41,7 @@ export function AgentInspector({ id, agent, assignment, backHref, backLabel, rel
         {releaseHref ? <a className={releaseOpen ? 'button secondary' : 'button primary'} href={releaseHref}
           data-agent-release-link>{releaseLabel}</a> : null}
         {sourceHref ? <a href={sourceHref}>查看公司版本</a> : null}
+        {taskHistoryHref ? <a href={taskHistoryHref}>查看任務快照</a> : null}
       </div>
     </header>
     {agent ? <Panel title={assignment ? '生效分配' : '生效 Agent'}>
@@ -87,8 +89,10 @@ export function AssignmentSources({ assignment }: { assignment: WorkspaceAgentAs
   return <div className="agent-assignment-sources">
     <p className="ag-hint">{delegated ? 'Project 可自訂領域指示與公司核准的 Skill。' : '委派已關閉，目前沿用公司設定。'}</p>
     <SettingSources label="Skill" company={<SkillList skills={agent.skills} />}
-      override={override === null ? '沿用平台 Skill' : override.length ? <SkillList skills={override} /> : '明確選用零個 Skill'}
+      override={!delegated ? '委派已關閉' : override === null ? '沿用平台 Skill' : override.length ? <SkillList skills={override} /> : '明確選用零個 Skill'}
       effective={<SkillList skills={override ?? agent.skills} />} />
-    <SettingSources label="領域指示" company="Workspace 專屬欄位" override={domain || '未設定'} effective={domain || '無領域指示'} />
+    <SettingSources label="領域指示" company="Workspace 專屬欄位"
+      override={domain ? <p className="agent-inspector-instructions">{domain}</p> : delegated ? '未設定' : '委派已關閉'}
+      effective={domain ? <p className="agent-inspector-instructions">{domain}</p> : '無領域指示'} />
   </div>;
 }

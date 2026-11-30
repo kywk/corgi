@@ -133,7 +133,8 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   const invalidScope = Boolean(route.scope.workspace_id && (!requestedProject || companyOnly) ||
     (pathProject && route.scope.project_id && pathProject !== route.scope.project_id) ||
     (project && !canList(session.grants, roles, scope)));
-  const invalidPage = !pageAllowed(route.page, session, scope);
+  const invalidPage = !pageAllowed(route.page, session, scope) || route.page === 'tasks' && route.detail === 'agent-configuration' &&
+    !canList(session.grants, managementRoles, scope);
   const readWorkspaces = useCallback((signal: AbortSignal) => resources.workspaces(project!, signal), [resources, project, workspace]);
   const workspaces = useAdminRead(readWorkspaces, undefined, Boolean(project && !route.isEntry && !invalidScope && !invalidPage));
   const missingWorkspace = Boolean(workspace && workspaces.data && !workspaces.data.some(item => item.id === workspace));
@@ -270,7 +271,7 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     ? <CostPage read={resources.costs} route={route} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前無成本資料" />;
   if (route.page === 'tasks') return <DiagnosticsPage resources={resources} route={route} scope={scope}
-    policyAccess={projectId => hasGrant(session.grants, managementRoles, { project_id: projectId })} onAccessLost={onAccessLost} />;
+    session={session} onAccessLost={onAccessLost} />;
   if (route.page === 'workflows') return resources.workflows
     ? <WorkflowPage reads={resources.workflows} id={route.id} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前沒有工作流資料" />;
@@ -317,10 +318,10 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
     ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
   if ((mode.data !== false || route.id) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} governance={resources.governance} route={route}
-      session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} onAccessLost={onAccessLost} />;
+      session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;
   }
   return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}
-    selectedId={route.agentId} summary={summary} onAccessLost={onAccessLost} /> : null;
+    selectedId={route.agentId} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} /> : null;
 }
 
 function AuthorizedProjects({ resources, session }: { resources: EnterpriseResources; session: ScopedSession }) {

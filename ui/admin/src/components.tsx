@@ -162,9 +162,11 @@ export function ids(data: FormData, name: string) {
 }
 
 const timestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'medium' });
-export function DateTime({ value }: { value?: string | null }) {
+const utcTimestamp = new Intl.DateTimeFormat('zh-TW', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC' });
+export function DateTime({ value, utc = false }: { value?: string | null; utc?: boolean }) {
   const parsed = value ? Date.parse(value) : Number.NaN;
-  return Number.isNaN(parsed) ? <span className="ag-hint">—</span> : <time dateTime={value ?? undefined}>{timestamp.format(parsed)}</time>;
+  return Number.isNaN(parsed) ? <span className="ag-hint">—</span>
+    : <time dateTime={value ?? undefined}>{utc ? `${utcTimestamp.format(parsed)} UTC` : timestamp.format(parsed)}</time>;
 }
 
 export function IdentifierList({ values }: { values: string[] }) {
