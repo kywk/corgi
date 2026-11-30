@@ -651,9 +651,9 @@ func (op *operation) assign(t taskState, node Node, claimID string, modelVersion
 	}
 	expiry := op.now.Add(op.gateway.leaseTTL)
 	if _, err := op.exec(`INSERT INTO gateway_attempts
-		(id,task_id,node_id,pool_id,claim_id,lease_version,expires_at,model_version,model_reserved,model_route)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, t.ID, node.ID, node.PoolID, claimID, version,
-		expiry, modelVersion, t.ModelRequests, node.ModelRoute); err != nil {
+		(id,task_id,node_id,pool_id,claim_id,lease_version,expires_at,model_version,model_reserved,model_route,claimed_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, id, t.ID, node.ID, node.PoolID, claimID, version,
+		expiry, modelVersion, t.ModelRequests, node.ModelRoute, op.now); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`,

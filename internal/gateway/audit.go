@@ -45,13 +45,17 @@ func (op *operation) audit(e AuditEvent) error {
 	if e.Actor != nil {
 		actor = *e.Actor
 	}
-	_, err := op.exec("INSERT INTO gateway_audit ("+releaseAuditFields+
-		") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)",
+	var id int64
+	err := op.row("INSERT INTO gateway_audit ("+releaseAuditFields+
+		") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING id",
 		e.At, e.Action, e.Outcome, e.ProjectID, e.WorkspaceID, e.UserID, e.TaskID, e.AttemptID,
 		e.NodeID, e.ToolID, e.PolicyVersion, e.RequestID, e.ModelRoute, e.AgentID,
 		actor.Kind, actor.ID, actor.Role, e.CredentialID, e.TargetActorID, e.ReasonCode, e.Reason,
-		e.DraftID, e.DraftVersion, e.ChangeReasonCode, e.Revision, e.PreviousRevision, e.RestoredFromRevision)
-	return err
+		e.DraftID, e.DraftVersion, e.ChangeReasonCode, e.Revision, e.PreviousRevision, e.RestoredFromRevision).Scan(&id)
+	if err != nil {
+		return err
+	}
+	return op.recordTaskEventDetails(id, e)
 }
 
 func listAudit(op *operation) (reply, error) {
@@ -77,7 +81,7 @@ func listAudit(op *operation) (reply, error) {
 	args := []any{after, scope.ProjectID, scope.WorkspaceID, limit}
 	allowed := op.scopeFilter("project_id", "workspace_id", &args)
 	rows, err := op.rows("SELECT id,"+releaseAuditFields+` FROM gateway_audit
-		WHERE id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
+		WHERE audit_retained AND id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
 		AND `+allowed+" ORDER BY id LIMIT $4", args...)
 	if err != nil {
 		return reply{}, err
