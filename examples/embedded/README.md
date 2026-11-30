@@ -23,7 +23,7 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 ## 透過 MCP 讀取筆記
 
-加上 `-mcp` 後，宿主會在 loopback 啟動 Streamable HTTP MCP 伺服器，用專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器核對使用者範圍與 `note_id` 後回傳筆記。
+加上 `-mcp` 後，宿主會在 loopback 啟動 `2026-07-28` 的無狀態 Streamable HTTP MCP 伺服器，以專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先送出 `server/discover` 及 `tools/list` 探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器驗證每次請求的協定標頭、使用者範圍與 `note_id` 後回傳筆記。
 
 ```sh
 go run ./examples/embedded -state "$demo_state" -demo -mcp run first-note-mcp

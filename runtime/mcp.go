@@ -8,16 +8,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // MCPGrantMetaKey is the tools/call _meta key for the consumed Gateway grant.
 // The server may use it as identity context only for an authenticated adapter.
 const MCPGrantMetaKey = "com.github.whippet.corgi/grant"
-
-var mcpToolName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 
 // MCPToolBinding maps a Gateway tool ID to an MCP tool and its model alias.
 // An empty FunctionName uses Name when it is a valid model function name.
@@ -73,7 +71,7 @@ func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolEx
 			if binding.FunctionName == "" {
 				binding.FunctionName = binding.Name
 			}
-			if !identifier.MatchString(id) || !mcpToolName.MatchString(binding.Name) ||
+			if !identifier.MatchString(id) || binding.Name == "" || !utf8.ValidString(binding.Name) || utf8.RuneCountInString(binding.Name) > 128 ||
 				!functionName.MatchString(binding.FunctionName) || aliases[binding.FunctionName] {
 				return nil, fmt.Errorf("invalid MCP tool binding %q for project %q", id, projectID)
 			}
@@ -88,8 +86,8 @@ func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolEx
 func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBinding) (map[string]ToolDefinition, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	if err := s.initialize(ctx); err != nil {
-		return nil, fmt.Errorf("initialize MCP: %w", err)
+	if err := s.connect(ctx); err != nil {
+		return nil, fmt.Errorf("connect MCP: %w", err)
 	}
 	type tool struct {
 		Name        string          `json:"name"`
@@ -97,6 +95,9 @@ func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBi
 		InputSchema json.RawMessage `json:"inputSchema"`
 	}
 	selected := make(map[string]tool, len(bindings))
+	if s.protocol == mcpCurrentVersion {
+		s.toolHeaders = make(map[string]mcpHeaderBindings, len(bindings))
+	}
 	for _, binding := range bindings {
 		selected[binding.Name] = tool{}
 	}
@@ -107,14 +108,15 @@ func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBi
 			return nil, errors.New("invalid MCP tools pagination")
 		}
 		cursors[cursor] = true
-		params := struct {
-			Cursor string `json:"cursor,omitempty"`
-		}{cursor}
+		request := mcpRequest{Method: "tools/list", Params: map[string]any{}}
+		if cursor != "" {
+			request.Params["cursor"] = cursor
+		}
 		var result struct {
 			Tools      []tool `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
-		if err := s.rpc(ctx, "tools/list", params, &result); err != nil {
+		if err := s.rpc(ctx, request, &result); err != nil {
 			return nil, fmt.Errorf("list MCP tools: %w", err)
 		}
 		if result.Tools == nil {
@@ -127,6 +129,13 @@ func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBi
 				}
 				if previous.InputSchema != nil || json.Unmarshal(tool.InputSchema, &input) != nil || input.Type != "object" {
 					return nil, fmt.Errorf("invalid or duplicate MCP definition for %q", tool.Name)
+				}
+				if s.protocol == mcpCurrentVersion {
+					headers, err := parseMCPHeaderBindings(tool.InputSchema)
+					if err != nil {
+						return nil, fmt.Errorf("invalid MCP header schema for %q: %w", tool.Name, err)
+					}
+					s.toolHeaders[tool.Name] = headers
 				}
 				selected[tool.Name] = tool
 			}
@@ -164,6 +173,10 @@ func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments jso
 	if err != nil {
 		return nil, err
 	}
+	headers, err := s.toolHeaders[binding.Name].argumentHeaders(values)
+	if err != nil {
+		return nil, err
+	}
 	consumed, err := s.consume(ctx, grant, arguments)
 	if err != nil {
 		return nil, err
@@ -171,11 +184,11 @@ func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments jso
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	params := struct {
-		Name      string               `json:"name"`
-		Arguments json.RawMessage      `json:"arguments"`
-		Meta      map[string]ToolGrant `json:"_meta"`
-	}{binding.Name, arguments, map[string]ToolGrant{MCPGrantMetaKey: consumed}}
+	request := mcpRequest{
+		Method:  "tools/call",
+		Params:  map[string]any{"name": binding.Name, "arguments": arguments, "_meta": map[string]any{MCPGrantMetaKey: consumed}},
+		headers: headers,
+	}
 	var result struct {
 		Content           json.RawMessage `json:"content,omitempty"`
 		StructuredContent json.RawMessage `json:"structuredContent,omitempty"`
@@ -183,7 +196,7 @@ func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments jso
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := s.rpc(callCtx, "tools/call", params, &result); err != nil {
+	if err := s.rpc(callCtx, request, &result); err != nil {
 		if callCtx.Err() != nil {
 			s.cancelCall(ctx)
 		}
@@ -195,7 +208,8 @@ func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments jso
 	if content := bytes.TrimSpace(result.Content); len(content) > 0 && content[0] != '[' {
 		return nil, errors.New("invalid MCP tool result content")
 	}
-	if result.Content == nil && result.StructuredContent == nil || result.StructuredContent != nil && !jsonObject(result.StructuredContent) {
+	if result.Content == nil && result.StructuredContent == nil ||
+		s.protocol != mcpCurrentVersion && result.StructuredContent != nil && !jsonObject(result.StructuredContent) {
 		return nil, errors.New("invalid MCP tool result")
 	}
 	return json.Marshal(result)
