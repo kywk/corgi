@@ -16,8 +16,10 @@ type AgentPricing struct {
 }
 
 type CompanyAgent struct {
-	ID       string `json:"id"`
-	Revision int64  `json:"revision,omitempty"`
+	ID                 string          `json:"id"`
+	Revision           int64           `json:"revision,omitempty"`
+	LifecycleSupported bool            `json:"lifecycle_supported,omitempty"`
+	Lifecycle          *AgentLifecycle `json:"lifecycle,omitempty"`
 	companyAgentConfig
 }
 
@@ -210,7 +212,18 @@ func (op *operation) insertCompanyAgent(a CompanyAgent) error {
 
 func getCompanyAgent(op *operation) (reply, error) {
 	a, err := op.managedCompanyAgent()
-	return respond(http.StatusOK, a), err
+	if err != nil {
+		return reply{}, err
+	}
+	a.LifecycleSupported = true
+	if op.canReadAgentLifecycle() {
+		revision, err := op.latestReleaseRevision(ReleaseTarget{AgentID: a.ID})
+		if err != nil {
+			return reply{}, err
+		}
+		_, a.Lifecycle = projectLifecycleSettings(revision.Settings, true)
+	}
+	return respond(http.StatusOK, a), nil
 }
 
 func updateCompanyAgent(op *operation) (reply, error) {
@@ -264,8 +277,17 @@ func deleteCompanyAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.requireLegacyReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
+	target := ReleaseTarget{AgentID: a.ID}
+	if err := op.requireLegacyReleaseWrite(target); err != nil {
 		return reply{}, err
+	}
+	revision, err := op.latestReleaseRevision(target)
+	if err != nil {
+		return reply{}, err
+	}
+	_, lifecycle := projectLifecycleSettings(revision.Settings, true)
+	if lifecycle != nil && !lifecycle.empty() {
+		return reply{}, errReleaseGoverned
 	}
 	return respond(http.StatusNoContent, nil), op.removeCompanyAgent(a.ID)
 }

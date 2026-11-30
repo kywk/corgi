@@ -1,11 +1,21 @@
-import { StatusBadge } from '@agent-gateway/ui';
-import type { AdminScope } from '../api';
+import { Button, StatusBadge } from '@agent-gateway/ui';
+import type { AdminScope, AgentLifecycleSettings } from '../api';
 import { DateTime, Panel } from '../components';
 import { releaseReadinessLabel } from './model';
 import type { AgentLifecycleFixture, ReleaseDraft } from './model';
 import './agent-lifecycle.css';
 
-export type AgentLifecycleSource = { kind: 'live' } | { kind: 'fixture'; data?: AgentLifecycleFixture };
+export type AgentLifecycleSource = { kind: 'fixture'; data?: AgentLifecycleFixture } | { kind: 'live'; read: LifecycleRead };
+
+export const lifecycleFieldLabels: Readonly<Record<string, string>> = {
+  'lifecycle.owner_actor_id': '責任人',
+  'lifecycle.purpose': '用途',
+};
+
+type LifecycleRead =
+  | { state: 'ready'; data: Partial<AgentLifecycleSettings>; revision?: number }
+  | { state: 'loading' | 'unavailable' | 'denied' }
+  | { state: 'failed'; retry: () => void };
 
 type DisableImpactProps = {
   draft?: ReleaseDraft;
@@ -15,17 +25,15 @@ type DisableImpactProps = {
 
 export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSource } & DisableImpactProps) {
   const fixture = source.kind === 'fixture' ? source.data : undefined;
-  const missing = source.kind === 'live' ? '尚未提供' : fixture ? '未設定' : '尚無示範資料';
 
   return <Panel title="Agent 生命週期" actions={source.kind === 'fixture' ? <StatusBadge dot={false}>示範資料</StatusBadge> : undefined}>
     <div className="agent-lifecycle ag-stack">
-      <div>
-        <dl className="enterprise-values">
-          <div><dt>責任人</dt><dd>{fixture?.owner ?? missing}</dd></div>
-          <div><dt>用途</dt><dd>{fixture?.purpose ?? missing}</dd></div>
-        </dl>
-        {source.kind === 'live' ? <p className="ag-hint">責任人與用途仍待接入身分資料與異動稽核。</p> : null}
-      </div>
+      <section>
+        <h3>責任人與用途</h3>
+        {source.kind === 'live' ? <LifecycleReadout read={source.read} /> : fixture
+          ? <LifecycleValues data={{ owner_actor_id: fixture.owner, purpose: fixture.purpose }} />
+          : <p className="ag-hint">尚無示範資料。</p>}
+      </section>
       <section>
         <h3>停用影響</h3>
         <DisableImpact {...impact} />
@@ -38,6 +46,30 @@ export function AgentLifecycle({ source, ...impact }: { source: AgentLifecycleSo
       </section>
     </div>
   </Panel>;
+}
+
+function LifecycleReadout({ read }: { read: LifecycleRead }) {
+  switch (read.state) {
+    case 'ready': return <>
+      {read.revision ? <p className="ag-hint">生效版本 {read.revision}</p> : null}
+      <LifecycleValues data={read.data} />
+    </>;
+    case 'loading': return <p className="ag-hint" role="status">正在讀取責任人與用途…</p>;
+    case 'denied': return <p className="ag-hint">目前身分無權讀取責任人與用途。</p>;
+    case 'unavailable': return <p className="ag-hint">Gateway 尚未提供責任人與用途。</p>;
+    case 'failed': return <div className="ag-stack">
+      <p role="alert">無法讀取責任人與用途。</p>
+      <div><Button compact onClick={read.retry}>重試讀取責任人與用途</Button></div>
+    </div>;
+  }
+}
+
+export function LifecycleValues({ data }: { data: Partial<AgentLifecycleSettings> }) {
+  const { owner_actor_id: owner, purpose } = data;
+  return <dl className="enterprise-values">
+    <div><dt>責任人</dt><dd>{owner != null ? <code>{owner}</code> : owner === null ? '未設定' : '未回報'}</dd></div>
+    <div><dt>用途</dt><dd className="agent-lifecycle-purpose">{purpose === undefined ? '未回報' : purpose ?? '未設定'}</dd></div>
+  </dl>;
 }
 
 function workspaceKey({ project_id, workspace_id }: AdminScope) {

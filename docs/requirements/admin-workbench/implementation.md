@@ -54,7 +54,32 @@ W5 使用與正式 API 同形的回應 fixture。對照下鑽時以回應的 `fr
 | 統計 | PostgreSQL 17 完成跨範圍統計、前期比較、帳務與 24,000 筆資料的查詢計畫測試。實際部署的查詢延遲仍需試行量測。 |
 | 企業治理 | EA8 在 /corgi/ 子路徑透過 OIDC、Gateway 與 PostgreSQL 驗證公司統計讀取、平台發布與分配、Project 限域、值班撤權及稽核查詢。 |
 | 相容性 | Admin 與 Starter 正式建置通過。獨立資料庫的既有憑證登入與公司 Agent 管理 smoke 通過。 |
-| 生命週期 | 正式停用影響讀取發布預檢。責任人、用途、版本試跑的寫入與執行依生命週期契約另行實作。 |
+| 生命週期 | 責任人與用途通過下方驗收。停用影響讀取發布預檢。版本試跑仍採提案契約。 |
+
+### WB-05 責任人與用途驗收
+
+2026-12-01 在隔離 PostgreSQL 17.11、Gateway 與測試 OIDC 身分來源驗證。瀏覽器使用正式管理台建置與 `/corgi/` 路徑，畫面資料來自測試帳戶及資料庫。
+
+| 驗證 | 結果 |
+|---|---|
+| 草稿與生效版本 | 建立草稿時繼承生效值，舊請求更新時保留草稿值，`null` 只清除指定欄位。舊草稿版本回 409。Gateway 重開後讀得相同生效值，相容目錄 PATCH 保留兩欄。歷史版本 2 回復成新版本 5，稽核保存回復來源。 |
+| 欄位與範圍授權 | 無編輯權的具名平台管理者回 403，限 Project 的平台 grant 查公司目標回 404。讀權決定公司單筆、草稿、預檢、歷史、稽核與匯出的欄位投影。核對稽核含操作者、時間、原因、實際使用的授權範圍、基準與發布版本，以及原值與新值。 |
+| 瀏覽器 | 具名平台管理者在 1280 px 建立草稿，預檢顯示兩欄差異並發布版本 2。另一管理者從發布工作區回到 Agent 詳情即讀到新版。原發布者登出後以 390 px 重登，畫面與 Gateway 都讀回同一組值。唯讀身分看得到欄位且無編輯控制，撤回讀權清除畫面與回應，撤回編輯權後寫入回 403。稽核頁顯示發布版本 2、基準 1 及兩欄前後值。 |
+
+契約與 Gateway 六項聚焦測試均通過。使用專用 `GATEWAY_TEST_DATABASE_URL` 可重現。
+
+```sh
+go test ./contracts ./internal/gateway -count=1 -v -run '^(TestOpenAPIV1MatchesRoutes|TestDecodeAgentLifecycle|TestPostgresAgentLifecycle|TestPostgresEA2ReleaseLifecycle|TestPostgresEA2WorkspaceReleaseAuthorization|TestPostgresEA3PublishedReleaseProjection)$'
+```
+
+Admin 正式建置通過。依上方說明建置 Gateway 並設定專用 `GATEWAY_DATABASE_URL` 後，執行下列測試可重現瀏覽器驗收及三張畫面 `lifecycle-draft.png`、`lifecycle-published-mobile.png`、`lifecycle-audit.png`。
+
+```sh
+ui/.venv/bin/python ui/scripts/enterprise_ea8.py --gateway-bin /tmp/corgi-workbench-gateway \
+  --lifecycle --evidence-dir ui/.venv/wb-owner-evidence
+```
+
+正式啟用欄位寫入前，處理公司草稿、預檢與版本讀取的所有 Gateway 實例須具欄位投影能力。舊 Gateway 會依原有完整設定權限回傳其讀到的設定 JSON。
 
 ## 試行與回復
 

@@ -1,6 +1,6 @@
 import type {
-  AdminActor, AdminGrant, AdminRole, AdminScope, AdminSession, AgentCustomization, AgentPricing,
-  CompanyAgent, CompanyAgentSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
+  AdminActor, AdminGrant, AdminRole, AdminScope, AdminSession, AgentCustomization, AgentLifecycleSettings, AgentPricing,
+  CompanyAgent, CompanyReleaseSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
   WorkspaceAgentAssignment,
 } from '../api';
 import type { OverviewRead } from './overview-model';
@@ -17,8 +17,8 @@ export const taskRoles: readonly AdminRole[] = [...managementRoles, 'operator'];
 export const auditRoles: readonly AdminRole[] = [...managementRoles, 'auditor'];
 export const platformRoles: readonly AdminRole[] = ['platform_admin'];
 
-export function hasGrant(grants: AdminGrant[], roles: readonly AdminRole[], target: AdminScope) {
-  return grants.some(({ role, scope }) => roles.includes(role) &&
+export function hasGrant(grants: AdminGrant[], roles: readonly AdminRole[], target: AdminScope, permission?: string) {
+  return grants.some(({ role, scope, permissions }) => roles.includes(role) && (!permission || permissions?.includes(permission)) &&
     (!scope.project_id || scope.project_id === target.project_id &&
       (!scope.workspace_id || scope.workspace_id === target.workspace_id)));
 }
@@ -64,6 +64,7 @@ export interface DiagnosticEvent {
   previous_revision?: number;
   restored_from_revision?: number;
   change_reason_code?: string;
+  lifecycle_change?: { scope: AdminScope; base_revision: number; changes: ReleaseDiff[] };
   duration_ms?: number;
 }
 
@@ -125,7 +126,7 @@ export interface AssignmentConfig {
   customization: AgentCustomization;
 }
 
-export type ReleaseConfig = CompanyAgentSettings | AssignmentConfig;
+export type ReleaseConfig = CompanyReleaseSettings | AssignmentConfig;
 
 export interface ReleaseRevision {
   revision: number;
@@ -136,6 +137,7 @@ export interface ReleaseRevision {
   change_reason_code?: string;
   deleted?: boolean;
   settings?: ReleaseConfig | null;
+  lifecycle?: Partial<AgentLifecycleSettings>;
   preflight?: ReleasePreflight;
   review?: ReleaseReview;
 }
@@ -369,6 +371,7 @@ export interface EnterpriseResources {
   overview?: OverviewRead;
   workflows?: WorkflowReads;
   companyAgents?: (signal: AbortSignal) => Promise<CompanyAgent[]>;
+  companyAgent?: (id: string, signal: AbortSignal) => Promise<CompanyAgent>;
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;
   governance?: Governance;

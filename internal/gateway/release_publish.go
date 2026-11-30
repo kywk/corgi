@@ -82,7 +82,7 @@ func preflightReleaseDraft(op *operation) (reply, error) {
 			}
 		}
 		if valid {
-			return respond(http.StatusOK, d.Preflight), nil
+			return respond(http.StatusOK, projectLifecyclePreflight(d.Preflight, op.canReadAgentLifecycle())), nil
 		}
 	}
 	if d.Preflight != nil {
@@ -99,7 +99,7 @@ func preflightReleaseDraft(op *operation) (reply, error) {
 	}
 	_, err = op.exec(`UPDATE gateway_release_drafts SET version=$2,preflight=$3,dependency_hash=$4,updated_at=$5
 		WHERE id=$1`, d.DraftID, preview.DraftVersion, payload, hash, op.now)
-	return respond(http.StatusOK, preview), err
+	return respond(http.StatusOK, projectLifecyclePreflight(&preview, op.canReadAgentLifecycle())), err
 }
 
 func (op *operation) verifyReleasePreflight(d storedReleaseDraft, before, after releaseSettings) error {
@@ -198,7 +198,7 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 }
 
 func publishReleaseDraft(op *operation) (reply, error) {
-	d, _, err := op.releaseVersionRequest()
+	d, grant, err := op.releaseVersionRequest()
 	if err != nil {
 		return reply{}, err
 	}
@@ -239,10 +239,12 @@ func publishReleaseDraft(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.Revision, op.event.PreviousRevision = v.Revision, v.PreviousRevision
+	op.auditAgentLifecycle(grant, v.PreviousRevision, lifecycleChanges(before.lifecycle, after.lifecycle))
 	op.event.ReasonCode = "published"
 	if v.RestoredFromRevision != 0 {
 		op.event.Action, op.event.ReasonCode = "revision.rollback", "restored"
 	}
+	projectReleaseRevision(&v, true, v.Target.ProjectID == "" && op.canReadAgentLifecycle(), v.Target.Scope, false)
 	return respond(http.StatusOK, v), op.expire()
 }
 

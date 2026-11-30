@@ -96,9 +96,18 @@ export interface CompanyAgentSettings {
   pricing: AgentPricing;
 }
 
+export interface AgentLifecycleSettings {
+  owner_actor_id: string | null;
+  purpose: string | null;
+}
+
+export type CompanyReleaseSettings = CompanyAgentSettings & { lifecycle?: Partial<AgentLifecycleSettings> };
+
 export interface CompanyAgent extends CompanyAgentSettings {
   id: string;
   revision?: number;
+  lifecycle_supported?: boolean;
+  lifecycle?: Partial<AgentLifecycleSettings>;
 }
 
 export interface AgentCustomization {
@@ -316,6 +325,7 @@ export function adminResources(request: AdminRequest) {
         json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
     companyAgents: async (signal: AbortSignal) =>
       (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal }, readAgentConfig)).agents,
+    companyAgent: (id: string, signal: AbortSignal) => request<CompanyAgent>(companyAgentPath(id), { signal }, readAgentConfig),
     createCompanyAgent: (body: CompanyAgent) => request<CompanyAgent>('/company-agents', agentConfigJSON('POST', body), readAgentConfig),
     updateCompanyAgent: (id: string, body: Partial<CompanyAgentSettings>) =>
       request<CompanyAgent>(companyAgentPath(id), agentConfigJSON('PATCH', body), readAgentConfig),

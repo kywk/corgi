@@ -1,57 +1,68 @@
 package gateway
 
 import (
+	"encoding/json"
 	"strconv"
 	"time"
 )
 
 type AuditEvent struct {
-	ID                   int64     `json:"id"`
-	At                   time.Time `json:"at"`
-	Action               string    `json:"action"`
-	Outcome              string    `json:"outcome"`
-	ProjectID            string    `json:"project_id,omitempty"`
-	WorkspaceID          string    `json:"workspace_id,omitempty"`
-	UserID               string    `json:"user_id,omitempty"`
-	TaskID               string    `json:"task_id,omitempty"`
-	AttemptID            string    `json:"attempt_id,omitempty"`
-	NodeID               string    `json:"node_id,omitempty"`
-	ToolID               string    `json:"tool_id,omitempty"`
-	PolicyVersion        int64     `json:"policy_version,omitempty"`
-	RequestID            string    `json:"request_id,omitempty"`
-	ModelRoute           string    `json:"model_route,omitempty"`
-	AgentID              string    `json:"agent_id,omitempty"`
-	Actor                *Actor    `json:"actor,omitempty"`
-	CredentialID         string    `json:"credential_id,omitempty"`
-	TargetActorID        string    `json:"target_actor_id,omitempty"`
-	ReasonCode           string    `json:"reason_code,omitempty"`
-	Reason               string    `json:"reason,omitempty"`
-	DraftID              string    `json:"draft_id,omitempty"`
-	DraftVersion         int64     `json:"draft_version,omitempty"`
-	ChangeReasonCode     string    `json:"change_reason_code,omitempty"`
-	Revision             int64     `json:"revision,omitempty"`
-	PreviousRevision     int64     `json:"previous_revision,omitempty"`
-	RestoredFromRevision int64     `json:"restored_from_revision,omitempty"`
+	ID                   int64                 `json:"id"`
+	At                   time.Time             `json:"at"`
+	Action               string                `json:"action"`
+	Outcome              string                `json:"outcome"`
+	ProjectID            string                `json:"project_id,omitempty"`
+	WorkspaceID          string                `json:"workspace_id,omitempty"`
+	UserID               string                `json:"user_id,omitempty"`
+	TaskID               string                `json:"task_id,omitempty"`
+	AttemptID            string                `json:"attempt_id,omitempty"`
+	NodeID               string                `json:"node_id,omitempty"`
+	ToolID               string                `json:"tool_id,omitempty"`
+	PolicyVersion        int64                 `json:"policy_version,omitempty"`
+	RequestID            string                `json:"request_id,omitempty"`
+	ModelRoute           string                `json:"model_route,omitempty"`
+	AgentID              string                `json:"agent_id,omitempty"`
+	Actor                *Actor                `json:"actor,omitempty"`
+	CredentialID         string                `json:"credential_id,omitempty"`
+	TargetActorID        string                `json:"target_actor_id,omitempty"`
+	ReasonCode           string                `json:"reason_code,omitempty"`
+	Reason               string                `json:"reason,omitempty"`
+	DraftID              string                `json:"draft_id,omitempty"`
+	DraftVersion         int64                 `json:"draft_version,omitempty"`
+	ChangeReasonCode     string                `json:"change_reason_code,omitempty"`
+	Revision             int64                 `json:"revision,omitempty"`
+	PreviousRevision     int64                 `json:"previous_revision,omitempty"`
+	RestoredFromRevision int64                 `json:"restored_from_revision,omitempty"`
+	LifecycleChange      *AgentLifecycleChange `json:"lifecycle_change,omitempty"`
 }
 
 const auditFields = `at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version`
 const modelAuditFields = auditFields + `,request_id,model_route`
 const auditEventFields = modelAuditFields + `,agent_id`
 const identityAuditFields = auditEventFields + `,actor_kind,actor_id,actor_role,credential_id,target_actor_id,reason_code,reason`
-const releaseAuditFields = identityAuditFields + `,draft_id,draft_version,change_reason_code,revision,previous_revision,restored_from_revision`
+const releaseAuditFields = identityAuditFields + `,draft_id,draft_version,change_reason_code,revision,previous_revision,restored_from_revision,lifecycle_change`
 
 func (op *operation) audit(e AuditEvent) error {
 	var actor Actor
 	if e.Actor != nil {
 		actor = *e.Actor
 	}
+	var lifecycle []byte
+	if e.Outcome == "ok" && e.LifecycleChange != nil {
+		var err error
+		lifecycle, err = json.Marshal(e.LifecycleChange)
+		if err != nil {
+			return err
+		}
+	}
 	var id int64
 	err := op.row("INSERT INTO gateway_audit ("+releaseAuditFields+
-		") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27) RETURNING id",
+		") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING id",
 		e.At, e.Action, e.Outcome, e.ProjectID, e.WorkspaceID, e.UserID, e.TaskID, e.AttemptID,
 		e.NodeID, e.ToolID, e.PolicyVersion, e.RequestID, e.ModelRoute, e.AgentID,
 		actor.Kind, actor.ID, actor.Role, e.CredentialID, e.TargetActorID, e.ReasonCode, e.Reason,
-		e.DraftID, e.DraftVersion, e.ChangeReasonCode, e.Revision, e.PreviousRevision, e.RestoredFromRevision).Scan(&id)
+		e.DraftID, e.DraftVersion, e.ChangeReasonCode, e.Revision, e.PreviousRevision, e.RestoredFromRevision,
+		nullableReleaseJSON(lifecycle)).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -86,13 +97,15 @@ func listAudit(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	lifecycleRead := op.canReadAgentLifecycle()
 	events, err := collect(rows, func(row scanner) (AuditEvent, error) {
 		var e AuditEvent
 		var actor Actor
+		var lifecycle []byte
 		err := row.Scan(&e.ID, &e.At, &e.Action, &e.Outcome, &e.ProjectID, &e.WorkspaceID, &e.UserID,
 			&e.TaskID, &e.AttemptID, &e.NodeID, &e.ToolID, &e.PolicyVersion, &e.RequestID, &e.ModelRoute, &e.AgentID,
 			&actor.Kind, &actor.ID, &actor.Role, &e.CredentialID, &e.TargetActorID, &e.ReasonCode, &e.Reason,
-			&e.DraftID, &e.DraftVersion, &e.ChangeReasonCode, &e.Revision, &e.PreviousRevision, &e.RestoredFromRevision)
+			&e.DraftID, &e.DraftVersion, &e.ChangeReasonCode, &e.Revision, &e.PreviousRevision, &e.RestoredFromRevision, &lifecycle)
 		if actor.ID != "" {
 			e.Actor = &actor
 		}
@@ -100,6 +113,9 @@ func listAudit(op *operation) (reply, error) {
 			e.Reason = ""
 		}
 		asUTC(&e.At)
+		if err == nil && lifecycleRead && len(lifecycle) != 0 {
+			err = json.Unmarshal(lifecycle, &e.LifecycleChange)
+		}
 		return e, err
 	})
 	return respond(200, map[string][]AuditEvent{"events": events}), err

@@ -26,6 +26,7 @@ type ReleaseRevision struct {
 	ChangeReasonCode     string            `json:"change_reason_code"`
 	Deleted              bool              `json:"deleted"`
 	Settings             json.RawMessage   `json:"settings,omitempty"`
+	Lifecycle            *AgentLifecycle   `json:"lifecycle,omitempty"`
 	Preflight            *ReleasePreflight `json:"preflight,omitempty"`
 	Review               *ReleaseReview    `json:"review,omitempty"`
 }
@@ -306,8 +307,9 @@ func (op *operation) listReleaseHistory(linked bool) (reply, error) {
 		projectionTarget.Scope = Scope{}
 	}
 	full := op.canReadReleaseSettings(projectionTarget)
+	lifecycle := projectionTarget.ProjectID == "" && op.canReadAgentLifecycle()
 	for i := range revisions {
-		projectReleaseRevision(&revisions[i], full, target.Scope, linked)
+		projectReleaseRevision(&revisions[i], full, lifecycle, target.Scope, linked)
 	}
 	return respond(http.StatusOK, struct {
 		Revisions         []ReleaseRevision `json:"revisions"`
@@ -331,15 +333,23 @@ func (op *operation) getReleaseHistory(linked bool) (reply, error) {
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), target.Scope, linked)
+	projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), v.Target.ProjectID == "" && op.canReadAgentLifecycle(), target.Scope, linked)
 	return respond(http.StatusOK, v), nil
 }
 
-func projectReleaseRevision(v *ReleaseRevision, full bool, scope Scope, linked bool) {
+func projectReleaseRevision(v *ReleaseRevision, full, lifecycleRead bool, scope Scope, linked bool) {
+	if v.Target.ProjectID == "" {
+		var lifecycle *AgentLifecycle
+		v.Settings, lifecycle = projectLifecycleSettings(v.Settings, lifecycleRead)
+		v.Preflight = projectLifecyclePreflight(v.Preflight, lifecycleRead)
+		if !full {
+			v.Lifecycle = lifecycle
+		}
+	}
 	if !full {
 		v.Settings = nil
 	}
 	if v.Preflight != nil {
-		v.Preflight.projectHistory(full, scope, linked)
+		v.Preflight.projectHistory(full, lifecycleRead, scope, linked)
 	}
 }
