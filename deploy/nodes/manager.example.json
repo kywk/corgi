@@ -1,0 +1,15 @@
+{
+  "gateway_url": "https://gateway.example.internal/corgi",
+  "node_id": "notes-manager",
+  "kind": "manager",
+  "model_route": "gateway",
+  "capacity": 1,
+  "capabilities": ["notes.summarize"],
+  "ready_model_ids": ["assistant-gateway"],
+  "projects": {
+    "notes-project": {
+      "result_url": "https://notes.example.internal/results",
+      "token_env": "NOTES_RESULT_TOKEN"
+    }
+  }
+}
