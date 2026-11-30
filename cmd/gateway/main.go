@@ -44,8 +44,17 @@ func run() error {
 			return errors.New("GATEWAY_A2A_CONFIG must contain one JSON object")
 		}
 	}
+	adminToken := os.Getenv("GATEWAY_ADMIN_TOKEN")
+	monitor, err := monitorSettings(os.Getenv("GATEWAY_METRICS_ADDR"), os.Getenv("GATEWAY_METRICS_TOKEN"), adminToken)
+	if err != nil {
+		return err
+	}
+	var metrics *gateway.MetricsConfig
+	if monitor != nil {
+		metrics = new(gateway.MetricsConfig)
+	}
 	app, err := gateway.Open(ctx, gateway.Config{
-		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: os.Getenv("GATEWAY_ADMIN_TOKEN"),
+		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken, Metrics: metrics,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
 	})
 	if err != nil {
@@ -78,8 +87,16 @@ func run() error {
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 75 * time.Second, IdleTimeout: 60 * time.Second,
 	}
-	done := make(chan error, 1)
+	done := make(chan error, 2)
+	defer server.Close()
 	go func() { done <- server.ListenAndServe() }()
+	var metricsServer *http.Server
+	if monitor != nil {
+		metricsServer = monitor.server(app.MetricsHandler())
+		defer metricsServer.Close()
+		go func() { done <- metricsServer.ListenAndServe() }()
+		log.Printf("gateway: metrics listening on %s", monitor.addr)
+	}
 	log.Printf("gateway: listening on %s", addr)
 	select {
 	case err := <-done:
@@ -87,9 +104,10 @@ func run() error {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		if err := server.Shutdown(shutdown); err != nil {
-			return err
+		err := server.Shutdown(shutdown)
+		if metricsServer != nil {
+			err = errors.Join(err, metricsServer.Shutdown(shutdown))
 		}
-		return nil
+		return err
 	}
 }

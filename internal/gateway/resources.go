@@ -156,6 +156,9 @@ func reserveResource(op *operation) (reply, error) {
 		status,expires_at,idempotency_key,request_hash) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10)`,
 		lease.ID, lease.ProjectID, lease.WorkspaceID, lease.UserID, nilID(op.actor.keyID), lease.NodeID, node.PoolID,
 		lease.ExpiresAt, body.IdempotencyKey, hash)
+	if err == nil {
+		op.metrics.resourceIssued++
+	}
 	return respond(201, lease), err
 }
 
@@ -227,7 +230,8 @@ func releaseResource(op *operation) (reply, error) {
 }
 
 func (op *operation) expireResources() error {
-	_, err := op.exec(`WITH checked AS (
+	var expired uint64
+	err := op.row(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
 			WHEN NOT w.enabled OR NOT n.enabled OR NOT (l.project_id=ANY(n.project_ids))
 				OR (n.model_route='external' AND NOT (l.workspace_id=ANY(n.workspace_ids)))
@@ -242,9 +246,11 @@ func (op *operation) expireResources() error {
 	), changed AS (
 		UPDATE gateway_resource_leases l SET status='cancelling' FROM checked c WHERE l.id=c.id AND c.reason<>''
 		RETURNING l.project_id,l.workspace_id,l.user_id,l.node_id,c.policy_version,c.reason
+	), audited AS (
+		INSERT INTO gateway_audit (`+auditFields+`)
+		SELECT $1,'resource.stop',reason,project_id,workspace_id,user_id,'','',node_id,'',policy_version FROM changed
 	)
-	INSERT INTO gateway_audit (`+auditFields+`)
-	SELECT $1,'resource.stop',reason,project_id,workspace_id,user_id,'','',node_id,'',policy_version FROM changed`,
-		op.now, op.now.Add(-op.gateway.leaseTTL))
+	SELECT count(*) FROM changed WHERE reason='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL)).Scan(&expired)
+	op.metrics.resourceExpired += expired
 	return err
 }

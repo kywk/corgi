@@ -431,7 +431,8 @@ func (op *operation) projectOccupied(id string) (int, error) {
 }
 
 func (op *operation) expire() error {
-	_, err := op.exec(`WITH checked AS (
+	var expired uint64
+	err := op.row(`WITH checked AS (
 		SELECT t.id, a.node_id, CASE
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
@@ -462,12 +463,15 @@ func (op *operation) expire() error {
 		UPDATE gateway_tasks t SET status=CASE WHEN t.status='running' THEN 'cancelling' ELSE 'cancelled' END,
 			reason_code=c.reason, result_ref='', updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
 		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id
+	), audited AS (
+		INSERT INTO gateway_audit (`+auditFields+`,agent_id)
+		SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version,agent_id
+		FROM changed
 	)
-	INSERT INTO gateway_audit (`+auditFields+`,agent_id)
-	SELECT $1,'task.stop',reason_code,project_id,workspace_id,user_id,id,coalesce(attempt_id,''),coalesce(node_id,''),'',policy_version,agent_id
-	FROM changed`, op.now, op.now.Add(-op.gateway.leaseTTL))
+	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL)).Scan(&expired)
 	if err != nil {
 		return err
 	}
+	op.metrics.taskExpired += expired
 	return op.expireResources()
 }
