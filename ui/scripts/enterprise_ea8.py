@@ -378,6 +378,11 @@ def run(browser, base, project, auditor):
         start = monotonic()
         platform, reviewer = page(1280), page(1280)
         sign_in(platform, base, "platform", "#projects?all=1")
+        with platform.expect_response(lambda response: urlsplit(response.url).path.endswith("/v1/admin/statistics")) as statistics:
+            platform.goto(base + "#overview")
+        assert statistics.value.status == 200
+        expect(platform.get_by_role("heading", name="任務使用趨勢", exact=True)).to_be_visible()
+        platform.goto(base + "#projects?all=1")
         create_projects(platform, base, project, other)
         fragment = release_agent(platform, reviewer, base, project, agent)
         verify_release_conflict(platform, reviewer, base, agent)
