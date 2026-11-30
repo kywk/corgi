@@ -164,6 +164,7 @@ export interface ReleasePreflight {
   draft_id: string;
   draft_version: number;
   base_revision: number;
+  at?: string;
   affected_workspaces: AdminScope[];
   changes: ReleaseDiff[];
   approval_required: boolean;
@@ -178,6 +179,28 @@ interface ReleaseAvailability {
   model_version?: number;
   tools?: string[];
   pricing?: AgentPricing;
+}
+
+const releaseReadinessLabels: Record<string, string> = {
+  ready: '就緒', removed: '移除', agent_disabled: 'Agent 已停用', workspace_disabled: 'Workspace 已停用',
+  policy_denied: '政策未授權', model_not_ready: '模型尚未就緒', skill_not_allowed: 'Skill 未核准',
+};
+
+export function releaseReadinessLabel(code: string) {
+  return Object.hasOwn(releaseReadinessLabels, code) ? releaseReadinessLabels[code] : code;
+}
+
+type EvaluationCaseResult = { passed: boolean; summary: string };
+
+export interface AgentLifecycleFixture {
+  owner: string | null;
+  purpose: string | null;
+  evaluation?: {
+    baselineRevision: number;
+    candidateRevision: number;
+    cases: readonly { id: string; title: string; expectation: string; baseline: EvaluationCaseResult; candidate: EvaluationCaseResult }[];
+    estimatedImpact: string;
+  };
 }
 
 export interface ReleaseEditor {
@@ -336,4 +359,5 @@ export interface EnterpriseResources {
   workspaceAgents?: (project: string, workspace: string, signal: AbortSignal) => Promise<WorkspaceAgentAssignment[]>;
   releaseEnabled?: (project: string | undefined, signal: AbortSignal) => Promise<boolean>;
   governance?: Governance;
+  lifecycleFixtures?: ReadonlyMap<string, AgentLifecycleFixture>;
 }
