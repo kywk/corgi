@@ -1,6 +1,9 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
-import type { CompanyAgent, WorkspaceAgentAssignment } from '../api';
+import { delegationKeys, delegationLabels } from '../agent-resource-config';
+import { ReferenceValues, ResourceDisclosure } from '../agent-resource-controls';
+import { WorkspaceResourcePreview } from '../agent-resource-preview';
+import type { AdminRequest, CompanyAgent, WorkspaceAgentAssignment } from '../api';
 import { AgentSkillList, CompanyAgentRuntimeSettings, CompanyAgentStatus } from '../company-agents';
 import { Panel } from '../components';
 
@@ -16,11 +19,12 @@ interface InspectorProps {
   scope?: { project: string; workspace: string };
   sourceHref?: string;
   taskHistoryHref?: string;
+  request?: AdminRequest;
   children?: ReactNode;
 }
 
 export function AgentInspector({ id, agent, assignment, backHref, backLabel, releaseHref, releaseOpen, readDrafts = true,
-  scope, sourceHref, taskHistoryHref, children }: InspectorProps) {
+  scope, sourceHref, taskHistoryHref, request, children }: InspectorProps) {
   const headingId = useId();
   const heading = <h2 id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</h2>;
   if (releaseOpen) return <section className="agent-inspector" aria-labelledby={headingId}>
@@ -54,7 +58,7 @@ export function AgentInspector({ id, agent, assignment, backHref, backLabel, rel
     {agent ? <Panel title={assignment ? '生效分配' : '生效 Agent'}>
       <div className="ag-stack">
         <CompanyAgentRuntimeSettings agent={agent} showSkills={!assignment} />
-        {assignment ? <AssignmentSources assignment={assignment} /> : null}
+        {assignment ? <AssignmentSources assignment={assignment} request={request} /> : null}
       </div>
     </Panel> : null}
     {children}
@@ -74,10 +78,13 @@ function SettingSources({ label, company, override, effective }: {
   </section>;
 }
 
-export function AssignmentSources({ assignment }: { assignment: WorkspaceAgentAssignment }) {
+export function AssignmentSources({ assignment, request }: { assignment: WorkspaceAgentAssignment; request?: AdminRequest }) {
   const { agent, allow_project_customization: delegated, customization } = assignment;
   const override = delegated ? customization.skills : null;
   const domain = delegated ? customization.domain_instructions : '';
+  const delegation = assignment.agent_resource_delegation;
+  const enabled = delegationKeys.filter(key => delegated && delegation?.[key]);
+  const platformSkills = delegated && delegation?.select_approved_skills ? customization.agent_resources?.platform_skill_refs : null;
   return <div className="agent-assignment-sources">
     <p className="ag-hint">{delegated ? 'Project 可自訂領域指示與公司核准的 Skill。' : '委派已關閉，目前沿用公司設定。'}</p>
     <SettingSources label="Skill" company={<AgentSkillList skills={agent.skills} />}
@@ -86,5 +93,15 @@ export function AssignmentSources({ assignment }: { assignment: WorkspaceAgentAs
     <SettingSources label="領域指示" company="Workspace 專屬欄位"
       override={domain ? <p className="agent-inspector-instructions">{domain}</p> : delegated ? '未設定' : '委派已關閉'}
       effective={domain ? <p className="agent-inspector-instructions">{domain}</p> : '無領域指示'} />
+    {delegation || customization.agent_resources ? <ResourceDisclosure label="資源委派與選擇">
+      <dl className="enterprise-values">
+        <div><dt>已委派項目</dt><dd>{enabled.length ? enabled.map(key => delegationLabels[key]).join('、') : '無'}</dd></div>
+        <div><dt>選用的平台 Skill</dt><dd>{platformSkills == null ? '繼承平台預設'
+          : platformSkills.length ? <ReferenceValues value={platformSkills} /> : '明確選用零個選用版本'}</dd></div>
+      </dl>
+    </ResourceDisclosure> : null}
+    {request ? <WorkspaceResourcePreview request={request} explicitZero={platformSkills?.length === 0}
+      scope={{ project: assignment.project_id, workspace: assignment.workspace_id, agent: assignment.agent_id,
+        agentRevision: agent.revision, assignmentRevision: assignment.revision }} /> : null}
   </div>;
 }
