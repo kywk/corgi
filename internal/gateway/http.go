@@ -51,6 +51,7 @@ type reply struct {
 	body     any
 	cookie   *http.Cookie
 	location string
+	headers  map[string]string
 }
 
 func respond(status int, body any) reply { return reply{status: status, body: body} }
@@ -256,6 +257,9 @@ func (op *operation) rows(query string, args ...any) (*sql.Rows, error) {
 }
 
 func writeReply(w http.ResponseWriter, out reply) {
+	for name, value := range out.headers {
+		w.Header().Set(name, value)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if out.location != "" {
