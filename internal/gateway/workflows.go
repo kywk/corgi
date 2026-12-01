@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 var errWorkflowExpired = &apiError{http.StatusConflict, "workflow_expired", "Workflow deadline has passed"}
@@ -103,7 +105,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 	var steps [2]CompanyAgentSnapshot
 	remaining := *body.ModelRequestLimit
 	for i, id := range agents {
-		step, err := op.resolveCompanyAgent(project, body.WorkspaceID, id)
+		step, err := op.resolveWorkflowChild(project, body.WorkspaceID, id, &parent)
 		if err != nil {
 			return reply{}, err
 		}
@@ -120,9 +122,34 @@ func startWorkflowRun(op *operation) (reply, error) {
 }
 
 func withinWorkflowParent(child, parent CompanyAgentSnapshot) bool {
-	return child.Capability == parent.Capability && child.Harness == parent.Harness && withinParentResources(child.Resources, parent.Resources) &&
+	return child.Capability == parent.Capability && child.Harness == parent.Harness &&
+		withinParentResources(workflowStandardResources(child), workflowStandardResources(parent)) &&
 		subset(child.Tools, parent.Tools) && subset(child.Skills, parent.Skills) &&
 		(child.ModelRoute == routeNone || child.ModelRoute == parent.ModelRoute && child.ModelID == parent.ModelID)
+}
+
+func workflowStandardResources(snapshot CompanyAgentSnapshot) *agentresources.Manifest {
+	if snapshot.ResourcePolicy == nil || snapshot.Resources == nil {
+		return snapshot.Resources
+	}
+	layers := snapshot.ResourcePolicy.Resolution.InstructionLayers
+	if len(layers) != 2 || len(layers[0].Entries) > len(snapshot.Resources.Entries) {
+		return snapshot.Resources
+	}
+	manifest := *snapshot.Resources
+	manifest.Entries = manifest.Entries[len(layers[0].Entries):]
+	if hasResourceManifestEntries(manifest.Entries) {
+		return &manifest
+	}
+	return nil
+}
+
+func (op *operation) resolveWorkflowChild(project Project, workspaceID, agentID string, parent *CompanyAgentSnapshot) (CompanyAgentSnapshot, error) {
+	assignment, err := op.authorizedCompanyAgent(project, workspaceID, agentID)
+	if err != nil {
+		return CompanyAgentSnapshot{}, err
+	}
+	return op.snapshotCompanyAgentUnderParent(project, assignment, parent)
 }
 
 func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []byte, parent CompanyAgentSnapshot, steps [2]CompanyAgentSnapshot) (reply, error) {
@@ -241,11 +268,14 @@ func dispatchWorkflowStep(op *operation) (reply, error) {
 	input := body.Input
 	if step == 2 {
 		summaryID := run.view.Steps[0].TaskID
-		var ref string
-		if err := op.row(`SELECT result_ref FROM gateway_tasks WHERE id=$1`, summaryID).Scan(&ref); err != nil {
+		summary, err := op.task(summaryID)
+		if err != nil {
 			return reply{}, err
 		}
-		input, err = json.Marshal(map[string]string{"prior_task_id": summaryID, "prior_result_ref": ref})
+		if err := op.checkWorkflowResourceFences(summary); err != nil {
+			return reply{}, err
+		}
+		input, err = json.Marshal(map[string]string{"prior_task_id": summaryID, "prior_result_ref": summary.ResultRef})
 		if err != nil {
 			return reply{}, err
 		}
@@ -260,13 +290,27 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 		return reply{}, err
 	}
 	pin := run.view.Steps[step-1]
-	snapshot, err := op.resolveCompanyAgent(project, workspace, pin.AgentID)
+	parent, err := op.task(run.view.ParentTaskID)
+	if err != nil {
+		return reply{}, err
+	}
+	if parent.AgentSnapshot == nil {
+		return reply{}, errVersion
+	}
+	if err := op.checkWorkflowResourceFences(parent); err != nil {
+		return reply{}, err
+	}
+	snapshot, err := op.resolveWorkflowChild(project, workspace, pin.AgentID, parent.AgentSnapshot)
 	if err != nil {
 		return reply{}, err
 	}
 	if snapshot.PolicyVersion != run.view.PolicyVersion || snapshot.AgentRevision != pin.AgentRevision ||
 		snapshot.AssignmentRevision != pin.AssignmentRevision {
 		return reply{}, errVersion
+	}
+	if (snapshot.ResourcePolicy != nil || parent.AgentSnapshot.ResourcePolicy != nil) &&
+		(!withinWorkflowParent(snapshot, *parent.AgentSnapshot) || step == 1 && len(snapshot.Tools) != 0) {
+		return reply{}, errPolicy
 	}
 	if !budgetFits(project, snapshot.ModelRequests) {
 		return reply{}, errBudget
