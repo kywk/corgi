@@ -98,3 +98,5 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 獨立服務可接企業 OIDC，Go 宿主可提供具名身分與範圍。管理台支援 Agent 版本發布、任務追查、稽核與成本明細。受管模型支援預算預留、對帳及核准備援，宿主可使用固定兩步工作流試點。正式 IdP、門檻與宿主試點需實機簽認。[企業規格](docs/requirements/enterprise-agent-gateway/spec.md) · [本機驗收](docs/tracking/implementation.md#各波合併與驗收) · [維運演練](deploy/enterprise-e4.md) · [工作流試點](examples/workflow-pilot/README.md)
 
 平台及 Project 資源庫管理 Harness 與 Skill。Agent 以固定版本引用資源，任務可追查實際下發及宿主載入狀態。[操作指南](docs/guides/agent-resources.md) · [契約](contracts/agent-resources-v1.md) · [分批驗收](docs/requirements/agent-resources/acceptance.md)
+
+平台管理者可以按 Project 開放、預設套用或強制套用 Harness 與 Skill。Project 保有自有資源，任務會保存生效的固定版本及執行限制。 [平台政策操作指南](docs/guides/agent-resource-policy.md) · [分批驗收](docs/requirements/agent-resource-policy/acceptance.md)

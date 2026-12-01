@@ -1,10 +1,10 @@
 # 平台 Harness／Skill 的 Project 政策
 
-狀態為待實作。延伸[既有資源機制](../agent-resources/spec.md)。平台負責決定資源的適用範圍與最低執行要求，Project 保有自己的資源庫。交付入口見[實作計畫](implementation.md)、[介面設計](interfaces.md)、[分工](delegation.md)及[驗收](acceptance.md)。
+平台負責決定 Harness 與 Skill 的適用範圍與最低執行要求，Project 保有自己的資源庫。P0–P5 延伸既有資源機制。 [既有資源規格](../agent-resources/spec.md) · [實作計畫](implementation.md) · [介面設計](interfaces.md) · [分工](delegation.md) · [驗收紀錄](acceptance.md) · [部署與操作](../../guides/agent-resource-policy.md)
 
 ## 平台發布與 Project 選擇
 
-每份平台資源有獨立的政策版本。平台管理者指定所有 Project 的基準，以及個別 Project 的例外。明確例外優先於基準；新 Project 自動繼承基準。只開放部分 Project 時，基準選「不開放」，再逐一加入例外。新資源初始不開放。每個開放規則固定一個已發布、可用的資源版本，升版須另行發布政策。
+每份平台資源有獨立的政策版本。平台管理者指定所有 Project 的基準，以及個別 Project 的例外。明確例外優先於基準，新 Project 自動繼承基準。只開放部分 Project 時，基準選「不開放」，再逐一加入例外。啟用政策的部署中新資源初始不開放。每個開放規則固定一個已發布、可用的資源版本，升版須另行發布政策。
 
 | 政策 | Project 行為 | Agent／Workspace 結果 |
 | --- | --- | --- |
