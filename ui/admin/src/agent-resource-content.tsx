@@ -1,6 +1,10 @@
 import { Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminActor } from './api';
 import { DateTime, IdentifierList, ReadFeedback, useAdminRead } from './components';
+import { downloadPackageAttachment } from './agent-resource-package-api';
+import type { PackageDownload } from './agent-resource-package-api';
+import type { ResourcePackage } from './agent-resource-package';
+import { PackageAttachmentDownload } from './agent-resource-package-attachments';
 import { describeResourceError, resourceFieldLabel, resourceFields } from './agent-resources-api';
 import type { ResourceReview, ResourceSettings } from './agent-resources-api';
 
@@ -33,7 +37,31 @@ export function ReviewRecord({ review }: { review: ResourceReview }) {
   </div>;
 }
 
+function PackageContent({ manifest, download }: { manifest: ResourcePackage; download?: PackageDownload }) {
+  return <>
+    <dl className="resource-facts">
+      <div><dt>宿主類型</dt><dd><code>{manifest.host_type}</code></dd></div>
+      <div><dt>套件版本</dt><dd><code>{manifest.version}</code></dd></div>
+      <div><dt>入口檔案</dt><dd><code>{manifest.entrypoint}</code></dd></div>
+      <div className="resource-digest"><dt>套件 SHA-256</dt><dd><code>{manifest.sha256}</code></dd></div>
+    </dl>
+    <ul className="resource-package-files" role="list" aria-label="套件附件">
+      {manifest.attachments.map(attachment => <li className="resource-package-file-action" key={attachment.path}>
+        <div>
+          <code>{attachment.path}</code>
+          <small>{attachment.size_bytes.toLocaleString('zh-TW')} 位元組 · SHA-256</small>
+          <code>{attachment.sha256}</code>
+        </div>
+        {download ? <PackageAttachmentDownload attachment={attachment} download={download} /> : null}
+      </li>)}
+    </ul>
+  </>;
+}
+
 function FieldValue({ field, settings }: { field: typeof resourceFields[number]; settings: ResourceSettings }) {
+  if (field === 'package') return settings.package
+    ? <PackageContent manifest={settings.package} download={settings[downloadPackageAttachment]} />
+    : <span className="ag-hint">無套件</span>;
   if (field === 'required_tools') return <IdentifierList values={settings.required_tools} />;
   if (field === 'slug') return <code>{settings.slug}</code>;
   if (field === 'text_body') {
@@ -50,14 +78,18 @@ export function ResourceContent({ settings, base, baseLabel, nextLabel }: {
   baseLabel?: string;
   nextLabel?: string;
 }) {
+  const fields = resourceFields.filter(field => field !== 'package' || settings.package || base?.package);
   if (!base) return <dl className="resource-content-fields">
-    {resourceFields.map(field => <div key={field}>
+    {fields.map(field => <div key={field}>
       <dt>{resourceFieldLabel(field)}</dt><dd><FieldValue field={field} settings={settings} /></dd>
     </div>)}
   </dl>;
-  const changes = resourceFields.filter(field => field === 'required_tools'
-    ? settings.required_tools.length !== base.required_tools.length || settings.required_tools.some((tool, index) => tool !== base.required_tools[index])
-    : settings[field] !== base[field]);
+  const changes = fields.filter(field => {
+    if (field === 'package') return settings.package?.sha256 !== base.package?.sha256;
+    if (field === 'required_tools') return settings.required_tools.length !== base.required_tools.length ||
+      settings.required_tools.some((tool, index) => tool !== base.required_tools[index]);
+    return settings[field] !== base[field];
+  });
   if (!changes.length) return <p className="ag-hint">這兩版的資源設定相同。</p>;
   return <dl className="resource-content-fields">
     {changes.map(field => <div key={field}>
