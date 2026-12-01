@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json"
 	"math"
 	"regexp"
@@ -876,34 +875,21 @@ func reportAgentResourcesLoaded(op *operation) (reply, error) {
 }
 
 func finishAttempt(op *operation) (reply, error) {
-	var body struct {
-		Version   int64  `json:"lease_version"`
-		Status    string `json:"status"`
-		Reclaimed bool   `json:"reclaimed"`
-		ResultRef string `json:"result_ref"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
+	body, err := decodeFinishAttempt(op.request)
+	if err != nil {
 		return reply{}, err
-	}
-	if body.Version <= 0 || !body.Reclaimed || (body.ResultRef != "" && !resultRef.MatchString(body.ResultRef)) {
-		return reply{}, invalid("Invalid lease version, result reference or reclamation confirmation")
-	}
-	switch body.Status {
-	case "succeeded", "failed", "waiting_input", "cancelled":
-	default:
-		return reply{}, invalid("Invalid completion status")
 	}
 	a, t, err := op.ownedAttempt(body.Version)
 	if err != nil {
 		return reply{}, err
 	}
-	hash := jsonHash(body)
+	verified := wantsVerifiedResult(taskDeliveryPolicy(t))
+	input, hash, err := body.deliveryInput(verified)
+	if err != nil {
+		return reply{}, err
+	}
 	if a.ReclaimedAt != nil {
-		if bytes.Equal(hash, a.FinishHash) {
-			op.event.Action = ""
-			return respond(200, a.FinishReply), nil
-		}
-		return reply{}, errStale
+		return op.replayAttemptFinish(a, t, body, hash)
 	}
 	if t.Attempt == nil || t.Attempt.ID != a.ID {
 		return reply{}, errStale
@@ -915,12 +901,32 @@ func finishAttempt(op *operation) (reply, error) {
 	} else if err := op.runningAttempt(a, t); err != nil {
 		return reply{}, err
 	}
+	if body.Status == "succeeded" || body.Status == "waiting_input" || body.Status != "cancelled" && body.ResultRef != "" {
+		if err := op.checkTaskResourcePolicy(t); err != nil {
+			return reply{}, err
+		}
+	}
+	if body.Status == "succeeded" || body.Status == "waiting_input" {
+		if err := op.requireTaskResourcePolicyLoaded(a, t); err != nil {
+			return reply{}, err
+		}
+	}
 	switch body.Status {
+	case "succeeded":
+		if verified {
+			body.ResultRef, err = op.publishVerifiedTaskResult(a, t, input)
+			if err != nil {
+				return reply{}, err
+			}
+		}
 	case "cancelled":
 		if t.ReasonCode == "" {
 			t.ReasonCode = "cancelled"
 		}
 		body.ResultRef = ""
+		if err := op.confirmResourcePolicyCancellation(a); err != nil {
+			return reply{}, err
+		}
 	case "waiting_input":
 		t.ReasonCode = "input_required"
 	case "failed":
