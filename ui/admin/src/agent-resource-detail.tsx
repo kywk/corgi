@@ -58,17 +58,17 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
   return <article className="resource-detail">
     <header className="resource-detail-header">
-      <div className="ag-actions">
-        <a className="resource-action-link" href={listHref}>返回資源清單</a>
-        {revision ? <a className="resource-action-link" href={href(undefined, before)}>版本與管理</a> : null}
+      <div className="resource-detail-title">
+        <a className="resource-back" href={listHref} aria-label="返回資源清單" title="返回資源清單">←</a>
+        <h2 ref={heading} tabIndex={-1}>{revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
+        <a className="resource-close" href={listHref} aria-label="關閉資源詳情" title="關閉資源詳情">×</a>
       </div>
-      <h2 ref={heading} tabIndex={-1}>{revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
       {item ? <>
         <div className="resource-detail-labels">
           <span>{resourceKindLabel[item.kind]}</span>
           {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
           {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
-
+          {revision ? <a className="resource-management" href={href(undefined, before)}>版本與管理</a> : null}
         </div>
         {!revision ? <>
           {item.description ? <p className="resource-preserve">{item.description}</p> : null}
