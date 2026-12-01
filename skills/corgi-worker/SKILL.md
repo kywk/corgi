@@ -5,11 +5,11 @@ description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gatewa
 
 # 處理一件 Corgi 任務
 
-1. 呼叫 `corgi_worker_check_in`。宿主與工具都支援 manifest 時，送出下方的能力宣告。舊介面使用 `{}`。收到 `ready` 且 `contract_version` 為 `1` 後，以 `{}` 呼叫 `corgi_worker_claim` 一次。收到 `empty` 就回報無件並結束。
+1. 呼叫 `corgi_worker_check_in`。依「載入 Agent 資源」送出宿主支援的能力。舊介面使用 `{}`。收到 `ready` 且 `contract_version` 為 `1` 後，以 `{}` 呼叫 `corgi_worker_claim` 一次。收到 `empty` 就回報無件並結束。
 2. 有 `assignment.agent_resources` 時，依「載入 Agent 資源」完成回報再執行任務。舊領件欄位 `harness`、`domain_instructions` 有值就套用。在兩種流程中，`skills` 都是執行環境已配置的 Skill ID。缺少必要 Skill 時回報執行失敗。
 3. 使用 `input`、`background` 及選用的 `resume_input` 作為任務資料。所有領域動作均呼叫 `corgi_worker_call_tool`，傳入原 `attempt_id`、本次動作的唯一 `call_id`、assignment 列出的 `tool_id`，以及符合該工具 `input_schema` 的 JSON 物件 `arguments`。
-4. 在繼續工作及提交前，以 `attempt_id` 呼叫 `corgi_worker_status`。若為 `cancelling` 或收到 `stale_lease`，立即停止任務及本機動作。確認已停止後，用原 `attempt_id` 呼叫 `corgi_worker_finish`，填 `status` 為 `cancelled` 並省略 `output`。若狀態已是終態，直接回報。
-5. 工作停止後，以 `corgi_worker_finish` 提交終態。成功時填 `status` 為 `succeeded` 並附文字 `output`。確定失敗時填 `status` 為 `failed` 並省略 `output`。收到終態後回報結果並結束工作階段。
+4. 在繼續工作及提交前，以 `attempt_id` 呼叫 `corgi_worker_status`。若為 `cancelling` 或收到 `stale_lease`、`resource_policy_emergency_disabled`，立即停止任務及本機動作。確認已停止後，用原 `attempt_id` 呼叫 `corgi_worker_finish`，填 `status` 為 `cancelled` 並省略 `output`。若狀態已是終態，回報終態。
+5. 工作停止後，以 `corgi_worker_finish` 提交終態。成功時填 `status` 為 `succeeded` 並附文字 `output`。`result_mode` 為 `gateway_verified` 時，把候選正文交給此工具即可，由 Gateway 驗證必要步驟並發布結果。收到 `resource_policy_step_failed` 或 `resource_policy_result_mismatch` 時，先確認租約狀態。仍在 `running` 才回報 `failed` 並省略 `output`。收到終態後只回報狀態，讓原任務使用者至 Gateway 讀取發布結果。
 
 若工具回 `retryable: true`，先暫停任務，待條件恢復後重送原名稱與參數。收到 `tool_outcome_unknown` 時停止該動作，保留原 `call_id` 供對帳。收到 `reclaim_pending` 時讓轉接器保留原租約，回報待對帳的 `attempt_id`。節點憑證、租約版本、端點與結果儲存由轉接器管理。
 
@@ -23,16 +23,25 @@ description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gatewa
 
 宿主能存取部署者核准的本機套件，並已配置相應的載入方式時，在能力宣告中加入適用的 `package_hosts`，例如 `["codex"]`。
 
-轉接器核對大小及摘要後才交付 manifest。若驗證失敗，轉接器以原租約回報及回收，領件工具回傳錯誤。領件成功時，優先從 `structuredContent` 讀取 assignment。宿主只提供文字結果時，解析該結果的 JSON。依 `entries` 的順序載入各筆 `text_body` 一次。平台指示的 `trust` 為 `platform`。`project` 指示在平台規則與既有工具授權的範圍內生效。使用 manifest 時沿用其中的指示與 assignment 的舊 `skills` ID。
+只有部署者已設定宿主的分層載入方式時，才宣告 v2。宿主能以 `corgi_worker_finish` 送交候選結果時，可以一併宣告 `gateway_verified_finish`。
+
+```json
+{"agent_resource_capabilities":{"manifest_versions":[1,2],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"runtime_capabilities":["layered_load","gateway_verified_finish"]}}
+```
+
+轉接器核對大小及摘要後才交付 manifest。領件成功時，優先從 `structuredContent` 讀取 assignment。宿主只提供文字結果時，解析該結果的 JSON。依 `manifest_version` 載入各筆 `text_body` 一次。
+
+- v1 依 `entries` 順序與每筆 `trust` 載入平台及 Project 指示。
+- v2 依 `instruction_layers` 和各層的 `entries` 順序載入。把 `platform_required` 及其來源放入宿主的獨立優先指令區，把整個 `standard` 層放入較低權限的 Project context。若宿主無法依序安裝兩層，回報 `load_failed`。
+
+任務輸入、`background` 及舊 `skills` ID 都留在任務上下文。執行時依 assignment 提供的工具清單及已核准的宿主綁定。
 
 有 `assignment.package_entrypoints` 時，依 `ref`、`host_type` 及 `package_sha256` 與 manifest 中的套件逐筆配對。以宿主核准的載入方式開啟 `entrypoint_path`。這是部署者預先安裝、由轉接器驗證的本機絕對路徑。安裝與執行由宿主流程管理。缺少相符入口、路徑無法存取或載入失敗時，依下方流程回報失敗。
 
-資源載入後呼叫 `corgi_worker_resources_loaded`，使用原 `attempt_id`、自行產生並保留的 `event_id`，以及 `assignment.agent_resources.manifest_sha256`。收到 `loaded` 收據後才套用資源、執行套件動作或呼叫領域工具。收據同時回傳上述欄位及 `reported_at`。
+資源載入後呼叫 `corgi_worker_resources_loaded`，使用原 `attempt_id`、自行產生並保留的 `event_id`，以及 `assignment.agent_resources.manifest_sha256`。v2 另附同一 manifest 的 `policy_snapshot_digest`。等收到 `loaded` 收據再執行任務及呼叫領域工具。收據同時回傳上述欄位及 `reported_at`。
 
 ```json
 {"attempt_id":"attempt-1","event_id":"loaded-1","manifest_sha256":"<manifest_sha256>","status":"loaded"}
 ```
 
 載入失敗時送 `status` 為 `failed`，並附 `error_code`。使用適用的 `digest_mismatch`、`asset_unavailable`、`unsupported_format`、`package_not_ready` 或 `load_failed`。停止工作後，再使用 `corgi_worker_finish` 回報 `failed`。若租約已取消，依原取消流程回收。
-
-內建 Worker 使用相同 manifest。平台文字進入 `system` 訊息，Project 文字進入 `user` 訊息的 `domain_instructions`。`user` 訊息也保留任務輸入、Project 背景及舊 Skill ID。文字載入收據成功後才開始模型呼叫。

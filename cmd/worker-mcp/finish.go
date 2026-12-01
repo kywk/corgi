@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+
+	"github.com/whippet/corgi/runtime"
 )
 
 // Registration leaves the node draining until the previous process's work is
@@ -65,7 +67,8 @@ func (b *bridge) settlePrevious(ctx context.Context, remoteHeld bool) fault {
 	f := b.state.Finish
 	if !remoteHeld {
 		if b.canReplayFinish() {
-			if code := b.submit(ctx); code != "" && code != staleLease && code != notFound {
+			if code := b.submit(ctx); code != "" && code != staleLease && code != notFound &&
+				code != resourcePolicyEmergency && !f.verificationRejected() {
 				return code
 			}
 		}
@@ -76,7 +79,7 @@ func (b *bridge) settlePrevious(ctx context.Context, remoteHeld bool) fault {
 	}
 	if f != nil && (f.Status == "cancelled" || !f.Rejected && b.active() || b.canReplayFinish()) {
 		code := b.submit(ctx)
-		if code != staleLease || f.Status == "cancelled" {
+		if f.Status == "cancelled" || code != staleLease && code != resourcePolicyEmergency && !f.verificationRejected() {
 			return code
 		}
 		if f.Dispatched && !f.Rejected {
@@ -85,6 +88,13 @@ func (b *bridge) settlePrevious(ctx context.Context, remoteHeld bool) fault {
 	}
 	if f != nil && (f.StoreUnconfirmed || f.Dispatched && !f.Rejected) {
 		return reclaimPending
+	}
+	if f != nil && f.verificationRejected() && b.active() {
+		b.state.Finish = &finishRecord{Status: "failed"}
+		if code := b.save(); code != "" {
+			return code
+		}
+		return b.submit(ctx)
 	}
 	if code := b.beginCancellation(); code != "" {
 		return code
@@ -97,6 +107,10 @@ func (b *bridge) canReplayFinish() bool {
 	return f != nil && f.Dispatched && !f.Rejected && !b.remoteRunning
 }
 
+func (f finishRecord) verificationRejected() bool {
+	return f.Rejection == resourcePolicyStepFailed || f.Rejection == resourcePolicyResultMismatch
+}
+
 func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fault) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -105,6 +119,10 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	}
 	wanted := finishRecord{Status: status, Output: output}
 	if status == "succeeded" {
+		wanted.GatewayVerified = b.assignment.GatewayVerified()
+		if wanted.GatewayVerified && !runtime.ValidGatewayOutput(output) {
+			return nil, invalidRequest
+		}
 		wanted.Digest = digest([]byte(output))
 	}
 	f := b.state.Finish
@@ -112,6 +130,15 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	if f != nil && f.Confirmed {
 		if changed {
 			return nil, idempotencyConflict
+		}
+		if status == "succeeded" && b.assignment.HasAgentResources() {
+			replay := *f
+			if replay.GatewayVerified {
+				replay.Output = output
+			}
+			if code := b.gateway.finish(ctx, *b.state.Lease, replay); code != "" {
+				return nil, b.observePolicyFault(code)
+			}
 		}
 		return b.terminal(), ""
 	}
@@ -123,11 +150,13 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	}
 	if code := b.pulse(ctx); code != "" {
 		if status != "cancelled" && b.state.StopReason != "" && (f == nil || !f.Dispatched) {
-			return nil, staleLease
+			return nil, b.inactiveFault()
 		}
 		return nil, code
 	}
-	if changed {
+	if changed && status == "failed" && f.verificationRejected() && b.active() {
+		b.state.Finish = nil
+	} else if changed {
 		if status != "cancelled" || b.active() {
 			return nil, idempotencyConflict
 		}
@@ -135,7 +164,7 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 			if !b.canReplayFinish() {
 				return nil, reclaimPending
 			}
-			if code := b.submit(ctx); code != staleLease {
+			if code := b.submit(ctx); code != staleLease && code != resourcePolicyEmergency && !f.verificationRejected() {
 				if code == "" {
 					return nil, idempotencyConflict
 				}
@@ -150,10 +179,12 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 		}
 	}
 	if status != "cancelled" && !b.active() && !b.canReplayFinish() {
-		return nil, staleLease
+		return nil, b.inactiveFault()
 	}
-	if status == "succeeded" && !b.resourcesReady() {
-		return nil, invalidState
+	if status == "succeeded" && !b.canReplayFinish() {
+		if code := b.resourceReadyFault(); code != "" {
+			return nil, code
+		}
 	}
 	if b.state.toolUnconfirmed() {
 		return nil, reclaimPending
@@ -183,13 +214,16 @@ func (b *bridge) submit(ctx context.Context) fault {
 	if f.Confirmed {
 		return ""
 	}
+	if f.Rejected && f.Rejection != "" {
+		return f.Rejection
+	}
 	if f.Rejected || f.Status != "cancelled" && !b.active() && !b.canReplayFinish() {
-		return staleLease
+		return b.inactiveFault()
 	}
 	if b.storing || b.state.toolUnconfirmed() || f.Status == "cancelled" && f.StoreUnconfirmed {
 		return reclaimPending
 	}
-	if f.Status == "succeeded" && f.ResultRef == "" {
+	if f.Status == "succeeded" && f.ResultRef == "" && !f.GatewayVerified {
 		if code := b.saveResult(ctx, f); code != "" {
 			return code
 		}
@@ -199,7 +233,7 @@ func (b *bridge) submit(ctx context.Context) fault {
 			return code
 		}
 		if !b.active() {
-			return staleLease
+			return b.inactiveFault()
 		}
 	}
 	if !f.Dispatched {
@@ -217,12 +251,33 @@ func (b *bridge) submit(ctx context.Context) fault {
 	code := b.gateway.finish(request, *b.state.Lease, *f)
 	if code == "" {
 		f.Confirmed = true
+		f.Output = ""
 		b.state.Calls = nil
 		b.guard.stop()
 		return b.save()
 	}
+	if f.Status != "cancelled" && code == resourcePolicyEmergency {
+		f.Rejected, f.Rejection, f.Output = true, code, ""
+		if code = b.observePolicyFault(code); code != resourcePolicyEmergency {
+			return code
+		}
+		if disk := b.save(); disk != "" {
+			return disk
+		}
+		return code
+	}
+	if f.GatewayVerified && (code == resourcePolicyStepFailed || code == resourcePolicyResultMismatch) {
+		f.Rejected, f.Rejection, f.Output = true, code, ""
+		if disk := b.save(); disk != "" {
+			return disk
+		}
+		return code
+	}
 	if f.Status != "cancelled" && (code == staleLease || code == policyDenied) {
 		f.Rejected = true
+		if f.GatewayVerified {
+			f.Output = ""
+		}
 		if disk := b.stopWork("stale_lease"); disk != "" {
 			return disk
 		}

@@ -13,15 +13,22 @@ import (
 
 type workLease struct {
 	runtime.Lease
-	TaskID      string    `json:"task_id"`
-	ProjectID   string    `json:"project_id,omitempty"`
-	WorkspaceID string    `json:"workspace_id,omitempty"`
-	UserID      string    `json:"user_id,omitempty"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	TaskID               string    `json:"task_id"`
+	ProjectID            string    `json:"project_id,omitempty"`
+	WorkspaceID          string    `json:"workspace_id,omitempty"`
+	UserID               string    `json:"user_id,omitempty"`
+	ExpiresAt            time.Time `json:"expires_at"`
+	ManifestSHA256       string    `json:"manifest_sha256,omitempty"`
+	PolicySnapshotDigest string    `json:"policy_snapshot_digest,omitempty"`
 }
 
 func leaseOf(a assignment) workLease {
-	return workLease{a.Lease, a.TaskID, a.ProjectID, a.WorkspaceID, a.UserID, a.ExpiresAt.UTC()}
+	l := workLease{Lease: a.Lease, TaskID: a.TaskID, ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID,
+		UserID: a.UserID, ExpiresAt: a.ExpiresAt.UTC()}
+	if a.PolicyResources != nil {
+		l.ManifestSHA256, l.PolicySnapshotDigest = a.AgentResourceDigests()
+	}
+	return l
 }
 
 type callReceipt struct {
@@ -43,9 +50,11 @@ type finishRecord struct {
 	Digest           string `json:"digest,omitempty"`
 	Output           string `json:"output,omitempty"`
 	ResultRef        string `json:"result_ref,omitempty"`
+	GatewayVerified  bool   `json:"gateway_verified,omitempty"`
 	StoreUnconfirmed bool   `json:"store_unconfirmed,omitempty"`
 	Dispatched       bool   `json:"dispatched,omitempty"`
 	Rejected         bool   `json:"rejected,omitempty"`
+	Rejection        fault  `json:"rejection,omitempty"`
 	Confirmed        bool   `json:"confirmed,omitempty"`
 }
 

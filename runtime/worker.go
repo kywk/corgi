@@ -109,27 +109,33 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	} else if a.ModelRoute != "" && a.ModelRoute != ModelRouteGateway {
 		return Outcome{}, errors.New("assignment does not allow the Gateway model route")
 	}
-	if w.direct != nil || a.AgentResources != nil {
+	if w.direct != nil || a.HasAgentResources() {
 		if a.CancelRequested {
 			return Outcome{Status: Cancelled}, nil
+		}
+		if a.PolicyResources != nil && a.preparedRequest == nil {
+			return Outcome{}, errors.New("policy assignment requires managed resource activation")
 		}
 		if _, managed := ctx.Value(leaseGuardKey{}).(*leaseGuard); !managed {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, a.ExpiresAt)
 			defer cancel()
 			if a.AgentResources != nil {
-				if err := w.client.loadAgentResources(ctx, a, textResourceCapabilities(), 500*time.Millisecond); err != nil {
+				if err := w.client.loadAgentResources(ctx, &a, textResourceCapabilities(), 500*time.Millisecond); err != nil {
 					return Outcome{}, err
 				}
 			}
 		}
 	}
-	request, err := agentchat.NewResourceRequest(a.Harness, agentchat.Input{
-		Background: a.Background, DomainInstructions: a.DomainInstructions, Skills: a.Skills, Input: a.Input,
-		ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
-	}, a.AgentResources)
-	if err != nil {
-		return Outcome{}, err
+	var request chatRequest
+	var err error
+	if a.preparedRequest != nil {
+		request = *a.preparedRequest
+	} else {
+		request, err = a.newChatRequest()
+		if err != nil {
+			return Outcome{}, err
+		}
 	}
 	var session *mcpSession
 	var discovered map[string]ToolDefinition
@@ -183,6 +189,12 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	if a.GatewayVerified() {
+		if !ValidGatewayOutput(result) {
+			return Outcome{}, errors.New("invalid Gateway result candidate")
+		}
+		return Outcome{Status: Succeeded, Output: &result}, nil
+	}
 	ref, err := w.store(ctx, a, result)
 	if err != nil {
 		return Outcome{}, err
@@ -191,6 +203,17 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		return Outcome{}, errors.New("invalid stored result reference")
 	}
 	return Outcome{Status: Succeeded, ResultRef: ref}, nil
+}
+
+func (a Assignment) newChatRequest() (chatRequest, error) {
+	input := agentchat.Input{
+		Background: a.Background, DomainInstructions: a.DomainInstructions, Skills: a.Skills, Input: a.Input,
+		ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
+	}
+	if a.PolicyResources != nil {
+		return agentchat.NewPolicyResourceRequest(input, a.PolicyResources)
+	}
+	return agentchat.NewResourceRequest(a.Harness, input, a.AgentResources)
 }
 
 func (w chatWorker) gatewayCompletion(ctx context.Context, lease Lease, requestID string, request chatRequest,
