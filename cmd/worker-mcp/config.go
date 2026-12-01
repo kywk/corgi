@@ -29,16 +29,17 @@ var (
 const maxHTTPBody = 2 << 20
 
 type config struct {
-	GatewayURL   string                   `json:"gateway_url"`
-	GatewayCA    string                   `json:"gateway_ca_file"`
-	NodeID       string                   `json:"node_id"`
-	Kind         string                   `json:"kind"`
-	ModelRoute   string                   `json:"model_route"`
-	Capacity     int                      `json:"capacity"`
-	Capabilities []string                 `json:"capabilities"`
-	StateDir     string                   `json:"state_dir"`
-	Tools        []runtime.ToolDefinition `json:"tools"`
-	Projects     map[string]projectConfig `json:"projects"`
+	GatewayURL           string                   `json:"gateway_url"`
+	GatewayCA            string                   `json:"gateway_ca_file"`
+	NodeID               string                   `json:"node_id"`
+	Kind                 string                   `json:"kind"`
+	ModelRoute           string                   `json:"model_route"`
+	Capacity             int                      `json:"capacity"`
+	Capabilities         []string                 `json:"capabilities"`
+	StateDir             string                   `json:"state_dir"`
+	Tools                []runtime.ToolDefinition `json:"tools"`
+	Projects             map[string]projectConfig `json:"projects"`
+	PackageInstallations []packageInstallation    `json:"package_installations"`
 
 	nodeToken   string
 	gatewayHTTP *http.Client
@@ -81,7 +82,8 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 	cfg.GatewayURL = strings.TrimRight(cfg.GatewayURL, "/")
 	cfg.nodeToken = getenv("GATEWAY_NODE_TOKEN")
 	if !endpointOK(cfg.GatewayURL, false) || !validToken(cfg.nodeToken) || !identifier.MatchString(cfg.NodeID) ||
-		cfg.Kind != "worker" || cfg.ModelRoute != "external" || cfg.Capacity != 1 || cfg.StateDir == "" || len(cfg.Projects) != 1 {
+		cfg.Kind != "worker" || cfg.ModelRoute != "external" || cfg.Capacity != 1 || cfg.StateDir == "" ||
+		len(cfg.Projects) != 1 || !cfg.validPackageInstallations() {
 		return false
 	}
 	for _, capability := range cfg.Capabilities {
