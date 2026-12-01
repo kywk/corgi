@@ -13,6 +13,8 @@ import { ResourceUpgrade } from './agent-resource-upgrade';
 import { ResourceUsage, ResourceUsagePanel, useResourceUsage } from './agent-resource-usage';
 import { resourceKindLabel, resourceStatusLabel } from './agent-resources-api';
 import type { AgentResource, AgentResourcesAPI, ResourceAccess, ResourceStatus, ResourceVersion } from './agent-resources-api';
+import { PlatformResourcePolicy } from './agent-resource-policy/platform';
+import { NavIcon } from './brand';
 import './agent-resource-operations.css';
 
 const noGrants: AdminGrant[] = [];
@@ -28,7 +30,7 @@ function VersionStatus({ status }: { status: ResourceVersion['status'] }) {
 }
 
 export function ResourceDetail({ api, request, id, projectId, access, actor, grants = noGrants, governance, revision, before, listHref, href,
-  reviewExclusions, reloadList, announce }: {
+  reviewExclusions, reloadList, announce, policyView, policyHref }: {
   api: AgentResourcesAPI;
   request: AdminRequest;
   id: string;
@@ -38,6 +40,8 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   grants?: AdminGrant[];
   governance?: boolean;
   revision?: number;
+  policyView: boolean;
+  policyHref: string;
   before?: number;
   listHref: string;
   href: (revision?: number, before?: number) => string;
@@ -47,20 +51,22 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const resource = useAdminRead(useCallback(signal => api.get(id, signal), [api, id]));
-  const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision);
-  const draft = useAdminRead(useCallback(signal => api.draft(id, signal), [api, id]), undefined, access === 'manage' && !revision);
-  const version = useAdminRead(useCallback(signal => api.version(id, revision!, signal), [api, id, revision]), undefined, Boolean(revision));
+  const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision && !policyView);
+  const draft = useAdminRead(useCallback(signal => api.draft(id, signal), [api, id]), undefined, access === 'manage' && !revision && !policyView);
+  const version = useAdminRead(useCallback(signal => api.version(id, revision!, signal), [api, id, revision]), undefined, Boolean(revision && !policyView));
   const operations = useMemo(() => agentResourceOperationsAPI(request, id, projectId), [request, id, projectId]);
-  useEffect(() => heading.current?.focus(), [before, revision]);
+  useEffect(() => heading.current?.focus(), [before, revision, policyView]);
 
   const item = resource.data;
   const canReadUsage = access === 'manage' || hasGrant(grants, ['auditor'], { project_id: projectId });
+  const readPolicy = !projectId && (access === 'manage' || hasGrant(grants, ['auditor'], {}));
   const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
   return <article className="resource-detail">
     <header className="resource-detail-header">
+      {policyView && item ? <a className="resource-action-link" href={href(item.latest_revision || undefined, before)}>返回資源內容</a> : null}
       <div className="resource-detail-title">
         <a className="resource-back" href={listHref} aria-label="返回資源清單" title="返回資源清單">←</a>
-        <h2 ref={heading} tabIndex={-1}>{revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
+        <h2 ref={heading} tabIndex={-1}>{policyView ? item?.name ?? '適用 Project' : revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
         <a className="resource-close" href={listHref} aria-label="關閉資源詳情" title="關閉資源詳情">×</a>
       </div>
       {item ? <>
@@ -68,11 +74,12 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           <span>{resourceKindLabel[item.kind]}</span>
           {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
           {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
-          {revision ? <a className="resource-management" href={href(undefined, before)}>版本與管理</a> : null}
+          {revision && !policyView ? <a className="resource-management" href={href(undefined, before)}>版本與管理</a> : null}
+          {readPolicy && !policyView ? <a className="resource-action-link resource-policy-link" href={policyHref}><NavIcon name="shield" />適用 Project</a> : null}
         </div>
         {!revision ? <>
           {item.description ? <p className="resource-preserve">{item.description}</p> : null}
-          <dl className="resource-facts">
+          {!policyView ? <dl className="resource-facts">
             <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div>
             <div><dt>最新發布</dt><dd>{item.latest_revision > 0 ? <a className="resource-action-link" href={href(item.latest_revision, before)}>
               v{item.latest_revision}
@@ -80,12 +87,14 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
             <div><dt>建立時間</dt><dd><DateTime value={item.created_at} /></dd></div>
             {item.archive ? <div><dt>封存紀錄</dt><dd><DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
               {' · '}<code>{item.archive.change_reason_code}</code></dd></div> : null}
-          </dl>
+          </dl> : null}
         </> : null}
       </> : null}
     </header>
     <ResourceReadFeedback read={resource} label="資源" />
-    {item && revision ? <>
+    {item && policyView && !readPolicy ? <p className="ag-hint">目前身分無權查閱平台資源政策。</p> : null}
+    {item && policyView && readPolicy && !resource.failure ? <PlatformResourcePolicy resource={item} request={request} actor={actor} manage={access === 'manage'} /> : null}
+    {item && revision && !policyView ? <>
       <ResourceReadFeedback read={version} label="版本詳情" />
       {version.data ? <>
         <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} />
@@ -103,7 +112,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
 
       </> : null}
     </> : null}
-    {item && !revision ? <>
+    {item && !revision && !policyView ? <>
       {canReadUsage ? <ResourceUsage api={operations} versionHref={selected => href(selected, before)} /> : null}
       {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
         reviewExclusions={reviewExclusions}
