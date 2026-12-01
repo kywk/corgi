@@ -1,8 +1,8 @@
 package gateway
 
 import (
+	"bytes"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const agentResourceTextLimit = 32768
@@ -26,12 +27,13 @@ var (
 )
 
 type AgentResourceSettings struct {
-	Slug          string   `json:"slug"`
-	Name          string   `json:"name"`
-	Description   string   `json:"description"`
-	ContentFormat string   `json:"content_format"`
-	TextBody      string   `json:"text_body"`
-	RequiredTools []string `json:"required_tools"`
+	Slug          string                  `json:"slug"`
+	Name          string                  `json:"name"`
+	Description   string                  `json:"description"`
+	ContentFormat string                  `json:"content_format"`
+	TextBody      string                  `json:"text_body"`
+	RequiredTools []string                `json:"required_tools"`
+	Package       *agentresources.Package `json:"package,omitempty"`
 }
 
 type AgentResourceDraft struct {
@@ -88,7 +90,7 @@ func validateAgentResourceText(field, value string) error {
 	return nil
 }
 
-func (s AgentResourceSettings) validate() error {
+func (s AgentResourceSettings) validate(kind string) error {
 	switch {
 	case !agentResourceSlugPattern.MatchString(s.Slug):
 		return invalidAgentResourceField("/settings/slug", "Invalid agent resource slug")
@@ -108,7 +110,13 @@ func (s AgentResourceSettings) validate() error {
 		}
 		tools[tool] = true
 	}
-	return validateAgentResourceText("/settings/text_body", s.TextBody)
+	if err := validateAgentResourceText("/settings/text_body", s.TextBody); err != nil {
+		return err
+	}
+	if s.Package != nil {
+		return validateAgentResourcePackage(kind, s.Package, agentresources.Digest([]byte(s.TextBody)), s.RequiredTools)
+	}
+	return nil
 }
 
 // encoding/json replaces invalid UTF-8 and unmatched UTF-16 surrogates. Reject
@@ -163,9 +171,28 @@ type agentResourceInputSettings struct {
 	ContentFormat string                  `json:"content_format"`
 	TextBody      agentResourceInputText  `json:"text_body"`
 	RequiredTools []string                `json:"required_tools"`
+	Package       *agentresources.Package `json:"package,omitempty"`
 }
 
-func (s *agentResourceInputSettings) validated() (AgentResourceSettings, error) {
+func (s *agentResourceInputSettings) UnmarshalJSON(data []byte) error {
+	type settingsFields agentResourceInputSettings
+	input := struct {
+		*settingsFields
+		Package json.RawMessage `json:"package"`
+	}{settingsFields: (*settingsFields)(s)}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&input); err != nil {
+		return err
+	}
+	var err error
+	s.Package, err = decodeAgentResourcePackage(input.Package)
+	return err
+}
+
+func (s *agentResourceInputSettings) hasPackage() bool { return s != nil && s.Package != nil }
+
+func (s *agentResourceInputSettings) validated(kind string) (AgentResourceSettings, error) {
 	if s == nil {
 		return AgentResourceSettings{}, invalidAgentResourceField("/settings", "settings is required")
 	}
@@ -174,9 +201,9 @@ func (s *agentResourceInputSettings) validated() (AgentResourceSettings, error) 
 	}
 	settings := AgentResourceSettings{
 		Slug: s.Slug, Name: string(s.Name), Description: string(*s.Description), ContentFormat: s.ContentFormat,
-		TextBody: string(s.TextBody), RequiredTools: s.RequiredTools,
+		TextBody: string(s.TextBody), RequiredTools: s.RequiredTools, Package: s.Package,
 	}
-	return settings, settings.validate()
+	return settings, settings.validate(kind)
 }
 
 type storedAgentResourceDraft struct {
@@ -215,6 +242,7 @@ func (op *operation) openAgentResourceDraft(r storedAgentResource, reviewRequire
 	if d.Review != nil {
 		d.State = d.Review.Decision
 	}
+	d.ReviewRequired = d.ReviewRequired || d.Settings.Package != nil
 	return d, nil
 }
 
@@ -286,6 +314,9 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
+	if body.Settings.hasPackage() && !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
 	return op.idempotentAgentResourceMutation(body.Key, body, func() (reply, error) {
 		if !validAgentResourceKind(body.Kind) {
 			return reply{}, invalidAgentResourceField("/kind", "Invalid agent resource kind")
@@ -293,7 +324,7 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 		if !validID(body.ChangeReasonCode) {
 			return reply{}, invalidAgentResourceField("/change_reason_code", "Invalid change_reason_code")
 		}
-		settings, err := body.Settings.validated()
+		settings, err := body.Settings.validated(body.Kind)
 		if err != nil {
 			return reply{}, err
 		}
@@ -310,7 +341,7 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 			return reply{}, err
 		}
 		d := storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{
-			ResourceID: id, DraftVersion: 1, Author: op.actor.Actor, ReviewRequired: governance.Enabled,
+			ResourceID: id, DraftVersion: 1, Author: op.actor.Actor, ReviewRequired: governance.Enabled || settings.Package != nil,
 		}, editorIDs: []string{}}
 		d.replaceSettings(settings, body.ChangeReasonCode, op.now)
 		if err := op.saveAgentResourceDraft(d); err != nil {
@@ -323,7 +354,7 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 
 func (d *storedAgentResourceDraft) replaceSettings(settings AgentResourceSettings, reason string, at time.Time) {
 	d.Settings = settings
-	d.TextSHA256, d.TextSizeBytes = hex.EncodeToString(tokenHash(settings.TextBody)), len(settings.TextBody)
+	d.TextSHA256, d.TextSizeBytes = agentresources.Digest([]byte(settings.TextBody)), len(settings.TextBody)
 	d.ChangeReasonCode, d.UpdatedAt = reason, at
 	d.State, d.Preflight, d.Review = "draft", nil, nil
 }
@@ -349,6 +380,10 @@ func putAgentResourceDraft(op *operation, projectID string) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
+	named := op.namedReleaseActor()
+	if body.Settings.hasPackage() && !named {
+		return reply{}, errForbidden
+	}
 	if body.BaseRevision == nil || *body.BaseRevision < 0 {
 		return reply{}, invalidAgentResourceField("/base_revision", "A non-negative base_revision is required")
 	}
@@ -370,14 +405,16 @@ func putAgentResourceDraft(op *operation, projectID string) (reply, error) {
 		d.BaseRevision, d.Author, d.editorIDs = r.LatestRevision, op.actor.Actor, []string{}
 	case err != nil:
 		return reply{}, err
+	case d.Settings.Package != nil && !named:
+		return reply{}, errForbidden
 	case *body.ExpectedDraftVersion != d.DraftVersion:
 		return reply{}, errAgentResourceDraftVersion
-	case d.Author.Kind != "human" && op.namedReleaseActor():
+	case d.Author.Kind != "human" && named:
 		d.Author = op.actor.Actor
-	case op.namedReleaseActor() && op.actor.Actor.ID != d.Author.ID && !slices.Contains(d.editorIDs, op.actor.Actor.ID):
+	case named && op.actor.Actor.ID != d.Author.ID && !slices.Contains(d.editorIDs, op.actor.Actor.ID):
 		d.editorIDs = append(d.editorIDs, op.actor.Actor.ID)
 	}
-	settings, err := body.Settings.validated()
+	settings, err := body.Settings.validated(r.Kind)
 	if err != nil {
 		return reply{}, err
 	}
@@ -385,9 +422,16 @@ func putAgentResourceDraft(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	wasPackage := d.Settings.Package != nil
 	d.replaceSettings(settings, body.ChangeReasonCode, op.now)
+	d.ReviewRequired = governance.Enabled || settings.Package != nil
 	if err := op.saveAgentResourceDraft(d); err != nil {
 		return reply{}, err
+	}
+	if wasPackage {
+		if err := op.pruneAgentResourceDraftAttachments(d); err != nil {
+			return reply{}, err
+		}
 	}
 	op.auditAgentResourceDraft(d.AgentResourceDraft)
 	return respond(http.StatusOK, d.AgentResourceDraft), nil

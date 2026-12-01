@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -85,6 +86,15 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		g.handleA2A(w, r)
 		return
 	}
+	if r.Method == http.MethodPut {
+		_, pattern := g.mux.Handler(r)
+		if strings.HasSuffix(pattern, agentResourceUploadRoute) {
+			buffered := bufferAgentResourceUpload(w, r)
+			g.mux.ServeHTTP(w, buffered)
+			r.Pattern = buffered.Pattern
+			return
+		}
+	}
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
 		// Read the network body before acquiring the database's scheduling lock.
@@ -136,6 +146,7 @@ func (g *Gateway) routes() {
 	g.nodeRoutes()
 	g.resourceRoutes()
 	g.agentResourceRoutes()
+	g.agentResourcePackageRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
 	if g.a2a != nil {
 		g.route("GET "+A2AAgentCardPath, RoleProject, "", a2aAgentCard)
@@ -274,6 +285,13 @@ func writeReply(w http.ResponseWriter, out reply) {
 	}
 	if out.cookie != nil {
 		http.SetCookie(w, out.cookie)
+	}
+	if asset, ok := out.body.(agentResourceAssetReply); ok {
+		w.Header().Set("Content-Type", agentResourceBinaryType)
+		w.Header().Set("Content-Length", strconv.Itoa(len(asset)))
+		w.WriteHeader(out.status)
+		_, _ = w.Write(asset)
+		return
 	}
 	if out.body != nil {
 		w.Header().Set("Content-Type", "application/json")
