@@ -50,6 +50,2001 @@
     }
   ],
   "paths": {
+    "/v1/admin/agent-resources": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "依資源範圍查詢 Harness 與 Skill",
+        "operationId": "listPlatformAgentResources",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourceKindFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceStatusFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceQuery"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceCursor"
+          }
+        ],
+        "responses": {
+      "AgentResourceError400": {
+        "description": "欄位、格式或查詢參數無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "invalid_request"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError401": {
+        "description": "管理或節點憑證無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError403": {
+        "description": "角色、具名身分或已生效政策拒絕。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "forbidden",
+                            "policy_denied"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError404": {
+        "description": "目標、固定版本或資產查無或不可見。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError409": {
+        "description": "版本、狀態、冪等、作用中租約或內容與目前資料不符。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "version_conflict",
+                            "invalid_state",
+                            "idempotency_conflict",
+                            "stale_lease",
+                            "resource_reference_conflict",
+                            "resource_archived",
+                            "resource_revoked",
+                            "resource_digest_mismatch",
+                            "resource_attachment_missing"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError413": {
+        "description": "正文、整體生效文字、單一資產、套件或派工附件的位元組上限超出。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "resource_content_too_large"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError500": {
+        "description": "Gateway 內部錯誤。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "internal_error"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+          "200": {
+            "description": "依資源範圍查詢 Harness 與 Skill",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourcePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "原子建立資源與初始草稿",
+        "operationId": "createPlatformAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentResourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "原子建立資源與初始草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "查詢資源中繼資料",
+        "operationId": "getPlatformAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢資源中繼資料",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/draft": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取開啟中的草稿",
+        "operationId": "getPlatformAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取開啟中的草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "使用樂觀鎖新增或完整取代草稿",
+        "operationId": "putPlatformAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "使用樂觀鎖新增或完整取代草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/draft/preflight": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "預檢當前草稿版本",
+        "operationId": "preflightPlatformAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourceDraftVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "預檢當前草稿版本",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourcePreflight"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/draft/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "以獨立具名管理者核准當版草稿",
+        "operationId": "approvePlatformAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "以獨立具名管理者核准當版草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/draft/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "以獨立具名管理者駁回當版草稿",
+        "operationId": "rejectPlatformAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "以獨立具名管理者駁回當版草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/publish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "從當前草稿發布不可變版本",
+        "operationId": "publishPlatformAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAgentResourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "從當前草稿發布不可變版本",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/versions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "依版號遞減查詢版本中繼資料",
+        "operationId": "listPlatformAgentResourceVersions",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceBeforeRevision"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依版號遞減查詢版本中繼資料",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/versions/{revision}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceRevision"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取固定版本與經授權的內容",
+        "operationId": "getPlatformAgentResourceVersion",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取固定版本與經授權的內容",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/agent-resources/{resource_id}/archive": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "封存資源並保留既有引用",
+        "operationId": "archivePlatformAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourceLifecycleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "封存資源並保留既有引用",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "依資源範圍查詢 Harness 與 Skill",
+        "operationId": "listProjectAgentResources",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourceKindFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceStatusFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceQuery"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依資源範圍查詢 Harness 與 Skill",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourcePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "原子建立資源與初始草稿",
+        "operationId": "createProjectAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentResourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "原子建立資源與初始草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "查詢資源中繼資料",
+        "operationId": "getProjectAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢資源中繼資料",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取開啟中的草稿",
+        "operationId": "getProjectAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取開啟中的草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "使用樂觀鎖新增或完整取代草稿",
+        "operationId": "putProjectAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "使用樂觀鎖新增或完整取代草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceDraft"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/preflight": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "預檢當前草稿版本",
+        "operationId": "preflightProjectAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourceDraftVersionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "預檢當前草稿版本",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourcePreflight"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "以獨立具名管理者核准當版草稿",
+        "operationId": "approveProjectAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "以獨立具名管理者核准當版草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "以獨立具名管理者駁回當版草稿",
+        "operationId": "rejectProjectAgentResourceDraft",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewAgentResourceDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "以獨立具名管理者駁回當版草稿",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/publish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "從當前草稿發布不可變版本",
+        "operationId": "publishProjectAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishAgentResourceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "從當前草稿發布不可變版本",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "依版號遞減查詢版本中繼資料",
+        "operationId": "listProjectAgentResourceVersions",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceBeforeRevision"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依版號遞減查詢版本中繼資料",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceRevision"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取固定版本與經授權的內容",
+        "operationId": "getProjectAgentResourceVersion",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取固定版本與經授權的內容",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "封存資源並保留既有引用",
+        "operationId": "archiveProjectAgentResource",
+        "x-corgi-implementation-batch": "B1",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourceLifecycleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "封存資源並保留既有引用",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResource"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
     "/v1/tasks": {
       "post": {
         "tags": ["消費端"],
@@ -3963,6 +5958,83 @@
       }
     },
     "parameters": {
+      "AgentResourceBeforeRevision": {
+        "name": "before_revision",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "AgentResourceCursor": {
+        "name": "cursor",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/TaskCursor"
+        }
+      },
+      "AgentResourceId": {
+        "name": "resource_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "AgentResourceKindFilter": {
+        "name": "kind",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "harness",
+            "skill"
+          ]
+        }
+      },
+      "AgentResourcePageLimit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "AgentResourceQuery": {
+        "name": "q",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "maxLength": 128,
+          "minLength": 1
+        },
+        "description": "依 slug 或 name 搜尋，最多 128 個 UTF-8 位元組。"
+      },
+      "AgentResourceRevision": {
+        "name": "revision",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
+      "AgentResourceStatusFilter": {
+        "name": "status",
+        "in": "query",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "active",
+            "archived"
+          ]
+        }
+      },
       "WorkflowRunId": {
         "name": "run_id",
         "in": "path",
@@ -4831,6 +6903,893 @@
       }
     },
     "schemas": {
+      "AgentResource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "scope",
+          "kind",
+          "slug",
+          "name",
+          "description",
+          "status",
+          "latest_revision",
+          "created_at"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "project"
+            ]
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "harness",
+              "skill"
+            ]
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^[^\\u0000]*$",
+            "description": "最多 2,048 個 UTF-8 位元組。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "archived"
+            ]
+          },
+          "latest_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "archive": {
+            "$ref": "#/components/schemas/AgentResourceLifecycleRecord"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "status"
+              ],
+              "properties": {
+                "status": {
+                  "const": "archived"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "archive"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "archive"
+                ]
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "const": "project"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "project_id"
+              ]
+            },
+            "else": {
+              "not": {
+                "required": [
+                  "project_id"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "AgentResourceAttachment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 8388608
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "AgentResourceDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "base_revision",
+          "draft_version",
+          "settings",
+          "text_sha256",
+          "text_size_bytes",
+          "author",
+          "updated_at",
+          "change_reason_code",
+          "state",
+          "review_required"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AgentResourceSettings"
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "text_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "author": {
+            "$ref": "#/components/schemas/AdminActor"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "approved",
+              "rejected"
+            ]
+          },
+          "review_required": {
+            "type": "boolean"
+          },
+          "preflight": {
+            "$ref": "#/components/schemas/AgentResourcePreflight"
+          },
+          "review": {
+            "$ref": "#/components/schemas/AgentResourceReview"
+          }
+        }
+      },
+      "AgentResourceDraftVersionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_draft_version"
+        ],
+        "properties": {
+          "expected_draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "AgentResourceError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "invalid_request",
+                  "unauthenticated",
+                  "forbidden",
+                  "policy_denied",
+                  "not_found",
+                  "version_conflict",
+                  "invalid_state",
+                  "idempotency_conflict",
+                  "stale_lease",
+                  "resource_reference_conflict",
+                  "resource_archived",
+                  "resource_revoked",
+                  "resource_digest_mismatch",
+                  "resource_attachment_missing",
+                  "resource_content_too_large",
+                  "internal_error"
+                ]
+              },
+              "field": {
+                "type": "string",
+                "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+              },
+              "limit_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1
+              },
+              "actual_bytes": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "if": {
+              "properties": {
+                "code": {
+                  "const": "resource_content_too_large"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "field",
+                "limit_bytes"
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceLifecycleRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "actor",
+          "at",
+          "change_reason_code"
+        ],
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/AdminActor"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "AgentResourceLifecycleRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change_reason_code",
+          "idempotency_key"
+        ],
+        "properties": {
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "AgentResourcePackage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_type",
+          "entrypoint",
+          "version",
+          "sha256",
+          "attachments"
+        ],
+        "properties": {
+          "host_type": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "entrypoint": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*$"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceAttachment"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        }
+      },
+      "AgentResourcePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resources"
+        ],
+        "properties": {
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResource"
+            },
+            "maxItems": 200
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/TaskCursor"
+          }
+        }
+      },
+      "AgentResourcePreflight": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "preflight_id",
+          "resource_id",
+          "base_revision",
+          "draft_version",
+          "at",
+          "review_required",
+          "blockers"
+        ],
+        "properties": {
+          "preflight_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "review_required": {
+            "type": "boolean"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceProblem"
+            }
+          }
+        }
+      },
+      "AgentResourceProblem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "unauthenticated",
+              "forbidden",
+              "policy_denied",
+              "not_found",
+              "version_conflict",
+              "invalid_state",
+              "idempotency_conflict",
+              "stale_lease",
+              "resource_reference_conflict",
+              "resource_archived",
+              "resource_revoked",
+              "resource_digest_mismatch",
+              "resource_attachment_missing",
+              "resource_content_too_large",
+              "internal_error"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+          },
+          "limit_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "actual_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        },
+        "if": {
+          "properties": {
+            "code": {
+              "const": "resource_content_too_large"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "field",
+            "limit_bytes"
+          ]
+        }
+      },
+      "AgentResourceReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "draft_version",
+          "preflight_id",
+          "actor",
+          "scope",
+          "at",
+          "decision",
+          "change_reason_code"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "preflight_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/AdminActor"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/AdminScope"
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "AgentResourceSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "name",
+          "description",
+          "content_format",
+          "text_body",
+          "required_tools"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^[^\\u0000]*$",
+            "description": "最多 2,048 個 UTF-8 位元組。"
+          },
+          "content_format": {
+            "type": "string",
+            "const": "text/plain"
+          },
+          "text_body": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
+            "description": "原始 UTF-8，1–32,768 位元組。"
+          },
+          "required_tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "package": {
+            "$ref": "#/components/schemas/AgentResourcePackage",
+            "description": "B4 套件型 Skill。"
+          }
+        }
+      },
+      "AgentResourceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "revision",
+          "previous_revision",
+          "draft_version",
+          "slug",
+          "name",
+          "description",
+          "status",
+          "content_format",
+          "text_sha256",
+          "text_size_bytes",
+          "author",
+          "published_by",
+          "published_at",
+          "change_reason_code"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "previous_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^[^\\u0000]*$",
+            "description": "最多 2,048 個 UTF-8 位元組。"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "revoked"
+            ]
+          },
+          "content_format": {
+            "type": "string",
+            "const": "text/plain"
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "text_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "author": {
+            "$ref": "#/components/schemas/AdminActor"
+          },
+          "published_by": {
+            "$ref": "#/components/schemas/AdminActor"
+          },
+          "published_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AgentResourceSettings"
+          },
+          "review": {
+            "$ref": "#/components/schemas/AgentResourceReview"
+          },
+          "revocation": {
+            "$ref": "#/components/schemas/AgentResourceLifecycleRecord"
+          },
+          "content_purged": {
+            "const": true
+          }
+        },
+        "if": {
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "revoked"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "revocation"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "revocation"
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "content_purged"
+              ]
+            },
+            "then": {
+              "not": {
+                "required": [
+                  "settings"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "AgentResourceVersionPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "versions"
+        ],
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceVersion"
+                },
+                {
+                  "not": {
+                    "required": [
+                      "settings"
+                    ]
+                  }
+                }
+              ]
+            },
+            "maxItems": 200
+          },
+          "next_before_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "CreateAgentResourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "settings",
+          "change_reason_code",
+          "idempotency_key"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "harness",
+              "skill"
+            ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AgentResourceSettings"
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        "if": {
+          "properties": {
+            "kind": {
+              "const": "harness"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "settings": {
+              "not": {
+                "required": [
+                  "package"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "CreatedAgentResource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "draft"
+        ],
+        "properties": {
+          "resource": {
+            "$ref": "#/components/schemas/AgentResource"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AgentResourceDraft"
+          }
+        }
+      },
+      "PublishAgentResourceRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_draft_version",
+          "idempotency_key"
+        ],
+        "properties": {
+          "expected_draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "PutAgentResourceDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "base_revision",
+          "expected_draft_version",
+          "settings",
+          "change_reason_code"
+        ],
+        "properties": {
+          "base_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "expected_draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "settings": {
+            "$ref": "#/components/schemas/AgentResourceSettings"
+          },
+          "change_reason_code": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "ReviewAgentResourceDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_draft_version",
+          "preflight_id"
+        ],
+        "properties": {
+          "expected_draft_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "preflight_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
       "WorkflowStartRequest": {
         "type": "object",
         "additionalProperties": false,
