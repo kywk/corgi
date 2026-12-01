@@ -201,6 +201,14 @@ func (op *operation) checkAgentResourcePolicyStepProfiles(report *agentResourceP
 			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "not_found", Field: field})
 		case profile.Revoked:
 			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
+		default:
+			digest, approved, err := op.resolveAgentResourcePolicyStep(Scope{ProjectID: target.ProjectID}, step)
+			if err != nil {
+				return nil, err
+			}
+			if !approved || digest != profile.Digest {
+				report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
+			}
 		}
 		profiles = append(profiles, profile)
 	}

@@ -23,7 +23,8 @@ type taskAgentSettings struct {
 	HarnessConfigured            *bool         `json:"harness_configured,omitempty"`
 	DomainInstructionsConfigured *bool         `json:"domain_instructions_configured,omitempty"`
 
-	AgentResources *agentresources.Manifest `json:"agent_resources,omitempty"`
+	AgentResources *agentresources.Manifest       `json:"agent_resources,omitempty"`
+	ResourcePolicy *agentresources.PolicySnapshot `json:"agent_resource_policy,omitempty"`
 }
 
 type currentTaskAgentSettings struct {
@@ -49,7 +50,8 @@ type taskAgentConfiguration struct {
 	Snapshot               *taskAgentSettings        `json:"snapshot"`
 	Current                *currentTaskAgentSettings `json:"current"`
 
-	AgentResourceDeliveries []agentResourceDelivery `json:"agent_resource_deliveries,omitempty"`
+	AgentResourceDeliveries       []agentResourceDelivery       `json:"agent_resource_deliveries,omitempty"`
+	AgentResourcePolicyDeliveries []agentResourcePolicyDelivery `json:"agent_resource_policy_deliveries,omitempty"`
 }
 
 type agentResourceDelivery struct {
@@ -57,6 +59,12 @@ type agentResourceDelivery struct {
 	NodeID       string                      `json:"node_id"`
 	DispatchedAt time.Time                   `json:"dispatched_at"`
 	LoadedEvent  *agentresources.LoadReceipt `json:"loaded_event,omitempty"`
+}
+
+type agentResourcePolicyDelivery struct {
+	agentResourceDelivery
+	LeaseVersion int64                  `json:"lease_version"`
+	StepEvidence []resourceStepEvidence `json:"step_evidence"`
 }
 
 func agentResourceDeliveryView(attemptID, nodeID string, dispatchedAt time.Time, raw []byte) (agentResourceDelivery, error) {
@@ -122,12 +130,17 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	comparison.AgentResourcePolicyDeliveries, err = op.taskAgentResourcePolicyDeliveries(id)
+	if err != nil {
+		return reply{}, err
+	}
 	return respond(200, comparison), nil
 }
 
 func (op *operation) taskAgentResourceDeliveries(taskID string) ([]agentResourceDelivery, error) {
 	rows, err := op.rows(`SELECT id,node_id,claimed_at,agent_resource_load_receipt FROM gateway_attempts
-		WHERE task_id=$1 AND agent_resource_manifest_sha256 IS NOT NULL ORDER BY claimed_at,id`, taskID)
+		WHERE task_id=$1 AND agent_resource_manifest_sha256 IS NOT NULL AND agent_resource_policy_snapshot_digest IS NULL
+		ORDER BY claimed_at,id`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -140,6 +153,46 @@ func (op *operation) taskAgentResourceDeliveries(taskID string) ([]agentResource
 		}
 		return agentResourceDeliveryView(id, nodeID, dispatchedAt, receipt)
 	})
+}
+
+func (op *operation) taskAgentResourcePolicyDeliveries(taskID string) ([]agentResourcePolicyDelivery, error) {
+	rows, err := op.rows(`SELECT id,node_id,lease_version,claimed_at,agent_resource_load_receipt FROM gateway_attempts
+		WHERE task_id=$1 AND agent_resource_policy_snapshot_digest IS NOT NULL ORDER BY claimed_at,id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	deliveries, err := collect(rows, func(row scanner) (agentResourcePolicyDelivery, error) {
+		var id, nodeID string
+		var version int64
+		var dispatchedAt time.Time
+		var receipt []byte
+		if err := row.Scan(&id, &nodeID, &version, &dispatchedAt, &receipt); err != nil {
+			return agentResourcePolicyDelivery{}, err
+		}
+		delivery, err := agentResourceDeliveryView(id, nodeID, dispatchedAt, receipt)
+		return agentResourcePolicyDelivery{delivery, version, []resourceStepEvidence{}}, err
+	})
+	if err != nil || len(deliveries) == 0 {
+		return deliveries, err
+	}
+	rows, err = op.rows(resourceStepEvidenceSelect+` WHERE r.task_id=$1 ORDER BY e.attempt_id,e.step_ordinal`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	evidence, err := collect(rows, scanResourceStepEvidence)
+	if err != nil {
+		return nil, err
+	}
+	index := make(map[string]*agentResourcePolicyDelivery, len(deliveries))
+	for i := range deliveries {
+		index[deliveries[i].AttemptID] = &deliveries[i]
+	}
+	for _, step := range evidence {
+		if delivery := index[step.AttemptID]; delivery != nil {
+			delivery.StepEvidence = append(delivery.StepEvidence, step)
+		}
+	}
+	return deliveries, nil
 }
 
 func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*currentTaskAgentSettings, error) {
@@ -177,7 +230,7 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 		Tools: s.Tools, Skills: s.Skills, Pricing: &s.Pricing,
 		HarnessConfigured: &harness, DomainInstructionsConfigured: &domainInstructions,
 	}
-	manifest, err := op.resolveAgentResources(p, assignment)
+	resolved, err := op.snapshotCompanyAgent(p, assignment)
 	if err != nil {
 		var resourceErr *agentResourceError
 		var fault *apiError
@@ -189,9 +242,12 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 		default:
 			return nil, err
 		}
-	} else if manifest != nil {
-		metadata := manifest.Metadata()
-		current.AgentResources = &metadata
+	} else {
+		current.Tools, current.ResourcePolicy = resolved.Tools, resolved.ResourcePolicy
+		if resolved.Resources != nil {
+			metadata := resolved.Resources.Metadata()
+			current.AgentResources = &metadata
+		}
 	}
 	return &current, nil
 }

@@ -178,7 +178,8 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		if err != nil {
 			return plan, err
 		}
-		if err := checkEvaluationResourcePolicy(snapshot.ResourcePolicy); err != nil {
+		policyManifest, err := checkAgentResourcePolicyEvaluationRuntime(snapshot.ResourcePolicy, snapshot.Resources)
+		if err != nil {
 			return plan, err
 		}
 		if snapshot.ResourcePolicy != nil {
@@ -212,7 +213,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		perRequest := price.cost(price.InputTokens, price.OutputTokens)
 		for _, test := range suite.Cases {
-			initial, _, err := evaluationChat(test, *agent, manifest)
+			initial, _, err := evaluationChat(test, *agent, manifest, policyManifest)
 			if err != nil {
 				return plan, err
 			}
@@ -238,15 +239,16 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	return plan, nil
 }
 
-func checkEvaluationResourcePolicy(policy *agentresources.PolicySnapshot) error {
-	if policy != nil && policy.RequiresV2() {
-		return errResourcePolicyResolutionRuntime
+func evaluationChat(test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest,
+	policy *agentresources.PolicyManifest) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
+	input := agentchat.Input{Input: test.Input, Skills: agent.Skills}
+	var request agentchat.Request
+	var err error
+	if policy == nil {
+		request, err = agentchat.NewResourceRequest(agent.Harness, input, manifest)
+	} else {
+		request, err = agentchat.NewPolicyResourceRequest(input, policy)
 	}
-	return nil
-}
-
-func evaluationChat(test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
-	request, err := agentchat.NewResourceRequest(agent.Harness, agentchat.Input{Input: test.Input, Skills: agent.Skills}, manifest)
 	if err != nil {
 		return request, nil, err
 	}

@@ -63,7 +63,7 @@ func (p redactionProfile) redact(input string) (string, error) {
 	var output redactionOutput
 	output.Grow(len(input))
 	// Replacer scans left to right and uses argument order to break ties.
-	if err := strings.NewReplacer(pairs...).WriteString(&output, input); err != nil {
+	if _, err := strings.NewReplacer(pairs...).WriteString(&output, input); err != nil {
 		return "", err
 	}
 	return output.String(), nil

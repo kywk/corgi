@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/whippet/corgi/internal/agentresources"
 )
 
 // This field order and spelling are part of the deployed v1 replay hash.

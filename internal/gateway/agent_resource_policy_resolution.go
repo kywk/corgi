@@ -2,8 +2,6 @@ package gateway
 
 import (
 	"cmp"
-	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -250,17 +248,14 @@ func (op *operation) pinResourcePolicyStep(projectID string, rule resolutionPoli
 }
 
 func (op *operation) resourcePolicyProfileDigest(projectID string, step agentresources.PlatformPolicyStep) (string, error) {
-	if step.StepType != "redact_literals" || step.ContractRevision != 1 {
+	digest, approved, err := op.resolveAgentResourcePolicyStep(Scope{ProjectID: projectID}, step)
+	if err != nil {
+		return "", err
+	}
+	if !approved {
 		return "", errResourcePolicyResolutionRuntime
 	}
-	var digest string
-	err := op.row(`SELECT sha256 FROM gateway_agent_resource_policy_step_profiles
-		WHERE profile_id=$1 AND profile_revision=$2 AND (project_id IS NULL OR project_id=$3) AND revoked_at IS NULL`,
-		step.ProfileID, step.ProfileRevision, projectID).Scan(&digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", errResourcePolicyResolutionRuntime
-	}
-	return digest, err
+	return digest, nil
 }
 
 type resolvedResourceConfiguration struct {

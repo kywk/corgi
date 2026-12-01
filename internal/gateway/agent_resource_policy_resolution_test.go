@@ -209,7 +209,7 @@ func TestAgentResourcePolicyResolutionOffKeepsControls(t *testing.T) {
 		!out.policy.Decisions[0].HardControls || out.policy.Decisions[0].ReasonCode != "project_off" {
 		t.Fatalf("unexpected decisions: %+v", out.policy.Decisions)
 	}
-	if err := checkEvaluationResourcePolicy(out.policy); err != errResourcePolicyResolutionRuntime {
+	if _, err := checkAgentResourcePolicyEvaluationRuntime(out.policy, out.manifest); err != errResourcePolicyResolutionRuntime {
 		t.Fatalf("evaluation accepted host verification: %v", err)
 	}
 	parent.Tools = []string{}

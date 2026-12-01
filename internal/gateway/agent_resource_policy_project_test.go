@@ -57,18 +57,26 @@ func TestProjectAgentResourcePolicyMutationJSON(t *testing.T) {
 }
 
 func TestProjectAgentResourcePolicyNodeApproval(t *testing.T) {
-	n := Node{Agent: Agent{ID: "worker", ModelRoute: "none"}}
-	reported := map[string][]string{"worker": {"layered_load", "gateway_tools_only"}}
-	needs := []string{"layered_load", "gateway_tools_only"}
-	approvals := []projectResourceNodeApproval{
-		{NodeID: "worker", ModelRoute: "none", Capabilities: []string{"layered_load"}},
-		{NodeID: "worker", ModelRoute: "none", WorkspaceID: "other-workspace", Capabilities: needs},
+	needs := []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly}
+	node := Node{Agent: Agent{ID: "worker", ModelRoute: routeNone, AgentResourceCapabilities: &agentresources.Capabilities{
+		ManifestVersions: []int{agentresources.PolicyVersion}, RuntimeCapabilities: needs, MaxResolvedTextBytes: 32768,
+	}}}
+	requirements := resourceSchedulingRequirements{
+		manifest: &agentresources.Manifest{},
+		policy: &agentresources.PolicySnapshot{
+			PolicyFormatVersion: agentresources.PolicyVersion, ProjectID: "alpha", WorkspaceID: "qa",
+			Resolution: agentresources.PolicyResolution{ManifestVersion: agentresources.PolicyVersion, RequiredHostCapabilities: needs},
+		},
 	}
-	if projectResourceNodeApproved(n, "qa", needs, reported, approvals) {
+	g := &Gateway{resourcePolicyHosts: map[resourcePolicyHostKey][]string{
+		{"worker", "alpha", "qa", routeNone}:    {agentresources.LayeredLoad},
+		{"worker", "alpha", "other", routeNone}: needs,
+	}}
+	if requirements.blocker(g, node, "alpha", "qa") == "" {
 		t.Fatal("accepted an unapproved capability")
 	}
-	approvals[1].WorkspaceID = "qa"
-	if !projectResourceNodeApproved(n, "qa", needs, reported, approvals) {
-		t.Fatal("a fully approved and declared node was rejected")
+	g.resourcePolicyHosts[resourcePolicyHostKey{"worker", "alpha", "qa", routeNone}] = needs
+	if reason := requirements.blocker(g, node, "alpha", "qa"); reason != "" {
+		t.Fatalf("a fully approved and declared node was rejected: %s", reason)
 	}
 }
