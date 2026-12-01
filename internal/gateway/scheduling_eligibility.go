@@ -1,6 +1,12 @@
 package gateway
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/whippet/corgi/internal/agentresources"
+)
+
+const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 
 // schedulingProject keeps live scheduling data within one transaction.
 type schedulingProject struct {
@@ -41,7 +47,7 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 }
 
 // Both scans prefilter scope, capability and pool before evaluating the node.
-func (v *schedulingProject) nodeBlocker(op *operation, node Node, modelID string) (string, error) {
+func (v *schedulingProject) nodeBlocker(op *operation, node Node, modelID string, resources *agentresources.Manifest) (string, error) {
 	var model schedulingModel
 	if modelID != "" {
 		if err := v.loadSchedulingModels(op); err != nil {
@@ -68,6 +74,9 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, modelID string
 	}
 	if !eligible {
 		return errCostRoute.Code, nil
+	}
+	if !node.AgentResourceCapabilities.Supports(v.project.ID, resources) {
+		return reasonAgentResourcesNotReady, nil
 	}
 	if node.AvailableSlots == 0 {
 		return reasonCapacity, nil
