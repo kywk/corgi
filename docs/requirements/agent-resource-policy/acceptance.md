@@ -1,6 +1,6 @@
 # 驗收矩陣與交付紀錄
 
-狀態：設計完成，以下案例待實作執行。以平台摘要 Harness H、遮罩 Skill S、Project A／B／C、同名 Project 自有 Skill 及兩種節點共用一組 fixture。
+產品驗收以平台摘要 Harness H、遮罩 Skill S、Project A／B／C、同名 Project 自有 Skill 及不同能力的節點為情境。下方紀錄 2026-12-01 的分批與整合驗證。 [操作與重播](../../guides/agent-resource-policy.md)
 
 | 案例 | 操作 | 通過條件 |
 | --- | --- | --- |
@@ -15,4 +15,21 @@
 | A9 管理台 | 1280／1440 桌面從 H 查看哪些 Project 必用，從 A 看有效規則與鎖定原因 | 無需逐一開啟 Workspace；權限不足時沒有可繞過的寫入操作；從任務可追溯生效版 |
 | A10 遷移 | 從有多版引用的舊資料升級，影子比對後切換，再模擬執行端回退 | 差異可列出，未授權範圍未擴大；保留歷史任務，回退後受管任務仍受保護或停止派工 |
 
-每批合併後記錄：批次、commit、fixture、命令或操作路徑、實際結果、已知限制。P5 另記 Gateway／Worker 版本、政策 revision、task／attempt 與回退結果。不得以範例值充作實測證據。
+## 各批交付紀錄
+
+| 批次 | 合併版本 | 驗證結果 |
+| --- | --- | --- |
+| P0 | `db8f73d` | `go test ./contracts/...` 通過，涵蓋 HTTP 與 Runtime v2 正反例、既有 manifest v1 和共享政策 fixture。 |
+| P1 | `7b8279f` | PostgreSQL 政策測試通過，涵蓋具名雙人覆核、草稿與預檢版號、發布重送、範圍隔離、緊急封鎖與舊 schema 升級。 |
+| P2 | `f301009` | PostgreSQL 與共用解析測試通過，涵蓋選擇與繼承、舊引用影子差異、就緒門檻、平台與 Project 管理者分權、快照固定版本及子任務硬限制繼承。 |
+| P3 | `e19b72e` | PostgreSQL 派工與交付測試通過，舊版及未核准節點領件被拒。Gateway 在載入回執後檢查工具，驗證遮罩結果與重送。封鎖能停止排隊件、要求既有租約取消並撤回已保存結果。 |
+| P4 | `5cb5e0b` | 管理台正式 API 已接通，包含適用 Project、預檢與覆核、生效資源、Agent 預覽與任務診斷。Chrome 桌面結果見下段。 |
+| P5 | `b94745b` | `go test ./... -count=1` 連 PostgreSQL 通過，`bash integration/run.sh all` 的 A2、A4、PT 通過，`npm --prefix ui run build` 及管理台的最終建置通過。 |
+
+設計文件先提交為 `be35224`。各批由 Herdr Core 登錄為獨立 Codex worktree 工作單元，使用 `gpt-6.2-sol`、`max`。契約與入口盤點正常結束。其餘單元遇到帳號額度限制，由總整合者接續提交程式、處理交接並合併驗證。
+
+## P5 端對端紀錄
+
+- 隔離實例以 `ui/scripts/agent_resource_policy_acceptance.py` 在真實 Gateway、OIDC、PostgreSQL 上執行，Chrome 1280／1440 桌面各通過一輪。Harness 政策 v1 對 Project A 強制使用資源 v1，Project B 可選資源 v2。Skill 政策 v1 在 Project A 完成整案啟用、停用及繼承。分別確認作者無法覆核自己的草稿、Project 無法停用強制項，以及 Project 管理者看不到其他 Project 的資源。
+- 外部 `worker-mcp` 在隔離實例以節點 `runner-acaee723cc` 接收 Runtime v2。舊版 `3fcdc87` 用同一節點報到取得 v1，領件回覆 `empty`。新版接到政策 v1、資源 v1，取得 `loaded` 回執並完成任務 `task-toF1KR1upo7XRqv0jWeZv7bYoHi3adsRIaufmZKcNhY`、attempt `attempt-ST4iOqEyrYxWFcdlJ0eKFEzIlHqZc3-0bdh77NpcSh8`。只交付 Gateway 遮罩後的結果，Project 緊急封鎖後同一結果讀取回覆 409。回退驗證範圍為舊 Worker 連到相容 Gateway，已遷移的 Project 繼續由相容 Gateway 保護。
+- 本機 18081 執行 `b94745b` 的 Gateway、管理台與受管節點。沿用原 PostgreSQL，遷移由 023 升到 027，`/healthz` 和政策讀取均回覆 200。確認 Project 生效資源、既有任務快照可見，Manager、兩個受管 Worker 與 `local-ai-codex`、`local-ai-codex-resources` 均在升級後回報心跳。此環境沿用 bootstrap 管理登入與 `local-ai` 的 `legacy` 模式。政策寫入與四條路徑驗收在具名 OIDC 的隔離實例完成。
