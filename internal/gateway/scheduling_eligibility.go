@@ -1,10 +1,6 @@
 package gateway
 
-import (
-	"slices"
-
-	"github.com/whippet/corgi/internal/agentresources"
-)
+import "slices"
 
 const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 
@@ -47,7 +43,7 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 }
 
 // Both scans prefilter scope, capability and pool before evaluating the node.
-func (v *schedulingProject) nodeBlocker(op *operation, node Node, modelID string, resources *agentresources.Manifest) (string, error) {
+func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, modelID string, resources resourceSchedulingRequirements) (string, error) {
 	var model schedulingModel
 	if modelID != "" {
 		if err := v.loadSchedulingModels(op); err != nil {
@@ -75,8 +71,8 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, modelID string
 	if !eligible {
 		return errCostRoute.Code, nil
 	}
-	if !node.AgentResourceCapabilities.Supports(v.project.ID, resources) {
-		return reasonAgentResourcesNotReady, nil
+	if reason := resources.blocker(op.gateway, node, v.project.ID, workspaceID); reason != "" {
+		return reason, nil
 	}
 	if node.AvailableSlots == 0 {
 		return reasonCapacity, nil

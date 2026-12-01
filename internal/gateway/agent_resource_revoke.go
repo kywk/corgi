@@ -56,9 +56,3 @@ func revokeAgentResourceVersion(op *operation, projectID string) (reply, error) 
 		return respond(http.StatusOK, version.AgentResourceVersion), nil
 	})
 }
-
-const taskRevokedAgentResource = `EXISTS (
-	SELECT 1 FROM jsonb_array_elements(t.agent_snapshot#>'{agent_resources,entries}') entry
-	JOIN gateway_agent_resource_revocations rev ON rev.resource_id=entry#>>'{ref,resource_id}'
-	AND rev.revision=(entry#>>'{ref,revision}')::bigint
-)`

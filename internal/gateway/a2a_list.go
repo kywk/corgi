@@ -82,7 +82,11 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 		tasks = tasks[:pageSize]
 	}
 	for _, task := range tasks {
-		page.Tasks = append(page.Tasks, task.view(p.IncludeArtifacts))
+		view, err := op.a2aTaskView(task, p.IncludeArtifacts)
+		if err != nil {
+			return reply{}, err
+		}
+		page.Tasks = append(page.Tasks, view)
 	}
 	return respond(200, page), nil
 }
