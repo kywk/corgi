@@ -64,7 +64,7 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	}
 	config.Pricing = AgentPricing{Kind: "fixed", Currency: "TWD", AmountMinor: 100}
 	catalogDraft := pending(catalog, 1, "catalog-price", config)
-	delegated := releaseAssignmentSettings{true, AgentCustomization{
+	delegated := releaseAssignmentSettings{AllowProjectCustomization: true, Customization: AgentCustomization{
 		DomainInstructions: "synthetic-inbox-private-instructions", Skills: []string{"format", "review"},
 	}}
 	qaDraft := pending(alphaAgent, 2, "alpha-qa", delegated)

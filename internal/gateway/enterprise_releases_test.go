@@ -507,7 +507,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	}
 
 	const sensitive = "fixture-sensitive-workspace-instructions"
-	candidate := releaseAssignmentSettings{true, AgentCustomization{DomainInstructions: sensitive}}
+	candidate := releaseAssignmentSettings{AllowProjectCustomization: true, Customization: AgentCustomization{DomainInstructions: sensitive}}
 	d := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", alpha+"/drafts", platform, releaseBody(2, "expand_skills", candidate)))
 	draftPath := alpha + "/drafts/" + d.DraftID
 	checkFault(t, f.releaseWant(404, "GET", beta+"/drafts/"+d.DraftID, platform, nil), "not_found")

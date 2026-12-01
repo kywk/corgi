@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 type ReleaseReview struct {
@@ -54,6 +52,18 @@ func (op *operation) releaseCandidates(d ReleaseDraft) (before, after releaseSet
 		return before, after, err
 	}
 	after, err = decodeReleaseSettings(d.Target, d.Settings)
+	if before.agent != nil {
+		before.agent.Revision = current.Revision
+	}
+	if after.agent != nil {
+		after.agent.Revision = current.Revision + 1
+	}
+	if before.assignment != nil {
+		before.assignment.Revision = current.Revision
+	}
+	if after.assignment != nil {
+		after.assignment.Revision = current.Revision + 1
+	}
 	return before, after, err
 }
 
@@ -110,16 +120,10 @@ func (op *operation) verifyReleasePreflight(d storedReleaseDraft, before, after 
 		return errReleasePreflight
 	}
 	_, hash, err := op.computeReleasePreflight(d.ReleaseDraft, before, after)
-	if err == errNotFound {
+	if err == errNotFound || hash != nil && !bytes.Equal(d.dependencyHash, hash) {
 		return errReleaseDependencies
 	}
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(d.dependencyHash, hash) {
-		return errReleaseDependencies
-	}
-	return nil
+	return err
 }
 
 func approveReleaseDraft(op *operation) (reply, error) { return op.reviewReleaseDraft(false) }
@@ -293,12 +297,5 @@ func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after relea
 	if after.assignment == nil {
 		return op.removeWorkspaceAgent(t)
 	}
-	a := after.assignment
-	_, err := op.exec(`INSERT INTO gateway_workspace_agents
-		(project_id,workspace_id,agent_id,allow_project_customization,domain_instructions,skills)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id,workspace_id,agent_id) DO UPDATE SET
-		allow_project_customization=excluded.allow_project_customization,
-		domain_instructions=excluded.domain_instructions,skills=excluded.skills`, t.ProjectID, t.WorkspaceID, t.AgentID,
-		a.AllowProjectCustomization, a.Customization.DomainInstructions, pq.Array(a.Customization.Skills))
-	return err
+	return op.saveWorkspaceAgent(*after.assignment)
 }
