@@ -62,7 +62,8 @@ type AdminConfig struct {
 	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
 
 	// Enable only after every entry point and worker gate can honor enforced Projects.
-	AgentResourcePolicyEnforcementEnabled bool `json:"agent_resource_policy_enforcement_enabled,omitempty"`
+	AgentResourcePolicyEnforcementEnabled bool                              `json:"agent_resource_policy_enforcement_enabled,omitempty"`
+	AgentResourcePolicyHostApprovals      []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
 }
 
 type Gateway struct {
@@ -85,6 +86,7 @@ type Gateway struct {
 	metrics          *gatewayMetrics
 
 	agentResourcePolicyEnforcementEnabled bool
+	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
 }
 
 //go:embed migrations/*.sql
@@ -117,6 +119,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		if !slices.Contains(evaluationScopes, scope) {
 			evaluationScopes = append(evaluationScopes, scope)
 		}
+	}
+	policyHosts, err := configureResourcePolicyHosts(admin.AgentResourcePolicyHostApprovals)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
@@ -171,7 +177,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
 		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
-		evaluationScopes: evaluationScopes,
+		evaluationScopes:    evaluationScopes,
+		resourcePolicyHosts: policyHosts,
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},

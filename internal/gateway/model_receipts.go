@@ -146,6 +146,9 @@ func reserveModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := op.checkModelPermitReplay(a, t); err != nil {
+		return reply{}, err
+	}
 	key, err := body.key()
 	if err != nil {
 		return reply{}, err
@@ -253,6 +256,9 @@ func startModelCall(op *operation) (reply, error) {
 	}
 	a, t, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
 	if err != nil {
+		return reply{}, err
+	}
+	if err := op.checkModelPermitReplay(a, t); err != nil {
 		return reply{}, err
 	}
 	hash, _ := hex.DecodeString(body.SHA256)

@@ -40,24 +40,26 @@ type AttemptLease struct {
 
 type taskState struct {
 	Task
-	Tools             []string
-	ResourcePools     []string
-	Input             json.RawMessage
-	ResumeInput       json.RawMessage
-	Background        string
-	PriorResultRef    string
-	ModelID           string
-	ModelRequests     int64
-	ModelRoute        string
-	AttemptModelRoute string
-	AgentSnapshot     *CompanyAgentSnapshot
-	agentResources    *agentresources.Manifest
+	Tools                         []string
+	ResourcePools                 []string
+	Input                         json.RawMessage
+	ResumeInput                   json.RawMessage
+	Background                    string
+	PriorResultRef                string
+	ModelID                       string
+	ModelRequests                 int64
+	ModelRoute                    string
+	AttemptModelRoute             string
+	attemptResourceManifestSHA256 *string
+	AgentSnapshot                 *CompanyAgentSnapshot
+	agentResources                *agentresources.Manifest
+	resourcePolicy                *agentresources.PolicySnapshot
 }
 
 const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,t.result_ref,
 	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
-	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),
+	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools'))
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
@@ -71,7 +73,7 @@ func scanTask(row scanner) (taskState, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
-		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, pq.Array(&t.ResourcePools))
+		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools))
 	if err != nil {
 		return t, missing(err)
 	}
@@ -82,6 +84,7 @@ func scanTask(row scanner) (taskState, error) {
 		}
 		t.ModelRoute = t.AgentSnapshot.ModelRoute
 		t.agentResources = t.AgentSnapshot.Resources
+		t.resourcePolicy = t.AgentSnapshot.ResourcePolicy
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
@@ -173,6 +176,9 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 			return "", errConflict
 		}
 		op.event.TaskID = existingID
+		if err := op.checkTaskResourcePolicyByID(existingID); err != nil {
+			return "", err
+		}
 		return existingID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -212,7 +218,10 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
 		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
-	return err
+	if err != nil {
+		return err
+	}
+	return op.checkTaskResourcePolicyByID(id)
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -249,6 +258,10 @@ func getTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	t.ResultRef, err = op.taskResultReference(t)
+	if err != nil {
+		return reply{}, err
+	}
 	project := schedulingProject{project: p}
 	view, err := project.taskView(op, t)
 	return respond(200, view), err
@@ -259,6 +272,10 @@ func cancelTask(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	t, _, err := op.ownedTask()
+	if err != nil {
+		return reply{}, err
+	}
+	t.ResultRef, err = op.taskResultReference(t)
 	if err != nil {
 		return reply{}, err
 	}
@@ -309,13 +326,21 @@ func resumeTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.requeue(t.Task, input, body.IdempotencyKey); err != nil {
+	if err := op.requeue(t, input, body.IdempotencyKey); err != nil {
 		return reply{}, err
 	}
 	return accepted(t.ID), nil
 }
 
-func (op *operation) requeue(t Task, input json.RawMessage, key string) error {
+func (op *operation) requeue(t taskState, input json.RawMessage, key string) error {
+	if err := op.checkTaskResourcePolicy(t); err != nil {
+		return err
+	}
+	if t.ResultRef != "" {
+		if err := op.checkTaskResultReference(t); err != nil {
+			return err
+		}
+	}
 	hash := jsonHash(input)
 	var prior []byte
 	err := op.row(`SELECT request_hash FROM gateway_resumes WHERE task_id=$1 AND idempotency_key=$2`,
@@ -394,10 +419,18 @@ func (op *operation) projectOccupied(id string) (int, error) {
 }
 
 func (op *operation) expire(incompatibleResourceAttempts ...string) error {
+	incompatible, err := op.incompatibleResourcePolicyLeases()
+	if err != nil {
+		return err
+	}
+	incompatible = append(incompatible, incompatibleResourceAttempts...)
 	var expired uint64
-	err := op.row(`WITH checked AS (
+	err = op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
-			WHEN `+taskRevokedAgentResource+` THEN 'resource_revoked'
+			WHEN t.reason_code<>'resource_policy_emergency_disabled' AND `+taskResourcePolicyEmergency+`
+				THEN 'resource_policy_emergency_disabled'
+			WHEN t.status='cancelling' THEN ''
+			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
@@ -411,7 +444,11 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
-				OR a.agent_resource_manifest_sha256 IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resources,manifest_sha256}')
+				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'
+					THEN a.agent_resource_policy_snapshot_digest IS NULL OR a.agent_resource_policy_snapshot_digest
+						IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resource_policy,policy_snapshot_digest}')
+					ELSE a.agent_resource_policy_snapshot_digest IS NOT NULL OR a.agent_resource_manifest_sha256
+						IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resources,manifest_sha256}') END
 				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
@@ -430,9 +467,12 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
 		LEFT JOIN gateway_models m ON m.project_id=t.project_id AND m.id=t.model_id
 		WHERE t.status IN ('queued','running','waiting_input')
+			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (
-		UPDATE gateway_tasks t SET status=CASE WHEN t.status='running' THEN 'cancelling' ELSE 'cancelled' END,
-			reason_code=c.reason, result_ref='', updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
+		UPDATE gateway_tasks t SET status=CASE WHEN t.status IN ('running','cancelling') THEN 'cancelling' ELSE 'cancelled' END,
+			reason_code=c.reason, result_ref='',
+			prior_result_ref=CASE WHEN c.reason='resource_policy_emergency_disabled' THEN '' ELSE t.prior_result_ref END,
+			updated_at=$1 FROM checked c WHERE t.id=c.id AND c.reason<>''
 		RETURNING t.project_id,t.workspace_id,t.user_id,t.id,t.attempt_id,c.node_id,t.policy_version,t.reason_code,t.agent_id,
 			t.model_id,c.model_version,c.model_route,c.lease_version,c.decision_version,
 			COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0) AS agent_revision,
@@ -446,7 +486,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		FROM changed
 	)
 	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL),
-		pq.Array(incompatibleResourceAttempts)).Scan(&expired)
+		pq.Array(incompatible)).Scan(&expired)
 	if err != nil {
 		return err
 	}

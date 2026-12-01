@@ -272,7 +272,10 @@ func dispatchWorkflowStep(op *operation) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		if err := op.checkWorkflowResourceFences(summary); err != nil {
+		if summary.ResultRef == "" {
+			return reply{}, errState
+		}
+		if err := op.checkTaskResultReference(summary); err != nil {
 			return reply{}, err
 		}
 		input, err = json.Marshal(map[string]string{"prior_task_id": summaryID, "prior_result_ref": summary.ResultRef})

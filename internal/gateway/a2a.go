@@ -214,6 +214,8 @@ func a2aCallError(method string, err error) (int, *a2aRPCError) {
 		}
 	case errConflict:
 		message = "messageId is already in use with different input"
+	case errResourcePolicyEmergencyDisabled, errResourceRevoked:
+		code, message = -32004, fault.Code
 	case errA2APush:
 		code = -32003
 	case errA2AUnsupported:

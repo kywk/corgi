@@ -106,7 +106,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 		if !node.eligible(p, t) {
 			continue
 		}
-		reason, err := v.nodeBlocker(op, node, t.ModelID, t.agentResources)
+		reason, err := v.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, t.resourceSchedulingRequirements())
 		if err != nil {
 			return result, err
 		}
@@ -122,20 +122,20 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 				configurationBlocked++
 			}
 		}
-		if reason == reasonAgentResourcesNotReady {
+		resourceReadiness := reason == reasonAgentResourcesNotReady || reason == reasonResourcePolicyHostNotReady
+		if resourceReadiness {
 			resourceBlocked++
 			resourceBlockedNode = node
 		}
-		if result.reason == reasonNoNode || reason == reasonCapacity ||
-			(reason == reasonAgentResourcesNotReady && result.reason != reasonCapacity) {
+		if result.reason == reasonNoNode || reason == reasonCapacity || (resourceReadiness && result.reason != reasonCapacity) {
 			result.reason = reason
 		}
 	}
-	if result.reason == reasonAgentResourcesNotReady {
-		result.readiness = &diagnosticReadiness{ReasonCode: reasonAgentResourcesNotReady}
+	if result.reason == reasonAgentResourcesNotReady || result.reason == reasonResourcePolicyHostNotReady {
+		result.readiness = &diagnosticReadiness{ReasonCode: result.reason}
 		if resourceBlocked == 1 {
 			result.modelRoute = resourceBlockedNode.ModelRoute
-			result.readiness = nodeReadinessView(resourceBlockedNode, reasonAgentResourcesNotReady)
+			result.readiness = nodeReadinessView(resourceBlockedNode, result.reason)
 		}
 		return result, nil
 	}
