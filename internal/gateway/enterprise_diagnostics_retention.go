@@ -6,11 +6,12 @@ import (
 )
 
 type retentionCutoffs struct {
-	TaskPayloadBefore *time.Time `json:"task_payload_before,omitempty"`
-	TaskReplayBefore  *time.Time `json:"task_replay_before,omitempty"`
-	AuditBefore       *time.Time `json:"audit_before,omitempty"`
-	ExportBefore      *time.Time `json:"export_before,omitempty"`
-	Limit             int        `json:"limit,omitempty"`
+	TaskPayloadBefore   *time.Time `json:"task_payload_before,omitempty"`
+	TaskReplayBefore    *time.Time `json:"task_replay_before,omitempty"`
+	AuditBefore         *time.Time `json:"audit_before,omitempty"`
+	ExportBefore        *time.Time `json:"export_before,omitempty"`
+	AgentResourceBefore *time.Time `json:"agent_resource_before,omitempty"`
+	Limit               int        `json:"limit,omitempty"`
 }
 
 type retentionResult struct {
@@ -46,6 +47,9 @@ func (c *retentionCutoffs) classes(now time.Time) ([]retentionResult, error) {
 	if c.ExportBefore != nil {
 		results = append(results, retentionResult{Class: "audit_export", Cutoff: c.ExportBefore.UTC()})
 	}
+	if c.AgentResourceBefore != nil {
+		results = append(results, retentionResult{Class: "agent_resource_body", Cutoff: c.AgentResourceBefore.UTC()})
+	}
 	if len(results) == 0 {
 		return nil, invalid("At least one retention cutoff is required")
 	}
@@ -73,6 +77,14 @@ func (op *operation) purgeRetention(report *retentionReport, limit int) error {
 		switch entry.Class {
 		case "task_payload":
 			result, err = op.exec(purgeTaskPayloadSQL, append(args, op.now)...)
+		case "agent_resource_body":
+			if report.Scope.WorkspaceID != "" {
+				return invalid("Agent resource body retention requires a platform or entire Project scope")
+			}
+			result, err = op.exec(purgeAgentResourceBodySQL, append(args, op.now)...)
+			if err == nil {
+				_, err = op.exec(purgeUnreferencedAgentResourceBlobs)
+			}
 		case "audit_event":
 			pruneEvents = true
 			result, err = op.exec(purgeAuditSQL, args...)
@@ -139,6 +151,7 @@ UPDATE gateway_tasks t SET input=convert_to('null','UTF8'),resume_input=NULL,
 		'agent_id',t.agent_id,'capability',t.capability,'model_id',t.model_id,'model_requests',t.model_requests,
 		'model_route',t.agent_snapshot->'model_route','agent_revision',t.agent_snapshot->'agent_revision',
 		'assignment_revision',t.agent_snapshot->'assignment_revision','policy_version',t.agent_snapshot->'policy_version',
+		'agent_resources',gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),
 		'pricing',jsonb_build_object(
 			'kind',t.agent_snapshot->'pricing'->'kind','amount_minor',t.agent_snapshot->'pricing'->'amount_minor',
 			'currency',t.agent_snapshot->'pricing'->'currency'))) END

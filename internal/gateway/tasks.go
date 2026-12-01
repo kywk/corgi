@@ -393,6 +393,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 	var expired uint64
 	err := op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
+			WHEN `+taskRevokedAgentResource+` THEN 'resource_revoked'
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
