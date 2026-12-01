@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { ReactNode, RefObject } from 'react';
 import { AppFrame, Button, Notice } from '@agent-gateway/ui';
 import { CorgiMark, NavIcon } from './brand';
+import { ProjectListFocus } from './project-list-link';
 import { useAdminAction } from './components';
 import type { AdminPage } from './routes';
 
@@ -52,13 +53,15 @@ export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, ac
   const main = useRef<HTMLElement>(null);
   const menuId = useId();
   const mainId = useId();
+  const projectListFocus = useRef<string | null>(null);
   const { busy, error, run } = useAdminAction();
   const groups = adminNavigation.map(group => ({ ...group, pages: group.pages.filter(([id]) => canNavigate(id)) }));
   const title = adminNavigation.flatMap(group => group.pages).find(([id]) => id === page)?.[1] ?? '授權範圍';
   useEffect(() => {
+    if (page !== 'projects') projectListFocus.current = null;
     document.title = `${title} · Corgi 管理台`;
     return () => { document.title = 'Corgi 管理台'; };
-  }, [title]);
+  }, [page, title]);
 
   return <AppFrame className="ag-ui ag-console admin-shell">
     <a className="ag-skip-link" href={`#${mainId}`} onClick={event => {
@@ -114,7 +117,9 @@ export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, ac
       </header>
       <div className="ag-console-content">
         {error ? <Notice message={error} /> : null}
-        <TopbarSlot.Provider value={titleSlot}>{children}</TopbarSlot.Provider>
+        <TopbarSlot.Provider value={titleSlot}><ProjectListFocus.Provider value={projectListFocus}>
+          {children}
+        </ProjectListFocus.Provider></TopbarSlot.Provider>
       </div>
     </main>
   </AppFrame>;

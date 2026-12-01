@@ -1,3 +1,4 @@
+import { ProjectListLink } from './project-list-link';
 import { ListSearch } from './list-search';
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
@@ -67,7 +68,7 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
           {visible.length ? <DataTable caption="Project 清單" className="project-table">
             <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
             <tbody>{visible.map(project => <tr key={project.id}>
-              <td><a className="admin-row-link" href={projectHref(project.id)}>{project.name}</a></td>
+              <td><ProjectListLink {...project} href={projectHref(project.id)} /></td>
               <td>v{project.policy_version}</td>
               <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
               <td><ProjectQuota project={project} /></td>
