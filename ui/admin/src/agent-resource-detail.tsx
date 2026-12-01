@@ -60,7 +60,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
     <header className="resource-detail-header">
       <div className="ag-actions">
         <a className="resource-action-link" href={listHref}>返回資源清單</a>
-        {revision ? <a className="resource-action-link" href={href(undefined, before)}>返回版本紀錄</a> : null}
+        {revision ? <a className="resource-action-link" href={href(undefined, before)}>版本與管理</a> : null}
       </div>
       <h2 ref={heading} tabIndex={-1}>{revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
       {item ? <>
@@ -68,7 +68,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           <span>{resourceKindLabel[item.kind]}</span>
           {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
           {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
-          <code>{item.resource_id}</code>
+
         </div>
         {!revision ? <>
           {item.description ? <p className="resource-preserve">{item.description}</p> : null}
@@ -88,6 +88,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
     {item && revision ? <>
       <ResourceReadFeedback read={version} label="版本詳情" />
       {version.data ? <>
+        <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} />
         {canReadUsage ? <VersionOperations key={`operations-${revision}`} library={api} request={request} resource={item} version={version.data}
           projectId={projectId} grants={grants} namedManager={namedManager}
           fresh={!resource.loading && !resource.failure && !version.loading && !version.failure} reload={version.reload}
@@ -99,7 +100,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
             heading.current?.focus();
             announce(`「${saved.name}」v${saved.revision} 已撤銷。`);
           }} /> : null}
-        <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} />
+
       </> : null}
     </> : null}
     {item && !revision ? <>
@@ -189,22 +190,9 @@ function VersionDetail({ api, version, canReadSettings }: {
   const prior = useAdminRead<ResourceVersionWithRetention>(useCallback(signal => api.version(id, previous, signal), [api, id, previous]),
     undefined, comparing && Boolean(previous && settings));
   const priorPurged = prior.data?.content_purged || prior.data?.body_purged_at;
-  return <Panel heading="h3" title={version.name}>
+  return <Panel heading="h3" title="資源內容">
     <div className="ag-stack">
-      <dl className="resource-facts">
-        <div><dt>狀態</dt><dd><VersionStatus status={version.status} /></dd></div>
-        <div><dt>發布時間</dt><dd><DateTime value={version.published_at} /></dd></div>
-        <div><dt>作者</dt><dd><ResourceActor actor={version.author} /></dd></div>
-        <div><dt>發布者</dt><dd><ResourceActor actor={version.published_by} /></dd></div>
-        <div><dt>草稿版本</dt><dd>{version.draft_version}</dd></div>
-        <div><dt>上一版本</dt><dd>{previous ? 'v' + previous : '首版'}</dd></div>
-        <div><dt>變更原因</dt><dd><code>{version.change_reason_code}</code></dd></div>
-        <div><dt>正文格式</dt><dd><code>{version.content_format}</code> · {version.text_size_bytes} 位元組</dd></div>
-        <div className="resource-digest"><dt>SHA-256</dt><dd><code>{version.text_sha256}</code></dd></div>
-        {version.review ? <ReviewRecord review={version.review} /> : null}
-        {version.revocation ? <div><dt>撤銷紀錄</dt><dd><DateTime value={version.revocation.at} /> · <ResourceActor actor={version.revocation.actor} />
-          {' · '}<code>{version.revocation.change_reason_code}</code></dd></div> : null}
-      </dl>
+
       {settings ? <>
         {previous ? <div className="ag-actions"><Button compact onClick={() => setComparing(!comparing)} aria-expanded={comparing}>
           {comparing ? '檢視完整設定' : '比較上一版'}
@@ -226,6 +214,23 @@ function VersionDetail({ api, version, canReadSettings }: {
           </dd></div>
         </dl>
       </>}
+      <details className="admin-details"><summary>版本與技術資料</summary>
+      <dl className="resource-facts">
+        <div><dt>資源 ID</dt><dd><code>{id}</code></dd></div>
+        <div><dt>狀態</dt><dd><VersionStatus status={version.status} /></dd></div>
+        <div><dt>發布時間</dt><dd><DateTime value={version.published_at} /></dd></div>
+        <div><dt>作者</dt><dd><ResourceActor actor={version.author} /></dd></div>
+        <div><dt>發布者</dt><dd><ResourceActor actor={version.published_by} /></dd></div>
+        <div><dt>草稿版本</dt><dd>{version.draft_version}</dd></div>
+        <div><dt>上一版本</dt><dd>{previous ? 'v' + previous : '首版'}</dd></div>
+        <div><dt>變更原因</dt><dd><code>{version.change_reason_code}</code></dd></div>
+        <div><dt>正文格式</dt><dd><code>{version.content_format}</code> · {version.text_size_bytes} 位元組</dd></div>
+        <div className="resource-digest"><dt>SHA-256</dt><dd><code>{version.text_sha256}</code></dd></div>
+        {version.review ? <ReviewRecord review={version.review} /> : null}
+        {version.revocation ? <div><dt>撤銷紀錄</dt><dd><DateTime value={version.revocation.at} /> · <ResourceActor actor={version.revocation.actor} />
+          {' · '}<code>{version.revocation.change_reason_code}</code></dd></div> : null}
+      </dl>
+      </details>
     </div>
   </Panel>;
 }

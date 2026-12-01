@@ -27,8 +27,7 @@ export function ResourceDisclosure({ label, children }: { label: string; childre
 
 export function ReferenceIdentity({ reference, option }: { reference: AgentResourceRef; option?: ResourceOption }) {
   return <>
-    {option?.name && option.name !== reference.resource_id ? <>{option.name} · </> : null}
-    <code>{reference.resource_id}</code> · 版本 {reference.revision}
+    {option?.name || <code>{reference.resource_id}</code>} · 版本 {reference.revision}
     {option && option.status !== 'published' ? ` · ${availableStatus[option.status]}` : null}
   </>;
 }
@@ -103,7 +102,7 @@ export function ReferenceOptionPicker({ label, options, value, onAdd }: {
       onChange={event => setKey(event.currentTarget.value)}>
       <option value="">選擇固定版本</option>
       {available.map(({ ref, name }) => <option key={refKey(ref)} value={refKey(ref)}>
-        {name} · {ref.resource_id} · 版本 {ref.revision}
+        {name}{available.some(other => other.name === name && other.ref.resource_id !== ref.resource_id) ? " · " + ref.resource_id : ""} · 版本 {ref.revision}
       </option>)}
     </select>}</Field>
     <Button compact disabled={!choice} aria-label={`加入 ${label}`} onClick={() => {
@@ -144,7 +143,7 @@ export function InventoryReferencePicker({ request, project, inventory, kind, la
       onChange={event => setId(event.currentTarget.value)}>
       <option value="">從資源庫選擇</option>
       {resources.map(resource => <option key={resource.resource_id} value={resource.resource_id}>
-        {resource.name} · {resource.resource_id}
+        {resource.name}{resources.some(other => other.name === resource.name && other.resource_id !== resource.resource_id) ? " · " + resource.resource_id : ""}
       </option>)}
     </select>}</Field>
     <ReadFeedback resource={versions} label="已發布版本" />
@@ -176,7 +175,7 @@ function ProjectReferenceEntry({ label, value, onAdd }: { label: string; value: 
 export function ManualSkillValues({ value }: { value: ManualAgentSkill[] }) {
   return value.length ? <ol className="resource-config-list">{value.map(skill => <li key={skill.manual_id}>
     <details className="admin-details resource-config-disclosure">
-      <summary>{skill.name} · <code>{skill.manual_id}</code></summary>
+      <summary>{skill.name}</summary>
       <p className="agent-inspector-instructions">{skill.text_body}</p>
       {skill.required_tools.length ? <div>必要工具 <IdentifierList values={skill.required_tools} /></div> : null}
     </details>

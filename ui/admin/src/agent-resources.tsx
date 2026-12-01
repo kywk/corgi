@@ -149,9 +149,9 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
               const selected = resourceId === resource.resource_id;
               return <tr key={resource.resource_id} className={selected ? 'admin-row-selected' : undefined}>
                 <th scope="row">
-                  <a className="admin-row-link" id={'resource-row-' + resource.resource_id} href={resourceHref(resource.resource_id)}
+                  <a className="admin-row-link" id={'resource-row-' + resource.resource_id} href={resourceHref(resource.resource_id, resource.latest_revision || undefined)}
                     aria-current={selected ? revision ? 'location' : 'page' : undefined}>{resource.name}</a>
-                  <span className="admin-subline"><code>{resource.slug}</code> · <code>{resource.resource_id}</code></span>
+                  {resource.description && <span className="admin-subline">{resource.description}</span>}
                   <span className="resource-compact-info"><span>{resourceKindLabel[resource.kind]}</span><ResourceStatusBadge status={resource.status} /></span>
                 </th>
                 <td className="resource-wide-column">{resourceKindLabel[resource.kind]}</td>

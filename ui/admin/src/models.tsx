@@ -27,7 +27,7 @@ export function ProjectModels({ client, projectId }: { client: AdminClient; proj
     {resource.data?.length ? <DataTable caption="Project 模型">
       <thead><tr><th scope="col">模型</th><th scope="col">Chat Completions 端點</th><th scope="col">狀態</th><th scope="col">憑證</th><th scope="col">操作</th></tr></thead>
       <tbody>{resource.data.map(model => <tr key={model.id}>
-        <td><strong>{model.name}</strong><code className="admin-subline">{model.id}</code><code className="admin-subline">{model.model}</code></td>
+        <td><strong>{model.name}</strong><code className="admin-subline">{model.model}</code></td>
         <td><code>{model.endpoint}</code></td>
         <td><StatusBadge tone={model.enabled ? 'success' : 'neutral'}>{model.enabled ? '已啟用' : '已停用'}</StatusBadge></td>
         <td><StatusBadge tone={model.credential_configured ? 'success' : 'neutral'}>{model.credential_configured ? '已設定' : '尚未設定'}</StatusBadge></td>
