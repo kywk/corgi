@@ -61,8 +61,9 @@ func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Ca
 	encoded := string(raw)
 	var report *struct {
 		agentresources.Capabilities
-		PackageHosts  json.RawMessage `json:"package_hosts"`
-		ReadyPackages json.RawMessage `json:"ready_packages"`
+		PackageHosts        json.RawMessage `json:"package_hosts"`
+		ReadyPackages       json.RawMessage `json:"ready_packages"`
+		RuntimeCapabilities json.RawMessage `json:"runtime_capabilities"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -72,10 +73,17 @@ func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Ca
 	if report == nil {
 		return nil, &encoded, nil
 	}
-	if !slices.Equal(report.ManifestVersions, []int{agentresources.Version}) ||
-		!slices.Equal(report.ContentFormats, []string{agentresources.TextFormat}) ||
+	legacy := slices.Equal(report.ManifestVersions, []int{agentresources.Version})
+	policy := slices.Equal(report.ManifestVersions, []int{agentresources.PolicyVersion}) ||
+		slices.Equal(report.ManifestVersions, []int{agentresources.Version, agentresources.PolicyVersion})
+	if (!legacy && !policy) || !slices.Equal(report.ContentFormats, []string{agentresources.TextFormat}) ||
 		report.MaxResolvedTextBytes < 1 || report.MaxResolvedTextBytes > agentresources.MaxResolveBytes {
 		return nil, nil, invalid("Invalid agent resource manifest version, content format or text capacity")
+	}
+	if legacy && report.RuntimeCapabilities != nil ||
+		policy && (json.Unmarshal(report.RuntimeCapabilities, &report.Capabilities.RuntimeCapabilities) != nil ||
+			!validResourceRuntimeCapabilities(report.Capabilities.RuntimeCapabilities)) {
+		return nil, nil, invalid("Invalid agent resource runtime_capabilities")
 	}
 	if err := decodeAgentResourcePackageCapabilities(&report.Capabilities, report.PackageHosts, report.ReadyPackages); err != nil {
 		return nil, nil, err
@@ -90,7 +98,7 @@ func (op *operation) incompatibleAgentResourceLeases(n Node, capabilities *agent
 	rows, err := op.rows(`SELECT a.id,t.project_id,gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources')
 		FROM gateway_attempts a JOIN gateway_tasks t ON t.attempt_id=a.id
 		WHERE a.node_id=$1 AND a.reclaimed_at IS NULL AND t.status='running'
-		AND a.agent_resource_manifest_sha256 IS NOT NULL`, n.ID)
+		AND a.agent_resource_manifest_sha256 IS NOT NULL AND a.agent_resource_policy_snapshot_digest IS NULL`, n.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,6 +115,41 @@ func (op *operation) incompatibleAgentResourceLeases(n Node, capabilities *agent
 			return nil, err
 		}
 		if !capabilities.Supports(projectID, &manifest) {
+			incompatible = append(incompatible, attemptID)
+		}
+	}
+	return incompatible, rows.Err()
+}
+
+func (op *operation) incompatibleResourcePolicyLeases() ([]string, error) {
+	rows, err := op.rows(`SELECT a.id,t.project_id,t.workspace_id,a.node_id,n.model_route,n.agent_resource_capabilities,
+		gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy'
+		FROM gateway_attempts a JOIN gateway_tasks t ON t.attempt_id=a.id
+		JOIN gateway_nodes n ON n.id=a.node_id
+		WHERE a.reclaimed_at IS NULL AND a.agent_resource_policy_snapshot_digest IS NOT NULL AND t.status='running'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var incompatible []string
+	for rows.Next() {
+		var node Node
+		var attemptID, projectID, workspaceID string
+		var capabilities, manifest, policy []byte
+		if err := rows.Scan(&attemptID, &projectID, &workspaceID, &node.ID, &node.ModelRoute, &capabilities, &manifest, &policy); err != nil {
+			return nil, err
+		}
+		var requirements resourceSchedulingRequirements
+		if capabilities != nil {
+			if err := json.Unmarshal(capabilities, &node.AgentResourceCapabilities); err != nil {
+				return nil, err
+			}
+		}
+		if err := requirements.scan(manifest, policy); err != nil {
+			return nil, err
+		}
+		if requirements.policy == nil || !requirements.policy.RequiresV2() ||
+			requirements.blocker(op.gateway, node, projectID, workspaceID) != "" {
 			incompatible = append(incompatible, attemptID)
 		}
 	}

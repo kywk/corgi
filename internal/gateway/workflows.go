@@ -241,11 +241,17 @@ func dispatchWorkflowStep(op *operation) (reply, error) {
 	input := body.Input
 	if step == 2 {
 		summaryID := run.view.Steps[0].TaskID
-		var ref string
-		if err := op.row(`SELECT result_ref FROM gateway_tasks WHERE id=$1`, summaryID).Scan(&ref); err != nil {
+		summary, err := op.task(summaryID)
+		if err != nil {
 			return reply{}, err
 		}
-		input, err = json.Marshal(map[string]string{"prior_task_id": summaryID, "prior_result_ref": ref})
+		if summary.ResultRef == "" {
+			return reply{}, errState
+		}
+		if err := op.checkTaskResultReference(summary); err != nil {
+			return reply{}, err
+		}
+		input, err = json.Marshal(map[string]string{"prior_task_id": summaryID, "prior_result_ref": summary.ResultRef})
 		if err != nil {
 			return reply{}, err
 		}

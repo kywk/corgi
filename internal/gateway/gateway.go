@@ -54,32 +54,34 @@ type Config struct {
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
 type AdminConfig struct {
-	BasePath         string                `json:"base_path,omitempty"`
-	Identity         AdminIdentityProvider `json:"-"`
-	OIDC             *OIDCConfig           `json:"oidc,omitempty"`
-	BootstrapTokens  []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
-	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
-	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
+	BasePath                         string                            `json:"base_path,omitempty"`
+	Identity                         AdminIdentityProvider             `json:"-"`
+	OIDC                             *OIDCConfig                       `json:"oidc,omitempty"`
+	BootstrapTokens                  []BootstrapToken                  `json:"bootstrap_tokens,omitempty"`
+	EmergencyTokens                  map[string]string                 `json:"emergency_tokens,omitempty"`
+	EvaluationScopes                 []Scope                           `json:"evaluation_scopes,omitempty"`
+	AgentResourcePolicyHostApprovals []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
 }
 
 type Gateway struct {
-	db               *sql.DB
-	mux              *http.ServeMux
-	cipher           cipher.AEAD
-	adminOrigin      string
-	identity         IdentityProvider
-	adminIdentity    AdminIdentityProvider
-	adminBasePath    string
-	bootstrap        []bootstrapCredential
-	oidc             *oidcLogin
-	a2a              *a2aAgent
-	heartbeat        time.Duration
-	leaseTTL         time.Duration
-	modelHTTP        *http.Client
-	evaluationScopes []Scope
-	stop             context.CancelFunc
-	background       sync.WaitGroup
-	metrics          *gatewayMetrics
+	db                  *sql.DB
+	mux                 *http.ServeMux
+	cipher              cipher.AEAD
+	adminOrigin         string
+	identity            IdentityProvider
+	adminIdentity       AdminIdentityProvider
+	adminBasePath       string
+	bootstrap           []bootstrapCredential
+	oidc                *oidcLogin
+	a2a                 *a2aAgent
+	heartbeat           time.Duration
+	leaseTTL            time.Duration
+	modelHTTP           *http.Client
+	evaluationScopes    []Scope
+	resourcePolicyHosts map[resourcePolicyHostKey][]string
+	stop                context.CancelFunc
+	background          sync.WaitGroup
+	metrics             *gatewayMetrics
 }
 
 //go:embed migrations/*.sql
@@ -112,6 +114,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		if !slices.Contains(evaluationScopes, scope) {
 			evaluationScopes = append(evaluationScopes, scope)
 		}
+	}
+	policyHosts, err := configureResourcePolicyHosts(admin.AgentResourcePolicyHostApprovals)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
@@ -166,7 +172,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
 		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
-		evaluationScopes: evaluationScopes,
+		evaluationScopes:    evaluationScopes,
+		resourcePolicyHosts: policyHosts,
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},

@@ -28,6 +28,11 @@ func toolGrant(t taskState, a attemptState, id, tool string, expiry time.Time) T
 }
 
 func (op *operation) checkTaskAgentTool(t taskState, tool string) error {
+	if !slices.Contains(t.Tools, tool) ||
+		t.resourcePolicy != nil && !slices.Contains(t.resourcePolicy.Resolution.ToolAllowlist, tool) {
+		op.taskEvent.policyDecision = "policy_denied"
+		return errPolicy
+	}
 	if t.AgentSnapshot == nil || t.AgentSnapshot.AgentRevision == 0 {
 		return nil
 	}
@@ -67,10 +72,6 @@ func grantTool(op *operation) (reply, error) {
 	op.event.ToolID = body.ToolID
 	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return reply{}, err
-	}
-	if !slices.Contains(t.Tools, body.ToolID) {
-		op.taskEvent.policyDecision = "policy_denied"
-		return reply{}, errPolicy
 	}
 	if err := op.checkTaskAgentTool(t, body.ToolID); err != nil {
 		return reply{}, err

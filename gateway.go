@@ -8,20 +8,21 @@ import (
 )
 
 type (
-	Gateway               = core.Gateway
-	Config                = core.Config
-	A2AConfig             = core.A2AConfig
-	Role                  = core.Role
-	Identity              = core.Identity
-	IdentityProvider      = core.IdentityProvider
-	AdminConfig           = core.AdminConfig
-	AdminIdentity         = core.AdminIdentity
-	AdminIdentityProvider = core.AdminIdentityProvider
-	OIDCConfig            = core.OIDCConfig
-	BootstrapToken        = core.BootstrapToken
-	Actor                 = core.Actor
-	Scope                 = core.Scope
-	Grant                 = core.Grant
+	Gateway                         = core.Gateway
+	Config                          = core.Config
+	A2AConfig                       = core.A2AConfig
+	Role                            = core.Role
+	Identity                        = core.Identity
+	IdentityProvider                = core.IdentityProvider
+	AdminConfig                     = core.AdminConfig
+	AgentResourcePolicyHostApproval = core.AgentResourcePolicyHostApproval
+	AdminIdentity                   = core.AdminIdentity
+	AdminIdentityProvider           = core.AdminIdentityProvider
+	OIDCConfig                      = core.OIDCConfig
+	BootstrapToken                  = core.BootstrapToken
+	Actor                           = core.Actor
+	Scope                           = core.Scope
+	Grant                           = core.Grant
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey

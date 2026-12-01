@@ -70,6 +70,12 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 	LEFT JOIN gateway_keys k ON k.id=p.key_id
 	CROSS JOIN LATERAL (SELECT CASE
 		WHEN p.status='cancelled' THEN p.reason_code
+		WHEN t1.status='succeeded' AND EXISTS (
+			SELECT 1 FROM gateway_tasks t WHERE t.id=t1.id AND ` + taskResourcePolicyEmergency + `)
+			THEN 'resource_policy_emergency_disabled'
+		WHEN t1.status='succeeded' AND EXISTS (
+			SELECT 1 FROM gateway_tasks t WHERE t.id=t1.id AND ` + taskPinnedResourceRevoked + `)
+			THEN 'resource_revoked'
 		WHEN t2.status='succeeded' THEN 'workflow_completed'
 		WHEN t1.status='failed' OR t2.status='failed' THEN 'execution_failed'
 		WHEN t2.status='waiting_input' THEN 'workflow_draft_input'
