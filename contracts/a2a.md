@@ -2,6 +2,8 @@
 
 Corgi 可將一個已分配的公司 Agent 提供給 A2A 消費端。每個 Gateway 執行個體設定一組 Project、Workspace 與公司 Agent ID。A2A 新任務與 HTTP 送件共用 Agent 授權、執行快照、排程及計價。介面採用 JSON-RPC 2.0。[A2A 1.0.0 規格](https://a2a-protocol.org/v1.0.0/specification/) · [協定欄位定義](https://github.com/a2aproject/A2A/blob/v1.0.0/specification/a2a.proto)
 
+受管 Project 的 A2A 送件與讀取使用共用資源政策和交付閘門。若結果由 Gateway 驗證，原使用者可透過 `GET /v1/tasks/{id}/result` 取用。A2A artifact 仍投影通過檢查的 `resultRef`。[runtime v2](agent-resource-runtime-v2.md#交付與對帳)
+
 | 路徑 | 用途 |
 | --- | --- |
 | `GET /.well-known/agent-card.json` | 使用 Workspace 的 Project key 與原使用者讀取 Agent Card，取得 Agent 名稱、ID、認證方式及 RPC 網址 |

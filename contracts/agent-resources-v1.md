@@ -2,6 +2,8 @@
 
 本契約說明平台與 Project 的 Agent 資源介面。[HTTP v1 OpenAPI](openapi-v1.json) 收錄路由、資料結構及 MCP 欄位。管理身分、時間、識別碼及 HTTP 共用格式沿用 [HTTP v1](http-v1.md#通用格式與身分)。
 
+平台資源的 Project 適用政策、選擇及遷移見 [Agent 資源政策](agent-resource-policy.md)。受管 Project 的資源解析套用該契約，需新執行保證的任務另協商 [runtime manifest v2](agent-resource-runtime-v2.md)。資源正文與套件的版本發布仍走 B1–B5。
+
 ## B1 資源庫
 
 ### 身分與版本
