@@ -151,8 +151,8 @@ func projectResourceTestPublish(t *testing.T, g *Gateway, id string, baseline ag
 	}
 	ruleJSON, _ := json.Marshal(baseline)
 	if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_versions
-		(resource_id,revision,previous_revision,draft_version,baseline,author,published_by,published_at,reason,preflight,review)
-		VALUES ($1,$2,NULLIF($2::bigint-1,0),$2,$3,'{}','{}',$4,'fixture','{}','{}')`, id, revision, ruleJSON, now); err != nil {
+		(resource_id,revision,previous_revision,draft_version,baseline,author,published_by,published_at,reason,clear_emergency_disable_ids,preflight,review)
+		VALUES ($1,$2,NULLIF($2::bigint-1,0),$2,$3,'{}','{}',$4,'fixture','{}','{}','{}')`, id, revision, ruleJSON, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_policy_current SET revision=$2,draft_version=$2 WHERE resource_id=$1`, id, revision); err != nil {

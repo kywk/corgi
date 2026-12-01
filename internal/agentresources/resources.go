@@ -118,13 +118,15 @@ type Capabilities struct {
 	MaxResolvedTextBytes int            `json:"max_resolved_text_bytes"`
 	PackageHosts         []string       `json:"package_hosts,omitempty"`
 	ReadyPackages        []ReadyPackage `json:"ready_packages,omitempty"`
+	RuntimeCapabilities  []string       `json:"runtime_capabilities,omitempty"`
 }
 
 type LoadEvent struct {
-	EventID        string `json:"event_id"`
-	ManifestSHA256 string `json:"manifest_sha256"`
-	Status         string `json:"status"`
-	ErrorCode      string `json:"error_code,omitempty"`
+	EventID              string `json:"event_id"`
+	ManifestSHA256       string `json:"manifest_sha256"`
+	PolicySnapshotDigest string `json:"policy_snapshot_digest,omitempty"`
+	Status               string `json:"status"`
+	ErrorCode            string `json:"error_code,omitempty"`
 }
 
 type LoadReceipt struct {
@@ -175,14 +177,18 @@ func (m Manifest) VerifyText() bool {
 	}
 	size := 0
 	for _, e := range m.Entries {
-		if e.ContentFormat != TextFormat || !utf8.ValidString(e.TextBody) || strings.ContainsRune(e.TextBody, 0) ||
-			e.TextSizeBytes != len(e.TextBody) || e.TextSizeBytes == 0 || e.TextSizeBytes > MaxTextBytes ||
-			e.TextSHA256 != Digest([]byte(e.TextBody)) {
+		if !e.verifyText() {
 			return false
 		}
 		size += e.TextSizeBytes
 	}
 	return size <= MaxResolveBytes && size == m.ResolvedTextSizeBytes && m.Hash() == m.ManifestSHA256
+}
+
+func (e Entry) verifyText() bool {
+	return e.ContentFormat == TextFormat && utf8.ValidString(e.TextBody) && !strings.ContainsRune(e.TextBody, 0) &&
+		e.TextSizeBytes == len(e.TextBody) && e.TextSizeBytes > 0 && e.TextSizeBytes <= MaxTextBytes &&
+		e.TextSHA256 == Digest([]byte(e.TextBody))
 }
 
 // Supports checks the per-project requirements of a concrete assignment.
@@ -195,18 +201,17 @@ func (c *Capabilities) Supports(project string, m *Manifest) bool {
 		return false
 	}
 	for _, e := range m.Entries {
-		if !slices.Contains(c.ContentFormats, e.ContentFormat) {
-			return false
-		}
-		if e.Package == nil {
-			continue
-		}
-		if e.Ref == nil || !slices.Contains(c.PackageHosts, e.Package.HostType) ||
-			!slices.Contains(c.ReadyPackages, ReadyPackage{project, PackageRequirement{*e.Ref, e.Package.HostType, e.Package.SHA256}}) {
+		if !c.supportsEntry(project, e) {
 			return false
 		}
 	}
 	return true
+}
+
+func (c *Capabilities) supportsEntry(project string, e Entry) bool {
+	return slices.Contains(c.ContentFormats, e.ContentFormat) && (e.Package == nil ||
+		e.Ref != nil && slices.Contains(c.PackageHosts, e.Package.HostType) &&
+			slices.Contains(c.ReadyPackages, ReadyPackage{project, PackageRequirement{*e.Ref, e.Package.HostType, e.Package.SHA256}}))
 }
 
 // Metadata returns a copy suitable for administrative task projections.
