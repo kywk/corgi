@@ -118,6 +118,9 @@ func (op *operation) recordAgentResourcePolicyDisable(resourceID string, scope a
 			return reply{}, err
 		}
 	}
+	if err := op.applyResourcePolicyEmergency(id); err != nil {
+		return reply{}, err
+	}
 	op.event.ReasonCode, op.event.ChangeReasonCode, op.event.Revision = "emergency_disabled", reason, p.Revision
 	return respond(http.StatusAccepted, agentResourcePolicyDisable{
 		DisableID: id, ResourceID: resourceID, Scope: scope, State: "active", InitiatedAt: op.now, SubmittedBy: op.actor.Actor, Reason: reason,

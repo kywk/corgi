@@ -12441,7 +12441,6 @@
         "summary": "讀取 Gateway 驗證且已交付的任務結果",
         "operationId": "getVerifiedTaskResult",
         "description": "只供原使用者。即時核對政策封鎖及實際位元組摘要。",
-        "x-corgi-planned": true,
         "security": [
           {
             "ProjectBearer": [],

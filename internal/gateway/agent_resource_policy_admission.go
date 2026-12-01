@@ -51,7 +51,7 @@ func configureResourcePolicyHosts(entries []AgentResourcePolicyHostApproval) (ma
 	approvals := make(map[resourcePolicyHostKey][]string, len(entries))
 	for _, entry := range entries {
 		if !validID(entry.NodeID) || !validID(entry.ProjectID) || !validID(entry.WorkspaceID) ||
-			(entry.ModelRoute != routeGateway && !explicitNodeRoute(entry.ModelRoute)) ||
+			(entry.ModelRoute != routeNone && entry.ModelRoute != routeGateway && !explicitNodeRoute(entry.ModelRoute)) ||
 			!validResourceRuntimeCapabilities(entry.RuntimeCapabilities) || len(entry.RuntimeCapabilities) == 0 {
 			return nil, fmt.Errorf("invalid agent resource policy host approval")
 		}

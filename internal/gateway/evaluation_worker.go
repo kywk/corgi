@@ -17,16 +17,12 @@ import (
 var errEvaluationInterrupted = errors.New("evaluation can no longer dispatch")
 
 func (g *Gateway) evaluationTx(ctx context.Context, action func(*operation) error) error {
-	tx, err := g.db.BeginTx(ctx, nil)
+	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, gateway: g}
-	if err := tx.QueryRowContext(ctx, "SELECT clock_timestamp()").Scan(&op.now); err != nil {
-		return err
-	}
-	asUTC(&op.now)
+	op := operation{ctx: ctx, tx: tx, gateway: g, now: now}
 	if err := action(&op); err != nil {
 		return err
 	}
@@ -93,6 +89,19 @@ func (g *Gateway) claimEvaluation(ctx context.Context) (queuedEvaluation, error)
 			return err
 		}
 		if err := work.decode(raw); err != nil {
+			return err
+		}
+		var execution evaluationExecution
+		if err := g.openEvaluation("run", work.ID, work.Ciphertext, &execution); err != nil {
+			return err
+		}
+		if err := op.checkEvaluationFences(work.evaluationRun, &execution); err != nil {
+			var fault *apiError
+			if !errors.As(err, &fault) || fault.status >= 500 {
+				return err
+			}
+			err := op.closeEvaluation(work.evaluationRun, "interrupted")
+			work = queuedEvaluation{}
 			return err
 		}
 		work.Deadline = op.now.Add(evaluationRunTTL)
@@ -197,12 +206,16 @@ type evaluationJob struct {
 	side      string
 	binding   evaluationBinding
 	price     modelPrice
-	resources *agentresources.Manifest
+	execution *evaluationExecution
 }
 
 func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) error {
 	var execution evaluationExecution
 	if err := g.openEvaluation("run", work.ID, work.Ciphertext, &execution); err != nil {
+		return err
+	}
+	manifests, err := execution.loadedResourcePolicies()
+	if err != nil {
 		return err
 	}
 	for _, test := range execution.Cases {
@@ -211,8 +224,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], execution.ResourceManifests[i]}
-			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i]); err != nil {
+			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution}
+			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i], manifests[i]); err != nil {
 				return err
 			}
 		}
@@ -220,8 +233,9 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 	return nil
 }
 
-func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest) error {
-	request, tools, err := evaluationChat(test, agent, manifest)
+func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test evaluationCase, agent CompanyAgent,
+	manifest *agentresources.Manifest, policy *agentresources.PolicyManifest) error {
+	request, tools, err := evaluationChat(test, agent, manifest, policy)
 	if err != nil {
 		return err
 	}
@@ -261,6 +275,9 @@ func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test eval
 		if err := op.lockEvaluation(job.run.ID); err != nil {
 			return err
 		}
+		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
+			return err
+		}
 		_, err := op.exec(`UPDATE gateway_evaluation_results SET outcome=$4,reason_code=$5,summary_ciphertext=$6
 			WHERE run_id=$1 AND case_id=$2 AND side=$3`, job.run.ID, job.caseID, job.side, outcome, reason, summary)
 		return err
@@ -290,22 +307,8 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.lockEvaluation(job.run.ID); err != nil {
 			return err
 		}
-		if job.resources != nil {
-			for _, entry := range job.resources.Entries {
-				if entry.Ref == nil {
-					continue
-				}
-				var revoked bool
-				err := op.row(`SELECT EXISTS (
-					SELECT 1 FROM gateway_agent_resource_revocations WHERE resource_id=$1 AND revision=$2
-				)`, entry.Ref.ResourceID, entry.Ref.Revision).Scan(&revoked)
-				if err != nil {
-					return err
-				}
-				if revoked {
-					return errEvaluationInterrupted
-				}
-			}
+		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
+			return err
 		}
 		var model string
 		var encrypted []byte

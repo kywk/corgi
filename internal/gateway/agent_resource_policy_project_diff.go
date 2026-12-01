@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"cmp"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -445,15 +444,12 @@ func (d *projectResourceMigrationAnalysis) checkStepApprovals(op *operation, ste
 		if _, checked := d.profiles[key]; checked {
 			continue
 		}
-		var digest string
-		err := op.row(`SELECT sha256 FROM gateway_agent_resource_policy_step_profiles
-			WHERE profile_id=$1 AND profile_revision=$2 AND (project_id IS NULL OR project_id=$3) AND revoked_at IS NULL`,
-			step.ProfileID, step.ProfileRevision, d.projectID).Scan(&digest)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		digest, approved, err := op.resolveAgentResourcePolicyStep(Scope{ProjectID: d.projectID}, step)
+		if err != nil {
 			return err
 		}
 		d.profiles[key] = digest
-		if digest == "" {
+		if !approved {
 			d.block(migrationResourceProblem(errProjectResourceRequirements.Code, "/required_steps", 0))
 		}
 	}

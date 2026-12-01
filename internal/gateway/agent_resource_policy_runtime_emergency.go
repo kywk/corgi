@@ -86,10 +86,10 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 			OR COALESCE(a.finish_response->>'result_ref','')<>''
 	), task_targets AS (
 		SELECT t.id AS task_id,t.project_id,'' AS attempt_id,NULL::bigint AS lease_version,
-			CASE WHEN t.status IN ('queued','waiting_input') THEN 'claim_blocked' ELSE 'result_revoked' END AS state
+			CASE WHEN t.status IN ('queued','waiting_input') OR (t.result_ref='' AND t.prior_result_ref='')
+				THEN 'claim_blocked' ELSE 'result_revoked' END AS state
 		FROM affected t WHERE t.status IN ('queued','waiting_input')
-			OR ((t.result_ref<>'' OR t.prior_result_ref<>'') AND NOT EXISTS (
-				SELECT 1 FROM attempt_targets a WHERE a.task_id=t.id AND a.state='result_revoked'))
+			OR NOT EXISTS (SELECT 1 FROM attempt_targets a WHERE a.task_id=t.id)
 	), targets AS (
 		SELECT * FROM task_targets UNION ALL SELECT * FROM attempt_targets
 	)

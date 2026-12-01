@@ -185,6 +185,9 @@ func (op *operation) readEvaluationResults(out *evaluationDetail, encrypted []by
 		if err := op.gateway.openEvaluation("run", out.ID, encrypted, &execution); err != nil {
 			return err
 		}
+		if err := op.checkEvaluationFences(out.evaluationRun, &execution); err != nil {
+			return err
+		}
 		for _, test := range execution.Cases {
 			cases[test.ID] = test
 		}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/runtime"
 )
 
 const textOfferArgs = `{"agent_resource_capabilities":{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":["future-host"]}}`
@@ -197,10 +198,11 @@ func (f *fixture) assignmentResponse() *http.Response {
 	for _, entry := range a.AgentResources.Entries {
 		m.Entries = append(m.Entries, deliveredEntry{Entry: entry, Name: "規則"})
 	}
+	type assignmentFields runtime.Assignment
 	return response(200, map[string]any{"assignment": struct {
-		assignment
+		assignmentFields
 		AgentResources deliveredManifest `json:"agent_resources"`
-	}{a, m}})
+	}{assignmentFields(a.Assignment), m}})
 }
 
 func (f *fixture) loaded(r *http.Request) (*http.Response, error) {

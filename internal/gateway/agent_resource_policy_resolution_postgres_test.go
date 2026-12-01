@@ -114,7 +114,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	newInput := in
 	newInput.IdempotencyKey = "managed-policy-after-block"
 	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", newInput), "resource_policy_emergency_disabled")
-	if f.submit(consumer, in) != taskID || readSnapshot().ResourcePolicy.PolicySnapshotDigest != policy.PolicySnapshotDigest {
+	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", in), "resource_policy_emergency_disabled")
+	if readSnapshot().ResourcePolicy.PolicySnapshotDigest != policy.PolicySnapshotDigest {
 		t.Fatal("new policy changed the already accepted task")
 	}
 }

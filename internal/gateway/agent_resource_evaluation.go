@@ -30,9 +30,7 @@ func checkAgentResourcePolicyEvaluationRuntime(policy *agentresources.PolicySnap
 		return nil, errResourcePolicyResolutionRuntime
 	}
 	manifest, err := policy.WorkerManifest(contents)
-	if err != nil || len(manifest.InstructionLayers) != 2 ||
-		manifest.InstructionLayers[0].Layer != agentresources.PlatformRequired ||
-		manifest.InstructionLayers[1].Layer != agentresources.StandardInstructions {
+	if err != nil || !manifest.VerifyText() {
 		return nil, errResourcePolicyResolutionRuntime
 	}
 	return &manifest, nil
