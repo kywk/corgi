@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type Task struct {
@@ -25,6 +26,9 @@ type Task struct {
 	ReasonCode    string        `json:"reason_code,omitempty"`
 	ResultRef     string        `json:"result_ref,omitempty"`
 	Attempt       *AttemptLease `json:"attempt,omitempty"`
+
+	// AgentResourceDelivery is populated by the administrative task projection.
+	AgentResourceDelivery *agentResourceDelivery `json:"agent_resource_delivery,omitempty"`
 }
 
 type AttemptLease struct {
@@ -47,6 +51,7 @@ type taskState struct {
 	ModelRoute        string
 	AttemptModelRoute string
 	AgentSnapshot     *CompanyAgentSnapshot
+	agentResources    *agentresources.Manifest
 }
 
 const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
@@ -76,6 +81,7 @@ func scanTask(row scanner) (taskState, error) {
 			return t, err
 		}
 		t.ModelRoute = t.AgentSnapshot.ModelRoute
+		t.agentResources = t.AgentSnapshot.Resources
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
@@ -383,7 +389,7 @@ func (op *operation) projectOccupied(id string) (int, error) {
 	return occupied, err
 }
 
-func (op *operation) expire() error {
+func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 	var expired uint64
 	err := op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
@@ -400,6 +406,8 @@ func (op *operation) expire() error {
 				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
+				OR a.agent_resource_manifest_sha256 IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resources,manifest_sha256}')
+				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
 				OR (t.model_id<>'' AND
@@ -432,7 +440,8 @@ func (op *operation) expire() error {
 			coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
 		FROM changed
 	)
-	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL)).Scan(&expired)
+	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL),
+		pq.Array(incompatibleResourceAttempts)).Scan(&expired)
 	if err != nil {
 		return err
 	}

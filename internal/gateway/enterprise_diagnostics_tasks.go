@@ -78,8 +78,8 @@ type queueDecision struct {
 }
 
 // The same scheduling facts drive the existing task summary and diagnostics.
-// A node is attributed only when the model is configured and exactly one
-// otherwise eligible node has an observed readiness blocker.
+// A node is attributed when exactly one otherwise eligible node has an
+// observed readiness blocker.
 func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
 	p := v.project
 	result := queueDecision{modelRoute: t.ModelRoute}
@@ -100,12 +100,13 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 	model := v.models[t.ModelID]
 	result.reason = reasonNoNode
 	configurationBlocked, readinessBlocked := 0, 0
-	var blockedNode Node
+	resourceBlocked := 0
+	var blockedNode, resourceBlockedNode Node
 	for _, node := range v.nodes {
 		if !node.eligible(p, t) {
 			continue
 		}
-		reason, err := v.nodeBlocker(op, node, t.ModelID)
+		reason, err := v.nodeBlocker(op, node, t.ModelID, t.agentResources)
 		if err != nil {
 			return result, err
 		}
@@ -121,9 +122,22 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 				configurationBlocked++
 			}
 		}
-		if result.reason == reasonNoNode || reason == reasonCapacity {
+		if reason == reasonAgentResourcesNotReady {
+			resourceBlocked++
+			resourceBlockedNode = node
+		}
+		if result.reason == reasonNoNode || reason == reasonCapacity ||
+			(reason == reasonAgentResourcesNotReady && result.reason != reasonCapacity) {
 			result.reason = reason
 		}
+	}
+	if result.reason == reasonAgentResourcesNotReady {
+		result.readiness = &diagnosticReadiness{ReasonCode: reasonAgentResourcesNotReady}
+		if resourceBlocked == 1 {
+			result.modelRoute = resourceBlockedNode.ModelRoute
+			result.readiness = nodeReadinessView(resourceBlockedNode, reasonAgentResourcesNotReady)
+		}
+		return result, nil
 	}
 	if result.reason != reasonModelNotReady {
 		return result, nil
@@ -174,6 +188,8 @@ func attemptReadiness(n Node, t taskState, model schedulingModel, a diagnosticAt
 		reason = "model_version_changed"
 	case t.ModelID != "" && !n.readyForModel(t.ProjectID, t.ModelID, model):
 		reason = reasonModelNotReady
+	case !n.AgentResourceCapabilities.Supports(t.ProjectID, t.agentResources):
+		reason = reasonAgentResourcesNotReady
 	}
 	return nodeReadinessView(n, reason)
 }
