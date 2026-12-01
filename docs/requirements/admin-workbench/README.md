@@ -12,3 +12,5 @@
 | [選案對照圖](direction-board.webp) | AI 生成的概念板。B 提供全站視覺；A、C 分別提供統計與審閱構圖。圖中的數字、日期、標籤與示意欄位由功能規格定義。 |
 
 既有企業管理流程與資安、稽核、成本語意沿用[企業管理台規格](../enterprise-agent-gateway/admin-ux.md)與 [HTTP v1 契約](../../../contracts/http-v1.md)。新版桌機外框、配色、字體與導覽以本次設計規範為準。先前的 [HTML 原型](../../design/admin-proposal.html)供操作流程參考。
+
+接任 PM 請從[功能盤點與結案條件](pm-handoff.md)開始，派工可直接使用[接任 prompt](next-pm-prompt.md)。
