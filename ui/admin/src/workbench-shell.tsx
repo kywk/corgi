@@ -1,9 +1,17 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { AppFrame, Button, Notice } from '@agent-gateway/ui';
 import { CorgiMark, NavIcon } from './brand';
 import { useAdminAction } from './components';
 import type { AdminPage } from './routes';
+
+const TopbarSlot = createContext<HTMLDivElement | null>(null);
+
+export function TopbarTitle({ children }: { children: ReactNode }) {
+  const slot = useContext(TopbarSlot);
+  return slot ? createPortal(children, slot) : null;
+}
 
 export type NavigationPage = Exclude<AdminPage, 'scope'>;
 export const adminNavigation: readonly {
@@ -20,6 +28,7 @@ export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, ac
   scope: ReactNode; roles: string; actor?: string; deployment?: string; controls?: ReactNode;
   onLogout: () => Promise<void>; children: ReactNode;
 }) {
+  const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = useRef<HTMLButtonElement>(null);
   const main = useRef<HTMLElement>(null);
@@ -65,6 +74,7 @@ export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, ac
     </div>
     <main id={mainId} className="ag-console-main" tabIndex={-1} ref={main}>
       <header className="admin-topbar">
+        <div className="admin-topbar-title" ref={setTitleSlot} />
         {scope}
         <details className="admin-account" onKeyDown={event => {
           if (event.key === 'Escape' && event.currentTarget.open) {
@@ -86,7 +96,7 @@ export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, ac
       </header>
       <div className="ag-console-content">
         {error ? <Notice message={error} /> : null}
-        {children}
+        <TopbarSlot.Provider value={titleSlot}>{children}</TopbarSlot.Provider>
       </div>
     </main>
   </AppFrame>;

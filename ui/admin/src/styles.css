@@ -182,6 +182,17 @@ select.ag-input:not([multiple], [size]) {
   margin: calc(-1 * clamp(24px, 4vw, 32px)) calc(-1 * clamp(24px, 4vw, 32px)) 8px;
   padding: 24px clamp(24px, 4vw, 32px); background: var(--rail); color: var(--rail-ink);
 }
+.admin-topbar-title:empty { display: none; }
+.admin-topbar-title { min-inline-size: 0; max-inline-size: 100%; }
+.project-page-title h1 { margin: 0; font-size: 1.25rem; }
+.project-page-header { display: flex; align-items: center; gap: 12px; }
+.project-page-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-inline-size: 0; padding-block: 2px; }
+.project-page-id { color: var(--muted); overflow-wrap: anywhere; }
+.project-back {
+  display: grid; place-items: center; flex: none; inline-size: var(--admin-control-height); block-size: var(--admin-control-height);
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.project-back:hover { border-color: var(--blue); background: var(--subtle); }
 .project-summary {
   display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); border: 1px solid var(--line);
   background: var(--surface); border-radius: var(--radius-lg); padding: 16px 0;
@@ -281,6 +292,12 @@ select.ag-input:not([multiple], [size]) {
 .agent-summary-values > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .agent-summary-values dt { color: var(--muted); font-size: var(--admin-caption); }
 .agent-summary-values dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.company-agent-settings { padding-block-start: 16px; border-block-start: 1px solid var(--line); }
+.company-agent-settings h3 { font-size: 1rem; }
+.agent-inspector-settings { display: grid; gap: 12px; min-inline-size: 0; }
+.agent-inspector-pricing { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.agent-inspector-settings .admin-details summary { min-block-size: 2.75rem; padding-block: 10px; }
+.agent-inspector-instructions { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ag-ui .agent-catalog-table .ag-table { min-inline-size: 0; table-layout: fixed; }
 .agent-catalog-table th:nth-child(2) { width: 6rem; }
 .agent-catalog-table .agent-version { width: 5.5rem; text-align: end; }

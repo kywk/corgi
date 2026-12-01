@@ -84,9 +84,8 @@
 .agent-inspector-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
 .agent-inspector-header .enterprise-values { grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); inline-size: 100%; }
 .agent-inspector-actions { min-inline-size: 0; }
-.agent-inspector-settings, .agent-assignment-sources { display: grid; gap: 12px; min-inline-size: 0; }
-.agent-inspector-pricing { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
-.agent-inspector-instructions, .agent-setting-sources dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-assignment-sources { display: grid; gap: 12px; min-inline-size: 0; }
+.agent-setting-sources dd { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-setting-sources { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
 .agent-setting-sources dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-block-start: 8px; }
 .admin-assignment-settings .agent-setting-sources dl { grid-template-columns: minmax(0, 1fr); }
