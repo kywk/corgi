@@ -1,3 +1,4 @@
+import { ProjectListLink } from '../project-list-link';
 import { ListSearch } from '../list-search';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
@@ -382,8 +383,8 @@ function AuthorizedProjects({ resources, session, connected }: { resources: Ente
       {visible?.length ? <DataTable caption="已授權的 Project">
         <thead><tr><th scope="col">Project</th><th scope="col">Project ID</th></tr></thead>
         <tbody>{visible.map(project => <tr key={project.id}>
-          <th scope="row"><a className="admin-row-link" href={canList(session.grants, managementRoles, { project_id: project.id })
-            ? projectHref(project.id, 'agents') : agentResourcesHref(project.id)}>{project.name}</a></th>
+          <th scope="row"><ProjectListLink {...project} href={canList(session.grants, managementRoles, { project_id: project.id })
+            ? projectHref(project.id, 'agents') : agentResourcesHref(project.id)} /></th>
           <td><code>{project.id}</code></td>
         </tr>)}</tbody>
       </DataTable> : <EmptyState heading="h3" title={projects.length ? '找不到符合的 Project' : '尚無已授權的 Project'} />}
