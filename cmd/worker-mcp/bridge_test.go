@@ -600,10 +600,10 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 }
 
 func (f *fixture) work() assignment {
-	a := assignment{ModelRoute: "external", Assignment: runtime.Assignment{
+	a := assignment{Assignment: runtime.Assignment{
 		Lease:  runtime.Lease{AttemptID: wantAssignment, LeaseVersion: 41},
 		TaskID: "task-test", ProjectID: "project-test", WorkspaceID: "workspace-test", UserID: "user-test",
-		Capability: "notes.summarize", ExpiresAt: f.expiry, Input: json.RawMessage(`{"note_id":"welcome"}`),
+		Capability: "notes.summarize", ExpiresAt: f.expiry, Input: json.RawMessage(`{"note_id":"welcome"}`), ModelRoute: "external",
 		Background: "notes", Tools: []string{wantTool, "notes.unbound"},
 		ResumeInput: json.RawMessage(`"resume"`), PriorResultRef: "results/prior",
 	}}

@@ -214,10 +214,7 @@ func matchesAttachment(r io.Reader, a agentresources.Attachment) (bool, error) {
 
 func (b *bridge) loadPackages(ctx context.Context, a assignment) ([]packageEntrypoint, string, fault) {
 	var entrypoints []packageEntrypoint
-	if a.AgentResources == nil {
-		return nil, "", ""
-	}
-	for _, entry := range a.AgentResources.Entries {
+	for _, entry := range a.resourceEntries() {
 		pkg := entry.Package
 		if pkg == nil {
 			continue
@@ -232,7 +229,7 @@ func (b *bridge) loadPackages(ctx context.Context, a assignment) ([]packageEntry
 		for _, attachment := range pkg.Attachments {
 			switch code := b.gateway.verifyAttachment(ctx, a.Lease, attachment); code {
 			case "":
-			case gatewayUnavailable, staleLease:
+			case gatewayUnavailable, staleLease, resourcePolicyEmergency:
 				return nil, "", code
 			case resourceDigestMismatch:
 				return nil, "digest_mismatch", ""
