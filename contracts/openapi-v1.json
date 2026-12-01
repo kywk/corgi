@@ -3432,53 +3432,26 @@
     },
     "/v1/workflow-runs": {
       "post": {
-        "tags": [
-          "消費端"
-        ],
+        "tags": ["消費端"],
         "summary": "建立固定兩步試點執行",
         "operationId": "startWorkflowRun",
         "description": "原使用者提交宿主流程版本及三個已獲配 Agent 的授權參照。Gateway 固定兩個直接子任務，並保存限域授權。正式宿主待簽認。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkflowStartRequest"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowStartRequest"}}}
         },
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/WorkflowRunView"
-          },
-          "201": {
-            "$ref": "#/components/responses/WorkflowRunView"
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
+          "200": {"$ref": "#/components/responses/WorkflowRunView"},
+          "201": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrWorkflowConflict"
           },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -3501,67 +3474,29 @@
     },
     "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
       "parameters": [
-        {
-          "$ref": "#/components/parameters/WorkflowRunId"
-        },
-        {
-          "in": "path",
-          "name": "step",
-          "required": true,
-          "schema": {
-            "type": "string",
-            "enum": [
-              "1",
-              "2"
-            ]
-          }
-        }
+        {"$ref": "#/components/parameters/WorkflowRunId"},
+        {"in": "path", "name": "step", "required": true, "schema": {"type": "string", "enum": ["1", "2"]}}
       ],
       "post": {
-        "tags": [
-          "消費端"
-        ],
+        "tags": ["消費端"],
         "summary": "依序派出一個子任務",
         "operationId": "dispatchWorkflowStep",
         "description": "摘要步驟須提供 input。草稿步驟使用核准摘要的參照且請求須省略 input。重送不會重複派工。超過期限或 E2 版本改變時，不接受新派工。",
-        "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
-        ],
+        "security": [{"ProjectBearer": [], "GatewayUserID": []}],
         "requestBody": {
           "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkflowDispatchRequest"
-              }
-            }
-          }
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkflowDispatchRequest"}}}
         },
         "responses": {
-          "202": {
-            "$ref": "#/components/responses/WorkflowRunView"
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
+          "202": {"$ref": "#/components/responses/WorkflowRunView"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrWorkflowConflict"
           },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -3623,30 +3558,21 @@
     },
     "/v1/tool-grants/{id}/consume": {
       "parameters": [
-        {
-          "$ref": "#/components/parameters/GrantId"
-        }
+        {"$ref": "#/components/parameters/GrantId"}
       ],
       "post": {
-        "tags": [
-          "消費端"
-        ],
+        "tags": ["消費端"],
         "summary": "消費單次工具授權",
         "operationId": "consumeToolGrant",
         "description": "領域後端以原 Project、Workspace 範圍與使用者身分送出相同參數，核對工具及領域權限後執行。",
         "security": [
-          {
-            "ProjectBearer": [],
-            "GatewayUserID": []
-          }
+          {"ProjectBearer": [], "GatewayUserID": []}
         ],
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConsumeToolGrantRequest"
-              }
+              "schema": {"$ref": "#/components/schemas/ConsumeToolGrantRequest"}
             }
           }
         },
@@ -3654,39 +3580,23 @@
           "200": {
             "description": "已標記為使用的工具授權。",
             "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
             },
             "content": {
               "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ToolGrant"
-                }
+                "schema": {"$ref": "#/components/schemas/ToolGrant"}
               }
             }
           },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/ForbiddenOrPolicyDenied"},
+          "404": {"$ref": "#/components/responses/NotFound"},
           "409": {
             "$ref": "#/components/responses/AgentResourcePolicyOrConsumeGrantConflict"
           },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
+          "500": {"$ref": "#/components/responses/InternalError"}
         }
       }
     },
@@ -19271,38 +19181,19 @@
       "FinishAttemptRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "lease_version",
-          "status",
-          "reclaimed"
-        ],
+        "required": ["lease_version", "status", "reclaimed"],
         "properties": {
-          "lease_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "status": {
             "type": "string",
-            "enum": [
-              "succeeded",
-              "failed",
-              "waiting_input",
-              "cancelled"
-            ]
+            "enum": ["succeeded", "failed", "waiting_input", "cancelled"]
           },
-          "reclaimed": {
-            "type": "boolean",
-            "const": true
-          },
+          "reclaimed": {"type": "boolean", "const": true},
           "result_ref": {
             "anyOf": [
+              {"$ref": "#/components/schemas/ResultRef"},
               {
-                "$ref": "#/components/schemas/ResultRef"
-              },
-              {
-                "enum": [
-                  "",
-                  null
-                ]
+                "enum": ["", null]
               }
             ],
             "description": "省略、空字串或 null 表示無結果參照。任務取消時會清除參照。"
@@ -22112,31 +22003,15 @@
       "DiagnosticConfig": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "policy_version"
-        ],
+        "required": ["policy_version"],
         "properties": {
-          "policy_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "decision_policy_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "agent_revision": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "assignment_revision": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "model_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
-          },
-          "model_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
+          "policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "decision_policy_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "policy_snapshot_digest": {
             "$ref": "#/components/schemas/AgentResourcePolicySHA256"
           }
@@ -22177,48 +22052,18 @@
       "DiagnosticAttempt": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "attempt_id",
-          "node_id",
-          "lease_version",
-          "expires_at",
-          "model_route",
-          "model_receipts"
-        ],
+        "required": ["attempt_id","node_id","lease_version","expires_at","model_route","model_receipts"],
         "properties": {
-          "attempt_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "node_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "lease_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "expires_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "claimed_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "reclaimed_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "model_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
-          },
-          "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
-          },
-          "readiness": {
-            "$ref": "#/components/schemas/DiagnosticReadiness"
-          },
-          "model_receipts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/DiagnosticReceipt"
-            }
-          },
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "node_id": {"$ref": "#/components/schemas/Identifier"},
+          "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "claimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "reclaimed_at": {"$ref": "#/components/schemas/Timestamp"},
+          "model_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "model_route": {"$ref": "#/components/schemas/NodeModelRoute"},
+          "readiness": {"$ref": "#/components/schemas/DiagnosticReadiness"},
+          "model_receipts": {"type":"array","items":{"$ref":"#/components/schemas/DiagnosticReceipt"}},
           "agent_resource_policy_delivery": {
             "$ref": "#/components/schemas/AgentResourcePolicyDelivery"
           }
