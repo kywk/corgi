@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/agentchat"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 var errEvaluationInterrupted = errors.New("evaluation can no longer dispatch")
@@ -210,7 +211,7 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
 			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i]}
-			if err := g.evaluateCase(ctx, job, test, execution.Agents[i]); err != nil {
+			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i]); err != nil {
 				return err
 			}
 		}
@@ -218,8 +219,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 	return nil
 }
 
-func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test evaluationCase, agent CompanyAgent) error {
-	request, tools, err := evaluationChat(test, agent)
+func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest) error {
+	request, tools, err := evaluationChat(test, agent, manifest)
 	if err != nil {
 		return err
 	}
