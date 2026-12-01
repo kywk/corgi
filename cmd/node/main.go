@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -72,6 +73,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 	}
 	directProjects := make(map[string]map[string]runtime.DirectModelConfig)
 	mcpProjects := make(map[string]runtime.MCPConfig)
+	gatewayToolsOnly := true
 	for id, p := range cfg.Projects {
 		if len(p.Models) != 0 {
 			if cfg.ModelRoute != runtime.ModelRouteNodeDirect {
@@ -83,6 +85,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 			return fmt.Errorf("invalid result callback for project %q", id)
 		}
 		for _, endpoint := range p.ToolURLs {
+			gatewayToolsOnly = false
 			if !callbackURL(endpoint) {
 				return fmt.Errorf("invalid tool callback for project %q", id)
 			}
@@ -126,9 +129,14 @@ func run(ctx context.Context, path, expectedKind string) error {
 	if err != nil {
 		return err
 	}
+	runtimeCapabilities := []string{agentresources.LayeredLoad, agentresources.GatewayVerifiedFinish}
+	if gatewayToolsOnly {
+		// The built-in MCP executor consumes Gateway grants before dispatch.
+		runtimeCapabilities = append(runtimeCapabilities, agentresources.GatewayToolsOnly)
+	}
 	manager, err := runtime.NewManager(node, worker, runtime.ManagerConfig{
 		Capacity: cfg.Capacity, Capabilities: cfg.Capabilities, Kind: cfg.Kind, ModelRoute: cfg.ModelRoute,
-		ReadyModelIDs: cfg.ReadyModelIDs, ReadyModels: readyModels,
+		ReadyModelIDs: cfg.ReadyModelIDs, ReadyModels: readyModels, RuntimeCapabilities: runtimeCapabilities,
 		OnRegistered: func() {
 			route := cfg.ModelRoute
 			if route == "" {

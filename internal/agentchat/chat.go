@@ -54,6 +54,8 @@ type Request struct {
 	Tools    []tool    `json:"tools,omitempty"`
 	Stream   bool      `json:"stream"`
 	Store    bool      `json:"store"`
+
+	allowEmptyResult bool
 }
 
 type Choice struct {
@@ -62,12 +64,13 @@ type Choice struct {
 }
 
 type Input struct {
-	Background         string          `json:"project_background"`
-	DomainInstructions string          `json:"domain_instructions,omitempty"`
-	Skills             []string        `json:"skills,omitempty"`
-	Input              json.RawMessage `json:"task_input"`
-	ResumeInput        json.RawMessage `json:"resume_input,omitempty"`
-	PriorResultRef     string          `json:"prior_result_ref,omitempty"`
+	Background         string                `json:"project_background"`
+	DomainInstructions string                `json:"domain_instructions,omitempty"`
+	Skills             []string              `json:"skills,omitempty"`
+	Input              json.RawMessage       `json:"task_input"`
+	ResumeInput        json.RawMessage       `json:"resume_input,omitempty"`
+	PriorResultRef     string                `json:"prior_result_ref,omitempty"`
+	StandardResources  []resourceInstruction `json:"standard_resources,omitempty"`
 }
 
 func NewRequest(harness string, input Input) (Request, error) {
@@ -101,7 +104,7 @@ var ErrAllowance = errors.New("model request allowance exhausted")
 func Run(ctx context.Context, request Request, maxRounds int64, tools map[string]ToolHandler, complete Complete) (string, error) {
 	seenCalls := make(map[string]bool)
 	decode := func(response []byte) (Choice, error) {
-		return decodeChoice(response, tools, seenCalls)
+		return decodeChoice(response, tools, seenCalls, request.allowEmptyResult)
 	}
 	for round := int64(0); round < maxRounds; round++ {
 		if err := ctx.Err(); err != nil {
@@ -133,7 +136,7 @@ func Run(ctx context.Context, request Request, maxRounds int64, tools map[string
 	return "", ErrAllowance
 }
 
-func decodeChoice(response []byte, allowed map[string]ToolHandler, seenCalls map[string]bool) (Choice, error) {
+func decodeChoice(response []byte, allowed map[string]ToolHandler, seenCalls map[string]bool, allowEmptyResult bool) (Choice, error) {
 	var completion struct {
 		Choices []Choice `json:"choices"`
 	}
@@ -145,7 +148,8 @@ func decodeChoice(response []byte, allowed map[string]ToolHandler, seenCalls map
 	if message.Role != "assistant" {
 		return Choice{}, errors.New("invalid chat completion role")
 	}
-	if choice.FinishReason == "stop" && len(message.ToolCalls) == 0 && message.Content != nil && strings.TrimSpace(*message.Content) != "" {
+	if choice.FinishReason == "stop" && len(message.ToolCalls) == 0 && message.Content != nil &&
+		(allowEmptyResult || strings.TrimSpace(*message.Content) != "") {
 		return choice, nil
 	}
 	if choice.FinishReason != "tool_calls" || len(message.ToolCalls) == 0 {

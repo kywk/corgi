@@ -35,6 +35,7 @@ type bridge struct {
 	storing                     bool
 	activeCalls                 map[string]bool
 	resourceProtocol            bool
+	policyProtocol              bool
 	gatewayResourceCapabilities *agentresources.Capabilities
 	resourceOffer               *agentresources.Capabilities
 	resourceCapabilities        *agentresources.Capabilities
@@ -88,6 +89,22 @@ func (b *bridge) checkIn(ctx context.Context, offer *agentresources.Capabilities
 		return b.readiness(), ""
 	}
 	b.checkInStarted, b.resourceOffer = true, offer
+	if lease := b.state.Lease; lease != nil && lease.PolicySnapshotDigest != "" && b.state.Finish != nil && !b.done() {
+		// Register clears readiness. Reconcile a stopped v2 attempt first
+		// against the prior declaration and the current Gateway lease.
+		beat, code := b.gateway.heartbeat(ctx, nil, true, nil)
+		if code == "" {
+			remote, code := b.checkBeat(beat)
+			if code != "" {
+				return nil, code
+			}
+			if code = b.recover(ctx, remote); code != "" {
+				return nil, code
+			}
+		} else if code != invalidState {
+			return nil, code
+		}
+	}
 	beat, code := b.gateway.register(ctx, b.cfg.Capabilities)
 	if code == invalidRequest {
 		return nil, invalidState // A Gateway without the external registration contract.
@@ -167,6 +184,7 @@ func (b *bridge) checkBeat(beat nodeBeat) (*assignment, fault) {
 	}
 	b.interval = time.Duration(beat.Interval) * time.Second
 	b.resourceProtocol = beat.resourceProtocol
+	b.policyProtocol = beat.policyProtocol
 	b.gatewayResourceCapabilities = beat.Agent.AgentResourceCapabilities
 	if len(beat.Assignments) == 0 {
 		return nil, ""
@@ -193,13 +211,20 @@ func (b *bridge) pulseWithResources(ctx context.Context, offer *agentresources.C
 	beat, code := b.gateway.heartbeat(ctx, leases, !b.ready, offer)
 	if offer != nil && len(offer.ReadyPackages) != 0 && (code == invalidRequest || code == notFound) {
 		// A text-only Gateway rejects nonempty B4 capability arrays.
-		beat, code = b.gateway.heartbeat(ctx, leases, !b.ready, textOnly(offer))
+		text := *offer
+		text.PackageHosts, text.ReadyPackages = nil, nil
+		offer = &text
+		beat, code = b.gateway.heartbeat(ctx, leases, !b.ready, offer)
+	}
+	if offer != nil && len(offer.RuntimeCapabilities) != 0 && code == invalidRequest {
+		offer = legacyResourceOffer(offer)
+		beat, code = b.gateway.heartbeat(ctx, leases, !b.ready, offer)
 	}
 	if offer != nil && code == invalidRequest {
 		beat, code = b.gateway.heartbeat(ctx, leases, !b.ready, nil)
 	}
 	if code != "" {
-		return code
+		return b.observePolicyFault(code)
 	}
 	remote, code := b.checkBeat(beat)
 	if code != "" {
@@ -248,8 +273,14 @@ func (b *bridge) observe(remote *assignment) fault {
 		}
 		return invalidState
 	}
-	if b.state.Offered && b.assignment != nil && b.assignment.AgentResources != nil &&
-		!b.effectiveResources().Supports(b.assignment.ProjectID, b.assignment.AgentResources) {
+	lease := b.state.Lease
+	if lease.PolicySnapshotDigest != "" {
+		manifest, policy := remote.AgentResourceDigests()
+		if manifest != lease.ManifestSHA256 || policy != lease.PolicySnapshotDigest {
+			return b.stopWork("policy_revoked")
+		}
+	}
+	if b.state.Offered && b.assignment != nil && !b.assignment.resourcesSupported(b.effectiveResources()) {
 		return b.stopWork("policy_revoked")
 	}
 	if b.state.Lease.ExpiresAt.Equal(remote.ExpiresAt) {
@@ -265,7 +296,7 @@ func (b *bridge) observe(remote *assignment) fault {
 
 func cancellationReason(reason string) string {
 	switch reason {
-	case "cancelled", "policy_revoked", "lease_expired":
+	case "cancelled", "policy_revoked", "lease_expired", string(resourcePolicyEmergency):
 		return reason
 	default:
 		return "cancelled"
@@ -283,11 +314,38 @@ func (b *bridge) stopWork(reason string) fault {
 	if b.guard != nil {
 		b.guard.stop()
 	}
-	if b.state.StopReason != "" {
+	if b.state.StopReason == reason || b.state.StopReason != "" && reason != string(resourcePolicyEmergency) {
 		return ""
 	}
 	b.state.StopReason = reason
+	for id, call := range b.state.Calls {
+		call.Output = nil
+		b.state.Calls[id] = call
+	}
+	b.packageEntrypoints = nil
+	if reason == string(resourcePolicyEmergency) {
+		b.resourceReceipt = nil
+		if f := b.state.Finish; f != nil && !f.Confirmed && f.GatewayVerified {
+			f.Output, f.Rejected, f.Rejection = "", true, resourcePolicyEmergency
+		}
+	}
 	return b.save()
+}
+
+func (b *bridge) observePolicyFault(code fault) fault {
+	if code == resourcePolicyEmergency {
+		if disk := b.stopWork(string(code)); disk != "" {
+			return disk
+		}
+	}
+	return code
+}
+
+func (b *bridge) inactiveFault() fault {
+	if b.state.StopReason == string(resourcePolicyEmergency) {
+		return resourcePolicyEmergency
+	}
+	return staleLease
 }
 
 func (b *bridge) validWork(a assignment) bool {
@@ -326,7 +384,7 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		if b.assignment != nil && b.assignment.hasPackages() && !b.state.Offered && !b.preparing {
 			return nil, b.failResources(ctx, "asset_unavailable")
 		}
-		return nil, staleLease
+		return nil, b.inactiveFault()
 	}
 	if b.assignment == nil {
 		if code := b.acquire(ctx); code != "" {
@@ -347,11 +405,14 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		if a.hasPackages() && !b.state.Offered {
 			return nil, b.failResources(ctx, "asset_unavailable")
 		}
-		return nil, staleLease
+		return nil, b.inactiveFault()
 	}
 	if !b.state.Offered {
-		if a.hasPackages() && !b.effectiveResources().Supports(a.ProjectID, a.AgentResources) {
+		if a.hasPackages() && !a.resourcesSupported(b.effectiveResources()) {
 			return nil, b.failResources(ctx, "package_not_ready")
+		}
+		if a.PolicyResources != nil && !a.resourcesSupported(b.effectiveResources()) {
+			return nil, b.failResources(ctx, "unsupported_format")
 		}
 		b.state.Offered = true
 		if code := b.save(); code != "" {
@@ -359,14 +420,20 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		}
 	}
 	harness, domain := a.Harness, a.DomainInstructions
-	if a.AgentResources != nil {
+	var manifest any
+	if a.HasAgentResources() {
 		harness, domain = "", ""
+		if a.PolicyResources != nil {
+			manifest = a.PolicyResources
+		} else {
+			manifest = a.deliveredResources
+		}
 	}
 	return map[string]any{"status": "assigned", "assignment": publicAssignment{
 		TaskID: a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
 		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, AgentID: a.AgentID, Capability: a.Capability, Input: a.Input,
 		Background: a.Background, Tools: b.tools.specs, ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
-		Harness: harness, DomainInstructions: domain, Skills: a.Skills, AgentResources: a.deliveredResources,
+		Harness: harness, DomainInstructions: domain, Skills: a.Skills, AgentResources: manifest,
 		PackageEntrypoints: b.packageEntrypoints,
 	}}, ""
 }
@@ -410,7 +477,7 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 	}
 	a := *b.assignment
 	hasPackages := a.hasPackages()
-	if hasPackages && !b.effectiveResources().Supports(a.ProjectID, a.AgentResources) {
+	if hasPackages && !a.resourcesSupported(b.effectiveResources()) {
 		return b.failResources(ctx, "package_not_ready")
 	}
 	b.preparing = true
@@ -425,6 +492,9 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 	b.mu.Lock()
 	b.preparing = false
 	b.tools = tools
+	if code == resourcePolicyEmergency {
+		return b.observePolicyFault(code)
+	}
 	if code == staleLease {
 		if disk := b.stopWork("stale_lease"); disk != "" {
 			return disk
@@ -437,13 +507,13 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 		if hasPackages {
 			return b.failResources(ctx, "asset_unavailable")
 		}
-		return staleLease
+		return b.inactiveFault()
 	}
 	if code != "" {
 		return code
 	}
 	b.packageEntrypoints = entrypoints
-	if tools.mcp != nil || len(entrypoints) > 0 {
+	if a.PolicyResources != nil || tools.mcp != nil || len(entrypoints) > 0 {
 		return b.pulse(ctx)
 	}
 	return ""
@@ -465,7 +535,7 @@ type publicAssignment struct {
 	Harness            string              `json:"harness,omitempty"`
 	DomainInstructions string              `json:"domain_instructions,omitempty"`
 	Skills             []string            `json:"skills,omitempty"`
-	AgentResources     *deliveredManifest  `json:"agent_resources,omitempty"`
+	AgentResources     any                 `json:"agent_resources,omitempty"`
 	PackageEntrypoints []packageEntrypoint `json:"package_entrypoints,omitempty"`
 }
 

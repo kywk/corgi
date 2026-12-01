@@ -18,28 +18,31 @@ import (
 type fault string
 
 const (
-	invalidRequest         fault = "invalid_request"
-	invalidState           fault = "invalid_state"
-	unauthenticated        fault = "unauthenticated"
-	notFound               fault = "not_found"
-	policyDenied           fault = "policy_denied"
-	staleLease             fault = "stale_lease"
-	resourceDigestMismatch fault = "resource_digest_mismatch"
-	idempotencyConflict    fault = "idempotency_conflict"
-	gatewayUnavailable     fault = "gateway_unavailable"
-	resultStoreUnavailable fault = "result_store_unavailable"
-	reclaimPending         fault = "reclaim_pending"
-	toolOutcomeUnknown     fault = "tool_outcome_unknown"
-	toolFailed             fault = "tool_failed"
+	invalidRequest               fault = "invalid_request"
+	invalidState                 fault = "invalid_state"
+	unauthenticated              fault = "unauthenticated"
+	notFound                     fault = "not_found"
+	policyDenied                 fault = "policy_denied"
+	staleLease                   fault = "stale_lease"
+	resourceDigestMismatch       fault = "resource_digest_mismatch"
+	resourcePolicyLoadRequired   fault = "resource_policy_load_required"
+	resourcePolicyEmergency      fault = "resource_policy_emergency_disabled"
+	resourcePolicyStepFailed     fault = "resource_policy_step_failed"
+	resourcePolicyResultMismatch fault = "resource_policy_result_mismatch"
+	idempotencyConflict          fault = "idempotency_conflict"
+	gatewayUnavailable           fault = "gateway_unavailable"
+	resultStoreUnavailable       fault = "result_store_unavailable"
+	reclaimPending               fault = "reclaim_pending"
+	toolOutcomeUnknown           fault = "tool_outcome_unknown"
+	toolFailed                   fault = "tool_failed"
 )
 
 func (f fault) retryable() bool {
-	return f == gatewayUnavailable || f == resultStoreUnavailable || f == reclaimPending
+	return f == gatewayUnavailable || f == resultStoreUnavailable || f == reclaimPending || f == resourcePolicyLoadRequired
 }
 
 type assignment struct {
 	runtime.Assignment
-	ModelRoute         string `json:"model_route"`
 	deliveredResources *deliveredManifest
 }
 
@@ -65,6 +68,7 @@ type nodeBeat struct {
 	Assignments      []assignment `json:"assignments"`
 	Interval         int64        `json:"heartbeat_interval_seconds"`
 	resourceProtocol bool
+	policyProtocol   bool
 }
 
 type gatewayClient struct {
@@ -102,33 +106,32 @@ func (g gatewayClient) beat(ctx context.Context, path string, payload any) (node
 		code = gatewayUnavailable
 	}
 	beat.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
+	beat.policyProtocol = headers.Get(agentresources.PolicyProtocolHeader) == "2" && beat.resourceProtocol
 	return beat, code
 }
 
 func (g gatewayClient) claim(ctx context.Context, requestID string) (*assignment, fault) {
 	var response struct {
-		Assignment *struct {
-			assignment
-			AgentResources *deliveredManifest `json:"agent_resources"`
-		} `json:"assignment"`
+		Assignment json.RawMessage `json:"assignment"`
 	}
 	status, _, code := g.request(ctx, "/claim", map[string]string{"request_id": requestID}, &response)
 	if code != "" || status == http.StatusNoContent {
 		return nil, code
 	}
-	if response.Assignment == nil {
+	var a assignment
+	if !isObject(response.Assignment) || json.Unmarshal(response.Assignment, &a) != nil {
 		return nil, gatewayUnavailable
 	}
-	a := &response.Assignment.assignment
-	if manifest := response.Assignment.AgentResources; manifest != nil {
-		manifest.Manifest.Entries = make([]agentresources.Entry, len(manifest.Entries))
-		for i, entry := range manifest.Entries {
-			manifest.Manifest.Entries[i] = entry.Entry
+	if a.AgentResources != nil {
+		var display struct {
+			AgentResources *deliveredManifest `json:"agent_resources"`
 		}
-		a.AgentResources = &manifest.Manifest
-		a.deliveredResources = manifest
+		if json.Unmarshal(response.Assignment, &display) != nil {
+			return nil, gatewayUnavailable
+		}
+		a.deliveredResources = display.AgentResources
 	}
-	return a, ""
+	return &a, ""
 }
 
 func (g gatewayClient) resourcesLoaded(ctx context.Context, lease runtime.Lease, event agentresources.LoadEvent) (agentresources.LoadReceipt, fault) {
@@ -162,7 +165,7 @@ func (g gatewayClient) verifyAttachment(ctx context.Context, lease runtime.Lease
 	case resp.StatusCode == http.StatusConflict:
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
 		code := decodeGateway(resp.StatusCode, body, err == nil && len(body) <= maxHTTPBody, nil)
-		if code == staleLease || code == resourceDigestMismatch {
+		if code == staleLease || code == resourceDigestMismatch || code == resourcePolicyEmergency {
 			return code
 		}
 		return notFound
@@ -219,12 +222,17 @@ func (g gatewayClient) finish(ctx context.Context, lease workLease, f finishReco
 		ID     string `json:"task_id"`
 		Status string `json:"status"`
 	}
+	var output *string
+	if f.Status == "succeeded" && f.GatewayVerified {
+		output = &f.Output
+	}
 	code := g.post(ctx, attemptPath(lease.Lease, "/finish"), struct {
-		Version   int64  `json:"lease_version"`
-		Status    string `json:"status"`
-		Reclaimed bool   `json:"reclaimed"`
-		ResultRef string `json:"result_ref,omitempty"`
-	}{lease.LeaseVersion, f.Status, true, f.ResultRef}, &task)
+		Version   int64   `json:"lease_version"`
+		Status    string  `json:"status"`
+		Reclaimed bool    `json:"reclaimed"`
+		ResultRef string  `json:"result_ref,omitempty"`
+		Output    *string `json:"output,omitempty"`
+	}{lease.LeaseVersion, f.Status, true, f.ResultRef, output}, &task)
 	if code == "" && (task.ID != lease.TaskID || task.Status != f.Status) {
 		return gatewayUnavailable
 	}
@@ -277,7 +285,8 @@ func decodeGateway(status int, body []byte, received bool, result any) fault {
 		}
 		if json.Unmarshal(body, &envelope) == nil {
 			switch envelope.Error.Code {
-			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict, resourceDigestMismatch:
+			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict, resourceDigestMismatch,
+				resourcePolicyLoadRequired, resourcePolicyEmergency, resourcePolicyStepFailed, resourcePolicyResultMismatch:
 				return envelope.Error.Code
 			}
 		}
