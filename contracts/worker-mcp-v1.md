@@ -4,6 +4,8 @@
 
 Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。成功後領件可附有序 `agent_resources` manifest，並以 `corgi_worker_resources_loaded` 回報當前 attempt 的載入結果。空的 `check_in` 仍使用下列原介面。套件下載由轉接器以節點憑證及活躍租約處理。相關欄位、摘要、收據與錯誤見 [Agent 資源 v1](agent-resources-v1.md#外部-worker-mcp)。
 
+需新執行保證的任務可在現有工具協商[資源政策 manifest v2](#資源政策-manifest-v2)。
+
 ## 傳輸與本機設定
 
 首版傳輸以 MCP `2025-11-25` 的 stdio、初始化及工具介面為基準。`initialize`／`notifications/initialized` 協商傳輸，`tools/list` 列出下列工具，`tools/call` 執行。此處的 `contract_version: 1` 是 Corgi 工具介面版號。Codex、Pi、Claude Code 的接線結果依 A4 分別驗證。[MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) · [MCP 初始化](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)
@@ -119,3 +121,32 @@ Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。
 | 無件與越權 | 無符合任務時 `claim` 回 `empty`。僅有指定受管模型的任務或其他 Workspace 的任務也回 `empty`。修改工具、識別碼或加入跨範圍參數依上表拒絕。 |
 | 取消與過期 | Gateway 取消時 `status` 回 `cancelling`。晚到且從未被接受的 `finish(succeeded)` 回 `stale_lease`，已有更新的 attempt 時也不得覆寫其結果。確認工作及資源停止後才可用原 attempt 送出 `finish(cancelled)`。 |
 | 斷線與重送 | 領件回應遺失時重送原 claim，仍只有一個 attempt。結果 callback 或 finish 回應遺失時沿用同一份內容及 `result_ref`。若斷線後無法證明外部工具已停止，席位維持占用，即使租約已到期。 |
+
+## 資源政策 manifest v2
+
+stdio 傳輸及 `contract_version:1` 沿用原值，支援的執行格式由 `agent_resource_capabilities.manifest_versions` 決定。舊版 `check_in {}` 及 v1 宣告照舊。支援 v2 的客戶端以現有 `corgi_worker_check_in` 傳入以下參數。
+
+```json
+{
+  "agent_resource_capabilities": {
+    "manifest_versions": [1, 2],
+    "content_formats": ["text/plain"],
+    "max_resolved_text_bytes": 131072,
+    "runtime_capabilities": ["layered_load", "gateway_verified_finish"]
+  }
+}
+```
+
+成功收據的能力物件為客戶端、轉接器、已部署設定及 Gateway 共同支援的能力，沿用原 `ready` 結構。同一工作階段重送需使用相同參數。v2 的移除與能力下降須在 Gateway 重新驗證；報到收據不能取代逐租約部署核准。待指派任務需要 v2 時，只有同時宣告且獲核准的節點可取得 v2 assignment。[runtime 協商](agent-resource-runtime-v2.md#節點協商與強制載入)
+
+| 工具 | v2 執行行為 |
+| --- | --- |
+| `corgi_worker_claim` | 仍為 `{}`。`assignment.agent_resources` 依協商收到 v1 或 v2 manifest，未協商或不相容時維持原派工限制。已取消與終態的重送不下發資源本文。 |
+| `corgi_worker_resources_loaded` | `{attempt_id,event_id,manifest_sha256,policy_snapshot_digest,status,error_code?}`。轉接器補原 `lease_version`，代理同一 HTTP 回報並回 B3 收據及摘要。只有 v2 必附 `policy_snapshot_digest`。 |
+| `corgi_worker_call_tool` | 參數維持原狀。v2 有效載入收據前不放行，後續工具由原 Gateway grant 簽發及消費閘門檢查。只列目前有效交集且本機綁定的工具。 |
+| `corgi_worker_finish` | 成功沿用 `{attempt_id,status:"succeeded",output}`。依 manifest 的 `result_mode`，`gateway_verified` 以原租約把候選 `output` 送 Gateway，由其執行必要步驟及發布結果；`host_reference` 沿用原 callback。回應保持 `{attempt_id,status}`。 |
+| `corgi_worker_status` | 維持原始狀態形狀，以 `cancelling` 及 `reason_code` 顯示緊急封鎖，宿主確實停止及回收後才確認。 |
+
+轉接器與宿主依 manifest 順序安裝分層指令，使用租約限定的固定資產並核對摘要。以 `loaded` 回報前停止工具呼叫及成功提交。`gateway_verified` 的候選輸出只傳 Gateway，不送宿主結果 callback。斷線時保留可對帳的請求紀錄與 lease，沿用原回收規則。
+
+`resource_policy_load_required` 為 `retryable:true`，可於有效載入回執後重送同一操作。`resource_policy_emergency_disabled`、`resource_policy_step_failed`、`resource_policy_result_mismatch` 為 `retryable:false`。錯誤形狀沿用 `isError`、`code` 及 `retryable`，省略正文、附件、輸出與憑證。

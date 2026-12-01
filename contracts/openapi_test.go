@@ -33,17 +33,24 @@ func TestOpenAPIV1MatchesRoutes(t *testing.T) {
 				continue
 			}
 			route := strings.ToUpper(method) + " " + path
-			if _, exists := routes[route]; !exists {
-				t.Errorf("OpenAPI documents an unregistered route: %s", route)
-			}
-			delete(routes, route)
 			var operation struct {
-				ID string `json:"operationId"`
+				ID      string `json:"operationId"`
+				Planned bool   `json:"x-corgi-planned"`
 			}
 			if err := json.Unmarshal(raw, &operation); err != nil {
 				t.Errorf("%s: %v", route, err)
 				continue
 			}
+			_, registered := routes[route]
+			switch {
+			case operation.Planned && !agentResourcePolicyRoutes[route]:
+				t.Errorf("%s: only P0 Agent resource policy routes may use x-corgi-planned", route)
+			case operation.Planned && registered:
+				t.Errorf("%s: remove x-corgi-planned from the registered route", route)
+			case !operation.Planned && !registered:
+				t.Errorf("OpenAPI documents an unregistered route: %s", route)
+			}
+			delete(routes, route)
 			if operation.ID == "" {
 				t.Errorf("%s: missing operationId", route)
 				continue

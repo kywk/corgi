@@ -1,0 +1,560 @@
+{
+  "projects": [
+    {
+      "project_id": "project-a",
+      "mode": "enforced",
+      "migration_version": 1
+    },
+    {
+      "project_id": "project-b",
+      "mode": "enforced",
+      "migration_version": 1
+    },
+    {
+      "project_id": "project-c",
+      "mode": "enforced",
+      "migration_version": 1
+    },
+    {
+      "project_id": "project-new",
+      "mode": "enforced",
+      "migration_version": 1
+    },
+    {
+      "project_id": "project-legacy",
+      "mode": "legacy",
+      "migration_version": 0
+    }
+  ],
+  "resources": [
+    {
+      "resource_id": "arp-summary",
+      "scope": "platform",
+      "kind": "harness",
+      "name": "摘要規則",
+      "published_revisions": [
+        2,
+        3
+      ]
+    },
+    {
+      "resource_id": "arp-mask",
+      "scope": "platform",
+      "kind": "skill",
+      "name": "遮罩",
+      "published_revisions": [
+        1,
+        2
+      ]
+    },
+    {
+      "resource_id": "arp-project-mask",
+      "scope": "project",
+      "project_id": "project-a",
+      "kind": "skill",
+      "name": "遮罩",
+      "published_revisions": [
+        1
+      ]
+    }
+  ],
+  "policies": [
+    {
+      "resource_id": "arp-summary",
+      "revision": 1,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 3,
+              "agent_ids": [],
+              "capabilities": [],
+              "order": 10
+            }
+          },
+          {
+            "project_id": "project-b",
+            "rule": {
+              "state": "optional",
+              "resource_revision": 2,
+              "agent_ids": [],
+              "capabilities": []
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    },
+    {
+      "resource_id": "arp-summary",
+      "revision": 2,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 3,
+              "agent_ids": [],
+              "capabilities": [],
+              "order": 10
+            }
+          },
+          {
+            "project_id": "project-b",
+            "rule": {
+              "state": "default_on",
+              "resource_revision": 2,
+              "agent_ids": [],
+              "capabilities": []
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    },
+    {
+      "resource_id": "arp-summary",
+      "revision": 3,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 3,
+              "agent_ids": [],
+              "capabilities": [],
+              "order": 10
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    },
+    {
+      "resource_id": "arp-summary",
+      "revision": 4,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 3,
+              "agent_ids": [],
+              "capabilities": [],
+              "order": 10
+            }
+          },
+          {
+            "project_id": "project-b",
+            "rule": {
+              "state": "optional",
+              "resource_revision": 2,
+              "agent_ids": [],
+              "capabilities": []
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    },
+    {
+      "resource_id": "arp-summary",
+      "revision": 5,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 3,
+              "agent_ids": [],
+              "capabilities": [],
+              "order": 10
+            }
+          },
+          {
+            "project_id": "project-b",
+            "rule": {
+              "state": "default_on",
+              "resource_revision": 2,
+              "agent_ids": [],
+              "capabilities": []
+            }
+          },
+          {
+            "project_id": "project-legacy",
+            "rule": {
+              "state": "optional",
+              "resource_revision": 2,
+              "agent_ids": [],
+              "capabilities": []
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    },
+    {
+      "resource_id": "arp-mask",
+      "revision": 1,
+      "settings": {
+        "baseline": {
+          "state": "blocked"
+        },
+        "project_overrides": [
+          {
+            "project_id": "project-a",
+            "rule": {
+              "state": "required",
+              "resource_revision": 2,
+              "agent_ids": [
+                "agent-summary"
+              ],
+              "capabilities": [
+                "notes.summarize"
+              ],
+              "order": 20,
+              "tool_allowlist": [
+                "notes.export",
+                "notes.read"
+              ],
+              "required_host_capabilities": [
+                "egress_isolation"
+              ],
+              "required_steps": [
+                {
+                  "step_id": "mask-finish",
+                  "step_type": "redact_literals",
+                  "contract_revision": 1,
+                  "profile_id": "fixture-mask",
+                  "profile_revision": 1
+                }
+              ]
+            }
+          }
+        ],
+        "clear_emergency_disable_ids": []
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "profile_id": "fixture-mask",
+      "profile_revision": 1,
+      "project_id": "project-a",
+      "literals": [
+        "demo-token",
+        "demo-token-01"
+      ],
+      "profile_sha256": "c3b8ba975aa4e8c0e53240b5d714c546ba9fa7c9454048a7113269ce268827a0"
+    }
+  ],
+  "nodes": [
+    {
+      "node_id": "worker-old",
+      "mode": "self_managed",
+      "model_route": "external",
+      "approved_host_capabilities": []
+    },
+    {
+      "node_id": "worker-manifest-v1",
+      "mode": "self_managed",
+      "model_route": "external",
+      "approved_host_capabilities": [],
+      "agent_resource_capabilities": {
+        "manifest_versions": [
+          1
+        ],
+        "content_formats": [
+          "text/plain"
+        ],
+        "max_resolved_text_bytes": 131072
+      }
+    },
+    {
+      "node_id": "worker-load",
+      "mode": "self_managed",
+      "model_route": "external",
+      "approved_host_capabilities": [
+        "layered_load"
+      ],
+      "agent_resource_capabilities": {
+        "manifest_versions": [
+          1,
+          2
+        ],
+        "content_formats": [
+          "text/plain"
+        ],
+        "max_resolved_text_bytes": 131072,
+        "runtime_capabilities": [
+          "layered_load"
+        ]
+      }
+    },
+    {
+      "node_id": "worker-self-declared",
+      "mode": "self_managed",
+      "model_route": "external",
+      "approved_host_capabilities": [
+        "layered_load"
+      ],
+      "agent_resource_capabilities": {
+        "manifest_versions": [
+          1,
+          2
+        ],
+        "content_formats": [
+          "text/plain"
+        ],
+        "max_resolved_text_bytes": 131072,
+        "runtime_capabilities": [
+          "egress_isolation",
+          "gateway_tools_only",
+          "gateway_verified_finish",
+          "layered_load"
+        ]
+      }
+    },
+    {
+      "node_id": "worker-approved-mcp",
+      "mode": "self_managed",
+      "model_route": "external",
+      "approved_host_capabilities": [
+        "egress_isolation",
+        "gateway_tools_only",
+        "gateway_verified_finish",
+        "layered_load"
+      ],
+      "agent_resource_capabilities": {
+        "manifest_versions": [
+          1,
+          2
+        ],
+        "content_formats": [
+          "text/plain"
+        ],
+        "max_resolved_text_bytes": 131072,
+        "runtime_capabilities": [
+          "egress_isolation",
+          "gateway_tools_only",
+          "gateway_verified_finish",
+          "layered_load"
+        ]
+      }
+    },
+    {
+      "node_id": "worker-managed",
+      "mode": "managed",
+      "model_route": "gateway",
+      "approved_host_capabilities": [
+        "egress_isolation",
+        "gateway_tools_only",
+        "gateway_verified_finish",
+        "layered_load"
+      ],
+      "agent_resource_capabilities": {
+        "manifest_versions": [
+          1,
+          2
+        ],
+        "content_formats": [
+          "text/plain"
+        ],
+        "max_resolved_text_bytes": 131072,
+        "runtime_capabilities": [
+          "egress_isolation",
+          "gateway_tools_only",
+          "gateway_verified_finish",
+          "layered_load"
+        ]
+      }
+    }
+  ],
+  "resolution_cases": [
+    {
+      "name": "baseline-blocks-c",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-c",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "blocked",
+      "expected_included": false
+    },
+    {
+      "name": "new-project-inherits-baseline",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-new",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "blocked",
+      "expected_included": false
+    },
+    {
+      "name": "required-a",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-a",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "required",
+      "expected_included": true
+    },
+    {
+      "name": "optional-does-not-auto-enable",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "optional",
+      "expected_included": false
+    },
+    {
+      "name": "optional-allows-delegated-ref",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": true,
+      "expected_state": "optional",
+      "expected_included": true
+    },
+    {
+      "name": "optional-project-on",
+      "resource_id": "arp-summary",
+      "policy_revision": 1,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "on",
+      "delegated": false,
+      "expected_state": "optional",
+      "expected_included": true
+    },
+    {
+      "name": "default-on-inherits",
+      "resource_id": "arp-summary",
+      "policy_revision": 2,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "default_on",
+      "expected_included": true
+    },
+    {
+      "name": "project-off-wins-over-delegation",
+      "resource_id": "arp-summary",
+      "policy_revision": 2,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "off",
+      "delegated": true,
+      "expected_state": "default_on",
+      "expected_included": false
+    },
+    {
+      "name": "selector-both-match",
+      "resource_id": "arp-mask",
+      "policy_revision": 1,
+      "project_id": "project-a",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "required",
+      "expected_included": true
+    },
+    {
+      "name": "selector-agent-alone-insufficient",
+      "resource_id": "arp-mask",
+      "policy_revision": 1,
+      "project_id": "project-a",
+      "agent_id": "agent-summary",
+      "capability": "notes.review",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "blocked",
+      "expected_included": false
+    },
+    {
+      "name": "selector-capability-alone-insufficient",
+      "resource_id": "arp-mask",
+      "policy_revision": 1,
+      "project_id": "project-a",
+      "agent_id": "agent-review",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "blocked",
+      "expected_included": false
+    },
+    {
+      "name": "scope-outside-override",
+      "resource_id": "arp-mask",
+      "policy_revision": 1,
+      "project_id": "project-b",
+      "agent_id": "agent-summary",
+      "capability": "notes.summarize",
+      "selection": "inherit",
+      "delegated": false,
+      "expected_state": "blocked",
+      "expected_included": false
+    }
+  ],
+  "selection_history": [
+    {
+      "policy_revision": 2,
+      "state": "default_on",
+      "selection": "off",
+      "selection_version": 1
+    },
+    {
+      "policy_revision": 3,
+      "state": "blocked",
+      "selection": "inherit",
+      "selection_version": 2
+    },
+    {
+      "policy_revision": 4,
+      "state": "optional",
+      "selection": "inherit",
+      "selection_version": 2
+    }
+  ]
+}
