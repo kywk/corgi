@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Button, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, createAdminClient, describeAdminError } from './api';
 import type { AdminConnection, AdminSession, LoginRole } from './api';
-import { AgentResourcesPage } from './agent-resources';
+import { AgentResourcesPage } from './agent-resource-route';
 import { CompanyAgentsPage } from './company-agents';
 import { field, isIdentifier, TextField, useAdminAction } from './components';
 import { NodesPage } from './nodes';

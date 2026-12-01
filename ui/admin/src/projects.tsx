@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminActor, AdminClient, AdminGrant, AdminRequest, Policy, Project, Workspace } from './api';
-import { AgentResourcesPage } from './agent-resources';
+import { AgentResourcesPage } from './agent-resource-route';
 import type { ResourceAccess } from './agent-resources-api';
 import { TopbarTitle } from './workbench-shell';
 import { NavIcon } from './brand';
