@@ -196,6 +196,9 @@ func createProject(op *operation) (reply, error) {
 		return reply{}, errState
 	}
 	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
+	if err := op.initializeProjectResourcePolicy(p.ID); err != nil {
+		return reply{}, err
+	}
 	return respond(201, p), op.recordPolicy(p)
 }
 

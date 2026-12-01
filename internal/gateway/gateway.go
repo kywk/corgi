@@ -60,6 +60,9 @@ type AdminConfig struct {
 	BootstrapTokens  []BootstrapToken      `json:"bootstrap_tokens,omitempty"`
 	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
 	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
+
+	// Enable only after every entry point and worker gate can honor enforced Projects.
+	AgentResourcePolicyEnforcementEnabled bool `json:"agent_resource_policy_enforcement_enabled,omitempty"`
 }
 
 type Gateway struct {
@@ -80,6 +83,8 @@ type Gateway struct {
 	stop             context.CancelFunc
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
+
+	agentResourcePolicyEnforcementEnabled bool
 }
 
 //go:embed migrations/*.sql
@@ -170,6 +175,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
+		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
 	}
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
