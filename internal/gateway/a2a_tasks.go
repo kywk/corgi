@@ -212,6 +212,20 @@ func (op *operation) readA2ATask(scope []any, id string) (a2aTaskRecord, error) 
 	return scanA2ATask(op.row(a2aTaskSelect+` AND t.id=$5`, append(scope, id)...))
 }
 
+func (op *operation) a2aTaskView(t a2aTaskRecord, includeArtifacts bool) (a2aTask, error) {
+	if includeArtifacts && t.resultRef != "" {
+		state, err := op.task(t.id)
+		if err != nil {
+			return a2aTask{}, err
+		}
+		t.resultRef, err = op.taskResultReference(state)
+		if err != nil {
+			return a2aTask{}, err
+		}
+	}
+	return t.view(includeArtifacts), nil
+}
+
 func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTask, error) {
 	action := ""
 	if cancel {
@@ -242,7 +256,8 @@ func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTas
 			}
 			record.status, record.updatedAt, record.resultRef = updated.Status, updated.UpdatedAt, updated.ResultRef
 		}
-		return respond(200, record.view(true)), nil
+		view, err := op.a2aTaskView(record, true)
+		return respond(200, view), err
 	})
 	if err != nil {
 		return a2aTask{}, err
@@ -266,13 +281,17 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 		}
 		m, a := p.Message, g.a2a
 		if len(m.ReferenceTaskIDs) > 0 {
-			var count int
-			if err := op.row(`SELECT count(*)`+a2aScopedTasks+` AND t.id=ANY($5)`,
-				append(scope, pq.Array(m.ReferenceTaskIDs))...).Scan(&count); err != nil {
+			var count, blocked int
+			if err := op.row(`SELECT count(*),count(*) FILTER (WHERE `+taskResourcePolicyEmergency+`)`+
+				a2aScopedTasks+` AND t.id=ANY($5)`, append(scope, pq.Array(m.ReferenceTaskIDs))...).
+				Scan(&count, &blocked); err != nil {
 				return reply{}, err
 			}
 			if count != len(m.ReferenceTaskIDs) {
 				return reply{}, errNotFound
+			}
+			if blocked > 0 {
+				return reply{}, errResourcePolicyEmergencyDisabled
 			}
 		}
 		id := m.TaskID
@@ -299,7 +318,11 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 			return reply{}, err
 		}
 		record, err := op.readA2ATask(scope, id)
-		return respond(200, record.view(true)), err
+		if err != nil {
+			return reply{}, err
+		}
+		view, err := op.a2aTaskView(record, true)
+		return respond(200, view), err
 	})
 	if err != nil {
 		return a2aTask{}, err
@@ -324,7 +347,7 @@ func (op *operation) resumeA2ATask(scope []any, id, contextID, messageID string,
 		return err
 	}
 	op.setTaskScope(state)
-	return op.requeue(state.Task, input, "a2a/"+base64.RawURLEncoding.EncodeToString(tokenHash(messageID)))
+	return op.requeue(state, input, "a2a/"+base64.RawURLEncoding.EncodeToString(tokenHash(messageID)))
 }
 
 func (g *Gateway) waitA2ATask(r *http.Request, task a2aTask) (a2aTask, error) {

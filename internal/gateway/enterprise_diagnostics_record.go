@@ -8,11 +8,19 @@ type taskEventDetails struct {
 
 func (op *operation) checkAttemptPolicy(a attemptState, t taskState) error {
 	err := op.runningAttempt(a, t)
+	if err == nil {
+		err = op.checkTaskResourcePolicy(t)
+	}
+	if err == nil {
+		err = op.requireTaskResourcePolicyLoaded(a, t)
+	}
 	switch err {
 	case nil:
 		op.taskEvent.policyDecision = "policy_allowed"
 	case errPolicy:
 		op.recordTaskPolicyRevocation()
+	case errResourcePolicyEmergencyDisabled, errResourceRevoked, errResourcePolicyLoadRequired:
+		op.taskEvent.reason = err.Error()
 	}
 	return err
 }

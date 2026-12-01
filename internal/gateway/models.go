@@ -368,7 +368,10 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 			op.taskEvent.reason = modelUnknown
 		}
 		if policyErr != nil {
-			fault := policyErr.(*apiError)
+			var fault *apiError
+			if !errors.As(policyErr, &fault) {
+				return reply{}, policyErr
+			}
 			return respond(fault.status, map[string]*apiError{"error": fault}), nil
 		}
 		if observation.Status != modelSucceeded {

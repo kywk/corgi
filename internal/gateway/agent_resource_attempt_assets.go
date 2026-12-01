@@ -124,6 +124,9 @@ func getAttemptAgentResourceAttachment(op *operation) (reply, error) {
 		}
 		return reply{}, err
 	}
+	if err := op.checkTaskResourcePolicy(t); err != nil {
+		return reply{}, err
+	}
 	if err := validateAgentResourceBinaryHeaders(op.request); err != nil {
 		return reply{}, err
 	}
