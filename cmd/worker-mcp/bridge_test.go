@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -31,7 +32,7 @@ func TestStdioOneAttemptAndLostResponses(t *testing.T) {
 	f := &fixture{t: t, queued: true, loseClaim: true, loseResult: true, loseFinish: true}
 	cfg := testConfig(t, f, false)
 	c := newTestSession(t, cfg)
-	if names := c.tools(); !reflect.DeepEqual(names, []string{checkInName, claimName, statusName, callToolName, finishName}) {
+	if names := c.tools(); !reflect.DeepEqual(names, []string{checkInName, claimName, statusName, callToolName, finishName, resourcesLoadedName}) {
 		t.Fatalf("tools/list = %v", names)
 	}
 	c.rpc("tools/call", map[string]string{"name": "not-a-tool"}).wantRPCError(t, -32602)
@@ -288,6 +289,8 @@ func newTestSession(t *testing.T, cfg config) *testSession {
 	go func() {
 		defer close(lines)
 		scan := bufio.NewScanner(outReader)
+		// The stdio reply carries both the structured result and its JSON text.
+		scan.Buffer(make([]byte, 4096), 16<<20)
 		for scan.Scan() {
 			var reply testReply
 			if err := json.Unmarshal(scan.Bytes(), &reply); err != nil {
@@ -442,6 +445,7 @@ type fixture struct {
 	grants, consumes, domainCalls, resultCalls, resultWrites, finishCalls int
 	toolStarted                                                           chan struct{}
 	stored, finishBody, final                                             string
+	resources                                                             *fixtureResources
 }
 
 func (f *fixture) change(fn func()) {
@@ -518,22 +522,41 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 	switch r.URL.Path {
 	case nodePath + "/register":
 		var body struct {
-			Kind     string `json:"kind"`
-			Route    string `json:"model_route"`
-			Draining bool   `json:"draining"`
+			Kind      string          `json:"kind"`
+			Route     string          `json:"model_route"`
+			Draining  bool            `json:"draining"`
+			Resources json.RawMessage `json:"agent_resource_capabilities"`
 		}
 		f.decode(r, &body)
-		if body.Kind != "worker" || body.Route != "external" || !body.Draining {
+		if body.Kind != "worker" || body.Route != "external" || !body.Draining || body.Resources != nil {
 			f.t.Errorf("invalid register request %+v", body)
 		}
+		if f.resources != nil {
+			f.resources.accepted = nil
+		}
 		f.draining = body.Draining
-		return response(200, f.beat()), nil
+		return f.beatResponse(), nil
 	case nodePath + "/heartbeat":
 		var body struct {
-			Draining bool
-			Leases   []runtime.Lease
+			Draining  bool
+			Leases    []runtime.Lease
+			Resources *agentresources.Capabilities `json:"agent_resource_capabilities"`
 		}
 		f.decode(r, &body)
+		if body.Resources != nil {
+			if f.resources == nil {
+				f.t.Error("sent a resource capability to a legacy Gateway")
+				return backendError(400, invalidRequest), nil
+			}
+			f.resources.offers++
+			if len(body.Resources.PackageHosts) != 0 || len(body.Resources.ReadyPackages) != 0 {
+				f.t.Error("advertised package support from a text-only bridge")
+			}
+			f.resources.accepted = body.Resources
+			if f.resources.limit != 0 {
+				body.Resources.MaxResolvedTextBytes = min(body.Resources.MaxResolvedTextBytes, f.resources.limit)
+			}
+		}
 		f.draining = body.Draining
 		if len(body.Leases) > 0 && f.assigned && f.cancelReason == "" {
 			if len(body.Leases) != 1 || body.Leases[0] != f.work().Lease {
@@ -543,7 +566,7 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 				f.expiry = time.Now().UTC().Add(f.leaseTTL())
 			}
 		}
-		return response(200, f.beat()), nil
+		return f.beatResponse(), nil
 	case nodePath + "/claim":
 		var body map[string]string
 		f.decode(r, &body)
@@ -562,19 +585,26 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		return response(200, f.grant()), nil
 	case nodePath + "/attempts/attempt-test/finish":
 		return f.finish(r)
+	case nodePath + "/attempts/attempt-test/agent-resources/loaded":
+		return f.loaded(r)
 	default:
 		return nil, fmt.Errorf("unexpected Gateway request %s", r.URL.Path)
 	}
 }
 
 func (f *fixture) work() assignment {
-	return assignment{ModelRoute: "external", Assignment: runtime.Assignment{
+	a := assignment{ModelRoute: "external", Assignment: runtime.Assignment{
 		Lease:  runtime.Lease{AttemptID: wantAssignment, LeaseVersion: 41},
 		TaskID: "task-test", ProjectID: "project-test", WorkspaceID: "workspace-test", UserID: "user-test",
 		Capability: "notes.summarize", ExpiresAt: f.expiry, Input: json.RawMessage(`{"note_id":"welcome"}`),
 		Background: "notes", Tools: []string{wantTool, "notes.unbound"},
 		ResumeInput: json.RawMessage(`"resume"`), PriorResultRef: "results/prior",
 	}}
+	if f.resources != nil {
+		a.AgentResources = f.resources.manifest
+		a.Harness, a.DomainInstructions, a.Skills = "platform legacy", "project legacy", []string{"notes.format"}
+	}
+	return a
 }
 
 func (f *fixture) grant() runtime.ToolGrant {
@@ -598,8 +628,20 @@ func (f *fixture) beat() map[string]any {
 				"lease_version": a.LeaseVersion, "expires_at": a.ExpiresAt, "cancel_requested": true, "reason_code": f.cancelReason})
 		}
 	}
-	return map[string]any{"agent": map[string]string{"node_id": "node-test", "kind": "worker", "mode": "self_managed", "model_route": route},
+	agent := map[string]any{"node_id": "node-test", "kind": "worker", "mode": "self_managed", "model_route": route}
+	if f.resources != nil && f.resources.accepted != nil {
+		agent["agent_resource_capabilities"] = f.resources.accepted
+	}
+	return map[string]any{"agent": agent,
 		"assignments": assignments, "heartbeat_interval_seconds": 1, "lease_ttl_seconds": 10}
+}
+
+func (f *fixture) beatResponse() *http.Response {
+	resp := response(200, f.beat())
+	if f.resources != nil {
+		resp.Header.Set(agentresources.ProtocolHeader, "1")
+	}
+	return resp
 }
 
 func (f *fixture) claim(id string) (*http.Response, error) {
@@ -608,7 +650,7 @@ func (f *fixture) claim(id string) (*http.Response, error) {
 		if f.cancelReason != "" {
 			return backendError(409, staleLease), nil
 		}
-		return response(200, map[string]any{"assignment": f.work()}), nil
+		return f.assignmentResponse(), nil
 	}
 	if !f.queued || f.draining {
 		return response(204, nil), nil
@@ -622,7 +664,7 @@ func (f *fixture) claim(id string) (*http.Response, error) {
 		f.loseClaim = false
 		return nil, io.ErrUnexpectedEOF
 	}
-	return response(200, map[string]any{"assignment": f.work()}), nil
+	return f.assignmentResponse(), nil
 }
 
 func (f *fixture) leaseTTL() time.Duration {

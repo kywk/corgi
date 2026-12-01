@@ -72,7 +72,7 @@ func TestManagerReconcilesLostClaimAndCancelsAfterCleanup(t *testing.T) {
 		case "/register":
 			var report map[string]json.RawMessage
 			if err := json.NewDecoder(req.Body).Decode(&report); err != nil || string(report["ready_model_ids"]) != "[]" ||
-				report["kind"] != nil || report["model_route"] != nil || report["ready_models"] != nil {
+				report["kind"] != nil || report["model_route"] != nil || report["ready_models"] != nil || report["agent_resource_capabilities"] != nil {
 				t.Error("legacy node registration changed its wire format")
 			}
 			return respond(200, heartbeat{Assignments: []leaseStatus{orphan}, HeartbeatIntervalSeconds: 1})
@@ -103,10 +103,14 @@ func TestManagerReconcilesLostClaimAndCancelsAfterCleanup(t *testing.T) {
 			h := heartbeat{HeartbeatIntervalSeconds: 1}
 			if active {
 				var body struct {
-					Leases []Lease `json:"leases"`
+					Leases    []Lease         `json:"leases"`
+					Resources json.RawMessage `json:"agent_resource_capabilities"`
 				}
 				if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
 					t.Errorf("invalid heartbeat: %v", err)
+				}
+				if body.Resources != nil {
+					t.Error("advertised resources without the Gateway support header")
 				}
 				if runs.Load() > 0 && !shouldCancel.Load() {
 					if len(body.Leases) != 1 || body.Leases[0] != a.Lease {
@@ -197,7 +201,7 @@ func TestManagerVerifiesRegisteredRole(t *testing.T) {
 		if req.URL.Path != "/v1/nodes/node-1/register" {
 			t.Fatalf("node used %q with the wrong registered role", req.URL.Path)
 		}
-		return respond(200, heartbeat{Agent: nodeIdentity{"node-1", "manager", ModelRouteGateway}, HeartbeatIntervalSeconds: 1})
+		return respond(200, heartbeat{Agent: nodeHeartbeatAgent{nodeIdentity: nodeIdentity{"node-1", "manager", ModelRouteGateway}}, HeartbeatIntervalSeconds: 1})
 	})
 	manager, err := NewManager(node, func(context.Context, Assignment) (Outcome, error) {
 		t.Fatal("worker ran with the wrong registered role")

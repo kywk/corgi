@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 var resultReference = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,511}$`)
@@ -31,6 +33,8 @@ type Outcome struct {
 
 // Worker must honor cancellation and stop its resources before returning.
 // The Manager considers an attempt reclaimed only after the Worker returns.
+// For resource assignments, it verifies and acknowledges the manifest before
+// calling the Worker. The manifest supplies the effective text instructions.
 type Worker func(context.Context, Assignment) (Outcome, error)
 
 type ManagerConfig struct {
@@ -100,12 +104,14 @@ func validIDs(ids []string) bool {
 }
 
 type nodeSession struct {
-	manager        *Manager
-	attempts       map[Lease]*localAttempt
-	claimID        string
-	claimUncertain bool
-	heartbeatDue   time.Time
-	healthy        bool
+	manager              *Manager
+	attempts             map[Lease]*localAttempt
+	claimID              string
+	claimUncertain       bool
+	heartbeatDue         time.Time
+	healthy              bool
+	resourceProtocol     bool
+	resourceCapabilities *agentresources.Capabilities
 }
 
 type localAttempt struct {
@@ -117,8 +123,8 @@ type localAttempt struct {
 }
 
 type workerCompletion struct {
-	outcome    Outcome
-	modelError *directModelError
+	outcome      Outcome
+	controlError error
 }
 
 // Run registers, reconciles, and polls for assignments. Provision one live
@@ -232,18 +238,36 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
 	done := make(chan workerCompletion, 1)
 	s.attempts[assignment.Lease] = &localAttempt{guard: guard, done: done}
+	capabilities := s.resourceCapabilities
 	go func() {
 		if guard.ctx.Err() != nil {
 			done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
 			return
 		}
+		if assignment.AgentResources != nil {
+			if err := s.manager.client.loadAgentResources(guard.ctx, *assignment, capabilities, s.manager.config.PollInterval); err != nil {
+				if guard.ctx.Err() != nil {
+					done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
+					return
+				}
+				status := Failed
+				if hasCode(err, "stale_lease") || hasCode(err, "policy_denied") {
+					status = Cancelled
+				}
+				done <- workerCompletion{Outcome{Status: status}, err}
+				return
+			}
+		}
 		outcome, err := s.manager.worker(guard.ctx, *assignment)
 		var modelErr *directModelError
-		errors.As(err, &modelErr)
+		var controlErr error
+		if errors.As(err, &modelErr) {
+			controlErr = modelErr
+		}
 		if err != nil || !validOutcome(outcome) {
 			outcome = Outcome{Status: Failed}
 		}
-		done <- workerCompletion{outcome, modelErr}
+		done <- workerCompletion{outcome, controlErr}
 	}()
 	return nil
 }
@@ -271,7 +295,15 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 		}
 		leases = append(leases, lease)
 	}
-	h, err := s.manager.client.heartbeat(ctx, draining, s.manager.ready, leases)
+	readiness := s.manager.ready
+	if !draining && s.resourceProtocol && s.resourceCapabilities == nil {
+		readiness.AgentResourceCapabilities = textResourceCapabilities()
+	}
+	h, err := s.manager.client.heartbeat(ctx, draining, readiness, leases)
+	if readiness.AgentResourceCapabilities != nil && hasCode(err, "invalid_request") {
+		// A different Gateway instance may still be running the legacy API.
+		h, err = s.manager.client.heartbeat(ctx, draining, s.manager.ready, leases)
+	}
 	registered := false
 	if !draining && hasCode(err, "invalid_state") {
 		h, err = s.manager.client.register(ctx, s.manager.config, s.manager.ready)
@@ -300,7 +332,7 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 
 func (s *nodeSession) reconcile(h heartbeat) error {
 	m := s.manager
-	if m.config.ModelRoute != "" && h.Agent != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
+	if m.config.ModelRoute != "" && h.Agent.nodeIdentity != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
 		return errNodeIdentity
 	}
 	if h.HeartbeatIntervalSeconds <= 0 || h.HeartbeatIntervalSeconds > int64((1<<63-1)/time.Second) {
@@ -308,6 +340,11 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	}
 	s.heartbeatDue = time.Now().Add(time.Duration(h.HeartbeatIntervalSeconds) * time.Second)
 	s.healthy = true
+	s.resourceProtocol = h.resourceProtocol || s.resourceProtocol && h.Agent.AgentResourceCapabilities != nil
+	s.resourceCapabilities = nil
+	if s.resourceProtocol {
+		s.resourceCapabilities = h.Agent.AgentResourceCapabilities
+	}
 	remote := make(map[Lease]leaseStatus, len(h.Assignments))
 	for _, a := range h.Assignments {
 		remote[a.Lease] = a
@@ -351,8 +388,8 @@ func (s *nodeSession) collect() {
 			}
 			attempt.done = nil
 			attempt.outcome = outcome
-			if result.modelError != nil {
-				s.manager.report(result.modelError)
+			if result.controlError != nil {
+				s.manager.report(result.controlError)
 			}
 		default:
 		}

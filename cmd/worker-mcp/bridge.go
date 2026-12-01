@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -19,19 +20,27 @@ type bridge struct {
 	gateway gatewayClient
 	store   *journalStore
 
-	mu            sync.Mutex // serializes Gateway control and changes to the journal
-	heartbeats    sync.WaitGroup
-	state         journal
-	stateFailed   bool
-	ready         bool
-	interval      time.Duration
-	remoteRunning bool
-	guard         *leaseGuard
-	assignment    *assignment
-	tools         *boundTools
-	discovering   bool
-	storing       bool
-	activeCalls   map[string]bool
+	mu                          sync.Mutex // serializes Gateway control and changes to the journal
+	heartbeats                  sync.WaitGroup
+	state                       journal
+	stateFailed                 bool
+	checkInStarted              bool
+	ready                       bool
+	interval                    time.Duration
+	remoteRunning               bool
+	guard                       *leaseGuard
+	assignment                  *assignment
+	tools                       *boundTools
+	discovering                 bool
+	storing                     bool
+	activeCalls                 map[string]bool
+	resourceProtocol            bool
+	gatewayResourceCapabilities *agentresources.Capabilities
+	resourceOffer               *agentresources.Capabilities
+	resourceCapabilities        *agentresources.Capabilities
+	resourceReceipt             *agentresources.LoadReceipt
+	resourceFailure             string
+	resourceReportAttempts      int
 }
 
 func newBridge(parent context.Context, cfg config, store *journalStore, state journal) *bridge {
@@ -65,20 +74,19 @@ func (b *bridge) save() fault {
 	return reclaimPending
 }
 
-func (b *bridge) checkIn(ctx context.Context) (any, fault) {
+func (b *bridge) checkIn(ctx context.Context, offer *agentresources.Capabilities) (any, fault) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.stateFailed || b.storing {
 		return nil, reclaimPending
 	}
+	if b.checkInStarted && !sameResourceOffer(b.resourceOffer, offer) {
+		return nil, invalidState
+	}
 	if b.ready {
-		if !b.done() {
-			if code := b.pulse(ctx); code != "" {
-				return nil, code
-			}
-		}
 		return b.readiness(), ""
 	}
+	b.checkInStarted, b.resourceOffer = true, offer
 	beat, code := b.gateway.register(ctx, b.cfg.Capabilities)
 	if code == invalidRequest {
 		return nil, invalidState // A Gateway without the external registration contract.
@@ -94,17 +102,24 @@ func (b *bridge) checkIn(ctx context.Context) (any, fault) {
 		return nil, code
 	}
 	b.ready = true
-	if code := b.pulse(ctx); code != "" {
+	negotiated, code := b.negotiateResources(ctx, offer)
+	if code != "" {
 		b.ready = false
 		return nil, code
 	}
+	b.resourceCapabilities = negotiated
 	b.heartbeats.Add(1)
 	go b.heartbeatLoop(b.interval)
 	return b.readiness(), ""
 }
 
 func (b *bridge) readiness() any {
-	return map[string]any{"status": "ready", "node_id": b.cfg.NodeID, "contract_version": 1}
+	return struct {
+		Status                    string                       `json:"status"`
+		NodeID                    string                       `json:"node_id"`
+		ContractVersion           int                          `json:"contract_version"`
+		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
+	}{"ready", b.cfg.NodeID, 1, b.resourceCapabilities}
 }
 
 func (b *bridge) done() bool {
@@ -126,7 +141,9 @@ func (b *bridge) heartbeatLoop(interval time.Duration) {
 			b.mu.Unlock()
 			return
 		}
-		_ = b.pulse(b.ctx)
+		if code := b.pulse(b.ctx); code == "" && b.resourceFailure != "" {
+			_ = b.rejectResources(b.ctx)
+		}
 		interval = b.interval
 		b.mu.Unlock()
 		timer.Reset(interval)
@@ -142,6 +159,8 @@ func (b *bridge) checkBeat(beat nodeBeat) (*assignment, fault) {
 		return nil, gatewayUnavailable
 	}
 	b.interval = time.Duration(beat.Interval) * time.Second
+	b.resourceProtocol = beat.resourceProtocol
+	b.gatewayResourceCapabilities = beat.Agent.AgentResourceCapabilities
 	if len(beat.Assignments) == 0 {
 		return nil, ""
 	}
@@ -153,6 +172,10 @@ func (b *bridge) checkBeat(beat nodeBeat) (*assignment, fault) {
 }
 
 func (b *bridge) pulse(ctx context.Context) fault {
+	return b.pulseWithResources(ctx, nil)
+}
+
+func (b *bridge) pulseWithResources(ctx context.Context, offer *agentresources.Capabilities) fault {
 	if code := b.expire(); code != "" {
 		return code
 	}
@@ -160,7 +183,10 @@ func (b *bridge) pulse(ctx context.Context) fault {
 	if b.active() {
 		leases = []runtime.Lease{b.state.Lease.Lease}
 	}
-	beat, code := b.gateway.heartbeat(ctx, leases, !b.ready)
+	beat, code := b.gateway.heartbeat(ctx, leases, !b.ready, offer)
+	if offer != nil && code == invalidRequest {
+		beat, code = b.gateway.heartbeat(ctx, leases, !b.ready, nil)
+	}
 	if code != "" {
 		return code
 	}
@@ -210,6 +236,10 @@ func (b *bridge) observe(remote *assignment) fault {
 			return code
 		}
 		return invalidState
+	}
+	if b.state.Offered && b.assignment != nil && b.assignment.AgentResources != nil &&
+		!b.effectiveResources().Supports(b.assignment.ProjectID, b.assignment.AgentResources) {
+		return b.stopWork("policy_revoked")
 	}
 	if b.state.Lease.ExpiresAt.Equal(remote.ExpiresAt) {
 		return ""
@@ -270,16 +300,18 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 	if b.stateFailed {
 		return nil, reclaimPending
 	}
-	if !b.ready || b.state.Finish != nil {
+	if !b.ready || b.state.Finish != nil && b.resourceFailure == "" {
 		return nil, invalidState
 	}
 	if b.state.Empty {
 		return map[string]string{"status": "empty"}, ""
 	}
-	if code := b.pulse(ctx); code != "" {
-		return nil, code
+	if !b.done() {
+		if code := b.pulse(ctx); code != "" {
+			return nil, code
+		}
 	}
-	if b.state.StopReason != "" {
+	if b.state.StopReason != "" && b.resourceFailure == "" {
 		return nil, staleLease
 	}
 	if b.assignment == nil {
@@ -289,6 +321,9 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		if b.state.Empty {
 			return map[string]string{"status": "empty"}, ""
 		}
+	}
+	if b.resourceFailure != "" {
+		return nil, b.rejectResources(ctx)
 	}
 	if code := b.prepareAssignment(ctx); code != "" {
 		return nil, code
@@ -303,11 +338,15 @@ func (b *bridge) claim(ctx context.Context) (any, fault) {
 		}
 	}
 	a := b.assignment
+	harness, domain := a.Harness, a.DomainInstructions
+	if a.AgentResources != nil {
+		harness, domain = "", ""
+	}
 	return map[string]any{"status": "assigned", "assignment": publicAssignment{
 		TaskID: a.TaskID, AttemptID: a.AttemptID, ExpiresAt: b.state.Lease.ExpiresAt,
 		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, AgentID: a.AgentID, Capability: a.Capability, Input: a.Input,
 		Background: a.Background, Tools: b.tools.specs, ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
-		Harness: a.Harness, DomainInstructions: a.DomainInstructions, Skills: a.Skills,
+		Harness: harness, DomainInstructions: domain, Skills: a.Skills, AgentResources: a.deliveredResources,
 	}}, ""
 }
 
@@ -334,6 +373,7 @@ func (b *bridge) acquire(ctx context.Context) fault {
 		return invalidState
 	}
 	b.assignment = a
+	b.resourceFailure = a.AgentResourceLoadError(b.effectiveResources())
 	return b.recordLease(*a)
 }
 
@@ -366,21 +406,22 @@ func (b *bridge) prepareAssignment(ctx context.Context) fault {
 }
 
 type publicAssignment struct {
-	TaskID             string          `json:"task_id"`
-	AttemptID          string          `json:"attempt_id"`
-	ExpiresAt          time.Time       `json:"expires_at"`
-	ProjectID          string          `json:"project_id"`
-	WorkspaceID        string          `json:"workspace_id"`
-	AgentID            string          `json:"agent_id,omitempty"`
-	Capability         string          `json:"capability"`
-	Input              json.RawMessage `json:"input"`
-	Background         string          `json:"background"`
-	Tools              []toolSpec      `json:"tools"`
-	ResumeInput        json.RawMessage `json:"resume_input,omitempty"`
-	PriorResultRef     string          `json:"prior_result_ref,omitempty"`
-	Harness            string          `json:"harness,omitempty"`
-	DomainInstructions string          `json:"domain_instructions,omitempty"`
-	Skills             []string        `json:"skills,omitempty"`
+	TaskID             string             `json:"task_id"`
+	AttemptID          string             `json:"attempt_id"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	ProjectID          string             `json:"project_id"`
+	WorkspaceID        string             `json:"workspace_id"`
+	AgentID            string             `json:"agent_id,omitempty"`
+	Capability         string             `json:"capability"`
+	Input              json.RawMessage    `json:"input"`
+	Background         string             `json:"background"`
+	Tools              []toolSpec         `json:"tools"`
+	ResumeInput        json.RawMessage    `json:"resume_input,omitempty"`
+	PriorResultRef     string             `json:"prior_result_ref,omitempty"`
+	Harness            string             `json:"harness,omitempty"`
+	DomainInstructions string             `json:"domain_instructions,omitempty"`
+	Skills             []string           `json:"skills,omitempty"`
+	AgentResources     *deliveredManifest `json:"agent_resources,omitempty"`
 }
 
 func (b *bridge) ownedAttempt(id string) fault {
