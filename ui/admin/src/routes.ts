@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope } from './api';
 
-export type AdminPage = 'overview' | 'projects' | 'company-agents' | 'release-inbox' | 'nodes' | 'tasks' | 'workflows' | 'audit' | 'costs' | 'scope';
+export type AdminPage = 'overview' | 'projects' | 'company-agents' | 'agent-resources' | 'release-inbox' | 'nodes' | 'tasks' | 'workflows' | 'audit' | 'costs' | 'scope';
 export interface AdminRoute {
   page: AdminPage;
   isEntry: boolean;
@@ -41,7 +41,7 @@ export function useRoute(): AdminRoute {
   const selectingAgent = (page === 'company-agents' && !id) ||
     (page === 'projects' && id && detail === 'agents' && workspace);
   return {
-    page: page === 'overview' || page === 'company-agents' || page === 'release-inbox' || page === 'nodes' || page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'costs' || page === 'scope'
+    page: page === 'overview' || page === 'company-agents' || page === 'agent-resources' || page === 'release-inbox' || page === 'nodes' || page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'costs' || page === 'scope'
       ? page : page ? 'projects' : 'scope',
     isEntry: hash === '', id, detail, query,
     scope: { project_id: query.get('project_id') || undefined, workspace_id: workspace },
@@ -51,6 +51,10 @@ export function useRoute(): AdminRoute {
 
 export function projectHref(projectId: string, detail?: string, workspaceId?: string) {
   return adminHref('projects', { id: projectId, detail, query: { workspace_id: workspaceId } });
+}
+
+export function agentResourcesHref(projectId?: string, query?: Record<string, string | undefined>) {
+  return projectId ? adminHref('projects', { id: projectId, detail: 'agent-resources', query }) : adminHref('agent-resources', { query });
 }
 
 // Selection keeps the existing assignment route; the catalog's path ID still opens release history.
