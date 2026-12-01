@@ -125,6 +125,7 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.projectRoutes()
 	g.companyAgentRoutes()
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResources)
 	g.evaluationRoutes()
 	g.taskRoutes()
 	g.workflowRoutes()
@@ -157,6 +158,11 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 			if !errors.As(err, &fault) {
 				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
 				fault = errInternal
+			}
+			var resourceProblem *agentResourceError
+			if errors.As(err, &resourceProblem) {
+				writeReply(w, respond(fault.status, map[string]*agentResourceError{"error": resourceProblem}))
+				return
 			}
 			writeError(w, fault)
 			return
