@@ -646,10 +646,11 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 			AND ($3='' OR t.id=$3) AND v.policy->'resource_pools' ? $4
 			AND ($8 OR t.workspace_id=ANY($9))
 			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$10)
-			AND (t.agent_snapshot IS NULL OR NOT t.agent_snapshot ? 'agent_resources')
+			AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $11)
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
-			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs), node.ModelRoute)
+			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs), node.ModelRoute,
+			node.AgentResourceCapabilities != nil)
 		if err != nil {
 			return "", 0, err
 		}

@@ -50,6 +50,302 @@
     }
   ],
   "paths": {
+    "/v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "$ref": "#/components/parameters/AttemptId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "以作用中的租約回報已下發 manifest 的載入結果",
+        "operationId": "reportAgentResourcesLoaded",
+        "x-corgi-implementation-batch": "B3",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourceLoadedRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+      "AgentResourceError400": {
+        "description": "欄位、格式或查詢參數無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "invalid_request"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError401": {
+        "description": "管理或節點憑證無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError403": {
+        "description": "角色、具名身分或已生效政策拒絕。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "forbidden",
+                            "policy_denied"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError404": {
+        "description": "目標、固定版本或資產查無或不可見。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError409": {
+        "description": "版本、狀態、冪等、作用中租約或內容與目前資料不符。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "version_conflict",
+                            "invalid_state",
+                            "idempotency_conflict",
+                            "stale_lease",
+                            "resource_reference_conflict",
+                            "resource_archived",
+                            "resource_revoked",
+                            "resource_digest_mismatch",
+                            "resource_attachment_missing"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError500": {
+        "description": "Gateway 內部錯誤。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "internal_error"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+          "200": {
+            "description": "以作用中的租約回報已下發 manifest 的載入結果",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceLoadedReceipt"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
     "/v1/admin/agent-resources/{resource_id}/usage": {
       "parameters": [
         {
@@ -7370,6 +7666,134 @@
       }
     },
     "schemas": {
+      "AgentResourceLoadedReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "attempt_id",
+          "event_id",
+          "manifest_sha256",
+          "status",
+          "reported_at"
+        ],
+        "properties": {
+          "attempt_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "event_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "failed"
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "digest_mismatch",
+              "asset_unavailable",
+              "unsupported_format",
+              "package_not_ready",
+              "load_failed"
+            ]
+          },
+          "reported_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "if": {
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "failed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "error_code"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "error_code"
+            ]
+          }
+        }
+      },
+      "AgentResourceLoadedRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lease_version",
+          "event_id",
+          "manifest_sha256",
+          "status"
+        ],
+        "properties": {
+          "lease_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "event_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "loaded",
+              "failed"
+            ]
+          },
+          "error_code": {
+            "type": "string",
+            "enum": [
+              "digest_mismatch",
+              "asset_unavailable",
+              "unsupported_format",
+              "package_not_ready",
+              "load_failed"
+            ]
+          }
+        },
+        "if": {
+          "required": [
+            "status"
+          ],
+          "properties": {
+            "status": {
+              "const": "failed"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "error_code"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "error_code"
+            ]
+          }
+        }
+      },
       "AgentResourceDelegation": {
         "type": "object",
         "additionalProperties": false,
