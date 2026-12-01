@@ -1,5 +1,8 @@
 import { AdminError, describeAdminError, json } from './api';
 import type { AdminActor, AdminGrant, AdminRequest, AdminRole, AdminScope } from './api';
+import { downloadPackageAttachment, resourcePackageAPI, selectedPackageFiles } from './agent-resource-package-api';
+import type { PackageDownload } from './agent-resource-package-api';
+import type { PackageFiles, ResourcePackage } from './agent-resource-package';
 import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
 
 export type ResourceKind = 'harness' | 'skill';
@@ -13,6 +16,8 @@ export interface ResourceSettings {
   content_format: 'text/plain';
   text_body: string;
   required_tools: string[];
+  package?: ResourcePackage;
+  [downloadPackageAttachment]?: PackageDownload;
 }
 
 interface ResourceEvent {
@@ -101,6 +106,7 @@ export interface ResourceFilters {
 export interface ResourceEdit {
   settings: ResourceSettings;
   change_reason_code: string;
+  [selectedPackageFiles]?: PackageFiles;
 }
 
 const readers: readonly AdminRole[] = ['auditor', 'operator'];
@@ -116,7 +122,7 @@ export function canBrowseProjectResources(grants: AdminGrant[]) {
 }
 
 const settingsLabels = {
-  name: '名稱', slug: 'Slug', description: '用途', required_tools: '必要工具', text_body: '正文',
+  name: '名稱', slug: 'Slug', description: '用途', required_tools: '必要工具', text_body: '正文', package: 'Skill 套件',
 };
 export const resourceFields = Object.keys(settingsLabels) as (keyof typeof settingsLabels)[];
 export const resourceFieldLabel = (field: keyof typeof settingsLabels) => settingsLabels[field];
@@ -134,6 +140,8 @@ const resourceErrors: Record<string, string> = {
   resource_archived: '資源已封存。',
   resource_revoked: '此版本已撤銷。',
   resource_content_too_large: '內容超出位元組上限。',
+  resource_digest_mismatch: 'SHA-256 或位元組數與清單不符。請核對套件清單及原始檔案。',
+  resource_attachment_missing: '附件尚未驗證。請上傳這版草稿所宣告的原始檔案。',
 };
 
 export function resourceProblemText({ code, field, limit_bytes, actual_bytes }: ResourceProblem) {
@@ -150,7 +158,8 @@ export function describeResourceError(error: unknown) {
 }
 
 export function resourceNeedsReload(error: unknown) {
-  return error instanceof AdminError && (error.status === 409 || error.status === 403 || error.status === 404);
+  return error instanceof AdminError && (error.status === 403 || error.status === 404 ||
+    error.status === 409 && error.code !== 'resource_digest_mismatch' && error.code !== 'resource_attachment_missing');
 }
 
 export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
@@ -158,7 +167,9 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
   const collection = `${scope}/agent-resources`;
   const resource = (id: string) => `${collection}/${encodeURIComponent(id)}`;
   const draft = (id: string) => `${resource(id)}/draft`;
+  const packages = resourcePackageAPI(request, resource);
   return {
+    packages,
     async governance(signal: AbortSignal) {
       return (await request<{ enabled: boolean }>(`${scope}/release-governance`, { signal })).enabled;
     },
@@ -170,8 +181,12 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
       return request<{ resources: AgentResource[]; next_cursor?: string }>(`${collection}${query.size ? `?${query}` : ''}`, { signal });
     },
     get: (id: string, signal: AbortSignal) => request<AgentResource>(resource(id), { signal }),
-    create: (kind: ResourceKind, edit: ResourceEdit, idempotency_key: string) =>
-      request<{ resource: AgentResource; draft: ResourceDraft }>(collection, json('POST', { kind, ...edit, idempotency_key })),
+    async create(kind: ResourceKind, edit: ResourceEdit, idempotency_key: string) {
+      const result = await request<{ resource: AgentResource; draft: ResourceDraft }>(
+        collection, json('POST', { kind, ...edit, idempotency_key }));
+      packages.keepFiles(result.draft.resource_id, result.draft.settings.package, edit[selectedPackageFiles]);
+      return result;
+    },
     async draft(id: string, signal: AbortSignal) {
       try {
         return await request<ResourceDraft>(draft(id), { signal });
@@ -180,8 +195,11 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
         throw error;
       }
     },
-    save: (id: string, base_revision: number, expected_draft_version: number, edit: ResourceEdit) =>
-      request<ResourceDraft>(draft(id), json('PUT', { base_revision, expected_draft_version, ...edit })),
+    async save(id: string, base_revision: number, expected_draft_version: number, edit: ResourceEdit) {
+      const saved = await request<ResourceDraft>(draft(id), json('PUT', { base_revision, expected_draft_version, ...edit }));
+      packages.keepFiles(id, saved.settings.package, edit[selectedPackageFiles]);
+      return saved;
+    },
     preflight: (id: string, expected_draft_version: number) =>
       request<ResourcePreflight>(`${draft(id)}/preflight`, json('POST', { expected_draft_version })),
     review: (id: string, decision: 'approve' | 'reject', expected_draft_version: number, preflight_id: string) =>
@@ -191,8 +209,9 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
     versions: (id: string, before: number | undefined, signal: AbortSignal) =>
       request<{ versions: ResourceVersion[]; next_before_revision?: number }>(
         `${resource(id)}/versions${before ? `?before_revision=${before}` : ''}`, { signal }),
-    version: (id: string, revision: number, signal: AbortSignal) =>
-      request<ResourceVersion>(`${resource(id)}/versions/${revision}`, { signal }),
+    async version(id: string, revision: number, signal: AbortSignal) {
+      return packages.withDownload(await request<ResourceVersion>(`${resource(id)}/versions/${revision}`, { signal }));
+    },
     archive: (id: string, change_reason_code: string, idempotency_key: string) =>
       request<AgentResource>(`${resource(id)}/archive`, json('POST', { change_reason_code, idempotency_key })),
   };

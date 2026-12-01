@@ -280,7 +280,7 @@ export function createAdminClient(onUnauthorized: () => void) {
   async function request<T>(path: string, options: RequestInit = {}, read = (response: Response): Promise<T> => response.json()): Promise<T> {
     const generation = sessionGeneration;
     const headers = new Headers(options.headers);
-    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (options.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     if (projectAdminKey && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${projectAdminKey}`);
     const response = await fetch(`./v1/admin${path}`, {
       ...options,
