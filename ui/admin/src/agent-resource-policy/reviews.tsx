@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
 import { DateTime, Panel, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
@@ -97,6 +97,7 @@ export function PolicyPagination<T extends string | number>({ cursor, next, onPa
 }
 
 export function PolicyHistory({ api, projects }: { api: ResourcePolicyAPI; projects: ProjectOption[] }) {
+  const detailId = useId();
   const [before, setBefore] = useState(0);
   const [selection, setSelection] = useState<number>();
   const read = useAdminRead(useCallback(signal => api.history(before || undefined, signal), [api, before]));
@@ -106,19 +107,19 @@ export function PolicyHistory({ api, projects }: { api: ResourcePolicyAPI; proje
     <div className="ag-stack">
       <PolicyReadFeedback read={read} label="政策版本紀錄" />
       {read.data?.revisions.length ? <DataTable className="policy-table" caption="政策版本紀錄">
-        <thead><tr><th scope="col">政策</th><th scope="col">平台基準</th><th scope="col">發布者／時間</th><th scope="col">覆核／原因</th></tr></thead>
+        <thead><tr><th scope="col">政策</th><th scope="col">平台基準</th><th scope="col">發布時間</th><th scope="col">覆核／原因</th></tr></thead>
         <tbody>{read.data.revisions.map(row => <tr key={row.revision}>
-          <th scope="row"><Button compact variant="quiet" aria-expanded={selection === row.revision} onClick={() => {
+          <th scope="row"><Button compact variant="quiet" aria-expanded={selection === row.revision}
+            aria-controls={selection === row.revision ? detailId : undefined} onClick={() => {
             setSelection(value => value === row.revision ? undefined : row.revision);
           }}>政策 v{row.revision}</Button>{row.settings.project_overrides.length ?
             <span className="admin-subline">{row.settings.project_overrides.length} 個 Project 例外</span> : null}</th>
           <td><RuleSummary rule={row.settings.baseline} /></td>
-          <td>{row.published_by?.id ?? '—'}{row.author && row.author.id !== row.published_by?.id ?
-            <span className="admin-subline">作者 {row.author.id}</span> : null}{row.published_at ? <span className="admin-subline"><DateTime value={row.published_at} /></span> : null}</td>
-          <td>{row.review?.actor.id ?? '—'}{row.reason ? <span className="admin-subline">{row.reason}</span> : null}</td>
+          <td>{row.published_at ? <DateTime value={row.published_at} /> : '—'}</td>
+          <td>{row.review?.decision === 'approved' ? '已核准' : '—'}{row.reason ? <span className="admin-subline">{row.reason}</span> : null}</td>
         </tr>)}</tbody>
       </DataTable> : read.data ? <EmptyState title="尚未發布政策" heading="h3" /> : null}
-      {selected ? <section className="ag-stack policy-baseline" aria-label={`政策 v${selected.revision} 的設定`}>
+      {selected ? <section id={detailId} className="ag-stack policy-baseline" aria-label={`政策 v${selected.revision} 的設定`}>
         <h4>政策 v{selected.revision} 的設定</h4>
         <p className="ag-hint">{selected.previous_revision ? `前一版 v${selected.previous_revision}` : '首個發布版'}</p>
         <dl className="ag-stack">
@@ -126,6 +127,9 @@ export function PolicyHistory({ api, projects }: { api: ResourcePolicyAPI; proje
           {selected.settings.project_overrides.map(({ project_id, rule }) => <div key={project_id}>
             <dt>{names.get(project_id) ?? project_id}</dt><dd><RuleSummary rule={rule} /></dd>
           </div>)}
+          {selected.author ? <div><dt>作者</dt><dd><code>{selected.author.id}</code></dd></div> : null}
+          {selected.review ? <div><dt>覆核者</dt><dd><code>{selected.review.actor.id}</code></dd></div> : null}
+          {selected.published_by ? <div><dt>發布者</dt><dd><code>{selected.published_by.id}</code></dd></div> : null}
         </dl>
       </section> : null}
       <PolicyPagination cursor={before} next={read.data?.next_before_revision} onPage={value => { setSelection(undefined); setBefore(value); }} />

@@ -176,7 +176,9 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 			return "", errConflict
 		}
 		op.event.TaskID = existingID
-		if err := op.checkTaskResourcePolicyByID(existingID); err != nil {
+		// A completed v1 submission keeps its receipt after a version
+		// revocation. The emergency policy fence also covers replays.
+		if err := op.checkTaskResourcePolicyByID(existingID); err != nil && !errors.Is(err, errResourceRevoked) {
 			return "", err
 		}
 		return existingID, nil

@@ -199,3 +199,5 @@ PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` �
 ## Harness 與 Skill 管理
 
 [分批實作與上線驗收](../requirements/agent-resources/implementation.md)
+
+[平台資源政策規格](../requirements/agent-resource-policy/spec.md) · [交付與驗收紀錄](../requirements/agent-resource-policy/acceptance.md) · [部署與操作](../guides/agent-resource-policy.md)

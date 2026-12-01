@@ -44,16 +44,15 @@
 BEGIN;
 SELECT pg_advisory_xact_lock(741409, 1);
 
-INSERT INTO gateway_agent_resource_redaction_profiles
-  (profile_id, profile_revision, profile_sha256, literals)
+INSERT INTO gateway_agent_resource_policy_step_profiles
+  (profile_id, profile_revision, project_id, sha256)
 VALUES
-  ('p5-qa-redact', 1,
-   'f790db0645b9a5946da5818bcbc632f8c9b32359fccd698faa62cb05f092b142',
-   ARRAY['p5-fixture-secret']);
+  ('p5-qa-redact', 1, 'p5-qa',
+   'f790db0645b9a5946da5818bcbc632f8c9b32359fccd698faa62cb05f092b142');
 
-INSERT INTO gateway_agent_resource_redaction_profile_approvals
-  (project_id, profile_id, profile_revision, approved_at)
-VALUES ('p5-qa', 'p5-qa-redact', 1, CURRENT_TIMESTAMP);
+INSERT INTO gateway_agent_resource_redaction_profiles
+  (profile_id, profile_revision, literals)
+VALUES ('p5-qa-redact', 1, ARRAY['p5-fixture-secret']);
 COMMIT;
 ```
 

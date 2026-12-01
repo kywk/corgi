@@ -4,18 +4,15 @@ import argparse
 import json
 import os
 import re
-import subprocess
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-import enterprise_oidc_fixture as oidc_fixture
 from enterprise_ea8 import button, call, link, press, sign_in, textbox
+from enterprise_oidc_fixture import local_gateway
 
 
 WIDTHS = (1280, 1440)
@@ -23,26 +20,6 @@ PROJECTS_ENTRY = "#projects?all=1"
 RESOURCE_LIBRARY = "/admin/agent-resources"
 RULE_LABELS = {"required": "強制啟用", "optional": "可選用"}
 SELECTION_LABELS = {"on": "整案啟用", "off": "整案停用", "inherit": "繼承"}
-
-
-@contextmanager
-def policy_gateway(binary, admin_dir, database_url, project):
-    def launch_gateway(command, *, env):
-        # EA8 grants only workspace qa. Widen this fixture account to Project A for the library.
-        config = json.loads(env["GATEWAY_ADMIN_CONFIG"])
-        config["oidc"]["group_grants"]["project"] = [
-            {"role": "project_admin", "scope": {"project_id": project}},
-        ]
-        return subprocess.Popen(command, env={**env, "GATEWAY_ADMIN_CONFIG": json.dumps(config)})
-
-    processes = SimpleNamespace(run=subprocess.run, check_output=subprocess.check_output, Popen=launch_gateway)
-    with ExitStack() as lifetime:
-        with patch.object(oidc_fixture, "subprocess", processes):
-            gateway = lifetime.enter_context(oidc_fixture.local_gateway(
-                binary, admin_dir, database_url, project,
-                extra_admin={"agent_resource_policy_enforcement_enabled": True},
-            ))
-        yield gateway
 
 
 def seed_resource(context, base, collection, *, run_id, slug, name, kind, revisions=1):
@@ -71,7 +48,7 @@ def seed_resource(context, base, collection, *, run_id, slug, name, kind, revisi
     return resource_id
 
 
-def open_page(lifetime, browser, base, width, faults):
+def open_page(lifetime, browser, base, width, faults, admin_requests):
     context = lifetime.enter_context(browser.new_context(viewport={"width": width, "height": 900}))
     page = context.new_page()
     page.set_default_timeout(10000)
@@ -79,10 +56,11 @@ def open_page(lifetime, browser, base, width, faults):
 
     def check_request(request):
         url = urlsplit(request.url)
-        if "/v1/" in url.path and (url.netloc != gateway.netloc or
-                                  not url.path.startswith(gateway.path + "v1/admin/") or
-                                  request.header_value("authorization")):
-            faults.append(f"API request outside the cookie-authenticated admin route: {url.path}")
+        if "/v1/" in url.path:
+            if url.netloc != gateway.netloc or not url.path.startswith(gateway.path + "v1/admin/"):
+                faults.append(f"API request outside the admin route: {url.path}")
+            else:
+                admin_requests.append(request)
 
     page.on("request", check_request)
     page.on("pageerror", lambda _: faults.append("Unexpected JavaScript error"))
@@ -138,7 +116,7 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
         press(button(form, "新增例外"))
         rule = form.get_by_role("group", name=f"{project_name} 的規則", exact=True)
         rule.get_by_role("radio", name=re.compile(r"^" + RULE_LABELS[state])).check()
-        rule.get_by_label("固定資源版本", exact=True).select_option(str(pin))
+        rule.get_by_role("combobox", name="固定資源版本", exact=True).select_option(str(pin))
 
     textbox(form, "變更原因代碼").fill("p5_policy_scope")
     draft = submit(author, base, "PUT", path + "/draft", button(form, "儲存政策草稿"))
@@ -178,7 +156,10 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
     assert published["review"]["actor"]["id"] == actors[1]
     expect(scope.get_by_text("生效政策 v1", exact=True)).to_be_visible()
     history = author.get_by_role("table", name="政策版本紀錄", exact=True)
-    expect(history.get_by_role("row").filter(has=button(author, "政策 v1"))).to_contain_text(actors[1])
+    expect(history).not_to_contain_text(actors[1])
+    press(button(history, "政策 v1"))
+    expect(author.get_by_role("region", name="政策 v1 的設定", exact=True)).to_contain_text(actors[1])
+    press(button(history, "政策 v1"))
 
 
 def effective_table(page):
@@ -193,8 +174,8 @@ def verify_platform_scope(author, project_name, other_name, harness_name, other_
     scope = author.get_by_role("table", name="可見 Project 設定範圍", exact=True)
     required = resource_row(scope, project_name)
     optional = resource_row(scope, other_name)
-    expect(required).to_contain_text("強制啟用 資源 v1")
-    expect(optional).to_contain_text("可選用 資源 v2")
+    expect(required.get_by_role("cell", name="強制啟用 資源 v1", exact=True)).to_be_visible()
+    expect(optional.get_by_role("cell", name="可選用 資源 v2", exact=True)).to_be_visible()
 
     author.get_by_label("政策狀態", exact=True).select_option("required")
     expect(required).to_be_visible()
@@ -214,7 +195,7 @@ def verify_platform_scope(author, project_name, other_name, harness_name, other_
 def set_selection(page, base, path, name, selection):
     press(button(page, f"調整選擇 · {name}"))
     form = page.get_by_role("form", name=f"調整「{name}」的 Project 選擇", exact=True)
-    form.get_by_label("套用方式", exact=True).select_option(selection)
+    form.get_by_role("combobox", name="套用方式", exact=True).select_option(selection)
     textbox(form, "變更原因代碼").fill(f"p5_selection_{selection}")
     result = submit(page, base, "PUT", path, button(form, "儲存 Project 選擇"))
     assert result["selection"] == selection
@@ -296,8 +277,11 @@ def run(browser, base, run_id, project, evidence):
     own_resource, other_resource = f"P5 自有 Skill A {run_id}", f"P5 自有 Skill B {run_id}"
     for width in WIDTHS:
         faults = []
+        admin_requests = []
         with ExitStack() as lifetime:
-            author, reviewer, manager = (open_page(lifetime, browser, base, width, faults) for _ in range(3))
+            author, reviewer, manager = (
+                open_page(lifetime, browser, base, width, faults, admin_requests) for _ in range(3)
+            )
             author_id = sign_in(author, base, "platform", PROJECTS_ENTRY)
             reviewer_id = sign_in(reviewer, base, "reviewer", PROJECTS_ENTRY)
             if width == WIDTHS[0]:
@@ -315,7 +299,8 @@ def run(browser, base, run_id, project, evidence):
                 ("project_admin", {"project_id": project}),
             ]
 
-            harness_name, skill_name = f"P5 摘要 Harness {width}", f"P5 可選 Skill {width}"
+            harness_name = f"P5 摘要 Harness {width} {run_id}"
+            skill_name = f"P5 可選 Skill {width} {run_id}"
             harness_id = seed_resource(author.context, base, RESOURCE_LIBRARY, run_id=run_id,
                                        slug=f"p5-summary-{width}", name=harness_name, kind="harness", revisions=2)
             skill_id = seed_resource(author.context, base, RESOURCE_LIBRARY, run_id=run_id,
@@ -330,6 +315,9 @@ def run(browser, base, run_id, project, evidence):
             ], actors=actors)
             verify_project(manager, base, project, other, other_name, (harness_id, harness_name), (skill_id, skill_name),
                            own_resource, other_resource, evidence)
+            assert all(not request.header_value("authorization") for request in tuple(admin_requests)), (
+                "Admin UI requests must use the session cookie instead of an Authorization header"
+            )
             assert not faults, "; ".join(faults)
         print(f"P5 {width}px · Harness {harness_id} 政策 v1／資源 v1（A 強制）與 v2（B 可選）；"
               f"Skill {skill_id} 政策 v1／資源 v1（啟用、停用、繼承）；覆核、鎖定與清單隔離通過。", flush=True)
@@ -355,7 +343,8 @@ def main():
     expect.set_options(timeout=10000)
     run_id = f"p5-{uuid4().hex[:10]}"
     project = f"{run_id}-a"
-    with policy_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project,
+                       extra_admin={"agent_resource_policy_enforcement_enabled": True}, project_wide=True) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             run(browser, base, run_id, project, args.evidence_dir)
             print(f"P5 real Gateway browser acceptance passed (/corgi/, Chromium {browser.version}, {run_id}).")
