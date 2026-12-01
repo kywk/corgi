@@ -4,6 +4,8 @@ Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 
 
 外部 Agent 向 Corgi 領件見[外部 Worker MCP v1](worker-mcp-v1.md)。Harness 與 Skill 的能力協商、manifest 和載入回報見 [Agent 資源 v1](agent-resources-v1.md#外部-worker-mcp)。
 
+受管 Project 的工具簽發及消費另外採用資源政策的有效交集與租約檢查。[runtime v2 工具與必要步驟](agent-resource-runtime-v2.md#gateway-工具與必要步驟)
+
 ## 部署設定
 
 在 `cmd/node` 的 `node.json` 中，將 `mcp` 加到需要使用 MCP 的 Project。以下範例將 Gateway 的 `notes.read` 導向 MCP 伺服器的 `notes.read`，模型以 `read_note` 呼叫。
