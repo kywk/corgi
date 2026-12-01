@@ -2,9 +2,13 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { formatAgentPrice } from '../agent-pricing';
+import { configValueJSON, delegationKeys, delegationLabels, emptyAssignmentResources, emptyCatalogResources,
+  noResourceDelegation } from '../agent-resource-config';
+import type { AgentResourceRef, ManualAgentSkill } from '../agent-resource-config';
+import { ManualSkillValues, ReferenceValues } from '../agent-resource-controls';
+import { WorkspaceResourcePreview } from '../agent-resource-preview';
 import { AdminError, describeAdminError } from '../api';
-import type { WorkspaceAgentAssignment } from '../api';
-import { AssignmentDelegationField, CustomizeAgentForm } from '../assignment-form';
+import { WorkspaceAssignmentForm } from '../assignment-form';
 import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref, projectHref, scopeQuery, useRoute } from '../routes';
@@ -220,7 +224,8 @@ function CreateCompanyDraft({ governance, session, onAccessLost }: {
       <CreationFeedback creation={creation} label="確認草稿是否已建立"
         onRecover={() => creation.recover((target, versions) => setExisting(versions.current_revision ? target : undefined))} />
       {existing ? <a href={releaseHref(existing)}>查看此公司 Agent 的生效版本與草稿</a> : null}
-      <CompanyAgentForm release={{ editLifecycle: canEditLifecycle(session) }} onCancel={() => { window.location.hash = '#company-agents'; }}
+      <CompanyAgentForm request={governance.agentResourceRequest} release={{ editLifecycle: canEditLifecycle(session) }}
+        onCancel={() => { window.location.hash = '#company-agents'; }}
         onSave={(id, settings, reason) => creation.create({
           target: { agent_id: id }, base: 0, editor: { settings, change_reason_code: reason },
         })} />
@@ -234,6 +239,7 @@ type EditorProps = {
   onCancel: () => void;
 };
 type Editor = (props: EditorProps) => ReactNode;
+type DraftPreview = (draft: ReleaseDraft, current?: ReleaseRevision) => ReactNode;
 
 function releaseView(query: URLSearchParams) {
   if (query.has('draft_id')) return `draft:${query.get('draft_id')}`;
@@ -255,6 +261,10 @@ function canEditLifecycle(session: ScopedSession) {
 
 function companyReleaseSettings(settings?: ReleaseConfig | null) {
   return settings && 'capability' in settings ? settings : undefined;
+}
+
+function assignmentReleaseSettings(settings?: ReleaseConfig | null) {
+  return settings && 'customization' in settings ? settings : undefined;
 }
 
 export function GovernedCatalog({ catalog, detail, governance, route, session, lifecycleFixtures, summary, showTaskHistory, onAccessLost }: {
@@ -313,7 +323,7 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
         route={route} writable edit={agent || route.query.has('draft_id') ? props => {
           const settings = companyReleaseSettings(props.draft ? props.draft.settings : props.current?.settings);
           const values = settings ? { id: selectedId, ...settings } : agent;
-          return values ? <CompanyAgentForm agent={values} release={{ reason: props.draft?.change_reason_code,
+          return values ? <CompanyAgentForm request={governance.agentResourceRequest} agent={values} release={{ reason: props.draft?.change_reason_code,
             editLifecycle: canEditLifecycle(session) && Boolean(values.lifecycle) }}
             onSave={(_, settings, reason) => props.onSave({ settings, change_reason_code: reason })} onCancel={props.onCancel} /> : null;
         } : undefined} onChanged={() => { agents.reload(); agentDetail.reload(); }} onAccessLost={recover} /> : undefined}
@@ -347,6 +357,11 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const owner = sessionKey(session);
   const listScope = JSON.stringify([project, workspace]);
   const globalCatalog = hasGrant(session.grants, platformRoles, {});
+  const request = governance.agentResourceRequest;
+  const readAgent = useCallback((signal: AbortSignal) => resources.companyAgent!(selectedId, signal), [resources, selectedId]);
+  const catalogAgent = useAdminRead(readAgent, undefined,
+    Boolean(request && globalCatalog && resources.companyAgent && releaseKey && resource.data && !selected));
+  const company = selected?.agent ?? catalogAgent.data;
   const companyRevision = selected?.agent.revision;
   const sourceHref = companyRevision && hasGrant(session.grants, auditRoles, scope)
     ? globalCatalog ? releaseHref({ agent_id: selectedId }, undefined, companyRevision)
@@ -354,30 +369,40 @@ export function GovernedAssignments({ resources, project, workspace, session, on
     : undefined;
   const canInspect = Boolean(selected || platform);
   const writable = platform || Boolean(selected?.allow_project_customization);
+  const previewTarget = { project, workspace, agent: selectedId };
+  const assignmentRevision = (current?: ReleaseRevision) => current ? current.deleted ? 0 : current.revision : selected ? selected.revision : 0;
 
   if (denied) return onAccessLost ? null : <Notice message={releaseAccessMessage} />;
   return <>
     <ReadFeedback resource={resource} label="Agent 分配" />
+    <ReadFeedback resource={catalogAgent} label="公司 Agent" />
     <AgentWorkbench key={JSON.stringify([owner, listScope])} owner={owner} scope={listScope} listTitle="Workspace 已分配的 Agent"
       searchLabel="搜尋分配 Agent" revisionLabel="分配版本" secondaryLabel="專案自訂" emptyTitle="這個 Workspace 尚未分配 Agent"
       rows={resource.data?.map(assignment => ({ agent: assignment.agent, revision: assignment.revision,
         secondary: assignment.allow_project_customization ? '開放委派欄位' : '平台設定' }))}
       selectedId={selectedId} hrefFor={id => agentSelectionHref(id, scope)} releaseKey={releaseKey}
       inspector={selectedId ? <AgentInspector id={selectedId} agent={selected?.agent} assignment={selected} scope={{ project, workspace }}
-        backHref={projectHref(project, 'agents', workspace)} backLabel="返回 Agent 分配" sourceHref={sourceHref}
+        backHref={projectHref(project, 'agents', workspace)} backLabel="返回 Agent 分配" sourceHref={sourceHref} request={request}
         taskHistoryHref={resources.taskAgentConfiguration && selected && !releaseKey ? agentTaskHistoryHref(selected.agent_id, scope) : undefined}
         readDrafts={writable} releaseOpen={Boolean(releaseKey)}
         releaseHref={canInspect ? releaseKey ? agentSelectionHref(selectedId, scope) : releaseHref(target) : undefined} /> : undefined}
-      release={releaseKey && canInspect ? <ReleaseWorkbench key={selectedId}
+      release={releaseKey && canInspect && resource.data ? <ReleaseWorkbench key={selectedId}
         target={target} governance={governance} session={session} route={route}
         writable={writable} onChanged={resource.reload} onAccessLost={onAccessLost ? recover : undefined}
-        edit={platform ? ({ draft, onSave, onCancel }) => <AssignmentDraftForm agentId={selectedId} assignment={selected} draft={draft}
-          onSave={onSave} onCancel={onCancel} /> : selected?.allow_project_customization ? ({ draft, onSave, onCancel }) =>
-          <CustomizeAgentForm assignment={{
-            ...selected, customization: draft?.settings && 'customization' in draft.settings ? draft.settings.customization : selected.customization,
-          }} release={{ reason: draft?.change_reason_code }} onCancel={onCancel} onSave={(customization, reason) => onSave({
-            settings: { allow_project_customization: selected.allow_project_customization, customization }, change_reason_code: reason,
-          })} /> : undefined} /> : undefined}
+        preview={request ? (draft, current) => {
+          const settings = assignmentReleaseSettings(draft.settings);
+          return settings ? <WorkspaceResourcePreview request={request} assignment={settings} label="草稿生效順序預覽"
+            scope={{ ...previewTarget, agentRevision: company?.revision, assignmentRevision: assignmentRevision(current) }} /> : null;
+        } : undefined}
+        edit={writable ? ({ draft, current, onSave, onCancel }) => {
+          const live = current?.deleted ? undefined : assignmentReleaseSettings(current?.settings) ?? selected;
+          return <WorkspaceAssignmentForm title={platform ? `分配 ${selectedId}` : `編輯 ${selectedId} 的專案自訂`}
+            submit="儲存草稿" mode={platform ? 'both' : 'customization'} target={previewTarget}
+            request={request} agent={company} assignmentRevision={assignmentRevision(current)}
+            live={live} initial={assignmentReleaseSettings(draft?.settings) ?? live}
+            release={{ reason: draft?.change_reason_code }} onCancel={onCancel}
+            onSave={(settings, reason) => onSave({ settings, change_reason_code: reason })} />;
+        } : undefined} /> : undefined}
       listActions={canAssign ? <Button compact variant={selectedId ? 'secondary' : 'primary'} onClick={() => setChoosing(!choosing)}
         aria-expanded={choosing}>分配公司 Agent</Button> : undefined}
       listIntro={choosing && canAssign ? <div className="ag-panel-body">
@@ -394,27 +419,6 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   </>;
 }
 
-function AssignmentDraftForm({ agentId, assignment, draft, onSave, onCancel }: EditorProps & {
-  agentId: string; assignment?: WorkspaceAgentAssignment;
-}) {
-  const settings = draft?.settings && 'customization' in draft.settings ? draft.settings : assignment;
-  const inherited = { domain_instructions: '', skills: null };
-  const customization = settings?.customization ?? inherited;
-  return <AdminForm title={`分配 ${agentId}`} submit="儲存草稿" focusOnMount onCancel={onCancel} onSave={values => {
-    const delegated = values.has('allow_project_customization');
-    return onSave({
-      change_reason_code: field(values, 'change_reason_code'),
-      settings: { allow_project_customization: delegated, customization: delegated ? customization : inherited },
-    });
-  }}>
-    <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={draft?.change_reason_code} {...identifier} />
-    <AssignmentDelegationField allow={settings?.allow_project_customization} live={assignment?.allow_project_customization} release
-      renderPreview={delegated => <AssignmentPreview config={{
-        allow_project_customization: delegated, customization: delegated ? customization : inherited,
-      }} />} />
-  </AdminForm>;
-}
-
 function ReleaseScope({ target, includeAgent = true }: { target: ReleaseTarget; includeAgent?: boolean }) {
   return <dl className="release-scope">
     {target.project_id ? <><div><dt>Project</dt><dd><code>{target.project_id}</code></dd></div>
@@ -424,9 +428,9 @@ function ReleaseScope({ target, includeAgent = true }: { target: ReleaseTarget; 
   </dl>;
 }
 
-function ReleaseWorkbench({ lifecycle, target, governance, session, route, writable, edit, onChanged, onAccessLost }: {
+function ReleaseWorkbench({ lifecycle, target, governance, session, route, writable, edit, preview, onChanged, onAccessLost }: {
   target: ReleaseTarget; governance: Governance; session: ScopedSession; route: AdminRoute;
-  lifecycle?: AgentLifecycleSource; writable: boolean; edit?: Editor; onChanged: () => void; onAccessLost?: () => void;
+  lifecycle?: AgentLifecycleSource; writable: boolean; edit?: Editor; preview?: DraftPreview; onChanged: () => void; onAccessLost?: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
   const [creating, setCreating] = useState<'edit' | 'remove'>();
@@ -515,7 +519,7 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
     </header>
     <ReadFeedback resource={versions} label="發布歷程" />
     {viewingDraft ? <DraftFlow lifecycle={lifecycle} key={selectedDraft ?? creating} id={selectedDraft}
-      target={target} governance={governance} session={session} edit={edit} remove={creating === 'remove'} canRemove={canRemove}
+      target={target} governance={governance} session={session} edit={edit} preview={preview} remove={creating === 'remove'} canRemove={canRemove}
       canWrite={canWrite} current={current} baseReady={baseReady} versionRead={versions.error ? 'failed' : versions.loading ? 'loading' : undefined}
       onDraftChanged={draftChanged} onCreated={openDraft}
       onPublished={published} onReadVersions={adoptVersions} onAccessLost={onAccessLost} onClose={closeDraft} /> : null}
@@ -591,16 +595,16 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
   </div>;
 }
 
-type Editing = { draft?: ReleaseDraft; edit?: Editor; removal: boolean };
+type Editing = { draft?: ReleaseDraft; removal: boolean };
 type DraftAttempt =
   | { kind: 'save'; editor: ReleaseEditor; expectedVersion: number }
   | { kind: 'rebase'; base: number; expectedVersion: number }
   | { kind: 'preflight'; previous?: ReleasePreflight }
   | { kind: 'publish' };
 
-function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, canRemove, canWrite, current, baseReady,
+function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, remove, canRemove, canWrite, current, baseReady,
   versionRead, onDraftChanged, onCreated, onPublished, onReadVersions, onClose, onAccessLost }: {
-  lifecycle?: AgentLifecycleSource; id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor;
+  lifecycle?: AgentLifecycleSource; id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor; preview?: DraftPreview;
   remove: boolean; canRemove: boolean; canWrite: boolean; current?: ReleaseRevision; baseReady: boolean;
   versionRead?: 'failed' | 'loading';
   onDraftChanged: () => void; onCreated: (target: ReleaseTarget, draft: ReleaseDraft) => void; onPublished: () => void;
@@ -613,7 +617,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
   const forbidden = resource.failure instanceof AdminError && resource.failure.status === 403;
   const operation = useReleaseAction(onAccessLost);
   const creation = useDraftCreation(governance, session.actor?.id, onCreated, onAccessLost);
-  const [editing, setEditing] = useState<Editing | undefined>(() => id ? undefined : { edit, removal: remove });
+  const [editing, setEditing] = useState<Editing | undefined>(() => id ? undefined : { removal: remove });
   const [editedByActor, setEditedByActor] = useState(false);
   const [reviewDenied, setReviewDenied] = useState(false);
   const [recheck, setRecheck] = useState(false);
@@ -788,7 +792,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
   }
 
   function startEditing(candidate: ReleaseDraft) {
-    setEditing({ draft: candidate, edit, removal });
+    setEditing({ draft: candidate, removal });
     setLocalCandidate(undefined);
     setNotice('');
   }
@@ -861,13 +865,14 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, remove, c
               beforeExists={Boolean(current && !current.deleted)} afterExists={draft.settings != null} />
             : <p className="ag-hint">生效設定未能讀取。取得可用版本後可比對草稿。</p>}
         </section> : null}
+        {draft && currentBase && !released && !editing ? preview?.(draft, current) : null}
         {editing && canWrite && !released && (!id || draft) ? <section className="release-surface">
           <fieldset className="release-editor-frame" disabled={locked} aria-label="草稿設定">
             {editing.removal ? <AdminForm title="移除生效設定" submit="儲存移除草稿" danger focusOnMount onCancel={cancelEdit}
               onSave={data => save({ settings: null, change_reason_code: field(data, 'change_reason_code') })}>
               <p>發布後，新任務將無法使用此項設定。</p>
               <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={editing.draft?.change_reason_code} {...identifier} />
-            </AdminForm> : editing.edit?.({ draft: editing.draft, current, onSave: save, onCancel: cancelEdit })}
+            </AdminForm> : edit?.({ draft: editing.draft, current, onSave: save, onCancel: cancelEdit })}
           </fieldset>
         </section> : null}
       </div>
@@ -945,10 +950,40 @@ const diffLabels: Record<string, string> = {
   tools: '工具白名單', skills: '核准 Skill', pricing: '計價設定', 'pricing.kind': '計價方式',
   'pricing.amount_minor': '費率金額（最小貨幣單位）', 'pricing.currency': '幣別', allow_project_customization: '允許 Project 自訂',
   'customization.skills': 'Workspace Skill', deleted: '移除設定',
+  'agent_resources.harness_refs': '平台 Harness 引用',
+  'agent_resources.allowed_harness_refs': '允許選用的 Harness',
+  'agent_resources.required_skill_refs': '必要平台 Skill',
+  'agent_resources.allowed_skill_refs': '允許選用的平台 Skill',
+  'agent_resources.default_skill_refs': '預設平台 Skill',
+  'customization.agent_resources.harness_refs': 'Workspace Harness 引用',
+  'customization.agent_resources.platform_skill_refs': '選用的平台 Skill',
+  'customization.agent_resources.project_skill_refs': 'Project Skill 引用',
+  ...Object.fromEntries(delegationKeys.map(key => [`agent_resource_delegation.${key}`, `委派 · ${delegationLabels[key]}`])),
   ...lifecycleFieldLabels,
 };
-const privateDiffs: Record<string, string> = { harness: '平台 Harness', 'customization.domain_instructions': '領域指示' };
+const privateDiffs: Record<string, string> = {
+  harness: '平台 Harness', 'customization.domain_instructions': '領域指示',
+  'customization.agent_resources.manual_harness': 'Workspace 手寫 Harness',
+  'agent_resources.manual_skills': '公司手寫 Skill',
+  'customization.agent_resources.manual_skills': 'Workspace 手寫 Skill',
+};
 const numericDiffFields = new Set(['model_requests', 'pricing.amount_minor']);
+const platformSkillField = 'customization.agent_resources.platform_skill_refs';
+
+function resourceDiffFields(prefix: string, settings?: object) {
+  return Object.fromEntries(Object.entries(settings ?? {}).map(([key, value]) => [`${prefix}.${key}`, value]));
+}
+
+const resourceDiffDefaults: Record<string, unknown> = {
+  ...resourceDiffFields('agent_resources', emptyCatalogResources),
+  ...resourceDiffFields('agent_resource_delegation', noResourceDelegation),
+  ...resourceDiffFields('customization.agent_resources', emptyAssignmentResources),
+};
+
+function sameDiffValue(field: string, before: unknown, after: unknown) {
+  const fallback = resourceDiffDefaults[field] ?? null;
+  return configValueJSON(before ?? fallback) === configValueJSON(after ?? fallback);
+}
 
 function configFields(settings?: ReleaseConfig | null): Record<string, unknown> {
   if (!settings) return {};
@@ -956,6 +991,8 @@ function configFields(settings?: ReleaseConfig | null): Record<string, unknown> 
     allow_project_customization: settings.allow_project_customization,
     'customization.domain_instructions': settings.customization.domain_instructions,
     'customization.skills': settings.customization.skills === null ? null : [...new Set(settings.customization.skills)].sort(),
+    ...resourceDiffFields('agent_resource_delegation', settings.agent_resource_delegation),
+    ...resourceDiffFields('customization.agent_resources', settings.customization.agent_resources),
   };
   const { name, enabled, capability, model_id, model_route, model_requests, tools, harness, skills, pricing, lifecycle } = settings;
   return {
@@ -964,6 +1001,7 @@ function configFields(settings?: ReleaseConfig | null): Record<string, unknown> 
     'pricing.kind': pricing.kind, 'pricing.amount_minor': String(pricing.amount_minor), 'pricing.currency': pricing.currency,
     'lifecycle.owner_actor_id': lifecycle?.owner_actor_id ?? null,
     'lifecycle.purpose': lifecycle?.purpose ?? null,
+    ...resourceDiffFields('agent_resources', settings.agent_resources),
   };
 }
 
@@ -971,7 +1009,7 @@ function configChanges(before?: ReleaseConfig | null, after?: ReleaseConfig | nu
   const first = configFields(before);
   const second = configFields(after);
   return [...new Set([...Object.keys(first), ...Object.keys(second)])].flatMap(field =>
-    JSON.stringify(first[field] ?? null) === JSON.stringify(second[field] ?? null) ? [] : [{ field, before: first[field], after: second[field] }]);
+    sameDiffValue(field, first[field], second[field]) ? [] : [{ field, before: first[field], after: second[field] }]);
 }
 
 function editorSettings(editor: ReleaseEditor, draft: ReleaseDraft): ReleaseConfig | null {
@@ -987,7 +1025,8 @@ function matchesEditor(draft: ReleaseDraft, editor: ReleaseEditor) {
 
 function diffValue(value: unknown, field: string, exists = false): ReactNode {
   if (Object.hasOwn(lifecycleFieldLabels, field) && value == null) return '未設定';
-  if (value == null) return exists && field === 'customization.skills' ? '繼承公司 Skill' : '—';
+  if (value == null) return exists && field === 'customization.skills' ? '繼承公司 Skill'
+    : exists && field === platformSkillField ? '繼承平台預設' : '—';
   if (field === 'lifecycle.purpose' && typeof value === 'string') return <span className="agent-lifecycle-purpose">{value}</span>;
   if (typeof value === 'boolean') return value ? '是' : '否';
   if (Object.hasOwn(privateDiffs, field) && typeof value === 'string') {
@@ -995,6 +1034,9 @@ function diffValue(value: unknown, field: string, exists = false): ReactNode {
       <summary>查看內容</summary><p>{value}</p>
     </details> : '未設定';
   }
+  if (Array.isArray(value) && field.endsWith('.manual_skills')) return <ManualSkillValues value={value as ManualAgentSkill[]} />;
+  if (Array.isArray(value) && field.endsWith('_refs')) return value.length || field !== platformSkillField
+    ? <ReferenceValues value={value as AgentResourceRef[]} /> : '明確選用零個選用版本';
   if (Array.isArray(value) && value.every(item => typeof item === 'string')) {
     return value.length ? <IdentifierList values={value} /> : field === 'customization.skills' ? '明確指定零個 Skill' : '無';
   }
@@ -1017,16 +1059,8 @@ function diffValue(value: unknown, field: string, exists = false): ReactNode {
   return '設定已變更';
 }
 
-function AssignmentPreview({ config }: { config: Extract<ReleaseConfig, { customization: unknown }> }) {
-  return <dl className="release-meta-list release-assignment-preview">
-    <div><dt>委派預覽</dt><dd>{config.allow_project_customization ? 'Project 可自訂領域指示與核准 Skill' : '由平台管理'}</dd></div>
-    <div><dt>領域指示</dt><dd>{diffValue(config.customization.domain_instructions, 'customization.domain_instructions')}</dd></div>
-    <div><dt>Workspace Skill</dt><dd>{diffValue(config.customization.skills, 'customization.skills', true)}</dd></div>
-  </dl>;
-}
-
 function changeKind(change: ReleaseDiff, beforeExists: boolean, afterExists: boolean) {
-  if (change.field === 'customization.skills' && beforeExists && afterExists) return '調整';
+  if ((change.field === 'customization.skills' || change.field === platformSkillField) && beforeExists && afterExists) return '調整';
   if (change.before == null || change.before === '') return '新增';
   if (change.after == null || change.after === '') return '移除';
   return '調整';
@@ -1116,7 +1150,9 @@ function Preflight({ result, target, session, comparisonId, historical, beforeEx
   beforeExists: boolean; afterExists: boolean; showInstructions?: boolean;
 }) {
   const affected = releaseAffectedWorkspaces(result.affected_workspaces);
-  const changes = (result.changes ?? []).filter(change => Object.hasOwn(diffLabels, change.field) || Object.hasOwn(privateDiffs, change.field));
+  const changes = (result.changes ?? []).filter(({ field, before, after }) =>
+    (Object.hasOwn(diffLabels, field) || Object.hasOwn(privateDiffs, field)) &&
+    (!Object.hasOwn(resourceDiffDefaults, field) || !sameDiffValue(field, before, after)));
   const checks = result.workspace_checks ?? [];
   return <section className="release-surface release-preflight">
     <header className="release-comparison-header">
