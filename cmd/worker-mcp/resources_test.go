@@ -176,13 +176,16 @@ func deliveryManifest(bodies ...string) agentresources.Manifest {
 }
 
 type fixtureResources struct {
-	manifest    *agentresources.Manifest
-	accepted    *agentresources.Capabilities
-	receipt     *agentresources.LoadReceipt
-	limit       int
-	offers      int
-	calls       int
-	loseReceipt bool
+	manifest       *agentresources.Manifest
+	accepted       *agentresources.Capabilities
+	receipt        *agentresources.LoadReceipt
+	limit          int
+	offers         int
+	calls          int
+	loseReceipt    bool
+	attachmentBody string
+	downloads      int
+	rejectPackages bool
 }
 
 func (f *fixture) assignmentResponse() *http.Response {
