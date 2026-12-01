@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/whippet/corgi/internal/agentchat"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 var (
@@ -70,9 +71,10 @@ type evaluationDefinition struct {
 }
 
 type evaluationExecution struct {
-	Cases  []evaluationCase
-	Agents [2]CompanyAgent
-	Prices [2]modelPrice
+	Cases             []evaluationCase
+	Agents            [2]CompanyAgent
+	Prices            [2]modelPrice
+	ResourceManifests [2]*agentresources.Manifest `json:",omitempty"`
 }
 
 type evaluationPlan struct {
@@ -124,6 +126,7 @@ func (op *operation) evaluationAgent(agentID string, v evaluationVersion) (*Comp
 		out.agent.ModelRequests < 1 || out.agent.ModelRequests > evaluationMaxRounds {
 		return nil, errEvaluationRoute
 	}
+	out.agent.Revision = v.Revision
 	return out.agent, nil
 }
 
@@ -168,6 +171,16 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		if !agent.allowedBy(project.Policy) {
 			return plan, errPolicy
 		}
+		manifest, err := op.resolveAgentResources(project, WorkspaceAgentAssignment{
+			ProjectID: project.ID, WorkspaceID: target.WorkspaceID, Agent: *agent,
+		})
+		if err != nil {
+			return plan, err
+		}
+		if manifest != nil && len(resourceRequirements(manifest).Packages) != 0 {
+			return plan, errEvaluationRoute
+		}
+		plan.Execution.ResourceManifests[side] = manifest
 		var version int64
 		var model string
 		err = op.row(`SELECT version,model FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled
@@ -187,7 +200,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		perRequest := price.cost(price.InputTokens, price.OutputTokens)
 		for _, test := range suite.Cases {
-			initial, _, err := evaluationChat(test, *agent)
+			initial, _, err := evaluationChat(test, *agent, manifest)
 			if err != nil {
 				return plan, err
 			}
@@ -213,8 +226,8 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	return plan, nil
 }
 
-func evaluationChat(test evaluationCase, agent CompanyAgent) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
-	request, err := agentchat.NewRequest(agent.Harness, agentchat.Input{Input: test.Input, Skills: agent.Skills})
+func evaluationChat(test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
+	request, err := agentchat.NewResourceRequest(agent.Harness, agentchat.Input{Input: test.Input, Skills: agent.Skills}, manifest)
 	if err != nil {
 		return request, nil, err
 	}
