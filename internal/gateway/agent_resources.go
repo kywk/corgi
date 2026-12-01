@@ -83,6 +83,7 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
 	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
 
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", nil, "", listAgentResources)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
@@ -96,6 +97,7 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
 }
 
 func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string, handle agentResourceEndpoint) {
@@ -417,11 +419,13 @@ func listAgentResourceUsage(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if _, err := eventPageLimit(query); err != nil {
+	limit, err := eventPageLimit(query)
+	if err != nil {
 		return reply{}, err
 	}
+	var revision int64
 	if query.Has("revision") {
-		revision, err := releaseRevisionNumber(query.Get("revision"))
+		revision, err = releaseRevisionNumber(query.Get("revision"))
 		if err != nil {
 			return reply{}, err
 		}
@@ -429,10 +433,5 @@ func listAgentResourceUsage(op *operation, projectID string) (reply, error) {
 			return reply{}, err
 		}
 	}
-	if query.Get("cursor") != "" {
-		return reply{}, invalid("Invalid resource usage cursor")
-	}
-	// B2 can index one row per (published target, ref), then apply scopeFilter
-	// with adminAuditRead roles to the target's scope before counting and paging.
-	return respond(http.StatusOK, agentResourceUsagePage{Usage: []agentResourceUsage{}}), nil
+	return readAgentResourceUsage(op, r.AgentResource, revision, limit, query.Get("cursor"))
 }
