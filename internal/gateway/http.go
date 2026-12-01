@@ -133,6 +133,7 @@ func (g *Gateway) routes() {
 	g.mux.HandleFunc("GET /v1/admin/statistics", routeHandler(g.getAdminStatistics))
 	g.nodeRoutes()
 	g.resourceRoutes()
+	g.agentResourceRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
 	if g.a2a != nil {
 		g.route("GET "+A2AAgentCardPath, RoleProject, "", a2aAgentCard)
