@@ -52,3 +52,7 @@ E0 契約提供 E1、E3 事件模型、E4 基線及 U1 原型的共用依據。�
 | PT-B 知識與 Skill 維護 | 依 PT-A 的產品範圍整理核准共讀矩陣、Worker Skill 版本及每個分配的回復方式 | 與領域端驗公開合成樣本及跨租戶私有樣本，單產品升降版不影響其他分配 |
 | PT-C 宿主整合 | 依 PT-A 提供的 API 與合成憑證，三個宿主各自交付持久送件與查詢流程，Bloodhound 補 CI 身分決策 | 交給 QA 原修訂、重試鍵及遮蔽後的 task_id 對照，示範重啟可續查 |
 | PT-D 整合 QA／站點負責人 | 收齊 PT-B、PT-C 後按租戶演練撤權、取消、回復及確定性流程 | 逐項回填 PT-1 至 PT-4 的環境、結果與缺口，個別簽認後切換 |
+
+## Harness 與 Skill 管理
+
+[各角色任務、寫入範圍與交接條件](../requirements/agent-resources/delegation.md)

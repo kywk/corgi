@@ -205,3 +205,7 @@ PT-A、PT-B 與 PT-D 的合成配置及 Gateway 重播已交付。平台隔離�
 PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` 與 Docker `./integration/run.sh`，均通過。後者包含 A2、A4 與 PT-1～4。另以三個產品的 Python client 經本機 Gateway 實測各自送件、同鍵重送、狀態查詢及跨 Project 拒讀（404）。
 
 正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)
+
+## Harness 與 Skill 管理
+
+[分批實作與上線驗收](../requirements/agent-resources/implementation.md)
