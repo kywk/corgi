@@ -13,6 +13,7 @@ const paths = {
   overview: 'M3 3h8v8H3z M15 3h6v8h-6z M3 15h8v6H3z M15 15h6v6h-6z',
   projects: 'M3 7h6l2 2h10v10H3z M3 7V5h7l2 2h8v2',
   'company-agents': 'M4 4h7v7H4z M15 5h5 M15 10h5 M4 15h7v5H4z M15 15h5 M15 20h5',
+  'agent-resources': 'M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',
   'release-inbox': 'M3 14l3-9h12l3 9v5H3z M3 14h6l1 2h4l1-2h6',
   nodes: 'M9 3h6v6H9z M3 15h6v6H3z M15 15h6v6h-6z M12 9v3 M6 15v-3h12v3',
   tasks: 'M2 12h5l3-8 4 16 3-8h5',
