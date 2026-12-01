@@ -3,8 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { Button, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, createAdminClient, describeAdminError } from './api';
 import type { AdminConnection, AdminSession, LoginRole } from './api';
+import { AgentResourcesPage } from './agent-resources';
 import { CompanyAgentsPage } from './company-agents';
-import { field, TextField, useAdminAction } from './components';
+import { field, isIdentifier, TextField, useAdminAction } from './components';
 import { NodesPage } from './nodes';
 import { AuditPage, TasksPage } from './operations';
 import { ProjectPage, ProjectsPage } from './projects';
@@ -55,7 +56,7 @@ function GatewayAdmin() {
 
   if (typeof session === 'object' && 'role' in session) {
     const legacyRole = legacyConsoleRole(session);
-    if (legacyRole) return <AdminPages client={client} role={legacyRole} projectId={session.grants?.[0]?.scope.project_id} onLogout={logout} />;
+    if (legacyRole) return <AdminPages client={client} session={session} role={legacyRole} onLogout={logout} />;
     if (session.grants) return <GatewayConsole connection={client} session={{ ...session, grants: session.grants }}
       onSession={setSession} onDenied={denied} onLogout={logout} />;
   }
@@ -113,15 +114,19 @@ function Login({ client, onAuthenticated }: { client: AdminConnection; onAuthent
   </>;
 }
 
-function AdminPages({ client, role, projectId, onLogout }: {
-  client: AdminConnection; role: LoginRole; projectId?: string; onLogout: () => void;
+function AdminPages({ client, session, role, onLogout }: {
+  client: AdminConnection; session: AdminSession; role: LoginRole; onLogout: () => void;
 }) {
   const route = useRoute();
   const platformAdmin = role === 'platform_admin';
+  const projectId = session.grants?.[0]?.scope.project_id;
   const canNavigate = (page: NavigationPage) => page === 'projects' || page === 'tasks' || page === 'audit' ||
-    (platformAdmin && (page === 'company-agents' || page === 'nodes'));
+    (platformAdmin && (page === 'company-agents' || page === 'nodes' || page === 'agent-resources'));
   const wrongProject = Boolean(projectId && route.page === 'projects' && route.id && route.id !== projectId);
-  const denied = wrongProject || (route.page !== 'scope' && !canNavigate(route.page));
+  const wrongLibraryScope = (route.page === 'agent-resources' && Boolean(route.scope.project_id || route.scope.workspace_id)) ||
+    (route.page === 'projects' && route.detail === 'agent-resources' &&
+      Boolean(!isIdentifier(route.id) || route.scope.workspace_id || route.scope.project_id && route.scope.project_id !== route.id));
+  const denied = wrongProject || wrongLibraryScope || (route.page !== 'scope' && !canNavigate(route.page));
   const page = denied || route.page === 'scope' ? 'projects' : route.page;
   const selectedProject = !denied && route.page === 'projects' ? route.id : '';
   useEffect(() => {
@@ -132,9 +137,11 @@ function AdminPages({ client, role, projectId, onLogout }: {
       <strong>{projectId || (platformAdmin ? '公司' : '授權 Project')}</strong></div>}
     roles={platformAdmin ? '平台管理者' : 'Project 管理者'} onLogout={async () => { await client.logout(); onLogout(); }}>
     {page === 'projects' ? selectedProject
-      ? <ProjectPage key={selectedProject} client={client} id={selectedProject} detail={route.detail} platformAdmin={platformAdmin} />
+      ? <ProjectPage key={selectedProject} client={client} id={selectedProject} detail={route.detail} platformAdmin={platformAdmin}
+        resourceLibrary={{ request: client.request, access: 'manage', actor: session.actor }} />
       : <ProjectsPage client={client} platformAdmin={platformAdmin} /> : null}
     {page === 'company-agents' ? <CompanyAgentsPage client={client} selectedId={route.agentId} /> : null}
+    {page === 'agent-resources' ? <AgentResourcesPage request={client.request} access="manage" actor={session.actor} /> : null}
     {page === 'nodes' ? <NodesPage client={client} /> : null}
     {page === 'tasks' ? <TasksPage client={client} id={route.id} /> : null}
     {page === 'audit' ? <AuditPage client={client} /> : null}

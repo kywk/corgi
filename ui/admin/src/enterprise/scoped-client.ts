@@ -30,7 +30,7 @@ function scopedRequest(request: AdminRequest, scopeSignal: () => AbortSignal): A
   };
 }
 
-export function useScopedClient(connection: AdminConnection) {
+export function useScopedClient(connection: Pick<AdminConnection, 'request'>) {
   const [scope] = useState(() => {
     const lifetime = { controller: new AbortController() };
     const request = scopedRequest(connection.request, () => lifetime.controller.signal);

@@ -200,8 +200,14 @@ export interface AuditEvent {
   policy_version?: number;
 }
 
+interface AdminErrorDetails {
+  field?: string;
+  limit_bytes?: number;
+  actual_bytes?: number;
+}
+
 export class AdminError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly details?: AdminErrorDetails) {
     super(code ?? String(status));
   }
 }
@@ -288,7 +294,7 @@ export function createAdminClient(onUnauthorized: () => void) {
         onUnauthorized();
       }
       const failure = await response.json().catch(() => undefined);
-      throw new AdminError(response.status, failure?.error?.code);
+      throw new AdminError(response.status, failure?.error?.code, failure?.error);
     }
     const data = response.status === 204 ? undefined as T : await read(response);
     options.signal?.throwIfAborted();
