@@ -131,6 +131,9 @@ func previewAgentResources(op *operation) (reply, error) {
 			return reply{}, err
 		}
 		next.Agent = *candidate.agent
+		if next.Agent.Resources == nil {
+			next.Agent.Resources = a.Resources
+		}
 		next.Agent.Revision = *input.AgentRevision
 	}
 	if input.Assignment != nil {
@@ -144,8 +147,14 @@ func previewAgentResources(op *operation) (reply, error) {
 			return reply{}, errForbidden
 		}
 		next.AllowProjectCustomization, next.Customization = proposed.AllowProjectCustomization, proposed.Customization
+		if next.Customization.Resources == nil {
+			next.Customization.Resources = active.Customization.Resources
+		}
 		if proposed.ResourceDelegation != nil {
 			next.ResourceDelegation = proposed.ResourceDelegation
+			next.clearRevokedCustomization(active.ResourceDelegation)
+		} else if !next.AllowProjectCustomization && active.Customization.Resources != nil {
+			return reply{}, errVersion
 		}
 	}
 

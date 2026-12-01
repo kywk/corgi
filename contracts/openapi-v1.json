@@ -50,6 +50,464 @@
     }
   ],
   "paths": {
+    "/v1/admin/agent-resources/{resource_id}/usage": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "查詢已發布配置中的固定引用",
+        "operationId": "getPlatformAgentResourceUsage",
+        "x-corgi-implementation-batch": "B2",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourceUsageRevision"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceCursor"
+          }
+        ],
+        "responses": {
+      "AgentResourceError400": {
+        "description": "欄位、格式或查詢參數無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "invalid_request"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError401": {
+        "description": "管理或節點憑證無效。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "unauthenticated"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError403": {
+        "description": "角色、具名身分或已生效政策拒絕。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "forbidden",
+                            "policy_denied"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError404": {
+        "description": "目標、固定版本或資產查無或不可見。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "not_found"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError409": {
+        "description": "版本、狀態、冪等、作用中租約或內容與目前資料不符。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "version_conflict",
+                            "invalid_state",
+                            "idempotency_conflict",
+                            "stale_lease",
+                            "resource_reference_conflict",
+                            "resource_archived",
+                            "resource_revoked",
+                            "resource_digest_mismatch",
+                            "resource_attachment_missing"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+      "AgentResourceError500": {
+        "description": "Gateway 內部錯誤。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AgentResourceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "internal_error"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      },
+          "200": {
+            "description": "查詢已發布配置中的固定引用",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceUsagePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/usage": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "查詢已發布配置中的固定引用",
+        "operationId": "getProjectAgentResourceUsage",
+        "x-corgi-implementation-batch": "B2",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AgentResourceUsageRevision"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourcePageLimit"
+          },
+          {
+            "$ref": "#/components/parameters/AgentResourceCursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "查詢已發布配置中的固定引用",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourceUsagePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/WorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/CompanyAgentId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "解析目前或候選 Workspace 配置",
+        "operationId": "previewWorkspaceAgentResources",
+        "x-corgi-implementation-batch": "B2",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentResourcePreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "解析目前或候選 Workspace 配置",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentResourcePreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/AgentResourceError400"
+          },
+          "401": {
+            "$ref": "#/components/responses/AgentResourceError401"
+          },
+          "403": {
+            "$ref": "#/components/responses/AgentResourceError403"
+          },
+          "404": {
+            "$ref": "#/components/responses/AgentResourceError404"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/AgentResourceError500"
+          }
+        }
+      }
+    },
     "/v1/admin/agent-resources": {
       "parameters": [
         {
@@ -5958,6 +6416,15 @@
       }
     },
     "parameters": {
+      "AgentResourceUsageRevision": {
+        "name": "revision",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "format": "int64",
+          "minimum": 1
+        }
+      },
       "AgentResourceBeforeRevision": {
         "name": "before_revision",
         "in": "query",
@@ -6903,6 +7370,1078 @@
       }
     },
     "schemas": {
+      "AgentResourceDelegation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "harness_supplement",
+          "select_approved_skills",
+          "use_project_skills",
+          "write_manual_skills"
+        ],
+        "properties": {
+          "harness_supplement": {
+            "type": "boolean",
+            "default": false
+          },
+          "select_approved_skills": {
+            "type": "boolean",
+            "default": false
+          },
+          "use_project_skills": {
+            "type": "boolean",
+            "default": false
+          },
+          "write_manual_skills": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "AgentResourceDeliveredAttachment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*$"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 8388608
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "asset_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "AgentResourceDeliveredPackage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "host_type",
+          "entrypoint",
+          "version",
+          "sha256",
+          "attachments"
+        ],
+        "properties": {
+          "host_type": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "entrypoint": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}(?:/[A-Za-z0-9_][A-Za-z0-9._-]{0,127})*$"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceDeliveredAttachment"
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        }
+      },
+      "AgentResourceEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "source",
+          "trust",
+          "required",
+          "content_format",
+          "text_sha256",
+          "text_size_bytes",
+          "required_tools"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "harness",
+              "skill"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform_resource",
+              "project_resource",
+              "catalog_harness",
+              "assignment_domain_instructions",
+              "assignment_harness",
+              "catalog_manual_skill",
+              "assignment_manual_skill"
+            ]
+          },
+          "trust": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "project"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "ref": {
+            "$ref": "#/components/schemas/AgentResourceReference"
+          },
+          "manual_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "content_format": {
+            "type": "string",
+            "const": "text/plain"
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "text_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 32768
+          },
+          "required_tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "text_body": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
+            "description": "原始 UTF-8，1–32,768 位元組。"
+          },
+          "package": {
+            "$ref": "#/components/schemas/AgentResourceDeliveredPackage"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "ref",
+              "name"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "platform_resource"
+                ]
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "manual_id"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "ref",
+              "name"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "project_resource"
+                ]
+              },
+              "trust": {
+                "type": "string",
+                "const": "project"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "manual_id"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "name",
+              "manual_id"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "catalog_manual_skill"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "skill"
+              },
+              "trust": {
+                "type": "string",
+                "const": "platform"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "package"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [
+              "name",
+              "manual_id"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "assignment_manual_skill"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "skill"
+              },
+              "trust": {
+                "type": "string",
+                "const": "project"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "package"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "catalog_harness"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "harness"
+              },
+              "trust": {
+                "type": "string",
+                "const": "platform"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "name"
+                  ]
+                },
+                {
+                  "required": [
+                    "ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "manual_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "package"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "required": [],
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "assignment_domain_instructions",
+                  "assignment_harness"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "const": "harness"
+              },
+              "trust": {
+                "type": "string",
+                "const": "project"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "name"
+                  ]
+                },
+                {
+                  "required": [
+                    "ref"
+                  ]
+                },
+                {
+                  "required": [
+                    "manual_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "package"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "package"
+              ]
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "skill"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "required": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "skill"
+                },
+                "source": {
+                  "type": "string",
+                  "const": "platform_resource"
+                },
+                "trust": {
+                  "type": "string",
+                  "const": "platform"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AgentResourceManualSkill": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manual_id",
+          "name",
+          "text_body",
+          "required_tools"
+        ],
+        "properties": {
+          "manual_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "text_body": {
+            "type": "string",
+            "maxLength": 32768,
+            "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
+            "description": "原始 UTF-8，1–32,768 位元組。"
+          },
+          "required_tools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "maxItems": 64,
+            "uniqueItems": true
+          }
+        }
+      },
+      "AgentResourcePackageRequirement": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "host_type",
+          "package_sha256"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/AgentResourceReference"
+          },
+          "host_type": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "AgentResourcePlatformOption": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "slug",
+          "name",
+          "status"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/AgentResourceReference"
+          },
+          "slug": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9][a-z0-9-]{0,127}$"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "published",
+              "archived",
+              "revoked"
+            ]
+          }
+        }
+      },
+      "AgentResourcePlatformOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allowed_harness_refs",
+          "required_skill_refs",
+          "allowed_skill_refs",
+          "default_skill_refs"
+        ],
+        "properties": {
+          "allowed_harness_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourcePlatformOption"
+            },
+            "maxItems": 64
+          },
+          "required_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourcePlatformOption"
+            },
+            "maxItems": 64
+          },
+          "allowed_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourcePlatformOption"
+            },
+            "maxItems": 64
+          },
+          "default_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourcePlatformOption"
+            },
+            "maxItems": 64
+          }
+        }
+      },
+      "AgentResourcePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform_options",
+          "platform_skill_selection",
+          "blockers"
+        ],
+        "properties": {
+          "platform_options": {
+            "$ref": "#/components/schemas/AgentResourcePlatformOptions"
+          },
+          "platform_skill_selection": {
+            "type": "string",
+            "enum": [
+              "inherit",
+              "explicit"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceProblem"
+            }
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/AgentResourcePreviewResolution"
+          },
+          "requirements": {
+            "$ref": "#/components/schemas/AgentResourceRequirements"
+          }
+        },
+        "if": {
+          "properties": {
+            "blockers": {
+              "maxItems": 0
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "resolution",
+            "requirements"
+          ]
+        },
+        "else": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "resolution"
+                ]
+              },
+              {
+                "required": [
+                  "requirements"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "AgentResourcePreviewAssignmentSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "allow_project_customization"
+        ],
+        "properties": {
+          "allow_project_customization": {
+            "$ref": "#/components/schemas/AssignmentReleaseSettingsInput/properties/allow_project_customization"
+          },
+          "customization": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "domain_instructions": {
+                "$ref": "#/components/schemas/AssignmentReleaseSettingsInput/properties/customization/properties/domain_instructions"
+              },
+              "skills": {
+                "$ref": "#/components/schemas/AssignmentReleaseSettingsInput/properties/customization/properties/skills"
+              },
+              "agent_resources": {
+                "$ref": "#/components/schemas/AssignmentAgentResourceSettings"
+              }
+            }
+          },
+          "agent_resource_delegation": {
+            "$ref": "#/components/schemas/AgentResourceDelegation"
+          }
+        }
+      },
+      "AgentResourcePreviewCatalogSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "enabled",
+          "capability",
+          "model_route",
+          "pricing"
+        ],
+        "if": {
+          "properties": {
+            "model_route": {
+              "enum": [
+                "gateway",
+                "node_direct"
+              ]
+            }
+          }
+        },
+        "then": {
+          "$ref": "#/components/schemas/CatalogReleaseSettingsInput/then"
+        },
+        "else": {
+          "$ref": "#/components/schemas/CatalogReleaseSettingsInput/else"
+        },
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/name"
+          },
+          "enabled": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/enabled"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/capability"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_id"
+          },
+          "model_route": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_route"
+          },
+          "model_requests": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_requests"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/tools"
+          },
+          "harness": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/harness"
+          },
+          "skills": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/skills"
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/pricing"
+          },
+          "lifecycle": {
+            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/lifecycle"
+          },
+          "agent_resources": {
+            "$ref": "#/components/schemas/CatalogAgentResourceSettings"
+          }
+        }
+      },
+      "AgentResourcePreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent_revision",
+          "assignment_revision"
+        ],
+        "properties": {
+          "agent_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "assignment_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/AgentResourcePreviewCatalogSettings"
+          },
+          "assignment": {
+            "$ref": "#/components/schemas/AgentResourcePreviewAssignmentSettings"
+          }
+        },
+        "if": {
+          "properties": {
+            "assignment_revision": {
+              "const": 0
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "assignment"
+          ]
+        }
+      },
+      "AgentResourcePreviewResolution": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AgentResourceResolution"
+          },
+          {
+            "properties": {
+              "entries": {
+                "items": {
+                  "allOf": [
+                    {
+                      "required": [
+                        "text_body"
+                      ]
+                    },
+                    {
+                      "properties": {
+                        "package": {
+                          "properties": {
+                            "attachments": {
+                              "items": {
+                                "not": {
+                                  "required": [
+                                    "asset_id"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AgentResourceReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "revision"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          }
+        }
+      },
+      "AgentResourceRequirements": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manifest_version",
+          "content_formats",
+          "min_resolved_text_bytes",
+          "packages"
+        ],
+        "properties": {
+          "manifest_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "content_formats": {
+            "const": [
+              "text/plain"
+            ]
+          },
+          "min_resolved_text_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 131072
+          },
+          "packages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourcePackageRequirement"
+            },
+            "maxItems": 64
+          }
+        }
+      },
+      "AgentResourceResolution": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manifest_version",
+          "resolver_version",
+          "agent_revision",
+          "assignment_revision",
+          "manifest_sha256",
+          "resolved_text_size_bytes",
+          "attachments_size_bytes",
+          "entries"
+        ],
+        "properties": {
+          "manifest_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "resolver_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "agent_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "assignment_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "manifest_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "resolved_text_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 131072
+          },
+          "attachments_size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "maximum": 67108864
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceEntry"
+            },
+            "maxItems": 128
+          }
+        }
+      },
+      "AgentResourceUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "target",
+          "target_revision",
+          "fields"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/AgentResourceReference"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ReleaseTarget"
+          },
+          "target_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "AgentResourceUsagePage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "usage",
+          "total"
+        ],
+        "properties": {
+          "usage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceUsage"
+            },
+            "maxItems": 200
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/TaskCursor"
+          }
+        }
+      },
+      "AssignmentAgentResourceSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "harness_refs",
+          "manual_harness",
+          "platform_skill_refs",
+          "project_skill_refs",
+          "manual_skills"
+        ],
+        "properties": {
+          "harness_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "manual_harness": {
+            "type": "string",
+            "maxLength": 32768,
+            "pattern": "^[^\\u0000]*$",
+            "description": "最多 32,768 個 UTF-8 位元組。空字串清除手寫補充。"
+          },
+          "platform_skill_refs": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/AgentResourceReference"
+                },
+                "maxItems": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null 繼承平台預設，空陣列明確選零個選用平台引用。"
+          },
+          "project_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "manual_skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceManualSkill"
+            },
+            "maxItems": 64
+          }
+        }
+      },
+      "CatalogAgentResourceSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "harness_refs",
+          "allowed_harness_refs",
+          "required_skill_refs",
+          "allowed_skill_refs",
+          "default_skill_refs",
+          "manual_skills"
+        ],
+        "properties": {
+          "harness_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "allowed_harness_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "required_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "allowed_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "default_skill_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceReference"
+            },
+            "maxItems": 64
+          },
+          "manual_skills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentResourceManualSkill"
+            },
+            "maxItems": 64
+          }
+        }
+      },
       "AgentResource": {
         "type": "object",
         "additionalProperties": false,

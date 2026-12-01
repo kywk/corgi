@@ -40,9 +40,10 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 		RequiredSkillRefs: []agentresources.Ref{}, AllowedSkillRefs: []agentresources.Ref{},
 		DefaultSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
 	}
-	a := unpack[CompanyAgent](t, f.want(200, "PATCH", company, testAdmin, "", map[string]any{
+	f.want(200, "PATCH", company, testAdmin, "", map[string]any{
 		"harness": "Manual catalog Harness.", "skills": []string{"legacy.notice"}, "agent_resources": catalog,
-	}))
+	})
+	a := unpack[CompanyAgent](t, f.want(200, "GET", company, testAdmin, "", nil))
 	f.want(200, "PUT", assignment, testAdmin, "", map[string]any{
 		"allow_project_customization": true,
 		"agent_resource_delegation":   agentresources.Delegation{HarnessSupplement: true, UseProjectSkills: true},
