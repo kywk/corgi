@@ -139,3 +139,8 @@
   .resource-close { display: inline-flex; }
   .resource-detail { border-inline-start: 1px solid var(--line); padding-inline-start: 16px; }
 }
+
+.resource-library-layout[data-policy="true"] { grid-template-columns: minmax(0, 1fr); }
+.resource-library-layout[data-policy="true"] > .resource-list { display: none; }
+.resource-library-layout[data-policy="true"] > .resource-detail { border: 0; padding-inline-start: 0; }
+.resource-library .resource-policy-link { gap: 6px; }

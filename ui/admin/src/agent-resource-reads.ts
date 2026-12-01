@@ -1,6 +1,8 @@
 import { json } from './api';
 import type { AdminRequest, WorkspaceAssignmentSettings } from './api';
 import type { AgentResourceRef } from './agent-resource-config';
+import { policyPreviewHeaders } from './agent-resource-policy/api';
+import type { PolicyProblem, PolicySnapshot } from './agent-resource-policy/api';
 
 export type ResourceKind = 'harness' | 'skill';
 
@@ -37,7 +39,8 @@ interface ResolutionEntry {
 export interface ResourcePreviewResult {
   platform_options: Record<'allowed_harness_refs' | 'required_skill_refs' | 'allowed_skill_refs' | 'default_skill_refs', ResourceOption[]>;
   platform_skill_selection: 'inherit' | 'explicit';
-  blockers: { code: string; field?: string; limit_bytes?: number; actual_bytes?: number }[];
+  blockers: (PolicyProblem & { limit_bytes?: number; actual_bytes?: number })[];
+  policy_resolution?: PolicySnapshot;
   resolution?: {
     agent_revision: number;
     assignment_revision: number;
@@ -93,6 +96,6 @@ export function requestResourcePreview(request: AdminRequest, { project, workspa
   input: ResourcePreviewInput, signal: AbortSignal) {
   const [p, w, a] = [project, workspace, agent].map(encodeURIComponent);
   return request<ResourcePreviewResult>(`/projects/${p}/workspaces/${w}/agents/${a}/agent-resources/preview`, {
-    ...json('POST', input), signal,
+    ...json('POST', input, policyPreviewHeaders), signal,
   });
 }

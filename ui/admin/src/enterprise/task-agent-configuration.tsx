@@ -12,9 +12,11 @@ import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../
 import { agentSelectionHref } from '../routes';
 import type { TaskAgentConfiguration, TaskAgentSettings } from './model';
 import { useAccessRecovery } from './scoped-client';
+import type { PolicyDelivery, PolicySnapshot } from '../agent-resource-policy/api';
+import { TaskPolicyComparison, TaskPolicyDeliveries } from '../agent-resource-policy/runtime';
 import './releases.css';
 
-type ResourceSettings = { agent_resources?: AgentResourceManifestMetadata };
+type ResourceSettings = { agent_resources?: AgentResourceManifestMetadata; agent_resource_policy?: PolicySnapshot };
 
 export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
   snapshot: (TaskAgentSettings & ResourceSettings) | null;
@@ -22,6 +24,7 @@ export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
     agent_resource_blockers?: ResourceProblem[];
   }) | null;
   agent_resource_deliveries?: AgentResourceDelivery[];
+  agent_resource_policy_deliveries?: PolicyDelivery[];
 }
 
 export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAccessLost, taskHref }: {
@@ -48,7 +51,9 @@ export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAcc
     {result.error && result.data ? <p className="ag-hint">畫面保留上一次成功查詢的配置。</p> : null}
     {result.data ? <>
       <ConfigurationComparison data={result.data} />
-      {result.data.snapshot?.agent_resources || result.data.agent_resource_deliveries?.length
+      {result.data.snapshot?.agent_resource_policy ? <TaskPolicyDeliveries snapshot={result.data.snapshot.agent_resource_policy}
+        deliveries={result.data.agent_resource_policy_deliveries ?? []} task={result.data.task_id} /> : null}
+      {result.data.agent_resource_deliveries?.length || result.data.snapshot?.agent_resources && !result.data.snapshot.agent_resource_policy
         ? <AgentResourceDeliveries deliveries={result.data.agent_resource_deliveries ?? []} /> : null}
     </> : null}
   </>;
@@ -106,6 +111,7 @@ function ConfigurationComparison({ data }: { data: TaskAgentConfigurationRespons
       {current?.agent_enabled === false ? <p className="ag-hint">公司 Agent 目前已停用。</p> : null}
       {!snapshot ? <p className="ag-hint">此任務沒有保存公司 Agent 配置快照。</p> : data.snapshot_purged
         ? <p className="ag-hint">送件快照的正文與附件已依保留政策清理。畫面顯示仍保留的資料。</p> : null}
+      <TaskPolicyComparison current={current?.agent_resource_policy} snapshot={snapshot?.agent_resource_policy} />
       <ResourceManifestComparison current={current} snapshot={snapshot} purged={data.snapshot_purged} />
       <ComparisonTable caption="目前配置與任務快照" fields={fields} />
     </div>
