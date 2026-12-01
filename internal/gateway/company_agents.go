@@ -1,12 +1,19 @@
 package gateway
 
 import (
+	"bytes"
+	"database/sql/driver"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type AgentPricing struct {
@@ -24,16 +31,17 @@ type CompanyAgent struct {
 }
 
 type companyAgentConfig struct {
-	Name          string       `json:"name"`
-	Enabled       bool         `json:"enabled"`
-	Capability    string       `json:"capability"`
-	ModelID       string       `json:"model_id"`
-	ModelRoute    string       `json:"model_route"`
-	ModelRequests int64        `json:"model_requests"`
-	Tools         []string     `json:"tools"`
-	Harness       string       `json:"harness"`
-	Skills        []string     `json:"skills"`
-	Pricing       AgentPricing `json:"pricing"`
+	Name          string                  `json:"name"`
+	Enabled       bool                    `json:"enabled"`
+	Capability    string                  `json:"capability"`
+	ModelID       string                  `json:"model_id"`
+	ModelRoute    string                  `json:"model_route"`
+	ModelRequests int64                   `json:"model_requests"`
+	Tools         []string                `json:"tools"`
+	Harness       string                  `json:"harness"`
+	Skills        []string                `json:"skills"`
+	Pricing       AgentPricing            `json:"pricing"`
+	Resources     *agentresources.Catalog `json:"agent_resources,omitempty"`
 }
 
 type CompanyAgentSummary struct {
@@ -42,19 +50,136 @@ type CompanyAgentSummary struct {
 }
 
 type CompanyAgentSnapshot struct {
-	AgentID            string       `json:"agent_id"`
-	AgentRevision      int64        `json:"agent_revision,omitempty"`
-	AssignmentRevision int64        `json:"assignment_revision,omitempty"`
-	PolicyVersion      int64        `json:"policy_version,omitempty"`
-	Capability         string       `json:"capability"`
-	ModelID            string       `json:"model_id"`
-	ModelRoute         string       `json:"model_route"`
-	ModelRequests      int64        `json:"model_requests"`
-	Tools              []string     `json:"tools"`
-	Harness            string       `json:"harness"`
-	DomainInstructions string       `json:"domain_instructions"`
-	Skills             []string     `json:"skills"`
-	Pricing            AgentPricing `json:"pricing"`
+	AgentID            string                   `json:"agent_id"`
+	AgentRevision      int64                    `json:"agent_revision,omitempty"`
+	AssignmentRevision int64                    `json:"assignment_revision,omitempty"`
+	PolicyVersion      int64                    `json:"policy_version,omitempty"`
+	Capability         string                   `json:"capability"`
+	ModelID            string                   `json:"model_id"`
+	ModelRoute         string                   `json:"model_route"`
+	ModelRequests      int64                    `json:"model_requests"`
+	Tools              []string                 `json:"tools"`
+	Harness            string                   `json:"harness"`
+	DomainInstructions string                   `json:"domain_instructions"`
+	Skills             []string                 `json:"skills"`
+	Pricing            AgentPricing             `json:"pricing"`
+	Resources          *agentresources.Manifest `json:"agent_resources,omitempty"`
+}
+
+// Raw input distinguishes an omitted extension from JSON null and permits a
+// complete replacement without modifying the value retained for validation.
+func decodeResourceConfig[T any](raw json.RawMessage, inherited *T, field, nullable string, required ...string) (*T, error) {
+	if raw == nil {
+		return inherited, nil
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, invalidAgentResourceField(field, "Expected a resource settings object")
+	}
+	if !utf8.Valid(raw) || !validAgentResourceSurrogates(raw) {
+		return nil, invalidAgentResourceField(field, "Expected valid Unicode in resource settings")
+	}
+	for _, key := range required {
+		val, ok := fields[key]
+		if !ok || key != nullable && bytes.Equal(val, []byte("null")) {
+			return nil, invalidAgentResourceField(field+"/"+key, "Resource setting is required")
+		}
+	}
+	if len(fields) != len(required) {
+		return nil, invalidAgentResourceField(field, "Unexpected resource setting")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var config T
+	if err := dec.Decode(&config); err != nil {
+		return nil, invalidAgentResourceField(field, "Invalid resource settings")
+	}
+	return &config, nil
+}
+
+func decodeCatalogResources(raw json.RawMessage, inherited *agentresources.Catalog, field string) (*agentresources.Catalog, error) {
+	c, err := decodeResourceConfig(raw, inherited, field, "", "harness_refs", "allowed_harness_refs",
+		"required_skill_refs", "allowed_skill_refs", "default_skill_refs", "manual_skills")
+	if err != nil || raw == nil {
+		return c, err
+	}
+	for _, list := range []struct {
+		name string
+		refs []agentresources.Ref
+	}{
+		{"harness_refs", c.HarnessRefs}, {"allowed_harness_refs", c.AllowedHarnessRefs}, {"required_skill_refs", c.RequiredSkillRefs},
+		{"allowed_skill_refs", c.AllowedSkillRefs}, {"default_skill_refs", c.DefaultSkillRefs},
+	} {
+		if err := validateResourceRefList(field+"/"+list.name, list.refs); err != nil {
+			return nil, err
+		}
+	}
+	return c, validateManualSkillList(field+"/manual_skills", c.ManualSkills)
+}
+
+func validateResourceRefList(field string, refs []agentresources.Ref) error {
+	if len(refs) > 64 {
+		return invalidAgentResourceField(field, "Expected at most 64 resource references")
+	}
+	for i, ref := range refs {
+		if !validID(ref.ResourceID) || ref.Revision <= 0 {
+			return invalidAgentResourceField(field+"/"+strconv.Itoa(i), "Expected a valid resource_id and positive revision")
+		}
+	}
+	return nil
+}
+
+func validateManualSkillList(field string, skills []agentresources.ManualSkill) error {
+	if len(skills) > 64 {
+		return invalidAgentResourceField(field, "Expected at most 64 manual skills")
+	}
+	seen := make(map[string]bool, len(skills))
+	for i, skill := range skills {
+		path := field + "/" + strconv.Itoa(i)
+		if !validID(skill.ID) || seen[skill.ID] {
+			return invalidAgentResourceField(path+"/manual_id", "Invalid or repeated manual skill identifier")
+		}
+		seen[skill.ID] = true
+		if !validLabel(skill.Name, 256) {
+			return invalidAgentResourceField(path+"/name", "Invalid manual skill name")
+		}
+		if err := validateAgentResourceText(path+"/text_body", skill.TextBody); err != nil {
+			return err
+		}
+		if skill.RequiredTools == nil || len(skill.RequiredTools) > 64 {
+			return invalidAgentResourceField(path+"/required_tools", "Expected an array of at most 64 tool identifiers")
+		}
+		tools := make(map[string]bool, len(skill.RequiredTools))
+		for j, tool := range skill.RequiredTools {
+			if !validID(tool) || tools[tool] {
+				return invalidAgentResourceField(path+"/required_tools/"+strconv.Itoa(j), "Invalid or repeated tool identifier")
+			}
+			tools[tool] = true
+		}
+	}
+	return nil
+}
+
+// agentResourceColumn carries an absent extension as SQL NULL.
+type agentResourceColumn[T any] struct{ target **T }
+
+func (c agentResourceColumn[T]) Scan(src any) error {
+	if src == nil {
+		*c.target = nil
+		return nil
+	}
+	raw, ok := src.([]byte)
+	if !ok {
+		return fmt.Errorf("invalid resource settings column type %T", src)
+	}
+	return json.Unmarshal(raw, c.target)
+}
+
+func (c agentResourceColumn[T]) Value() (driver.Value, error) {
+	if *c.target == nil {
+		return nil, nil
+	}
+	return json.Marshal(*c.target)
 }
 
 func (g *Gateway) companyAgentRoutes() {
@@ -118,18 +243,20 @@ func (a *CompanyAgent) normalize() error {
 }
 
 const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.model_id,a.model_route,a.model_requests,
-	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,
+	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.project_id='' AND r.workspace_id='' AND r.agent_id=a.id),0)`
 
 func (a *CompanyAgent) scanFields() []any {
 	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
-		pq.Array(&a.Tools), &a.Harness, pq.Array(&a.Skills), &a.Pricing.Kind, &a.Pricing.AmountMinor, &a.Pricing.Currency, &a.Revision}
+		pq.Array(&a.Tools), &a.Harness, pq.Array(&a.Skills), &a.Pricing.Kind, &a.Pricing.AmountMinor, &a.Pricing.Currency,
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}, &a.Revision}
 }
 
 func (a CompanyAgent) values() []any {
 	return []any{a.ID, a.Name, a.Enabled, a.Capability, a.ModelID, a.ModelRoute, a.ModelRequests,
-		pq.Array(a.Tools), a.Harness, pq.Array(a.Skills), a.Pricing.Kind, a.Pricing.AmountMinor, a.Pricing.Currency}
+		pq.Array(a.Tools), a.Harness, pq.Array(a.Skills), a.Pricing.Kind, a.Pricing.AmountMinor, a.Pricing.Currency,
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}}
 }
 
 func scanCompanyAgent(row scanner) (CompanyAgent, error) {
@@ -174,7 +301,8 @@ func createCompanyAgent(op *operation) (reply, error) {
 	var body struct {
 		ID string `json:"id"`
 		companyAgentConfig
-		Enabled *bool `json:"enabled"`
+		Enabled   *bool           `json:"enabled"`
+		Resources json.RawMessage `json:"agent_resources"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -191,6 +319,14 @@ func createCompanyAgent(op *operation) (reply, error) {
 	if err := op.requireLegacyReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
+	var err error
+	a.Resources, err = decodeCatalogResources(body.Resources, nil, "/agent_resources")
+	if err != nil {
+		return reply{}, err
+	}
+	if err := op.validateCatalogResources(nil, &a); err != nil {
+		return reply{}, err
+	}
 	if err := op.insertCompanyAgent(a); err != nil {
 		return reply{}, err
 	}
@@ -199,8 +335,8 @@ func createCompanyAgent(op *operation) (reply, error) {
 
 func (op *operation) insertCompanyAgent(a CompanyAgent) error {
 	result, err := op.exec(`INSERT INTO gateway_company_agents
-		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (id) DO NOTHING`, a.values()...)
+		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency,agent_resources)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (id) DO NOTHING`, a.values()...)
 	if err != nil {
 		return err
 	}
@@ -234,22 +370,31 @@ func updateCompanyAgent(op *operation) (reply, error) {
 	if err := op.requireLegacyReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
-	previousSkills := slices.Clone(a.Skills)
+	before := a
 	body := struct {
 		companyAgentConfig
-		Pricing *AgentPricing `json:"pricing"`
-	}{companyAgentConfig: a.companyAgentConfig}
+		Pricing   *AgentPricing   `json:"pricing"`
+		Resources json.RawMessage `json:"agent_resources"`
+	}{companyAgentConfig: before.companyAgentConfig}
+	body.Tools, body.Skills = slices.Clone(before.Tools), slices.Clone(before.Skills)
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	a.companyAgentConfig = body.companyAgentConfig
+	a.Resources, err = decodeCatalogResources(body.Resources, before.Resources, "/agent_resources")
+	if err != nil {
+		return reply{}, err
+	}
 	if body.Pricing != nil {
 		a.Pricing = *body.Pricing
 	}
 	if err := a.normalize(); err != nil {
 		return reply{}, err
 	}
-	if err := op.saveCompanyAgent(a, previousSkills); err != nil {
+	if err := op.validateCatalogResources(&before, &a); err != nil {
+		return reply{}, err
+	}
+	if err := op.saveCompanyAgent(a, before.Skills); err != nil {
 		return reply{}, err
 	}
 	a.Revision = 0
@@ -259,7 +404,7 @@ func updateCompanyAgent(op *operation) (reply, error) {
 func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) error {
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
 		name=$2,enabled=$3,capability=$4,model_id=$5,model_route=$6,model_requests=$7,tools=$8,harness=$9,
-		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
+		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
 		return err
 	}
 	if !subset(previousSkills, a.Skills) {
@@ -288,6 +433,9 @@ func deleteCompanyAgent(op *operation) (reply, error) {
 	_, lifecycle := projectLifecycleSettings(revision.Settings, true)
 	if lifecycle != nil && !lifecycle.empty() {
 		return reply{}, errReleaseGoverned
+	}
+	if err := op.validateCatalogResources(&a, nil); err != nil {
+		return reply{}, err
 	}
 	return respond(http.StatusNoContent, nil), op.removeCompanyAgent(a.ID)
 }

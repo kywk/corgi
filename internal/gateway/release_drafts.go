@@ -291,6 +291,10 @@ func nullableReleaseJSON(value json.RawMessage) any {
 
 func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candidate releaseSettings) (Grant, bool, error) {
 	platformOnly := target.ProjectID == "" || !active.delegated() || !candidate.delegated()
+	if !platformOnly {
+		before, next := active.assignment.ResourceDelegation, candidate.assignment.ResourceDelegation
+		platformOnly = (before == nil) != (next == nil) || resourceDelegationValue(before) != resourceDelegationValue(next)
+	}
 	grant, err := op.releaseDraftGrant(target, platformOnly)
 	if err != nil {
 		return grant, platformOnly, err
@@ -299,6 +303,11 @@ func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candida
 		return grant, platformOnly, errState
 	}
 	if candidate.assignment != nil {
+		if grant.Role == RoleProjectAdmin {
+			if err := checkDraftResourceDelegation(candidate.assignment); err != nil {
+				return grant, platformOnly, err
+			}
+		}
 		agent, err := op.companyAgent(target.AgentID)
 		if err != nil {
 			return grant, platformOnly, err
@@ -310,6 +319,33 @@ func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candida
 	return grant, platformOnly, nil
 }
 
+func checkDraftResourceDelegation(assignment *WorkspaceAgentAssignment) error {
+	c := assignment.Customization.Resources
+	if c == nil {
+		return nil
+	}
+	d := resourceDelegationValue(assignment.ResourceDelegation)
+	var field string
+	switch {
+	case !d.HarnessSupplement && len(c.HarnessRefs) != 0:
+		field = "harness_refs"
+	case !d.HarnessSupplement && c.ManualHarness != "":
+		field = "manual_harness"
+	case !d.SelectApprovedSkills && c.PlatformSkillRefs != nil:
+		field = "platform_skill_refs"
+	case !d.UseProjectSkills && len(c.ProjectSkillRefs) != 0:
+		field = "project_skill_refs"
+	case !d.WriteManualSkills && len(c.ManualSkills) != 0:
+		field = "manual_skills"
+	default:
+		return nil
+	}
+	return &agentResourceError{
+		AgentResourceProblem: AgentResourceProblem{Code: "policy_denied", Field: "/settings/customization/agent_resources/" + field},
+		Message:              "Workspace resource customization requires delegation", status: http.StatusForbidden,
+	}
+}
+
 func (op *operation) insertReleaseDraft(target ReleaseTarget, body createReleaseRequest, raw json.RawMessage, restored int64) (reply, error) {
 	active, err := op.latestReleaseRevision(target)
 	if err != nil {
@@ -319,10 +355,10 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	if err != nil {
 		return reply{}, err
 	}
-	inherited := before.lifecycle
+	inherited := before
 	if restored != 0 {
-		// A historical revision without lifecycle represents unset fields.
-		inherited = AgentLifecycle{}
+		// Restore uses the historical settings, including absent extensions.
+		inherited = releaseSettings{}
 	}
 	candidate, err := decodeReleaseCandidate(target, raw, inherited)
 	if err != nil {
@@ -436,8 +472,11 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	}
 	originalLifecycle := candidate.lifecycle
 	lifecycleProvided := false
+	if rebased && d.RestoredFromRevision == 0 {
+		candidate.inheritMissingResources(before)
+	}
 	if body.Settings != nil {
-		replacement, err := decodeReleaseCandidate(d.Target, body.Settings, originalLifecycle)
+		replacement, err := decodeReleaseCandidate(d.Target, body.Settings, candidate)
 		if err != nil {
 			return reply{}, err
 		}
@@ -488,4 +527,22 @@ func updateReleaseDraft(op *operation) (reply, error) {
 		op.event.Actor.Role = grant.Role
 	}
 	return respond(http.StatusOK, projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), nil
+}
+
+// Drafts created before resource settings existed may be rebased onto a revision
+// with those settings. Keep any explicit draft settings, including empty lists.
+func (s *releaseSettings) inheritMissingResources(active releaseSettings) {
+	if s.agent != nil && active.agent != nil && s.agent.Resources == nil {
+		s.agent.Resources = active.agent.Resources
+	}
+	if s.assignment == nil || active.assignment == nil {
+		return
+	}
+	if s.assignment.ResourceDelegation == nil {
+		s.assignment.ResourceDelegation = active.assignment.ResourceDelegation
+	}
+	if s.assignment.Customization.Resources == nil {
+		s.assignment.Customization.Resources = active.assignment.Customization.Resources
+	}
+	s.assignment.clearRevokedCustomization(active.assignment.ResourceDelegation)
 }

@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type ReleaseChange struct {
@@ -66,22 +69,23 @@ func (p *ReleasePreflight) projectHistory(full, lifecycle bool, scope Scope, lin
 }
 
 type releaseAssignmentSettings struct {
-	AllowProjectCustomization bool               `json:"allow_project_customization"`
-	Customization             AgentCustomization `json:"customization"`
+	AllowProjectCustomization bool                       `json:"allow_project_customization"`
+	Customization             AgentCustomization         `json:"customization"`
+	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
 }
 
 type releaseSettings struct {
 	agent             *CompanyAgent
-	assignment        *releaseAssignmentSettings
+	assignment        *WorkspaceAgentAssignment
 	lifecycle         AgentLifecycle
 	lifecycleProvided bool
 }
 
 func decodeReleaseSettings(target ReleaseTarget, raw json.RawMessage) (releaseSettings, error) {
-	return decodeReleaseCandidate(target, raw, AgentLifecycle{})
+	return decodeReleaseCandidate(target, raw, releaseSettings{})
 }
 
-func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited AgentLifecycle) (releaseSettings, error) {
+func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited releaseSettings) (releaseSettings, error) {
 	var settings releaseSettings
 	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return settings, nil
@@ -93,6 +97,7 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 			companyAgentConfig
 			Enabled   *bool           `json:"enabled"`
 			Lifecycle json.RawMessage `json:"lifecycle"`
+			Resources json.RawMessage `json:"agent_resources"`
 		}
 		if decoder.Decode(&body) != nil || body.Enabled == nil {
 			return settings, invalid("Invalid company agent settings or missing enabled")
@@ -102,7 +107,16 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 		if err := a.normalize(); err != nil {
 			return settings, err
 		}
-		lifecycle, err := decodeAgentLifecycle(body.Lifecycle, inherited)
+		var resources *agentresources.Catalog
+		if inherited.agent != nil {
+			resources = inherited.agent.Resources
+		}
+		var err error
+		a.Resources, err = decodeCatalogResources(body.Resources, resources, "/settings/agent_resources")
+		if err != nil {
+			return settings, err
+		}
+		lifecycle, err := decodeAgentLifecycle(body.Lifecycle, inherited.lifecycle)
 		if err != nil {
 			return settings, err
 		}
@@ -111,8 +125,12 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 		return settings, nil
 	}
 	var body struct {
-		AllowProjectCustomization *bool              `json:"allow_project_customization"`
-		Customization             AgentCustomization `json:"customization"`
+		AllowProjectCustomization *bool           `json:"allow_project_customization"`
+		ResourceDelegation        json.RawMessage `json:"agent_resource_delegation"`
+		Customization             struct {
+			AgentCustomization
+			Resources json.RawMessage `json:"agent_resources"`
+		} `json:"customization"`
 	}
 	if decoder.Decode(&body) != nil || body.AllowProjectCustomization == nil {
 		return settings, invalid("Invalid assignment settings or missing allow_project_customization")
@@ -120,10 +138,31 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 	if err := body.Customization.normalize(); err != nil {
 		return settings, err
 	}
-	if !*body.AllowProjectCustomization && (body.Customization.DomainInstructions != "" || body.Customization.Skills != nil) {
+	if !*body.AllowProjectCustomization && !inherited.delegated() &&
+		(body.Customization.DomainInstructions != "" || body.Customization.Skills != nil) {
 		return settings, invalid("Customization requires allow_project_customization")
 	}
-	settings.assignment = &releaseAssignmentSettings{*body.AllowProjectCustomization, body.Customization}
+	var priorResources *agentresources.Customization
+	var priorDelegation *agentresources.Delegation
+	if inherited.assignment != nil {
+		priorResources = inherited.assignment.Customization.Resources
+		priorDelegation = inherited.assignment.ResourceDelegation
+	}
+	a := &WorkspaceAgentAssignment{
+		ProjectID: target.ProjectID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID,
+		AllowProjectCustomization: *body.AllowProjectCustomization, Customization: body.Customization.AgentCustomization,
+	}
+	var err error
+	a.ResourceDelegation, err = decodeResourceDelegation(body.ResourceDelegation, priorDelegation, "/settings/agent_resource_delegation")
+	if err != nil {
+		return settings, err
+	}
+	a.Customization.Resources, err = decodeAssignmentResources(body.Customization.Resources, priorResources, "/settings/customization/agent_resources")
+	if err != nil {
+		return settings, err
+	}
+	a.clearRevokedCustomization(priorDelegation)
+	settings.assignment = a
 	return settings, nil
 }
 
@@ -141,7 +180,10 @@ func (s releaseSettings) json() json.RawMessage {
 		raw, _ := json.Marshal(body)
 		return raw
 	case s.assignment != nil:
-		raw, _ := json.Marshal(s.assignment)
+		a := s.assignment
+		raw, _ := json.Marshal(releaseAssignmentSettings{
+			AllowProjectCustomization: a.AllowProjectCustomization, Customization: a.Customization, ResourceDelegation: a.ResourceDelegation,
+		})
 		return raw
 	default:
 		return nil
@@ -164,7 +206,7 @@ func (s releaseSettings) effectiveSkills(agent *CompanyAgent) []string {
 func releaseFields(raw json.RawMessage) map[string]json.RawMessage {
 	fields := map[string]json.RawMessage{}
 	_ = json.Unmarshal(raw, &fields)
-	for _, parent := range []string{"pricing", "customization", "lifecycle"} {
+	for _, parent := range []string{"pricing", "customization", "lifecycle", "agent_resources", "agent_resource_delegation", "customization.agent_resources"} {
 		if value, ok := fields[parent]; ok {
 			var nested map[string]json.RawMessage
 			_ = json.Unmarshal(value, &nested)
@@ -208,41 +250,197 @@ func catalogApprovalRequired(before, after *CompanyAgent) bool {
 		return false
 	}
 	if before == nil {
-		return after.Enabled || after.Pricing.Kind == "fixed"
+		return after.Enabled || after.Pricing.Kind == "fixed" || catalogResourceApprovalRequired(nil, after.Resources)
 	}
 	return after.Pricing != before.Pricing || after.Enabled && !before.Enabled ||
 		after.Capability != before.Capability || after.ModelID != before.ModelID || after.ModelRoute != before.ModelRoute ||
-		after.ModelRequests > before.ModelRequests || !subset(after.Tools, before.Tools) || !subset(after.Skills, before.Skills)
+		after.ModelRequests > before.ModelRequests || !subset(after.Tools, before.Tools) || !subset(after.Skills, before.Skills) ||
+		catalogResourceApprovalRequired(before.Resources, after.Resources)
+}
+
+func catalogResourceRefLists(c *agentresources.Catalog) [5][]agentresources.Ref {
+	if c == nil {
+		return [5][]agentresources.Ref{}
+	}
+	return [5][]agentresources.Ref{c.HarnessRefs, c.AllowedHarnessRefs, c.RequiredSkillRefs, c.AllowedSkillRefs, c.DefaultSkillRefs}
+}
+
+func addsResourceRefs(before, after []agentresources.Ref) bool {
+	return slices.ContainsFunc(after, func(ref agentresources.Ref) bool { return !slices.Contains(before, ref) })
+}
+
+func addsManualSkills(before, after []agentresources.ManualSkill) bool {
+	return slices.ContainsFunc(after, func(skill agentresources.ManualSkill) bool {
+		return !slices.ContainsFunc(before, func(old agentresources.ManualSkill) bool { return old.ID == skill.ID })
+	})
+}
+
+func catalogResourceApprovalRequired(before, after *agentresources.Catalog) bool {
+	if after == nil {
+		return false
+	}
+	oldLists := catalogResourceRefLists(before)
+	for i, refs := range catalogResourceRefLists(after) {
+		if addsResourceRefs(oldLists[i], refs) {
+			return true
+		}
+	}
+	var oldManualSkills []agentresources.ManualSkill
+	if before != nil {
+		oldManualSkills = before.ManualSkills
+	}
+	return addsManualSkills(oldManualSkills, after.ManualSkills)
+}
+
+func effectiveReleasePlatformSkillRefs(c *agentresources.Catalog, custom agentresources.Customization) []agentresources.Ref {
+	if custom.PlatformSkillRefs != nil {
+		return custom.PlatformSkillRefs
+	}
+	if c != nil {
+		return c.DefaultSkillRefs
+	}
+	return nil
+}
+
+func assignmentResourceApprovalRequired(before, after *WorkspaceAgentAssignment) bool {
+	old := resourceDelegationValue(before.ResourceDelegation)
+	next := resourceDelegationValue(after.ResourceDelegation)
+	if !old.HarnessSupplement && next.HarnessSupplement || !old.SelectApprovedSkills && next.SelectApprovedSkills ||
+		!old.UseProjectSkills && next.UseProjectSkills || !old.WriteManualSkills && next.WriteManualSkills {
+		return true
+	}
+	var oldCustomization, newCustomization agentresources.Customization
+	if before.Customization.Resources != nil {
+		oldCustomization = *before.Customization.Resources
+	}
+	if after.Customization.Resources != nil {
+		newCustomization = *after.Customization.Resources
+	}
+	oldPlatformSkills := effectiveReleasePlatformSkillRefs(before.Agent.Resources, oldCustomization)
+	newPlatformSkills := effectiveReleasePlatformSkillRefs(after.Agent.Resources, newCustomization)
+	return addsResourceRefs(oldCustomization.HarnessRefs, newCustomization.HarnessRefs) ||
+		addsResourceRefs(oldCustomization.ProjectSkillRefs, newCustomization.ProjectSkillRefs) ||
+		addsResourceRefs(oldPlatformSkills, newPlatformSkills) ||
+		addsManualSkills(oldCustomization.ManualSkills, newCustomization.ManualSkills)
+}
+
+func inheritedReleaseResourceRefs(s *WorkspaceAgentAssignment) json.RawMessage {
+	if s == nil || s.Agent.Resources == nil {
+		return nil
+	}
+	c := s.Agent.Resources
+	refs := map[string][]agentresources.Ref{}
+	if len(c.HarnessRefs) != 0 {
+		refs["harness_refs"] = c.HarnessRefs
+	}
+	if len(c.RequiredSkillRefs) != 0 {
+		refs["required_skill_refs"] = c.RequiredSkillRefs
+	}
+	if custom := s.Customization.Resources; len(c.DefaultSkillRefs) != 0 && (custom == nil || custom.PlatformSkillRefs == nil) {
+		refs["default_skill_refs"] = c.DefaultSkillRefs
+	}
+	raw, _ := json.Marshal(map[string]any{"agent_resources": refs})
+	return raw
 }
 
 type releaseWorkspaceDependency struct {
 	Scope
-	WorkspaceVersion   int64
-	AssignmentRevision int64
-	PolicyVersion      int64
-	GovernanceVersion  int64
-	BeforeModelVersion int64
-	AfterModelVersion  int64
-	Enabled            bool
+	WorkspaceVersion    int64
+	AssignmentRevision  int64
+	PolicyVersion       int64
+	GovernanceVersion   int64
+	BeforeModelVersion  int64
+	AfterModelVersion   int64
+	Enabled             bool
+	assignmentResources *agentresources.Customization
 }
 
 type releaseDependencies struct {
 	CatalogRevision, GlobalGovernanceVersion int64
 	Workspaces                               []releaseWorkspaceDependency
+	Resources                                []releaseResourceDependency `json:",omitempty"`
+}
+
+type releaseResourceDependency struct {
+	ProjectID string
+	agentresources.Ref
+	Archived   bool
+	Revoked    bool
+	TextSHA256 string
+}
+
+func (op *operation) releaseResourceDependencies(before, after releaseSettings, catalog *CompanyAgent, workspaces []releaseWorkspaceDependency) ([]releaseResourceDependency, error) {
+	var projects, ids []string
+	var revisions []int64
+	add := func(projectID string, refs []agentresources.Ref) {
+		for _, ref := range refs {
+			projects = append(projects, projectID)
+			ids = append(ids, ref.ResourceID)
+			revisions = append(revisions, ref.Revision)
+		}
+	}
+	addCatalog := func(agent *CompanyAgent) {
+		if agent == nil {
+			return
+		}
+		for _, refs := range catalogResourceRefLists(agent.Resources) {
+			add("", refs)
+		}
+	}
+	addCustomization := func(projectID string, custom *agentresources.Customization) {
+		if custom != nil {
+			add(projectID, custom.HarnessRefs)
+			add("", custom.PlatformSkillRefs)
+			add(projectID, custom.ProjectSkillRefs)
+		}
+	}
+	addCatalog(before.agent)
+	addCatalog(after.agent)
+	addCatalog(catalog)
+	for _, assignment := range []*WorkspaceAgentAssignment{before.assignment, after.assignment} {
+		if assignment != nil {
+			addCustomization(assignment.ProjectID, assignment.Customization.Resources)
+		}
+	}
+	if before.agent != nil || after.agent != nil {
+		for _, w := range workspaces {
+			addCustomization(w.ProjectID, w.assignmentResources)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+
+	// Version text is immutable, while archive and revocation can change without
+	// creating a configuration revision. Read those dependencies in one query.
+	rows, err := op.rows(`SELECT wanted.project_id,v.resource_id,v.revision,r.archive IS NOT NULL,x.resource_id IS NOT NULL,v.text_sha256
+		FROM (SELECT DISTINCT * FROM unnest($1::text[],$2::text[],$3::bigint[]) AS k(project_id,resource_id,revision)) wanted
+		JOIN gateway_agent_resource_versions v USING (resource_id,revision)
+		JOIN gateway_agent_resources r ON r.id=v.resource_id AND (r.project_id IS NULL OR r.project_id=wanted.project_id)
+		LEFT JOIN gateway_agent_resource_revocations x ON x.resource_id=v.resource_id AND x.revision=v.revision
+		ORDER BY wanted.project_id,v.resource_id,v.revision`, pq.Array(projects), pq.Array(ids), pq.Array(revisions))
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row scanner) (releaseResourceDependency, error) {
+		var dep releaseResourceDependency
+		err := row.Scan(&dep.ProjectID, &dep.ResourceID, &dep.Revision, &dep.Archived, &dep.Revoked, &dep.TextSHA256)
+		return dep, err
+	})
 }
 
 func (op *operation) releaseWorkspaces(target ReleaseTarget) ([]releaseWorkspaceDependency, error) {
 	query := `SELECT w.project_id,w.id,w.enabled,w.release_version,p.policy_version,COALESCE(g.version,0),
 			COALESCE((SELECT max(revision) FROM gateway_release_revisions r
-				WHERE r.project_id=w.project_id AND r.workspace_id=w.id AND r.agent_id=$1),0)
+				WHERE r.project_id=w.project_id AND r.workspace_id=w.id AND r.agent_id=$1),0),s.agent_resources
 		FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
 		LEFT JOIN gateway_release_governance g ON g.project_id=w.project_id`
 	args := []any{target.AgentID}
 	if target.ProjectID == "" {
-		query += ` JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id
-			WHERE s.agent_id=$1`
+		query += ` JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1`
 	} else {
-		query += ` WHERE w.project_id=$2 AND w.id=$3`
+		query += ` LEFT JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1
+			WHERE w.project_id=$2 AND w.id=$3`
 		args = append(args, target.ProjectID, target.WorkspaceID)
 	}
 	rows, err := op.rows(query+" ORDER BY w.project_id,w.id", args...)
@@ -252,7 +450,7 @@ func (op *operation) releaseWorkspaces(target ReleaseTarget) ([]releaseWorkspace
 	return collect(rows, func(row scanner) (releaseWorkspaceDependency, error) {
 		var w releaseWorkspaceDependency
 		err := row.Scan(&w.ProjectID, &w.WorkspaceID, &w.Enabled, &w.WorkspaceVersion, &w.PolicyVersion,
-			&w.GovernanceVersion, &w.AssignmentRevision)
+			&w.GovernanceVersion, &w.AssignmentRevision, agentResourceColumn[agentresources.Customization]{&w.assignmentResources})
 		return w, err
 	})
 }
@@ -285,6 +483,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		Changes: releaseChanges(before.json(), after.json()),
 	}
 	oldAgent, newAgent := before.agent, after.agent
+	var catalog *CompanyAgent
 	var deps releaseDependencies
 	if d.Target.ProjectID == "" {
 		out.ApprovalRequired = catalogApprovalRequired(oldAgent, newAgent)
@@ -293,14 +492,18 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		if err != nil {
 			return out, nil, err
 		}
+		catalog = &a
 		deps.CatalogRevision = a.Revision
 		if !before.deleted() {
 			oldAgent = &a
+			before.assignment.Agent = a
 		}
 		if !after.deleted() {
 			newAgent = &a
+			after.assignment.Agent = a
 			out.ApprovalRequired = before.deleted() || !before.delegated() && after.delegated() ||
-				!subset(after.effectiveSkills(&a), before.effectiveSkills(&a))
+				!subset(after.effectiveSkills(&a), before.effectiveSkills(&a)) ||
+				assignmentResourceApprovalRequired(before.assignment, after.assignment)
 			if !subset(after.assignment.Customization.Skills, a.Skills) {
 				out.Blocked = true
 			}
@@ -314,6 +517,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 				}
 			}
 		}
+		out.Changes = append(out.Changes, releaseChanges(inheritedReleaseResourceRefs(before.assignment), inheritedReleaseResourceRefs(after.assignment))...)
 	}
 	if err := op.row(`SELECT COALESCE((SELECT version FROM gateway_release_governance WHERE project_id=''),0)`).
 		Scan(&deps.GlobalGovernanceVersion); err != nil {
@@ -359,5 +563,15 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		out.WorkspaceChecks = append(out.WorkspaceChecks, check)
 	}
 	deps.Workspaces = workspaces
-	return out, jsonHash(deps), nil
+	deps.Resources, err = op.releaseResourceDependencies(before, after, catalog, workspaces)
+	if err != nil {
+		return out, nil, err
+	}
+	hash := jsonHash(deps)
+	if d.Target.ProjectID == "" {
+		err = op.validateCatalogResources(before.agent, after.agent)
+	} else {
+		err = op.validateAssignmentResources(before.assignment, after.assignment)
+	}
+	return out, hash, err
 }
