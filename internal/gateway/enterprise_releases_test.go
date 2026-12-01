@@ -172,7 +172,7 @@ func TestPostgresEA2ReleaseLifecycle(t *testing.T) {
 	releaseExec(t, db, `INSERT INTO gateway_workspaces (project_id,id,name,enabled) VALUES ($1,$2,$2,true)`, scope.ProjectID, scope.WorkspaceID)
 	releaseExec(t, db, `INSERT INTO gateway_company_agents
 		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, original.values()...)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, original.values()[:13]...)
 	releaseExec(t, db, `INSERT INTO gateway_workspace_agents
 		(project_id,workspace_id,agent_id,allow_project_customization,domain_instructions,skills)
 		VALUES ($1,$2,$3,true,'fixture-domain-instructions',ARRAY['notes.format'])`, scope.ProjectID, scope.WorkspaceID, agentID)

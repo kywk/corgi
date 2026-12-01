@@ -66,6 +66,9 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f.want(200, "POST", "/nodes/"+nodeID+"/attempts/"+running.AttemptID+"/finish", n, "", map[string]any{
 		"lease_version": running.LeaseVersion, "status": "cancelled", "reclaimed": true,
 	})
+	if replay := f.submit(consumer, body); replay != second {
+		t.Fatalf("replay after resource revocation returned %s, want %s", replay, second)
+	}
 	body.IdempotencyKey = "revoked-new"
 	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", body), "resource_revoked")
 
