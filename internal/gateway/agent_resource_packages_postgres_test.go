@@ -200,7 +200,17 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	f.releaseWant(200, "POST", path+"/draft/approve", "reviewer", map[string]any{"expected_draft_version": 1, "preflight_id": p.PreflightID})
 	f.releaseWant(200, "POST", path+"/publish", "reviewer", agentResourceTestPublish(1, "asset-package-release"))
 	f.addAgent(testAgent, "work", routeExternal, 0, "records.read")
-	f.assignAgent("alpha", "qa", testAgent)
+	const assignmentPath = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
+	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
+		"allow_project_customization": true,
+		"agent_resource_delegation":   agentresources.Delegation{UseProjectSkills: true},
+	})
+	f.want(200, "PATCH", assignmentPath, testAdmin, "", map[string]any{
+		"agent_resources": agentresources.Customization{
+			HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{ref},
+			ManualSkills: []agentresources.ManualSkill{},
+		},
+	})
 	owner := f.key("alpha", RoleProject, "qa").Token
 	issued := unpack[struct {
 		Token string `json:"token"`
@@ -212,31 +222,17 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 		"kind": "worker", "model_route": routeExternal, "capabilities": []string{"work"},
 	})
 	otherToken := f.node("other", "self_managed", "alpha")
-	manifest := &agentresources.Manifest{ResolverVersion: 1, Entries: []agentresources.Entry{{Ref: &ref, Package: settings.Package}}}
-	if err := populateAgentResourcePackageMetadata(manifest); err != nil {
-		t.Fatal(err)
-	}
-	manifest.ManifestSHA256 = manifest.Hash()
 	db := f.releaseDB()
-	bind := func(a assignment) string {
+	extractAsset := func(a assignment) string {
 		t.Helper()
-		tx, err := db.Begin()
-		if err != nil {
-			t.Fatal(err)
+		if a.AgentResources == nil || len(a.AgentResources.Entries) != 1 ||
+			a.AgentResources.Entries[0].Ref == nil || *a.AgentResources.Entries[0].Ref != ref ||
+			a.AgentResources.Entries[0].Package == nil || a.AgentResources.Hash() != a.AgentResources.ManifestSHA256 {
+			t.Fatalf("unexpected package manifest: %+v", a.AgentResources)
 		}
-		defer tx.Rollback()
-		op := operation{tx: tx, ctx: context.Background()}
-		lease := AttemptLease{ID: a.AttemptID, NodeID: "worker", LeaseVersion: a.LeaseVersion}
-		out, err := op.bindAttemptAgentResourceAssets(lease, manifest)
-		if err != nil {
-			t.Fatal(err)
-		}
-		id := out.Entries[0].Package.Attachments[0].AssetID
-		if !validID(id) || id == digest || manifest.Entries[0].Package.Attachments[0].AssetID != "" || out.Hash() != manifest.ManifestSHA256 {
-			t.Fatal("binding changed the snapshot or its manifest digest")
-		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
+		id := a.AgentResources.Entries[0].Package.Attachments[0].AssetID
+		if !validID(id) || id == digest {
+			t.Fatalf("assignment did not provide an attempt-scoped asset ID: %q", id)
 		}
 		return id
 	}
@@ -244,9 +240,25 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 		return fmt.Sprintf("/nodes/%s/attempts/%s/agent-resources/attachments/%s?lease_version=%d", node, a.AttemptID, id, lease)
 	}
 	id := f.submit(owner, taskInput("first-package-task"))
+	f.claim(204, "worker", issued.Token, "no-package-yet")
+	if got := f.task(owner, id); got.ReasonCode != "agent_resources_not_ready" {
+		t.Fatalf("unexpected missing package reason: %+v", got)
+	}
+	f.want(200, "POST", "/nodes/worker/heartbeat", issued.Token, "", map[string]any{
+		"agent_resource_capabilities": agentresources.Capabilities{
+			ManifestVersions: []int{1}, ContentFormats: []string{"text/plain"}, MaxResolvedTextBytes: 32768,
+			PackageHosts: []string{settings.Package.HostType},
+			ReadyPackages: []agentresources.ReadyPackage{{
+				ProjectID: "alpha",
+				PackageRequirement: agentresources.PackageRequirement{
+					Ref: ref, HostType: settings.Package.HostType, PackageSHA256: settings.Package.SHA256,
+				},
+			}},
+		},
+	})
 	first := f.claim(200, "worker", issued.Token, "first-claim")
-	asset := bind(first)
-	if bind(first) != asset {
+	asset := extractAsset(first)
+	if replay := f.claim(200, "worker", issued.Token, "first-claim"); extractAsset(replay) != asset {
 		t.Fatal("replaying the same attempt changed its asset handle")
 	}
 	firstPath := assetPath("worker", first, asset, first.LeaseVersion)
@@ -262,7 +274,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", issued.Token, nil, nil), "stale_lease")
 	f.submit(owner, taskInput("next-package-task"))
 	second := f.claim(200, "worker", issued.Token, "second-claim")
-	newAsset := bind(second)
+	newAsset := extractAsset(second)
 	if newAsset == asset {
 		t.Fatal("a new attempt inherited the previous handle")
 	}
