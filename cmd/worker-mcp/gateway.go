@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/whippet/corgi/internal/agentresources"
@@ -139,6 +141,53 @@ func (g gatewayClient) resourcesLoaded(ctx context.Context, lease runtime.Lease,
 		code = gatewayUnavailable
 	}
 	return receipt, code
+}
+
+func (g gatewayClient) verifyAttachment(ctx context.Context, lease runtime.Lease, attachment agentresources.Attachment) fault {
+	path := attemptPath(lease, "/agent-resources/attachments/"+url.PathEscape(attachment.AssetID))
+	endpoint := g.baseURL + g.nodePath + path + "?lease_version=" + strconv.FormatInt(lease.LeaseVersion, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return notFound
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return gatewayUnavailable
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusConflict:
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
+		code := decodeGateway(resp.StatusCode, body, err == nil && len(body) <= maxHTTPBody, nil)
+		if code == staleLease || code == resourceDigestMismatch {
+			return code
+		}
+		return notFound
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return gatewayUnavailable
+	case resp.StatusCode != http.StatusOK:
+		return notFound
+	}
+	encoding := resp.Header.Values("Content-Encoding")
+	if resp.Uncompressed || resp.Header.Get("Content-Type") != "application/octet-stream" ||
+		resp.Header.Get("Content-Range") != "" ||
+		len(encoding) > 0 && (len(encoding) != 1 || !strings.EqualFold(encoding[0], "identity")) {
+		return notFound
+	}
+	if resp.ContentLength != int64(attachment.SizeBytes) {
+		return resourceDigestMismatch
+	}
+	matches, err := matchesAttachment(resp.Body, attachment)
+	if err != nil {
+		return gatewayUnavailable
+	}
+	if !matches {
+		return resourceDigestMismatch
+	}
+	return ""
 }
 
 func (g gatewayClient) grant(ctx context.Context, lease runtime.Lease, callID, toolID string, arguments json.RawMessage) (runtime.ToolGrant, fault) {

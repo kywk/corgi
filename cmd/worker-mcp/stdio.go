@@ -30,7 +30,7 @@ type toolDefinition struct {
 }
 
 var definitions = []toolDefinition{
-	{checkInName, "Check in the local worker and reconcile its earlier lease. Offer text resource capabilities if supported by the Agent.", inputSchema(map[string]any{
+	{checkInName, "Check in the local worker and reconcile its earlier lease. Offer resource capabilities supported by the host.", inputSchema(map[string]any{
 		"agent_resource_capabilities": inputSchema(map[string]any{
 			"manifest_versions":       map[string]any{"const": []int{agentresources.Version}},
 			"content_formats":         map[string]any{"const": []string{agentresources.TextFormat}},
@@ -53,7 +53,7 @@ var definitions = []toolDefinition{
 func loadedEventSchema() map[string]any {
 	schema := inputSchema(map[string]any{
 		"attempt_id": idSchema(), "event_id": idSchema(),
-		"manifest_sha256": map[string]string{"type": "string", "pattern": manifestDigest.String()},
+		"manifest_sha256": map[string]string{"type": "string", "pattern": sha256Digest.String()},
 		"status":          map[string]any{"type": "string", "enum": []string{"loaded", "failed"}},
 		"error_code":      map[string]any{"type": "string", "enum": loadErrorCodes},
 	}, "attempt_id", "event_id", "manifest_sha256", "status")
