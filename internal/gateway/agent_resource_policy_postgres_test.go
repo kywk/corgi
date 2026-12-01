@@ -391,10 +391,15 @@ func TestAgentResourcePolicyManagementPrivacyPostgres(t *testing.T) {
 		RequiredSkillRefs: []agentresources.Ref{}, AllowedSkillRefs: []agentresources.Ref{},
 		DefaultSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
 	}
-	a := unpack[CompanyAgent](t, f.want(200, "PATCH", "/admin/company-agents/"+policyTestAgent, testAdmin, "", map[string]any{"agent_resources": catalog}))
+	company := "/admin/company-agents/" + policyTestAgent
+	f.want(200, "PATCH", company, testAdmin, "", map[string]any{"agent_resources": catalog})
+	a := unpack[CompanyAgent](t, f.want(200, "GET", company, testAdmin, "", nil))
 	target := "/admin/projects/project-c/workspaces/qa/agents/" + policyTestAgent
 	s := unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", target, testAdmin, "", map[string]any{"allow_project_customization": true}))
-	input := map[string]int64{"agent_revision": a.Revision, "assignment_revision": s.Revision}
+	input := map[string]any{
+		"agent_revision": a.Revision, "assignment_revision": s.Revision,
+		"assignment": map[string]any{"allow_project_customization": true},
+	}
 	before := f.releaseWant(200, "POST", target+"/agent-resources/preview", "project-admin", input)
 	if !bytes.Contains(before.body, []byte(text)) {
 		t.Fatal("legacy preview did not expose its authorized resource")
