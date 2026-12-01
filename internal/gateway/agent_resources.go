@@ -51,6 +51,7 @@ type AgentResourceVersion struct {
 	PublishedBy      Actor                         `json:"published_by"`
 	PublishedAt      time.Time                     `json:"published_at"`
 	ChangeReasonCode string                        `json:"change_reason_code"`
+	BodyPurgedAt     *time.Time                    `json:"body_purged_at,omitempty"`
 	Settings         *AgentResourceSettings        `json:"settings,omitempty"`
 	Review           *AgentResourceReview          `json:"review,omitempty"`
 	Revocation       *AgentResourceLifecycleRecord `json:"revocation,omitempty"`
@@ -83,6 +84,7 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
 	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
 
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", nil, "", listAgentResources)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
@@ -96,6 +98,7 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
 }
 
 func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string, handle agentResourceEndpoint) {
@@ -283,7 +286,7 @@ func listAgentResources(op *operation, projectID string) (reply, error) {
 const agentResourceVersionFields = agentResourceOwner + `,r.kind,r.archive,v.resource_id,v.revision,
 	COALESCE(v.previous_revision,0),v.draft_version,v.settings->>'slug',v.settings->>'name',v.settings->>'description',
 	v.settings->>'content_format',v.text_sha256,v.text_size_bytes,v.author,v.published_by,v.published_at,
-	v.change_reason_code,v.review,x.revocation,`
+	v.change_reason_code,v.review,x.revocation,v.body_purged_at,`
 const agentResourceVersionData = ` FROM gateway_agent_resource_versions v
 	JOIN gateway_agent_resources r ON r.id=v.resource_id
 	LEFT JOIN gateway_agent_resource_revocations x ON x.resource_id=v.resource_id AND x.revision=v.revision`
@@ -293,11 +296,12 @@ func scanAgentResourceVersion(row scanner) (AgentResourceVersionLookup, error) {
 	var archive, author, publisher, settings, review, revocation []byte
 	if err := row.Scan(&v.ProjectID, &v.Kind, &archive, &v.ResourceID, &v.Revision, &v.PreviousRevision,
 		&v.DraftVersion, &v.Slug, &v.Name, &v.Description, &v.ContentFormat, &v.TextSHA256, &v.TextSizeBytes,
-		&author, &publisher, &v.PublishedAt, &v.ChangeReasonCode, &review, &revocation, &settings); err != nil {
+		&author, &publisher, &v.PublishedAt, &v.ChangeReasonCode, &review, &revocation, &v.BodyPurgedAt, &settings); err != nil {
 		return v, missing(err)
 	}
 	v.Scope, v.Status = agentResourceScope(v.ProjectID), "published"
 	asUTC(&v.PublishedAt)
+	asUTC(v.BodyPurgedAt)
 	for _, column := range []struct {
 		data   []byte
 		target any
@@ -321,7 +325,7 @@ func (op *operation) lookupAgentResourceVersion(projectID string, ref AgentResou
 	if !validID(ref.ResourceID) || ref.Revision < 1 {
 		return AgentResourceVersionLookup{}, invalid("Invalid resource reference")
 	}
-	return scanAgentResourceVersion(op.row(`SELECT `+agentResourceVersionFields+`CASE WHEN $5 THEN v.settings END`+agentResourceVersionData+`
+	return scanAgentResourceVersion(op.row(`SELECT `+agentResourceVersionFields+`CASE WHEN $5 AND v.body_purged_at IS NULL THEN v.settings END`+agentResourceVersionData+`
 		WHERE r.id=$1 AND v.revision=$2 AND (`+agentResourceOwner+`=$3 OR ($4 AND r.project_id IS NULL))`,
 		ref.ResourceID, ref.Revision, projectID, includePlatform, includeSettings))
 }
