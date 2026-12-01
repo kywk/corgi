@@ -550,7 +550,12 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 			}
 			f.resources.offers++
 			if len(body.Resources.PackageHosts) != 0 || len(body.Resources.ReadyPackages) != 0 {
-				f.t.Error("advertised package support from a text-only bridge")
+				if f.resources.attachmentBody == "" {
+					f.t.Error("advertised package support from a text-only bridge")
+				}
+				if f.resources.rejectPackages {
+					return backendError(400, invalidRequest), nil
+				}
 			}
 			f.resources.accepted = body.Resources
 			if f.resources.limit != 0 {
@@ -587,6 +592,8 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		return f.finish(r)
 	case nodePath + "/attempts/attempt-test/agent-resources/loaded":
 		return f.loaded(r)
+	case nodePath + "/attempts/attempt-test/agent-resources/attachments/asset-attempt-package-1":
+		return f.downloadPackageAttachment(r)
 	default:
 		return nil, fmt.Errorf("unexpected Gateway request %s", r.URL.Path)
 	}
