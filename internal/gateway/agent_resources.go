@@ -74,6 +74,8 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/agent-resources", nil, "", listAgentResources)
 	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", nil, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
+	g.mux.HandleFunc("POST /v1/admin/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
 	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
 	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
@@ -87,6 +89,8 @@ func (g *Gateway) agentResourceRoutes() {
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", nil, "", listAgentResources)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}", nil, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
+	g.mux.HandleFunc("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
 	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
 	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
 	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
@@ -100,33 +104,37 @@ func (g *Gateway) agentResourceRoutes() {
 
 func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string, handle agentResourceEndpoint) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-		out, err := g.execute(r, adminScopeRead, action, func(op *operation) (reply, error) {
-			projectID := r.PathValue("project_id")
-			grant, err := op.agentResourceGrant(projectID, roles...)
-			if err != nil {
-				return reply{}, err
-			}
-			scope := Scope{ProjectID: projectID}
-			if !scope.valid() {
-				return reply{}, invalid("Invalid project_id")
-			}
-			if err := op.requireExistingScope(scope); err != nil {
-				return reply{}, err
-			}
-			op.event.ProjectID = projectID
-			op.actor.Role = grant.Role
-			op.actor.Actor.Role = grant.Role
-			if op.event.Actor != nil {
-				op.event.Actor.Role = grant.Role
-			}
-			return handle(op, projectID)
-		})
+		out, err := g.executeAgentResource(r, roles, action, handle)
 		var detail *agentResourceError
 		if errors.As(err, &detail) {
 			return respond(detail.status, map[string]*agentResourceError{"error": detail}), nil
 		}
 		return out, err
 	}))
+}
+
+func (g *Gateway) executeAgentResource(r *http.Request, roles []Role, action string, handle agentResourceEndpoint) (reply, error) {
+	return g.execute(r, adminScopeRead, action, func(op *operation) (reply, error) {
+		projectID := r.PathValue("project_id")
+		grant, err := op.agentResourceGrant(projectID, roles...)
+		if err != nil {
+			return reply{}, err
+		}
+		scope := Scope{ProjectID: projectID}
+		if !scope.valid() {
+			return reply{}, invalid("Invalid project_id")
+		}
+		if err := op.requireExistingScope(scope); err != nil {
+			return reply{}, err
+		}
+		op.event.ProjectID = projectID
+		op.actor.Role = grant.Role
+		op.actor.Actor.Role = grant.Role
+		if op.event.Actor != nil {
+			op.event.Actor.Role = grant.Role
+		}
+		return handle(op, projectID)
+	})
 }
 
 // agentResourceGrant selects an actual grant covering the entire library.
