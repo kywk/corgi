@@ -552,7 +552,7 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	}
 	token := f.key("alpha", RoleProject, "qa").Token
 	const sensitive = "EA3-SYNTH-RELEASE-INSTRUCTIONS"
-	settings := releaseAssignmentSettings{true, AgentCustomization{DomainInstructions: sensitive}}
+	settings := releaseAssignmentSettings{AllowProjectCustomization: true, Customization: AgentCustomization{DomainInstructions: sensitive}}
 	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", target+"/drafts", author, releaseBody(1, "proposal", settings)))
 	path := target + "/drafts/" + draft.DraftID
 	f.releaseWant(200, "POST", path+"/preflight", author, releaseExpected(1))
