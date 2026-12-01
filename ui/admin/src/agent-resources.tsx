@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader } from '@agent-gateway/ui';
-import type { AdminActor, AdminRequest } from './api';
+import type { AdminActor, AdminGrant, AdminRequest } from './api';
 import { field, isIdentifier, Panel, useAdminRead } from './components';
 import { useScopedClient } from './enterprise/scoped-client';
 import { agentResourcesHref, useRoute } from './routes';
@@ -19,8 +19,8 @@ function positiveNumber(value: string | null) {
   return value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(number) ? number : undefined;
 }
 
-export function AgentResourcesPage({ request, projectId, access, actor }: {
-  request: AdminRequest; projectId?: string; access: ResourceAccess; actor?: AdminActor;
+export function AgentResourcesPage({ request, projectId, access, actor, grants }: {
+  request: AdminRequest; projectId?: string; access: ResourceAccess; actor?: AdminActor; grants?: AdminGrant[];
 }) {
   const { query } = useRoute();
   const { request: scoped } = useScopedClient({ request });
@@ -173,7 +173,8 @@ export function AgentResourcesPage({ request, projectId, access, actor }: {
           </div>
         </Panel>
       </div>
-      {resourceId ? <ResourceDetail key={resourceId} id={resourceId} api={api} access={access} actor={actor}
+      {resourceId ? <ResourceDetail key={resourceId} id={resourceId} api={api} request={scoped} projectId={projectId}
+        access={access} actor={actor} grants={grants}
         governance={governed} revision={revision} before={before} listHref={listHref}
         href={(selected, boundary) => resourceHref(resourceId, selected, boundary)}
         reviewExclusions={reviewExclusions}

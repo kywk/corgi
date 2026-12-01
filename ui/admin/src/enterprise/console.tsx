@@ -315,7 +315,8 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
   }
   if (route.page === 'company-agents') return <CatalogContent resources={resources} client={client}
     route={route} session={session} onAccessLost={onAccessLost} />;
-  if (route.page === 'agent-resources' && request && library) return <AgentResourcesPage request={request} actor={session.actor} access={library} />;
+  if (route.page === 'agent-resources' && request && library) return <AgentResourcesPage request={request} actor={session.actor}
+    grants={session.grants} access={library} />;
   if (route.page === 'nodes') return client ? <NodesPage client={client} /> : <EmptyState title="此預覽未提供節點管理" />;
   if (route.page !== 'projects') return null;
 
@@ -323,7 +324,7 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
   if (!project && client && globalPlatform) return <ProjectsPage client={client} platformAdmin />;
   if (!project) return <AuthorizedProjects resources={resources} session={session} connected={Boolean(request)} />;
   if (openingLibrary && library === 'read' && request) return <ProjectResourceLibrary projectId={project}
-    projectName={projectName} request={request} access={library} actor={session.actor} />;
+    projectName={projectName} request={request} access={library} actor={session.actor} grants={session.grants} />;
   if (fullProject && client) return <ProjectPage key={project} client={client} id={project}
     detail={route.detail ?? (workspace ? 'agents' : undefined)} platformAdmin={platformAdmin}
     workspaceId={workspace} enterprise={resources} session={session} onAccessLost={onAccessLost}
