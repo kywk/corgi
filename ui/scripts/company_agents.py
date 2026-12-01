@@ -34,17 +34,18 @@ def login(page, url, token, role):
     expect(page.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
 
 
-def open_assignments(page, project_id, workspace):
+def open_assignments(page, project_name, workspace):
     if button(page, "導覽").is_visible():
         button(page, "導覽").click()
     link(page, "Projects").click()
-    link(page, project_id).click()
+    link(page, project_name).click()
     link(page, "Agent 分配").click()
     page.get_by_role("combobox", name="Workspace", exact=True).select_option(workspace)
 
 
 def run(browser, url, admin_token, screenshots):
     project_id = f"ui-company-{uuid4().hex[:10]}"
+    project_name = "Company Agent 測試 Project"
     agent_id = f"{project_id}-agent"
     catalog = "/admin/company-agents"
     agent_path = f"{catalog}/{agent_id}"
@@ -61,7 +62,7 @@ def run(browser, url, admin_token, screenshots):
         assert response.status == status, f"{method} {path}: expected {status}, got {response.status}"
         return response
 
-    call("POST", "/admin/projects", data={"id": project_id, "name": project_id}, status=201)
+    call("POST", "/admin/projects", data={"id": project_id, "name": project_name}, status=201)
     for workspace, name in (("qa", "驗測 Workspace"), ("review", "複核 Workspace")):
         call("PUT", f"{workspace_path}/{workspace}", data={"name": name, "enabled": True})
     key = call("POST", f"{project_path}/keys", status=201, data={
@@ -102,6 +103,21 @@ def run(browser, url, admin_token, screenshots):
     if screenshots:
         platform.screenshot(path=screenshots / "company-agent-catalog.png", full_page=True)
 
+    catalog_link = link(catalog_row, "Company Agent smoke")
+    catalog_link.press("Enter")
+    detail = platform.get_by_role("region", name="Company Agent smoke", exact=True)
+    expect(detail.get_by_role("heading", name="Company Agent smoke")).to_be_focused()
+    for value in ("Gateway 代理", "sample-model", "2 次", "TWD 90,071,992,547,409.93", "records.read", "screen"):
+        expect(detail.get_by_text(value, exact=True)).to_be_visible()
+    instructions = detail.get_by_text("Follow the platform workflow.", exact=True)
+    expect(instructions).to_be_hidden()
+    detail.locator("summary", has_text="檢視平台 Harness").press("Enter")
+    expect(instructions).to_be_visible()
+    if screenshots:
+        platform.screenshot(path=screenshots / "company-agent-detail.png", full_page=True)
+    link(detail, "返回 Agent 清單").click()
+    expect(catalog_link).to_be_focused()
+
     button(platform, f"編輯公司 Agent {agent_id}").click()
     edit = platform.get_by_role("form", name=f"編輯 {agent_id}", exact=True)
     expect(edit.get_by_label("Agent ID")).not_to_be_editable()
@@ -117,6 +133,18 @@ def run(browser, url, admin_token, screenshots):
     }
     expect(catalog_row).to_contain_text("免費")
 
+    platform.set_viewport_size({"width": 390, "height": 844})
+    catalog_link.click()
+    expect(detail.get_by_text("外部模型", exact=True)).to_be_visible()
+    expect(detail.get_by_text("免費", exact=True)).to_be_visible()
+    expect(detail.get_by_text("每件任務模型請求上限", exact=True)).to_have_count(0)
+    expect(catalog_row).not_to_be_visible()
+    if screenshots:
+        platform.screenshot(path=screenshots / "company-agent-detail-mobile.png", full_page=True)
+    link(detail, "返回 Agent 清單").click()
+    expect(catalog_link).to_be_focused()
+    platform.set_viewport_size({"width": 1260, "height": 900})
+
     def assign(path):
         button(platform, "分配公司 Agent").click()
         platform.get_by_role("form", name="新增 Workspace 分配").get_by_label("公司 Agent").select_option(agent_id)
@@ -124,7 +152,16 @@ def run(browser, url, admin_token, screenshots):
         assert response.request.post_data_json == {"allow_project_customization": False}
         assert response.json()["customization"] == {"domain_instructions": "", "skills": None}
 
-    open_assignments(platform, project_id, "qa")
+    open_assignments(platform, project_name, "qa")
+    project_header = platform.locator(".admin-topbar .project-page-header")
+    expect(project_header.get_by_role("heading", name=project_name)).to_be_visible()
+    expect(project_header.locator("code")).to_have_text(project_id)
+    expect(platform.locator(".ag-console-content .project-page-header")).to_have_count(0)
+    if screenshots:
+        platform.screenshot(path=screenshots / "project-header.png")
+    link(project_header, "返回 Project 清單").press("Enter")
+    expect(platform.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
+    open_assignments(platform, project_name, "qa")
     assign(primary)
     platform_row = platform.get_by_role("row").filter(has_text=agent_id)
     expect(platform_row).to_contain_text("平台設定")
@@ -133,7 +170,7 @@ def run(browser, url, admin_token, screenshots):
     expect(link(project, "公司 Agent")).to_have_count(0)
     project.evaluate("location.hash = '#company-agents'")
     expect(project.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
-    open_assignments(project, project_id, "review")
+    open_assignments(project, project_name, "review")
     expect(project.get_by_text("這個 Workspace 尚未分配 Agent", exact=True)).to_be_visible()
     project.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
     project_row = project.get_by_role("row").filter(has_text=agent_id)
@@ -200,7 +237,7 @@ def run(browser, url, admin_token, screenshots):
     disabled = submit(platform, "儲存公司 Agent", "PATCH", agent_path, 200)
     assert disabled.request.post_data_json == {"enabled": False}
     expect(catalog_row).to_contain_text("已停用")
-    open_assignments(platform, project_id, "qa")
+    open_assignments(platform, project_name, "qa")
     expect(platform_row).to_contain_text("已停用")
     button(platform, f"撤銷 {agent_id} 的分配").click()
     submit(platform, "確認撤銷分配", "DELETE", primary, 204)

@@ -1,6 +1,8 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, Policy, Project, Workspace } from './api';
+import { TopbarTitle } from './workbench-shell';
+import { NavIcon } from './brand';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
@@ -88,6 +90,16 @@ const projectTabs = [
   ['models', '模型'],
 ] as const;
 
+export function ProjectPageHeader({ title, id, backHref }: { title: string; id?: string; backHref: string }) {
+  return <TopbarTitle><div className="project-page-header">
+    <a className="project-back" href={backHref} aria-label="返回 Project 清單"><NavIcon name="back" /></a>
+    <div className="project-page-title">
+      <h1>{title}</h1>
+      {id && id !== title ? <span className="project-page-id"><span className="ag-sr-only">Project ID </span><code>{id}</code></span> : null}
+    </div>
+  </div></TopbarTitle>;
+}
+
 export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost }: {
   client: AdminClient; id: string; detail?: string; platformAdmin: boolean; workspaceId?: string;
   enterprise?: EnterpriseResources; session?: ScopedSession; onAccessLost?: () => void;
@@ -99,10 +111,9 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
   const project = resource.data;
   if (denied && onAccessLost) return null;
   return <>
-    <a className="admin-back" href={enterprise ? '#projects?all=1' : '#projects'}>返回 Project 清單</a>
+    <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
     <ReadFeedback resource={resource} label="Project" />
     {project ? <>
-      <PageHeader title={project.name} description={`Project ID · ${project.id}`} />
       <nav className="admin-tabs" aria-label="Project 設定分頁">
         {tabs.map(([tab, label]) => <a key={tab} href={projectHref(project.id, tab, tab === 'agents' ? workspaceId : undefined)}
           aria-current={active === tab ? 'page' : undefined}>{label}</a>)}

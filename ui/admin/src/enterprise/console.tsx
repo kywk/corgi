@@ -8,7 +8,7 @@ import { ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
 import { ProjectAgents } from '../project-agents';
-import { ProjectPage, ProjectsPage } from '../projects';
+import { ProjectPage, ProjectPageHeader, ProjectsPage } from '../projects';
 import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminPage, AdminRoute } from '../routes';
 import { adminNavigation, WorkbenchShell } from '../workbench-shell';
@@ -297,8 +297,7 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
     workspaceId={workspace} enterprise={resources} session={session} onAccessLost={onAccessLost} />;
   if (!resources.workspaceAgents) return <AuthorizedProjects resources={resources} session={session} />;
   return <>
-    <a className="admin-back" href="#projects">返回 Project 清單</a>
-    <PageHeader title="已分配 Agent" />
+    <ProjectPageHeader title="已分配 Agent" backHref="#projects" />
     <ProjectAgents client={client} enterprise={resources} session={session} projectId={project}
       platformAdmin={platformAdmin} workspaceId={workspace} onAccessLost={onAccessLost} />
   </>;

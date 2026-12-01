@@ -1,9 +1,8 @@
 import { useId } from 'react';
 import type { ReactNode } from 'react';
-import { formatAgentPrice } from '../agent-pricing';
 import type { CompanyAgent, WorkspaceAgentAssignment } from '../api';
-import { CompanyAgentStatus, modelRoutes } from '../company-agents';
-import { IdentifierList, Panel } from '../components';
+import { AgentSkillList, CompanyAgentRuntimeSettings, CompanyAgentStatus } from '../company-agents';
+import { Panel } from '../components';
 
 interface InspectorProps {
   id: string;
@@ -53,28 +52,13 @@ export function AgentInspector({ id, agent, assignment, backHref, backLabel, rel
       </div>
     </header>
     {agent ? <Panel title={assignment ? '生效分配' : '生效 Agent'}>
-      <div className="agent-inspector-settings">
-        <dl className="enterprise-values">
-          <div><dt>能力</dt><dd><code>{agent.capability}</code></dd></div>
-          <div><dt>模型路由</dt><dd>{modelRoutes[agent.model_route]}</dd></div>
-          {agent.model_id ? <div><dt>模型 ID</dt><dd><code>{agent.model_id}</code></dd></div> : null}
-          <div><dt>每件任務模型請求上限</dt><dd><code>{agent.model_requests}</code></dd></div>
-          <div className="agent-inspector-pricing"><dt>每筆成功任務費率</dt><dd>{formatAgentPrice(agent.pricing)}</dd></div>
-          <div><dt>工具白名單</dt><dd><IdentifierList values={agent.tools} /></dd></div>
-          {assignment ? null : <div><dt>核准 Skill</dt><dd><SkillList skills={agent.skills} /></dd></div>}
-        </dl>
-        {agent.harness ? <details className="admin-details">
-          <summary>檢視平台 Harness</summary><p className="agent-inspector-instructions">{agent.harness}</p>
-        </details> : <p className="ag-hint">平台 Harness 未設定。</p>}
+      <div className="ag-stack">
+        <CompanyAgentRuntimeSettings agent={agent} showSkills={!assignment} />
         {assignment ? <AssignmentSources assignment={assignment} /> : null}
       </div>
     </Panel> : null}
     {children}
   </section>;
-}
-
-function SkillList({ skills }: { skills: string[] }) {
-  return skills?.length ? <IdentifierList values={skills} /> : '零個 Skill';
 }
 
 function SettingSources({ label, company, override, effective }: {
@@ -96,9 +80,9 @@ export function AssignmentSources({ assignment }: { assignment: WorkspaceAgentAs
   const domain = delegated ? customization.domain_instructions : '';
   return <div className="agent-assignment-sources">
     <p className="ag-hint">{delegated ? 'Project 可自訂領域指示與公司核准的 Skill。' : '委派已關閉，目前沿用公司設定。'}</p>
-    <SettingSources label="Skill" company={<SkillList skills={agent.skills} />}
-      override={!delegated ? '委派已關閉' : override === null ? '沿用平台 Skill' : override.length ? <SkillList skills={override} /> : '明確選用零個 Skill'}
-      effective={<SkillList skills={override ?? agent.skills} />} />
+    <SettingSources label="Skill" company={<AgentSkillList skills={agent.skills} />}
+      override={!delegated ? '委派已關閉' : override === null ? '沿用平台 Skill' : override.length ? <AgentSkillList skills={override} /> : '明確選用零個 Skill'}
+      effective={<AgentSkillList skills={override ?? agent.skills} />} />
     <SettingSources label="領域指示" company="Workspace 專屬欄位"
       override={domain ? <p className="agent-inspector-instructions">{domain}</p> : delegated ? '未設定' : '委派已關閉'}
       effective={domain ? <p className="agent-inspector-instructions">{domain}</p> : '無領域指示'} />

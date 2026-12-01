@@ -128,8 +128,8 @@ function AdminPages({ client, role, projectId, onLogout }: {
     if (denied) window.location.replace(adminHref('projects'));
   }, [denied]);
   return <WorkbenchShell page={page} home={adminHref('projects')} canNavigate={canNavigate} href={adminHref}
-    scope={<div className="admin-scope-label"><span>目前範圍</span>
-      <strong>{selectedProject || projectId || (platformAdmin ? '公司' : '授權 Project')}</strong></div>}
+    scope={selectedProject ? null : <div className="admin-scope-label"><span>目前範圍</span>
+      <strong>{projectId || (platformAdmin ? '公司' : '授權 Project')}</strong></div>}
     roles={platformAdmin ? '平台管理者' : 'Project 管理者'} onLogout={async () => { await client.logout(); onLogout(); }}>
     {page === 'projects' ? selectedProject
       ? <ProjectPage key={selectedProject} client={client} id={selectedProject} detail={route.detail} platformAdmin={platformAdmin} />

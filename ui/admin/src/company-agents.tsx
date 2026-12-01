@@ -5,7 +5,7 @@ import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } 
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
 import { AdminError } from './api';
 import type { AdminClient, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';
-import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+import { AdminForm, field, idHint, identifier, IdentifierList, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref } from './routes';
 
@@ -97,9 +97,13 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
     <AgentWorkbench selectedId={selectedId} backHref={agentSelectionHref()} detailTitle={selectedAgent?.name}
       detail={selectedAgent ? <>
         <CompanyAgentSummary agent={selectedAgent} action={<>
-        <Button disabled={locked} onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>
-        {showTaskHistory ? <a href={agentTaskHistoryHref(selectedAgent.id)}>查看任務快照</a> : null}
-      </>} />
+          <Button disabled={locked} onClick={() => open({ kind: 'edit', agent: selectedAgent })}>編輯設定</Button>
+          {showTaskHistory ? <a href={agentTaskHistoryHref(selectedAgent.id)}>查看任務快照</a> : null}
+        </>} />
+        <section className="company-agent-settings ag-stack">
+          <h3>生效設定</h3>
+          <CompanyAgentRuntimeSettings agent={selectedAgent} />
+        </section>
         {evaluation ? <Panel title="測試案例與版本試跑">{evaluation(selectedAgent.id)}</Panel> : null}
       </>
         : resource.data ? <p>目前找不到這個 Agent。</p> : <ReadFeedback resource={resource} label="公司 Agent" />}
@@ -127,6 +131,30 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
         </Panel> : null}
       </>} />
   </>;
+}
+
+export function CompanyAgentRuntimeSettings({ agent, showSkills = true }: { agent: CompanyAgent; showSkills?: boolean }) {
+  return <div className="agent-inspector-settings">
+    <dl className="enterprise-values">
+      <div><dt>能力</dt><dd><code>{agent.capability}</code></dd></div>
+      <div><dt>模型路由</dt><dd>{modelRoutes[agent.model_route]}</dd></div>
+      {agent.model_id ? <>
+        <div><dt>模型 ID</dt><dd><code>{agent.model_id}</code></dd></div>
+        <div><dt>每件任務模型請求上限</dt><dd>{agent.model_requests} 次</dd></div>
+      </> : null}
+      <div className="agent-inspector-pricing"><dt>每筆成功任務費率</dt><dd>{formatAgentPrice(agent.pricing)}</dd></div>
+      <div><dt>工具白名單</dt><dd>{agent.tools?.length ? <IdentifierList values={agent.tools} /> : '無'}</dd></div>
+      {showSkills ? <div><dt>核准 Skill</dt><dd><AgentSkillList skills={agent.skills} /></dd></div> : null}
+    </dl>
+    {agent.harness ? <details key={agent.id} className="admin-details">
+      <summary>檢視平台 Harness</summary>
+      <p className="agent-inspector-instructions">{agent.harness}</p>
+    </details> : <p className="ag-hint">平台 Harness 未設定。</p>}
+  </div>;
+}
+
+export function AgentSkillList({ skills }: { skills: string[] }) {
+  return skills?.length ? <IdentifierList values={skills} /> : '零個 Skill';
 }
 
 function changedSettings(agent: CompanyAgent, settings: CompanyAgentSettings): Partial<CompanyAgentSettings> {
