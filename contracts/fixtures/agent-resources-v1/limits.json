@@ -1,0 +1,167 @@
+{
+  "text_body": [
+    {
+      "repeat": "界",
+      "count": 10922,
+      "suffix": "ab",
+      "size_bytes": 32768,
+      "sha256": "c5b285d8c5895d0570ae56e45b56bf208d3e1a58512e44314e1ef05a22016006",
+      "expected_status": 201
+    },
+    {
+      "repeat": "界",
+      "count": 10922,
+      "suffix": "abc",
+      "size_bytes": 32769,
+      "expected_error": {
+        "http_status": 413,
+        "body": {
+          "error": {
+            "code": "resource_content_too_large",
+            "message": "Resource content exceeds the byte limit",
+            "field": "/settings/text_body",
+            "limit_bytes": 32768,
+            "actual_bytes": 32769
+          }
+        }
+      }
+    }
+  ],
+  "resolved_text": [
+    {
+      "text_sizes_bytes": [
+        32768,
+        32768,
+        32768,
+        32768
+      ],
+      "size_bytes": 131072,
+      "expected_status": 200
+    },
+    {
+      "text_sizes_bytes": [
+        32768,
+        32768,
+        32768,
+        32768,
+        1
+      ],
+      "size_bytes": 131073,
+      "expected_error": {
+        "http_status": 413,
+        "body": {
+          "error": {
+            "code": "resource_content_too_large",
+            "message": "Resource content exceeds the byte limit",
+            "field": "/entries/4/text_body",
+            "limit_bytes": 131072,
+            "actual_bytes": 131073
+          }
+        }
+      }
+    }
+  ],
+  "single_attachment": [
+    {
+      "attachment_sizes_bytes": [
+        8388608
+      ],
+      "size_bytes": 8388608,
+      "expected_status": 204
+    },
+    {
+      "attachment_sizes_bytes": [
+        8388609
+      ],
+      "size_bytes": 8388609,
+      "expected_error": {
+        "http_status": 413,
+        "body": {
+          "error": {
+            "code": "resource_content_too_large",
+            "message": "Resource content exceeds the byte limit",
+            "field": "/settings/package/attachments/0/size_bytes",
+            "limit_bytes": 8388608,
+            "actual_bytes": 8388609
+          }
+        }
+      }
+    }
+  ],
+  "package_attachments": [
+    {
+      "attachment_sizes_bytes": [
+        8388608,
+        8388608,
+        8388608,
+        8388608
+      ],
+      "size_bytes": 33554432,
+      "expected_status": 200
+    },
+    {
+      "attachment_sizes_bytes": [
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        1
+      ],
+      "size_bytes": 33554433,
+      "expected_error": {
+        "http_status": 413,
+        "body": {
+          "error": {
+            "code": "resource_content_too_large",
+            "message": "Resource content exceeds the byte limit",
+            "field": "/settings/package/attachments/4/size_bytes",
+            "limit_bytes": 33554432,
+            "actual_bytes": 33554433
+          }
+        }
+      }
+    }
+  ],
+  "resolved_attachments": [
+    {
+      "attachment_sizes_bytes": [
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608
+      ],
+      "size_bytes": 67108864,
+      "expected_status": 200
+    },
+    {
+      "attachment_sizes_bytes": [
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        8388608,
+        1
+      ],
+      "size_bytes": 67108865,
+      "expected_error": {
+        "http_status": 413,
+        "body": {
+          "error": {
+            "code": "resource_content_too_large",
+            "message": "Resource content exceeds the byte limit",
+            "field": "/entries/2/package/attachments/0/size_bytes",
+            "limit_bytes": 67108864,
+            "actual_bytes": 67108865
+          }
+        }
+      }
+    }
+  ]
+}
