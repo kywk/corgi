@@ -353,7 +353,7 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost }:
               <strong><code>{budget.project_id}</code> · {budget.currency}</strong>
               <StatusBadge tone={tone}>{label}</StatusBadge>
               <small>預算當期 {windowLabel({ from: budget.period_start, before: budget.period_end })}（UTC）</small>
-              {canOpenCosts ? <DrillValue id={id} href={costHref(id, current, { currency: budget.currency }, { project_id: budget.project_id })}
+              {canOpenCosts ? <DrillValue id={id} href={costHref(id, current, { currency: budget.currency, view: 'budgets' }, { project_id: budget.project_id })}
                 label={`查閱 ${budget.project_id} 的 ${budget.currency} 預算`}>查閱預算</DrillValue> : null}
             </li>;
           })}

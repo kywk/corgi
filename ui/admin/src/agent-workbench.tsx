@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { NavIcon } from './brand';
 import { StatusBadge } from '@agent-gateway/ui';
 import type { AdminScope, CompanyAgent } from './api';
 import { agentSelectionHref } from './routes';
@@ -41,15 +42,15 @@ export function AgentWorkbench({ selectedId, backHref, list, detail, detailTitle
         const target = main && getComputedStyle(main).overflowY === 'auto' ? main : document.scrollingElement;
         if (target) scrollPosition.current = { target, top: target.scrollTop };
       }}>{list}</div>
-      <section aria-labelledby={headingId} className="ag-panel agent-workbench-detail">
+      {selectedId ? <section aria-labelledby={headingId} className="ag-panel agent-workbench-detail">
         <header className="ag-panel-header agent-detail-header">
-          {selectedId ? <a className="admin-back" href={backHref}>返回 Agent 清單</a> : null}
-          <h2 id={headingId} ref={heading} tabIndex={-1}>{detailTitle}</h2>
+          <a className="project-back" href={backHref} aria-label="返回 Agent 清單" title="返回 Agent 清單"><NavIcon name="back" /></a>
+          <h1 id={headingId} ref={heading} tabIndex={-1}>{detailTitle}</h1>
         </header>
         <div className="ag-panel-body ag-stack">
-          {selectedId ? detail : <p className="ag-hint">選擇一筆 Agent 以查看生效版本。</p>}
+          {detail}
         </div>
-      </section>
+      </section> : null}
     </div>
   </div>;
 }

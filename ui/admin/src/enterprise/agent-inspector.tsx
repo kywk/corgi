@@ -6,6 +6,8 @@ import { WorkspaceResourcePreview } from '../agent-resource-preview';
 import type { AdminRequest, CompanyAgent, WorkspaceAgentAssignment } from '../api';
 import { AgentSkillList, CompanyAgentRuntimeSettings, CompanyAgentStatus } from '../company-agents';
 import { Panel } from '../components';
+import { NavIcon } from '../brand';
+import { SectionNav } from '../section-nav';
 
 interface InspectorProps {
   id: string;
@@ -26,42 +28,46 @@ interface InspectorProps {
 export function AgentInspector({ id, agent, assignment, backHref, backLabel, releaseHref, releaseOpen, readDrafts = true,
   scope, sourceHref, taskHistoryHref, request, children }: InspectorProps) {
   const headingId = useId();
-  const heading = <h2 id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</h2>;
-  if (releaseOpen) return <section className="agent-inspector" aria-labelledby={headingId}>
-    <header className="agent-inspector-header">
-      <a className="agent-inspector-back" href={releaseHref ?? backHref} data-agent-release-link>返回 Agent 設定</a>
-      {heading}
-    </header>
-  </section>;
-
+  const Heading = scope ? 'h2' : 'h1';
+  const heading = <Heading id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</Heading>;
   const releaseLabel = readDrafts ? '查看版本與草稿' : '查看發布歷程';
-  return <section className="agent-inspector ag-stack" aria-labelledby={headingId}>
+  return <section className="agent-inspector ag-stack" aria-labelledby={headingId}
+    data-agent-release-href={!releaseOpen ? releaseHref : undefined}>
     <header className="agent-inspector-header">
-      <a className="agent-inspector-back" href={backHref}>{backLabel}</a>
-      {heading}
+      <div className="agent-inspector-title">
+        <a className="project-back" href={backHref} aria-label={backLabel} title={backLabel}><NavIcon name="back" /></a>
+        {heading}
+      </div>
       {agent ? <p className="agent-inspector-id"><code>{id}</code> <CompanyAgentStatus enabled={agent.enabled} /></p> : null}
-      <dl className="enterprise-values">
-        {scope ? <>
-          <div><dt>Project</dt><dd><code>{scope.project}</code></dd></div>
-          <div><dt>Workspace</dt><dd><code>{scope.workspace}</code></dd></div>
-        </> : <div><dt>設定範圍</dt><dd>公司目錄</dd></div>}
-        {agent ? <div><dt>公司 Agent 版本</dt><dd>{agent.revision ?? '未回報'}</dd></div> : null}
-        {assignment ? <div><dt>分配版本</dt><dd>{assignment.revision || '未回報'}</dd></div> : null}
-      </dl>
-      <div className="ag-actions agent-inspector-actions">
-        {releaseHref ? <a className="button primary" href={releaseHref}
-          data-agent-release-link>{releaseLabel}</a> : null}
-        {sourceHref ? <a href={sourceHref}>查看公司版本</a> : null}
-        {taskHistoryHref ? <a href={taskHistoryHref}>查看任務快照</a> : null}
-      </div>
     </header>
-    {agent ? <Panel title={assignment ? '生效分配' : '生效 Agent'}>
-      <div className="ag-stack">
-        <CompanyAgentRuntimeSettings agent={agent} showSkills={!assignment} />
-        {assignment ? <AssignmentSources assignment={assignment} request={request} /> : null}
+    {releaseHref ? <SectionNav label="Agent 詳情分頁" items={[
+      { label: releaseOpen ? '返回 Agent 設定' : 'Agent 設定', icon: 'company-agents',
+        href: releaseOpen ? releaseHref : window.location.hash, current: !releaseOpen },
+      { label: releaseLabel, icon: 'audit', href: releaseOpen ? window.location.hash : releaseHref, current: releaseOpen },
+    ]} /> : null}
+    {!releaseOpen ? <>
+      <div className="agent-inspector-meta">
+        <dl className="enterprise-values">
+          {scope ? <>
+            <div><dt>Project</dt><dd><code>{scope.project}</code></dd></div>
+            <div><dt>Workspace</dt><dd><code>{scope.workspace}</code></dd></div>
+          </> : <div><dt>設定範圍</dt><dd>公司目錄</dd></div>}
+          {agent ? <div><dt>公司 Agent 版本</dt><dd>{agent.revision ?? '未回報'}</dd></div> : null}
+          {assignment ? <div><dt>分配版本</dt><dd>{assignment.revision || '未回報'}</dd></div> : null}
+        </dl>
+        {sourceHref || taskHistoryHref ? <div className="ag-actions agent-inspector-actions">
+          {sourceHref ? <a href={sourceHref}>查看公司版本</a> : null}
+          {taskHistoryHref ? <a href={taskHistoryHref}>查看任務快照</a> : null}
+        </div> : null}
       </div>
-    </Panel> : null}
-    {children}
+      {agent ? <Panel title={assignment ? '生效分配' : '生效 Agent'}>
+        <div className="ag-stack">
+          <CompanyAgentRuntimeSettings agent={agent} showSkills={!assignment} />
+          {assignment ? <AssignmentSources assignment={assignment} request={request} /> : null}
+        </div>
+      </Panel> : null}
+      {children}
+    </> : null}
   </section>;
 }
 

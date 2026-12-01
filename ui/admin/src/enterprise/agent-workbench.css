@@ -2,17 +2,6 @@
 .agent-workbench-layout { display: grid; align-items: start; gap: 16px; }
 .agent-workbench-layout > * { min-inline-size: 0; overflow-wrap: anywhere; }
 .agent-workbench-layout:is([data-view="inspector"], [data-view="release"]) > .agent-workbench-master { display: none; }
-.agent-workbench-placeholder { display: none; }
-
-@container agent-workbench (width >= 58.5rem) {
-  .agent-workbench-layout:is([data-view="inspector"], :has(.agent-workbench-placeholder)) {
-    grid-template-columns: minmax(35rem, 1fr) minmax(0, 22.5rem);
-  }
-  .agent-workbench-layout[data-view="inspector"] > .agent-workbench-master { display: block; }
-  .agent-workbench-placeholder { display: block; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
-  .agent-workbench-release { grid-column: 1 / -1; }
-}
-
 .agent-workbench-master { container: agent-list / inline-size; min-inline-size: 0; }
 .agent-workbench-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(7rem, 1fr); gap: 12px; }
 .agent-workbench-scroll {
@@ -79,10 +68,11 @@
 }
 
 .agent-inspector-header { display: grid; justify-items: start; gap: 12px; }
-.agent-inspector-header h2 { font-size: 1.25rem; }
-.agent-inspector-back { display: inline-flex; align-items: center; min-block-size: 44px; }
+.ag-console .agent-inspector-header :is(h1, h2) { font-size: 1.25rem; }
+.agent-inspector-title { display: flex; align-items: center; gap: 12px; min-inline-size: 0; }
+.agent-inspector-meta { display: grid; gap: 12px; }
 .agent-inspector-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
-.agent-inspector-header .enterprise-values { grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); inline-size: 100%; }
+.agent-inspector-meta .enterprise-values { grid-template-columns: repeat(auto-fit, minmax(min(8.5rem, 100%), 1fr)); inline-size: 100%; }
 .agent-inspector-actions { min-inline-size: 0; }
 .agent-assignment-sources { display: grid; gap: 12px; min-inline-size: 0; }
 .agent-setting-sources dd { white-space: pre-wrap; overflow-wrap: anywhere; }

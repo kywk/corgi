@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { AppFrame, Button, Notice } from '@agent-gateway/ui';
@@ -11,6 +11,21 @@ const TopbarSlot = createContext<HTMLDivElement | null>(null);
 export function TopbarTitle({ children }: { children: ReactNode }) {
   const slot = useContext(TopbarSlot);
   return slot ? createPortal(children, slot) : null;
+}
+
+export function DetailHeader({ title, id, backHref, backLabel, idLabel = 'ID', focusHeading = false }: {
+  title: string; id?: string; backHref: string; backLabel: string; idLabel?: string; focusHeading?: boolean;
+}) {
+  const headingRef = useCallback((node: HTMLHeadingElement | null) => {
+    if (focusHeading) node?.focus();
+  }, [focusHeading, id]);
+  return <TopbarTitle><div className="project-page-header">
+    <a className="project-back" href={backHref} aria-label={backLabel} title={backLabel}><NavIcon name="back" /></a>
+    <div className="project-page-title">
+      <h1 tabIndex={focusHeading ? -1 : undefined} ref={headingRef}>{title}</h1>
+      {id && id !== title ? <span className="project-page-id"><span className="ag-sr-only">{idLabel} </span><code>{id}</code></span> : null}
+    </div>
+  </div></TopbarTitle>;
 }
 
 export type NavigationPage = Exclude<AdminPage, 'scope'>;

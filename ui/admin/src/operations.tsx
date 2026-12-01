@@ -4,6 +4,7 @@ import type { AgentResourceDelivery } from './agent-resource-metadata';
 import { AdminError, readAgentConfig } from './api';
 import type { AdminClient, AdminConnection, AdminScope, GatewayTask, Project } from './api';
 import { DateTime, Panel, ReadFeedback, TextField, useAdminRead } from './components';
+import { DetailHeader } from './workbench-shell';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { AgentResourceDeliveries, TaskAgentConfigurationPage } from './enterprise/task-agent-configuration';
 import type { TaskAgentConfigurationResponse } from './enterprise/task-agent-configuration';
@@ -79,10 +80,10 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
     return () => clearTimeout(timer);
   }, [keyword, search]);
 
-  const projects = useAdminRead(client.projects, undefined, !showConfiguration);
+  const projects = useAdminRead(client.projects, undefined, !id);
   const readPage = useCallback((signal: AbortSignal) => client.tasks({ project, status, query: search, cursor, limit: taskPageSize }, signal),
     [client, project, status, search, cursor]);
-  const resource = useAdminRead(readPage, taskRefreshMs, !showConfiguration);
+  const resource = useAdminRead(readPage, taskRefreshMs, !id);
   const readTask = useCallback(async (signal: AbortSignal): Promise<TaskWithResourceDelivery | null> => {
     try {
       return await client.task(id, signal);
@@ -108,40 +109,39 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
   const canChangePage = !resource.loading && keyword === search;
   const hasFilter = Boolean(project || status || search);
 
-  return <>
-    <PageHeader title="Agent 任務" description="查看任務進度、等待原因及派工紀錄。"
-      actions={<Button disabled={resource.loading} onClick={() => {
-        resource.reload();
-        if (id) detail.reload();
-      }}>重新整理任務</Button>} />
-    <div className="admin-filter admin-filter-bar"><ProjectFilter projects={projects.data ?? []} value={project} onChange={value => {
-      setProject(value);
-      setCursors([]);
-      if (id) window.location.hash = 'tasks';
-    }} />
-      <Field label="任務狀態">{control => <select {...control} value={status} onChange={event => {
-        setStatus(event.currentTarget.value as GatewayTask['status'] | '');
-        setCursors([]);
-      }}>
-        <option value="">所有狀態</option>
-        {Object.entries(taskStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>}</Field>
-      <TextField label="搜尋任務" type="search" placeholder="任務 ID、能力或 Workspace" value={query}
-        onChange={event => setQuery(event.currentTarget.value)} />
-    </div>
-    {projects.error ? <ReadFeedback resource={projects} label="Project 篩選選項" /> : null}
-    {id && selected !== null ? <ReadFeedback resource={detail} label="任務進度" /> : null}
+  if (id) return <>
+    <DetailHeader focusHeading title="任務明細" id={id} idLabel="任務 ID" backHref="#tasks" backLabel="返回任務清單" />
+    {selected !== null ? <ReadFeedback resource={detail} label="任務進度" /> : null}
     {selected ? <TaskProgress task={{
       id: selected.task_id, status: selected.status, reason: describeReason(selected),
       attempt: selected.attempt?.attempt_id, updatedAt: selected.updated_at,
     }} actions={<>
       {selected.agent_id ? <a href={adminHref('tasks', { id, detail: 'agent-configuration', query: scopeQuery(selected) })}>比對目前配置與任務快照</a> : null}
-      <a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><a href="#tasks">關閉進度</a>
+      <a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><Button compact disabled={detail.loading} onClick={detail.reload}>重新整理任務</Button>
     </>} /> : null}
     {selected?.agent_resource_delivery ? <AgentResourceDeliveries title="最近一次 Agent 資源下發" deliveries={[selected.agent_resource_delivery]} /> : null}
     {selected === null ? <EmptyState title="找不到這筆任務" text="確認任務 ID 或目前的 Project 存取權限。"
-      action={<a href="#tasks">關閉進度</a>} /> : null}
-    <Panel title="任務清單" flush>
+      action={<Button compact onClick={detail.reload}>重新整理任務</Button>} /> : null}
+  </>;
+
+  return <>
+    <PageHeader title="Agent 任務" description="查看任務進度、等待原因及派工紀錄。" />
+    <Panel title="任務清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理任務</Button>}>
+      <div className="ag-panel-body admin-filter-bar"><ProjectFilter projects={projects.data ?? []} value={project} onChange={value => {
+        setProject(value);
+        setCursors([]);
+      }} />
+        <Field label="任務狀態">{control => <select {...control} value={status} onChange={event => {
+          setStatus(event.currentTarget.value as GatewayTask['status'] | '');
+          setCursors([]);
+        }}>
+          <option value="">所有狀態</option>
+          {Object.entries(taskStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>}</Field>
+        <TextField label="搜尋任務" type="search" placeholder="任務 ID、能力或 Workspace" value={query}
+          onChange={event => setQuery(event.currentTarget.value)} />
+      </div>
+      {projects.error ? <ReadFeedback resource={projects} label="Project 篩選選項" /> : null}
       {resource.error || (resource.loading && !tasks) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="任務" /></div> : null}
       {tasks?.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
         <thead><tr><th scope="col">任務</th><th scope="col">狀態</th><th scope="col">Project／Workspace</th><th scope="col">最後更新</th></tr></thead>
@@ -186,38 +186,39 @@ export function AuditPage({ client, scope, onAccessLost }: { client: AdminClient
   ]));
   if (denied && onAccessLost) return null;
   return <>
-    <PageHeader title="稽核紀錄" description="查詢 Gateway 操作、授權判定與執行結果代碼。"
-      actions={<Button disabled={resource.loading} onClick={resource.reload}>重新整理稽核</Button>} />
-    <div className="admin-filter admin-filter-bar">{scope ? null : <ProjectFilter projects={projects.data ?? []} value={project} onChange={value => { setProject(value); setCursors([0]); }} />}
-      <TextField label="搜尋本頁事件" type="search" placeholder="操作、結果或識別碼" value={query}
-        onChange={event => setQuery(event.currentTarget.value)} />
-    </div>
-    {projects.error ? <ReadFeedback resource={projects} label="Project 篩選選項" /> : null}
-    <ReadFeedback resource={resource} label="稽核紀錄" />
-    {events && visible ? <Panel title="事件清單" flush>
-      {visible.length ? <DataTable caption="Gateway 稽核事件">
-        <thead><tr><th scope="col">事件時間</th><th scope="col">操作／結果</th><th scope="col">Project／Workspace</th><th scope="col">關聯資料</th></tr></thead>
-        <tbody>{visible.map(event => <tr key={event.id}>
-          <th scope="row"><DateTime value={event.at} /><code className="admin-subline">#{event.id}</code></th>
-          <td><code>{event.action}</code><code className="admin-subline">{event.outcome}</code></td>
-          <td><code>{event.project_id ?? '—'}</code>{event.workspace_id ? <code className="admin-subline">{event.workspace_id}</code> : null}</td>
-          <td>{event.user_id || event.task_id || event.attempt_id || event.node_id || event.tool_id || event.policy_version != null ? <details className="admin-details">
-            <summary>查看識別碼</summary>
-            <dl>{([
-              ['使用者', event.user_id], ['任務', event.task_id], ['Attempt', event.attempt_id],
-              ['節點', event.node_id], ['工具', event.tool_id], ['政策版本', event.policy_version],
-            ] as const).map(([name, value]) => value != null ? <div key={name}><dt>{name}</dt><dd>{name === '任務' ? <a href={`#tasks/${encodeURIComponent(value)}`}><code>{value}</code></a> : <code>{value}</code>}</dd></div> : null)}</dl>
-          </details> : <span className="ag-hint">—</span>}</td>
-        </tr>)}</tbody>
-      </DataTable> : <EmptyState title={query.trim() ? '本頁沒有符合條件的事件' : '此頁沒有稽核事件'} heading="h3" />}
-      <div className="ag-panel-body admin-pagination">
-        <p className="ag-hint" role="status">第 {cursors.length} 頁 · {query.trim() ? `符合 ${visible.length}／${events.length} 筆` : `${events.length} 筆`}</p>
-        <div className="ag-actions">
-          <Button compact disabled={cursors.length === 1 || resource.loading} onClick={() => setCursors(cursors.slice(0, -1))}>上一頁</Button>
-          <Button compact disabled={events.length < auditPageSize || resource.loading}
-            onClick={() => setCursors([...cursors, events[events.length - 1].id])}>下一頁</Button>
-        </div>
+    <PageHeader title="稽核紀錄" description="查詢 Gateway 操作、授權判定與執行結果代碼。" />
+    <Panel title="事件清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理稽核</Button>}>
+      <div className="ag-panel-body admin-filter-bar">{scope ? null : <ProjectFilter projects={projects.data ?? []} value={project} onChange={value => { setProject(value); setCursors([0]); }} />}
+        <TextField label="搜尋本頁事件" type="search" placeholder="操作、結果或識別碼" value={query}
+          onChange={event => setQuery(event.currentTarget.value)} />
       </div>
-    </Panel> : null}
+      {projects.error ? <ReadFeedback resource={projects} label="Project 篩選選項" /> : null}
+      <ReadFeedback resource={resource} label="稽核紀錄" />
+      {events && visible ? <>
+        {visible.length ? <DataTable caption="Gateway 稽核事件">
+          <thead><tr><th scope="col">事件時間</th><th scope="col">操作／結果</th><th scope="col">Project／Workspace</th><th scope="col">關聯資料</th></tr></thead>
+          <tbody>{visible.map(event => <tr key={event.id}>
+            <th scope="row"><DateTime value={event.at} /><code className="admin-subline">#{event.id}</code></th>
+            <td><code>{event.action}</code><code className="admin-subline">{event.outcome}</code></td>
+            <td><code>{event.project_id ?? '—'}</code>{event.workspace_id ? <code className="admin-subline">{event.workspace_id}</code> : null}</td>
+            <td>{event.user_id || event.task_id || event.attempt_id || event.node_id || event.tool_id || event.policy_version != null ? <details className="admin-details">
+              <summary>查看識別碼</summary>
+              <dl>{([
+                ['使用者', event.user_id], ['任務', event.task_id], ['Attempt', event.attempt_id],
+                ['節點', event.node_id], ['工具', event.tool_id], ['政策版本', event.policy_version],
+              ] as const).map(([name, value]) => value != null ? <div key={name}><dt>{name}</dt><dd>{name === '任務' ? <a href={`#tasks/${encodeURIComponent(value)}`}><code>{value}</code></a> : <code>{value}</code>}</dd></div> : null)}</dl>
+            </details> : <span className="ag-hint">—</span>}</td>
+          </tr>)}</tbody>
+        </DataTable> : <EmptyState title={query.trim() ? '本頁沒有符合條件的事件' : '此頁沒有稽核事件'} heading="h3" />}
+        <div className="ag-panel-body admin-pagination">
+          <p className="ag-hint" role="status">第 {cursors.length} 頁 · {query.trim() ? `符合 ${visible.length}／${events.length} 筆` : `${events.length} 筆`}</p>
+          <div className="ag-actions">
+            <Button compact disabled={cursors.length === 1 || resource.loading} onClick={() => setCursors(cursors.slice(0, -1))}>上一頁</Button>
+            <Button compact disabled={events.length < auditPageSize || resource.loading}
+              onClick={() => setCursors([...cursors, events[events.length - 1].id])}>下一頁</Button>
+          </div>
+        </div>
+      </> : null}
+    </Panel>
   </>;
 }

@@ -1,3 +1,4 @@
+import { ListSearch } from './list-search';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
@@ -32,6 +33,9 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
   evaluation?: (agent: string) => ReactNode;
 }) {
   const resource = useAdminRead(client.companyAgents);
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const visible = resource.data?.filter(agent => [agent.name, agent.id].some(value => value.toLowerCase().includes(term))) ?? [];
   const selectedAgent = resource.data?.find(agent => agent.id === selectedId);
   const [selection, setEditor] = useState<CatalogEditor>();
   const [message, setMessage] = useState('');
@@ -61,9 +65,9 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
   }
 
   return <>
-    <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
-      actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} />
-    {summary}
+    {!selectedId ? <PageHeader title="公司 Agent" description="維護公司 Agent 的執行設定與計價，再到 Project 的「Agent 分配」指定 Workspace。"
+      actions={<Button variant="primary" disabled={locked} onClick={() => open({ kind: 'create' })}>新增公司 Agent</Button>} /> : null}
+    {!selectedId ? summary : null}
     {needsCheck && !editor ? <ReadFeedback resource={mode} label="Agent 發布治理設定" /> : null}
     {needsCheck && mode.error ? <Button onClick={() => setEditor(undefined)}>取消操作</Button> : null}
     {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
@@ -114,9 +118,11 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
         <ReadFeedback resource={resource} label="公司 Agent" />
         {resource.data ? <Panel title="公司 Agent 目錄" flush actions={<Button compact disabled={Boolean(editor || resource.loading)}
           onClick={() => { setMessage(''); resource.reload(); }}>重新整理</Button>}>
-          {resource.data.length ? <DataTable caption="公司 Agent 目錄">
+          {resource.data.length ? <ListSearch entity="Agent" query={query} onChange={setQuery}
+            matches={visible.length} total={resource.data.length} /> : null}
+          {visible.length ? <DataTable caption="公司 Agent 目錄">
             <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
-            <tbody>{resource.data.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
+            <tbody>{visible.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
               <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink></th>
               <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
               <td>{formatAgentPrice(agent.pricing)}{agent.pricing.kind === 'fixed' ? <span className="admin-subline">
@@ -130,7 +136,8 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
                   onClick={() => open({ kind: 'delete', agent })}>刪除</Button>
               </div></td>
             </tr>)}</tbody>
-          </DataTable> : <EmptyState title="尚無公司 Agent" text="新增 Agent 後，即可將它分配給 Workspace。" heading="h3" />}
+          </DataTable> : resource.data.length ? <EmptyState heading="h3" title="找不到符合的 Agent"
+            action={<Button compact onClick={() => setQuery('')}>清除搜尋</Button>} /> : <EmptyState title="尚無公司 Agent" text="新增 Agent 後，即可將它分配給 Workspace。" heading="h3" />}
         </Panel> : null}
       </>} />
   </>;

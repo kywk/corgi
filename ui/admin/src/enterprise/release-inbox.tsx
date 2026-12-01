@@ -32,7 +32,7 @@ export function ReleaseInboxSummary({ read, onAccessLost }: { read: ReleaseInbox
   const data = result.data;
   return <div className="release-inbox-summary">
     <ReadFeedback resource={result} label="公司分配與待審統計" />
-    {data ? <dl>
+    {data ? <dl className="project-summary" aria-label="公司分配與待審統計">
       <div><dt>公司分配數</dt><dd>{countFormat.format(data.assignment_count)}</dd></div>
       <div><dt><a href={inboxHref({})}>待審總數</a></dt><dd>{countFormat.format(data.pending_review_count)}</dd></div>
       {result.error ? <div><dt>最後更新</dt><dd><DateTime value={data.observed_at} /></dd></div> : null}
@@ -64,7 +64,7 @@ export function ReleaseInboxPage({ read, route, scope, onAccessLost }: {
 
   if (denied) return null;
   return <>
-    <PageHeader title="待審收件匣" />
+    <PageHeader title="待審收件匣" description="查看授權範圍內待核准的草稿，進入審閱後確認發布內容。" />
     {unavailable ? <EmptyState title="目前 Gateway 尚未提供待審收件匣"
       text="可從公司 Agent 或 Workspace 分配開啟發布審閱。" /> :
       <Panel title="待核准草稿" flush actions={<Button compact onClick={result.reload}>重新整理</Button>}>

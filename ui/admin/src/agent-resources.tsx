@@ -95,12 +95,12 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
   const noMatches = Boolean(kind || status || q);
   const clearHref = agentResourcesHref(projectId, { library: ownLibrary });
   return <div className="resource-library">
-    {projectId ? <header className="ag-page-header">
+    {resourceId ? null : projectId ? <header className="ag-page-header">
       <div><h2>{ownLibrary ? 'Project 自有 Harness 與 Skill' : title}</h2></div>
       {ownLibrary || create ? <div className="ag-actions">
         {ownLibrary ? <a className="button secondary" href={agentResourcesHref(projectId)}>返回生效資源</a> : null}{create}
       </div> : null}
-    </header> : <PageHeader title={policyView ? '資源適用政策' : title} actions={create} />}
+    </header> : <PageHeader title={title} actions={create} />}
     <p className="resource-announcement admin-success" role="status">{message?.resourceId === resourceId ? message?.text : ''}</p>
     {resourceParam && !resourceId ? <Notice message="資源連結中的識別碼格式有誤。" /> : null}
     {resourceId && revisionParam && !revision ? <Notice message="資源連結中的版本號格式有誤。" /> : null}
@@ -122,7 +122,7 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
         }} />
     </Panel> : null}
 
-    <div className="resource-library-layout" data-selected={Boolean(resourceId)} data-policy={Boolean(resourceId && policyView)} hidden={creating && !resourceId}>
+    <div className="resource-library-layout" data-selected={Boolean(resourceId)} hidden={creating && !resourceId}>
       <div className="resource-list">
         <Panel title="資源清單" headingRef={listHeading} flush>
           <search className="ag-panel-body">

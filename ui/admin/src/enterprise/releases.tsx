@@ -13,6 +13,7 @@ import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
+import { DetailHeader } from '../workbench-shell';
 import { AgentInspector } from './agent-inspector';
 import { AgentWorkbench, clearAgentWorkbench } from './agent-workbench';
 import { auditRoles, hasGrant, managementRoles, platformRoles, releaseAffectedWorkspaces, releaseReadinessLabel, roleLabels, sessionKey } from './model';
@@ -52,8 +53,8 @@ export function AuditRevision({ governance, target, revision, linked, session, o
   const version = result.data;
   const versionLifecycle = version?.lifecycle ?? companyReleaseSettings(version?.settings)?.lifecycle;
   return <>
-    <a href={adminHref('audit', { query: { ...scopeQuery(target), all: project ? undefined : '1', q: agent } })}>返回稽核搜尋</a>
-    <PageHeader title={`發布版本 ${revision}`} description={agent} />
+    <DetailHeader title={`發布版本 ${revision}`} id={agent} idLabel="Agent ID" backLabel="返回稽核搜尋"
+      backHref={adminHref('audit', { query: { ...scopeQuery(target), all: project ? undefined : '1', q: agent } })} />
     <ReadFeedback resource={result} label="發布版本" />
     {version ? <Panel title="發布紀錄">
       <div className="ag-stack">
@@ -301,9 +302,9 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
 
   if (denied) return null;
   return <>
-    <PageHeader title="公司 Agent" description={selectedId ? undefined : '管理 Agent 目錄、發布版本與 Workspace 分配。'}
-      actions={!releaseKey && agents.data?.length !== 0 ? createAction : undefined} />
-    {summary}
+    {!selectedId ? <PageHeader title="公司 Agent" description="管理 Agent 目錄、發布版本與 Workspace 分配。"
+      actions={agents.data?.length !== 0 ? createAction : undefined} /> : null}
+    {!selectedId ? summary : null}
     {!named && !releaseKey ? <p className="ag-hint">請使用具名管理身分建立或發布草稿。</p> : null}
     {create ? <CreateCompanyDraft governance={governance} session={session} onAccessLost={recover} /> : null}
     <ReadFeedback resource={agents} label="公司 Agent" />

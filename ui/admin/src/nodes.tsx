@@ -45,7 +45,11 @@ export function NodesPage({ client }: { client: AdminClient }) {
           resource.reload();
         }} />
     </Panel> : null}
-    <ResourcePoolPanel client={client} poolIds={[...new Set(resource.data?.map(node => node.pool_id))].sort()} onSaved={resource.reload} />
+    {resource.data ? <dl className="project-summary" aria-label="節點總覽">
+      <div><dt>節點總數</dt><dd>{resource.data.length}</dd></div>
+      <div><dt>已啟用節點</dt><dd>{resource.data.filter(node => node.enabled).length}</dd></div>
+      <div><dt>資源池</dt><dd>{new Set(resource.data.map(node => node.pool_id)).size}</dd></div>
+    </dl> : null}
     <ReadFeedback resource={resource} label="執行節點" />
     {nodes ? <Panel title="節點清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
       <div className="admin-list-tools">
@@ -71,6 +75,7 @@ export function NodesPage({ client }: { client: AdminClient }) {
         })}</tbody>
       </DataTable> : <EmptyState title={keyword ? '沒有符合條件的節點' : '尚無執行節點'} text={keyword ? '調整搜尋文字，或清除搜尋以查看全部節點。' : '登錄節點後，將憑證部署到執行環境完成報到。'} heading="h3" />}
     </Panel> : null}
+    <ResourcePoolPanel client={client} poolIds={[...new Set(resource.data?.map(node => node.pool_id))].sort()} onSaved={resource.reload} />
   </>;
 }
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
 import { formatAgentPrice } from '../agent-pricing';
@@ -9,6 +9,7 @@ import { AdminError } from '../api';
 import type { AdminScope } from '../api';
 import { modelRoutes } from '../company-agents';
 import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../components';
+import { DetailHeader } from '../workbench-shell';
 import { agentSelectionHref } from '../routes';
 import type { TaskAgentConfiguration, TaskAgentSettings } from './model';
 import { useAccessRecovery } from './scoped-client';
@@ -32,8 +33,6 @@ export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAcc
   readConfiguration?: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
   onAccessLost?: () => void; taskHref: string;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
   const { project_id: project, workspace_id: workspace } = scope;
   const read = useCallback((signal: AbortSignal) => readConfiguration!(id, { project_id: project, workspace_id: workspace }, signal),
     [readConfiguration, id, project, workspace]);
@@ -42,15 +41,11 @@ export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAcc
   const denied = useAccessRecovery(unsupported ? undefined : result.failure, onAccessLost);
   if (denied && onAccessLost) return null;
   return <>
-    <div className="ag-actions">
-      <a className="button secondary" href={taskHref}>返回任務明細</a>
-      {!unsupported ? <Button disabled={result.loading} onClick={result.reload}>重新讀取配置</Button> : null}
-    </div>
-    <h1 tabIndex={-1} ref={heading}>比對目前配置與任務快照</h1>
+    <DetailHeader focusHeading title="比對目前配置與任務快照" id={id} idLabel="任務 ID" backHref={taskHref} backLabel="返回任務明細" />
     {unsupported ? <p>此 Gateway 尚未提供配置比對。</p> : <ReadFeedback resource={result} label="配置比對" />}
     {result.error && result.data ? <p className="ag-hint">畫面保留上一次成功查詢的配置。</p> : null}
     {result.data ? <>
-      <ConfigurationComparison data={result.data} />
+      <ConfigurationComparison data={result.data} refresh={<Button compact disabled={result.loading} onClick={result.reload}>重新讀取配置</Button>} />
       {result.data.snapshot?.agent_resource_policy ? <TaskPolicyDeliveries snapshot={result.data.snapshot.agent_resource_policy}
         deliveries={result.data.agent_resource_policy_deliveries ?? []} task={result.data.task_id} /> : null}
       {result.data.agent_resource_deliveries?.length || result.data.snapshot?.agent_resources && !result.data.snapshot.agent_resource_policy
@@ -78,7 +73,7 @@ function modelId(settings?: TaskAgentSettings | null) {
 
 type ComparisonField = [label: string, current: ReactNode, snapshot: ReactNode];
 
-function ConfigurationComparison({ data }: { data: TaskAgentConfigurationResponse }) {
+function ConfigurationComparison({ data, refresh }: { data: TaskAgentConfigurationResponse; refresh: ReactNode }) {
   const { current, snapshot } = data;
   const fields: ComparisonField[] = [
     ['觀測／送件時間', <DateTime value={data.observed_at} utc />, <DateTime value={data.submitted_at} utc />],
@@ -98,8 +93,9 @@ function ConfigurationComparison({ data }: { data: TaskAgentConfigurationRespons
     ['領域指示', configured(current?.domain_instructions_configured), configured(snapshot?.domain_instructions_configured)],
     ['Workspace 委派', current ? current.allow_project_customization ? '已開啟' : '已關閉' : null, null],
   ];
-  return <Panel title="配置對照" actions={current && data.agent_id ?
-    <a className="button secondary" href={agentSelectionHref(data.agent_id, data)}>查看 Workspace 分配</a> : undefined}>
+  return <Panel title="配置對照" actions={<div className="ag-actions">
+    {current && data.agent_id ? <a className="button secondary" href={agentSelectionHref(data.agent_id, data)}>查看 Workspace 分配</a> : null}{refresh}
+  </div>}>
     <div className="ag-stack">
       <dl className="enterprise-values">
         <div><dt>任務 ID</dt><dd><code>{data.task_id}</code></dd></div>

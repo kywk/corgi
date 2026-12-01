@@ -136,21 +136,22 @@ def pending_and_task_poll(page, base, sql):
 def workbench_measurements(page, base, verify_interactions):
     page.goto(base + "#company-agents")
     row = link(page, NAME)
+    revision = css(row.locator("xpath=ancestor::tr").locator(".agent-workbench-revision"),
+                   "text-align", "font-variant-numeric", "font-size")
     press(row)
     expect(heading(page, NAME)).to_be_focused()
     if verify_interactions:
         with with_poll(page, "session") as tick:
-            expect(row).to_have_attribute("aria-current", "true")
+            expect(row).to_be_hidden()
         assert tick.value.ok and tick.value.finished() is None
         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
         expect(heading(page, NAME)).to_be_focused()
-        expect(row).to_have_attribute("aria-current", "true")
+        expect(row).to_be_hidden()
     return {
         "B typography": [css(heading(page, NAME), "font-size")[0],
                          css(page.locator(".agent-workbench-scroll"), "font-size")[0]],
         "B spacing": css(page.locator(".agent-workbench-layout"), "column-gap"),
-        "B revision": css(row.locator("xpath=ancestor::tr").locator(".agent-workbench-revision"),
-                          "text-align", "font-variant-numeric", "font-size"),
+        "B revision": revision,
     }
 
 
