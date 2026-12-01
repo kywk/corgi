@@ -29,21 +29,68 @@ type agentResourcePreview struct {
 	Blockers               []AgentResourceProblem           `json:"blockers"`
 	Resolution             *agentresources.Manifest         `json:"resolution,omitempty"`
 	Requirements           *agentResourceRequirements       `json:"requirements,omitempty"`
+	PolicyResolution       *agentresources.PolicySnapshot   `json:"policy_resolution,omitempty"`
+	blockerRevision        int64
 }
 
-func (op *operation) agentResourceOptions(catalog agentresources.Catalog) (map[string][]agentResourceOption, error) {
+type agentResourcePreviewProblem struct {
+	AgentResourceProblem
+	ResourceRevision int64 `json:"resource_revision,omitempty"`
+}
+
+func (out *agentResourcePreview) addProblem(err error, field string) bool {
+	problem, ok := previewResourceProblem(err, field)
+	if !ok {
+		return false
+	}
+	out.Blockers = append(out.Blockers, problem)
+	var conflict *resourcePolicyVersionConflict
+	if errors.As(err, &conflict) {
+		out.blockerRevision = conflict.resourceRevision
+	}
+	return true
+}
+
+func (out agentResourcePreview) MarshalJSON() ([]byte, error) {
+	type previewFields agentResourcePreview
+	if out.blockerRevision == 0 {
+		return json.Marshal(previewFields(out))
+	}
+	blockers := make([]agentResourcePreviewProblem, len(out.Blockers))
+	for i, problem := range out.Blockers {
+		blockers[i].AgentResourceProblem = problem
+		if problem.Code == errResourceReferenceConflict.Code {
+			blockers[i].ResourceRevision = out.blockerRevision
+		}
+	}
+	return json.Marshal(struct {
+		previewFields
+		Blockers []agentResourcePreviewProblem `json:"blockers"`
+	}{previewFields(out), blockers})
+}
+
+func (op *operation) agentResourceOptions(catalog agentresources.Catalog, policy *resourcePolicyResolution) (map[string][]agentResourceOption, error) {
 	options := make(map[string][]agentResourceOption, 4)
-	for key, refs := range map[string][]agentresources.Ref{
-		"allowed_harness_refs": catalog.AllowedHarnessRefs,
-		"required_skill_refs":  catalog.RequiredSkillRefs,
-		"allowed_skill_refs":   catalog.AllowedSkillRefs,
-		"default_skill_refs":   catalog.DefaultSkillRefs,
+	for _, group := range []struct {
+		key  string
+		refs []agentresources.Ref
+	}{
+		{"allowed_harness_refs", catalog.AllowedHarnessRefs},
+		{"required_skill_refs", catalog.RequiredSkillRefs},
+		{"allowed_skill_refs", catalog.AllowedSkillRefs},
+		{"default_skill_refs", catalog.DefaultSkillRefs},
 	} {
-		values := make([]agentResourceOption, 0, len(refs))
-		for _, ref := range refs {
+		values := make([]agentResourceOption, 0, len(group.refs))
+		for _, ref := range group.refs {
+			if !policy.visibleOption(ref) {
+				continue
+			}
 			v, err := op.lookupAgentResourceVersion("", AgentResourceReference(ref), false, false)
 			if err != nil {
 				return nil, err
+			}
+			if policy.managed() && (v.Archive != nil || v.Revocation != nil) {
+				continue
 			}
 			status := v.Status
 			if status == "published" && v.Archive != nil {
@@ -51,7 +98,7 @@ func (op *operation) agentResourceOptions(catalog agentresources.Catalog) (map[s
 			}
 			values = append(values, agentResourceOption{Ref: ref, Slug: v.Slug, Name: v.Name, Status: status})
 		}
-		options[key] = values
+		options[group.key] = values
 	}
 	return options, nil
 }
@@ -164,55 +211,71 @@ func previewAgentResources(op *operation) (reply, error) {
 	if assignmentResourceSettings(&next).PlatformSkillRefs != nil {
 		out.PlatformSkillSelection = "explicit"
 	}
-	out.PlatformOptions, err = op.agentResourceOptions(catalogResourceSettings(&next.Agent))
+	p, err := op.project(target.ProjectID)
 	if err != nil {
-		if problem, ok := previewResourceProblem(err, "/catalog/agent_resources"); ok {
+		return reply{}, err
+	}
+	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	if err != nil {
+		return reply{}, err
+	}
+	out.PlatformOptions, err = op.agentResourceOptions(catalogResourceSettings(&next.Agent), policy)
+	if err != nil {
+		if out.addProblem(err, "/catalog/agent_resources") {
 			out.PlatformOptions = map[string][]agentResourceOption{}
-			out.Blockers = append(out.Blockers, problem)
 			return respond(http.StatusOK, out), nil
 		}
 		return reply{}, err
 	}
 
-	p, err := op.project(target.ProjectID)
-	if err != nil {
-		return reply{}, err
-	}
 	if !next.Agent.allowedBy(p.Policy) || !subset(next.Customization.Skills, next.Agent.Skills) {
 		out.Blockers = append(out.Blockers, AgentResourceProblem{Code: errPolicy.Code, Field: "/assignment"})
 		return respond(http.StatusOK, out), nil
 	}
 	if input.Catalog != nil {
-		if err := op.validateCatalogResources(&a, &next.Agent); err != nil {
-			if problem, ok := previewResourceProblem(err, "/catalog"); ok {
-				out.Blockers = append(out.Blockers, problem)
+		if err := op.validateCatalogResourceSettings(&a, &next.Agent); err != nil {
+			if out.addProblem(err, "/catalog") {
 				return respond(http.StatusOK, out), nil
 			}
 			return reply{}, err
 		}
 	}
-	if input.Assignment != nil {
-		if err := op.validateAssignmentResources(previous, &next); err != nil {
-			if problem, ok := previewResourceProblem(err, "/assignment"); ok {
-				out.Blockers = append(out.Blockers, problem)
+	if input.Assignment != nil || policy.managed() && input.Catalog != nil {
+		if err := op.validateAssignmentResourceSettings(previous, &next, policy); err != nil {
+			if out.addProblem(err, "/assignment") {
 				return respond(http.StatusOK, out), nil
 			}
 			return reply{}, err
 		}
 	}
-	m, err := op.resourceManifest(p, next)
+	resolved, err := op.resolveResourceConfiguration(p, next, policy, nil, true)
 	if err != nil {
-		if problem, ok := previewResourceProblem(err, "/resolution"); ok {
-			out.Blockers = append(out.Blockers, problem)
+		if out.addProblem(err, "/resolution") {
 			return respond(http.StatusOK, out), nil
 		}
 		return reply{}, err
 	}
-	out.Requirements = resourceRequirements(&m)
-	if !permissions && !next.AllowProjectCustomization {
-		m = m.Metadata()
+	if resolved.policy != nil {
+		versioned := op.request.Header.Get(agentresources.PolicyProtocolHeader) == "2"
+		if !versioned && resolved.policy.RequiresV2() {
+			out.Blockers = append(out.Blockers, AgentResourceProblem{Code: errPolicy.Code, Field: "/resolution"})
+			return respond(http.StatusOK, out), nil
+		}
+		if versioned {
+			out.PolicyResolution = resolved.policy
+		}
+		if resolved.policy.RequiresV2() {
+			return respond(http.StatusOK, out), nil
+		}
 	}
-	out.Resolution = &m
+	if m := resolved.manifest; m != nil {
+		out.Requirements = resourceRequirements(m)
+		if !permissions && !next.AllowProjectCustomization {
+			metadata := m.Metadata()
+			m = &metadata
+		}
+		out.Resolution = m
+	}
 	return respond(http.StatusOK, out), nil
 }
 

@@ -353,12 +353,20 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 }
 
 func (op *operation) snapshotCompanyAgent(p Project, s WorkspaceAgentAssignment) (CompanyAgentSnapshot, error) {
-	manifest, err := op.resolveAgentResources(p, s)
+	return op.snapshotCompanyAgentUnderParent(p, s, nil)
+}
+
+func (op *operation) snapshotCompanyAgentUnderParent(p Project, s WorkspaceAgentAssignment, parent *CompanyAgentSnapshot) (CompanyAgentSnapshot, error) {
+	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	if err != nil {
+		return CompanyAgentSnapshot{}, err
+	}
+	resolved, err := op.resolveResourceConfiguration(p, s, policy, parent, false)
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
 	}
 	snapshot := s.snapshot(p.PolicyVersion)
-	snapshot.Resources = manifest
+	snapshot.Resources, snapshot.ResourcePolicy, snapshot.Tools = resolved.manifest, resolved.policy, resolved.tools
 	return snapshot, nil
 }
 

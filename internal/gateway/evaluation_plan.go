@@ -74,7 +74,8 @@ type evaluationExecution struct {
 	Cases             []evaluationCase
 	Agents            [2]CompanyAgent
 	Prices            [2]modelPrice
-	ResourceManifests [2]*agentresources.Manifest `json:",omitempty"`
+	ResourceManifests [2]*agentresources.Manifest        `json:",omitempty"`
+	ResourcePolicies  *[2]*agentresources.PolicySnapshot `json:",omitempty"`
 }
 
 type evaluationPlan struct {
@@ -171,12 +172,23 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		if !agent.allowedBy(project.Policy) {
 			return plan, errPolicy
 		}
-		manifest, err := op.resolveAgentResources(project, WorkspaceAgentAssignment{
-			ProjectID: project.ID, WorkspaceID: target.WorkspaceID, Agent: *agent,
+		snapshot, err := op.snapshotCompanyAgent(project, WorkspaceAgentAssignment{
+			ProjectID: project.ID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID, Agent: *agent,
 		})
 		if err != nil {
 			return plan, err
 		}
+		if err := checkEvaluationResourcePolicy(snapshot.ResourcePolicy); err != nil {
+			return plan, err
+		}
+		if snapshot.ResourcePolicy != nil {
+			if plan.Execution.ResourcePolicies == nil {
+				plan.Execution.ResourcePolicies = new([2]*agentresources.PolicySnapshot)
+			}
+			plan.Execution.ResourcePolicies[side] = snapshot.ResourcePolicy
+		}
+		agent.Tools = snapshot.Tools
+		manifest := snapshot.Resources
 		if manifest != nil && len(resourceRequirements(manifest).Packages) != 0 {
 			return plan, errEvaluationRoute
 		}
@@ -224,6 +236,13 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	}
 	def.EstimatedCost, def.CostCeiling = evaluationCosts(estimate), evaluationCosts(ceiling)
 	return plan, nil
+}
+
+func checkEvaluationResourcePolicy(policy *agentresources.PolicySnapshot) error {
+	if policy != nil && policy.RequiresV2() {
+		return errResourcePolicyResolutionRuntime
+	}
+	return nil
 }
 
 func evaluationChat(test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
@@ -319,6 +338,9 @@ func (op *operation) acceptEvaluation(ticket evaluationTicket, hash []byte) (rep
 	if err != nil {
 		var fault *apiError
 		if errors.As(err, &fault) {
+			if fault.Code == errResourcePolicyResolutionRuntime.Code || fault.Code == errResourcePolicyResolutionEmergency.Code {
+				return reply{}, err
+			}
 			return reply{}, errEvaluationQuote
 		}
 		return reply{}, err
