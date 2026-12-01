@@ -84,10 +84,13 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 		return nil, idempotencyConflict
 	}
 	if !b.active() {
-		return nil, staleLease
+		return nil, b.inactiveFault()
 	}
-	if b.state.Finish != nil || !b.resourcesReady() {
+	if b.state.Finish != nil {
 		return nil, invalidState
+	}
+	if code := b.resourceReadyFault(); code != "" {
+		return nil, code
 	}
 	if !b.tools.ids[toolID] {
 		return nil, policyDenied
@@ -107,10 +110,17 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 		return nil, code
 	}
 	if !b.active() {
-		return nil, staleLease
+		return nil, b.inactiveFault()
 	}
+	work, release := b.guard.bind(ctx)
+	defer release()
 	if known && r.Stage != callPrepared {
 		if r.Stage == callComplete {
+			if b.assignment.PolicyResources != nil {
+				if _, code := b.authorizedToolGrant(work, callID, toolID, args); code != "" {
+					return nil, code
+				}
+			}
 			return map[string]json.RawMessage{"output": r.Output}, ""
 		}
 		return nil, fault(r.Stage)
@@ -133,20 +143,9 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 			return nil, code
 		}
 	}
-	work, release := b.guard.bind(ctx)
-	defer release()
-	grant, code := b.gateway.grant(work, b.state.Lease.Lease, callID, toolID, args)
+	grant, code := b.authorizedToolGrant(work, callID, toolID, args)
 	if code != "" {
-		if !b.active() {
-			return nil, staleLease
-		}
 		return nil, code
-	}
-	if !b.grantMatches(grant, toolID) {
-		return nil, policyDenied
-	}
-	if !grant.ExpiresAt.After(time.Now()) || !b.active() {
-		return nil, staleLease
 	}
 	if mcpName != "" {
 		if code := b.consume(work, project.MCP.projectKey, grant, args, callID, r); code != "" {
@@ -177,12 +176,23 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 	if code != "" {
 		return nil, b.recordToolFault(callID, r, code)
 	}
-	r.Stage, r.Output = callComplete, output
+	r.Stage = callComplete
+	if b.active() {
+		r.Output = output
+	}
 	if code := b.saveCall(callID, r); code != "" {
 		return nil, code
 	}
 	if !b.active() {
-		return nil, staleLease
+		return nil, b.inactiveFault()
+	}
+	if b.assignment.PolicyResources != nil {
+		if code := b.pulse(ctx); code != "" {
+			return nil, code
+		}
+		if !b.active() {
+			return nil, b.inactiveFault()
+		}
 	}
 	return map[string]json.RawMessage{"output": output}, ""
 }
@@ -209,12 +219,33 @@ func (b *bridge) grantMatches(g runtime.ToolGrant, toolID string) bool {
 		g.ProjectID == a.ProjectID && g.WorkspaceID == a.WorkspaceID && g.UserID == a.UserID && !g.ExpiresAt.IsZero()
 }
 
+func (b *bridge) authorizedToolGrant(ctx context.Context, callID, toolID string, args json.RawMessage) (runtime.ToolGrant, fault) {
+	grant, code := b.gateway.grant(ctx, b.state.Lease.Lease, callID, toolID, args)
+	if code = b.observePolicyFault(code); code != "" {
+		if !b.active() && code == gatewayUnavailable {
+			code = b.inactiveFault()
+		}
+		return grant, code
+	}
+	if !b.grantMatches(grant, toolID) {
+		return grant, policyDenied
+	}
+	if !b.active() {
+		return grant, b.inactiveFault()
+	}
+	if !grant.ExpiresAt.After(time.Now()) {
+		return grant, staleLease
+	}
+	return grant, ""
+}
+
 func (b *bridge) consume(ctx context.Context, key string, grant runtime.ToolGrant, args json.RawMessage, id string, r callReceipt) fault {
 	r.Stage = callConsuming
 	if code := b.saveCall(id, r); code != "" {
 		return code
 	}
 	consumed, code := b.gateway.consume(ctx, key, grant, args)
+	code = b.observePolicyFault(code)
 	switch code {
 	case gatewayUnavailable, invalidState:
 		// The grant may have been consumed. No domain call was sent, and

@@ -29,6 +29,8 @@ const (
 type Outcome struct {
 	Status    Status
 	ResultRef string
+	// Output is the candidate for a successful gateway_verified assignment.
+	Output *string
 }
 
 // Worker must honor cancellation and stop its resources before returning.
@@ -38,16 +40,19 @@ type Outcome struct {
 type Worker func(context.Context, Assignment) (Outcome, error)
 
 type ManagerConfig struct {
-	Capacity        int
-	Capabilities    []string
-	Kind            string
-	ModelRoute      ModelRoute
-	ReadyModelIDs   []string
-	ReadyModels     map[string][]string
-	PollInterval    time.Duration
-	ShutdownTimeout time.Duration
-	OnRegistered    func()
-	OnControlError  func(error)
+	Capacity      int
+	Capabilities  []string
+	Kind          string
+	ModelRoute    ModelRoute
+	ReadyModelIDs []string
+	ReadyModels   map[string][]string
+	// RuntimeCapabilities enables v2 for a worker configured to honor these
+	// capabilities. Gateway independently checks deployment approval.
+	RuntimeCapabilities []string
+	PollInterval        time.Duration
+	ShutdownTimeout     time.Duration
+	OnRegistered        func()
+	OnControlError      func(error)
 }
 
 type Manager struct {
@@ -69,6 +74,17 @@ func NewManager(client *NodeClient, worker Worker, config ManagerConfig) (*Manag
 	config.Capabilities = append([]string{}, config.Capabilities...)
 	if !validIDs(config.Capabilities) || !validIDs(config.ReadyModelIDs) {
 		return nil, errors.New("invalid capability or model ID")
+	}
+	config.RuntimeCapabilities = slices.Clone(config.RuntimeCapabilities)
+	slices.Sort(config.RuntimeCapabilities)
+	if len(config.RuntimeCapabilities) != 0 {
+		if !slices.Contains(config.RuntimeCapabilities, agentresources.LayeredLoad) ||
+			slices.ContainsFunc(config.RuntimeCapabilities, func(capability string) bool {
+				return capability != agentresources.LayeredLoad && capability != agentresources.GatewayToolsOnly &&
+					capability != agentresources.GatewayVerifiedFinish
+			}) || len(slices.Compact(slices.Clone(config.RuntimeCapabilities))) != len(config.RuntimeCapabilities) {
+			return nil, errors.New("invalid managed resource policy capabilities")
+		}
 	}
 	var ready nodeReadiness
 	if config.ModelRoute == ModelRouteNodeDirect {
@@ -104,14 +120,16 @@ func validIDs(ids []string) bool {
 }
 
 type nodeSession struct {
-	manager              *Manager
-	attempts             map[Lease]*localAttempt
-	claimID              string
-	claimUncertain       bool
-	heartbeatDue         time.Time
-	healthy              bool
-	resourceProtocol     bool
-	resourceCapabilities *agentresources.Capabilities
+	manager                 *Manager
+	attempts                map[Lease]*localAttempt
+	claimID                 string
+	claimUncertain          bool
+	heartbeatDue            time.Time
+	healthy                 bool
+	resourceProtocol        bool
+	policyProtocol          bool
+	reportedResourceVersion int
+	resourceCapabilities    *agentresources.Capabilities
 }
 
 type localAttempt struct {
@@ -120,6 +138,9 @@ type localAttempt struct {
 	outcome Outcome
 	missing bool
 	orphan  bool
+	policy  *agentresources.PolicyManifest
+	project string
+	expires time.Time
 }
 
 type workerCompletion struct {
@@ -237,21 +258,23 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	}
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
 	done := make(chan workerCompletion, 1)
-	s.attempts[assignment.Lease] = &localAttempt{guard: guard, done: done}
+	s.attempts[assignment.Lease] = &localAttempt{
+		guard: guard, done: done, policy: assignment.PolicyResources, project: assignment.ProjectID, expires: assignment.ExpiresAt,
+	}
 	capabilities := s.resourceCapabilities
 	go func() {
 		if guard.ctx.Err() != nil {
 			done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
 			return
 		}
-		if assignment.AgentResources != nil {
-			if err := s.manager.client.loadAgentResources(guard.ctx, *assignment, capabilities, s.manager.config.PollInterval); err != nil {
+		if assignment.HasAgentResources() {
+			if err := s.manager.client.loadAgentResources(guard.ctx, assignment, capabilities, s.manager.config.PollInterval); err != nil {
 				if guard.ctx.Err() != nil {
 					done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
 					return
 				}
 				status := Failed
-				if hasCode(err, "stale_lease") || hasCode(err, "policy_denied") {
+				if hasCode(err, "stale_lease") || hasCode(err, "policy_denied") || hasCode(err, "resource_policy_emergency_disabled") {
 					status = Cancelled
 				}
 				done <- workerCompletion{Outcome{Status: status}, err}
@@ -264,7 +287,9 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		if errors.As(err, &modelErr) {
 			controlErr = modelErr
 		}
-		if err != nil || !validOutcome(outcome) {
+		if hasCode(err, "resource_policy_emergency_disabled") || modelErr != nil && modelErr.code == "resource_policy_emergency_disabled" {
+			outcome = Outcome{Status: Cancelled}
+		} else if err != nil || !validOutcome(outcome, assignment.GatewayVerified()) {
 			outcome = Outcome{Status: Failed}
 		}
 		done <- workerCompletion{outcome, controlErr}
@@ -272,7 +297,18 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	return nil
 }
 
-func validOutcome(outcome Outcome) bool {
+func validOutcome(outcome Outcome, gatewayVerified bool) bool {
+	if gatewayVerified {
+		if outcome.Status == Succeeded {
+			return outcome.ResultRef == "" && outcome.Output != nil && ValidGatewayOutput(*outcome.Output)
+		}
+		if outcome.ResultRef != "" {
+			return false
+		}
+	}
+	if outcome.Output != nil {
+		return false
+	}
 	if outcome.ResultRef != "" && !resultReference.MatchString(outcome.ResultRef) {
 		return false
 	}
@@ -296,13 +332,20 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 		leases = append(leases, lease)
 	}
 	readiness := s.manager.ready
-	if !draining && s.resourceProtocol && s.resourceCapabilities == nil {
-		readiness.AgentResourceCapabilities = textResourceCapabilities()
+	offer := s.resourceOffer()
+	if !draining && offer != nil &&
+		(s.resourceCapabilities == nil || offer.ManifestVersions[len(offer.ManifestVersions)-1] != s.reportedResourceVersion) {
+		readiness.AgentResourceCapabilities = offer
 	}
 	h, err := s.manager.client.heartbeat(ctx, draining, readiness, leases)
+	if readiness.AgentResourceCapabilities != nil && len(readiness.AgentResourceCapabilities.RuntimeCapabilities) != 0 && hasCode(err, "invalid_request") {
+		readiness.AgentResourceCapabilities = textResourceCapabilities()
+		h, err = s.manager.client.heartbeat(ctx, draining, readiness, leases)
+	}
 	if readiness.AgentResourceCapabilities != nil && hasCode(err, "invalid_request") {
 		// A different Gateway instance may still be running the legacy API.
 		h, err = s.manager.client.heartbeat(ctx, draining, s.manager.ready, leases)
+		readiness = s.manager.ready
 	}
 	registered := false
 	if !draining && hasCode(err, "invalid_state") {
@@ -311,8 +354,12 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 			return err
 		}
 		registered = err == nil
+		s.reportedResourceVersion = 0
 	}
 	if err == nil {
+		if sent := readiness.AgentResourceCapabilities; !registered && sent != nil {
+			s.reportedResourceVersion = sent.ManifestVersions[len(sent.ManifestVersions)-1]
+		}
 		err = s.reconcile(h)
 	}
 	if err == nil {
@@ -330,6 +377,18 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 	return nil
 }
 
+func (s *nodeSession) resourceOffer() *agentresources.Capabilities {
+	if !s.resourceProtocol {
+		return nil
+	}
+	offer := textResourceCapabilities()
+	if s.policyProtocol && len(s.manager.config.RuntimeCapabilities) != 0 {
+		offer.ManifestVersions = append(offer.ManifestVersions, agentresources.PolicyVersion)
+		offer.RuntimeCapabilities = s.manager.config.RuntimeCapabilities
+	}
+	return offer
+}
+
 func (s *nodeSession) reconcile(h heartbeat) error {
 	m := s.manager
 	if m.config.ModelRoute != "" && h.Agent.nodeIdentity != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
@@ -341,10 +400,8 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	s.heartbeatDue = time.Now().Add(time.Duration(h.HeartbeatIntervalSeconds) * time.Second)
 	s.healthy = true
 	s.resourceProtocol = h.resourceProtocol || s.resourceProtocol && h.Agent.AgentResourceCapabilities != nil
-	s.resourceCapabilities = nil
-	if s.resourceProtocol {
-		s.resourceCapabilities = h.Agent.AgentResourceCapabilities
-	}
+	s.policyProtocol = h.policyProtocol && h.resourceProtocol
+	s.resourceCapabilities = IntersectResourceCapabilities(s.resourceOffer(), h.Agent.AgentResourceCapabilities)
 	remote := make(map[Lease]leaseStatus, len(h.Assignments))
 	for _, a := range h.Assignments {
 		remote[a.Lease] = a
@@ -352,10 +409,13 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	for lease, attempt := range s.attempts {
 		a, tracked := remote[lease]
 		attempt.missing = !tracked
-		if !tracked || a.CancelRequested {
+		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.project, attempt.policy) {
 			attempt.cancel()
-		} else if attempt.done != nil {
-			attempt.guard.renew(a.ExpiresAt)
+		} else {
+			attempt.expires = a.ExpiresAt
+			if attempt.done != nil {
+				attempt.guard.renew(a.ExpiresAt)
+			}
 		}
 		delete(remote, lease)
 	}
@@ -428,13 +488,30 @@ func (s *nodeSession) finish(ctx context.Context) error {
 			delete(s.attempts, lease)
 			continue
 		}
-		err := s.manager.client.finish(ctx, lease, attempt.outcome)
+		request := ctx
+		release := func() {}
+		if attempt.outcome.Output != nil {
+			if !attempt.expires.After(time.Now()) {
+				attempt.cancel()
+			} else if !s.healthy {
+				continue
+			} else {
+				request, release = context.WithDeadline(ctx, attempt.expires)
+			}
+		}
+		err := s.manager.client.finish(request, lease, attempt.outcome)
+		release()
 		if err == nil {
 			delete(s.attempts, lease)
 			continue
 		}
-		if hasCode(err, "stale_lease") || hasCode(err, "invalid_state") || hasCode(err, "policy_denied") {
+		if hasCode(err, "stale_lease") || hasCode(err, "invalid_state") || hasCode(err, "policy_denied") ||
+			hasCode(err, "resource_policy_emergency_disabled") {
 			attempt.cancel()
+		} else if attempt.outcome.Output != nil &&
+			(hasCode(err, "resource_policy_step_failed") || hasCode(err, "resource_policy_result_mismatch")) {
+			attempt.outcome = Outcome{Status: Failed}
+			s.manager.report(err)
 		} else if nodeRejected(err) {
 			return err
 		} else {

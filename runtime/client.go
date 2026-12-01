@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentchat"
 	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/modelmeter"
 )
@@ -48,28 +49,30 @@ type Lease struct {
 
 type Assignment struct {
 	Lease
-	ExpiresAt          time.Time                `json:"expires_at"`
-	TaskID             string                   `json:"task_id"`
-	ProjectID          string                   `json:"project_id"`
-	WorkspaceID        string                   `json:"workspace_id"`
-	UserID             string                   `json:"user_id"`
-	AgentID            string                   `json:"agent_id,omitempty"`
-	Capability         string                   `json:"capability"`
-	Input              json.RawMessage          `json:"input"`
-	Background         string                   `json:"background"`
-	Tools              []string                 `json:"tools"`
-	PolicyVersion      int64                    `json:"policy_version"`
-	CancelRequested    bool                     `json:"cancel_requested"`
-	ReasonCode         string                   `json:"reason_code"`
-	ResumeInput        json.RawMessage          `json:"resume_input"`
-	PriorResultRef     string                   `json:"prior_result_ref"`
-	ModelID            string                   `json:"model_id"`
-	ModelRequests      int64                    `json:"model_requests"`
-	ModelRoute         ModelRoute               `json:"model_route,omitempty"`
-	Harness            string                   `json:"harness,omitempty"`
-	DomainInstructions string                   `json:"domain_instructions,omitempty"`
-	Skills             []string                 `json:"skills,omitempty"`
-	AgentResources     *agentresources.Manifest `json:"agent_resources,omitempty"`
+	ExpiresAt          time.Time                      `json:"expires_at"`
+	TaskID             string                         `json:"task_id"`
+	ProjectID          string                         `json:"project_id"`
+	WorkspaceID        string                         `json:"workspace_id"`
+	UserID             string                         `json:"user_id"`
+	AgentID            string                         `json:"agent_id,omitempty"`
+	Capability         string                         `json:"capability"`
+	Input              json.RawMessage                `json:"input"`
+	Background         string                         `json:"background"`
+	Tools              []string                       `json:"tools"`
+	PolicyVersion      int64                          `json:"policy_version"`
+	CancelRequested    bool                           `json:"cancel_requested"`
+	ReasonCode         string                         `json:"reason_code"`
+	ResumeInput        json.RawMessage                `json:"resume_input"`
+	PriorResultRef     string                         `json:"prior_result_ref"`
+	ModelID            string                         `json:"model_id"`
+	ModelRequests      int64                          `json:"model_requests"`
+	ModelRoute         ModelRoute                     `json:"model_route,omitempty"`
+	Harness            string                         `json:"harness,omitempty"`
+	DomainInstructions string                         `json:"domain_instructions,omitempty"`
+	Skills             []string                       `json:"skills,omitempty"`
+	AgentResources     *agentresources.Manifest       `json:"agent_resources,omitempty"`
+	PolicyResources    *agentresources.PolicyManifest `json:"-"`
+	preparedRequest    *agentchat.Request
 }
 
 type ToolGrant struct {
@@ -96,6 +99,7 @@ type heartbeat struct {
 	Assignments              []leaseStatus      `json:"assignments"`
 	HeartbeatIntervalSeconds int64              `json:"heartbeat_interval_seconds"`
 	resourceProtocol         bool
+	policyProtocol           bool
 }
 
 type nodeHeartbeatAgent struct {
@@ -169,6 +173,7 @@ func (c *NodeClient) nodeBeat(ctx context.Context, path string, body any) (heart
 	var response heartbeat
 	_, headers, err := c.post(ctx, path, body, &response)
 	response.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
+	response.policyProtocol = headers.Get(agentresources.PolicyProtocolHeader) == "2"
 	return response, err
 }
 
@@ -187,11 +192,12 @@ func (c *NodeClient) claim(ctx context.Context, requestID string) (*Assignment, 
 
 func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome) error {
 	return c.attempt(ctx, lease, "/finish", struct {
-		LeaseVersion int64  `json:"lease_version"`
-		Status       string `json:"status"`
-		Reclaimed    bool   `json:"reclaimed"`
-		ResultRef    string `json:"result_ref,omitempty"`
-	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef}, nil)
+		LeaseVersion int64   `json:"lease_version"`
+		Status       string  `json:"status"`
+		Reclaimed    bool    `json:"reclaimed"`
+		ResultRef    string  `json:"result_ref,omitempty"`
+		Output       *string `json:"output,omitempty"`
+	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output}, nil)
 }
 
 // Model sends a non-streaming Chat Completions request through the Gateway.
