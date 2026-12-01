@@ -228,7 +228,7 @@ func (s *mcpSession) consume(ctx context.Context, grant ToolGrant, arguments jso
 	defer cancel()
 	var consumed ToolGrant
 	gateway := s.server.gateway
-	status, err := postGateway(ctx, &gateway.client, gateway.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
+	status, _, err := postGateway(ctx, &gateway.client, gateway.baseURL+"/tool-grants/"+url.PathEscape(grant.ID)+"/consume",
 		s.server.projectKey, grant.UserID, struct {
 			Arguments json.RawMessage `json:"arguments"`
 		}{arguments}, &consumed)

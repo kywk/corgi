@@ -1,13 +1,18 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type nodeReadiness struct {
 	ReadyModelIDs json.RawMessage `json:"ready_model_ids"`
 	ReadyModels   json.RawMessage `json:"ready_models"`
+
+	AgentResourceCapabilities json.RawMessage `json:"agent_resource_capabilities"`
 }
 
 func (n Node) parseReadiness(report nodeReadiness) ([]string, *string, error) {
@@ -46,6 +51,66 @@ func (n Node) parseReadiness(report nodeReadiness) ([]string, *string, error) {
 	raw, err := json.Marshal(models)
 	encoded := string(raw)
 	return modelIDs, &encoded, err
+}
+
+// A nil encoded value means no heartbeat update. JSON null clears negotiation.
+func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Capabilities, *string, error) {
+	if raw == nil {
+		return nil, nil, nil
+	}
+	encoded := string(raw)
+	var report *struct {
+		agentresources.Capabilities
+		PackageHosts  json.RawMessage `json:"package_hosts"`
+		ReadyPackages json.RawMessage `json:"ready_packages"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&report); err != nil {
+		return nil, nil, invalid("Invalid agent_resource_capabilities")
+	}
+	if report == nil {
+		return nil, &encoded, nil
+	}
+	if !slices.Equal(report.ManifestVersions, []int{agentresources.Version}) ||
+		!slices.Equal(report.ContentFormats, []string{agentresources.TextFormat}) ||
+		report.MaxResolvedTextBytes < 1 || report.MaxResolvedTextBytes > agentresources.MaxResolveBytes {
+		return nil, nil, invalid("Invalid agent resource manifest version, content format or text capacity")
+	}
+	if err := decodeAgentResourcePackageCapabilities(&report.Capabilities, report.PackageHosts, report.ReadyPackages); err != nil {
+		return nil, nil, err
+	}
+	return &report.Capabilities, &encoded, nil
+}
+
+func (op *operation) incompatibleAgentResourceLeases(n Node, capabilities *agentresources.Capabilities) ([]string, error) {
+	if n.AgentResourceCapabilities == nil {
+		return nil, nil
+	}
+	rows, err := op.rows(`SELECT a.id,t.project_id,gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources')
+		FROM gateway_attempts a JOIN gateway_tasks t ON t.attempt_id=a.id
+		WHERE a.node_id=$1 AND a.reclaimed_at IS NULL AND t.status='running'
+		AND a.agent_resource_manifest_sha256 IS NOT NULL`, n.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var incompatible []string
+	for rows.Next() {
+		var attemptID, projectID string
+		var raw []byte
+		if err := rows.Scan(&attemptID, &projectID, &raw); err != nil {
+			return nil, err
+		}
+		var manifest agentresources.Manifest
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return nil, err
+		}
+		if !capabilities.Supports(projectID, &manifest) {
+			incompatible = append(incompatible, attemptID)
+		}
+	}
+	return incompatible, rows.Err()
 }
 
 func explicitNodeRoute(route string) bool {

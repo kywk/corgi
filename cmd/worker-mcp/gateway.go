@@ -7,8 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -21,6 +24,7 @@ const (
 	notFound               fault = "not_found"
 	policyDenied           fault = "policy_denied"
 	staleLease             fault = "stale_lease"
+	resourceDigestMismatch fault = "resource_digest_mismatch"
 	idempotencyConflict    fault = "idempotency_conflict"
 	gatewayUnavailable     fault = "gateway_unavailable"
 	resultStoreUnavailable fault = "result_store_unavailable"
@@ -35,18 +39,32 @@ func (f fault) retryable() bool {
 
 type assignment struct {
 	runtime.Assignment
-	ModelRoute string `json:"model_route"`
+	ModelRoute         string `json:"model_route"`
+	deliveredResources *deliveredManifest
+}
+
+// The Gateway also supplies an unsigned display name for some entries.
+type deliveredManifest struct {
+	agentresources.Manifest
+	Entries []deliveredEntry `json:"entries"`
+}
+
+type deliveredEntry struct {
+	agentresources.Entry
+	Name string `json:"name,omitempty"`
 }
 
 type nodeBeat struct {
 	Agent struct {
-		NodeID     string `json:"node_id"`
-		Kind       string `json:"kind"`
-		Mode       string `json:"mode"`
-		ModelRoute string `json:"model_route"`
+		NodeID                    string                       `json:"node_id"`
+		Kind                      string                       `json:"kind"`
+		Mode                      string                       `json:"mode"`
+		ModelRoute                string                       `json:"model_route"`
+		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 	} `json:"agent"`
-	Assignments []assignment `json:"assignments"`
-	Interval    int64        `json:"heartbeat_interval_seconds"`
+	Assignments      []assignment `json:"assignments"`
+	Interval         int64        `json:"heartbeat_interval_seconds"`
+	resourceProtocol bool
 }
 
 type gatewayClient struct {
@@ -61,34 +79,115 @@ func newGatewayClient(cfg config) gatewayClient {
 }
 
 func (g gatewayClient) register(ctx context.Context, capabilities []string) (nodeBeat, fault) {
-	var beat nodeBeat
-	code := g.post(ctx, "/register", struct {
+	return g.beat(ctx, "/register", struct {
 		Kind         string   `json:"kind"`
 		ModelRoute   string   `json:"model_route"`
 		Capabilities []string `json:"capabilities"`
 		Draining     bool     `json:"draining"`
-	}{"worker", "external", capabilities, true}, &beat)
-	return beat, code
+	}{"worker", "external", capabilities, true})
 }
 
-func (g gatewayClient) heartbeat(ctx context.Context, leases []runtime.Lease, draining bool) (nodeBeat, fault) {
+func (g gatewayClient) heartbeat(ctx context.Context, leases []runtime.Lease, draining bool, capabilities *agentresources.Capabilities) (nodeBeat, fault) {
+	return g.beat(ctx, "/heartbeat", struct {
+		Draining                  bool                         `json:"draining"`
+		Leases                    []runtime.Lease              `json:"leases,omitempty"`
+		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
+	}{draining, leases, capabilities})
+}
+
+func (g gatewayClient) beat(ctx context.Context, path string, payload any) (nodeBeat, fault) {
 	var beat nodeBeat
-	code := g.post(ctx, "/heartbeat", struct {
-		Draining bool            `json:"draining"`
-		Leases   []runtime.Lease `json:"leases,omitempty"`
-	}{draining, leases}, &beat)
+	status, headers, code := g.request(ctx, path, payload, &beat)
+	if status == http.StatusNoContent {
+		code = gatewayUnavailable
+	}
+	beat.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
 	return beat, code
 }
 
 func (g gatewayClient) claim(ctx context.Context, requestID string) (*assignment, fault) {
 	var response struct {
-		Assignment *assignment `json:"assignment"`
+		Assignment *struct {
+			assignment
+			AgentResources *deliveredManifest `json:"agent_resources"`
+		} `json:"assignment"`
 	}
-	status, code := g.request(ctx, "/claim", map[string]string{"request_id": requestID}, &response)
-	if code == "" && status != http.StatusNoContent && response.Assignment == nil {
+	status, _, code := g.request(ctx, "/claim", map[string]string{"request_id": requestID}, &response)
+	if code != "" || status == http.StatusNoContent {
+		return nil, code
+	}
+	if response.Assignment == nil {
+		return nil, gatewayUnavailable
+	}
+	a := &response.Assignment.assignment
+	if manifest := response.Assignment.AgentResources; manifest != nil {
+		manifest.Manifest.Entries = make([]agentresources.Entry, len(manifest.Entries))
+		for i, entry := range manifest.Entries {
+			manifest.Manifest.Entries[i] = entry.Entry
+		}
+		a.AgentResources = &manifest.Manifest
+		a.deliveredResources = manifest
+	}
+	return a, ""
+}
+
+func (g gatewayClient) resourcesLoaded(ctx context.Context, lease runtime.Lease, event agentresources.LoadEvent) (agentresources.LoadReceipt, fault) {
+	var receipt agentresources.LoadReceipt
+	code := g.post(ctx, attemptPath(lease, "/agent-resources/loaded"), struct {
+		Version int64 `json:"lease_version"`
+		agentresources.LoadEvent
+	}{lease.LeaseVersion, event}, &receipt)
+	if code == "" && (receipt.AttemptID != lease.AttemptID || receipt.LoadEvent != event || receipt.ReportedAt.IsZero()) {
 		code = gatewayUnavailable
 	}
-	return response.Assignment, code
+	return receipt, code
+}
+
+func (g gatewayClient) verifyAttachment(ctx context.Context, lease runtime.Lease, attachment agentresources.Attachment) fault {
+	path := attemptPath(lease, "/agent-resources/attachments/"+url.PathEscape(attachment.AssetID))
+	endpoint := g.baseURL + g.nodePath + path + "?lease_version=" + strconv.FormatInt(lease.LeaseVersion, 10)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return notFound
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("Accept-Encoding", "identity")
+	resp, err := g.client.Do(req)
+	if err != nil {
+		return gatewayUnavailable
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusConflict:
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
+		code := decodeGateway(resp.StatusCode, body, err == nil && len(body) <= maxHTTPBody, nil)
+		if code == staleLease || code == resourceDigestMismatch {
+			return code
+		}
+		return notFound
+	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+		return gatewayUnavailable
+	case resp.StatusCode != http.StatusOK:
+		return notFound
+	}
+	encoding := resp.Header.Values("Content-Encoding")
+	if resp.Uncompressed || resp.Header.Get("Content-Type") != "application/octet-stream" ||
+		resp.Header.Get("Content-Range") != "" ||
+		len(encoding) > 0 && (len(encoding) != 1 || !strings.EqualFold(encoding[0], "identity")) {
+		return notFound
+	}
+	if resp.ContentLength != int64(attachment.SizeBytes) {
+		return resourceDigestMismatch
+	}
+	matches, err := matchesAttachment(resp.Body, attachment)
+	if err != nil {
+		return gatewayUnavailable
+	}
+	if !matches {
+		return resourceDigestMismatch
+	}
+	return ""
 }
 
 func (g gatewayClient) grant(ctx context.Context, lease runtime.Lease, callID, toolID string, arguments json.RawMessage) (runtime.ToolGrant, fault) {
@@ -137,16 +236,23 @@ func attemptPath(lease runtime.Lease, suffix string) string {
 }
 
 func (g gatewayClient) post(ctx context.Context, path string, payload, result any) fault {
-	status, code := g.request(ctx, path, payload, result)
+	status, _, code := g.request(ctx, path, payload, result)
 	if status == http.StatusNoContent {
 		return gatewayUnavailable
 	}
 	return code
 }
 
-func (g gatewayClient) request(ctx context.Context, path string, payload, result any) (int, fault) {
-	status, body, received := postJSON(ctx, g.client, g.baseURL+g.nodePath+path, g.token, "", payload)
-	return status, decodeGateway(status, body, received, result)
+func (g gatewayClient) request(ctx context.Context, path string, payload, result any) (int, http.Header, fault) {
+	limit := maxHTTPBody
+	switch path {
+	case "/register", "/heartbeat", "/claim":
+		// Keep the legacy assignment budget plus room for the JSON-encoded
+		// manifest, including escapes and ordered tool identifiers.
+		limit += 3 << 20
+	}
+	status, headers, body, received := postBoundedJSON(ctx, g.client, g.baseURL+g.nodePath+path, g.token, "", payload, limit)
+	return status, headers, decodeGateway(status, body, received, result)
 }
 
 func decodeGateway(status int, body []byte, received bool, result any) fault {
@@ -171,7 +277,7 @@ func decodeGateway(status int, body []byte, received bool, result any) fault {
 		}
 		if json.Unmarshal(body, &envelope) == nil {
 			switch envelope.Error.Code {
-			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict:
+			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict, resourceDigestMismatch:
 				return envelope.Error.Code
 			}
 		}
@@ -181,13 +287,18 @@ func decodeGateway(status int, body []byte, received bool, result any) fault {
 
 // Read bounded JSON and leave all response diagnostics at the trust boundary.
 func postJSON(ctx context.Context, client *http.Client, endpoint, token, userID string, payload any) (int, []byte, bool) {
+	status, _, body, received := postBoundedJSON(ctx, client, endpoint, token, userID, payload, maxHTTPBody)
+	return status, body, received
+}
+
+func postBoundedJSON(ctx context.Context, client *http.Client, endpoint, token, userID string, payload any, limit int) (int, http.Header, []byte, bool) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, nil, false
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(data))
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, nil, false
 	}
 	req.GetBody = nil
 	req.Header.Set("Content-Type", "application/json")
@@ -199,11 +310,11 @@ func postJSON(ctx context.Context, client *http.Client, endpoint, token, userID 
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, false
+		return 0, nil, nil, false
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxHTTPBody+1))
-	return resp.StatusCode, body, err == nil && len(body) <= maxHTTPBody
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	return resp.StatusCode, resp.Header, body, err == nil && len(body) <= limit
 }
 
 func validReceiptLease(a assignment) bool {

@@ -18,6 +18,7 @@ const expected = (draft: ReleaseDraft) => ({ expected_draft_version: draft.draft
 
 export function releaseGovernance(request: AdminRequest): Governance {
   return {
+    agentResourceRequest: request,
     versions: async (target, signal, options) => {
       const params = new URLSearchParams();
       if (options?.before) params.set('before_revision', String(options.before));

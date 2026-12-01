@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ type reply struct {
 	body     any
 	cookie   *http.Cookie
 	location string
+	headers  map[string]string
 }
 
 func respond(status int, body any) reply { return reply{status: status, body: body} }
@@ -83,6 +85,15 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if g.a2a != nil && r.Method == http.MethodPost && (r.URL.Path == A2APath || r.URL.Path == A2APath+"/") {
 		g.handleA2A(w, r)
 		return
+	}
+	if r.Method == http.MethodPut {
+		_, pattern := g.mux.Handler(r)
+		if strings.HasSuffix(pattern, agentResourceUploadRoute) {
+			buffered := bufferAgentResourceUpload(w, r)
+			g.mux.ServeHTTP(w, buffered)
+			r.Pattern = buffered.Pattern
+			return
+		}
 	}
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch:
@@ -125,6 +136,7 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.projectRoutes()
 	g.companyAgentRoutes()
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResources)
 	g.evaluationRoutes()
 	g.taskRoutes()
 	g.workflowRoutes()
@@ -133,6 +145,8 @@ func (g *Gateway) routes() {
 	g.mux.HandleFunc("GET /v1/admin/statistics", routeHandler(g.getAdminStatistics))
 	g.nodeRoutes()
 	g.resourceRoutes()
+	g.agentResourceRoutes()
+	g.agentResourcePackageRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
 	if g.a2a != nil {
 		g.route("GET "+A2AAgentCardPath, RoleProject, "", a2aAgentCard)
@@ -156,6 +170,11 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 			if !errors.As(err, &fault) {
 				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
 				fault = errInternal
+			}
+			var resourceProblem *agentResourceError
+			if errors.As(err, &resourceProblem) {
+				writeReply(w, respond(fault.status, map[string]*agentResourceError{"error": resourceProblem}))
+				return
 			}
 			writeError(w, fault)
 			return
@@ -256,6 +275,9 @@ func (op *operation) rows(query string, args ...any) (*sql.Rows, error) {
 }
 
 func writeReply(w http.ResponseWriter, out reply) {
+	for name, value := range out.headers {
+		w.Header().Set(name, value)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if out.location != "" {
@@ -263,6 +285,13 @@ func writeReply(w http.ResponseWriter, out reply) {
 	}
 	if out.cookie != nil {
 		http.SetCookie(w, out.cookie)
+	}
+	if asset, ok := out.body.(agentResourceAssetReply); ok {
+		w.Header().Set("Content-Type", agentResourceBinaryType)
+		w.Header().Set("Content-Length", strconv.Itoa(len(asset)))
+		w.WriteHeader(out.status)
+		_, _ = w.Write(asset)
+		return
 	}
 	if out.body != nil {
 		w.Header().Set("Content-Type", "application/json")

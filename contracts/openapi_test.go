@@ -80,7 +80,7 @@ func registeredV1Routes(t *testing.T) map[string]string {
 				return true
 			}
 			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (selector.Sel.Name != "route" && selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle") {
+			if !ok || (selector.Sel.Name != "route" && selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" && selector.Sel.Name != "agentResourceRoute") {
 				return true
 			}
 			literal, ok := call.Args[0].(*ast.BasicLit)

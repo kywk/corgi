@@ -1,13 +1,15 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminClient, Policy, Project, Workspace } from './api';
+import type { AdminActor, AdminClient, AdminGrant, AdminRequest, Policy, Project, Workspace } from './api';
+import { AgentResourcesPage } from './agent-resource-route';
+import type { ResourceAccess } from './agent-resources-api';
 import { TopbarTitle } from './workbench-shell';
 import { NavIcon } from './brand';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
 import { ProjectAgents } from './project-agents';
-import { projectHref } from './routes';
+import { agentResourcesHref, projectHref } from './routes';
 import type { EnterpriseResources, ScopedSession } from './enterprise/model';
 import { useAccessRecovery } from './enterprise/scoped-client';
 
@@ -85,6 +87,7 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
 const projectTabs = [
   ['workspaces', '基本資料與 Workspace'],
   ['agents', 'Agent 分配'],
+  ['agent-resources', 'Harness 與 Skill'],
   ['policy', '政策與配額'],
   ['keys', 'API Keys'],
   ['models', '模型'],
@@ -100,31 +103,45 @@ export function ProjectPageHeader({ title, id, backHref }: { title: string; id?:
   </div></TopbarTitle>;
 }
 
-export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost }: {
+export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost, resourceLibrary }: {
   client: AdminClient; id: string; detail?: string; platformAdmin: boolean; workspaceId?: string;
   enterprise?: EnterpriseResources; session?: ScopedSession; onAccessLost?: () => void;
+  resourceLibrary?: { request: AdminRequest; access: ResourceAccess; actor?: AdminActor };
 }) {
   const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
   const denied = useAccessRecovery(resource.failure, onAccessLost);
-  const tabs = projectTabs.filter(([tab]) => platformAdmin || tab !== 'models');
+  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources'));
   const active = workspaceId ? 'agents' : tabs.find(([tab]) => tab === detail)?.[0] ?? 'workspaces';
   const project = resource.data;
   if (denied && onAccessLost) return null;
   return <>
     <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
     <ReadFeedback resource={resource} label="Project" />
-    {project ? <>
+    {project || active === 'agent-resources' ? <>
       <nav className="admin-tabs" aria-label="Project 設定分頁">
-        {tabs.map(([tab, label]) => <a key={tab} href={projectHref(project.id, tab, tab === 'agents' ? workspaceId : undefined)}
+        {tabs.map(([tab, label]) => <a key={tab} href={projectHref(id, tab, tab === 'agents' ? workspaceId : undefined)}
           aria-current={active === tab ? 'page' : undefined}>{label}</a>)}
       </nav>
-      {active === 'workspaces' ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
+      {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
+      {active === 'workspaces' && project ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
         workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
-      {active === 'policy' ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload} reloading={resource.loading} platformAdmin={platformAdmin} /> : null}
-      {active === 'keys' ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin} /> : null}
+      {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload} reloading={resource.loading} platformAdmin={platformAdmin} /> : null}
+      {active === 'keys' && project ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin} /> : null}
       {active === 'models' ? <ProjectModels client={client} projectId={id} /> : null}
     </> : null}
+  </>;
+}
+
+export function ProjectResourceLibrary({ projectId, projectName, ...library }: {
+  projectId: string; projectName?: string; request: AdminRequest; access: ResourceAccess; actor?: AdminActor; grants: AdminGrant[];
+}) {
+  return <>
+    <ProjectPageHeader title={projectName ?? projectId} id={projectId} backHref="#projects?all=1" />
+    <nav className="admin-tabs" aria-label="Project 設定分頁">
+      <a href={agentResourcesHref(projectId)} aria-current="page">Harness 與 Skill</a>
+    </nav>
+    <AgentResourcesPage {...library} projectId={projectId} />
   </>;
 }
 
