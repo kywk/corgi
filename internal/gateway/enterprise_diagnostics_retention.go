@@ -141,6 +141,9 @@ const purgeTaskPayloadSQL = `WITH eligible AS MATERIALIZED (
 ), finishes AS (
 	UPDATE gateway_attempts a SET finish_response=a.finish_response-'result_ref'
 	FROM eligible WHERE a.task_id=eligible.id AND a.finish_response ? 'result_ref'
+), verified_results AS (
+	UPDATE gateway_agent_resource_verified_results r SET result_ref=NULL,output=NULL
+	FROM eligible WHERE r.task_id=eligible.id AND r.output IS NOT NULL
 ), responses AS (
 	UPDATE gateway_model_calls m SET response=NULL
 	FROM gateway_attempts a JOIN eligible ON a.task_id=eligible.id WHERE m.attempt_id=a.id AND m.response IS NOT NULL
@@ -152,6 +155,7 @@ UPDATE gateway_tasks t SET input=convert_to('null','UTF8'),resume_input=NULL,
 		'model_route',t.agent_snapshot->'model_route','agent_revision',t.agent_snapshot->'agent_revision',
 		'assignment_revision',t.agent_snapshot->'assignment_revision','policy_version',t.agent_snapshot->'policy_version',
 		'agent_resources',gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),
+		'agent_resource_policy',t.agent_snapshot->'agent_resource_policy',
 		'pricing',jsonb_build_object(
 			'kind',t.agent_snapshot->'pricing'->'kind','amount_minor',t.agent_snapshot->'pricing'->'amount_minor',
 			'currency',t.agent_snapshot->'pricing'->'currency'))) END

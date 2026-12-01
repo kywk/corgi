@@ -140,6 +140,7 @@ func (g *Gateway) routes() {
 	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility)
 	g.evaluationRoutes()
 	g.taskRoutes()
+	g.route("GET /v1/tasks/{id}/result", RoleProject, "", getVerifiedTaskResult)
 	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
