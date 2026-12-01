@@ -2,6 +2,8 @@
 
 本契約定義外部 Agent 領取一件任務的介面。Agent 透過 stdio 呼叫本機轉接器，轉接器以節點身分主動連 Gateway。轉接器持有 node token、lease_version、工具憑證與結果端點。Agent 使用自己的模型。管理者須依[節點契約](agent-nodes-v1.md#gateway-配置與報到)核發 `worker/self_managed/external` 身分與允許的 Project、Workspace。轉接器執行領域工具時沿用[既有工具授權與 MCP](mcp.md#探索與呼叫)。
 
+Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。成功後領件可附有序 `agent_resources` manifest，並以 `corgi_worker_resources_loaded` 回報當前 attempt 的載入結果。空的 `check_in` 仍使用下列原介面。套件下載由轉接器以節點憑證及活躍租約處理。相關欄位、摘要、收據與錯誤見 [Agent 資源 v1](agent-resources-v1.md#外部-worker-mcp)。
+
 ## 傳輸與本機設定
 
 首版傳輸以 MCP `2025-11-25` 的 stdio、初始化及工具介面為基準。`initialize`／`notifications/initialized` 協商傳輸，`tools/list` 列出下列工具，`tools/call` 執行。此處的 `contract_version: 1` 是 Corgi 工具介面版號。Codex、Pi、Claude Code 的接線結果依 A4 分別驗證。[MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) · [MCP 初始化](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle)

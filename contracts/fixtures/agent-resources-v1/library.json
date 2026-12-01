@@ -1,0 +1,185 @@
+{
+  "create_request": {
+    "kind": "harness",
+    "settings": {
+      "slug": "summary",
+      "name": "摘要規則",
+      "description": "用於例行摘要。",
+      "content_format": "text/plain",
+      "text_body": "以三點摘要。\n",
+      "required_tools": []
+    },
+    "change_reason_code": "initial",
+    "idempotency_key": "create-summary-1"
+  },
+  "created": {
+    "resource": {
+      "resource_id": "ar-summary-a1",
+      "scope": "platform",
+      "kind": "harness",
+      "slug": "summary",
+      "name": "摘要規則",
+      "description": "用於例行摘要。",
+      "status": "active",
+      "latest_revision": 0,
+      "created_at": "2026-11-30T05:00:00Z"
+    },
+    "draft": {
+      "resource_id": "ar-summary-a1",
+      "base_revision": 0,
+      "draft_version": 1,
+      "settings": {
+        "slug": "summary",
+        "name": "摘要規則",
+        "description": "用於例行摘要。",
+        "content_format": "text/plain",
+        "text_body": "以三點摘要。\n",
+        "required_tools": []
+      },
+      "text_sha256": "9828b55fa2f279054e4ba7f987d5979f5f9f670de2e593f62d4ad195d8a37114",
+      "text_size_bytes": 19,
+      "author": {
+        "kind": "human",
+        "id": "admin-author",
+        "role": "platform_admin"
+      },
+      "updated_at": "2026-11-30T05:00:00Z",
+      "change_reason_code": "initial",
+      "state": "draft",
+      "review_required": true
+    }
+  },
+  "put_draft_request": {
+    "base_revision": 0,
+    "expected_draft_version": 1,
+    "settings": {
+      "slug": "summary",
+      "name": "摘要規則",
+      "description": "用於例行摘要。",
+      "content_format": "text/plain",
+      "text_body": "以三點摘要。\r\n",
+      "required_tools": []
+    },
+    "change_reason_code": "preserve-crlf"
+  },
+  "put_draft_response": {
+    "resource_id": "ar-summary-a1",
+    "base_revision": 0,
+    "draft_version": 2,
+    "settings": {
+      "slug": "summary",
+      "name": "摘要規則",
+      "description": "用於例行摘要。",
+      "content_format": "text/plain",
+      "text_body": "以三點摘要。\r\n",
+      "required_tools": []
+    },
+    "text_sha256": "c138236746833241203f5edb56cb75cd510b90826ba2b4d84ed79a5ee8566992",
+    "text_size_bytes": 20,
+    "author": {
+      "kind": "human",
+      "id": "admin-author",
+      "role": "platform_admin"
+    },
+    "updated_at": "2026-11-30T05:00:05Z",
+    "change_reason_code": "preserve-crlf",
+    "state": "draft",
+    "review_required": true
+  },
+  "stale_put": {
+    "http_status": 409,
+    "body": {
+      "error": {
+        "code": "version_conflict",
+        "message": "Draft version differs"
+      }
+    }
+  },
+  "preflight": {
+    "preflight_id": "preflight-summary-2",
+    "resource_id": "ar-summary-a1",
+    "base_revision": 0,
+    "draft_version": 2,
+    "at": "2026-11-30T05:00:10Z",
+    "review_required": true,
+    "blockers": []
+  },
+  "approve_request": {
+    "expected_draft_version": 2,
+    "preflight_id": "preflight-summary-2"
+  },
+  "review": {
+    "resource_id": "ar-summary-a1",
+    "draft_version": 2,
+    "preflight_id": "preflight-summary-2",
+    "actor": {
+      "kind": "human",
+      "id": "admin-reviewer",
+      "role": "platform_admin"
+    },
+    "scope": {},
+    "at": "2026-11-30T05:00:15Z",
+    "decision": "approved",
+    "change_reason_code": "preserve-crlf"
+  },
+  "publish_request": {
+    "expected_draft_version": 2,
+    "idempotency_key": "publish-summary-2"
+  },
+  "published": {
+    "resource_id": "ar-summary-a1",
+    "revision": 1,
+    "previous_revision": 0,
+    "draft_version": 2,
+    "slug": "summary",
+    "name": "摘要規則",
+    "description": "用於例行摘要。",
+    "content_format": "text/plain",
+    "status": "published",
+    "text_sha256": "c138236746833241203f5edb56cb75cd510b90826ba2b4d84ed79a5ee8566992",
+    "text_size_bytes": 20,
+    "author": {
+      "kind": "human",
+      "id": "admin-author",
+      "role": "platform_admin"
+    },
+    "published_by": {
+      "kind": "human",
+      "id": "admin-author",
+      "role": "platform_admin"
+    },
+    "published_at": "2026-11-30T05:00:20Z",
+    "change_reason_code": "preserve-crlf",
+    "settings": {
+      "slug": "summary",
+      "name": "摘要規則",
+      "description": "用於例行摘要。",
+      "content_format": "text/plain",
+      "text_body": "以三點摘要。\r\n",
+      "required_tools": []
+    },
+    "review": {
+      "resource_id": "ar-summary-a1",
+      "draft_version": 2,
+      "preflight_id": "preflight-summary-2",
+      "actor": {
+        "kind": "human",
+        "id": "admin-reviewer",
+        "role": "platform_admin"
+      },
+      "scope": {},
+      "at": "2026-11-30T05:00:15Z",
+      "decision": "approved",
+      "change_reason_code": "preserve-crlf"
+    }
+  },
+  "cross_scope_lookup": {
+    "http_status": 404,
+    "body": {
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    }
+  }
+}
