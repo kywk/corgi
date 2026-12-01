@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminActor, AdminClient, AdminRequest, Policy, Project, Workspace } from './api';
+import type { AdminActor, AdminClient, AdminGrant, AdminRequest, Policy, Project, Workspace } from './api';
 import { AgentResourcesPage } from './agent-resources';
 import type { ResourceAccess } from './agent-resources-api';
 import { TopbarTitle } from './workbench-shell';
@@ -122,7 +122,7 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
         {tabs.map(([tab, label]) => <a key={tab} href={projectHref(id, tab, tab === 'agents' ? workspaceId : undefined)}
           aria-current={active === tab ? 'page' : undefined}>{label}</a>)}
       </nav>
-      {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} /> : null}
+      {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
       {active === 'workspaces' && project ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
         workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
@@ -134,7 +134,7 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
 }
 
 export function ProjectResourceLibrary({ projectId, projectName, ...library }: {
-  projectId: string; projectName?: string; request: AdminRequest; access: ResourceAccess; actor?: AdminActor;
+  projectId: string; projectName?: string; request: AdminRequest; access: ResourceAccess; actor?: AdminActor; grants: AdminGrant[];
 }) {
   return <>
     <ProjectPageHeader title={projectName ?? projectId} id={projectId} backHref="#projects?all=1" />

@@ -1,11 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
-import type { AdminActor } from './api';
+import type { AdminActor, AdminGrant, AdminRequest } from './api';
 import { DateTime, Panel, useAdminRead } from './components';
+import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
+import type { ReleaseTarget } from './enterprise/model';
+import { useScopedClient } from './enterprise/scoped-client';
 import { ResourceActor, ResourceContent, ResourceReadFeedback, ReviewRecord } from './agent-resource-content';
 import { ResourceLifecycle } from './agent-resource-lifecycle';
+import { agentResourceOperationsAPI } from './agent-resource-operations-api';
+import { ResourceRevoke } from './agent-resource-revoke';
+import { ResourceUpgrade } from './agent-resource-upgrade';
+import { ResourceUsage, ResourceUsagePanel, useResourceUsage } from './agent-resource-usage';
 import { resourceKindLabel, resourceStatusLabel } from './agent-resources-api';
-import type { AgentResourcesAPI, ResourceAccess, ResourceStatus, ResourceVersion } from './agent-resources-api';
+import type { AgentResource, AgentResourcesAPI, ResourceAccess, ResourceStatus, ResourceVersion } from './agent-resources-api';
+import './agent-resource-operations.css';
+
+const noGrants: AdminGrant[] = [];
+
+type ResourceVersionWithRetention = ResourceVersion & { body_purged_at?: string };
 
 export function ResourceStatusBadge({ status }: { status: ResourceStatus }) {
   return <StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{resourceStatusLabel[status]}</StatusBadge>;
@@ -15,11 +27,15 @@ function VersionStatus({ status }: { status: ResourceVersion['status'] }) {
   return <StatusBadge tone={status === 'published' ? 'success' : 'danger'}>{status === 'published' ? '已發布' : '已撤銷'}</StatusBadge>;
 }
 
-export function ResourceDetail({ api, id, access, actor, governance, revision, before, listHref, href, reviewExclusions, reloadList, announce }: {
+export function ResourceDetail({ api, request, id, projectId, access, actor, grants = noGrants, governance, revision, before, listHref, href,
+  reviewExclusions, reloadList, announce }: {
   api: AgentResourcesAPI;
+  request: AdminRequest;
   id: string;
+  projectId?: string;
   access: ResourceAccess;
   actor?: AdminActor;
+  grants?: AdminGrant[];
   governance?: boolean;
   revision?: number;
   before?: number;
@@ -34,20 +50,24 @@ export function ResourceDetail({ api, id, access, actor, governance, revision, b
   const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision);
   const draft = useAdminRead(useCallback(signal => api.draft(id, signal), [api, id]), undefined, access === 'manage' && !revision);
   const version = useAdminRead(useCallback(signal => api.version(id, revision!, signal), [api, id, revision]), undefined, Boolean(revision));
+  const operations = useMemo(() => agentResourceOperationsAPI(request, id, projectId), [request, id, projectId]);
   useEffect(() => heading.current?.focus(), [before, revision]);
 
   const item = resource.data;
+  const canReadUsage = access === 'manage' || hasGrant(grants, ['auditor'], { project_id: projectId });
+  const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
   return <article className="resource-detail">
     <header className="resource-detail-header">
       <div className="ag-actions">
         <a className="resource-action-link" href={listHref}>返回資源清單</a>
         {revision ? <a className="resource-action-link" href={href(undefined, before)}>返回版本紀錄</a> : null}
       </div>
-      <h2 ref={heading} tabIndex={-1}>{revision ? '版本 v' + revision : item?.name ?? '資源詳情'}</h2>
+      <h2 ref={heading} tabIndex={-1}>{revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</h2>
       {item ? <>
         <div className="resource-detail-labels">
           <span>{resourceKindLabel[item.kind]}</span>
-          <ResourceStatusBadge status={item.status} />
+          {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
+          {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
           <code>{item.resource_id}</code>
         </div>
         {!revision ? <>
@@ -67,9 +87,23 @@ export function ResourceDetail({ api, id, access, actor, governance, revision, b
     <ResourceReadFeedback read={resource} label="資源" />
     {item && revision ? <>
       <ResourceReadFeedback read={version} label="版本詳情" />
-      {version.data ? <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} /> : null}
+      {version.data ? <>
+        {canReadUsage ? <VersionOperations key={`operations-${revision}`} library={api} request={request} resource={item} version={version.data}
+          projectId={projectId} grants={grants} namedManager={namedManager}
+          fresh={!resource.loading && !resource.failure && !version.loading && !version.failure} reload={version.reload}
+          onRevoked={saved => {
+            version.replace(saved);
+            version.reload();
+            versions.reload();
+            reloadList();
+            heading.current?.focus();
+            announce(`「${saved.name}」v${saved.revision} 已撤銷。`);
+          }} /> : null}
+        <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} />
+      </> : null}
     </> : null}
     {item && !revision ? <>
+      {canReadUsage ? <ResourceUsage api={operations} versionHref={selected => href(selected, before)} /> : null}
       {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
         reviewExclusions={reviewExclusions}
         fresh={!resource.loading && !resource.failure}
@@ -114,14 +148,47 @@ export function ResourceDetail({ api, id, access, actor, governance, revision, b
   </article>;
 }
 
+function VersionOperations({ library, request, resource, version, projectId, grants, namedManager, fresh, reload, onRevoked }: {
+  library: AgentResourcesAPI;
+  request: AdminRequest;
+  resource: AgentResource;
+  version: ResourceVersion;
+  projectId?: string;
+  grants: AdminGrant[];
+  namedManager: boolean;
+  fresh: boolean;
+  reload: () => void;
+  onRevoked: (version: ResourceVersion) => void;
+}) {
+  const { request: scoped } = useScopedClient({ request });
+  const id = resource.resource_id;
+  const api = useMemo(() => agentResourceOperationsAPI(scoped, id, projectId), [scoped, id, projectId]);
+  const usage = useResourceUsage(api, version.revision);
+  const canUpgrade = namedManager && resource.status === 'active' && resource.latest_revision > 1;
+  function canSelect(target: ReleaseTarget) {
+    if (projectId && target.project_id !== projectId) return false;
+    return hasGrant(grants, target.project_id ? managementRoles : platformRoles, target);
+  }
+
+  return <>
+    {canUpgrade ? <ResourceUpgrade library={library} api={api} version={version} usage={usage} fresh={fresh} canSelect={canSelect} />
+      : <ResourceUsagePanel usage={usage} revision={version.revision} />}
+    {namedManager && version.status === 'published' ? <ResourceRevoke api={api} version={version} projectId={projectId}
+      usageTotal={usage.read.data?.total} disabled={!fresh || !usage.fresh} reload={reload}
+      onRevoked={saved => { usage.read.reload(); onRevoked(saved); }} /> : null}
+  </>;
+}
+
 function VersionDetail({ api, version, canReadSettings }: {
-  api: AgentResourcesAPI; version: ResourceVersion; canReadSettings: boolean;
+  api: AgentResourcesAPI; version: ResourceVersionWithRetention; canReadSettings: boolean;
 }) {
   const [comparing, setComparing] = useState(false);
   const { resource_id: id, previous_revision: previous } = version;
-  const settings = canReadSettings ? version.settings : undefined;
-  const prior = useAdminRead(useCallback(signal => api.version(id, previous, signal), [api, id, previous]),
+  const purged = version.content_purged || version.body_purged_at;
+  const settings = canReadSettings && !purged ? version.settings : undefined;
+  const prior = useAdminRead<ResourceVersionWithRetention>(useCallback(signal => api.version(id, previous, signal), [api, id, previous]),
     undefined, comparing && Boolean(previous && settings));
+  const priorPurged = prior.data?.content_purged || prior.data?.body_purged_at;
   return <Panel heading="h3" title={version.name}>
     <div className="ag-stack">
       <dl className="resource-facts">
@@ -144,17 +211,20 @@ function VersionDetail({ api, version, canReadSettings }: {
         </Button></div> : null}
         {comparing ? <>
           <ResourceReadFeedback read={prior} label="上一版本" />
-          {prior.data?.settings ? <ResourceContent settings={settings} base={prior.data.settings}
+          {prior.data?.settings && !priorPurged ? <ResourceContent settings={settings} base={prior.data.settings}
             baseLabel={'上一版 v' + previous} nextLabel={'此版 v' + version.revision} />
-            : prior.data ? <p className="ag-hint">上一版正文目前無法查閱。</p> : null}
+            : prior.data ? <p className="ag-hint">{priorPurged
+              ? '上一版的正文與資產已依保留政策清理。' : '上一版的正文與資產目前無法查閱。'}</p> : null}
         </> : <ResourceContent settings={settings} />}
       </> : <>
         <dl className="resource-content-fields">
           <div><dt>Slug</dt><dd><code>{version.slug}</code></dd></div>
           {version.description ? <div><dt>用途</dt><dd className="resource-preserve">{version.description}</dd></div> : null}
+          <div><dt>正文與資產</dt><dd className="ag-hint">{purged ? '已依保留政策清理，仍可查閱版本中繼資料。'
+            : canReadSettings ? '目前無法查閱。' : '目前身分可查閱版本中繼資料。'}
+            {version.body_purged_at ? <span className="admin-subline">清理時間 <DateTime value={version.body_purged_at} /></span> : null}
+          </dd></div>
         </dl>
-        <p className="ag-hint">{version.content_purged ? '此版本正文已清理。'
-          : canReadSettings ? '目前無法查閱此版本正文。' : '目前身分可查閱版本中繼資料。'}</p>
       </>}
     </div>
   </Panel>;
