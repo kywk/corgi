@@ -9,6 +9,7 @@ import { ResourceDetail, ResourceStatusBadge } from './agent-resource-detail';
 import { byteSize, ResourceEditor, useResourceOperationKey } from './agent-resource-editor';
 import { agentResourcesAPI, resourceKindLabel, resourceStatusLabel } from './agent-resources-api';
 import type { ResourceAccess } from './agent-resources-api';
+import { ProjectEffectiveResources } from './agent-resource-policy/project';
 import './agent-resources.css';
 
 const title = 'Harness 與 Skill';
@@ -19,9 +20,24 @@ function positiveNumber(value: string | null) {
   return value && /^[1-9]\d*$/.test(value) && Number.isSafeInteger(number) ? number : undefined;
 }
 
-export function AgentResourcesPage({ request, projectId, access, actor, grants }: {
-  request: AdminRequest; projectId?: string; access: ResourceAccess; actor?: AdminActor; grants?: AdminGrant[];
-}) {
+interface ResourceLibraryProps {
+  request: AdminRequest;
+  projectId?: string;
+  access: ResourceAccess;
+  actor?: AdminActor;
+  grants?: AdminGrant[];
+}
+
+export function AgentResourcesPage(props: ResourceLibraryProps) {
+  const { query } = useRoute();
+  const { request, projectId, access, actor } = props;
+  const own = query.get('library') === 'own' || query.has('resource_id') || query.has('status');
+  const library = <ResourceLibrary {...props} />;
+  return projectId && access === 'manage' && !own
+    ? <ProjectEffectiveResources key={projectId} project={projectId} request={request} actor={actor} legacy={library} /> : library;
+}
+
+function ResourceLibrary({ request, projectId, access, actor, grants }: ResourceLibraryProps) {
   const { query } = useRoute();
   const { request: scoped } = useScopedClient({ request });
   const api = useMemo(() => agentResourcesAPI(scoped, projectId), [scoped, projectId]);
@@ -36,10 +52,12 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
   const status = statusParam === 'active' || statusParam === 'archived' ? statusParam : undefined;
   const q = normalizeQuery(query.get('q') ?? '') || undefined;
   const cursor = query.get('cursor') || undefined;
-  const filters = { kind, status, q, cursor };
+  const ownLibrary = projectId && query.get('library') === 'own' ? 'own' : undefined;
+  const policyView = !projectId && query.get('policy') === '1';
+  const filters = { kind, status, q, cursor, library: ownLibrary };
   const listHref = agentResourcesHref(projectId, filters);
   const read = useAdminRead(useCallback(signal => api.list({ kind, status, q, cursor }, signal), [api, kind, status, q, cursor]));
-  const governance = useAdminRead(api.governance, 15000, access === 'manage');
+  const governance = useAdminRead(api.governance, 15000, access === 'manage' && !policyView);
   const governed = governance.failure ? undefined : governance.data;
   const needsNamedActor = governed === true && (actor?.kind !== 'human' || !actor.id);
   const canCreate = access === 'manage' && governed !== undefined && !needsNamedActor;
@@ -75,11 +93,14 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
     setCreating(true);
   }}>新增資源</Button> : undefined;
   const noMatches = Boolean(kind || status || q);
-  const clearHref = agentResourcesHref(projectId);
+  const clearHref = agentResourcesHref(projectId, { library: ownLibrary });
   return <div className="resource-library">
     {projectId ? <header className="ag-page-header">
-      <div><h2>{title}</h2></div>{create ? <div className="ag-actions">{create}</div> : null}
-    </header> : <PageHeader title={title} actions={create} />}
+      <div><h2>{ownLibrary ? 'Project 自有 Harness 與 Skill' : title}</h2></div>
+      {ownLibrary || create ? <div className="ag-actions">
+        {ownLibrary ? <a className="button secondary" href={agentResourcesHref(projectId)}>返回生效資源</a> : null}{create}
+      </div> : null}
+    </header> : <PageHeader title={policyView ? '資源適用政策' : title} actions={create} />}
     <p className="resource-announcement admin-success" role="status">{message?.resourceId === resourceId ? message?.text : ''}</p>
     {resourceParam && !resourceId ? <Notice message="資源連結中的識別碼格式有誤。" /> : null}
     {resourceId && revisionParam && !revision ? <Notice message="資源連結中的版本號格式有誤。" /> : null}
@@ -101,7 +122,7 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
         }} />
     </Panel> : null}
 
-    <div className="resource-library-layout" data-selected={Boolean(resourceId)} hidden={creating && !resourceId}>
+    <div className="resource-library-layout" data-selected={Boolean(resourceId)} data-policy={Boolean(resourceId && policyView)} hidden={creating && !resourceId}>
       <div className="resource-list">
         <Panel title="資源清單" headingRef={listHeading} flush>
           <search className="ag-panel-body">
@@ -115,7 +136,7 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
                   searchInput.current?.reportValidity();
                   return;
                 }
-                const next = agentResourcesHref(projectId, { q: term, kind: field(data, 'kind'), status: field(data, 'status') });
+                const next = agentResourcesHref(projectId, { q: term, kind: field(data, 'kind'), status: field(data, 'status'), library: ownLibrary });
                 if (window.location.hash === next) read.reload();
                 else window.location.hash = next;
               }}>
@@ -178,7 +199,8 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
       </div>
       {resourceId ? <ResourceDetail key={resourceId} id={resourceId} api={api} request={scoped} projectId={projectId}
         access={access} actor={actor} grants={grants}
-        governance={governed} revision={revision} before={before} listHref={listHref}
+        governance={governed} revision={revision} before={before} listHref={listHref} policyView={policyView}
+        policyHref={agentResourcesHref(undefined, { ...filters, resource_id: resourceId, policy: '1' })}
         href={(selected, boundary) => resourceHref(resourceId, selected, boundary)}
         reviewExclusions={reviewExclusions}
         reloadList={read.reload} announce={text => setMessage({ resourceId, text })} /> : null}
