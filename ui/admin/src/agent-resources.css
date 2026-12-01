@@ -122,3 +122,20 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+.resource-list-table tbody tr { cursor: pointer; }
+.resource-list-table tbody tr:hover { background: var(--subtle); }
+.resource-list-table .admin-row-selected th { box-shadow: inset 3px 0 var(--action, #1559ad); }
+.resource-chevron { color: var(--action, #1559ad); font-size: 1.35em; vertical-align: middle; }
+.resource-detail-title { display: flex; align-items: center; gap: 8px; }
+.resource-detail-title h2 { flex: 1; min-inline-size: 0; }
+.resource-detail-title a { align-items: center; justify-content: center; inline-size: 44px; block-size: 44px; flex: none; text-decoration: none; font-size: 1.5rem; border-radius: 8px; }
+.resource-detail-title a:hover { background: var(--subtle); }
+.resource-back { display: inline-flex; }
+.resource-close { display: none; }
+.resource-management { margin-inline-start: auto; }
+@container resource-library (min-width: 60rem) {
+  .resource-back { display: none; }
+  .resource-close { display: inline-flex; }
+  .resource-detail { border-inline-start: 1px solid var(--line); padding-inline-start: 16px; }
+}

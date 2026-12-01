@@ -147,16 +147,19 @@ export function AgentResourcesPage({ request, projectId, access, actor, grants }
             </tr></thead>
             <tbody>{read.data.resources.map(resource => {
               const selected = resourceId === resource.resource_id;
-              return <tr key={resource.resource_id} className={selected ? 'admin-row-selected' : undefined}>
+              const target = resourceHref(resource.resource_id, resource.latest_revision || undefined);
+              return <tr key={resource.resource_id} onClick={event => {
+                if (!(event.target as Element).closest('a') && !window.getSelection()?.toString()) window.location.hash = target;
+              }} className={selected ? 'admin-row-selected' : undefined}>
                 <th scope="row">
-                  <a className="admin-row-link" id={'resource-row-' + resource.resource_id} href={resourceHref(resource.resource_id, resource.latest_revision || undefined)}
+                  <a className="admin-row-link" id={'resource-row-' + resource.resource_id} href={target}
                     aria-current={selected ? revision ? 'location' : 'page' : undefined}>{resource.name}</a>
                   {resource.description && <span className="admin-subline">{resource.description}</span>}
                   <span className="resource-compact-info"><span>{resourceKindLabel[resource.kind]}</span><ResourceStatusBadge status={resource.status} /></span>
                 </th>
                 <td className="resource-wide-column">{resourceKindLabel[resource.kind]}</td>
                 <td className="resource-wide-column"><ResourceStatusBadge status={resource.status} /></td>
-                <td>{resource.latest_revision ? 'v' + resource.latest_revision : '尚未發布'}</td>
+                <td>{resource.latest_revision ? 'v' + resource.latest_revision : '尚未發布'} <span className="resource-chevron" aria-hidden="true">›</span></td>
               </tr>;
             })}</tbody>
           </DataTable> : read.data ? <EmptyState heading="h3"
