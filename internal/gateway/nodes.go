@@ -400,6 +400,9 @@ func registerNode(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := op.validateAgentResourcePackageCapabilities(n, resourceCaps); err != nil {
+		return reply{}, err
+	}
 	if _, err := op.exec(`UPDATE gateway_nodes SET capabilities=$2,ready_model_ids=COALESCE($3::text[],'{}'),
 		draining=$4,heartbeat_at=$5,ready_models=COALESCE($6::jsonb,'{}'),model_accounting=$7,
 		agent_resource_capabilities=NULLIF($8::jsonb,'null'::jsonb) WHERE id=$1`,
@@ -439,6 +442,9 @@ func heartbeatNode(op *operation) (reply, error) {
 	}
 	resourceCaps, resourceReport, err := parseNodeAgentResourceCapabilities(body.AgentResourceCapabilities)
 	if err != nil {
+		return reply{}, err
+	}
+	if err := op.validateAgentResourcePackageCapabilities(n, resourceCaps); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_nodes SET draining=COALESCE($2,draining),
@@ -525,11 +531,11 @@ func (op *operation) assignment(t taskState) (assignment, error) {
 			a.Harness = snapshot.Harness
 			a.DomainInstructions = snapshot.DomainInstructions
 		} else {
-			// Bind B4 attachment handles here for the same attempt on claims and heartbeats.
-			if snapshot.Resources.AttachmentsSizeBytes != 0 {
-				return assignment{}, errState
+			resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
+			if err != nil {
+				return assignment{}, err
 			}
-			a.AgentResources = snapshot.Resources
+			a.AgentResources = resources
 		}
 	} else if explicitNodeRoute(t.AttemptModelRoute) {
 		a.ModelRoute = t.AttemptModelRoute

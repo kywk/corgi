@@ -77,11 +77,8 @@ func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Ca
 		report.MaxResolvedTextBytes < 1 || report.MaxResolvedTextBytes > agentresources.MaxResolveBytes {
 		return nil, nil, invalid("Invalid agent resource manifest version, content format or text capacity")
 	}
-	for _, field := range []json.RawMessage{report.PackageHosts, report.ReadyPackages} {
-		var entries []json.RawMessage
-		if field != nil && (json.Unmarshal(field, &entries) != nil || entries == nil || len(entries) != 0) {
-			return nil, nil, invalid("Expected empty agent resource package capabilities")
-		}
+	if err := decodeAgentResourcePackageCapabilities(&report.Capabilities, report.PackageHosts, report.ReadyPackages); err != nil {
+		return nil, nil, err
 	}
 	return &report.Capabilities, &encoded, nil
 }
