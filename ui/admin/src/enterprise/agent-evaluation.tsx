@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Field, Notice, PageHeader } from '@agent-gateway/ui';
+import { Button, Field, Notice } from '@agent-gateway/ui';
+import { DetailHeader } from '../workbench-shell';
 import { AdminError } from '../api';
 import { AdminForm, DateTime, Panel, ReadFeedback, TextAreaField, TextField, useAdminAction, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref } from '../routes';
@@ -26,8 +27,8 @@ export function CompanyEvaluation({ agent, api, governance, session }: {
   agent: string; api?: EvaluationAPI; governance: Governance; session: ScopedSession;
 }) {
   return <div className="evaluation-page ag-stack">
-    <a className="admin-back" href={agentSelectionHref(agent)}>返回 Agent 設定</a>
-    <PageHeader title="Agent 版本試跑" description={agent} />
+    <DetailHeader title="Agent 版本試跑" id={agent} idLabel="Agent ID"
+      backHref={agentSelectionHref(agent)} backLabel="返回 Agent 設定" />
     <Panel title="測試案例與版本比較">
       {!canRead(session) ? <p className="ag-hint">試跑結果需由具名且有試跑讀取權限的平台管理者檢視。</p>
         : api ? <AvailableEvaluation key={agent} agent={agent} api={api} governance={governance} />

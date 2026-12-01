@@ -200,9 +200,7 @@ def verify_catalog(page: Page, args: argparse.Namespace, directory: Path, width:
     expect(inspector).to_contain_text(args.agent_id)
     selected_url = args.url + href
     expect(page).to_have_url(selected_url)
-    if width != 390:
-        expect(search).to_have_value(args.agent_id)
-        expect(agent).to_have_attribute("aria-current", "true")
+    expect(search).to_be_hidden()
     capture(page, directory, "agent-workbench", width)
     versions.press("Enter")
     verify_preview(page, args.mode)

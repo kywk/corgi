@@ -98,7 +98,8 @@ export function AgentWorkbench({ owner, scope, rows, listTitle, searchLabel, rev
       previous.current = { id: selectedId, release: releaseKey };
       restore.current = { returning };
       if (selectedId && (!returning || !listVisible)) {
-        const source = returning ? detail.current?.querySelector<HTMLElement>('[data-agent-release-link]') : undefined;
+        const releaseHref = returning ? detail.current?.querySelector<HTMLElement>('[data-agent-release-href]')?.dataset.agentReleaseHref : undefined;
+        const source = releaseHref ? detail.current?.querySelector<HTMLAnchorElement>(`a[href="${CSS.escape(releaseHref)}"]`) : undefined;
         const heading = detail.current?.querySelector<HTMLElement>('[data-agent-inspector-heading]');
         (source ?? heading)?.focus({ preventScroll: listVisible });
       }
@@ -202,8 +203,7 @@ export function AgentWorkbench({ owner, scope, rows, listTitle, searchLabel, rev
           {listFooter}
         </Panel>
       </div>
-      {inspector ? <div className="agent-workbench-detail" ref={detail}>{inspector}</div> : rows?.length
-        ? <div className="agent-workbench-placeholder"><EmptyState title="選取 Agent 以查看生效設定" /></div> : null}
+      {inspector ? <div className="agent-workbench-detail" ref={detail}>{inspector}</div> : null}
       {release ? <div className="agent-workbench-release ag-stack">{release}</div> : null}
     </div>
   </div>;

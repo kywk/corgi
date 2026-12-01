@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-g
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { AdminScope } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { SectionNav } from '../section-nav';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import type { CostBudgetAlert, CostEntry, CostQuery, CostReport, CostTotals } from './model';
@@ -164,7 +165,8 @@ export function CostPage({ read, route, scope, onAccessLost }: {
   const atBasis = route.query.get('at_basis') as CostQuery['at_basis'] | null;
   const returnTo = overviewReturn(route.query);
   const all = route.query.has('all') ? '1' : undefined;
-  const shared = { ...scopeQuery(scope), all, ...agentFilterQuery(agentId), source: source ?? undefined,
+  const budgets = route.query.get('view') === 'budgets';
+  const shared = { ...scopeQuery(scope), all, view: budgets ? 'budgets' : undefined, ...agentFilterQuery(agentId), source: source ?? undefined,
     at_basis: atBasis ?? undefined, return_to: returnTo };
   const readReport = useCallback((signal: AbortSignal) => read({
     project_id, workspace_id, agent_id: agentId, currency: currency || undefined, from: queryDate(from),
@@ -180,32 +182,41 @@ export function CostPage({ read, route, scope, onAccessLost }: {
   return <>
     <OverviewBackLink href={returnTo} />
     <PageHeader title="成本與預算" description="金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。" />
-    <Panel title="查詢期間">
+    <SectionNav label="成本與預算分頁" items={[
+      { label: '成本明細', icon: 'costs', current: !budgets,
+        href: adminHref('costs', { query: { ...shared, currency, from, before, view: undefined } }) },
+      { label: 'Project 預算', icon: 'shield', current: budgets,
+        href: adminHref('costs', { query: { ...shared, currency, from, before, view: 'budgets' } }) },
+    ]} />
+    <Panel title={budgets ? '預算查詢' : '查詢期間'} actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理</Button>}>
       <form className="admin-pool-lookup enterprise-filters" key={JSON.stringify([currency, from, before])}
         onSubmit={event => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
           window.location.hash = adminHref('costs', { query: {
             ...shared, currency: currency === 'unknown' ? currency : field(values, 'currency').toUpperCase(),
-            from: field(values, 'from'), before: field(values, 'before'),
+            from: budgets ? from : field(values, 'from'), before: budgets ? before : field(values, 'before'),
           } });
         }}>
-        <TextField label="起始日（UTC）" type="date" name="from" defaultValue={from.slice(0, 10)} />
-        <TextField label="結束日（UTC，不含）" type="date" name="before" defaultValue={before.slice(0, 10)} />
+        {!budgets ? <>
+          <TextField label="起始日（UTC）" type="date" name="from" defaultValue={from.slice(0, 10)} />
+          <TextField label="結束日（UTC，不含）" type="date" name="before" defaultValue={before.slice(0, 10)} />
+        </> : null}
         {currency === 'unknown' ? <p>幣別未記錄</p>
           : <TextField label="幣別" name="currency" placeholder="全部" pattern="[A-Za-z]{3}" maxLength={3} defaultValue={currency} />}
         <Button type="submit">查詢</Button>
       </form>
-      {agentId !== undefined || source || atBasis ? <p className="ag-hint">
+      {!budgets && (agentId !== undefined || source || atBasis) ? <p className="ag-hint">
         {[agentId !== undefined ? `Agent ${agentId || '未指定'}` : null, source && Object.hasOwn(sourceLabels, source) && sourceLabels[source],
           atBasis && Object.hasOwn(atBasisLabels, atBasis) && atBasisLabels[atBasis]].filter(Boolean).join(' · ')}
       </p> : null}
-      {report ? <p className="ag-hint">資料期間 {utcBoundary(report.from)} 至 {utcBoundary(report.before)}（UTC，含起點、至終點前）</p> : null}
+      {!budgets && report ? <p className="ag-hint">資料期間 {utcBoundary(report.from)} 至 {utcBoundary(report.before)}（UTC，含起點、至終點前）</p> : null}
       <ReadFeedback resource={result} label="成本與預算" />
     </Panel>
-    {report?.budgets.length ? <BudgetAlerts budgets={report.budgets} /> : null}
-    {report?.totals.length ? <CostSummary totals={report.totals} /> : null}
-    {report ? <Panel title="逐筆明細" flush={report.entries.length > 0}>
+    {budgets && report ? (report.budgets.length ? <BudgetAlerts budgets={report.budgets} />
+      : <Panel title="目前 Project 預算"><EmptyState heading="h3" title="此範圍沒有符合的預算" /></Panel>) : null}
+    {!budgets && report?.totals.length ? <CostSummary totals={report.totals} /> : null}
+    {!budgets && report ? <Panel title="逐筆明細" flush={report.entries.length > 0}>
       {report.entries.length ? <CostDetails entries={report.entries} /> : <EmptyState heading="h3" title="此範圍及期間沒有成本紀錄" />}
       {Number(offset) > 0 || report.next_offset !== undefined ? <nav className="admin-pagination ag-panel-body" aria-label="成本明細分頁">
         {Number(offset) > 0 ? <a href={page(Math.max(0, Number(offset) - 50))}>上一頁</a> : <span />}

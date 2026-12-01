@@ -4,6 +4,7 @@ import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge, TaskStat
 import { AdminError } from '../api';
 import type { AdminScope, GatewayTask } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { DetailHeader } from '../workbench-shell';
 import { taskReasons, taskStatusLabels } from '../operations';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
@@ -113,6 +114,9 @@ export function DiagnosticsPage({ resources, route, scope, session, onAccessLost
   resources: EnterpriseResources; route: AdminRoute; scope: AdminScope; session: ScopedSession; onAccessLost: () => void;
 }) {
   const focusTask = useRef<string | null>(null);
+  useEffect(() => {
+    if (route.id) focusTask.current = route.id;
+  }, [route.id]);
   const filters = taskQuery(route.query);
   const projectId = scope.project_id;
   const workspaceId = scope.workspace_id;
@@ -140,6 +144,16 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
     project: project ?? '', workspace, status: status ?? '', query: q ?? '', reason, agentId, from, before, view, cursor, limit: pageSize,
   }, signal), [resources, project, workspace, status, q, reason, agentId, from, before, view, cursor]);
   const result = useAdminRead(read, pollMs);
+  const returnLink = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const link = returnLink.current;
+    if (!link || !focusTask.current) return;
+    const frame = requestAnimationFrame(() => {
+      link.focus();
+      focusTask.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [result.data, focusTask]);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const scope = { project_id: project, workspace_id: workspace };
   const shared = { ...scopedQuery(scope), ...filters };
@@ -153,8 +167,7 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
   if (denied) return null;
   return <>
     <OverviewBackLink href={returnTo} />
-    <PageHeader title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。"
-      actions={<Button disabled={result.loading} onClick={result.reload}>重新整理任務</Button>} />
+    <PageHeader title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。" />
     {agentId && view !== 'statistics' ? <p className="ag-hint">Agent <code>{agentId}</code> · <a href={adminHref('tasks', {
       query: { ...shared, agent_id: undefined },
     })}>清除 Agent 篩選</a></p> : null}
@@ -162,27 +175,25 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
       依 UTC 建立時間篩選{from ? `，自 ${utcBoundary(from)}（含）` : ''}{before ? ` 至 ${utcBoundary(before)}（不含）` : ''}
       {agentId !== undefined ? <> · Agent <code>{agentId || '未指定'}</code></> : null}
     </p> : null}
-    <search><form aria-label="任務篩選" className="admin-filter-bar enterprise-filters" method="get" action="#tasks" onSubmit={apply}>
-      <TextField label="搜尋任務" type="search" name="q" defaultValue={q} placeholder="任務 ID、能力或 Workspace" {...metadataField} />
-      <Field label="任務狀態">{control => <select {...control} name="status" defaultValue={status ?? ''}>
-        <option value="">所有狀態</option>
-        {Object.entries(taskStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>}</Field>
-      <Field label="任務原因">{control => <select {...control} name="reason_code" defaultValue={reason ?? ''}>
-        <option value="">所有原因</option>
-        {Object.entries(taskReasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>}</Field>
-      <Button type="submit" variant="primary">套用篩選</Button>
-    </form></search>
-    <LiveRead resource={result} label="任務" />
-    <Panel title="任務清單" flush>
+    <Panel title="任務清單" flush actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理任務</Button>}>
+      <search className="ag-panel-body"><form aria-label="任務篩選" className="admin-filter-bar enterprise-filters" method="get" action="#tasks" onSubmit={apply}>
+        <TextField label="搜尋任務" type="search" name="q" defaultValue={q} placeholder="任務 ID、能力或 Workspace" {...metadataField} />
+        <Field label="任務狀態">{control => <select {...control} name="status" defaultValue={status ?? ''}>
+          <option value="">所有狀態</option>
+          {Object.entries(taskStatusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>}</Field>
+        <Field label="任務原因">{control => <select {...control} name="reason_code" defaultValue={reason ?? ''}>
+          <option value="">所有原因</option>
+          {Object.entries(taskReasons).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>}</Field>
+        <Button type="submit" variant="primary">套用篩選</Button>
+      </form></search>
+      <LiveRead resource={result} label="任務" />
       {result.data?.tasks.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
         <thead><tr><th scope="col">任務</th><th scope="col">狀態／原因</th><th scope="col">Project／Workspace</th><th scope="col">最後更新</th></tr></thead>
         <tbody>{result.data.tasks.map(task => <tr key={task.task_id}>
           <th scope="row"><a className="admin-row-link" href={adminHref('tasks', { id: task.task_id, query: { ...shared, cursor } })}
-            onClick={() => { focusTask.current = task.task_id; }} ref={anchor => {
-              if (anchor && focusTask.current === task.task_id) { focusTask.current = null; anchor.focus(); }
-            }}>{task.agent_id || task.capability}</a><code className="admin-subline">{task.task_id}</code></th>
+            ref={focusTask.current === task.task_id ? returnLink : undefined}>{task.agent_id || task.capability}</a><code className="admin-subline">{task.task_id}</code></th>
           <td><TaskStatusBadge status={task.status} />
             {task.reason_code ? <span className="admin-subline">{reasonLabel(task.reason_code)}</span> : null}</td>
           <td><code>{task.project_id}</code><code className="admin-subline">{task.workspace_id}</code></td>
@@ -200,8 +211,6 @@ function TaskDetail({ id, project, workspace, resources, session, onAccessLost, 
   id: string; project?: string; workspace?: string; resources: EnterpriseResources; session: ScopedSession;
   onAccessLost: () => void; listHref: string; query: Query; cursor?: string; listCursor?: string;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
   const read = useCallback(async (signal: AbortSignal) => {
     const scope = { project_id: project, workspace_id: workspace };
     let result: TaskDiagnostics | undefined;
@@ -229,13 +238,11 @@ function TaskDetail({ id, project, workspace, resources, session, onAccessLost, 
   const comparisonHref = task?.agent_id && resources.taskAgentConfiguration && hasGrant(session.grants, managementRoles, task)
     ? adminHref('tasks', { id, detail: 'agent-configuration', query: { ...query, cursor: listCursor, trace_cursor: cursor } }) : undefined;
   return <>
-    <div className="ag-actions"><a href={listHref}>返回任務清單</a>
-      <Button compact disabled={result.loading} onClick={result.reload}>重新整理診斷</Button>
-    </div>
-    <h1 ref={heading} tabIndex={-1}>任務明細</h1>
+    <DetailHeader focusHeading title="任務明細" id={id} idLabel="任務 ID" backHref={listHref} backLabel="返回任務清單" />
     <LiveRead resource={result} label="任務診斷" />
     {task && diagnostics ? <>
-      <Panel title={task.agent_id || task.capability} actions={<TaskStatusBadge status={task.status} />}>
+      <Panel title={task.agent_id || task.capability} actions={<div className="ag-actions"><TaskStatusBadge status={task.status} />
+        <Button compact disabled={result.loading} onClick={result.reload}>重新整理診斷</Button></div>}>
         <div className="ag-stack">
           {reason ? <div className="enterprise-task-reason">
             <strong>{reasonLabel(reason)}</strong> <code>{reason}</code>
@@ -412,34 +419,33 @@ function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, leg
   if (useLegacy) return legacy;
   const events = result.data?.events;
   return <>
-    <PageHeader title="稽核紀錄" description="在授權範圍內搜尋 Gateway 事件。"
-      actions={<Button onClick={result.reload} disabled={result.loading}>重新整理稽核</Button>} />
-    <search><form aria-label="稽核搜尋" action="#audit" method="get" onSubmit={submit}>
-      <div className="admin-filter-bar enterprise-filters">
-        <TextField label="搜尋事件" type="search" name="q" defaultValue={q} hint="輸入行為人、資源識別碼或事件代碼。" {...metadataField} />
-        <Field label="事件結果">{control => <select {...control} name="outcome" defaultValue={outcome ?? ''}>
-          <option value="">所有結果</option>
-          {Object.entries(outcomeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>}</Field>
-        <Button type="submit" variant="primary">搜尋</Button>
-        <a href={adminHref('audit', { query: scopedQuery(scope) })}>清除條件</a>
-      </div>
-      <details className="admin-details" open={Boolean(action || reason || task || attempt || from || before) || undefined}>
-        <summary>更多篩選條件</summary>
+    <PageHeader title="稽核紀錄" description="在授權範圍內搜尋 Gateway 事件。" />
+    <Panel title="事件清單" flush actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理稽核</Button>}>
+      <search className="ag-panel-body"><form aria-label="稽核搜尋" action="#audit" method="get" onSubmit={submit}>
         <div className="admin-filter-bar enterprise-filters">
-          <TextField label="事件動作" name="action" defaultValue={action} placeholder="revision.publish" {...metadataField} />
-          <TextField label="原因代碼" name="reason_code" defaultValue={reason} {...metadataField} />
-          <TextField label="任務 ID" name="task_id" defaultValue={task} {...metadataField} />
-          <TextField label="Attempt ID" name="attempt_id" defaultValue={attempt} {...metadataField} />
-          <TextField label="開始時間（含）" name="from" type="datetime-local" defaultValue={inputDate(from)}
-            onChange={event => (event.target.form?.elements.namedItem('before') as HTMLInputElement).setCustomValidity('')} />
-          <TextField label="結束時間（不含）" name="before" type="datetime-local" defaultValue={inputDate(before)}
-            onChange={event => event.target.setCustomValidity('')} />
+          <TextField label="搜尋事件" type="search" name="q" defaultValue={q} hint="輸入行為人、資源識別碼或事件代碼。" {...metadataField} />
+          <Field label="事件結果">{control => <select {...control} name="outcome" defaultValue={outcome ?? ''}>
+            <option value="">所有結果</option>
+            {Object.entries(outcomeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>}</Field>
+          <Button type="submit" variant="primary">搜尋</Button>
+          <a href={adminHref('audit', { query: scopedQuery(scope) })}>清除條件</a>
         </div>
-      </details>
-    </form></search>
-    <LiveRead resource={result} label="稽核紀錄" />
-    <Panel title="事件清單" flush>
+        <details className="admin-details" open={Boolean(action || reason || task || attempt || from || before) || undefined}>
+          <summary>更多篩選條件</summary>
+          <div className="admin-filter-bar enterprise-filters">
+            <TextField label="事件動作" name="action" defaultValue={action} placeholder="revision.publish" {...metadataField} />
+            <TextField label="原因代碼" name="reason_code" defaultValue={reason} {...metadataField} />
+            <TextField label="任務 ID" name="task_id" defaultValue={task} {...metadataField} />
+            <TextField label="Attempt ID" name="attempt_id" defaultValue={attempt} {...metadataField} />
+            <TextField label="開始時間（含）" name="from" type="datetime-local" defaultValue={inputDate(from)}
+              onChange={event => (event.target.form?.elements.namedItem('before') as HTMLInputElement).setCustomValidity('')} />
+            <TextField label="結束時間（不含）" name="before" type="datetime-local" defaultValue={inputDate(before)}
+              onChange={event => event.target.setCustomValidity('')} />
+          </div>
+        </details>
+      </form></search>
+      <LiveRead resource={result} label="稽核紀錄" />
       {events?.length ? <DataTable caption="伺服器稽核事件" className="enterprise-audit-table">
         <thead><tr><th scope="col">事件時間</th><th scope="col">操作／結果</th><th scope="col">作用域</th><th scope="col">關聯資料</th></tr></thead>
         <tbody>{events.map(event => <tr key={event.event_id}>

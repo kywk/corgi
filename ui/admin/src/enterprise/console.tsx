@@ -1,12 +1,14 @@
+import { ListSearch } from '../list-search';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
+import { Button, DataTable, EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRequest, AdminRole, AdminScope, AdminSession } from '../api';
 import { AgentResourcesPage } from '../agent-resource-route';
 import { canBrowseProjectResources, resourceLibraryAccess } from '../agent-resources-api';
+import { NavIcon } from '../brand';
 import { CompanyAgentsPage } from '../company-agents';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
-import { isIdentifier, ReadFeedback, useAdminRead } from '../components';
+import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
 import { ProjectAgents } from '../project-agents';
@@ -191,9 +193,10 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
       window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...overviewScopeFilters(route.query) } });
       return;
     }
+    const view = page === 'costs' && current === page && route.query.get('view') === 'budgets' ? 'budgets' : undefined;
     const period = page === current && (page === 'audit' || page === 'costs')
       ? { from: route.query.get('from') ?? undefined, before: route.query.get('before') ?? undefined } : {};
-    window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...period, all: next.project_id ? undefined : '1' } });
+    window.location.hash = adminHref(page, { query: { ...scopeQuery(next), ...period, view, all: next.project_id ? undefined : '1' } });
   }
 
   const headerScope = inaccessible ? {} : scope;
@@ -229,11 +232,11 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
 function PanelLinks({ scope, session, connected }: { scope: AdminScope; session: ScopedSession; connected: boolean }) {
   const pages = adminNavigation.flatMap(group => group.pages).filter(([page]) => pageAllowed(page, session, scope, connected));
   const assignments = canList(session.grants, managementRoles, scope) ? scope.project_id : undefined;
-  return pages.length ? <ul className="enterprise-entry-links">
+  return pages.length ? <Panel title="可用功能" flush><ul className="enterprise-entry-links">
     {pages.map(([page, label]) => <li key={page}><a href={page === 'projects' && assignments
       ? projectHref(assignments, 'agents', scope.workspace_id) : entryHref(page, scope, session, connected)}>
-      前往{page === 'projects' && assignments ? ' Agent 分配' : label}</a></li>)}
-  </ul> : <EmptyState title={session.grants.length ? '此範圍沒有可用入口' : '目前沒有授權範圍'}
+      <NavIcon name={page} />前往{page === 'projects' && assignments ? ' Agent 分配' : label}</a></li>)}
+  </ul></Panel> : <EmptyState title={session.grants.length ? '此範圍沒有可用入口' : '目前沒有授權範圍'}
     text={session.grants.length ? '請選擇其他已授權的範圍。' : '請聯絡平台管理者確認權限。'} />;
 }
 
@@ -367,12 +370,23 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
 function AuthorizedProjects({ resources, session, connected }: { resources: EnterpriseResources; session: ScopedSession; connected: boolean }) {
   const options = useAdminRead(resources.projects);
   const projects = options.data?.filter(project => pageAllowed('projects', session, { project_id: project.id }, connected));
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLowerCase();
+  const visible = projects?.filter(project => [project.name, project.id].some(value => value.toLowerCase().includes(term)));
   return <>
-    <PageHeader title="Projects" />
+    <PageHeader title="Projects" description="查看已授權的 Project 與 Workspace。" />
     <ReadFeedback resource={options} label="授權 Project" />
-    {projects?.length ? <ul className="enterprise-entry-links">
-      {projects.map(project => <li key={project.id}><a href={canList(session.grants, managementRoles, { project_id: project.id })
-        ? projectHref(project.id, 'agents') : agentResourcesHref(project.id)}>{project.name}</a><code>{project.id}</code></li>)}
-    </ul> : projects ? <EmptyState title="尚無已授權的 Project" /> : null}
+    {projects ? <Panel title="Project 清單" flush actions={<Button compact onClick={options.reload} disabled={options.loading}>重新整理</Button>}>
+      {projects.length ? <ListSearch entity="Project" query={query} onChange={setQuery}
+        matches={visible?.length ?? 0} total={projects.length} /> : null}
+      {visible?.length ? <DataTable caption="已授權的 Project">
+        <thead><tr><th scope="col">Project</th><th scope="col">Project ID</th></tr></thead>
+        <tbody>{visible.map(project => <tr key={project.id}>
+          <th scope="row"><a className="admin-row-link" href={canList(session.grants, managementRoles, { project_id: project.id })
+            ? projectHref(project.id, 'agents') : agentResourcesHref(project.id)}>{project.name}</a></th>
+          <td><code>{project.id}</code></td>
+        </tr>)}</tbody>
+      </DataTable> : <EmptyState heading="h3" title={projects.length ? '找不到符合的 Project' : '尚無已授權的 Project'} />}
+    </Panel> : null}
   </>;
 }

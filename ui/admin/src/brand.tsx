@@ -9,6 +9,8 @@ export function CorgiMark() {
 }
 
 const paths = {
+  key: 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01',
+  model: 'm12 2 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
   lock: 'M6 10h12v10H6z M9 10V7a3 3 0 0 1 6 0v3 M12 14v2',
   shield: 'M12 3l7 3v5c0 4-3 7-7 10-4-3-7-6-7-10V6z M9 12l2 2 4-4',
   back: 'M19 12H5m7-7-7 7 7 7',
@@ -24,6 +26,8 @@ const paths = {
   costs: 'M3 20h18 M6 17v-5 M12 17V8 M18 17V4',
 };
 
-export function NavIcon({ name }: { name: keyof typeof paths }) {
+export type NavIconName = keyof typeof paths;
+
+export function NavIcon({ name }: { name: NavIconName }) {
   return <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round"><path d={paths[name]} /></svg>;
 }

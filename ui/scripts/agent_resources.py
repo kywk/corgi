@@ -33,7 +33,7 @@ def run(browser, url, token):
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     page.get_by_role("button", name="發布 v1").press("Enter")
     expect(page.get_by_role("heading", name=f"{name} · 版本 v1", exact=True)).to_be_visible()
-    page.get_by_role("link", name="關閉資源詳情").click()
+    page.get_by_role("link", name="返回資源清單").click()
     page.get_by_role("link", name=name, exact=True).click()
     content = page.get_by_text(body, exact=True)
     expect(content).to_be_visible()

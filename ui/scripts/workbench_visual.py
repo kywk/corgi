@@ -238,22 +238,9 @@ def catalog_flow(page, base, width, name=NAME):
     detail = heading(page, name)
     expect(detail).to_be_focused()
     expect(heading(page, "生效 Agent")).to_be_visible()
-    if width >= 1280:
-        expect(search).to_have_value("文件")
-        expect(row).to_have_attribute("aria-current", "true")
-        secondary = page.locator('th[data-agent-secondary]')
-        if width == 1440:
-            expect(secondary).to_be_visible()
-        else:
-            expect(secondary).to_be_hidden()
-        master = page.locator(".agent-workbench-master").bounding_box()
-        inspector = page.locator(".agent-workbench-detail").bounding_box()
-        assert master["width"] >= 560 and inspector["width"] == 360
-        assert page.locator(".ag-console-rail").bounding_box()["width"] == 224
-    else:
-        expect(search).to_be_hidden()
-    visible_primary = page.locator("main .button.primary:visible")
-    expect(visible_primary).to_have_count(1)
+    expect(search).to_be_hidden()
+    navigation = page.get_by_role("navigation", name="Agent 詳情分頁")
+    expect(navigation.get_by_role("link", name="Agent 設定")).to_have_attribute("aria-current", "page")
     press(link(page, "查看版本與草稿"))
     expect(heading(page, "公司 Agent 發布")).to_be_visible()
     page.go_back()

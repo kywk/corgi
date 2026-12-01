@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, PageHeader, StatusBadge, TaskStatusBadge
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { AdminScope } from '../api';
 import { DateTime, Panel, ReadFeedback, useAdminRead } from '../components';
+import { DetailHeader } from '../workbench-shell';
 import { adminHref, scopeQuery } from '../routes';
 import type { WorkflowReads, WorkflowRunView } from './model';
 import { useAccessRecovery } from './scoped-client';
@@ -57,11 +58,10 @@ function WorkflowList({ reads, scope: { project_id, workspace_id }, onAccessLost
   const denied = useAccessRecovery(resource.failure, onAccessLost);
   if (denied) return null;
   return <>
-    <PageHeader title="工作流程" description={pilotStatus}
-      actions={<Button compact onClick={resource.reload} disabled={resource.loading}>重新整理</Button>} />
-    <ReadFeedback resource={resource} label="工作流程" />
-    {resource.data?.length ? <Panel title="最近 50 筆執行" flush>
-      <DataTable caption="工作流程執行清單" className="workflow-run-table">
+    <PageHeader title="工作流程" description={pilotStatus} />
+    <Panel title="最近 50 筆執行" flush actions={<Button compact onClick={resource.reload} disabled={resource.loading}>重新整理</Button>}>
+      <ReadFeedback resource={resource} label="工作流程" />
+      {resource.data?.length ? <DataTable caption="工作流程執行清單" className="workflow-run-table">
         <thead><tr><th scope="col">流程與執行 ID</th><th scope="col">授權範圍</th><th scope="col">執行狀態</th>
           <th scope="col">草稿對帳</th><th scope="col">更新時間</th></tr></thead>
         <tbody>{resource.data.map(run => <tr key={run.run_id}>
@@ -73,8 +73,8 @@ function WorkflowList({ reads, scope: { project_id, workspace_id }, onAccessLost
           <td>{reconciliationLabels[run.reconciliation]}</td>
           <td><DateTime value={run.updated_at} /></td>
         </tr>)}</tbody>
-      </DataTable>
-    </Panel> : resource.data ? <EmptyState title="此範圍尚無工作流執行" /> : null}
+      </DataTable> : resource.data ? <EmptyState title="此範圍尚無工作流執行" heading="h3" /> : null}
+    </Panel>
   </>;
 }
 
@@ -86,15 +86,15 @@ function WorkflowDetail({ id, reads, scope: { project_id, workspace_id }, onAcce
   if (denied) return null;
   const run = resource.data;
   return <>
-    <a className="admin-back" href={adminHref('workflows', { query: { project_id, workspace_id } })}>返回工作流程</a>
-    <PageHeader title="工作流程執行" description={pilotStatus}
-      actions={<Button compact onClick={resource.reload} disabled={resource.loading}>重新整理</Button>} />
+    <DetailHeader title="工作流程執行" id={id} idLabel="執行 ID" backLabel="返回工作流程"
+      backHref={adminHref('workflows', { query: { project_id, workspace_id } })} />
     <ReadFeedback resource={resource} label="工作流明細" />
     {run ? <>
-      <Panel title="執行狀態" actions={<RunStatus status={run.status} />}>
+      <Panel title="執行狀態" actions={<div className="ag-actions"><RunStatus status={run.status} />
+        <Button compact onClick={resource.reload} disabled={resource.loading}>重新整理</Button></div>}>
         {run.reason_code ? <p>{reasonLabels[run.reason_code] ?? run.reason_code}</p> : null}
         <dl className="enterprise-values">
-          <div><dt>執行 ID</dt><dd><code>{run.run_id}</code></dd></div>
+          <div><dt>試點狀態</dt><dd>{pilotStatus}</dd></div>
           <div><dt>流程版本</dt><dd><code>{run.workflow_id}</code> · v{run.workflow_version}</dd></div>
           <div><dt>授權範圍</dt><dd><code>{run.scope.project_id}</code> / <code>{run.scope.workspace_id}</code></dd></div>
           <div><dt>父任務</dt><dd><a href={taskHref(run.scope, run.parent_task_id)}><code>{run.parent_task_id}</code></a></dd></div>

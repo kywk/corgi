@@ -3,7 +3,6 @@
   min-inline-size: 0;
 }
 
-.evaluation-page > .admin-back { justify-self: start; }
 .evaluation-page .admin-form { max-inline-size: 45rem; }
 
 .evaluation-workspace,

@@ -1,10 +1,11 @@
+import { ListSearch } from './list-search';
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminActor, AdminClient, AdminGrant, AdminRequest, Policy, Project, Workspace } from './api';
 import { AgentResourcesPage } from './agent-resource-route';
 import type { ResourceAccess } from './agent-resources-api';
-import { TopbarTitle } from './workbench-shell';
-import { NavIcon } from './brand';
+import { DetailHeader } from './workbench-shell';
+import { SectionNav } from './section-nav';
 import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
@@ -61,13 +62,8 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
       </dl>
       <Panel title="Project 清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
         {projects.length ? <>
-          <div className="project-toolbar">
-            <label className="project-search"><span className="ag-sr-only">搜尋 Project 名稱或 ID</span>
-              <input type="search" ref={searchInput} placeholder="搜尋名稱或 ID" value={query}
-                onChange={event => setQuery(event.target.value)} />
-            </label>
-            <span className="project-results" role="status">{term ? `符合 ${number.format(visible.length)}／${number.format(projects.length)} 個 Project` : `共 ${number.format(projects.length)} 個 Project`}</span>
-          </div>
+          <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
+            matches={visible.length} total={projects.length} />
           {visible.length ? <DataTable caption="Project 清單" className="project-table">
             <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
             <tbody>{visible.map(project => <tr key={project.id}>
@@ -85,22 +81,16 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
 }
 
 const projectTabs = [
-  ['workspaces', '基本資料與 Workspace'],
-  ['agents', 'Agent 分配'],
-  ['agent-resources', 'Harness 與 Skill'],
-  ['policy', '政策與配額'],
-  ['keys', 'API Keys'],
-  ['models', '模型'],
+  ['workspaces', '基本資料與 Workspace', 'projects'],
+  ['agents', 'Agent 分配', 'company-agents'],
+  ['agent-resources', 'Harness 與 Skill', 'agent-resources'],
+  ['policy', '政策與配額', 'shield'],
+  ['keys', 'API Keys', 'key'],
+  ['models', '模型', 'model'],
 ] as const;
 
 export function ProjectPageHeader({ title, id, backHref }: { title: string; id?: string; backHref: string }) {
-  return <TopbarTitle><div className="project-page-header">
-    <a className="project-back" href={backHref} aria-label="返回 Project 清單"><NavIcon name="back" /></a>
-    <div className="project-page-title">
-      <h1>{title}</h1>
-      {id && id !== title ? <span className="project-page-id"><span className="ag-sr-only">Project ID </span><code>{id}</code></span> : null}
-    </div>
-  </div></TopbarTitle>;
+  return <DetailHeader title={title} id={id} backHref={backHref} backLabel="返回 Project 清單" idLabel="Project ID" />;
 }
 
 export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost, resourceLibrary }: {
@@ -118,10 +108,9 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
     <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
     <ReadFeedback resource={resource} label="Project" />
     {project || active === 'agent-resources' ? <>
-      <nav className="admin-tabs" aria-label="Project 設定分頁">
-        {tabs.map(([tab, label]) => <a key={tab} href={projectHref(id, tab, tab === 'agents' ? workspaceId : undefined)}
-          aria-current={active === tab ? 'page' : undefined}>{label}</a>)}
-      </nav>
+      <SectionNav label="Project 設定分頁" items={tabs.map(([tab, label, icon]) => ({
+        label, icon, href: projectHref(id, tab, tab === 'agents' ? workspaceId : undefined), current: active === tab,
+      }))} />
       {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
       {active === 'workspaces' && project ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
@@ -138,9 +127,9 @@ export function ProjectResourceLibrary({ projectId, projectName, ...library }: {
 }) {
   return <>
     <ProjectPageHeader title={projectName ?? projectId} id={projectId} backHref="#projects?all=1" />
-    <nav className="admin-tabs" aria-label="Project 設定分頁">
-      <a href={agentResourcesHref(projectId)} aria-current="page">Harness 與 Skill</a>
-    </nav>
+    <SectionNav label="Project 設定分頁" items={[{
+      label: 'Harness 與 Skill', icon: 'agent-resources', href: agentResourcesHref(projectId), current: true,
+    }]} />
     <AgentResourcesPage {...library} projectId={projectId} />
   </>;
 }
@@ -168,7 +157,7 @@ function ProjectSettings({ client, project, onSaved, platformAdmin }: {
       </div> : null}
       {message ? <p className="admin-table-feedback admin-success" role="status">{message}</p> : null}
       {resource.error || (resource.loading && !resource.data) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="Workspace" /></div> : null}
-      {resource.data?.length ? <DataTable caption="綁定的 Workspace">
+      {resource.data?.length ? <DataTable caption="綁定的 Workspace" className="workspace-table">
         <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
         <tbody>{resource.data.map(workspace => <tr key={workspace.id}>
           <td><strong>{workspace.name}</strong></td>
