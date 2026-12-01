@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { NavIcon } from './brand';
+import { DetailHeader } from './workbench-shell';
 import { StatusBadge } from '@agent-gateway/ui';
 import type { AdminScope, CompanyAgent } from './api';
 import { agentSelectionHref } from './routes';
@@ -15,15 +15,11 @@ export function AgentSelectionLink({ id, selectedId, workspace, children }: {
 export function AgentWorkbench({ selectedId, backHref, list, detail, detailTitle = 'Agent 詳情' }: {
   selectedId?: string; backHref: string; list: ReactNode; detail: ReactNode; detailTitle?: string;
 }) {
-  const headingId = useId();
-  const heading = useRef<HTMLHeadingElement>(null);
   const listRegion = useRef<HTMLDivElement>(null);
   const previousId = useRef<string | undefined>(undefined);
   const scrollPosition = useRef<{ target: Element; top: number } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (selectedId) {
-      heading.current?.focus({ preventScroll: Boolean(listRegion.current?.getClientRects().length) });
-    } else if (previousId.current) {
+    if (!selectedId && previousId.current) {
       const link = listRegion.current?.querySelector<HTMLElement>(`a[data-agent-id="${CSS.escape(previousId.current)}"]`);
       const saved = scrollPosition.current;
       if (saved) saved.target.scrollTop = saved.top;
@@ -42,11 +38,8 @@ export function AgentWorkbench({ selectedId, backHref, list, detail, detailTitle
         const target = main && getComputedStyle(main).overflowY === 'auto' ? main : document.scrollingElement;
         if (target) scrollPosition.current = { target, top: target.scrollTop };
       }}>{list}</div>
-      {selectedId ? <section aria-labelledby={headingId} className="ag-panel agent-workbench-detail">
-        <header className="ag-panel-header agent-detail-header">
-          <a className="project-back" href={backHref} aria-label="返回 Agent 清單" title="返回 Agent 清單"><NavIcon name="back" /></a>
-          <h1 id={headingId} ref={heading} tabIndex={-1}>{detailTitle}</h1>
-        </header>
+      {selectedId ? <section aria-label={detailTitle} className="ag-panel agent-workbench-detail">
+        <DetailHeader title={detailTitle} id={selectedId} idLabel="Agent ID" backHref={backHref} backLabel="返回 Agent 清單" focusHeading />
         <div className="ag-panel-body ag-stack">
           {detail}
         </div>

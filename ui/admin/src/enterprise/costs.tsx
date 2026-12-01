@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import { Button, DataTable, EmptyState, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { AdminScope } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
@@ -7,7 +7,7 @@ import { SectionNav } from '../section-nav';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import type { CostBudgetAlert, CostEntry, CostQuery, CostReport, CostTotals } from './model';
-import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
+import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 
 const numbers = new Intl.NumberFormat('zh-TW');
@@ -165,6 +165,7 @@ export function CostPage({ read, route, scope, onAccessLost }: {
   const atBasis = route.query.get('at_basis') as CostQuery['at_basis'] | null;
   const returnTo = overviewReturn(route.query);
   const all = route.query.has('all') ? '1' : undefined;
+  const description = '金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。';
   const budgets = route.query.get('view') === 'budgets';
   const shared = { ...scopeQuery(scope), all, view: budgets ? 'budgets' : undefined, ...agentFilterQuery(agentId), source: source ?? undefined,
     at_basis: atBasis ?? undefined, return_to: returnTo };
@@ -180,8 +181,7 @@ export function CostPage({ read, route, scope, onAccessLost }: {
   });
   if (denied) return null;
   return <>
-    <OverviewBackLink href={returnTo} />
-    <PageHeader title="成本與預算" description="金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。" />
+    <OverviewDrilldownHeader returnTo={returnTo} title="成本與預算" description={description} />
     <SectionNav label="成本與預算分頁" items={[
       { label: '成本明細', icon: 'costs', current: !budgets,
         href: adminHref('costs', { query: { ...shared, currency, from, before, view: undefined } }) },
@@ -189,6 +189,7 @@ export function CostPage({ read, route, scope, onAccessLost }: {
         href: adminHref('costs', { query: { ...shared, currency, from, before, view: 'budgets' } }) },
     ]} />
     <Panel title={budgets ? '預算查詢' : '查詢期間'} actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理</Button>}>
+      {returnTo ? <p className="ag-hint">{description}</p> : null}
       <form className="admin-pool-lookup enterprise-filters" key={JSON.stringify([currency, from, before])}
         onSubmit={event => {
           event.preventDefault();

@@ -27,8 +27,7 @@
   min-block-size: 44px;
 }
 
-.overview-reset,
-.overview-back {
+.overview-reset {
   display: inline-flex;
   align-items: center;
   min-block-size: 44px;

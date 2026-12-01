@@ -86,7 +86,7 @@ function WorkflowDetail({ id, reads, scope: { project_id, workspace_id }, onAcce
   if (denied) return null;
   const run = resource.data;
   return <>
-    <DetailHeader title="工作流程執行" id={id} idLabel="執行 ID" backLabel="返回工作流程"
+    <DetailHeader focusHeading title="工作流程執行" id={id} idLabel="執行 ID" backLabel="返回工作流程"
       backHref={adminHref('workflows', { query: { project_id, workspace_id } })} />
     <ReadFeedback resource={resource} label="工作流明細" />
     {run ? <>

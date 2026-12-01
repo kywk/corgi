@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+import { PageHeader } from '@agent-gateway/ui';
+import { DetailHeader } from '../workbench-shell';
 
 export function agentFilter(query: URLSearchParams) {
   return query.get('agent_id') ?? (query.get('unassigned') === '1' ? '' : undefined);
@@ -24,8 +25,10 @@ export function utcBoundary(value: string) {
   return value.replace(/T00:00:00(?:\.0+)?Z$/, '').replace('T', ' ').replace(/Z$/, '');
 }
 
-export function OverviewBackLink({ href }: { href?: string }) {
-  const link = useRef<HTMLAnchorElement>(null);
-  useEffect(() => { if (href) link.current?.focus(); }, [href]);
-  return href ? <a ref={link} className="admin-back overview-back" href={href}>返回公司概況</a> : null;
+export function OverviewDrilldownHeader({ title, description, returnTo }: {
+  title: string; description: string; returnTo?: string;
+}) {
+  return returnTo
+    ? <DetailHeader title={title} backHref={returnTo} backLabel="返回公司概況" focusHeading />
+    : <PageHeader title={title} description={description} />;
 }

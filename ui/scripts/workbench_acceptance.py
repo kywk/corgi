@@ -194,10 +194,10 @@ def verify_catalog(page: Page, args: argparse.Namespace, directory: Path, width:
     agent.press("Enter")
 
     versions = link(page, VIEW_VERSIONS)
-    inspector = page.get_by_role("region").filter(has=versions)
-    detail = page.locator("[data-agent-inspector-heading]")
+    topbar = page.locator(".admin-topbar")
+    detail = topbar.get_by_role("heading", level=1)
     expect(detail).to_be_focused()
-    expect(inspector).to_contain_text(args.agent_id)
+    expect(topbar).to_contain_text(args.agent_id)
     selected_url = args.url + href
     expect(page).to_have_url(selected_url)
     expect(search).to_be_hidden()
@@ -206,7 +206,7 @@ def verify_catalog(page: Page, args: argparse.Namespace, directory: Path, width:
     verify_preview(page, args.mode)
     page.go_back()
     expect(page).to_have_url(selected_url)
-    inspector.locator('a[href="#company-agents"]').press("Enter")
+    topbar.locator('a[href="#company-agents"]').press("Enter")
     expect(search).to_have_value(args.agent_id)
     expect(agent).to_be_focused()
     page.keyboard.press("Enter")
@@ -214,7 +214,7 @@ def verify_catalog(page: Page, args: argparse.Namespace, directory: Path, width:
     page.reload(wait_until="domcontentloaded")
     expect(page).to_have_url(selected_url)
     expect(detail).to_be_visible()
-    expect(inspector).to_contain_text(args.agent_id)
+    expect(topbar).to_contain_text(args.agent_id)
 
 
 def verify_preview(page: Page, mode: str) -> None:
