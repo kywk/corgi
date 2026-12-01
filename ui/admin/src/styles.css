@@ -195,6 +195,7 @@ select.ag-input:not([multiple], [size]) {
   margin: calc(-1 * clamp(24px, 4vw, 32px)) calc(-1 * clamp(24px, 4vw, 32px)) 8px;
   padding: 24px clamp(24px, 4vw, 32px); background: var(--rail); color: var(--rail-ink);
 }
+.admin-topbar-title:not(:empty) + .admin-scope-label { display: none; }
 .admin-topbar-title:empty { display: none; }
 .admin-topbar-title { min-inline-size: 0; max-inline-size: 100%; }
 .project-page-title h1 { margin: 0; font-size: 1.25rem; }
@@ -263,7 +264,7 @@ select.ag-input:not([multiple], [size]) {
 }
 .admin-scope-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .admin-scope-label > span { font-size: var(--admin-caption); color: var(--muted); }
-.admin-topbar-title:not(:empty):has(+ .admin-account) { flex: 1 1 0; }
+.admin-topbar-title:not(:empty):has(+ .admin-account, + .admin-scope-label) { flex: 1 1 0; }
 .admin-account { position: relative; margin-inline-start: auto; }
 .admin-account > summary, .admin-menu-toggle {
   min-block-size: 44px; align-items: center; gap: 8px; padding: 8px 12px;

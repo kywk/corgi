@@ -11,7 +11,7 @@ import type { AdminRoute } from '../routes';
 import { lifecycleFieldLabels } from './agent-lifecycle';
 import { auditRoles, hasGrant, managementRoles, taskRoles } from './model';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
-import { agentFilter, agentFilterQuery, OverviewBackLink, overviewReturn, utcBoundary } from './overview-links';
+import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 import { TaskAgentConfigurationPage } from './task-agent-configuration';
 
@@ -166,8 +166,7 @@ function TaskList({ project, workspace, resources, filters, cursor, focusTask, o
   }
   if (denied) return null;
   return <>
-    <OverviewBackLink href={returnTo} />
-    <PageHeader title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。" />
+    <OverviewDrilldownHeader returnTo={returnTo} title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。" />
     {agentId && view !== 'statistics' ? <p className="ag-hint">Agent <code>{agentId}</code> · <a href={adminHref('tasks', {
       query: { ...shared, agent_id: undefined },
     })}>清除 Agent 篩選</a></p> : null}

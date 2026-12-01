@@ -15,6 +15,7 @@ import { resourceKindLabel, resourceStatusLabel } from './agent-resources-api';
 import type { AgentResource, AgentResourcesAPI, ResourceAccess, ResourceStatus, ResourceVersion } from './agent-resources-api';
 import { PlatformResourcePolicy } from './agent-resource-policy/platform';
 import { NavIcon } from './brand';
+import { DetailHeader } from './workbench-shell';
 import { SectionNav } from './section-nav';
 import './agent-resource-operations.css';
 
@@ -59,22 +60,27 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   useEffect(() => heading.current?.focus(), [before, revision, policyView]);
 
   const item = resource.data;
-  const Heading = projectId ? 'h2' : 'h1';
+  const name = version.data?.name ?? item?.name;
+  const title = revision && !policyView ? [name, `版本 v${revision}`].filter(Boolean).join(' · ') : item?.name ?? '資源詳情';
   const canReadUsage = access === 'manage' || hasGrant(grants, ['auditor'], { project_id: projectId });
   const readPolicy = !projectId && (access === 'manage' || hasGrant(grants, ['auditor'], {}));
   const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
+  const metadata = item ? <div className="resource-detail-labels">
+    <span>{resourceKindLabel[item.kind]}</span>
+    {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
+    {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
+  </div> : null;
   return <article className="resource-detail">
     <header className="resource-detail-header">
-      <div className="resource-detail-title project-page-header">
-        <a className="project-back" href={listHref} aria-label="返回資源清單" title="返回資源清單"><NavIcon name="back" /></a>
-        <Heading ref={heading} tabIndex={-1}>{policyView ? item?.name ?? '適用 Project' : revision ? <>{version.data?.name ? `${version.data.name} · ` : ''}版本 v{revision}</> : item?.name ?? '資源詳情'}</Heading>
-      </div>
-      {item ? <>
-        <div className="resource-detail-labels">
-          <span>{resourceKindLabel[item.kind]}</span>
-          {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
-          {!revision || item.status === 'archived' ? <ResourceStatusBadge status={item.status} /> : null}
+      {projectId ? <>
+        <div className="resource-detail-title project-page-header">
+          <a className="project-back" href={listHref} aria-label="返回資源清單" title="返回資源清單"><NavIcon name="back" /></a>
+          <h2 ref={heading} tabIndex={-1}>{title}</h2>
         </div>
+        {metadata}
+      </> : <DetailHeader title={title} id={item?.slug} idLabel="Slug" headingRef={heading} focusHeading
+        metadata={metadata} backHref={listHref} backLabel="返回資源清單" />}
+      {item ? <>
         <SectionNav label="資源詳情分頁" items={[
           ...(item.latest_revision || revision ? [{ label: '資源內容', icon: 'agent-resources' as const,
             href: href(revision ?? item.latest_revision, before), current: Boolean(revision && !policyView) }] : []),

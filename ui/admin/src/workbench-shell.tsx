@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { AppFrame, Button, Notice } from '@agent-gateway/ui';
 import { CorgiMark, NavIcon } from './brand';
 import { useAdminAction } from './components';
@@ -13,17 +13,20 @@ export function TopbarTitle({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null;
 }
 
-export function DetailHeader({ title, id, backHref, backLabel, idLabel = 'ID', focusHeading = false }: {
+export function DetailHeader({ title, id, backHref, backLabel, idLabel = 'ID', focusHeading = false, headingRef, metadata }: {
   title: string; id?: string; backHref: string; backLabel: string; idLabel?: string; focusHeading?: boolean;
+  headingRef?: RefObject<HTMLHeadingElement | null>; metadata?: ReactNode;
 }) {
-  const headingRef = useCallback((node: HTMLHeadingElement | null) => {
+  const attachHeading = useCallback((node: HTMLHeadingElement | null) => {
+    if (headingRef) headingRef.current = node;
     if (focusHeading) node?.focus();
-  }, [focusHeading, id]);
+  }, [focusHeading, headingRef, id]);
   return <TopbarTitle><div className="project-page-header">
     <a className="project-back" href={backHref} aria-label={backLabel} title={backLabel}><NavIcon name="back" /></a>
     <div className="project-page-title">
-      <h1 tabIndex={focusHeading ? -1 : undefined} ref={headingRef}>{title}</h1>
+      <h1 tabIndex={focusHeading || headingRef ? -1 : undefined} ref={attachHeading}>{title}</h1>
       {id && id !== title ? <span className="project-page-id"><span className="ag-sr-only">{idLabel} </span><code>{id}</code></span> : null}
+      {metadata}
     </div>
   </div></TopbarTitle>;
 }

@@ -7,6 +7,7 @@ import type { AdminRequest, CompanyAgent, WorkspaceAgentAssignment } from '../ap
 import { AgentSkillList, CompanyAgentRuntimeSettings, CompanyAgentStatus } from '../company-agents';
 import { Panel } from '../components';
 import { NavIcon } from '../brand';
+import { DetailHeader } from '../workbench-shell';
 import { SectionNav } from '../section-nav';
 
 interface InspectorProps {
@@ -28,18 +29,18 @@ interface InspectorProps {
 export function AgentInspector({ id, agent, assignment, backHref, backLabel, releaseHref, releaseOpen, readDrafts = true,
   scope, sourceHref, taskHistoryHref, request, children }: InspectorProps) {
   const headingId = useId();
-  const Heading = scope ? 'h2' : 'h1';
-  const heading = <Heading id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</Heading>;
+  const heading = <h2 id={headingId} tabIndex={-1} data-agent-inspector-heading>{agent?.name ?? id}</h2>;
   const releaseLabel = readDrafts ? '查看版本與草稿' : '查看發布歷程';
-  return <section className="agent-inspector ag-stack" aria-labelledby={headingId}
+  return <section className="agent-inspector ag-stack" aria-label={scope ? undefined : agent?.name ?? id} aria-labelledby={scope ? headingId : undefined}
     data-agent-release-href={!releaseOpen ? releaseHref : undefined}>
-    <header className="agent-inspector-header">
+    {scope ? <header className="agent-inspector-header">
       <div className="agent-inspector-title">
         <a className="project-back" href={backHref} aria-label={backLabel} title={backLabel}><NavIcon name="back" /></a>
         {heading}
       </div>
       {agent ? <p className="agent-inspector-id"><code>{id}</code> <CompanyAgentStatus enabled={agent.enabled} /></p> : null}
-    </header>
+    </header> : <DetailHeader title={agent?.name ?? id} id={id} idLabel="Agent ID" backHref={backHref} backLabel={backLabel}
+      focusHeading metadata={agent ? <CompanyAgentStatus enabled={agent.enabled} /> : undefined} />}
     {releaseHref ? <SectionNav label="Agent 詳情分頁" items={[
       { label: releaseOpen ? '返回 Agent 設定' : 'Agent 設定', icon: 'company-agents',
         href: releaseOpen ? releaseHref : window.location.hash, current: !releaseOpen },

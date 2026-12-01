@@ -103,7 +103,7 @@ def verify_catalog(page, base, agent, width, evidence):
     assert scroll > 0, f"Agent list did not scroll at {width}px"
     row.evaluate("element => element.focus({ preventScroll: true })")
     page.keyboard.press("Enter")
-    expect(page.locator("[data-agent-inspector-heading]")).to_be_focused()
+    expect(page.locator(".admin-topbar").get_by_role("heading", level=1)).to_be_focused()
     expect(link(page, "查看任務快照")).to_be_visible()
     press(link(page, "查看版本與草稿"))
     expect(heading(page, "發布歷程")).to_be_visible()
