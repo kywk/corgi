@@ -1,6 +1,6 @@
 # 分工任務與交接
 
-工作依[批次表](implementation.md)進場。B0 完成後，UI 與 runtime 可用固定 fixture 並行，整合者負責共同 wire format，避免多方各自定義。
+工作依[批次表](implementation.md)進場。前後端與 runtime 使用同一份契約及 fixture 並行開發。實際派工與整合結果記於[驗收紀錄](acceptance.md)。
 
 | 負責角色 | 寫入範圍與任務 | 交接條件 |
 | --- | --- | --- |
