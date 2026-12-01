@@ -192,11 +192,12 @@ func evaluationEvent(run evaluationRun, at time.Time, action, outcome string) Au
 }
 
 type evaluationJob struct {
-	run     evaluationRun
-	caseID  string
-	side    string
-	binding evaluationBinding
-	price   modelPrice
+	run       evaluationRun
+	caseID    string
+	side      string
+	binding   evaluationBinding
+	price     modelPrice
+	resources *agentresources.Manifest
 }
 
 func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) error {
@@ -210,7 +211,7 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i]}
+			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], execution.ResourceManifests[i]}
 			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i]); err != nil {
 				return err
 			}
@@ -288,6 +289,23 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 	err := g.evaluationTx(ctx, func(op *operation) error {
 		if err := op.lockEvaluation(job.run.ID); err != nil {
 			return err
+		}
+		if job.resources != nil {
+			for _, entry := range job.resources.Entries {
+				if entry.Ref == nil {
+					continue
+				}
+				var revoked bool
+				err := op.row(`SELECT EXISTS (
+					SELECT 1 FROM gateway_agent_resource_revocations WHERE resource_id=$1 AND revision=$2
+				)`, entry.Ref.ResourceID, entry.Ref.Revision).Scan(&revoked)
+				if err != nil {
+					return err
+				}
+				if revoked {
+					return errEvaluationInterrupted
+				}
+			}
 		}
 		var model string
 		var encrypted []byte

@@ -1,6 +1,6 @@
 # Corgi Agent 資源 v1 契約
 
-本契約凍結 B1–B5 的增量介面。待啟用路徑與新增欄位見 [Agent 資源 OpenAPI](openapi-agent-resources-v1.json)。各批次註冊路由時，將對應操作與 schema 導入 [HTTP v1 OpenAPI](openapi-v1.json)，並與 Gateway 路由一併交付。管理身分、時間、識別碼及 HTTP 共用格式沿用 [HTTP v1](http-v1.md#通用格式與身分)。
+本契約說明平台與 Project 的 Agent 資源介面。[HTTP v1 OpenAPI](openapi-v1.json) 收錄路由、資料結構及 MCP 欄位。管理身分、時間、識別碼及 HTTP 共用格式沿用 [HTTP v1](http-v1.md#通用格式與身分)。
 
 ## B1 資源庫
 
@@ -232,6 +232,8 @@ Gateway 先驗證 node 憑證、attempt 歸屬、當前租約及存取政策。�
 
 能力欄位 `package_hosts` 是最多 32 個互異的 `host_type`；`ready_packages` 最多 256 筆，格式 `{project_id,ref,host_type,package_sha256}`。完整能力物件取代舊值，省略 B4 陣列代表空陣列。`ready_packages` 只允許節點核發的 Project、已發布的可見套件、已宣告的宿主類型與完全相符的摘要。重複 `(project_id,ref)`、未宣告的宿主類型或摘要不符回 `400 invalid_request`，超出核發範圍回 `404 not_found`。同 Project 內的 Workspace 授權在派工和取用時再查。就緒狀態由部署者核准安裝後由節點回報；新安裝未就緒時維持排隊。
 
+套件領件另附 MCP 的 `assignment.package_entrypoints`。每筆依 manifest 順序包含 `ref`、`host_type`、`package_sha256` 及部署者預先安裝的本機絕對路徑 `entrypoint_path`。轉接器驗證預先安裝的檔案與租約範圍內下載的附件；宿主依部署者核准的方式載入。設定格式見[操作指南](../docs/guides/agent-resources.md#套件型-skill)。
+
 ## B5 批次升級、撤銷與保留
 
 `POST R/upgrades/preview` 接收 `{from_revision,to_revision,targets:[{target,expected_revision}]}`。兩個資源版號必須不同；目標 1–50 筆且不可重複。每項在每個設定欄位將舊固定引用換為新固定引用，預覽 `changes:[{field,before,after}]` 及 `blockers`。Gateway 依目標驗證授權、基準 revision、引用類型、有效政策與委派、封存／撤銷及相依性。`from_revision` 可是被撤銷版，`to_revision` 必須可新增引用。驗證失敗的個別目標保留結果，越界或查無一律回該項的 `not_found`。
@@ -243,6 +245,8 @@ Gateway 先驗證 node 憑證、attempt 歸屬、當前租約及存取政策。�
 批次預覽、套用與收據重送均先按目標 grant 投影。失去某個目標的讀取權時，該項只回送原請求的目標、其基準版、`blocked`、空 `changes` 及 `not_found`，保留其他可見結果。
 
 資源撤銷在同一交易保存版號狀態與稽核紀錄。佇列顯示 `resource_revoked`，禁止新送件、重試及領件。執行中沿用精簡取消信封，`reason_code` 為 `resource_revoked`。任務的原快照保留來源與當時摘要。正文與資產依保留政策清理前，需確認沒有有效引用、仍須重現的任務快照及未到期的稽核保留需求。清理保存資源、版本、下發及載入中繼資料，且不回收 ID 或 revision。版號詳情已清理時回 `content_purged:true`，省略 `settings`，附件回 `404 not_found`。若冪等重送的原收據包含已清理的內容，回 `409 invalid_state`，該鍵仍占用。
+
+平台管理者可在 `POST /v1/admin/retention/purge` 提供 `agent_resource_before`，作用域為平台或完整 Project。清理後，版本詳情帶 `body_purged_at`，保留名稱、正文大小與摘要。成功操作的冪等回執在內容清理後保留所需的中繼資料。
 
 ## 契約範例
 

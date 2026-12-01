@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRequest, AdminRole, AdminScope, AdminSession } from '../api';
-import { AgentResourcesPage } from '../agent-resources';
+import { AgentResourcesPage } from '../agent-resource-route';
 import { canBrowseProjectResources, resourceLibraryAccess } from '../agent-resources-api';
 import { CompanyAgentsPage } from '../company-agents';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';

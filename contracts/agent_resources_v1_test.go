@@ -25,10 +25,9 @@ func readAgentResourceJSON(t *testing.T, path string, out any) {
 }
 
 func TestAgentResourceOpenAPIReferences(t *testing.T) {
-	var current, staged map[string]any
+	var current map[string]any
 	readAgentResourceJSON(t, "openapi-v1.json", &current)
-	readAgentResourceJSON(t, "openapi-agent-resources-v1.json", &staged)
-	documents := map[string]map[string]any{"": staged, "openapi-v1.json": current}
+	documents := map[string]map[string]any{"": current, "openapi-v1.json": current}
 	var visit func(any)
 	visit = func(value any) {
 		switch value := value.(type) {
@@ -49,7 +48,7 @@ func TestAgentResourceOpenAPIReferences(t *testing.T) {
 			}
 		}
 	}
-	visit(staged)
+	visit(current)
 }
 
 func agentResourcePointerExists(document map[string]any, pointer string) bool {
