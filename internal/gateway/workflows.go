@@ -120,7 +120,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 }
 
 func withinWorkflowParent(child, parent CompanyAgentSnapshot) bool {
-	return child.Capability == parent.Capability && child.Harness == parent.Harness &&
+	return child.Capability == parent.Capability && child.Harness == parent.Harness && withinParentResources(child.Resources, parent.Resources) &&
 		subset(child.Tools, parent.Tools) && subset(child.Skills, parent.Skills) &&
 		(child.ModelRoute == routeNone || child.ModelRoute == parent.ModelRoute && child.ModelID == parent.ModelID)
 }
