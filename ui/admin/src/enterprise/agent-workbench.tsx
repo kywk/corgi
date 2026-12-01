@@ -185,7 +185,7 @@ export function AgentWorkbench({ owner, scope, rows, listTitle, searchLabel, rev
                       setLastRow(agent.id);
                     }}>
                     {agent.name}
-                  </a><code className="admin-subline">{agent.id}</code>
+                  </a>
                 </th>
                 <td><CompanyAgentStatus enabled={agent.enabled} /></td>
                 <td className="agent-workbench-revision">{revision || '—'}</td>

@@ -65,9 +65,7 @@ function FieldValue({ field, settings }: { field: typeof resourceFields[number];
   if (field === 'required_tools') return <IdentifierList values={settings.required_tools} />;
   if (field === 'slug') return <code>{settings.slug}</code>;
   if (field === 'text_body') {
-    const body = <pre className="resource-text">{settings.text_body}</pre>;
-    return settings.text_body.length > 512 || settings.text_body.split('\n', 9).length > 8
-      ? <details className="admin-details resource-body-disclosure"><summary>檢視正文</summary>{body}</details> : body;
+    return <pre className="resource-text">{settings.text_body}</pre>;
   }
   return settings[field] ? <span className="resource-preserve">{settings[field]}</span> : <span className="ag-hint">未填寫</span>;
 }
@@ -80,9 +78,10 @@ export function ResourceContent({ settings, base, baseLabel, nextLabel }: {
 }) {
   const fields = resourceFields.filter(field => field !== 'package' || settings.package || base?.package);
   if (!base) return <dl className="resource-content-fields">
-    {fields.map(field => <div key={field}>
-      <dt>{resourceFieldLabel(field)}</dt><dd><FieldValue field={field} settings={settings} /></dd>
-    </div>)}
+    {settings.description && <div><dt>用途說明</dt><dd className="resource-preserve">{settings.description}</dd></div>}
+    <div><dt>本文</dt><dd><FieldValue field="text_body" settings={settings} /></dd></div>
+    {settings.required_tools.length > 0 && <div><dt>必要工具</dt><dd><FieldValue field="required_tools" settings={settings} /></dd></div>}
+    {settings.package && <div><dt>Skill 套件</dt><dd><FieldValue field="package" settings={settings} /></dd></div>}
   </dl>;
   const changes = fields.filter(field => {
     if (field === 'package') return settings.package?.sha256 !== base.package?.sha256;

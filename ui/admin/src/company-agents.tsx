@@ -117,7 +117,7 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
           {resource.data.length ? <DataTable caption="公司 Agent 目錄">
             <thead><tr><th scope="col">Agent</th><th scope="col">執行設定</th><th scope="col">計價</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
             <tbody>{resource.data.map(agent => <tr key={agent.id} className={agent.id === selectedId ? 'admin-row-selected' : undefined}>
-              <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink><code className="admin-subline">{agent.id}</code></th>
+              <th scope="row"><AgentSelectionLink id={agent.id} selectedId={selectedId}>{agent.name}</AgentSelectionLink></th>
               <td><code>{agent.capability}</code><span className="admin-subline">{modelRoutes[agent.model_route]}{agent.model_id ? <> · <code>{agent.model_id}</code></> : null}</span></td>
               <td>{formatAgentPrice(agent.pricing)}{agent.pricing.kind === 'fixed' ? <span className="admin-subline">
                 {agent.pricing.currency} {number.format(BigInt(agent.pricing.amount_minor))} 最小單位／成功任務

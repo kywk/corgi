@@ -58,7 +58,7 @@ export function ProjectKeys({ client, project, platformAdmin }: { client: AdminC
     {resource.data?.length ? <DataTable caption="已核發的 API Keys">
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">建立時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{resource.data.map(key => <tr key={key.id}>
-        <td><strong>{key.name}</strong><code className="admin-subline">{key.id}</code></td>
+        <td><strong>{key.name}</strong><details className="admin-details"><summary>識別資訊</summary><code>{key.id}</code></details></td>
         <td>{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
         <td><DateTime value={key.created_at} /></td>
         <td><StatusBadge tone={key.revoked_at ? 'neutral' : 'success'}>{key.revoked_at ? '已撤銷' : '有效'}</StatusBadge>

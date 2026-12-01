@@ -71,7 +71,7 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
           {visible.length ? <DataTable caption="Project 清單" className="project-table">
             <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
             <tbody>{visible.map(project => <tr key={project.id}>
-              <td><a className="admin-row-link" href={projectHref(project.id)}>{project.name}</a><code className="admin-subline">{project.id}</code></td>
+              <td><a className="admin-row-link" href={projectHref(project.id)}>{project.name}</a><details className="admin-details"><summary>識別資訊</summary><code>{project.id}</code></details></td>
               <td>v{project.policy_version}</td>
               <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
               <td><ProjectQuota project={project} /></td>
@@ -171,7 +171,7 @@ function ProjectSettings({ client, project, onSaved, platformAdmin }: {
       {resource.data?.length ? <DataTable caption="綁定的 Workspace">
         <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
         <tbody>{resource.data.map(workspace => <tr key={workspace.id}>
-          <td><strong>{workspace.name}</strong><code className="admin-subline">{workspace.id}</code></td>
+          <td><strong>{workspace.name}</strong><details className="admin-details"><summary>識別資訊</summary><code>{workspace.id}</code></details></td>
           <td><StatusBadge tone={workspace.enabled ? 'success' : 'neutral'}>{workspace.enabled ? '已啟用' : '已停用'}</StatusBadge></td>
           <td>{platformAdmin || project.limits.workspace_ids.includes(workspace.id) ? <Button compact disabled={Boolean(editing || resource.error)} aria-label={`編輯 Workspace ${workspace.id}`} onClick={() => { setEditing(workspace); setMessage(''); }}>編輯</Button> : null}</td>
         </tr>)}</tbody>
