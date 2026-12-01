@@ -1,0 +1,13 @@
+.resource-config-disclosure { min-inline-size: 0; overflow-wrap: anywhere; }
+.resource-config-disclosure > summary {
+  align-content: center;
+  min-block-size: var(--admin-control-height);
+}
+.resource-config-disclosure[open] > summary { margin-block-end: 6px; }
+.resource-config-list { margin: 0; padding-inline-start: 1.4rem; }
+.resource-config-list > li + li { margin-block-start: 8px; }
+.resource-config-item > .ag-actions { margin-block-start: 4px; }
+.resource-config-item .button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.resource-config-picker { gap: 8px; justify-items: start; }
+.resource-config-picker > .ag-field { inline-size: 100%; min-inline-size: 0; }
+.resource-config-disclosure .enterprise-values { gap: 8px 12px; }

@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader } from '@agent-gateway/ui';
 import { currencyFractionDigits, formatAgentPrice, priceInput, readPriceMinor } from './agent-pricing';
+import { configValueJSON, emptyCatalogResources } from './agent-resource-config';
+import { ResourceDisclosure } from './agent-resource-controls';
+import { CatalogResourceFields, CatalogResourceValues } from './agent-resource-fields';
 import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSummary } from './agent-workbench';
 import { AdminError } from './api';
-import type { AdminClient, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';
+import type { AdminClient, AdminRequest, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';
 import { AdminForm, field, idHint, identifier, IdentifierList, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref } from './routes';
@@ -64,7 +67,7 @@ export function CompanyAgentsPage({ client, checkRelease, selectedId, summary, s
     {needsCheck && !editor ? <ReadFeedback resource={mode} label="Agent 發布治理設定" /> : null}
     {needsCheck && mode.error ? <Button onClick={() => setEditor(undefined)}>取消操作</Button> : null}
     {editor?.kind === 'create' || editor?.kind === 'edit' ? <Panel title="Agent 設定">
-      <CompanyAgentForm agent={editor.kind === 'edit' ? editor.agent : undefined} onCancel={() => setEditor(undefined)}
+      <CompanyAgentForm request={client.request} agent={editor.kind === 'edit' ? editor.agent : undefined} onCancel={() => setEditor(undefined)}
         onSave={async (id, settings) => {
           if (editor.kind === 'create') {
             const saved = await client.createCompanyAgent({ id, ...settings });
@@ -150,6 +153,9 @@ export function CompanyAgentRuntimeSettings({ agent, showSkills = true }: { agen
       <summary>檢視平台 Harness</summary>
       <p className="agent-inspector-instructions">{agent.harness}</p>
     </details> : <p className="ag-hint">平台 Harness 未設定。</p>}
+    {showSkills && agent.agent_resources ? <ResourceDisclosure label="Harness 與 Skill 引用">
+      <CatalogResourceValues value={agent.agent_resources} />
+    </ResourceDisclosure> : null}
   </div>;
 }
 
@@ -160,7 +166,7 @@ export function AgentSkillList({ skills }: { skills: string[] }) {
 function changedSettings(agent: CompanyAgent, settings: CompanyAgentSettings): Partial<CompanyAgentSettings> {
   const fields = Object.keys(settings) as (keyof CompanyAgentSettings)[];
   return Object.fromEntries(fields
-    .filter(key => JSON.stringify(agent[key]) !== JSON.stringify(settings[key]))
+    .filter(key => configValueJSON(agent[key]) !== configValueJSON(settings[key]))
     .map(key => [key, settings[key]]));
 }
 
@@ -170,13 +176,16 @@ function readPositiveInteger(data: FormData, name: string) {
   return value.toString();
 }
 
-export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
+export function CompanyAgentForm({ request, agent, onSave, onCancel, release }: {
+  request?: AdminRequest;
   agent?: CompanyAgent; onSave: (id: string, settings: CompanyReleaseSettings, reason: string) => Promise<void>; onCancel: () => void;
   release?: { reason?: string; editLifecycle?: boolean };
 }) {
   const [route, setRoute] = useState<AgentModelRoute>(agent?.model_route ?? 'none');
   const [priceKind, setPriceKind] = useState<AgentPricing['kind']>(agent?.pricing.kind ?? 'free');
   const [currency, setCurrency] = useState(agent?.pricing.currency ?? '');
+  const [resources, setResources] = useState(agent?.agent_resources ?? emptyCatalogResources);
+  const includeResources = Boolean(agent?.agent_resources || Object.values(resources).some(items => items.length));
   const managed = route === 'gateway' || route === 'node_direct';
   const fixed = priceKind === 'fixed';
   const initialPrice = agent?.pricing.kind === 'fixed' ? agent.pricing : undefined;
@@ -189,6 +198,7 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
       name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),
       model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? readPositiveInteger(data, 'model_requests') : '0',
       tools: ids(data, 'tools'), harness: field(data, 'harness'), skills: ids(data, 'skills'),
+      ...(includeResources ? { agent_resources: resources } : {}),
       pricing: {
         kind: priceKind, amount_minor: !fixed ? '0' : release ? readPriceMinor(field(data, 'amount'), currency) : readPositiveInteger(data, 'amount_minor'),
         currency: fixed ? currency : '',
@@ -223,6 +233,9 @@ export function CompanyAgentForm({ agent, onSave, onCancel, release }: {
         <TextAreaField label="核准 Skill" name="skills" rows={3} hint={listHint} spellCheck={false} defaultValue={agent?.skills?.join('\n')} />
       </fieldset>
     </div>
+    {request ? <ResourceDisclosure label="Harness 引用與文字 Skill">
+      <CatalogResourceFields request={request} value={resources} onChange={setResources} />
+    </ResourceDisclosure> : null}
     {release?.editLifecycle ? <fieldset className="admin-policy-side ag-stack">
       <legend>責任人與用途</legend>
       <TextField label="責任人識別碼" name="owner_actor_id" {...identifier} autoCorrect="off" autoComplete="off"
