@@ -72,6 +72,7 @@ var agentResourceManagerRoles = []Role{RolePlatformAdmin, RoleProjectAdmin}
 type agentResourceEndpoint func(*operation, string) (reply, error)
 
 func (g *Gateway) agentResourceRoutes() {
+	g.agentResourcePolicyRoutes()
 	g.agentResourceRoute("GET /v1/admin/agent-resources", nil, "", listAgentResources)
 	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
 	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", nil, "", getAgentResource)
