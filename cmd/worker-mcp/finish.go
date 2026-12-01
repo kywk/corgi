@@ -152,6 +152,9 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	if status != "cancelled" && !b.active() && !b.canReplayFinish() {
 		return nil, staleLease
 	}
+	if status == "succeeded" && !b.resourcesReady() {
+		return nil, invalidState
+	}
 	if b.state.toolUnconfirmed() {
 		return nil, reclaimPending
 	}

@@ -86,7 +86,7 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 	if !b.active() {
 		return nil, staleLease
 	}
-	if b.state.Finish != nil {
+	if b.state.Finish != nil || !b.resourcesReady() {
 		return nil, invalidState
 	}
 	if !b.tools.ids[toolID] {

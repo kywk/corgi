@@ -106,6 +106,10 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		if model.primary.endpoint == "" || model.primary.credential == w.client.token {
 			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_not_ready", 0)
 		}
+	} else if a.ModelRoute != "" && a.ModelRoute != ModelRouteGateway {
+		return Outcome{}, errors.New("assignment does not allow the Gateway model route")
+	}
+	if w.direct != nil || a.AgentResources != nil {
 		if a.CancelRequested {
 			return Outcome{Status: Cancelled}, nil
 		}
@@ -113,14 +117,17 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, a.ExpiresAt)
 			defer cancel()
+			if a.AgentResources != nil {
+				if err := w.client.loadAgentResources(ctx, a, textResourceCapabilities(), 500*time.Millisecond); err != nil {
+					return Outcome{}, err
+				}
+			}
 		}
-	} else if a.ModelRoute != "" && a.ModelRoute != ModelRouteGateway {
-		return Outcome{}, errors.New("assignment does not allow the Gateway model route")
 	}
-	request, err := agentchat.NewRequest(a.Harness, agentchat.Input{
+	request, err := agentchat.NewResourceRequest(a.Harness, agentchat.Input{
 		Background: a.Background, DomainInstructions: a.DomainInstructions, Skills: a.Skills, Input: a.Input,
 		ResumeInput: a.ResumeInput, PriorResultRef: a.PriorResultRef,
-	})
+	}, a.AgentResources)
 	if err != nil {
 		return Outcome{}, err
 	}
