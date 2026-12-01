@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"slices"
@@ -61,7 +62,9 @@ type adminTaskQuery struct {
 	position            *taskCursor
 }
 
-var adminQueueReasons = []string{reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, errCostRoute.Code}
+var adminQueueReasons = []string{
+	reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, reasonAgentResourcesNotReady, errCostRoute.Code,
+}
 
 func queryAgentID(query url.Values) (*string, error) {
 	if !query.Has("agent_id") {
@@ -158,7 +161,10 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
 	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
-	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END
+	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
+	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
+	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
+	a.agent_resource_load_receipt
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
@@ -167,10 +173,11 @@ func scanAdminTask(row scanner) (taskState, error) {
 	var t taskState
 	var attemptID, nodeID *string
 	var version *int64
-	var expiry *time.Time
+	var expiry, dispatchedAt *time.Time
+	var resources, loadReceipt []byte
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools))
+		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &dispatchedAt, &loadReceipt)
 	if err != nil {
 		return t, missing(err)
 	}
@@ -178,6 +185,18 @@ func scanAdminTask(row scanner) (taskState, error) {
 	asUTC(&t.UpdatedAt)
 	if attemptID != nil {
 		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC()}
+		if dispatchedAt != nil {
+			delivery, err := agentResourceDeliveryView(*attemptID, *nodeID, *dispatchedAt, loadReceipt)
+			if err != nil {
+				return t, err
+			}
+			t.AgentResourceDelivery = &delivery
+		}
+	}
+	if resources != nil {
+		if err := json.Unmarshal(resources, &t.agentResources); err != nil {
+			return t, err
+		}
 	}
 	return t, nil
 }
