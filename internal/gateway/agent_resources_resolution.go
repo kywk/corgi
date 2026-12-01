@@ -290,7 +290,7 @@ func (op *operation) resolveResourceGroup(r *manifestResolution, scope Scope, p 
 		if err := r.add(agentresources.Entry{
 			Kind: v.Kind, Source: v.Scope + "_resource", Trust: group.trust, Required: group.required,
 			Ref: &ref, ContentFormat: v.ContentFormat, TextSizeBytes: v.TextSizeBytes,
-			TextSHA256: v.TextSHA256, TextBody: settings.TextBody, RequiredTools: settings.RequiredTools,
+			TextSHA256: v.TextSHA256, TextBody: settings.TextBody, RequiredTools: settings.RequiredTools, Package: settings.Package,
 		}); err != nil {
 			return referenceProblem(err, field)
 		}
@@ -378,6 +378,9 @@ func (op *operation) resourceManifest(p Project, s WorkspaceAgentAssignment) (ag
 				return empty, err
 			}
 		}
+	}
+	if err := populateAgentResourcePackageMetadata(&r.manifest); err != nil {
+		return empty, err
 	}
 	r.manifest.ManifestSHA256 = r.manifest.Hash()
 	return r.manifest, nil
