@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, TaskProgress, TaskStatusBadge } from '@agent-gateway/ui';
-import { AdminError } from './api';
-import type { AdminClient, AdminScope, GatewayTask, Project } from './api';
+import type { AgentResourceDelivery } from './agent-resource-metadata';
+import { AdminError, readAgentConfig } from './api';
+import type { AdminClient, AdminConnection, AdminScope, GatewayTask, Project } from './api';
 import { DateTime, Panel, ReadFeedback, TextField, useAdminRead } from './components';
 import { useAccessRecovery } from './enterprise/scoped-client';
-import { projectHref } from './routes';
+import { AgentResourceDeliveries, TaskAgentConfigurationPage } from './enterprise/task-agent-configuration';
+import type { TaskAgentConfigurationResponse } from './enterprise/task-agent-configuration';
+import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 
 export const taskReasons: Record<string, string> = {
   no_eligible_node: '等候符合 Project 授權和能力需求的節點。',
@@ -13,8 +16,10 @@ export const taskReasons: Record<string, string> = {
   model_not_ready: '等待模型憑證與節點就緒。',
   model_budget_exhausted: 'Project 模型請求額度已用完。',
   model_cost_route_unavailable: '等待符合 Project 成本預算的受管模型路由。',
+  agent_resources_not_ready: '等候可載入此任務 Agent 資源的節點。',
+  resource_revoked: '任務引用的 Agent 資源版本已撤銷。',
   cancelled: '任務已取消。',
-  policy_revoked: 'Project 政策已撤銷此任務的授權。',
+  policy_revoked: '此任務的執行授權已撤銷。',
   lease_expired: '執行租約已逾時。',
   execution_failed: '節點回報執行失敗。',
   input_required: '等候宿主提供補充輸入。',
@@ -48,7 +53,11 @@ function ProjectFilter({ projects, value, onChange }: {
 const taskPageSize = 50;
 const taskRefreshMs = 3000;
 
-export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
+type TaskWithResourceDelivery = GatewayTask & { agent_resource_delivery?: AgentResourceDelivery };
+
+export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'request'> & AdminClient; id: string }) {
+  const { detail: view, scope } = useRoute();
+  const showConfiguration = Boolean(id && view === 'agent-configuration');
   const [project, setProject] = useState('');
   const [status, setStatus] = useState<GatewayTask['status'] | ''>('');
   const [query, setQuery] = useState('');
@@ -65,11 +74,11 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
     return () => clearTimeout(timer);
   }, [keyword, search]);
 
-  const projects = useAdminRead(client.projects);
+  const projects = useAdminRead(client.projects, undefined, !showConfiguration);
   const readPage = useCallback((signal: AbortSignal) => client.tasks({ project, status, query: search, cursor, limit: taskPageSize }, signal),
     [client, project, status, search, cursor]);
-  const resource = useAdminRead(readPage, taskRefreshMs);
-  const readTask = useCallback(async (signal: AbortSignal) => {
+  const resource = useAdminRead(readPage, taskRefreshMs, !showConfiguration);
+  const readTask = useCallback(async (signal: AbortSignal): Promise<TaskWithResourceDelivery | null> => {
     try {
       return await client.task(id, signal);
     } catch (error) {
@@ -77,7 +86,17 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
       throw error;
     }
   }, [client, id]);
-  const detail = useAdminRead(readTask, taskRefreshMs, Boolean(id));
+  const detail = useAdminRead(readTask, taskRefreshMs, Boolean(id) && !showConfiguration);
+  const readConfiguration = useCallback((taskId: string, scope: AdminScope, signal: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (scope.project_id) params.set('project_id', scope.project_id);
+    if (scope.workspace_id) params.set('workspace_id', scope.workspace_id);
+    return client.request<TaskAgentConfigurationResponse>(
+      `/tasks/${encodeURIComponent(taskId)}/agent-configuration${params.size ? `?${params}` : ''}`, { signal }, readAgentConfig);
+  }, [client]);
+  if (showConfiguration) return <TaskAgentConfigurationPage key={id} id={id} scope={scope} readConfiguration={readConfiguration}
+    taskHref={adminHref('tasks', { id })} />;
+
   const selected = detail.data;
   const tasks = resource.data?.tasks;
   const nextCursor = resource.data?.next_cursor;
@@ -110,7 +129,11 @@ export function TasksPage({ client, id }: { client: AdminClient; id: string }) {
     {selected ? <TaskProgress task={{
       id: selected.task_id, status: selected.status, reason: describeReason(selected),
       attempt: selected.attempt?.attempt_id, updatedAt: selected.updated_at,
-    }} actions={<><a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><a href="#tasks">關閉進度</a></>} /> : null}
+    }} actions={<>
+      {selected.agent_id ? <a href={adminHref('tasks', { id, detail: 'agent-configuration', query: scopeQuery(selected) })}>比對目前配置與任務快照</a> : null}
+      <a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><a href="#tasks">關閉進度</a>
+    </>} /> : null}
+    {selected?.agent_resource_delivery ? <AgentResourceDeliveries title="最近一次 Agent 資源下發" deliveries={[selected.agent_resource_delivery]} /> : null}
     {selected === null ? <EmptyState title="找不到這筆任務" text="確認任務 ID 或目前的 Project 存取權限。"
       action={<a href="#tasks">關閉進度</a>} /> : null}
     <Panel title="任務清單" flush>
