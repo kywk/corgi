@@ -68,6 +68,8 @@ func (op *operation) expectedAgentResourceDraft(r storedAgentResource, expected 
 		return d, errAgentResourceDraftVersion
 	case err != nil:
 		return d, err
+	case d.ReviewRequired && !op.namedReleaseActor():
+		return d, errForbidden
 	case d.DraftVersion != expected:
 		return d, errAgentResourceDraftVersion
 	case d.BaseRevision != r.LatestRevision:
@@ -87,24 +89,31 @@ func positiveAgentResourceDraftVersion(version int64) error {
 	return nil
 }
 
-func (op *operation) computeAgentResourcePreflight(d storedAgentResourceDraft, g agentResourceGovernance) (AgentResourcePreflight, []byte, error) {
+func (op *operation) computeAgentResourcePreflight(kind string, d storedAgentResourceDraft, g agentResourceGovernance) (AgentResourcePreflight, []byte, error) {
 	p := AgentResourcePreflight{
 		ResourceID: d.ResourceID, BaseRevision: d.BaseRevision, DraftVersion: d.DraftVersion,
 		At: op.now, ReviewRequired: d.ReviewRequired, Blockers: []AgentResourceProblem{},
 	}
-	if err := d.Settings.validate(); err != nil {
+	if err := d.Settings.validate(kind); err != nil {
 		var fault *agentResourceError
 		if !errors.As(err, &fault) {
 			return p, nil, err
 		}
 		p.Blockers = append(p.Blockers, fault.AgentResourceProblem)
+	} else if d.Settings.Package != nil {
+		problems, err := op.draftAgentResourceAttachmentProblems(d)
+		if err != nil {
+			return p, nil, err
+		}
+		p.Blockers = problems
 	}
 	deps := struct {
 		ResourceID                 string
 		BaseRevision, DraftVersion int64
 		Governance                 agentResourceGovernance
 		Settings                   AgentResourceSettings
-	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings}
+		PackageBlockers            []AgentResourceProblem `json:",omitempty"`
+	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings, p.Blockers}
 	return p, jsonHash(deps), nil
 }
 
@@ -136,7 +145,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 	if d.State == "rejected" {
 		return reply{}, errReleaseRejected
 	}
-	p, hash, err := op.computeAgentResourcePreflight(d, g)
+	p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
 	if err != nil {
 		return reply{}, err
 	}
@@ -158,7 +167,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 		if err != nil {
 			return reply{}, err
 		}
-		p, hash, err = op.computeAgentResourcePreflight(d, g)
+		p, hash, err = op.computeAgentResourcePreflight(r.Kind, d, g)
 		if err != nil {
 			return reply{}, err
 		}
@@ -225,7 +234,7 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 	if d.Preflight.PreflightID != body.PreflightID {
 		return reply{}, errReleaseDependencies
 	}
-	p, hash, err := op.computeAgentResourcePreflight(d, g)
+	p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
 	if err != nil {
 		return reply{}, err
 	}
@@ -351,7 +360,7 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		if d.State == "rejected" {
 			return reply{}, errReleaseRejected
 		}
-		p, hash, err := op.computeAgentResourcePreflight(d, g)
+		p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
 		if err != nil {
 			return reply{}, err
 		}
@@ -408,6 +417,11 @@ func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedA
 		r.LatestRevision, d.DraftVersion, settings, d.TextSHA256, d.TextSizeBytes, author, publisher, op.now,
 		d.ChangeReasonCode, nullableReleaseJSON(review)); err != nil {
 		return reply{}, err
+	}
+	if d.Settings.Package != nil {
+		if err := op.publishAgentResourceAttachments(r.ResourceID, revision); err != nil {
+			return reply{}, err
+		}
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resources SET latest_revision=$2 WHERE id=$1`, r.ResourceID, revision); err != nil {
 		return reply{}, err
