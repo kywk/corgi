@@ -12990,7 +12990,6 @@
         "tags": ["Agent 資源"],
         "summary": "列出單一 Project 可見的生效平台資源",
         "operationId": "listEffectiveAgentResources",
-        "x-corgi-planned": true,
         "security": [
           {
             "AdminSessionCookie": []
@@ -13041,7 +13040,6 @@
         "tags": ["Agent 資源"],
         "summary": "比較並更新 Project 資源選擇",
         "operationId": "putEffectiveAgentResourceSelection",
-        "x-corgi-planned": true,
         "security": [
           {
             "AdminSessionCookie": []
@@ -13094,7 +13092,6 @@
         "tags": ["Agent 資源"],
         "summary": "建立單一 Project 的政策遷移差異",
         "operationId": "previewAgentResourcePolicyMigration",
-        "x-corgi-planned": true,
         "security": [
           {
             "AdminSessionCookie": []
@@ -13141,7 +13138,6 @@
         "tags": ["Agent 資源"],
         "summary": "讀取固定的 Project 遷移預覽",
         "operationId": "getAgentResourcePolicyMigrationPreview",
-        "x-corgi-planned": true,
         "security": [
           {
             "AdminSessionCookie": []
@@ -13183,7 +13179,6 @@
         "tags": ["Agent 資源"],
         "summary": "覆核並原子啟用 Project 受管政策",
         "operationId": "activateAgentResourcePolicyMigration",
-        "x-corgi-planned": true,
         "security": [
           {
             "AdminSessionCookie": []

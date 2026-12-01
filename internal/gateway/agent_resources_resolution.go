@@ -173,10 +173,6 @@ func (op *operation) validateCatalogResources(before, next *CompanyAgent) error 
 	if before == nil || next == nil || !next.Enabled {
 		return nil
 	}
-	available, err := op.resourcePolicySchemaAvailable()
-	if err != nil || !available {
-		return err
-	}
 	rows, err := op.rows(`SELECT s.project_id,s.workspace_id FROM gateway_workspace_agents s
 		JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=s.project_id
 		WHERE s.agent_id=$1 AND m.mode='enforced' ORDER BY s.project_id,s.workspace_id`, next.ID)

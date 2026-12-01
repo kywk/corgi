@@ -246,7 +246,7 @@ func (d *projectResourceMigrationAnalysis) assignment(op *operation, p Project, 
 	if err != nil {
 		return plan, err
 	}
-	before, err := op.resourceManifest(p, a)
+	before, err := op.resourceManifest(p, a, nil, nil)
 	if err != nil {
 		problem, ok := previewResourceProblem(err, "/agent_resources")
 		if !ok {
@@ -260,12 +260,12 @@ func (d *projectResourceMigrationAnalysis) assignment(op *operation, p Project, 
 		seen:     map[string]int64{},
 	}
 	add := func(entry agentresources.Entry) {
-		if err := after.add(entry); err != nil {
+		if err := after.add(entry, ""); err != nil {
 			problem, _ := previewResourceProblem(err, "/agent_resources")
 			d.block(projectResourceMigrationProblem{AgentResourceProblem: problem})
 		}
 	}
-	for _, entry := range before.Entries {
+	for _, entry := range before.manifest.Entries {
 		if entry.Source != "platform_resource" {
 			add(entry)
 		}

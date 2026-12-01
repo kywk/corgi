@@ -34,25 +34,15 @@ type resourcePolicyResolution struct {
 	emergencyFence   bool
 }
 
-func (op *operation) resourcePolicySchemaAvailable() (bool, error) {
-	var available bool
-	err := op.row(`SELECT to_regclass('gateway_agent_resource_policy_project_modes') IS NOT NULL`).Scan(&available)
-	return available, err
-}
-
 // Policy and block reads share the caller's Gateway transaction and advisory
 // lock with policy publication, Project selections and task insertion.
 func (op *operation) loadResourcePolicyResolution(projectID string, agent CompanyAgent) (*resourcePolicyResolution, error) {
 	if projectID == "" {
 		return nil, nil
 	}
-	available, err := op.resourcePolicySchemaAvailable()
-	if err != nil || !available {
-		return nil, err
-	}
 	var mode string
 	var policy resourcePolicyResolution
-	err = op.row(`SELECT COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
+	err := op.row(`SELECT COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
 		FROM (SELECT $1::text AS id) p LEFT JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=p.id`, projectID).
 		Scan(&mode, &policy.migrationVersion)
 	if err != nil {
@@ -84,6 +74,9 @@ func (op *operation) loadResourcePolicyResolution(projectID string, agent Compan
 	}
 	policy.rules = make(map[string]resolutionPolicyRule, len(platform))
 	for _, item := range platform {
+		if !op.gateway.agentResourcePolicyEnforcementEnabled {
+			item.legacy = true
+		}
 		if policy.enforced {
 			fenced, err := op.loadApplicableResourcePolicy(projectID, agent, &item)
 			if err != nil {
@@ -567,12 +560,8 @@ func (op *operation) checkWorkflowResourceFences(task taskState) error {
 }
 
 func (op *operation) checkResourcePolicyEmergency(projectID string, pinnedAt time.Time, resourceIDs []string) error {
-	available, err := op.resourcePolicySchemaAvailable()
-	if err != nil || !available {
-		return err
-	}
 	var blocked bool
-	err = op.row(`SELECT EXISTS (
+	err := op.row(`SELECT EXISTS (
 		SELECT 1 FROM gateway_agent_resource_policy_emergency_blocks b
 		JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
 		WHERE b.resource_id=ANY($1::text[]) AND (b.project_id IS NULL OR b.project_id=$2)

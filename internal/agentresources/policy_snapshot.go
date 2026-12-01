@@ -2,9 +2,11 @@ package agentresources
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 )
 
 const (
@@ -101,6 +103,71 @@ func (m PolicyManifest) Hash() (string, error) {
 		policyDigestResolution
 		PolicySnapshotDigest string `json:"policy_snapshot_digest"`
 	}{m.PolicyResolution.digestProjection(), m.PolicySnapshotDigest})
+}
+
+// VerifyText checks the policy wire shape and fixed inline bytes before a
+// worker loads instructions. Package assets are verified during retrieval.
+func (m PolicyManifest) VerifyText() bool {
+	if m.ManifestVersion != PolicyVersion || m.ResolverVersion != PolicyVersion ||
+		len(m.InstructionLayers) != 2 || m.InstructionLayers[0].Layer != PlatformRequired ||
+		m.InstructionLayers[1].Layer != StandardInstructions ||
+		!validPolicyDigest(m.PolicySnapshotDigest) ||
+		!slices.Contains(m.RequiredHostCapabilities, LayeredLoad) ||
+		(m.ResultMode != GatewayVerified && m.ResultMode != HostReference) ||
+		(m.ResultMode == GatewayVerified) != (len(m.RequiredSteps) > 0) ||
+		(m.ResultMode == GatewayVerified && !slices.Contains(m.RequiredHostCapabilities, GatewayVerifiedFinish)) ||
+		len(m.RequiredSteps) > 64 {
+		return false
+	}
+	var size, count int
+	for i, layer := range m.InstructionLayers {
+		for _, e := range layer.Entries {
+			if !e.Entry.verifyText() || e.Required != (i == 0) ||
+				(i == 0 && (e.Ref == nil || e.Trust != "platform" || e.Source != "platform_resource" || e.PolicyRevision < 1)) {
+				return false
+			}
+			size += e.TextSizeBytes
+			count++
+		}
+	}
+	if count > MaxEntries || size > MaxResolveBytes || size != m.ResolvedTextSizeBytes {
+		return false
+	}
+	digest, err := m.Hash()
+	return err == nil && digest == m.ManifestSHA256
+}
+
+func validPolicyDigest(s string) bool {
+	if len(s) != 64 || strings.ToLower(s) != s {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// SupportsPolicy tests the worker's negotiated capabilities. Deployment
+// approvals are checked independently by Gateway.
+func (c *Capabilities) SupportsPolicy(project string, m *PolicyManifest) bool {
+	if m == nil {
+		return true
+	}
+	if c == nil || m.ManifestVersion != PolicyVersion || !slices.Contains(c.ManifestVersions, PolicyVersion) ||
+		c.MaxResolvedTextBytes < m.ResolvedTextSizeBytes {
+		return false
+	}
+	for _, required := range m.RequiredHostCapabilities {
+		if !slices.Contains(c.RuntimeCapabilities, required) {
+			return false
+		}
+	}
+	for _, layer := range m.InstructionLayers {
+		for _, entry := range layer.Entries {
+			if !c.supportsEntry(project, entry.Entry) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type policyDigestEntry struct {
