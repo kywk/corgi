@@ -155,6 +155,10 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		return "", err
 	}
 	op.event.AgentID = body.AgentID
+	assignment, err := op.authorizedCompanyAgent(p, body.WorkspaceID, body.AgentID)
+	if err != nil {
+		return "", err
+	}
 	hash := jsonHash(struct {
 		UserID     string
 		Task       submitTask
@@ -174,7 +178,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	snapshot, err := op.resolveCompanyAgent(p, body.WorkspaceID, body.AgentID)
+	snapshot, err := op.snapshotCompanyAgent(p, assignment)
 	if err != nil {
 		return "", err
 	}

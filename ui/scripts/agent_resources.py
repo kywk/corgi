@@ -32,7 +32,7 @@ def run(browser, url, token):
     page.get_by_role("button", name="建立資源與草稿").press("Enter")
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     page.get_by_role("button", name="發布 v1").press("Enter")
-    expect(page.get_by_role("heading", name="版本 v1", exact=True)).to_be_visible()
+    expect(page.get_by_role("heading", name=f"{name} · 版本 v1", exact=True)).to_be_visible()
     expect(page.get_by_text(body, exact=True)).to_be_visible()
 
     page.set_viewport_size({"width": 390, "height": 844})

@@ -323,31 +323,36 @@ func (a CompanyAgent) modelReady(models map[string]schedulingModel) bool {
 	return a.ModelID == "" || models[a.ModelID].readyOn(a.ModelRoute)
 }
 
-// resolveCompanyAgent uses the project and workspace authorized by op.workspace.
-func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string) (CompanyAgentSnapshot, error) {
+// authorizedCompanyAgent keeps the current scope and Agent policy checks on
+// both first submissions and idempotent replays.
+func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID string) (WorkspaceAgentAssignment, error) {
 	if !validID(agentID) {
-		return CompanyAgentSnapshot{}, invalid("Invalid agent_id")
+		return WorkspaceAgentAssignment{}, invalid("Invalid agent_id")
 	}
 	s, err := op.workspaceAgent(p.ID, workspaceID, agentID)
 	if err != nil {
-		return CompanyAgentSnapshot{}, err
+		return WorkspaceAgentAssignment{}, err
 	}
 	a := s.Agent
 	if !a.Enabled {
-		return CompanyAgentSnapshot{}, errNotFound
+		return WorkspaceAgentAssignment{}, errNotFound
 	}
 	if !a.allowedBy(p.Policy) {
-		return CompanyAgentSnapshot{}, errPolicy
+		return WorkspaceAgentAssignment{}, errPolicy
 	}
 	if a.ModelID != "" {
 		models, err := op.schedulingModels(p)
 		if err != nil {
-			return CompanyAgentSnapshot{}, err
+			return WorkspaceAgentAssignment{}, err
 		}
 		if !a.modelReady(models) {
-			return CompanyAgentSnapshot{}, errPolicy
+			return WorkspaceAgentAssignment{}, errPolicy
 		}
 	}
+	return s, nil
+}
+
+func (op *operation) snapshotCompanyAgent(p Project, s WorkspaceAgentAssignment) (CompanyAgentSnapshot, error) {
 	manifest, err := op.resolveAgentResources(p, s)
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
@@ -355,6 +360,14 @@ func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string)
 	snapshot := s.snapshot(p.PolicyVersion)
 	snapshot.Resources = manifest
 	return snapshot, nil
+}
+
+func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string) (CompanyAgentSnapshot, error) {
+	s, err := op.authorizedCompanyAgent(p, workspaceID, agentID)
+	if err != nil {
+		return CompanyAgentSnapshot{}, err
+	}
+	return op.snapshotCompanyAgent(p, s)
 }
 
 func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnapshot {
