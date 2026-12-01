@@ -1,19 +1,33 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
-import { Button } from '@agent-gateway/ui';
+import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
 import { formatAgentPrice } from '../agent-pricing';
+import type { AgentResourceDelivery, AgentResourceEntryMetadata, AgentResourceManifestMetadata } from '../agent-resource-metadata';
+import { resourceKindLabel, resourceProblemText } from '../agent-resources-api';
+import type { ResourceProblem } from '../agent-resources-api';
 import { AdminError } from '../api';
 import type { AdminScope } from '../api';
 import { modelRoutes } from '../company-agents';
 import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../components';
 import { agentSelectionHref } from '../routes';
-import type { EnterpriseResources, TaskAgentConfiguration, TaskAgentSettings } from './model';
+import type { TaskAgentConfiguration, TaskAgentSettings } from './model';
 import { useAccessRecovery } from './scoped-client';
 import './releases.css';
 
+type ResourceSettings = { agent_resources?: AgentResourceManifestMetadata };
+
+export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
+  snapshot: (TaskAgentSettings & ResourceSettings) | null;
+  current: (NonNullable<TaskAgentConfiguration['current']> & ResourceSettings & {
+    agent_resource_blockers?: ResourceProblem[];
+  }) | null;
+  agent_resource_deliveries?: AgentResourceDelivery[];
+}
+
 export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAccessLost, taskHref }: {
-  id: string; scope: AdminScope; readConfiguration: EnterpriseResources['taskAgentConfiguration'];
-  onAccessLost: () => void; taskHref: string;
+  id: string; scope: AdminScope;
+  readConfiguration?: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
+  onAccessLost?: () => void; taskHref: string;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
@@ -23,7 +37,7 @@ export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAcc
   const result = useAdminRead(read, undefined, Boolean(readConfiguration));
   const unsupported = !readConfiguration || result.failure instanceof AdminError && result.failure.status === 404 && !result.failure.code;
   const denied = useAccessRecovery(unsupported ? undefined : result.failure, onAccessLost);
-  if (denied) return null;
+  if (denied && onAccessLost) return null;
   return <>
     <div className="ag-actions">
       <a className="button secondary" href={taskHref}>返回任務明細</a>
@@ -32,7 +46,11 @@ export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAcc
     <h1 tabIndex={-1} ref={heading}>比對目前配置與任務快照</h1>
     {unsupported ? <p>此 Gateway 尚未提供配置比對。</p> : <ReadFeedback resource={result} label="配置比對" />}
     {result.error && result.data ? <p className="ag-hint">畫面保留上一次成功查詢的配置。</p> : null}
-    {result.data ? <ConfigurationComparison data={result.data} /> : null}
+    {result.data ? <>
+      <ConfigurationComparison data={result.data} />
+      {result.data.snapshot?.agent_resources || result.data.agent_resource_deliveries?.length
+        ? <AgentResourceDeliveries deliveries={result.data.agent_resource_deliveries ?? []} /> : null}
+    </> : null}
   </>;
 }
 
@@ -53,9 +71,11 @@ function modelId(settings?: TaskAgentSettings | null) {
   return settings ? settings.model_id ? <code>{settings.model_id}</code> : '未設定' : null;
 }
 
-function ConfigurationComparison({ data }: { data: TaskAgentConfiguration }) {
+type ComparisonField = [label: string, current: ReactNode, snapshot: ReactNode];
+
+function ConfigurationComparison({ data }: { data: TaskAgentConfigurationResponse }) {
   const { current, snapshot } = data;
-  const fields: [string, ReactNode, ReactNode][] = [
+  const fields: ComparisonField[] = [
     ['觀測／送件時間', <DateTime value={data.observed_at} utc />, <DateTime value={data.submitted_at} utc />],
     ['公司 Agent 版本', current && version(current.agent_revision, current.agent_published_at), snapshot && version(snapshot.agent_revision)],
     ['Workspace 分配版本', current && version(current.assignment_revision, current.assignment_published_at), snapshot && version(snapshot.assignment_revision)],
@@ -85,18 +105,96 @@ function ConfigurationComparison({ data }: { data: TaskAgentConfiguration }) {
       {data.agent_id && !current ? <p className="ag-hint">此 Workspace 目前未分配這個 Agent。</p> : null}
       {current?.agent_enabled === false ? <p className="ag-hint">公司 Agent 目前已停用。</p> : null}
       {!snapshot ? <p className="ag-hint">此任務沒有保存公司 Agent 配置快照。</p> : data.snapshot_purged
-        ? <p className="ag-hint">任務已依保留政策清理，快照顯示仍保留的資料。</p> : null}
-      <div className="release-table-wrap">
-        <table className="release-table" role="table">
-          <caption className="ag-sr-only">目前配置與任務快照</caption>
-          <thead><tr><th scope="col">欄位</th><th scope="col">目前配置</th><th scope="col">任務送件快照</th></tr></thead>
-          <tbody role="rowgroup">{fields.map(([field, now, then]) => <tr key={field} role="row">
-            <th scope="row" role="rowheader">{field}</th>
-            <td role="cell"><span className="release-value-label">目前配置</span>{now ?? '—'}</td>
-            <td role="cell"><span className="release-value-label">任務送件快照</span>{then ?? '—'}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>
+        ? <p className="ag-hint">送件快照的正文與附件已依保留政策清理。畫面顯示仍保留的資料。</p> : null}
+      <ResourceManifestComparison current={current} snapshot={snapshot} purged={data.snapshot_purged} />
+      <ComparisonTable caption="目前配置與任務快照" fields={fields} />
     </div>
+  </Panel>;
+}
+
+function ComparisonTable({ caption, fields }: { caption: string; fields: ComparisonField[] }) {
+  return <div className="release-table-wrap">
+    <table className="release-table" role="table">
+      <caption className="ag-sr-only">{caption}</caption>
+      <thead><tr><th scope="col">欄位</th><th scope="col">目前配置</th><th scope="col">任務送件快照</th></tr></thead>
+      <tbody role="rowgroup">{fields.map(([field, now, then]) => <tr key={field} role="row">
+        <th scope="row" role="rowheader">{field}</th>
+        <td role="cell"><span className="release-value-label">目前配置</span>{now ?? '—'}</td>
+        <td role="cell"><span className="release-value-label">任務送件快照</span>{then ?? '—'}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+function ResourceManifestComparison({ current, snapshot, purged }: Pick<TaskAgentConfigurationResponse, 'current' | 'snapshot'> & { purged: boolean }) {
+  const live = current?.agent_resources;
+  const submitted = snapshot?.agent_resources;
+  const blockers = current?.agent_resource_blockers;
+  if (!live && !submitted && !blockers?.length) return null;
+
+  const fields: ComparisonField[] = [
+    ['Manifest SHA-256',
+      live ? <code>{live.manifest_sha256}</code> : current && (blockers?.length ? '目前配置解析受阻' : '目前配置無資源清單'),
+      submitted ? <code>{submitted.manifest_sha256}</code> : purged ? '送件資源清單已無可用的中繼資料' : '送件時未記錄資源清單'],
+  ];
+  if (blockers?.length) fields.push(['解析阻擋', <ul className="enterprise-events">
+    {blockers.map((blocker, index) => <li key={index}>{resourceProblemText(blocker)} <code>{blocker.code}</code></li>)}
+  </ul>, null]);
+  if (live || submitted) {
+    fields.push(
+      ['Manifest／解析器版本', manifestVersions(live), manifestVersions(submitted)],
+      ['正文大小', live && `${live.resolved_text_size_bytes} 位元組`, submitted && `${submitted.resolved_text_size_bytes} 位元組`],
+    );
+    const count = Math.max(live?.entries.length ?? 0, submitted?.entries.length ?? 0);
+    for (let index = 0; index < count; index += 1) {
+      fields.push([`來源 ${index + 1}`, resourceEntry(live?.entries[index]), resourceEntry(submitted?.entries[index])]);
+    }
+  }
+  return <>
+    <h3>Agent 資源對照</h3>
+    <ComparisonTable caption="Agent 資源的目前配置與任務送件快照" fields={fields} />
+  </>;
+}
+
+function manifestVersions(manifest?: AgentResourceManifestMetadata) {
+  return manifest && <code>{manifest.manifest_version}／{manifest.resolver_version}</code>;
+}
+
+const resourceSources: Record<string, string> = {
+  platform_resource: '平台資源', project_resource: 'Project 資源', catalog_harness: '公司 Harness',
+  assignment_domain_instructions: 'Workspace 領域指示', assignment_harness: 'Workspace 手寫 Harness',
+  catalog_manual_skill: '公司手寫 Skill', assignment_manual_skill: 'Workspace 手寫 Skill',
+};
+
+function resourceEntry(entry?: AgentResourceEntryMetadata) {
+  if (!entry) return null;
+  return <>
+    <span>{resourceSources[entry.source] ?? entry.source} · {resourceKindLabel[entry.kind]}</span>
+    {entry.ref ? <span className="admin-subline"><code>{entry.ref.resource_id}</code> · 版本 <code>{entry.ref.revision}</code></span> : null}
+    {entry.manual_id ? <code className="admin-subline">{entry.manual_id}</code> : null}
+    <span className="admin-subline ag-hint">{entry.trust === 'platform' ? '平台信任' : 'Project 信任'}{entry.required ? ' · 必要' : ''} · {entry.text_size_bytes} 位元組</span>
+    <span className="admin-subline ag-hint">正文 SHA-256 <code>{entry.text_sha256}</code></span>
+  </>;
+}
+
+export function AgentResourceDeliveries({ deliveries, title = 'Agent 資源下發紀錄' }: {
+  deliveries: AgentResourceDelivery[]; title?: string;
+}) {
+  return <Panel title={title} flush={deliveries.length > 0}>
+    {deliveries.length ? <DataTable caption={title}>
+      <thead><tr><th scope="col">Attempt／節點</th><th scope="col">Gateway 下發時間</th><th scope="col">宿主載入回報</th></tr></thead>
+      <tbody>{deliveries.map(({ attempt_id, node_id, dispatched_at, loaded_event }) => <tr key={attempt_id}>
+        <th scope="row"><code>{attempt_id}</code><code className="admin-subline">{node_id}</code></th>
+        <td><DateTime value={dispatched_at} utc /></td>
+        <td>{loaded_event ? <>
+          <StatusBadge tone={loaded_event.status === 'loaded' ? 'success' : 'danger'}>
+            {loaded_event.status === 'loaded' ? '宿主回報已載入' : '宿主回報載入失敗'}
+          </StatusBadge>
+          <span className="admin-subline"><DateTime value={loaded_event.reported_at} utc /> · <code>{loaded_event.event_id}</code></span>
+          {loaded_event.error_code ? <code className="admin-subline">{loaded_event.error_code}</code> : null}
+          <span className="admin-subline ag-hint">Manifest SHA-256 <code>{loaded_event.manifest_sha256}</code></span>
+        </> : <span className="ag-hint">尚未收到宿主載入回報</span>}</td>
+      </tr>)}</tbody>
+    </DataTable> : <p className="ag-hint">尚無資源下發紀錄。</p>}
   </Panel>;
 }
