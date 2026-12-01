@@ -1,6 +1,6 @@
 # 平台與 Project 的 Harness、Skill 管理規格
 
-狀態為設計基準，交付進度見[實作計畫](implementation.md)。現行 Harness 是文字，Skill 是 ID，送件時已保存 Agent 生效快照。以下定義新增行為。[現行分配契約](../../../contracts/http-v1.md) · [外部 Worker 契約](../../../contracts/worker-mcp-v1.md)
+執行介面及驗收結果見[正式契約](../../../contracts/agent-resources-v1.md)與[驗收紀錄](acceptance.md)。現行 Harness 是文字，Skill 是 ID，送件時已保存 Agent 生效快照。以下定義新增行為。[現行分配契約](../../../contracts/http-v1.md) · [外部 Worker 契約](../../../contracts/worker-mcp-v1.md)
 
 ## 資源、版本與使用位置
 
