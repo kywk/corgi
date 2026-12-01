@@ -33,7 +33,15 @@ def run(browser, url, token):
     expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
     page.get_by_role("button", name="發布 v1").press("Enter")
     expect(page.get_by_role("heading", name=f"{name} · 版本 v1", exact=True)).to_be_visible()
-    expect(page.get_by_text(body, exact=True)).to_be_visible()
+    page.get_by_role("link", name="返回資源清單").click()
+    page.get_by_role("link", name=name, exact=True).click()
+    content = page.get_by_text(body, exact=True)
+    expect(content).to_be_visible()
+    for width in (1440, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        page.evaluate("window.scrollTo(0, 0)")
+        assert 0 <= content.bounding_box()["y"] < 844, "正文應從首屏開始"
+        assert page.locator("html").evaluate("(element) => element.scrollWidth") <= width
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.goto(f"{url}/#projects/{project_id}/agent-resources")
