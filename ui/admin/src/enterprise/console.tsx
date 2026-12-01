@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
-import type { AdminClient, AdminConnection, AdminRole, AdminScope, AdminSession } from '../api';
+import type { AdminClient, AdminConnection, AdminRequest, AdminRole, AdminScope, AdminSession } from '../api';
+import { AgentResourcesPage } from '../agent-resource-route';
+import { canBrowseProjectResources, resourceLibraryAccess } from '../agent-resources-api';
 import { CompanyAgentsPage } from '../company-agents';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
-import { ReadFeedback, useAdminRead } from '../components';
+import { isIdentifier, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
 import { AuditPage } from '../operations';
 import { ProjectAgents } from '../project-agents';
-import { ProjectPage, ProjectPageHeader, ProjectsPage } from '../projects';
-import { adminHref, projectHref, scopeQuery, useRoute } from '../routes';
+import { ProjectPage, ProjectPageHeader, ProjectResourceLibrary, ProjectsPage } from '../projects';
+import { adminHref, agentResourcesHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminPage, AdminRoute } from '../routes';
 import { adminNavigation, WorkbenchShell } from '../workbench-shell';
 import { CostPage } from './costs';
@@ -26,14 +28,17 @@ import { WorkflowPage } from './workflows';
 
 const roles = Object.keys(roleLabels) as AdminRole[];
 
-function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope) {
+function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope, connected: boolean) {
   switch (page) {
     case 'scope': return true;
     case 'overview':
     case 'release-inbox': return canList(session.grants, managementRoles, scope);
     case 'company-agents':
     case 'nodes': return hasGrant(session.grants, platformRoles, {});
+    case 'agent-resources': return connected && Boolean(resourceLibraryAccess(session.grants));
     case 'projects':
+      return canList(session.grants, managementRoles, scope) || connected && !scope.workspace_id &&
+        (scope.project_id ? Boolean(resourceLibraryAccess(session.grants, scope.project_id)) : canBrowseProjectResources(session.grants));
     case 'costs': return canList(session.grants, managementRoles, scope);
     case 'tasks':
     case 'workflows': return canList(session.grants, taskRoles, scope);
@@ -41,9 +46,12 @@ function pageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope)
   }
 }
 
-function entryHref(page: AdminPage, scope: AdminScope, session: ScopedSession) {
-  if (page === 'company-agents' || page === 'nodes') return adminHref(page);
+function entryHref(page: AdminPage, scope: AdminScope, session: ScopedSession, connected: boolean) {
+  if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes') return adminHref(page);
   if (page === 'projects' && scope.project_id) {
+    if (connected && !canList(session.grants, managementRoles, scope) && resourceLibraryAccess(session.grants, scope.project_id)) {
+      return agentResourcesHref(scope.project_id);
+    }
     const projectAccess = hasGrant(session.grants, managementRoles, { project_id: scope.project_id });
     return projectHref(scope.project_id, !projectAccess || scope.workspace_id ? 'agents' : undefined, scope.workspace_id);
   }
@@ -121,11 +129,15 @@ export function GatewayConsole({ session, connection, onSession, onDenied, onLog
 
 export function EnterpriseConsole({ session, resources, connection, onLogout, mode, fixtureControls }: ConsoleProps) {
   const route = useRoute();
+  const connected = Boolean(connection);
   const pathProject = route.page === 'projects' ? route.id : '';
   const requestedProject = pathProject || route.scope.project_id;
   const readProjects = useCallback((signal: AbortSignal) => resources.projects(signal), [resources, requestedProject]);
   const projects = useAdminRead(readProjects, undefined, session.grants.length > 0);
-  const companyOnly = route.page === 'company-agents' || route.page === 'nodes';
+  const companyLibrary = route.page === 'agent-resources';
+  const projectLibrary = route.page === 'projects' && route.detail === 'agent-resources';
+  const inLibrary = companyLibrary || projectLibrary;
+  const companyOnly = companyLibrary || route.page === 'company-agents' || route.page === 'nodes';
   const aggregatePage = route.page === 'overview' || route.page === 'release-inbox';
   const project = companyOnly ? undefined : requestedProject ||
     (!route.query.has('all') && route.page !== 'projects' && !aggregatePage && projects.data?.length === 1 ? projects.data[0].id : undefined);
@@ -133,11 +145,13 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   const scope = { project_id: project, workspace_id: workspace };
   const invalidScope = Boolean(route.scope.workspace_id && (!requestedProject || companyOnly) ||
     (pathProject && route.scope.project_id && pathProject !== route.scope.project_id) ||
+    (companyLibrary && requestedProject) || (projectLibrary && (!isIdentifier(pathProject) || workspace)) ||
     (project && !canList(session.grants, roles, scope)));
-  const invalidPage = !pageAllowed(route.page, session, scope) || route.page === 'tasks' && route.detail === 'agent-configuration' &&
-    !canList(session.grants, managementRoles, scope);
+  const invalidPage = !pageAllowed(route.page, session, scope, connected) ||
+    projectLibrary && (!connected || !resourceLibraryAccess(session.grants, project)) ||
+    route.page === 'tasks' && route.detail === 'agent-configuration' && !canList(session.grants, managementRoles, scope);
   const readWorkspaces = useCallback((signal: AbortSignal) => resources.workspaces(project!, signal), [resources, project, workspace]);
-  const workspaces = useAdminRead(readWorkspaces, undefined, Boolean(project && !route.isEntry && !invalidScope && !invalidPage));
+  const workspaces = useAdminRead(readWorkspaces, undefined, Boolean(project && !inLibrary && !route.isEntry && !invalidScope && !invalidPage));
   const missingWorkspace = Boolean(workspace && workspaces.data && !workspaces.data.some(item => item.id === workspace));
   const [accessMessage, setAccessMessage] = useState('');
   const recover = useCallback(() => {
@@ -160,12 +174,17 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
 
   function changeScope(next: AdminScope) {
     setAccessMessage('');
+    if (inLibrary) {
+      window.location.hash = next.project_id || resourceLibraryAccess(session.grants)
+        ? agentResourcesHref(next.project_id) : adminHref('projects', { query: { all: '1' } });
+      return;
+    }
     const current = route.page;
     const nextPage = companyOnly ? 'projects' : current;
-    const page = pageAllowed(nextPage, session, next) ? nextPage : 'scope';
+    const page = pageAllowed(nextPage, session, next, connected) ? nextPage : 'scope';
     if (page === 'projects' && next.project_id) {
-      window.location.hash = current === 'projects' && route.detail === 'agents'
-        ? projectHref(next.project_id, 'agents', next.workspace_id) : entryHref(page, next, session);
+      window.location.hash = current === 'projects' && route.detail === 'agents' && canList(session.grants, managementRoles, next)
+        ? projectHref(next.project_id, 'agents', next.workspace_id) : entryHref(page, next, session, connected);
       return;
     }
     if (page === 'overview') {
@@ -178,57 +197,63 @@ export function EnterpriseConsole({ session, resources, connection, onLogout, mo
   }
 
   const headerScope = inaccessible ? {} : scope;
-  const projectOptions = (projects.data ?? []).filter(item =>
-    !aggregatePage || canList(session.grants, managementRoles, { project_id: item.id }));
+  const projectOptions = (projects.data ?? []).filter(item => inLibrary
+    ? resourceLibraryAccess(session.grants, item.id)
+    : !aggregatePage || canList(session.grants, managementRoles, { project_id: item.id }));
   const workspaceOptions = (workspaces.data ?? []).filter(item =>
     !aggregatePage || canList(session.grants, managementRoles, { project_id: project, workspace_id: item.id }));
   const grantScopeKey = JSON.stringify([scope.project_id, scope.workspace_id]);
-  return <WorkbenchShell page={needsScope ? 'scope' : route.page} home={home} canNavigate={page => pageAllowed(page, session, {})}
-    href={page => pageAllowed(page, session, headerScope) ? entryHref(page, headerScope, session) : adminHref(page, { query: { all: '1' } })}
+  return <WorkbenchShell page={needsScope ? 'scope' : route.page} home={home} canNavigate={page => pageAllowed(page, session, {}, connected)}
+    href={page => pageAllowed(page, session, headerScope, connected)
+      ? entryHref(page, headerScope, session, connected) : adminHref(page, { query: { all: '1' } })}
     roles={visibleRoles.map(role => roleLabels[role]).join('、') || '無有效授權'}
     actor={session.actor?.kind === 'human' ? session.actor.id : undefined} deployment={mode} onLogout={onLogout}
     controls={fixtureControls ? <div className="admin-demo"><strong>示範資料</strong>{fixtureControls}</div> : undefined}
     scope={<ScopePicker scope={headerScope} projects={projectOptions} workspaces={inaccessible ? [] : workspaceOptions}
-      workspaceLoading={workspaces.loading} onChange={changeScope} />}>
+      workspaceLoading={workspaces.loading} onChange={changeScope} projectWide={inLibrary && !inaccessible}
+      companyOption={inLibrary && Boolean(resourceLibraryAccess(session.grants))} />}>
     {projects.error && !projectFault ? <ReadFeedback resource={projects} label="授權 Project" /> : null}
     {workspaces.error && !workspaceFault ? <ReadFeedback resource={workspaces} label="授權 Workspace" /> : null}
     {route.isEntry ? <Loading text="正在開啟管理台…" /> : null}
     {!route.isEntry && needsScope ? <AccessFallback>{accessMessage || (inaccessible ? '目前無法存取這個頁面。' : undefined)}</AccessFallback> : null}
-    {!route.isEntry && needsScope && !inaccessible ? <PanelLinks session={session} scope={scope} /> : null}
+    {!route.isEntry && needsScope && !inaccessible ? <PanelLinks session={session} scope={scope} connected={connected} /> : null}
     {!needsScope && loadingScope && !workspaces.error ? <Loading text="正在載入授權範圍…" /> : null}
     {!needsScope && !loadingScope ? <div className="enterprise-page" key={grantScopeKey}>
-      {connection ? <ConnectedContent connection={connection} route={route} scope={scope} session={session} onAccessLost={recover} />
+      {connection ? <ConnectedContent connection={connection} route={route} scope={scope} session={session} onAccessLost={recover}
+        projectName={projects.data?.find(item => item.id === project)?.name} />
         : <EnterpriseContent resources={resources} route={route} scope={scope} session={session} onAccessLost={recover} />}
     </div> : null}
   </WorkbenchShell>;
 }
 
-function PanelLinks({ scope, session }: { scope: AdminScope; session: ScopedSession }) {
-  const pages = adminNavigation.flatMap(group => group.pages).filter(([page]) => pageAllowed(page, session, scope));
+function PanelLinks({ scope, session, connected }: { scope: AdminScope; session: ScopedSession; connected: boolean }) {
+  const pages = adminNavigation.flatMap(group => group.pages).filter(([page]) => pageAllowed(page, session, scope, connected));
+  const assignments = canList(session.grants, managementRoles, scope) ? scope.project_id : undefined;
   return pages.length ? <ul className="enterprise-entry-links">
-    {pages.map(([page, label]) => <li key={page}><a href={page === 'projects' && scope.project_id
-      ? projectHref(scope.project_id, 'agents', scope.workspace_id) : entryHref(page, scope, session)}>
-      前往{page === 'projects' && scope.project_id ? ' Agent 分配' : label}</a></li>)}
+    {pages.map(([page, label]) => <li key={page}><a href={page === 'projects' && assignments
+      ? projectHref(assignments, 'agents', scope.workspace_id) : entryHref(page, scope, session, connected)}>
+      前往{page === 'projects' && assignments ? ' Agent 分配' : label}</a></li>)}
   </ul> : <EmptyState title={session.grants.length ? '此範圍沒有可用入口' : '目前沒有授權範圍'}
     text={session.grants.length ? '請選擇其他已授權的範圍。' : '請聯絡平台管理者確認權限。'} />;
 }
 
-function ScopePicker({ scope, projects, workspaces, workspaceLoading, onChange }: {
+function ScopePicker({ scope, projects, workspaces, workspaceLoading, onChange, projectWide, companyOption }: {
   scope: AdminScope; projects: ProjectOption[]; workspaces: ScopeWorkspace[];
   workspaceLoading: boolean; onChange: (scope: AdminScope) => void;
+  projectWide: boolean; companyOption: boolean;
 }) {
   const projectId = scope.project_id ?? '';
   const workspaceId = scope.workspace_id ?? '';
   return <div className="enterprise-picker">
-    <Field label="目前 Project">{control => <select {...control} name="project_id" disabled={!projects.length && !projectId}
+    <Field label={projectWide ? '目前範圍' : '目前 Project'}>{control => <select {...control} name="project_id" disabled={!projects.length && !projectId}
       value={projectId} onChange={event => onChange({ project_id: event.target.value || undefined })}>
-      <option value="">全部</option>
+      <option value="">{companyOption ? '公司' : '全部'}</option>
       {projectId && !projects.some(project => project.id === projectId) ? <option value={projectId}>{projectId}</option> : null}
       {projects.map(project => <option key={project.id} value={project.id}>
         {project.name === project.id ? project.name : `${project.name} · ${project.id}`}
       </option>)}
     </select>}</Field>
-    <Field label="目前 Workspace">{control => <select {...control} name="workspace_id" disabled={!projectId || workspaceLoading}
+    {!projectWide ? <Field label="目前 Workspace">{control => <select {...control} name="workspace_id" disabled={!projectId || workspaceLoading}
       value={workspaceId}
       onChange={event => onChange({ project_id: projectId, workspace_id: event.target.value || undefined })}>
       <option value="">全部</option>
@@ -236,7 +261,7 @@ function ScopePicker({ scope, projects, workspaces, workspaceLoading, onChange }
       {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>
         {workspace.name === workspace.id ? workspace.name : `${workspace.name} · ${workspace.id}`}
       </option>)}
-    </select>}</Field>
+    </select>}</Field> : null}
   </div>;
 }
 
@@ -244,24 +269,28 @@ interface ContentProps {
   route: AdminRoute;
   scope: AdminScope;
   session: ScopedSession;
+  projectName?: string;
   onAccessLost: () => void;
 }
 
 function ConnectedContent({ connection, ...props }: ContentProps & { connection: AdminConnection }) {
   const { client, request } = useScopedClient(connection);
   const [resources] = useState(() => gatewayEnterprise(client, request));
-  return <EnterpriseContent {...props} client={client} resources={resources} />;
+  return <EnterpriseContent {...props} client={client} request={request} resources={resources} />;
 }
 
-function EnterpriseContent({ client, resources, route, scope, session, onAccessLost }: ContentProps & {
-  client?: AdminClient; resources: EnterpriseResources;
+function EnterpriseContent({ client, request, resources, route, scope, session, projectName, onAccessLost }: ContentProps & {
+  client?: AdminClient; request?: AdminRequest; resources: EnterpriseResources;
 }) {
   const { project_id: project, workspace_id: workspace } = scope;
   const projectScope = { project_id: project };
   const fullProject = hasGrant(session.grants, managementRoles, projectScope);
   const platformAdmin = hasGrant(session.grants, platformRoles, projectScope);
-  const deniedProjectTab = route.page === 'projects' && project && route.detail && route.detail !== 'agents' &&
-    (!fullProject || (route.detail === 'models' && !platformAdmin));
+  const library = request ? resourceLibraryAccess(session.grants, project) : undefined;
+  const openingLibrary = route.page === 'projects' && route.detail === 'agent-resources';
+  const deniedProjectTab = route.page === 'projects' && project && (openingLibrary ? !library :
+    !canList(session.grants, managementRoles, scope) || route.detail && route.detail !== 'agents' &&
+    (!fullProject || route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
   if (route.page === 'overview') return <OverviewPage resources={resources} route={route} scope={scope} session={session}
@@ -286,16 +315,21 @@ function EnterpriseContent({ client, resources, route, scope, session, onAccessL
   }
   if (route.page === 'company-agents') return <CatalogContent resources={resources} client={client}
     route={route} session={session} onAccessLost={onAccessLost} />;
+  if (route.page === 'agent-resources' && request && library) return <AgentResourcesPage request={request} actor={session.actor}
+    grants={session.grants} access={library} />;
   if (route.page === 'nodes') return client ? <NodesPage client={client} /> : <EmptyState title="此預覽未提供節點管理" />;
   if (route.page !== 'projects') return null;
 
   const globalPlatform = hasGrant(session.grants, platformRoles, {});
   if (!project && client && globalPlatform) return <ProjectsPage client={client} platformAdmin />;
-  if (!project) return <AuthorizedProjects resources={resources} session={session} />;
+  if (!project) return <AuthorizedProjects resources={resources} session={session} connected={Boolean(request)} />;
+  if (openingLibrary && library === 'read' && request) return <ProjectResourceLibrary projectId={project}
+    projectName={projectName} request={request} access={library} actor={session.actor} grants={session.grants} />;
   if (fullProject && client) return <ProjectPage key={project} client={client} id={project}
     detail={route.detail ?? (workspace ? 'agents' : undefined)} platformAdmin={platformAdmin}
-    workspaceId={workspace} enterprise={resources} session={session} onAccessLost={onAccessLost} />;
-  if (!resources.workspaceAgents) return <AuthorizedProjects resources={resources} session={session} />;
+    workspaceId={workspace} enterprise={resources} session={session} onAccessLost={onAccessLost}
+    resourceLibrary={request && library ? { request, access: library, actor: session.actor } : undefined} />;
+  if (!resources.workspaceAgents) return <AuthorizedProjects resources={resources} session={session} connected={Boolean(request)} />;
   return <>
     <ProjectPageHeader title="已分配 Agent" backHref="#projects" />
     <ProjectAgents client={client} enterprise={resources} session={session} projectId={project}
@@ -330,14 +364,15 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
     evaluation={resources.evaluation ? agent => <CompanyEvaluationEntry agent={agent} session={session} /> : undefined} /> : null;
 }
 
-function AuthorizedProjects({ resources, session }: { resources: EnterpriseResources; session: ScopedSession }) {
+function AuthorizedProjects({ resources, session, connected }: { resources: EnterpriseResources; session: ScopedSession; connected: boolean }) {
   const options = useAdminRead(resources.projects);
-  const projects = options.data?.filter(project => canList(session.grants, managementRoles, { project_id: project.id }));
+  const projects = options.data?.filter(project => pageAllowed('projects', session, { project_id: project.id }, connected));
   return <>
     <PageHeader title="Projects" />
     <ReadFeedback resource={options} label="授權 Project" />
     {projects?.length ? <ul className="enterprise-entry-links">
-      {projects.map(project => <li key={project.id}><a href={projectHref(project.id, 'agents')}>{project.name}</a><code>{project.id}</code></li>)}
+      {projects.map(project => <li key={project.id}><a href={canList(session.grants, managementRoles, { project_id: project.id })
+        ? projectHref(project.id, 'agents') : agentResourcesHref(project.id)}>{project.name}</a><code>{project.id}</code></li>)}
     </ul> : projects ? <EmptyState title="尚無已授權的 Project" /> : null}
   </>;
 }

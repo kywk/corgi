@@ -1,4 +1,5 @@
 import type { AgentTaskStatus } from '@agent-gateway/ui';
+import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
 
 export interface Policy {
   workspace_ids: string[];
@@ -94,6 +95,7 @@ export interface CompanyAgentSettings {
   harness: string;
   skills: string[];
   pricing: AgentPricing;
+  agent_resources?: CatalogAgentResources;
 }
 
 export interface AgentLifecycleSettings {
@@ -113,14 +115,19 @@ export interface CompanyAgent extends CompanyAgentSettings {
 export interface AgentCustomization {
   domain_instructions: string;
   skills: string[] | null;
+  agent_resources?: AssignmentAgentResources;
 }
 
-export interface WorkspaceAgentAssignment {
+export interface WorkspaceAssignmentSettings {
+  allow_project_customization: boolean;
+  customization: AgentCustomization;
+  agent_resource_delegation?: AgentResourceDelegation;
+}
+
+export interface WorkspaceAgentAssignment extends WorkspaceAssignmentSettings {
   project_id: string;
   workspace_id: string;
   agent_id: string;
-  allow_project_customization: boolean;
-  customization: AgentCustomization;
   agent: CompanyAgent;
   revision?: number;
 }
@@ -200,8 +207,14 @@ export interface AuditEvent {
   policy_version?: number;
 }
 
+interface AdminErrorDetails {
+  field?: string;
+  limit_bytes?: number;
+  actual_bytes?: number;
+}
+
 export class AdminError extends Error {
-  constructor(readonly status: number, readonly code?: string) {
+  constructor(readonly status: number, readonly code?: string, readonly details?: AdminErrorDetails) {
     super(code ?? String(status));
   }
 }
@@ -217,6 +230,10 @@ const errors: Record<string, string> = {
   already_exists: '此識別碼已存在。請更換識別碼後再試。',
   invalid_state: '資料目前無法執行這項操作。請重新載入後再確認。',
   cursor_expired: '目前的分頁位置已失效。請回到第一頁重新查詢。',
+  resource_reference_conflict: '生效設定引用了同一資源的不同版本。請檢查目前選擇與繼承的版本。',
+  resource_archived: '資源已封存。請選擇目前可新增的版本。',
+  resource_revoked: '選取的資源版本已撤銷。請移除該引用或改選其他版本。',
+  resource_content_too_large: 'Harness 或 Skill 內容超出位元組上限。請檢查正文大小。',
   evaluation_quote_stale: '這筆預估已過期，或相關版本、政策與費率有變動。請重新預估。',
   evaluation_scope_busy: '此試跑 Workspace 已有進行中的試跑，請等候完成後重試。',
   evaluation_route_unavailable: '兩版都須啟用 Gateway 代理模型，並各允許 1 至 8 次模型請求。請檢查選定版本和隔離範圍的模型。',
@@ -274,7 +291,7 @@ export function createAdminClient(onUnauthorized: () => void) {
   async function request<T>(path: string, options: RequestInit = {}, read = (response: Response): Promise<T> => response.json()): Promise<T> {
     const generation = sessionGeneration;
     const headers = new Headers(options.headers);
-    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (options.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
     if (projectAdminKey && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${projectAdminKey}`);
     const response = await fetch(`./v1/admin${path}`, {
       ...options,
@@ -288,7 +305,7 @@ export function createAdminClient(onUnauthorized: () => void) {
         onUnauthorized();
       }
       const failure = await response.json().catch(() => undefined);
-      throw new AdminError(response.status, failure?.error?.code);
+      throw new AdminError(response.status, failure?.error?.code, failure?.error);
     }
     const data = response.status === 204 ? undefined as T : await read(response);
     options.signal?.throwIfAborted();
@@ -297,7 +314,6 @@ export function createAdminClient(onUnauthorized: () => void) {
 
   return {
     ...adminResources(request),
-    request,
     clearSession,
     session: (signal: AbortSignal) => request<AdminSession>('/session', { signal }),
     async login(token: string, role: LoginRole) {
@@ -322,6 +338,7 @@ export function createAdminClient(onUnauthorized: () => void) {
 
 export function adminResources(request: AdminRequest) {
   return {
+    request,
     projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
     createProject: (body: Pick<Project, 'id' | 'name' | 'background'>) => request<Project>('/projects', json('POST', body)),
@@ -340,8 +357,9 @@ export function adminResources(request: AdminRequest) {
     deleteCompanyAgent: (id: string) => request<void>(companyAgentPath(id), { method: 'DELETE' }),
     workspaceAgents: async (project: string, workspace: string, signal: AbortSignal) =>
       (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${workspacePath(project, workspace)}/agents`, { signal }, readAgentConfig)).assignments,
-    assignCompanyAgent: (project: string, workspace: string, agent: string, allow: boolean) =>
-      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PUT', { allow_project_customization: allow }), readAgentConfig),
+    assignCompanyAgent: (project: string, workspace: string, agent: string, allow: boolean, delegation?: AgentResourceDelegation) =>
+      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent),
+        json('PUT', { allow_project_customization: allow, agent_resource_delegation: delegation }), readAgentConfig),
     customizeCompanyAgent: (project: string, workspace: string, agent: string, body: AgentCustomization) =>
       request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body), readAgentConfig),
     revokeCompanyAgent: (project: string, workspace: string, agent: string) =>

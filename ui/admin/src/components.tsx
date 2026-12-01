@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
+import type { InputHTMLAttributes, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import { Button, Field, Loading, Notice } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from './api';
 
@@ -74,30 +74,32 @@ export function ReadFeedback({ resource, label }: {
 export function useAdminAction() {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<unknown>();
+  const reset = () => setFailure(undefined);
   async function run(action: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
-    setError(undefined);
+    reset();
     try {
       await action();
     } catch (cause) {
-      setError(describeAdminError(cause));
+      setFailure(cause);
     } finally {
       lock.current = false;
       setBusy(false);
     }
   }
-  return { busy, error, run };
+  return { busy, failure, error: failure ? describeAdminError(failure) : undefined, reset, run };
 }
 
-export function Panel({ title, actions, flush, children }: {
-  title: string; actions?: ReactNode; flush?: boolean; children: ReactNode;
+export function Panel({ title, actions, flush, heading: Heading = 'h2', headingRef, children }: {
+  title: string; actions?: ReactNode; flush?: boolean; heading?: 'h2' | 'h3';
+  headingRef?: Ref<HTMLHeadingElement>; children: ReactNode;
 }) {
   const id = useId();
   return <section className="ag-panel" aria-labelledby={id}>
-    <header className="ag-panel-header"><h2 id={id}>{title}</h2>{actions}</header>
+    <header className="ag-panel-header"><Heading id={id} ref={headingRef} tabIndex={headingRef ? -1 : undefined}>{title}</Heading>{actions}</header>
     {flush ? children : <div className="ag-panel-body">{children}</div>}
   </section>;
 }
@@ -151,6 +153,8 @@ export const identifier = {
   autoCapitalize: 'none',
   spellCheck: false,
 };
+const identifierExpression = new RegExp('^' + identifier.pattern + '$');
+export const isIdentifier = (value: string) => identifierExpression.test(value);
 export const idHint = '使用英數開頭，可含英數、點、底線、冒號及連字號。';
 
 export function field(data: FormData, name: string) {

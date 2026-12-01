@@ -1,6 +1,7 @@
 import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
+import type { NodeAgentResourceCapabilities } from './agent-resource-metadata';
 import type { AdminClient, GatewayNode, NodeSettings } from './api';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, ids, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
@@ -13,23 +14,27 @@ const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> 
 
 const seatRefreshMs = 5000;
 
+type NodeWithAgentResources = GatewayNode & { agent_resource_capabilities?: NodeAgentResourceCapabilities | null };
+
 export function NodesPage({ client }: { client: AdminClient }) {
-  const resource = useAdminRead(client.nodes, seatRefreshMs);
-  const [editing, setEditing] = useState<GatewayNode | 'new'>();
+  const resource = useAdminRead<NodeWithAgentResources[]>(client.nodes, seatRefreshMs);
+  const [editing, setEditing] = useState<{ id: string } | 'new'>();
   const [issued, setIssued] = useState<{ node: GatewayNode; token: string }>();
   const [message, setMessage] = useState('');
   const [query, setQuery] = useState('');
   const keyword = query.trim().toLowerCase();
   const nodes = resource.data?.filter(node => [node.node_id, node.name, node.pool_id, ...(node.project_ids ?? []),
     ...(node.capabilities ?? []), ...(node.ready_model_ids ?? [])].some(value => value.toLowerCase().includes(keyword)));
-  const locked = Boolean(issued || editing || resource.loading || resource.error);
+  const editedNode = editing && editing !== 'new' ? resource.data?.find(node => node.node_id === editing.id) : undefined;
+  const showEditor = editing === 'new' || Boolean(editedNode);
+  const locked = Boolean(issued || showEditor || resource.loading || resource.error);
   return <>
     <PageHeader title="執行節點" description="配置 Manager 與 Worker 的資源池、席位及 Project 授權。"
       actions={<Button variant="primary" disabled={locked} onClick={() => { setEditing('new'); setMessage(''); }}>登錄節點</Button>} />
     {issued ? <OneTimeToken key={issued.node.node_id} title={`節點「${issued.node.name}」的憑證`} token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
     {message ? <p className="admin-success" role="status">{message}</p> : null}
-    {editing ? <Panel title={editing === 'new' ? '登錄節點' : editing.name}>
-      <NodeForm key={editing === 'new' ? 'new' : editing.node_id} node={editing === 'new' ? undefined : editing}
+    {showEditor ? <Panel title={editedNode?.name ?? '登錄節點'}>
+      <NodeForm key={editedNode?.node_id ?? 'new'} node={editedNode}
         onCancel={() => setEditing(undefined)} onSave={async (id, settings, enabled) => {
           if (editing === 'new') setIssued(await client.createNode({ id, ...settings }));
           else {
@@ -56,21 +61,34 @@ export function NodesPage({ client }: { client: AdminClient }) {
           return <tr key={node.node_id}>
             <th scope="row"><strong>{node.name}</strong><code className="admin-subline">{node.node_id}</code>
               <span className="admin-subline ag-hint">{node.kind === 'manager' ? 'Manager' : 'Worker'} · {node.mode === 'managed' ? '受管' : '自管'}</span>
-              {node.ready_model_ids?.length || node.capabilities?.length ? <details className="admin-details">
-                <summary>能力與就緒模型</summary>
-                <dl><div><dt>能力</dt><dd><IdentifierList values={node.capabilities} /></dd></div>
-                  <div><dt>就緒模型</dt><dd><IdentifierList values={node.ready_model_ids} /></dd></div></dl>
-              </details> : null}</th>
+              <NodeCapabilities node={node} /></th>
             <td><code>{node.pool_id}</code><IdentifierList values={node.project_ids} /></td>
             <td><StatusBadge tone={state.tone}>{state.label}</StatusBadge></td>
             <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}</td>
             <td><DateTime value={node.last_heartbeat_at} /></td>
-            <td><Button compact disabled={locked} aria-label={`編輯節點 ${node.node_id}`} onClick={() => { setEditing(node); setMessage(''); }}>編輯</Button></td>
+            <td><Button compact disabled={locked} aria-label={`編輯節點 ${node.node_id}`} onClick={() => { setEditing({ id: node.node_id }); setMessage(''); }}>編輯</Button></td>
           </tr>;
         })}</tbody>
       </DataTable> : <EmptyState title={keyword ? '沒有符合條件的節點' : '尚無執行節點'} text={keyword ? '調整搜尋文字，或清除搜尋以查看全部節點。' : '登錄節點後，將憑證部署到執行環境完成報到。'} heading="h3" />}
     </Panel> : null}
   </>;
+}
+
+function NodeCapabilities({ node }: { node: NodeWithAgentResources }) {
+  const resources = node.agent_resource_capabilities;
+  return <details className="admin-details">
+    <summary>能力與就緒模型</summary>
+    <dl>
+      <div><dt>能力</dt><dd><IdentifierList values={node.capabilities} /></dd></div>
+      <div><dt>就緒模型</dt><dd><IdentifierList values={node.ready_model_ids} /></dd></div>
+      <div><dt>Agent 資源能力</dt><dd>{resources ? '已協商' : '未協商'}</dd></div>
+      {resources ? <>
+        <div><dt>Manifest 版本</dt><dd><IdentifierList values={resources.manifest_versions.map(String)} /></dd></div>
+        <div><dt>內容格式</dt><dd><IdentifierList values={resources.content_formats} /></dd></div>
+        <div><dt>正文容量上限</dt><dd>{resources.max_resolved_text_bytes.toLocaleString('zh-TW')} 位元組</dd></div>
+      </> : null}
+    </dl>
+  </details>;
 }
 
 function ResourcePoolPanel({ client, poolIds, onSaved }: {

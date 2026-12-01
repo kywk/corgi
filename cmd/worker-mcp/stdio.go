@@ -10,14 +10,17 @@ import (
 	"slices"
 	"sync"
 	"unicode/utf8"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const (
-	checkInName  = "corgi_worker_check_in"
-	claimName    = "corgi_worker_claim"
-	statusName   = "corgi_worker_status"
-	callToolName = "corgi_worker_call_tool"
-	finishName   = "corgi_worker_finish"
+	checkInName         = "corgi_worker_check_in"
+	claimName           = "corgi_worker_claim"
+	statusName          = "corgi_worker_status"
+	callToolName        = "corgi_worker_call_tool"
+	finishName          = "corgi_worker_finish"
+	resourcesLoadedName = "corgi_worker_resources_loaded"
 )
 
 type toolDefinition struct {
@@ -27,7 +30,14 @@ type toolDefinition struct {
 }
 
 var definitions = []toolDefinition{
-	{checkInName, "Check in the local worker and reconcile its earlier lease before claiming work.", inputSchema(nil)},
+	{checkInName, "Check in the local worker and reconcile its earlier lease. Offer resource capabilities supported by the host.", inputSchema(map[string]any{
+		"agent_resource_capabilities": inputSchema(map[string]any{
+			"manifest_versions":       map[string]any{"const": []int{agentresources.Version}},
+			"content_formats":         map[string]any{"const": []string{agentresources.TextFormat}},
+			"max_resolved_text_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": agentresources.MaxResolveBytes},
+			"package_hosts":           map[string]any{"type": "array", "items": idSchema(), "maxItems": 32, "uniqueItems": true},
+		}, "manifest_versions", "content_formats", "max_resolved_text_bytes"),
+	})},
 	{claimName, "Claim at most one task for this session and list its authorized domain tools.", inputSchema(nil)},
 	{statusName, "Check the assigned attempt for cancellation, lease expiry or completion.", inputSchema(attemptSchema(), "attempt_id")},
 	{callToolName, "Call one authorized domain tool. Retry with the same call ID and arguments.", inputSchema(map[string]any{
@@ -37,6 +47,20 @@ var definitions = []toolDefinition{
 		"attempt_id": idSchema(), "status": map[string]any{"type": "string", "enum": []string{"succeeded", "failed", "cancelled"}},
 		"output": map[string]string{"type": "string"},
 	}, "attempt_id", "status")},
+	{resourcesLoadedName, "Report that the assigned resource manifest has been loaded or that loading failed. Call before using resource text or domain tools.", loadedEventSchema()},
+}
+
+func loadedEventSchema() map[string]any {
+	schema := inputSchema(map[string]any{
+		"attempt_id": idSchema(), "event_id": idSchema(),
+		"manifest_sha256": map[string]string{"type": "string", "pattern": sha256Digest.String()},
+		"status":          map[string]any{"type": "string", "enum": []string{"loaded", "failed"}},
+		"error_code":      map[string]any{"type": "string", "enum": loadErrorCodes},
+	}, "attempt_id", "event_id", "manifest_sha256", "status")
+	schema["if"] = map[string]any{"properties": map[string]any{"status": map[string]string{"const": "failed"}}}
+	schema["then"] = map[string]any{"required": []string{"error_code"}}
+	schema["else"] = map[string]any{"not": map[string]any{"required": []string{"error_code"}}}
+	return schema
 }
 
 func idSchema() map[string]string {
@@ -51,6 +75,8 @@ func inputSchema(properties map[string]any, required ...string) map[string]any {
 	schema := map[string]any{"type": "object", "additionalProperties": false}
 	if len(properties) > 0 {
 		schema["properties"] = properties
+	}
+	if len(required) > 0 {
 		schema["required"] = required
 	}
 	return schema
@@ -303,12 +329,18 @@ func (b *bridge) invoke(ctx context.Context, name string, raw json.RawMessage) (
 	if !ok {
 		return nil, invalidRequest
 	}
-	if name == checkInName || name == claimName {
+	if name == checkInName {
+		if len(args) == 0 {
+			return b.checkIn(ctx, nil)
+		}
+		if offer, ok := parseResourceOffer(args["agent_resource_capabilities"]); len(args) == 1 && ok {
+			return b.checkIn(ctx, offer)
+		}
+		return nil, invalidRequest
+	}
+	if name == claimName {
 		if len(args) != 0 {
 			return nil, invalidRequest
-		}
-		if name == checkInName {
-			return b.checkIn(ctx)
 		}
 		return b.claim(ctx)
 	}
@@ -317,6 +349,10 @@ func (b *bridge) invoke(ctx context.Context, name string, raw json.RawMessage) (
 		return nil, invalidRequest
 	}
 	switch name {
+	case resourcesLoadedName:
+		if event, ok := parseLoadEvent(args); ok {
+			return b.resourcesLoaded(ctx, attempt, event)
+		}
 	case statusName:
 		if len(args) == 1 {
 			return b.status(ctx, attempt)

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/modelmeter"
 )
 
@@ -47,27 +48,28 @@ type Lease struct {
 
 type Assignment struct {
 	Lease
-	ExpiresAt          time.Time       `json:"expires_at"`
-	TaskID             string          `json:"task_id"`
-	ProjectID          string          `json:"project_id"`
-	WorkspaceID        string          `json:"workspace_id"`
-	UserID             string          `json:"user_id"`
-	AgentID            string          `json:"agent_id,omitempty"`
-	Capability         string          `json:"capability"`
-	Input              json.RawMessage `json:"input"`
-	Background         string          `json:"background"`
-	Tools              []string        `json:"tools"`
-	PolicyVersion      int64           `json:"policy_version"`
-	CancelRequested    bool            `json:"cancel_requested"`
-	ReasonCode         string          `json:"reason_code"`
-	ResumeInput        json.RawMessage `json:"resume_input"`
-	PriorResultRef     string          `json:"prior_result_ref"`
-	ModelID            string          `json:"model_id"`
-	ModelRequests      int64           `json:"model_requests"`
-	ModelRoute         ModelRoute      `json:"model_route,omitempty"`
-	Harness            string          `json:"harness,omitempty"`
-	DomainInstructions string          `json:"domain_instructions,omitempty"`
-	Skills             []string        `json:"skills,omitempty"`
+	ExpiresAt          time.Time                `json:"expires_at"`
+	TaskID             string                   `json:"task_id"`
+	ProjectID          string                   `json:"project_id"`
+	WorkspaceID        string                   `json:"workspace_id"`
+	UserID             string                   `json:"user_id"`
+	AgentID            string                   `json:"agent_id,omitempty"`
+	Capability         string                   `json:"capability"`
+	Input              json.RawMessage          `json:"input"`
+	Background         string                   `json:"background"`
+	Tools              []string                 `json:"tools"`
+	PolicyVersion      int64                    `json:"policy_version"`
+	CancelRequested    bool                     `json:"cancel_requested"`
+	ReasonCode         string                   `json:"reason_code"`
+	ResumeInput        json.RawMessage          `json:"resume_input"`
+	PriorResultRef     string                   `json:"prior_result_ref"`
+	ModelID            string                   `json:"model_id"`
+	ModelRequests      int64                    `json:"model_requests"`
+	ModelRoute         ModelRoute               `json:"model_route,omitempty"`
+	Harness            string                   `json:"harness,omitempty"`
+	DomainInstructions string                   `json:"domain_instructions,omitempty"`
+	Skills             []string                 `json:"skills,omitempty"`
+	AgentResources     *agentresources.Manifest `json:"agent_resources,omitempty"`
 }
 
 type ToolGrant struct {
@@ -90,9 +92,15 @@ type leaseStatus struct {
 }
 
 type heartbeat struct {
-	Agent                    nodeIdentity  `json:"agent"`
-	Assignments              []leaseStatus `json:"assignments"`
-	HeartbeatIntervalSeconds int64         `json:"heartbeat_interval_seconds"`
+	Agent                    nodeHeartbeatAgent `json:"agent"`
+	Assignments              []leaseStatus      `json:"assignments"`
+	HeartbeatIntervalSeconds int64              `json:"heartbeat_interval_seconds"`
+	resourceProtocol         bool
+}
+
+type nodeHeartbeatAgent struct {
+	nodeIdentity
+	AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 }
 
 type nodeIdentity struct {
@@ -102,8 +110,9 @@ type nodeIdentity struct {
 }
 
 type nodeReadiness struct {
-	ReadyModelIDs *[]string            `json:"ready_model_ids,omitempty"`
-	ReadyModels   *map[string][]string `json:"ready_models,omitempty"`
+	ReadyModelIDs             *[]string                    `json:"ready_model_ids,omitempty"`
+	ReadyModels               *map[string][]string         `json:"ready_models,omitempty"`
+	AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 }
 
 type NodeClient struct {
@@ -139,24 +148,27 @@ func noRedirectClient(client *http.Client) http.Client {
 }
 
 func (c *NodeClient) register(ctx context.Context, config ManagerConfig, readiness nodeReadiness) (heartbeat, error) {
-	var response heartbeat
-	_, err := c.post(ctx, "/register", struct {
+	return c.nodeBeat(ctx, "/register", struct {
 		nodeReadiness
 		Capabilities []string   `json:"capabilities"`
 		Draining     bool       `json:"draining"`
 		Kind         string     `json:"kind,omitempty"`
 		ModelRoute   ModelRoute `json:"model_route,omitempty"`
-	}{readiness, config.Capabilities, false, config.Kind, config.ModelRoute}, &response)
-	return response, err
+	}{readiness, config.Capabilities, false, config.Kind, config.ModelRoute})
 }
 
 func (c *NodeClient) heartbeat(ctx context.Context, draining bool, readiness nodeReadiness, leases []Lease) (heartbeat, error) {
-	var response heartbeat
-	_, err := c.post(ctx, "/heartbeat", struct {
+	return c.nodeBeat(ctx, "/heartbeat", struct {
 		nodeReadiness
 		Draining bool    `json:"draining"`
 		Leases   []Lease `json:"leases"`
-	}{readiness, draining, leases}, &response)
+	}{readiness, draining, leases})
+}
+
+func (c *NodeClient) nodeBeat(ctx context.Context, path string, body any) (heartbeat, error) {
+	var response heartbeat
+	_, headers, err := c.post(ctx, path, body, &response)
+	response.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
 	return response, err
 }
 
@@ -164,7 +176,7 @@ func (c *NodeClient) claim(ctx context.Context, requestID string) (*Assignment, 
 	var response struct {
 		Assignment *Assignment `json:"assignment"`
 	}
-	status, err := c.post(ctx, "/claim", struct {
+	status, _, err := c.post(ctx, "/claim", struct {
 		RequestID string `json:"request_id"`
 	}{requestID}, &response)
 	if err == nil && status != http.StatusNoContent && response.Assignment == nil {
@@ -211,11 +223,11 @@ func (c *NodeClient) attempt(ctx context.Context, lease Lease, endpoint string, 
 	if !identifier.MatchString(lease.AttemptID) || lease.LeaseVersion < 1 {
 		return errors.New("invalid attempt lease")
 	}
-	_, err := c.post(ctx, "/attempts/"+url.PathEscape(lease.AttemptID)+endpoint, body, result, headers...)
+	_, _, err := c.post(ctx, "/attempts/"+url.PathEscape(lease.AttemptID)+endpoint, body, result, headers...)
 	return err
 }
 
-func (c *NodeClient) post(ctx context.Context, path string, body, result any, headers ...func(*http.Request)) (int, error) {
+func (c *NodeClient) post(ctx context.Context, path string, body, result any, headers ...func(*http.Request)) (int, http.Header, error) {
 	timeout := 5 * time.Second
 	if strings.HasSuffix(path, "/model") {
 		timeout = 65 * time.Second
@@ -225,21 +237,21 @@ func (c *NodeClient) post(ctx context.Context, path string, body, result any, he
 	headers = append(headers, func(req *http.Request) {
 		req.Header.Set(modelmeter.AccountingHeader, "1")
 	})
-	status, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result, headers...)
+	status, responseHeaders, err := postGateway(ctx, &c.client, c.baseURL+c.nodePath+path, c.token, "", body, result, headers...)
 	if status == http.StatusNoContent && path != "/claim" {
-		return status, errors.New("unexpected empty Gateway response")
+		return status, responseHeaders, errors.New("unexpected empty Gateway response")
 	}
-	return status, err
+	return status, responseHeaders, err
 }
 
-func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any, headers ...func(*http.Request)) (int, error) {
+func postGateway(ctx context.Context, client *http.Client, endpoint, token, userID string, body, result any, headers ...func(*http.Request)) (int, http.Header, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return 0, fmt.Errorf("encode Gateway request: %w", err)
+		return 0, nil, fmt.Errorf("encode Gateway request: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	if userID != "" {
@@ -251,12 +263,12 @@ func postGateway(ctx context.Context, client *http.Client, endpoint, token, user
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	status := resp.StatusCode
 	if status == http.StatusNoContent {
-		return status, nil
+		return status, resp.Header, nil
 	}
 	if status != http.StatusOK {
 		var envelope struct {
@@ -268,15 +280,15 @@ func postGateway(ctx context.Context, client *http.Client, endpoint, token, user
 		if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&envelope) == nil && identifier.MatchString(envelope.Error.Code) {
 			code = envelope.Error.Code
 		}
-		return status, &APIError{Status: status, Code: code}
+		return status, resp.Header, &APIError{Status: status, Code: code}
 	}
 	if result == nil {
 		_, err := io.Copy(io.Discard, resp.Body)
-		return status, err
+		return status, resp.Header, err
 	}
 	decoder := json.NewDecoder(resp.Body)
 	if decoder.Decode(result) != nil || decoder.Decode(new(any)) != io.EOF {
-		return status, errors.New("invalid Gateway response")
+		return status, resp.Header, errors.New("invalid Gateway response")
 	}
-	return status, nil
+	return status, resp.Header, nil
 }

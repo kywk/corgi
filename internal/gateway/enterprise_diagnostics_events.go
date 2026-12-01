@@ -49,6 +49,7 @@ type enterpriseEvent struct {
 	Actor                *eventActor           `json:"actor,omitempty"`
 	CredentialID         string                `json:"credential_id,omitempty"`
 	ModelRoute           string                `json:"model_route,omitempty"`
+	ResourceID           string                `json:"resource_id,omitempty"`
 	DraftID              string                `json:"draft_id,omitempty"`
 	DraftVersion         int64                 `json:"draft_version,omitempty"`
 	ChangeReasonCode     string                `json:"change_reason_code,omitempty"`
@@ -74,7 +75,7 @@ const telemetryColumns = `
 	e.policy_version,e.decision_policy_version,e.agent_revision,e.assignment_revision,e.model_version,e.lease_version,e.duration_ms`
 
 const enterpriseEventColumns = `e.id,` + telemetryColumns + `,
-	e.actor_kind,e.actor_id,e.actor_role,e.credential_id,e.model_route,e.draft_id,e.draft_version,e.change_reason_code,
+	e.actor_kind,e.actor_id,e.actor_role,e.credential_id,e.model_route,e.resource_id,e.draft_id,e.draft_version,e.change_reason_code,
 	e.revision,e.previous_revision,e.restored_from_revision,e.retention_class,e.batch_id,e.cutoff_at,e.window_start_at,e.purged_count`
 
 func (op *operation) lifecycleAuditColumn() string {
@@ -99,7 +100,7 @@ func scanEnterpriseEvent(row scanner) (storedEvent, error) {
 	var lifecycle []byte
 	targets := append([]any{&e.sequence}, e.telemetryEvent.destinations()...)
 	err := row.Scan(append(targets, &actor.Kind, &actor.ID, &actor.Role,
-		&e.CredentialID, &e.ModelRoute, &e.DraftID, &e.DraftVersion, &e.ChangeReasonCode,
+		&e.CredentialID, &e.ModelRoute, &e.ResourceID, &e.DraftID, &e.DraftVersion, &e.ChangeReasonCode,
 		&e.Revision, &e.PreviousRevision, &e.RestoredFromRevision, &e.RetentionClass, &e.BatchID,
 		&e.CutoffAt, &e.WindowStartAt, &e.PurgedCount, &lifecycle)...)
 	if actor.Kind != "" && actor.ID != "" {
@@ -249,7 +250,7 @@ const eventScopePredicate = `($2='' OR e.project_id=$2) AND ($3='' OR e.workspac
 
 const eventKeywordPredicate = `($4='' OR EXISTS (
 	SELECT 1 FROM unnest(ARRAY[e.event_id::text,e.action,e.outcome,e.reason_code,e.project_id,e.workspace_id,
-		e.actor_id,e.agent_id,e.task_id,e.attempt_id,e.node_id,e.tool_id,e.request_id,e.credential_id,
+		e.actor_id,e.agent_id,e.resource_id,e.task_id,e.attempt_id,e.node_id,e.tool_id,e.request_id,e.credential_id,
 		e.model_id,e.model_route,e.draft_id,e.change_reason_code,e.batch_id]) AS field(value)
 	WHERE strpos(lower(field.value),lower($4))>0
 ))`

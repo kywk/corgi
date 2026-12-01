@@ -1,7 +1,7 @@
 import type {
-  AdminActor, AdminGrant, AdminRole, AdminScope, AdminSession, AgentCustomization, AgentLifecycleSettings, AgentPricing,
+  AdminActor, AdminGrant, AdminRequest, AdminRole, AdminScope, AdminSession, AgentLifecycleSettings, AgentPricing,
   CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
-  WorkspaceAgentAssignment,
+  WorkspaceAgentAssignment, WorkspaceAssignmentSettings,
 } from '../api';
 import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
@@ -174,10 +174,7 @@ export interface ReleaseInbox {
 
 export type ReleaseInboxRead = (query: AdminScope & { cursor?: string; view?: 'counts' }, signal: AbortSignal) => Promise<ReleaseInbox>;
 
-export interface AssignmentConfig {
-  allow_project_customization: boolean;
-  customization: AgentCustomization;
-}
+export type AssignmentConfig = WorkspaceAssignmentSettings;
 
 export type ReleaseConfig = CompanyReleaseSettings | AssignmentConfig;
 
@@ -300,6 +297,7 @@ export interface ReleaseVersions {
 }
 
 export interface Governance {
+  agentResourceRequest?: AdminRequest;
   versions: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: number; limit?: number }) => Promise<ReleaseVersions>;
   version: (target: ReleaseTarget, revision: number, linked: boolean, signal: AbortSignal) => Promise<ReleaseRevision>;
   drafts: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: string }) => Promise<ReleaseDrafts>;

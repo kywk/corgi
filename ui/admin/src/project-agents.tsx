@@ -1,15 +1,15 @@
 import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
-import type { AdminClient, Workspace, WorkspaceAgentAssignment } from './api';
+import type { AdminClient, AdminRequest, Workspace, WorkspaceAgentAssignment, WorkspaceAssignmentSettings } from './api';
 import { AssignmentSources } from './enterprise/agent-inspector';
 import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
 import type { EnterpriseResources, ScopedSession, ScopeWorkspace } from './enterprise/model';
 import { releaseTargetEnabled } from './enterprise/release-api';
 import { GovernedAssignments } from './enterprise/releases';
 import { useAccessRecovery } from './enterprise/scoped-client';
-import { AssignmentDelegationField, CustomizeAgentForm } from './assignment-form';
+import { WorkspaceAssignmentForm } from './assignment-form';
 import { CompanyAgentStatus } from './company-agents';
-import { AdminForm, field, Panel, ReadFeedback, useAdminRead } from './components';
+import { AdminForm, Panel, ReadFeedback, useAdminRead } from './components';
 import { agentTaskHistoryHref, projectHref, useRoute } from './routes';
 import type { AdminRoute } from './routes';
 
@@ -110,8 +110,9 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
     resource.reload();
   }
 
-  async function assign(agentId: string, allow: boolean) {
-    const saved = await client.assignCompanyAgent(projectId, workspaceId, agentId, allow);
+  async function assign(agentId: string, settings: WorkspaceAssignmentSettings) {
+    const saved = await client.assignCompanyAgent(projectId, workspaceId, agentId,
+      settings.allow_project_customization, settings.agent_resource_delegation);
     finish(editor?.kind === 'assign' ? `已分配「${saved.agent.name}」。` : `已儲存「${saved.agent.name}」的委派設定。`);
   }
 
@@ -123,15 +124,19 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
     {resource.error || (resource.loading && !resource.data) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="Agent 分配" /></div> : null}
     {message ? <p className="admin-table-feedback admin-success" role="status">{message}</p> : null}
     {editor ? <div className="ag-panel-body admin-inline-editor">
-      {editor.kind === 'assign' ? <AssignAgentForm client={client} assignments={resource.data ?? []} onSave={assign} onCancel={() => setEditor(undefined)} /> : null}
-      {editor.kind === 'delegation' ? <AdminForm title={`設定 ${editor.assignment.agent_id} 的委派`} submit="儲存委派設定" focusOnMount
-        onCancel={() => setEditor(undefined)} onSave={data => assign(editor.assignment.agent_id, data.has('allow_project_customization'))}>
-        <AssignmentDelegationField allow={editor.assignment.allow_project_customization} />
-      </AdminForm> : null}
-      {editor.kind === 'customize' ? <CustomizeAgentForm assignment={editor.assignment} onCancel={() => setEditor(undefined)} onSave={async customization => {
-        const saved = await client.customizeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id, customization);
-        finish(`已儲存「${saved.agent.name}」的專案自訂。`);
-      }} /> : null}
+      {editor.kind === 'assign' ? <AssignAgentForm client={client} project={projectId} workspace={workspaceId}
+        assignments={resource.data ?? []} onSave={assign} onCancel={() => setEditor(undefined)} /> : null}
+      {editor.kind === 'delegation' || editor.kind === 'customize' ? <WorkspaceAssignmentForm
+        title={editor.kind === 'delegation' ? `設定 ${editor.assignment.agent_id} 的委派` : `編輯 ${editor.assignment.agent_id} 的專案自訂`}
+        submit={editor.kind === 'delegation' ? '儲存委派設定' : '儲存專案自訂'}
+        mode={editor.kind === 'delegation' ? 'delegation' : 'customization'} request={client.request}
+        target={{ project: projectId, workspace: workspaceId, agent: editor.assignment.agent_id }}
+        agent={editor.assignment.agent} assignmentRevision={editor.assignment.revision} initial={editor.assignment}
+        onCancel={() => setEditor(undefined)} onSave={async settings => {
+          if (editor.kind === 'delegation') return assign(editor.assignment.agent_id, settings);
+          const saved = await client.customizeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id, settings.customization);
+          finish(`已儲存「${saved.agent.name}」的專案自訂。`);
+        }} /> : null}
       {editor.kind === 'revoke' ? <div className="admin-confirm">
         <AdminForm title="撤銷 Agent 分配" submit="確認撤銷分配" danger focusOnMount onCancel={() => setEditor(undefined)} onSave={async () => {
           await client.revokeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id);
@@ -160,18 +165,19 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
             <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${assignment.agent_id} 的分配`}
               onClick={() => open({ kind: 'revoke', assignment })}>撤銷分配</Button>
           </> : null}
-        </div><AssignmentSettings assignment={assignment} /></td>
+        </div><AssignmentSettings assignment={assignment} request={client.request} /></td>
       </tr>)}</tbody>
     </DataTable> : resource.data && !editor ? <EmptyState title="這個 Workspace 尚未分配 Agent"
       text={platformAdmin ? '從公司 Agent 目錄選擇要分配的項目。' : '請聯絡平台管理者以取得 Agent 分配。'} heading="h3" /> : null}
   </Panel>;
 }
 
-function AssignAgentForm({ client, assignments, onSave, onCancel }: {
-  client: AdminClient; assignments: WorkspaceAgentAssignment[];
-  onSave: (id: string, allow: boolean) => Promise<void>; onCancel: () => void;
+function AssignAgentForm({ client, project, workspace, assignments, onSave, onCancel }: {
+  client: AdminClient; project: string; workspace: string; assignments: WorkspaceAgentAssignment[];
+  onSave: (id: string, settings: WorkspaceAssignmentSettings) => Promise<void>; onCancel: () => void;
 }) {
   const catalog = useAdminRead(client.companyAgents);
+  const [selected, setSelected] = useState('');
   const assigned = new Set(assignments.map(assignment => assignment.agent_id));
   const candidates = catalog.data?.filter(agent => !assigned.has(agent.id));
   if (catalog.error || !candidates?.length) return <div className="ag-stack">
@@ -180,24 +186,25 @@ function AssignAgentForm({ client, assignments, onSave, onCancel }: {
     <div className="ag-actions"><Button onClick={onCancel}>取消</Button><a href="#company-agents">前往公司 Agent 目錄</a></div>
   </div>;
 
-  return <AdminForm title="新增 Workspace 分配" submit="儲存分配" focusOnMount
-    onCancel={onCancel} onSave={data => onSave(field(data, 'agent_id'), data.has('allow_project_customization'))}>
-    <Field label="公司 Agent" required>{control => <select {...control} name="agent_id" defaultValue="">
+  return <WorkspaceAssignmentForm title="新增 Workspace 分配" submit="儲存分配" mode="delegation"
+    request={client.request} target={{ project, workspace, agent: selected }} assignmentRevision={0}
+    agent={candidates.find(agent => agent.id === selected)} onCancel={onCancel} onSave={settings => onSave(selected, settings)}>
+    <Field label="公司 Agent" required>{control => <select {...control} name="agent_id" value={selected}
+      onChange={event => setSelected(event.currentTarget.value)}>
       <option value="" disabled>選擇公司 Agent</option>
       {candidates.map(agent => <option key={agent.id} value={agent.id}>
         {agent.name} · {agent.id}{agent.enabled ? '' : '（已停用）'}
       </option>)}
     </select>}</Field>
-    <AssignmentDelegationField />
-  </AdminForm>;
+  </WorkspaceAssignmentForm>;
 }
 
-function AssignmentSettings({ assignment }: { assignment: WorkspaceAgentAssignment }) {
+function AssignmentSettings({ assignment, request }: { assignment: WorkspaceAgentAssignment; request: AdminRequest }) {
   const { agent } = assignment;
   return <details className="admin-details admin-assignment-settings">
     <summary>檢視設定</summary>
     <p className="ag-hint">平台 Harness</p>
     <p className="agent-inspector-instructions">{agent.harness || '未設定'}</p>
-    <AssignmentSources assignment={assignment} />
+    <AssignmentSources assignment={assignment} request={request} />
   </details>;
 }

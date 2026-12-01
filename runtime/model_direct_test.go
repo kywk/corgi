@@ -224,7 +224,7 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 	})
 	assignment := Assignment{Lease: Lease{"attempt-1", 1}, TaskID: "task-1", ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
 		ModelRoute: ModelRouteNodeDirect, ExpiresAt: time.Now().Add(time.Minute), Input: json.RawMessage(`{}`)}
-	h := heartbeat{Agent: nodeIdentity{"node-1", "worker", ModelRouteNodeDirect}, HeartbeatIntervalSeconds: 1}
+	h := heartbeat{Agent: nodeHeartbeatAgent{nodeIdentity: nodeIdentity{"node-1", "worker", ModelRouteNodeDirect}}, HeartbeatIntervalSeconds: 1}
 	var mu sync.Mutex
 	var claimed, finished bool
 	var reserves, settles int

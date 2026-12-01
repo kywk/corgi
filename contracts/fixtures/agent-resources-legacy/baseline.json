@@ -1,0 +1,166 @@
+{
+  "company_agent": {
+    "id": "notes-summary",
+    "name": "筆記摘要",
+    "enabled": true,
+    "capability": "notes.summarize",
+    "model_id": "",
+    "model_route": "external",
+    "model_requests": 0,
+    "tools": ["notes.read"],
+    "harness": "依核准的流程摘要筆記。\n保留待辦事項。",
+    "skills": ["notes.format", "notes.review"],
+    "pricing": {"kind": "free", "amount_minor": 0, "currency": ""}
+  },
+  "assignment": {
+    "project_id": "notes-project",
+    "workspace_id": "qa",
+    "put": {"allow_project_customization": true},
+    "cases": {
+      "inherited": {
+        "patch": {"domain_instructions": "採用專案詞彙。", "skills": null},
+        "expected_effective_skills": ["notes.format", "notes.review"]
+      },
+      "explicit_zero": {
+        "patch": {"domain_instructions": "採用專案詞彙。", "skills": []},
+        "expected_effective_skills": []
+      },
+      "approved_subset": {
+        "patch": {"domain_instructions": "採用專案詞彙。", "skills": ["notes.format"]},
+        "expected_effective_skills": ["notes.format"]
+      }
+    },
+    "at_submit": {
+      "project_id": "notes-project",
+      "workspace_id": "qa",
+      "agent_id": "notes-summary",
+      "revision": 4,
+      "allow_project_customization": true,
+      "customization": {"domain_instructions": "採用專案詞彙。", "skills": ["notes.format"]},
+      "agent": {
+        "id": "notes-summary",
+        "revision": 1,
+        "name": "筆記摘要",
+        "enabled": true,
+        "capability": "notes.summarize",
+        "model_id": "",
+        "model_route": "external",
+        "model_requests": 0,
+        "tools": ["notes.read"],
+        "harness": "依核准的流程摘要筆記。\n保留待辦事項。",
+        "skills": ["notes.format", "notes.review"],
+        "pricing": {"kind": "free", "amount_minor": 0, "currency": ""}
+      }
+    }
+  },
+  "task": {
+    "submit": {
+      "workspace_id": "qa",
+      "agent_id": "notes-summary",
+      "input": {"note_id": "welcome"},
+      "idempotency_key": "notes-legacy-1"
+    },
+    "agent_snapshot": {
+      "agent_id": "notes-summary",
+      "agent_revision": 1,
+      "assignment_revision": 4,
+      "policy_version": 1,
+      "capability": "notes.summarize",
+      "model_id": "",
+      "model_route": "external",
+      "model_requests": 0,
+      "tools": ["notes.read"],
+      "harness": "依核准的流程摘要筆記。\n保留待辦事項。",
+      "domain_instructions": "採用專案詞彙。",
+      "skills": ["notes.format"],
+      "pricing": {"kind": "free", "amount_minor": 0, "currency": ""}
+    },
+    "after_submit": {
+      "company_agent_patch": {"harness": "列出決議與負責人。"},
+      "assignment_patch": {"domain_instructions": "採用新版詞彙。", "skills": []}
+    }
+  },
+  "node": {
+    "provision": {
+      "id": "notes-worker",
+      "name": "筆記工作節點",
+      "kind": "worker",
+      "mode": "self_managed",
+      "model_route": "external",
+      "capacity": 1,
+      "pool_id": "local",
+      "project_ids": ["notes-project"],
+      "workspace_ids": ["qa"]
+    },
+    "registration": {
+      "agent": {
+        "node_id": "notes-worker",
+        "name": "筆記工作節點",
+        "kind": "worker",
+        "mode": "self_managed",
+        "model_route": "external",
+        "pool_id": "local",
+        "capabilities": ["notes.summarize"],
+        "ready_model_ids": [],
+        "status": "online",
+        "available_slots": 1,
+        "last_heartbeat_at": "2026-11-30T05:00:00Z"
+      },
+      "assignments": [],
+      "heartbeat_interval_seconds": 10,
+      "lease_ttl_seconds": 30
+    },
+    "claim": {
+      "assignment": {
+        "task_id": "task-1",
+        "attempt_id": "attempt-1",
+        "lease_version": 1,
+        "expires_at": "2026-11-30T05:00:30Z",
+        "project_id": "notes-project",
+        "workspace_id": "qa",
+        "user_id": "user-1",
+        "agent_id": "notes-summary",
+        "capability": "notes.summarize",
+        "input": {"note_id": "welcome"},
+        "background": "整理團隊筆記",
+        "tools": ["notes.read"],
+        "policy_version": 1,
+        "cancel_requested": false,
+        "model_route": "external",
+        "harness": "依核准的流程摘要筆記。\n保留待辦事項。",
+        "domain_instructions": "採用專案詞彙。",
+        "skills": ["notes.format"]
+      }
+    }
+  },
+  "stdio": {
+    "check_in": {"status": "ready", "node_id": "notes-worker", "contract_version": 1},
+    "claim": {
+      "status": "assigned",
+      "assignment": {
+        "task_id": "task-1",
+        "attempt_id": "attempt-1",
+        "expires_at": "2026-11-30T05:00:30Z",
+        "project_id": "notes-project",
+        "workspace_id": "qa",
+        "agent_id": "notes-summary",
+        "capability": "notes.summarize",
+        "input": {"note_id": "welcome"},
+        "background": "整理團隊筆記",
+        "harness": "依核准的流程摘要筆記。\n保留待辦事項。",
+        "domain_instructions": "採用專案詞彙。",
+        "skills": ["notes.format"],
+        "tools": [{
+          "tool_id": "notes.read",
+          "description": "讀取一則筆記",
+          "input_schema": {
+            "type": "object",
+            "properties": {"note_id": {"type": "string"}},
+            "required": ["note_id"],
+            "additionalProperties": false
+          }
+        }]
+      }
+    }
+  }
+}
