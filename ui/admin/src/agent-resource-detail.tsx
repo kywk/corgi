@@ -87,18 +87,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           { label: '版本與管理', icon: 'audit', href: href(undefined, before), current: !revision && !policyView },
           ...(readPolicy ? [{ label: '適用 Project', icon: 'shield' as const, href: policyHref, current: policyView }] : []),
         ]} />
-        {!revision ? <>
-          {item.description ? <p className="resource-preserve">{item.description}</p> : null}
-          {!policyView ? <dl className="resource-facts">
-            <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div>
-            <div><dt>最新發布</dt><dd>{item.latest_revision > 0 ? <a className="resource-action-link" href={href(item.latest_revision, before)}>
-              v{item.latest_revision}
-            </a> : '尚未發布'}</dd></div>
-            <div><dt>建立時間</dt><dd><DateTime value={item.created_at} /></dd></div>
-            {item.archive ? <div><dt>封存紀錄</dt><dd><DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
-              {' · '}<code>{item.archive.change_reason_code}</code></dd></div> : null}
-          </dl> : null}
-        </> : null}
+        {!revision && !policyView && item.description ? <p className="resource-preserve">{item.description}</p> : null}
       </> : null}
     </header>
     <ResourceReadFeedback read={resource} label="資源" />
@@ -123,7 +112,13 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
       </> : null}
     </> : null}
     {item && !revision && !policyView ? <>
-      {canReadUsage ? <ResourceUsage api={operations} versionHref={selected => href(selected, before)} /> : null}
+      <dl className="resource-facts">
+        {projectId ? <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div> : null}
+        <div><dt>最新發布</dt><dd>{item.latest_revision ? <a className="resource-action-link" href={href(item.latest_revision, before)}>v{item.latest_revision}</a> : '尚未發布'}</dd></div>
+        <div><dt>建立時間</dt><dd><DateTime value={item.created_at} /></dd></div>
+      </dl>
+      {item.archive ? <p className="ag-hint">封存於 <DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
+        {' · '}<code>{item.archive.change_reason_code}</code></p> : null}
       {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
         reviewExclusions={reviewExclusions}
         fresh={!resource.loading && !resource.failure}
@@ -164,6 +159,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           </a> : null}
         </nav> : null}
       </Panel>
+      {canReadUsage ? <ResourceUsage api={operations} versionHref={selected => href(selected, before)} /> : null}
     </> : null}
   </article>;
 }
@@ -192,7 +188,7 @@ function VersionOperations({ library, request, resource, version, projectId, gra
 
   return <>
     {canUpgrade ? <ResourceUpgrade library={library} api={api} version={version} usage={usage} fresh={fresh} canSelect={canSelect} />
-      : <ResourceUsagePanel usage={usage} revision={version.revision} />}
+      : <ResourceUsagePanel usage={usage} />}
     {namedManager && version.status === 'published' ? <ResourceRevoke api={api} version={version} projectId={projectId}
       usageTotal={usage.read.data?.total} disabled={!fresh || !usage.fresh} reload={reload}
       onRevoked={saved => { usage.read.reload(); onRevoked(saved); }} /> : null}

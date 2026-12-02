@@ -43,6 +43,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   const focusAfterEdit = useRef<HTMLHeadingElement>(null);
   const attachmentHeading = useRef<HTMLHeadingElement>(null);
   const archiveButtonId = useId();
+  const editButtonId = useId();
   const { busy, failure, reset, run } = useAdminAction();
   const publishKey = useResourceOperationKey();
   const active = resource.status === 'active';
@@ -72,7 +73,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
 
   function closeEditor() {
     setEditor(undefined);
-    focusAfterEdit.current?.focus();
+    requestAnimationFrame(() => (document.getElementById(editButtonId) ?? focusAfterEdit.current)?.focus());
   }
 
   function openEditor(field?: string) {
@@ -133,8 +134,21 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
     });
   }
 
+  const empty = draftRead.data === null && !draftRead.loading && !draftRead.failure && !editor && !failure;
+  const editAction = !archiving && canEdit && (draft || draftRead.data === null) ?
+    <Button id={editButtonId} variant={draft ? 'secondary' : 'primary'}
+      disabled={busy || mustReload || !draft && baseRevision > 0 && !base.data?.settings} onClick={() => openEditor()}>
+      {draft ? '編輯草稿' : '建立下一版草稿'}
+    </Button> : null;
+  const archiveAction = <Button id={archiveButtonId} variant="danger-outline" disabled={!fresh || busy}
+    onClick={() => setArchiving(true)}>封存資源</Button>;
+
   return <>
-    <Panel heading="h3" title="草稿" headingRef={focusAfterEdit}>
+    {empty && active && !archiving ? <div className="ag-actions">
+      {editAction}{archiveAction}
+      {editsPackage && !named ? <p className="ag-hint">請使用具名企業帳號編輯、上傳或發布套件草稿。</p> : null}
+    </div> : null}
+    {!empty ? <Panel heading="h3" title="草稿" headingRef={focusAfterEdit}>
       <div className="ag-stack">
         <ResourceReadFeedback read={draftRead} label="資源草稿" />
         {draft ? <>
@@ -155,7 +169,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
             <ResourceReadFeedback read={base} label="基準版本" />
             <ResourceContent settings={draft.settings} base={base.data?.settings} baseLabel={'目前 v' + baseRevision} nextLabel="草稿" />
           </> : null}
-        </> : draftRead.data === null ? <p className="ag-hint">目前沒有開啟的草稿。</p> : null}
+        </> : null}
 
         {editor ? <ResourceEditor settings={editor.settings} kind={resource.kind} initialField={editor.field}
           title={editor.expected ? '編輯草稿' : '建立下一版草稿'} locked={!canEdit}
@@ -211,15 +225,11 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
               onClick={() => check(draft)}>{preflight ? '重新預檢' : '執行預檢'}</Button> : null}
           </div> : null}
           {busy ? <p className="ag-hint" role="status">正在送出操作…</p> : null}
-          {!archiving && canEdit && (draft || draftRead.data === null && (!baseRevision || base.data?.settings)) ? <div className="ag-actions">
-            <Button variant={!draft ? 'primary' : 'secondary'} disabled={busy || mustReload} onClick={() => openEditor()}>
-              {draft ? '編輯草稿' : '建立下一版草稿'}
-            </Button>
-          </div> : null}
+          {editAction ? <div className="ag-actions">{editAction}</div> : null}
         </> : null}
       </div>
-    </Panel>
-    {active && !editor ? <div className="resource-archive">
+    </Panel> : null}
+    {active && !editor && (archiving || !empty) ? <div className="resource-archive">
       {archiving ? <ArchiveForm api={api} resource={resource} onCancel={() => {
         setArchiving(false);
         requestAnimationFrame(() => document.getElementById(archiveButtonId)?.focus());
@@ -228,8 +238,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
         setArchiving(false);
         focusAfterEdit.current?.focus();
         archived(saved);
-      }} /> : <Button id={archiveButtonId} variant="danger-outline" disabled={!fresh || busy}
-        onClick={() => setArchiving(true)}>封存資源</Button>}
+      }} /> : archiveAction}
     </div> : null}
   </>;
 }
