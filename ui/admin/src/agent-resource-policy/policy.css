@@ -17,6 +17,42 @@
 .policy-panel-padding { padding: 12px 16px; }
 .policy-read-feedback > :not(:empty) { margin: 0 16px 12px; }
 .policy-baseline { display: grid; gap: 8px; padding-block: 4px 12px; border-block-end: 1px solid var(--line); }
+.policy-scope-header, .policy-scope-default, .policy-scope-filters, .policy-scope-save-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.policy-scope-header, .policy-scope-filters, .policy-scope-save, .policy-scope-note, .policy-scope > .policy-facts,
+.policy-scope > .policy-inline { padding: 12px 16px; }
+.policy-scope-header { align-items: center; justify-content: space-between; border-block-end: 1px solid var(--line); }
+.policy-scope-default { align-items: center; }
+.policy-scope-default h3 { margin: 0; font-size: 1rem; }
+.policy-scope-filters, .policy-scope-save-fields { align-items: end; }
+.policy-scope-filters > :first-child { flex: 0 1 20rem; min-inline-size: 10rem; }
+.policy-scope-filters > :last-child { flex: 0 1 12rem; }
+.policy-scope-table .ag-table :is(th, td) { padding-block: 8px; vertical-align: middle; }
+.policy-scope-table .ag-table th:first-child { inline-size: 52%; }
+.policy-scope-table .ag-table th:nth-child(2) { inline-size: 29%; }
+.policy-scope :is(.policy-scope-default, .policy-scope-table) select.ag-input {
+  inline-size: auto;
+  max-inline-size: 100%;
+  min-block-size: var(--admin-compact-height);
+}
+.policy-scope-changed { background: var(--subtle); }
+.policy-current { display: block; color: var(--muted); font-size: var(--admin-caption); }
+.policy-scope-table .policy-current { margin-block-start: 3px; }
+.policy-scope-save { display: grid; gap: 8px; border-block-start: 1px solid var(--line); }
+.policy-scope-save-fields > .ag-field { flex: 0 1 24rem; }
+.policy-scope-table .policy-facts { font-weight: 400; }
+.policy-emergency-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px 12px; }
+.policy-emergency-actions details[open] { flex-basis: 100%; }
+.policy-emergency-actions summary {
+  min-block-size: var(--admin-compact-height);
+  padding-block: 7px;
+  color: var(--blue);
+  font-size: var(--admin-caption);
+  cursor: pointer;
+}
 .policy-facts dt, .policy-impact-counts dt { color: var(--muted); font-size: var(--admin-caption); }
 .policy-facts dd, .policy-impact-counts dd { margin: 0; }
 .policy-facts { gap: 8px 20px; }

@@ -74,9 +74,10 @@ def wait_for_api(page, base, method, path):
 
 def read_response(response):
     payload = response.json() if "application/json" in response.headers.get("content-type", "") else {}
+    error = payload.get("error", {})
     assert response.status == 200, (
         f"{response.request.method} {urlsplit(response.url).path}: "
-        f"HTTP {response.status} ({payload.get('error', {}).get('code', 'unknown error')})"
+        f"HTTP {response.status} ({error.get('code', 'unknown error')}, {error.get('details', {}).get('field', '')})"
     )
     return payload
 
@@ -98,25 +99,43 @@ def capture(page, landmark, evidence, label):
         page.screenshot(path=evidence / f"{label}-{width}.png", animations="disabled")
 
 
-def publish_policy(author, reviewer, base, resource_id, name, overrides, *, actors, evidence=None):
+def publish_policy(author, reviewer, base, resource_id, name, overrides, *, actors, evidence=None, advanced=False):
     path = f"{RESOURCE_LIBRARY}/{resource_id}/policy"
     nav = author.get_by_role("navigation", name="主要導覽", exact=True)
     press(link(nav, "Harness 與 Skill"))
     library = author.get_by_role("table", name="Harness 與 Skill 資源", exact=True)
     press(link(library, name))
     press(link(author, "適用 Project"))
-    scope = author.get_by_role("region", name="適用 Project", exact=True)
+    scope = author.get_by_role("region", name="預設規則", exact=True)
     expect(scope.get_by_text("尚未發布政策", exact=True)).to_be_visible()
-    press(button(author, "建立政策草稿"))
-    form = author.get_by_role("form", name="編輯政策草稿", exact=True)
-    baseline = form.get_by_role("group", name="平台基準", exact=True)
-    expect(baseline.get_by_role("radio", name=re.compile(r"^不開放"))).to_be_checked()
-    for project_id, project_name, state, pin in overrides:
-        form.get_by_label("選擇 Project", exact=True).select_option(project_id)
-        press(button(form, "新增例外"))
-        rule = form.get_by_role("group", name=f"{project_name} 的規則", exact=True)
-        rule.get_by_role("radio", name=re.compile(r"^" + RULE_LABELS[state])).check()
-        rule.get_by_role("combobox", name="固定資源版本", exact=True).select_option(str(pin))
+    default = scope.get_by_role("combobox", name="預設開放方式", exact=True)
+    expect(default).to_have_value("blocked")
+    if advanced:
+        press(button(scope, "進階設定"))
+        form = author.get_by_role("form", name="編輯政策草稿", exact=True)
+        for project_id, project_name, state, pin in overrides:
+            form.get_by_label("選擇 Project", exact=True).select_option(project_id)
+            press(button(form, "新增例外"))
+            rule = form.get_by_role("group", name=f"{project_name} 的規則", exact=True)
+            rule.get_by_role("radio", name=re.compile(r"^" + RULE_LABELS[state])).check()
+            rule.get_by_role("combobox", name="固定資源版本", exact=True).select_option(str(pin))
+    else:
+        form = scope.get_by_role("form", name="儲存 Project 開放範圍", exact=True)
+        default.select_option("default_on")
+        expect(form).to_be_visible()
+        inherited = resource_row(scope.get_by_role("table", name="可見 Project 設定範圍"), overrides[0][1])
+        expect(inherited.get_by_role("cell", name="v2", exact=True)).to_be_visible()
+        press(button(form, "取消變更"))
+        expect(default).to_have_value("blocked")
+        expect(form).to_have_count(0)
+        for _, project_name, state, pin in overrides:
+            choice = scope.get_by_role("combobox", name=f"開放方式 · {project_name}", exact=True)
+            expect(choice).to_have_value("inherit")
+            choice.select_option(state)
+            scope.get_by_role("combobox", name=f"固定資源版本 · {project_name}", exact=True).select_option(str(pin))
+        assert call(author.context, base, "GET", path + "/draft", status=404)["error"]["code"] == "not_found"
+        if evidence:
+            capture(author, scope, evidence, "scope-edit")
 
     textbox(form, "變更原因代碼").fill("p5_policy_scope")
     draft = submit(author, base, "PUT", path + "/draft", button(form, "儲存政策草稿"))
@@ -150,7 +169,7 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
         preflight["draft_version"], preflight["preflight_id"], preflight["preflight_digest"],
     )
 
-    press(button(scope, "重新整理政策"))
+    press(button(author, "重新整理草稿"))
     published = submit(author, base, "POST", path + "/publish", button(author, "發布已核准政策"))
     assert published["revision"] == 1 and published["published_by"]["id"] == actors[0]
     assert published["review"]["actor"]["id"] == actors[1]
@@ -174,15 +193,17 @@ def verify_platform_scope(author, project_name, other_name, harness_name, other_
     scope = author.get_by_role("table", name="可見 Project 設定範圍", exact=True)
     required = resource_row(scope, project_name)
     optional = resource_row(scope, other_name)
-    expect(required.get_by_role("cell", name="強制啟用 資源 v1", exact=True)).to_be_visible()
-    expect(optional.get_by_role("cell", name="可選用 資源 v2", exact=True)).to_be_visible()
+    expect(required.get_by_role("combobox", name=f"開放方式 · {project_name}", exact=True)).to_have_value("required")
+    expect(required.get_by_role("combobox", name=f"固定資源版本 · {project_name}", exact=True)).to_have_value("1")
+    expect(optional.get_by_role("combobox", name=f"開放方式 · {other_name}", exact=True)).to_have_value("optional")
+    expect(optional.get_by_role("combobox", name=f"固定資源版本 · {other_name}", exact=True)).to_have_value("2")
 
-    author.get_by_label("政策狀態", exact=True).select_option("required")
+    author.get_by_label("已發布的開放方式", exact=True).select_option("required")
     expect(required).to_be_visible()
     expect(optional).to_have_count(0)
     capture(author, required, evidence, "platform-required")
 
-    author.get_by_label("政策狀態", exact=True).select_option("")
+    author.get_by_label("已發布的開放方式", exact=True).select_option("")
     author.get_by_role("searchbox", name="找 Project", exact=True).fill(other_name)
     expect(required).to_have_count(0)
     press(link(scope, other_name))
@@ -312,7 +333,7 @@ def run(browser, base, run_id, project, evidence):
             verify_platform_scope(author, project_name, other_name, harness_name, other_resource, evidence)
             publish_policy(author, reviewer, base, skill_id, skill_name, [
                 (project, project_name, "optional", 1),
-            ], actors=actors)
+            ], actors=actors, advanced=True)
             verify_project(manager, base, project, other, other_name, (harness_id, harness_name), (skill_id, skill_name),
                            own_resource, other_resource, evidence)
             assert all(not request.header_value("authorization") for request in tuple(admin_requests)), (
