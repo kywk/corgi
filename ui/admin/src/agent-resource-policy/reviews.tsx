@@ -1,53 +1,9 @@
 import { useCallback, useId, useState } from 'react';
-import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
+import { Button, DataTable, EmptyState, StatusBadge } from '@agent-gateway/ui';
 import { DateTime, Panel, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
-import { agentResourcesHref } from '../routes';
-import type { PolicyImpact, PolicyPreflight, PolicyRules, ResourcePolicyAPI } from './api';
-import { PolicyProblems, PolicyReadFeedback, RuleSummary, policyReason, stateLabels } from './presentation';
-
-export function ProjectPolicyScope({ settings, projects, revision }: {
-  settings: PolicyRules; revision: number; projects: ReturnType<typeof useAdminRead<ProjectOption[]>>;
-}) {
-  const [filter, setFilter] = useState('');
-  const [states, setStates] = useState('');
-  const byProject = new Map(settings.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const names = new Map((projects.failure ? [] : projects.data ?? []).map(project => [project.id, project]));
-  const known = new Map(names);
-  for (const id of byProject.keys()) if (!known.has(id)) known.set(id, { id, name: id });
-  const term = filter.trim().toLocaleLowerCase('zh-TW');
-  const items = Array.from(known.values()).filter(({ id, name }) => {
-    const rule = byProject.get(id) ?? settings.baseline;
-    return (!term || name.toLocaleLowerCase('zh-TW').includes(term)) && (!states || rule.state === states);
-  });
-  return <>
-    <div className="policy-baseline">
-      <div className="policy-inline"><h4>所有 Project 的基準</h4>
-        <StatusBadge tone={revision ? 'success' : 'neutral'}>{revision ? `生效政策 v${revision}` : '尚未發布政策'}</StatusBadge></div>
-      <RuleSummary rule={settings.baseline} />
-    </div>
-    <PolicyReadFeedback read={projects} label="可見 Project" />
-    {known.size ? <>
-      <search className="policy-fields" aria-label="篩選 Project 適用規則">
-        <Field label="找 Project">{control => <input {...control} name="filter" type="search" value={filter}
-          onChange={event => setFilter(event.currentTarget.value)} />}</Field>
-        <Field label="政策狀態">{control => <select {...control} name="state" value={states} onChange={event => setStates(event.currentTarget.value)}>
-          <option value="">全部狀態</option>
-          {Object.entries(stateLabels).map(([state, label]) => <option key={state} value={state}>{label}</option>)}
-        </select>}</Field>
-      </search>
-      {items.length ? <DataTable className="policy-table policy-scroll-rows" caption="可見 Project 設定範圍">
-        <thead><tr><th scope="col">Project</th><th scope="col">政策來源</th><th scope="col">設定規則</th></tr></thead>
-        <tbody>{items.map(({ id, name }) => <tr key={id}>
-          <th scope="row">{names.has(id) ?
-            <a className="admin-row-link" href={agentResourcesHref(id)}>{name}</a> : name}</th>
-          <td>{byProject.has(id) ? 'Project 例外' : '平台基準'}</td>
-          <td><RuleSummary rule={byProject.get(id) ?? settings.baseline} /></td>
-        </tr>)}</tbody>
-      </DataTable> : <p className="ag-hint">沒有符合條件的 Project。</p>}
-    </> : projects.data ? <p className="ag-hint">此身分目前看不到個別 Project。</p> : null}
-  </>;
-}
+import type { PolicyImpact, PolicyPreflight, ResourcePolicyAPI } from './api';
+import { PolicyProblems, PolicyReadFeedback, RuleSummary, policyReason } from './presentation';
 
 const impactLabels: Record<keyof PolicyImpact, string> = {
   added: '新增', removed: '移除', required: '強制', conflicts: '衝突', stale_configurations: '待更新設定',

@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react';
+import type { Ref } from 'react';
 import { Button, Field } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField } from '../components';
 import type { ResourceOption } from '../agent-resource-reads';
@@ -63,8 +64,9 @@ function writeRule(rule: RuleFields, versions: ResourceOption[]): PolicyRule {
   };
 }
 
-export function PolicyDraftForm({ settings, reason, projects, versions, disabled, onSave, onCancel }: {
+export function PolicyDraftForm({ settings, reason, projects, versions, headingRef, disabled, onSave, onCancel }: {
   settings: PolicyRules; reason?: string; projects: ProjectOption[]; versions: ResourceOption[]; disabled: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
   onSave: (settings: PolicyRules, reason: string) => void; onCancel: () => void;
 }) {
   const formId = useId();
@@ -110,7 +112,7 @@ export function PolicyDraftForm({ settings, reason, projects, versions, disabled
       requestAnimationFrame(() => errorRef.current?.focus());
     }
   }}>
-    <h3 id={formId}>編輯政策草稿</h3>
+    <h3 id={formId} ref={headingRef} tabIndex={-1}>編輯政策草稿</h3>
     {error ? <p ref={errorRef} tabIndex={-1} className="ag-field-error" role="alert">{error}</p> : null}
     <fieldset className="policy-form-body" disabled={disabled} aria-labelledby={formId} onChange={() => setError(undefined)}>
       <RuleFieldsEditor label="平台基準" value={baseline} onChange={setBaseline} versions={versions} />

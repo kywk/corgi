@@ -11,7 +11,8 @@ import { policyNeedsReload, policyUnavailable, readPolicyProjects, resourcePolic
 import type { EmergencyDisable, PolicyDraft, PolicyRules, PublishedPolicy, ResourcePolicyAPI } from './api';
 import { PolicyFailure, PolicyReadFeedback, RuleSummary } from './presentation';
 import { PolicyDraftForm } from './rule-editor';
-import { PolicyHistory, PreflightImpact, ProjectPolicyScope } from './reviews';
+import { PolicyHistory, PreflightImpact } from './reviews';
+import { changedPolicyScope, ProjectPolicyScope } from './scope';
 import { EmergencyDisableAction, EmergencyProgress } from './emergency';
 import { agentResourcesHref, useRoute } from '../routes';
 import './policy.css';
@@ -26,18 +27,46 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
   const available = Boolean(published.data && !published.failure);
   const draft = useAdminRead(api.draft, undefined, namedManager && available);
   const projects = useAdminRead(useCallback(signal => readPolicyProjects(request, signal), [request]), undefined, available);
+  const versions = useAdminRead(useCallback(signal => readResourceVersions(request, undefined, id, signal),
+    [request, id]), undefined, namedManager && available && resource.status === 'active');
   const { query } = useRoute();
   const watchDisable = query.get('disable_id') ?? '';
   const [emergency, setEmergency] = useState<EmergencyDisable>();
   const [message, setMessage] = useState('');
   const [historyEpoch, setHistoryEpoch] = useState(0);
+  const [edits, setEdits] = useState<PolicyRules>();
+  const [advanced, setAdvanced] = useState(false);
   const draftHeading = useRef<HTMLHeadingElement>(null);
+  const advancedHeading = useRef<HTMLHeadingElement>(null);
+  const action = useAdminAction();
   const policy = published.data;
-  const fresh = !published.loading && !published.failure && !draft.loading && !draft.failure;
+  const saved = draft.data;
+  const original = saved?.settings ?? policy?.settings;
+  const staleDraft = Boolean(saved && saved.base_revision !== policy?.revision);
+  const needsReload = staleDraft || policyNeedsReload(action.failure);
+  const locked = action.busy || needsReload || published.loading || draft.loading || !!draft.failure || resource.status !== 'active';
+  const canEdit = namedManager && saved !== undefined && resource.status === 'active' && Boolean(versions.data && !versions.failure);
+  const pending = canEdit && Boolean(edits);
 
   function reload() {
+    action.reset();
+    setEdits(undefined);
+    setAdvanced(false);
     published.reload();
     draft.reload();
+    versions.reload();
+  }
+
+  function save(settings: PolicyRules, reason: string) {
+    if (locked || !policy || !canEdit) return;
+    void action.run(async () => {
+      const updated = await api.save(saved ?? { base_revision: policy.revision, draft_version: 0 }, settings, reason);
+      draft.replace(updated);
+      setEdits(undefined);
+      setAdvanced(false);
+      setMessage('已儲存政策草稿。請執行預檢後交由另一位管理者覆核。');
+      requestAnimationFrame(() => draftHeading.current?.focus());
+    });
   }
 
   function watchEmergency(disableId: string) {
@@ -47,63 +76,78 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
   if (policyUnavailable(published.failure)) return <p className="ag-hint">目前的 Gateway 尚未提供資源適用政策。</p>;
   return <div className="policy-workspace">
     <PolicyReadFeedback read={published} label="目前政策" />
-    {policy && !published.failure ? <>
-      <Panel title="適用 Project" heading="h3" actions={<div className="ag-actions">
-        {namedManager && draft.data !== undefined && !draft.failure ?
-          <Button compact variant="primary" onClick={() => draftHeading.current?.focus()}>前往草稿與發布</Button> : null}
-        <Button compact disabled={published.loading || draft.loading} onClick={reload}>重新整理政策</Button>
-      </div>}>
-        <div className="ag-stack">
-          <ProjectPolicyScope settings={policy.settings} projects={projects} revision={policy.revision} />
-          {!policy.revision ? <p className="ag-hint">新資源的基準為不開放。尚未遷移的 Project 沿用既有委派設定。</p> : null}
-        </div>
-      </Panel>
-      {manage && !namedManager ? <p className="ag-hint">使用具名平台管理者帳號登入後即可管理政策草稿與緊急封鎖。</p> : null}
+    {policy && original && !published.failure ? <>
+      {!saved && !pending && !advanced ? <div className="ag-actions"><Button compact variant="quiet"
+        disabled={published.loading || draft.loading} onClick={reload}>重新整理政策</Button></div> : null}
+      <ProjectPolicyScope policy={policy} settings={pending ? edits! : original} projects={projects} readOnly={manage && !namedManager}
+        edit={canEdit ? {
+          original, versions: versions.data!, pending, disabled: locked || advanced || versions.loading, failure: action.failure,
+          onChange: settings => {
+            action.reset();
+            setMessage('');
+            const changes = changedPolicyScope(original, settings);
+            setEdits(changes.baseline || changes.ids.length ? settings : undefined);
+          },
+          onSave: reason => { if (edits) save(edits, reason); },
+          onCancel: () => { setEdits(undefined); if (!needsReload) action.reset(); },
+          onReload: needsReload ? reload : undefined,
+          onAdvanced: () => {
+            action.reset();
+            setAdvanced(true);
+            requestAnimationFrame(() => advancedHeading.current?.focus());
+          },
+        } : undefined} />
       {namedManager ? <>
         <PolicyReadFeedback read={draft} label="政策草稿" />
-        {draft.data !== undefined && !draft.failure ? <DraftWorkspace key={draft.data?.draft_version ?? `new-${policy.revision}`}
-          request={request} api={api} resource={resource} draft={draft.data} policy={policy} actor={actor!}
-          heading={draftHeading} disabled={!fresh || resource.status !== 'active'} projects={projects} reload={reload}
+        <PolicyReadFeedback read={versions} label="可用資源版本" />
+        {message ? <p className="admin-success" role="status">{message}</p> : null}
+        {!pending ? <PolicyFailure failure={action.failure} reload={needsReload ? reload : undefined} /> : null}
+        {staleDraft && !action.failure ? <Notice message="草稿的基準版已更新。請重新載入目前政策與草稿。" retry={reload} /> : null}
+        {advanced && canEdit && !draft.failure ? <section className="ag-panel ag-panel-body" aria-label="進階設定">
+          <PolicyDraftForm settings={original} reason={saved?.reason} headingRef={advancedHeading}
+            projects={projects.failure ? [] : projects.data ?? []} versions={versions.data!} disabled={locked || versions.loading}
+            onSave={save} onCancel={() => { if (!needsReload) action.reset(); setAdvanced(false); }} />
+        </section> : null}
+        {saved && !advanced && !pending ? <DraftWorkspace api={api} draft={saved} policy={policy} actor={actor!} action={action}
+          heading={draftHeading} disabled={locked} projects={projects.data ?? []} reload={reload}
           onPublished={saved => {
             published.replace(saved);
             draft.replace(null);
             setHistoryEpoch(epoch => epoch + 1);
             setMessage(`已發布政策 v${saved.revision}。新送件將使用生效政策。`);
-            reload();
           }} onDraftUpdated={(text) => { setMessage(text); draft.reload(); }} /> : null}
       </> : null}
-      <PolicyHistory key={historyEpoch} api={api} projects={projects.data ?? []} />
-      <Panel title="緊急封鎖" heading="h3"
-        actions={namedManager ? <EmergencyDisableAction api={api} name={resource.name} enabled={!published.loading} projects={projects.data ?? []}
+      {policy.revision ? <PolicyHistory key={historyEpoch} api={api} projects={projects.data ?? []} /> : null}
+      <div className="policy-emergency-actions">
+        {namedManager ? <EmergencyDisableAction api={api} name={resource.name}
+          enabled={!published.loading && !action.busy && !pending && !advanced} projects={projects.data ?? []}
           onDisabled={saved => {
             setEmergency(saved);
             watchEmergency(saved.disable_id);
             setMessage('已送出緊急封鎖。各任務的處置狀態由 Gateway 回報。');
             reload();
-          }} /> : undefined}>
-        <EmergencyProgress key={watchDisable} api={api} lookupId={isIdentifier(watchDisable) ? watchDisable : ''}
-          receipt={emergency?.disable_id === watchDisable ? emergency : undefined} projects={projects.data ?? []} onLookup={watchEmergency} />
-      </Panel>
+          }} /> : null}
+        <details key={watchDisable} open={isIdentifier(watchDisable) || undefined}>
+          <summary>查詢封鎖進度</summary>
+          <div className="ag-panel ag-panel-body">
+            <EmergencyProgress api={api} lookupId={isIdentifier(watchDisable) ? watchDisable : ''}
+              receipt={emergency?.disable_id === watchDisable ? emergency : undefined} projects={projects.data ?? []} onLookup={watchEmergency} />
+          </div>
+        </details>
+      </div>
     </> : null}
-    {message && available ? <p className="admin-success" role="status">{message}</p> : null}
   </div>;
 }
 
-function DraftWorkspace({ request, api, resource, draft, policy, actor, heading, disabled, projects, reload, onDraftUpdated, onPublished }: {
-  request: AdminRequest; api: ResourcePolicyAPI; resource: AgentResource; draft: PolicyDraft | null; policy: PublishedPolicy;
-  actor: AdminActor; heading: RefObject<HTMLHeadingElement | null>; disabled: boolean; projects: ReturnType<typeof useAdminRead<ProjectOption[]>>;
+function DraftWorkspace({ api, draft, policy, actor, action, heading, disabled, projects, reload, onDraftUpdated, onPublished }: {
+  api: ResourcePolicyAPI; draft: PolicyDraft; policy: PublishedPolicy; action: ReturnType<typeof useAdminAction>;
+  actor: AdminActor; heading: RefObject<HTMLHeadingElement | null>; disabled: boolean; projects: ProjectOption[];
   reload: () => void; onDraftUpdated: (message: string) => void; onPublished: (policy: PublishedPolicy) => void;
 }) {
-  const [editing, setEditing] = useState(false);
-  const action = useAdminAction();
   const key = useResourceOperationKey();
-  const versions = useAdminRead(useCallback(signal => readResourceVersions(request, undefined, resource.resource_id, signal),
-    [request, resource.resource_id]), undefined, editing);
-  const stale = (draft && draft.base_revision !== policy.revision) || policyNeedsReload(action.failure);
-  const locked = Boolean(disabled || stale || action.busy);
-  const preflight = draft?.preflight?.draft_version === draft?.draft_version && draft?.preflight?.base_revision === draft?.base_revision
-    ? draft?.preflight : undefined;
-  const review = draft?.review;
+  const preflight = draft.preflight?.draft_version === draft.draft_version && draft.preflight.base_revision === draft.base_revision
+    ? draft.preflight : undefined;
+  const review = draft.review;
   const reviewed = preflight && review?.draft_version === preflight.draft_version &&
     review.base_revision === preflight.base_revision && review.preflight_id === preflight.preflight_id &&
     review.preflight_digest === preflight.preflight_digest;
@@ -111,59 +155,34 @@ function DraftWorkspace({ request, api, resource, draft, policy, actor, heading,
     draft.author && draft.author.id !== actor.id;
   const canPublish = draft?.state === 'approved' && preflight && !preflight.blockers.length && reviewed && review?.decision === 'approved';
 
-  const openEdit = () => {
-    action.reset();
-    setEditing(true);
-    requestAnimationFrame(() => heading.current?.focus());
-  };
-  const reset = () => {
-    action.reset();
-    setEditing(false);
-    reload();
-  };
-  return <Panel title="政策草稿與發布" heading="h3" headingRef={heading} actions={!editing ?
-    <Button variant={draft ? 'secondary' : 'primary'} compact disabled={locked} onClick={openEdit}>
-      {draft ? '編輯草稿' : '建立政策草稿'}
-    </Button> : undefined}>
+  return <Panel title="預檢與發布" heading="h3" headingRef={heading}
+    actions={<Button variant="quiet" compact disabled={disabled} onClick={reload}>重新整理草稿</Button>}>
     <div className="ag-stack">
-      <PolicyFailure failure={action.failure} reload={stale ? reset : undefined} />
-      {draft && draft.base_revision !== policy.revision ? <Notice message="草稿的基準版已更新。請重新載入目前政策與草稿。" retry={reset} /> : null}
-      {editing ? <>
-        <PolicyReadFeedback read={versions} label="可用資源版本" />
-        <PolicyReadFeedback read={projects} label="Project 清單" />
-        {versions.data ? <PolicyDraftForm settings={draft?.settings ?? policy.settings} reason={draft?.reason}
-          projects={projects.failure ? [] : projects.data ?? []} versions={versions.data} disabled={locked || !!versions.failure}
-          onSave={(settings, reason) => void action.run(async () => {
-            await api.save(draft ?? { base_revision: policy.revision, draft_version: 0 }, settings, reason);
-            setEditing(false);
-            onDraftUpdated('已儲存政策草稿。請預檢變更後交由另一位具名管理者覆核。');
-          })} onCancel={() => { action.reset(); setEditing(false); }} /> : <Button onClick={() => setEditing(false)}>取消編輯</Button>}
-      </> : draft ? <>
-        <p className="policy-inline"><strong>草稿 v{draft.draft_version}</strong><span>基準政策 v{draft.base_revision}</span>
-          <StatusBadge tone={draft.state === 'approved' ? 'success' : draft.state === 'rejected' ? 'danger' : 'neutral'}>
-            {draft.state === 'approved' ? '已核准' : draft.state === 'rejected' ? '已駁回' : '待覆核'}
-          </StatusBadge>
-          {draft.author ? <span>作者 {draft.author.id}</span> : null}
-        </p>
-        {review ? <p className="ag-hint">{review.decision === 'approved' ? '核准' : '駁回'} · {review.actor.id}{review.reason ? ` · ${review.reason}` : ''}</p> : null}
-        <DraftDiff before={policy.settings} after={draft.settings} projects={projects.data ?? []} />
-        {preflight ? <PreflightImpact key={preflight.preflight_id} api={api} preflight={preflight} projects={projects.data ?? []} /> : null}
-        {canReview && preflight ? <ReviewForm disabled={locked} onReview={(decision, reason) => void action.run(async () => {
-          await api.review(draft, decision, preflight, reason);
-          onDraftUpdated(decision === 'approve' ? '已核准這份政策草稿。' : '已駁回這份政策草稿。');
-        })} /> : null}
-        {preflight && !preflight.blockers.length && draft.state === 'draft' && !canReview ?
-          <p className="ag-hint">請由未參與此草稿編輯的具名平台管理者覆核。</p> : null}
-        <div className="ag-actions">
-          {canPublish && preflight ? <Button variant="primary" disabled={locked} onClick={() => void action.run(async () => {
-            onPublished(await api.publish(draft, preflight, key([draft.draft_version, preflight.preflight_digest])));
-          })}>發布已核准政策</Button> : null}
-          {draft.state !== 'rejected' ? <Button variant={!preflight ? 'primary' : 'secondary'} disabled={locked} onClick={() => void action.run(async () => {
-            await api.preflight(draft);
-            onDraftUpdated('Gateway 已完成政策預檢。');
-          })}>{preflight ? '重新預檢' : '執行預檢'}</Button> : null}
-        </div>
-      </> : <p className="ag-hint">開啟草稿可設定平台基準、Project 例外與執行要求。</p>}
+      <p className="policy-inline"><strong>草稿 v{draft.draft_version}</strong>
+        <StatusBadge tone={draft.state === 'approved' ? 'success' : draft.state === 'rejected' ? 'danger' : 'neutral'}>
+          {draft.state === 'approved' ? '已核准' : draft.state === 'rejected' ? '已駁回' : preflight ? '待覆核' : '待預檢'}
+        </StatusBadge>
+        {draft.author ? <span>作者 {draft.author.id}</span> : null}
+        {review ? <span>覆核者 {review.actor.id}</span> : null}
+      </p>
+      {review?.reason ? <p className="ag-hint">覆核原因 · {review.reason}</p> : null}
+      <DraftDiff before={policy.settings} after={draft.settings} projects={projects} />
+      {preflight ? <PreflightImpact key={preflight.preflight_id} api={api} preflight={preflight} projects={projects} /> : null}
+      {canReview && preflight ? <ReviewForm disabled={disabled} onReview={(decision, reason) => void action.run(async () => {
+        await api.review(draft, decision, preflight, reason);
+        onDraftUpdated(decision === 'approve' ? '已核准這份政策草稿。' : '已駁回這份政策草稿。');
+      })} /> : null}
+      {preflight && !preflight.blockers.length && draft.state === 'draft' && !canReview ?
+        <p className="ag-hint">請由未參與此草稿編輯的具名平台管理者覆核。</p> : null}
+      <div className="ag-actions">
+        {canPublish && preflight ? <Button variant="primary" disabled={disabled} onClick={() => void action.run(async () => {
+          onPublished(await api.publish(draft, preflight, key([draft.draft_version, preflight.preflight_digest])));
+        })}>發布已核准政策</Button> : null}
+        {draft.state !== 'rejected' ? <Button variant={!preflight ? 'primary' : 'secondary'} disabled={disabled} onClick={() => void action.run(async () => {
+          await api.preflight(draft);
+          onDraftUpdated('Gateway 已完成政策預檢。');
+        })}>{preflight ? '重新預檢' : '執行預檢'}</Button> : null}
+      </div>
     </div>
   </Panel>;
 }
@@ -191,11 +210,8 @@ function ReviewForm({ disabled, onReview }: {
 
 function DraftDiff({ before, after, projects }: { before: PolicyRules; after: PolicyRules; projects: ProjectOption[] }) {
   const names = new Map(projects.map(project => [project.id, project.name]));
-  const earlier = new Map(before.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const candidate = new Map(after.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const changed = [...new Set([...earlier.keys(), ...candidate.keys()])].filter(id => !sameRule(earlier.get(id), candidate.get(id)));
+  const { earlier, candidate, ids: changed, baseline: baseChanged } = changedPolicyScope(before, after);
   const clears = after.clear_emergency_disable_ids.filter(id => !before.clear_emergency_disable_ids.includes(id));
-  const baseChanged = !sameRule(before.baseline, after.baseline);
   return <section className="ag-stack" aria-label="草稿差異">
     <h4>草稿差異</h4>
     <div className="policy-diff">
@@ -215,12 +231,4 @@ function DraftDiff({ before, after, projects }: { before: PolicyRules; after: Po
 
 function PolicyDiffValue({ title, rule }: { title: string; rule: PolicyRules['baseline'] }) {
   return <div><span className="ag-hint">{title}</span><RuleSummary rule={rule} /></div>;
-}
-
-function sameRule(before?: PolicyRules['baseline'], after?: PolicyRules['baseline']) {
-  const comparable = (rule?: PolicyRules['baseline']) => rule && [rule.state, rule.resource_revision, rule.order ?? 0,
-    [...(rule.agent_ids ?? [])].sort(), [...(rule.capabilities ?? [])].sort(), rule.tool_allowlist?.slice().sort(),
-    [...(rule.required_host_capabilities ?? [])].sort(), rule.required_steps?.map(step =>
-      [step.step_id, step.step_type, step.contract_revision, step.profile_id, step.profile_revision]) ?? []];
-  return JSON.stringify(comparable(before)) === JSON.stringify(comparable(after));
 }

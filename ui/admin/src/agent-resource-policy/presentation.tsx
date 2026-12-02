@@ -73,11 +73,17 @@ export function RuleSummary({ rule }: { rule?: PolicyRule }) {
   return <div className="policy-rule-summary">
     <div className="policy-inline"><PolicyStateBadge state={rule.state} />
       {rule.resource_revision ? <span>資源 v{rule.resource_revision}</span> : null}</div>
+    <RuleDetails rule={rule} />
+  </div>;
+}
+
+export function RuleDetails({ rule }: { rule: PolicyRule }) {
+  return <>
     {rule.agent_ids?.length || rule.capabilities?.length || rule.order ? <dl className="policy-facts">
       {rule.agent_ids?.length ? <div><dt>指定 Agent</dt><dd>{rule.agent_ids.join('、')}</dd></div> : null}
       {rule.capabilities?.length ? <div><dt>指定能力</dt><dd>{rule.capabilities.join('、')}</dd></div> : null}
       {rule.order ? <div><dt>載入順序</dt><dd>{rule.order}</dd></div> : null}
     </dl> : null}
     <RequirementsSummary requirements={rule} />
-  </div>;
+  </>;
 }
