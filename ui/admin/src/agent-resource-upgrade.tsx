@@ -173,7 +173,7 @@ export function ResourceUpgrade({ api, library, version, usage, fresh, canSelect
     : failure && pendingReceipt ? '尚未收到完整回執。請重取這次套用的結果。' : failure ? describeResourceError(failure) : undefined;
 
   return <>
-    <ResourceUsagePanel usage={usage} revision={from} selection={{ targets: selected, canSelect,
+    <ResourceUsagePanel usage={usage} selection={{ targets: selected, canSelect,
       locked: !fresh || busy || Boolean(batch), toggle }} />
     <Panel title="批次升級引用" heading="h3" headingRef={upgradeHeading}>
       <div className="ag-stack resource-upgrade">
