@@ -403,6 +403,20 @@ func updateCompanyAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) error {
+	if a.ModelID != "" {
+		var denied bool
+		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents a
+			JOIN gateway_workspace_agents s ON s.agent_id=a.id
+			JOIN gateway_models m ON m.project_id=s.project_id AND m.id=$2 AND m.provider_id IS NOT NULL
+			WHERE a.id=$1 AND a.model_id<>$2
+			AND NOT gateway_workbench_provider_allows_legacy(s.project_id,s.workspace_id,m.provider_id,m.provider_model_id,$3))`,
+			a.ID, a.ModelID, op.now).Scan(&denied); err != nil {
+			return err
+		}
+		if denied {
+			return errPolicy
+		}
+	}
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
 		name=$2,enabled=$3,capability=$4,model_id=$5,model_route=$6,model_requests=$7,tools=$8,harness=$9,
 		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {

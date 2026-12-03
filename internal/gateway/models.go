@@ -18,6 +18,7 @@ import (
 
 	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/modelmeter"
+	"github.com/whippet/corgi/runtime"
 )
 
 const (
@@ -38,15 +39,24 @@ type Model struct {
 	Version              int64              `json:"version"`
 	Routes               []string           `json:"routes"`
 	Fallback             *modelFallbackInfo `json:"fallback,omitempty"`
+	ProviderModel        *ProviderModelRef  `json:"provider_model,omitempty"`
 }
 
-const modelFields = `id,project_id,name,endpoint,model,enabled,credential IS NOT NULL,version,routes,` + currentModelFallback
+const modelFields = `id,project_id,name,endpoint,model,enabled,` + modelCredentialConfigured + `,version,routes,` +
+	currentModelFallback + `,provider_id,provider_model_id`
+
+const modelCredentialConfigured = `COALESCE((SELECT p.credential IS NOT NULL FROM gateway_workbench_providers p
+	WHERE p.id=gateway_models.provider_id),credential IS NOT NULL)`
 
 func scanModel(row scanner) (Model, error) {
 	var m Model
 	var raw []byte
+	var providerID, providerModelID *string
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Endpoint, &m.Model, &m.Enabled,
-		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes), &raw)
+		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes), &raw, &providerID, &providerModelID)
+	if providerID != nil && providerModelID != nil {
+		m.ProviderModel = &ProviderModelRef{ProviderID: *providerID, ModelID: *providerModelID}
+	}
 	if err == nil && raw != nil {
 		err = json.Unmarshal(raw, &m.Fallback)
 	}
@@ -73,19 +83,29 @@ func putModel(op *operation) (reply, error) {
 	}
 	id := op.request.PathValue("model_id")
 	var body struct {
-		Name       string          `json:"name"`
-		Endpoint   json.RawMessage `json:"endpoint"`
-		Model      json.RawMessage `json:"model"`
-		Enabled    *bool           `json:"enabled"`
-		Credential json.RawMessage `json:"credential"`
-		Routes     json.RawMessage `json:"routes"`
-		Fallback   json.RawMessage `json:"fallback"`
+		Name          string            `json:"name"`
+		Endpoint      json.RawMessage   `json:"endpoint"`
+		Model         json.RawMessage   `json:"model"`
+		Enabled       *bool             `json:"enabled"`
+		Credential    json.RawMessage   `json:"credential"`
+		Routes        json.RawMessage   `json:"routes"`
+		Fallback      json.RawMessage   `json:"fallback"`
+		ProviderModel *ProviderModelRef `json:"provider_model"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
 		return reply{}, invalid("Invalid model id, name or enabled state")
+	}
+	if body.ProviderModel != nil {
+		if err := op.authorizeProviderAction(providerSettingsWrite, ""); err != nil {
+			return reply{}, err
+		}
+		if body.Endpoint != nil || body.Model != nil || body.Credential != nil || body.Routes != nil || body.Fallback != nil {
+			return reply{}, invalid("provider_model supplies the gateway endpoint, credential and model")
+		}
+		return op.putProviderBackedModel(p.ID, id, body.Name, *body.Enabled, *body.ProviderModel)
 	}
 	routes, err := op.modelRoutesForPut(p.ID, id, body.Routes)
 	if err != nil {
@@ -137,10 +157,13 @@ func putModel(op *operation) (reply, error) {
 			credential=CASE WHEN $8 THEN excluded.credential ELSE gateway_models.credential END,
 			version=gateway_models.version+1,routes=excluded.routes,fallback=excluded.fallback,
 			fallback_version=CASE WHEN excluded.fallback IS NULL THEN 0 ELSE gateway_models.version+1 END
-		WHERE NOT $9 RETURNING `+modelFields,
+		WHERE NOT $9 AND gateway_models.provider_id IS NULL RETURNING `+modelFields,
 		id, p.ID, body.Name, endpoint, providerModel, *body.Enabled, encrypted, replaceCredential, createOnly, pq.Array(routes), fallback))
 	if createOnly && err == errNotFound {
 		return reply{}, errAlreadyExists
+	}
+	if err == errNotFound {
+		return reply{}, errVersion
 	}
 	if err != nil {
 		return reply{}, err
@@ -197,7 +220,7 @@ func (m schedulingModel) readyOn(route string) bool {
 }
 
 func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, error) {
-	rows, err := op.rows(`SELECT id,version,routes,enabled,credential IS NOT NULL FROM gateway_models
+	rows, err := op.rows(`SELECT id,version,routes,enabled,`+modelCredentialConfigured+` FROM gateway_models
 		WHERE project_id=$1 AND id=ANY($2)`, p.ID, pq.Array(p.Policy.ModelIDs))
 	if err != nil {
 		return nil, err
@@ -227,14 +250,17 @@ type modelCall struct {
 }
 
 type modelDispatch struct {
-	endpoint   string
-	credential string
-	body       []byte
-	key        modelRouteAttempt
-	fallback   *modelFallback
-	deadline   *time.Time
-	payload    map[string]json.RawMessage
-	hash       []byte
+	endpoint        string
+	credential      string
+	body            []byte
+	key             modelRouteAttempt
+	fallback        *modelFallback
+	deadline        *time.Time
+	payload         map[string]json.RawMessage
+	hash            []byte
+	providerID      string
+	providerKind    string
+	managerRevision int64
 }
 
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
@@ -313,8 +339,18 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 		if err != nil {
 			return reply{}, err
 		}
+		if dispatch.providerID != "" {
+			// expire has rechecked the binding under the dispatch transaction's lock.
+			if err := op.runningAttempt(a, t); err != nil {
+				return reply{}, err
+			}
+		}
 		var entry modelLedgerEntry
 		entry, token, err = op.startRoutedModel(a, t, dispatch.key, tokenHash(string(dispatch.body)))
+		if err == nil && token != "" && dispatch.providerKind == providerManager {
+			err = op.row(`SELECT manager_revision FROM gateway_workbench_providers WHERE id=$1`, dispatch.providerID).
+				Scan(&dispatch.managerRevision)
+		}
 		dispatchBefore = a.ExpiresAt
 		if err == nil && entry.State == ledgerReleased {
 			coolingDown = entry.Reason == modelmeter.RouteCoolingDown
@@ -453,11 +489,22 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	var model string
 	var encrypted []byte
 	credentialID := t.ModelID
+	credentialScope := t.ProjectID
 	if key.RouteKey == primaryModelRoute {
-		if err := op.row(`SELECT endpoint,model,credential FROM gateway_models
-			WHERE project_id=$1 AND id=$2 AND enabled AND version=$3`,
-			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted); err != nil {
+		var providerID, kind string
+		if err := op.row(`SELECT COALESCE(p.endpoint,m.endpoint),m.model,COALESCE(p.credential,m.credential),
+			COALESCE(p.id,''),COALESCE(p.kind,'') FROM gateway_models m
+			LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
+			WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND m.version=$3`,
+			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind); err != nil {
 			return nil, missing(err)
+		}
+		if providerID != "" {
+			credentialID, credentialScope = providerID, providerCredentialScope
+			dispatch.providerID, dispatch.providerKind = providerID, kind
+			if kind == providerOpenAI {
+				dispatch.endpoint += "/chat/completions"
+			}
 		}
 	} else {
 		target := fallback.target(routeGateway, key.RouteKey)
@@ -468,7 +515,7 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 		credentialID = fallbackCredentialID(t.ModelID, key.RouteKey)
 	}
 	var err error
-	dispatch.credential, err = op.gateway.openCredential(t.ProjectID, credentialID, encrypted)
+	dispatch.credential, err = op.gateway.openCredential(credentialScope, credentialID, encrypted)
 	if err != nil {
 		return nil, err
 	}
@@ -525,6 +572,14 @@ func validateChatRequest(payload map[string]json.RawMessage) error {
 }
 
 func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (json.RawMessage, modelObservation) {
+	if dispatch.providerKind == providerManager {
+		manager := runtime.NewMCPModelProvider(dispatch.endpoint, dispatch.credential, g.modelHTTP)
+		body, err := manager.Chat(ctx, dispatch.providerID, dispatch.managerRevision, dispatch.body)
+		if err != nil {
+			return nil, modelObservation{Status: modelUnknown}
+		}
+		return observeModelResponse(body, dispatch.credential, http.StatusOK)
+	}
 	resp, fault := modelmeter.PostProvider(ctx, g.modelHTTP, dispatch.endpoint, dispatch.credential, dispatch.body)
 	if fault != "" {
 		if modelmeter.BeforeSend(fault) {
@@ -542,18 +597,25 @@ func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (jso
 	if err != nil {
 		return nil, modelObservation{Status: modelUnknown}
 	}
+	if len(body) > limit {
+		return nil, modelObservation{Status: modelFailed}
+	}
+	return observeModelResponse(body, dispatch.credential, resp.StatusCode)
+}
+
+func observeModelResponse(body []byte, credential string, status int) (json.RawMessage, modelObservation) {
 	body = bytes.TrimSpace(body)
-	if len(body) == 0 || len(body) > limit || body[0] != '{' || !json.Valid(body) {
+	if len(body) == 0 || body[0] != '{' || !json.Valid(body) {
 		return nil, modelObservation{Status: modelFailed}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var value any
-	if err := decoder.Decode(&value); err != nil || echoesCredential(value, dispatch.credential) {
+	if err := decoder.Decode(&value); err != nil || echoesCredential(value, credential) {
 		return nil, modelObservation{Status: modelFailed}
 	}
 	usage := modelmeter.ChatUsage(body)
-	if resp.StatusCode != http.StatusOK {
+	if status != http.StatusOK {
 		return nil, modelObservation{Status: modelFailed, Usage: usage}
 	}
 	return body, modelObservation{Status: modelSucceeded, Usage: usage}
