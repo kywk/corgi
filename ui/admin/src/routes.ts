@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope } from './api';
 
-export type AdminPage = 'overview' | 'projects' | 'company-agents' | 'agent-resources' | 'release-inbox' | 'nodes' | 'tasks' | 'workflows' | 'audit' | 'costs' | 'scope';
+const adminPages = ['overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
+export type AdminPage = typeof adminPages[number];
 export interface AdminRoute {
   page: AdminPage;
   isEntry: boolean;
+  notFound: boolean;
   id: string;
   detail?: string;
   query: URLSearchParams;
@@ -33,7 +35,8 @@ const currentHash = () => window.location.hash.slice(1);
 export function useRoute(): AdminRoute {
   const hash = useSyncExternalStore(subscribe, currentHash);
   const separator = hash.indexOf('?');
-  const [page, encodedId, detail] = (separator < 0 ? hash : hash.slice(0, separator)).split('/');
+  const [page, encodedId, detail, ...rest] = (separator < 0 ? hash : hash.slice(0, separator)).split('/');
+  const knownPage = adminPages.find(item => item === page);
   const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
   let id = '';
   try { id = decodeURIComponent(encodedId ?? ''); } catch { /* Malformed URL fragments have no selection. */ }
@@ -41,9 +44,9 @@ export function useRoute(): AdminRoute {
   const selectingAgent = (page === 'company-agents' && !id) ||
     (page === 'projects' && id && detail === 'agents' && workspace);
   return {
-    page: page === 'overview' || page === 'company-agents' || page === 'agent-resources' || page === 'release-inbox' || page === 'nodes' || page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'costs' || page === 'scope'
-      ? page : page ? 'projects' : 'scope',
+    page: knownPage ?? 'scope',
     isEntry: hash === '', id, detail, query,
+    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id))),
     scope: { project_id: query.get('project_id') || undefined, workspace_id: workspace },
     agentId: selectingAgent && query.get('agent_id') || undefined,
   };

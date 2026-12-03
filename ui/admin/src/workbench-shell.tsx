@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ReactNode, RefObject } from 'react';
-import { AppFrame, Button, Notice } from '@agent-gateway/ui';
+import { Breadcrumbs, Button, ConsoleShell, Notice } from '@agent-gateway/ui';
 import { CorgiMark, NavIcon } from './brand';
 import { ProjectListFocus } from './project-list-link';
 import { useAdminAction } from './components';
@@ -9,7 +9,7 @@ import type { AdminPage } from './routes';
 
 const TopbarSlot = createContext<HTMLDivElement | null>(null);
 
-export function TopbarTitle({ children }: { children: ReactNode }) {
+function TopbarTitle({ children }: { children: ReactNode }) {
   const slot = useContext(TopbarSlot);
   return slot ? createPortal(children, slot) : null;
 }
@@ -37,90 +37,85 @@ export const adminNavigation: readonly {
   label?: string; pages: readonly (readonly [NavigationPage, string])[];
 }[] = [
   { pages: [['overview', '公司概況']] },
-  { label: '治理', pages: [['company-agents', '公司 Agent'], ['agent-resources', 'Harness 與 Skill'], ['projects', 'Projects'], ['release-inbox', '待審收件匣']] },
-  { label: '維運', pages: [['tasks', 'Agent 任務'], ['nodes', '執行節點'], ['workflows', '工作流程']] },
-  { label: '查證', pages: [['audit', '稽核紀錄'], ['costs', '成本與預算']] },
+  { label: '專案營運', pages: [['tasks', 'Agent 任務'], ['workflows', '工作流程'], ['costs', '成本與預算']] },
+  { label: '配置與發布', pages: [['company-agents', '公司 Agent'], ['agent-resources', 'Harness 與 Skill'], ['release-inbox', '待審收件匣']] },
+  { label: '基礎設施', pages: [['projects', 'Projects'], ['nodes', '執行節點']] },
+  { label: '權限與追查', pages: [['audit', '稽核紀錄']] },
 ];
 
-export function WorkbenchShell({ page, home, canNavigate, href, scope, roles, actor, deployment, controls, onLogout, children }: {
+export function WorkbenchShell({ page, home, canNavigate, href, workspace, project, location, scopePicker, roles, actor, deployment, controls, onLogout, children }: {
   page: AdminPage; home: string; canNavigate: (page: NavigationPage) => boolean; href: (page: NavigationPage) => string;
-  scope: ReactNode; roles: string; actor?: string; deployment?: string; controls?: ReactNode;
+  workspace?: string; project?: string; location?: string; scopePicker: ReactNode;
+  roles: string; actor?: string; deployment?: string; controls?: ReactNode;
   onLogout: () => Promise<void>; children: ReactNode;
 }) {
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuButton = useRef<HTMLButtonElement>(null);
-  const main = useRef<HTMLElement>(null);
-  const menuId = useId();
-  const mainId = useId();
   const projectListFocus = useRef<string | null>(null);
   const { busy, error, run } = useAdminAction();
-  const groups = adminNavigation.map(group => ({ ...group, pages: group.pages.filter(([id]) => canNavigate(id)) }));
-  const title = adminNavigation.flatMap(group => group.pages).find(([id]) => id === page)?.[1] ?? '授權範圍';
+  const groups = adminNavigation.map(group => ({ ...group,
+    pages: group.pages.filter(([id]) => canNavigate(id) && !(id === 'overview' && home.startsWith('#overview'))),
+  }));
+  const title = location ?? adminNavigation.flatMap(group => group.pages).find(([id]) => id === page)?.[1] ?? '授權範圍';
   useEffect(() => {
     if (page !== 'projects') projectListFocus.current = null;
     document.title = `${title} · Corgi 管理台`;
     return () => { document.title = 'Corgi 管理台'; };
   }, [page, title]);
 
-  return <AppFrame className="ag-ui ag-console admin-shell">
-    <a className="ag-skip-link" href={`#${mainId}`} onClick={event => {
-      event.preventDefault();
-      main.current?.focus();
-    }}>跳到主要內容</a>
-    <div className="ag-console-rail" onKeyDown={event => {
-      if (event.key === 'Escape' && menuOpen) {
-        setMenuOpen(false);
-        menuButton.current?.focus();
-      }
-    }}>
-      <div className="ag-console-brand">
-        <a href={home} className="corgi-brand" onClick={() => setMenuOpen(false)}><CorgiMark /><span>Corgi<small>Agent Gateway</small></span></a>
-        <button type="button" ref={menuButton} className="admin-menu-toggle" aria-expanded={menuOpen} aria-controls={menuId}
-          onClick={() => setMenuOpen(open => !open)}>導覽</button>
-      </div>
-      <nav id={menuId} className="ag-console-nav" aria-label="主要導覽" data-open={menuOpen} onClick={event => {
-        if (menuOpen && (event.target as Element).closest('a')) {
-          setMenuOpen(false);
-          main.current?.focus();
-        }
-      }}>
-        {groups.filter(group => group.pages.length).map(group => <div key={group.label ?? 'overview'} className="admin-nav-group">
-          {group.label ? <span>{group.label}</span> : null}
-          {group.pages.map(([id, label]) => <a href={href(id)} key={id} aria-current={page === id ? 'page' : undefined}>
-            <NavIcon name={id} />{label}
-          </a>)}
-        </div>)}
-      </nav>
-    </div>
-    <main id={mainId} className="ag-console-main" tabIndex={-1} ref={main}>
-      <header className="admin-topbar">
-        <div className="admin-topbar-title" ref={setTitleSlot} />
-        {scope}
-        <details className="admin-account" onKeyDown={event => {
-          if (event.key === 'Escape' && event.currentTarget.open) {
-            event.currentTarget.open = false;
-            event.currentTarget.querySelector('summary')?.focus();
-          }
-        }} onBlur={event => {
-          if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
-        }}>
-          <summary>帳戶</summary>
-          <div className="admin-account-panel">
-            <strong>{roles}</strong>
-            {actor ? <code>{actor}</code> : null}
-            <dl><dt>目前部署</dt><dd>{deployment ?? `${window.location.host}${new URL('.', window.location.href).pathname}`}</dd></dl>
-            <Button compact disabled={busy} onClick={() => { void run(onLogout); }}>{busy ? '登出中…' : '登出'}</Button>
-          </div>
-        </details>
-        {controls}
+  const navigation = groups.filter(group => group.pages.length).map(group => <div key={group.label ?? 'overview'} className="admin-nav-group">
+    {group.label ? <span>{group.label}</span> : null}
+    <ul>{group.pages.map(([id, label]) => <li key={id}>
+      <a href={href(id)} aria-current={page === id ? 'page' : undefined}><NavIcon name={id} />{label}</a>
+    </li>)}</ul>
+  </div>);
+  return <ConsoleShell className="admin-shell" navigation={navigation} navigationToggleLabel={navigation.length ? '導覽' : undefined}
+    brand={<a href={home} className="corgi-brand" aria-label="Corgi 首頁"><CorgiMark />Corgi</a>}
+    topbar={<div className="admin-topbar">
+      <header className="admin-mast">
+        <Breadcrumbs parents={[workspace ?? '授權範圍', ...(project ? [project] : [])]} current={title} />
+        <WorkspaceMenu workspace={workspace}>
+          {scopePicker}
+          <dl className="admin-account-info">
+            <div><dt>目前身分</dt><dd>{roles}{actor ? <code>{actor}</code> : null}</dd></div>
+            <div><dt>目前部署</dt><dd>{deployment ?? `${window.location.host}${new URL('.', window.location.href).pathname}`}</dd></div>
+          </dl>
+          {error ? <Notice message={error} /> : null}
+          <Button disabled={busy} onClick={() => { void run(onLogout); }}>{busy ? '登出中…' : '登出'}</Button>
+        </WorkspaceMenu>
       </header>
-      <div className="ag-console-content">
-        {error ? <Notice message={error} /> : null}
-        <TopbarSlot.Provider value={titleSlot}><ProjectListFocus.Provider value={projectListFocus}>
-          {children}
-        </ProjectListFocus.Provider></TopbarSlot.Provider>
-      </div>
-    </main>
-  </AppFrame>;
+      <div className="admin-topbar-title" ref={setTitleSlot} />
+    </div>}>
+    {controls}
+    <TopbarSlot.Provider value={titleSlot}><ProjectListFocus.Provider value={projectListFocus}>
+      {children}
+    </ProjectListFocus.Provider></TopbarSlot.Provider>
+  </ConsoleShell>;
+}
+
+function WorkspaceMenu({ workspace, children }: { workspace?: string; children: ReactNode }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const summary = useRef<HTMLElement>(null);
+  const title = useId();
+  useEffect(() => {
+    function dismiss(event: PointerEvent) {
+      if (menu.current?.open && event.target instanceof Node && !menu.current.contains(event.target)) menu.current.open = false;
+    }
+    document.addEventListener('pointerdown', dismiss);
+    return () => document.removeEventListener('pointerdown', dismiss);
+  }, []);
+  return <details className="admin-account" ref={menu} onKeyDown={event => {
+    if (event.key !== 'Escape' || !event.currentTarget.open || event.defaultPrevented) return;
+    if (CSS.supports('selector(select:open)') && event.currentTarget.querySelector('select:open')) return;
+    event.currentTarget.open = false;
+    summary.current?.focus();
+  }} onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+  }}>
+    <summary ref={summary} aria-label={workspace ? `工作環境與帳戶 · ${workspace}` : 'Workspace 與帳戶'} title={workspace}>
+      <span>{workspace ?? <>Workspace／<span>帳戶</span></>}</span>
+    </summary>
+    <div className="admin-account-panel" role="group" aria-labelledby={title}>
+      <strong id={title}>工作環境</strong>{children}
+    </div>
+  </details>;
 }

@@ -1,11 +1,5 @@
 export function CorgiMark() {
-  return <svg className="corgi-mark" viewBox="0 0 48 48" aria-hidden="true">
-    <rect width="48" height="48" rx="12" fill="#E5AD68"/>
-    <path d="M9 27 8 8q6 0 12 9 4-2 8 0 6-9 12-9l-1 19q0 11-15 15Q9 38 9 27Z" fill="#FFF4D9"/>
-    <path d="m10 11 8 8-6 4Zm28 0-2 12-6-4Z" fill="#94592F"/>
-    <path d="M11 24q4-8 10-6l3 8 3-8q6-2 10 6l-5 6-8 6-8-6Z" fill="#CE864A"/>
-    <g fill="#193F35"><circle cx="16.5" cy="25" r="1.7"/><circle cx="31.5" cy="25" r="1.7"/><path d="M20 31q4-3 8 0l-4 4Z"/></g>
-  </svg>;
+  return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}corgi-mark.svg`} width={34} height={34} alt="" />;
 }
 
 const paths = {
