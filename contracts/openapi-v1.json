@@ -50,6 +50,10 @@
     {
       "name": "任務與稽核管理",
       "description": "依授權範圍查詢任務中繼資料與稽核事件。"
+    },
+    {
+      "name": "工作台 Provider",
+      "description": "全域上游模型清冊、同步與正規 Workspace 授權。"
     }
   ],
   "paths": {
@@ -10241,7 +10245,7 @@
         ],
         "summary": "新增或更新受管模型",
         "operationId": "putModel",
-        "description": "模型依 routes 授權 Gateway 轉送或節點直連。選用 fallback 限同 Project、模型版本、出口、相容能力及資料區域的管理者核准目標。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。",
+        "description": "模型依 routes 授權 Gateway 轉送或節點直連。選用 fallback 限同 Project、模型版本、出口、相容能力及資料區域的管理者核准目標。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。 全域平台管理者可提交 provider_model 建立明確的 Project 模型別名。別名只使用 gateway 出口，複合綁定固定。",
         "security": [
           {},
           {}
@@ -10292,7 +10296,10 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
-          "412": {
+          "409": {
+          "$ref": "#/components/responses/VersionConflict"
+        },
+        "412": {
             "$ref": "#/components/responses/AlreadyExists"
           },
           "500": {
@@ -13211,6 +13218,580 @@
           "404": {"$ref": "#/components/responses/AgentResourcePolicyError404"},
           "409": {"$ref": "#/components/responses/AgentResourcePolicyError409"},
           "500": {"$ref": "#/components/responses/AgentResourcePolicyError500"}
+        }
+      }
+    },
+    "/v1/admin/workbench/providers": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "列出全域 Provider〔含同步狀態〕",
+        "operationId": "listWorkbenchProviders",
+        "x-corgi-action": "provider.read",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProviders"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "建立或更新全域 Provider",
+        "operationId": "putWorkbenchProvider",
+        "x-corgi-action": "provider.settings.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutWorkbenchProviderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/models": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "列出 Provider 模型與現行狀態",
+        "operationId": "listWorkbenchProviderModels",
+        "x-corgi-action": "provider.read",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProviderModels"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/models/{model_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "model_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "設定個別模型全域啟停",
+        "operationId": "putWorkbenchProviderModel",
+        "x-corgi-action": "provider.settings.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchProviderEnabledRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProviderModel"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/sync": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "更新 Provider 模型清冊",
+        "operationId": "syncWorkbenchProvider",
+        "x-corgi-action": "provider.settings.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "description": "同步結果透過 sync_status 與 sync_error_code 表示。過期的同步結果回 409。",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/VersionConflict"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/provider-grants": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "列出 Workspace 的 Provider 授權設定",
+        "operationId": "listWorkbenchProviderGrants",
+        "x-corgi-action": "provider.grant.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProviderGrants"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/provider-grants/{provider_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "授予或撤回 Workspace 的 Provider 使用權",
+        "operationId": "putWorkbenchProviderGrant",
+        "x-corgi-action": "provider.grant.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchProviderEnabledRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchProviderGrant"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/models": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "列出 Workspace 可綁定的 Provider 與模型",
+        "operationId": "listWorkbenchEligibleModels",
+        "x-corgi-action": "agent.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "responses": {
+          "200": {
+            "description": "操作結果。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchEligibleModels"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
         }
       }
     }
@@ -20620,18 +21201,65 @@
       "Model": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "project_id", "name", "endpoint", "model", "enabled", "credential_configured", "version", "routes"],
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "endpoint",
+          "model",
+          "enabled",
+          "credential_configured",
+          "version",
+          "routes"
+        ],
         "properties": {
-          "id": {"$ref": "#/components/schemas/Identifier"},
-          "project_id": {"$ref": "#/components/schemas/Identifier"},
-          "name": {"$ref": "#/components/schemas/Label"},
-          "endpoint": {"anyOf": [{"$ref": "#/components/schemas/ModelEndpoint"}, {"const": ""}]},
-          "model": {"anyOf": [{"$ref": "#/components/schemas/Label"}, {"const": ""}]},
-          "enabled": {"type": "boolean"},
-          "credential_configured": {"type": "boolean"},
-          "version": {"$ref": "#/components/schemas/PositiveInteger"},
-          "routes": {"$ref": "#/components/schemas/ModelRoutes"},
-          "fallback": {"$ref": "#/components/schemas/ModelFallback"}
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelEndpoint"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "credential_configured": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "routes": {
+            "$ref": "#/components/schemas/ModelRoutes"
+          },
+          "fallback": {
+            "$ref": "#/components/schemas/ModelFallback"
+          },
+          "provider_model": {
+            "$ref": "#/components/schemas/ProviderModelRef"
+          }
         }
       },
       "Models": {
@@ -20648,17 +21276,47 @@
       "PutModelRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "enabled"],
+        "required": [
+          "name",
+          "enabled"
+        ],
         "properties": {
-          "name": {"$ref": "#/components/schemas/Label"},
-          "endpoint": {"anyOf": [{"$ref": "#/components/schemas/ModelEndpoint"}, {"const": ""}]},
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelEndpoint"
+              },
+              {
+                "const": ""
+              }
+            ]
+          },
           "model": {
-            "anyOf": [{"$ref": "#/components/schemas/Label"}, {"const": ""}],
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "const": ""
+              }
+            ],
             "description": "供應商的模型名稱。"
           },
-          "enabled": {"type": "boolean"},
+          "enabled": {
+            "type": "boolean"
+          },
           "fallback": {
-            "anyOf": [{"$ref": "#/components/schemas/PutModelFallback"}, {"type": "null"}],
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PutModelFallback"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "description": "省略沿用目前設定，null 清除。變更主綁定或受管出口時須重新核准備援或明確清除。"
           },
           "routes": {
@@ -20666,31 +21324,83 @@
             "description": "建立時省略採用 gateway，更新時省略沿用。含 gateway 時須提供 endpoint、model，且具備憑證才可派工。僅含 node_direct 時，三個 Gateway 綁定欄位須省略或傳空字串，原設定會清除。"
           },
           "credential": {
-            "type": ["string", "null"],
+            "type": [
+              "string",
+              "null"
+            ],
             "maxLength": 8192,
             "pattern": "^[^ \\t\\r\\n\\u0000]*$",
             "writeOnly": true,
             "description": "最多 8,192 個 UTF-8 位元組，不可含空格、Tab、CR、LF 或 NUL。含 gateway 時，省略或 null 沿用既有憑證，空字串會清除。"
+          },
+          "provider_model": {
+            "$ref": "#/components/schemas/ProviderModelRef"
           }
         },
-        "if": {"required": ["routes"], "properties": {"routes": {"contains": {"const": "gateway"}}}},
-        "then": {
-          "required": ["endpoint", "model"],
+        "if": {
+          "required": [
+            "routes"
+          ],
           "properties": {
-            "endpoint": {"$ref": "#/components/schemas/ModelEndpoint"},
-            "model": {"$ref": "#/components/schemas/Label"}
+            "routes": {
+              "contains": {
+                "const": "gateway"
+              }
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "endpoint",
+            "model"
+          ],
+          "properties": {
+            "endpoint": {
+              "$ref": "#/components/schemas/ModelEndpoint"
+            },
+            "model": {
+              "$ref": "#/components/schemas/Label"
+            }
           }
         },
         "else": {
-          "if": {"required": ["routes"]},
+          "if": {
+            "required": [
+              "routes"
+            ]
+          },
           "then": {
             "properties": {
-              "endpoint": {"const": ""},
-              "model": {"const": ""},
-              "credential": {"const": ""}
+              "endpoint": {
+                "const": ""
+              },
+              "model": {
+                "const": ""
+              },
+              "credential": {
+                "const": ""
+              }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "provider_model"
+              ]
+            },
+            "then": {
+              "properties": {
+                "endpoint": false,
+                "model": false,
+                "credential": false,
+                "routes": false,
+                "fallback": false
+              }
+            }
+          }
+        ]
       },
       "AgentInstructions": {
         "type": "string",
@@ -24208,6 +24918,282 @@
           "activated_scope": {"$ref": "#/components/schemas/AdminScope"},
           "activated_at": {"$ref": "#/components/schemas/Timestamp"},
           "reason": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "WorkbenchProviderKind": {
+        "type": "string",
+        "enum": [
+          "openai_compatible",
+          "mcp_manager"
+        ]
+      },
+      "WorkbenchProviderEndpoint": {
+        "type": "string",
+        "maxLength": 2048,
+        "description": "OpenAI 相容 API 基底 URL 或 Manager MCP 完整 URL。使用 HTTPS，本機測試可用 loopback HTTP。禁止內嵌使用者資訊、查詢參數或 fragment。"
+      },
+      "ProviderModelID": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "description": "上游回報的模型識別碼，最多 256 個 UTF-8 位元組。不可含空白或控制字元。放在路徑時須進行 URL 編碼。"
+      },
+      "ProviderModelRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "model_id"
+        ],
+        "properties": {
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          }
+        }
+      },
+      "WorkbenchProvider": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "endpoint",
+          "enabled",
+          "credential_configured",
+          "available",
+          "version",
+          "sync_status",
+          "last_sync_attempt_at",
+          "last_sync_success_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkbenchProviderKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/WorkbenchProviderEndpoint"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "credential_configured": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "version": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "sync_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "sync_error_code": {
+            "type": "string",
+            "enum": [
+              "provider_credential_missing",
+              "provider_credential_invalid",
+              "provider_authentication_failed",
+              "provider_unreachable",
+              "provider_catalog_invalid",
+              "provider_catalog_failed",
+              "provider_discovery_timeout",
+              "manager_discovery_failed",
+              "manager_revision_conflict"
+            ]
+          },
+          "last_sync_attempt_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_sync_success_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "manager_revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "available_until": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PutWorkbenchProviderRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "name",
+          "endpoint",
+          "enabled",
+          "expected_version"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/WorkbenchProviderKind"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "endpoint": {
+            "$ref": "#/components/schemas/WorkbenchProviderEndpoint"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "建立傳 0，更新傳上次讀取的版號。"
+          },
+          "credential": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 8192,
+            "pattern": "^[^ \\t\\r\\n\\u0000]*$",
+            "writeOnly": true,
+            "description": "寫入專用 Bearer 憑證。空字串清除。同一端點省略或傳 null 會保留。端點變更時須重新提交。"
+          }
+        }
+      },
+      "WorkbenchProviderEnabledRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enabled"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkbenchProviderModel": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "model_id",
+          "enabled",
+          "present"
+        ],
+        "properties": {
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "present": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkbenchProviderGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_id",
+          "provider_id",
+          "enabled"
+        ],
+        "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkbenchProviders": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchProvider"
+            }
+          }
+        }
+      },
+      "WorkbenchProviderModels": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchProviderModel"
+            }
+          }
+        }
+      },
+      "WorkbenchProviderGrants": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grants"
+        ],
+        "properties": {
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchProviderGrant"
+            }
+          }
+        }
+      },
+      "WorkbenchEligibleModels": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderModelRef"
+            }
+          }
         }
       }
     }

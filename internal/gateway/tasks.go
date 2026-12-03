@@ -209,6 +209,9 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 }
 
 func (op *operation) insertTask(id string, p Project, body submitTask, snapshot CompanyAgentSnapshot, keyID string, hash []byte, a2aContext *string) error {
+	if err := op.requireLegacyProviderModel(p.ID, body.WorkspaceID, snapshot.ModelID); err != nil {
+		return err
+	}
 	storedSnapshot, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
@@ -441,6 +444,8 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
 				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+				OR (m.provider_id IS NOT NULL AND NOT gateway_workbench_provider_allows_legacy(
+					t.project_id,t.workspace_id,m.provider_id,m.provider_model_id,$1))
 				OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
 					SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
 					WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
@@ -462,7 +467,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR (t.model_id<>'' AND
 					(n.model_route<>a.model_route OR m.version IS DISTINCT FROM a.model_version
 					OR NOT m.enabled OR NOT (a.model_route=ANY(m.routes))
-					OR (a.model_route='gateway' AND m.credential IS NULL)))) THEN 'policy_revoked'
+					OR (a.model_route='gateway' AND m.credential IS NULL AND m.provider_id IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t
