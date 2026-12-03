@@ -14,6 +14,7 @@ type auditCheckpoint struct {
 	Scope          *Scope          `json:"scope,omitempty"`
 	WorkbenchScope *workbenchScope `json:"workbench_scope,omitempty"`
 	Cursor         string          `json:"cursor"`
+	Snapshot       bool            `json:"snapshot,omitempty"`
 
 	acknowledgedID int64
 	deliveredID    *int64
@@ -37,13 +38,18 @@ func (g *Gateway) exportBacklog(ctx context.Context) (int64, error) {
 		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id
 		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
 		WHERE c.expired_at IS NULL AND e.export_retained
-		AND `+checkpointScopePredicate+` AND `+eventFilterPredicate).Scan(&count)
+		AND `+checkpointScopePredicate+` AND `+checkpointSnapshotPredicate+` AND `+eventFilterPredicate).Scan(&count)
 	return count, err
 }
 
-var checkpointScopePredicate = `(CASE WHEN c.workbench_selection IS NULL THEN
-	(c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)
-	ELSE ` + workbenchAuditPredicate("c.workbench_selection") + ` END)`
+const checkpointWorkbenchSelection = `COALESCE(c.workbench_selection,c.filters->'_snapshot_selection')`
+
+var checkpointScopePredicate = `(CASE WHEN ` + checkpointWorkbenchSelection + ` IS NULL THEN
+	COALESCE(c.filters->'_snapshot_scope'->>'project_id',c.project_id) IN ('',e.project_id)
+	AND COALESCE(c.filters->'_snapshot_scope'->>'workspace_id',c.workspace_id) IN ('',e.workspace_id)
+	ELSE ` + workbenchAuditPredicate(checkpointWorkbenchSelection) + ` END)`
+
+const checkpointSnapshotPredicate = `((c.filters->>'_through_id') IS NULL OR e.id<=(c.filters->>'_through_id')::bigint)`
 
 type workbenchAuditSelection struct {
 	Scope   workbenchScope `json:"scope"`
@@ -79,10 +85,10 @@ func (op *operation) workbenchAuditSelection(scope workbenchScope) (workbenchAud
 	return selection, err
 }
 
-func (op *operation) createAuditCheckpoint(scope *Scope, selection *workbenchAuditSelection, filters eventFilters) (auditCheckpoint, error) {
+func (op *operation) createAuditCheckpoint(scope *Scope, selection *workbenchAuditSelection, filters eventFilters, snapshot bool) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	var err error
-	c.Scope = scope
+	c.Scope, c.Snapshot = scope, snapshot
 	var projectID, workspaceID string
 	var selected any
 	if selection != nil {
@@ -109,8 +115,24 @@ func (op *operation) createAuditCheckpoint(scope *Scope, selection *workbenchAud
 	if err != nil {
 		return c, err
 	}
+	var originalScope any
+	if snapshot {
+		if scope != nil {
+			original, err := json.Marshal(map[string]string{"project_id": scope.ProjectID, "workspace_id": scope.WorkspaceID})
+			if err != nil {
+				return c, err
+			}
+			originalScope = string(original)
+		}
+		// Builds without snapshot support see an unmatched legacy scope.
+		projectID, workspaceID = "@snapshot", ""
+	}
 	_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor,workbench_selection)
-		VALUES ($1,$2,$3,$4,$5,$6)`, c.ID, projectID, workspaceID, filterJSON, c.Cursor, selected)
+		VALUES ($1,$2,$3, CASE WHEN $7::boolean THEN $4::jsonb || jsonb_strip_nulls(jsonb_build_object(
+			'_through_id',(SELECT COALESCE(MAX(id),0) FROM gateway_audit),
+			'_snapshot_scope',$8::jsonb,'_snapshot_selection',$6::jsonb)) ELSE $4::jsonb END,
+			$5,CASE WHEN $7::boolean THEN NULL ELSE $6::jsonb END)`,
+		c.ID, projectID, workspaceID, filterJSON, c.Cursor, selected, snapshot, originalScope)
 	return c, err
 }
 
@@ -118,15 +140,23 @@ func (op *operation) auditCheckpoint(id string) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	c.ID = id
 	var scope Scope
-	var canonical []byte
-	err := op.row(`SELECT project_id,workspace_id,workbench_selection->'scope',acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
-		FROM gateway_audit_checkpoints WHERE id=$1 FOR UPDATE`, id).
-		Scan(&scope.ProjectID, &scope.WorkspaceID, &canonical, &c.acknowledgedID, &c.Cursor,
+	var canonical, snapshotScope []byte
+	err := op.row(`SELECT project_id,workspace_id,`+checkpointWorkbenchSelection+`->'scope',
+		filters->'_snapshot_scope',filters ? '_through_id',acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
+		FROM gateway_audit_checkpoints c WHERE id=$1 FOR UPDATE`, id).
+		Scan(&scope.ProjectID, &scope.WorkspaceID, &canonical, &snapshotScope, &c.Snapshot, &c.acknowledgedID, &c.Cursor,
 			&c.deliveredID, &c.deliveryCursor, &c.expiredAt)
 	if err != nil {
 		return c, missing(err)
 	}
 	if len(canonical) == 0 {
+		if len(snapshotScope) != 0 {
+			// The stored columns identify a snapshot to older builds.
+			scope = Scope{}
+			if err := json.Unmarshal(snapshotScope, &scope); err != nil {
+				return c, err
+			}
+		}
 		c.Scope = &scope
 	} else {
 		err = json.Unmarshal(canonical, &c.WorkbenchScope)
@@ -144,7 +174,7 @@ func (op *operation) deliverAuditPage(c auditCheckpoint, cursor string, limit in
 	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_audit_checkpoints c
 		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id AND (c.delivered_id IS NULL OR e.id<=c.delivered_id)
 		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
-		WHERE c.id=$1 AND e.export_retained AND `+checkpointScopePredicate+` AND `+eventFilterPredicate+`
+		WHERE c.id=$1 AND e.export_retained AND `+checkpointScopePredicate+` AND `+checkpointSnapshotPredicate+` AND `+eventFilterPredicate+`
 		ORDER BY e.id LIMIT CASE WHEN $2::bigint IS NULL THEN $3::integer END`, c.ID, c.deliveredID, limit)
 	if err != nil {
 		return auditDelivery{}, err

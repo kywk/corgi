@@ -3,7 +3,7 @@ package gateway
 import "time"
 
 const workbenchCostEntries = `WITH scoped_tasks AS (
-	SELECT id,project_id,workspace_id,agent_id,model_id,agent_snapshot,created_at FROM gateway_tasks
+	SELECT id,project_id,workspace_id,agent_id,model_id,agent_snapshot,created_at,attempt_id,status FROM gateway_tasks
 ` + costEntries
 
 const workbenchCounts = workbenchCostEntries + `
