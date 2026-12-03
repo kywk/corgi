@@ -13213,6 +13213,586 @@
           "500": {"$ref": "#/components/responses/AgentResourcePolicyError500"}
         }
       }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取目前 Project 發布版本",
+        "operationId": "getWorkbenchPublication",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "responses": {
+          "200": {
+            "description": "讀取目前 Project 發布版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/effective-resources": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "解析發布路徑的有效資源",
+        "operationId": "resolveWorkbenchEffectiveResources",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["target"],
+                "properties": {
+                  "target": {"$ref": "#/components/schemas/WorkbenchTarget"},
+                  "agent_id": {"$ref": "#/components/schemas/Identifier"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "解析發布路徑的有效資源。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchEffectiveResources"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/AgentResourcePolicyOrEvaluationConflict"},
+          "413": {"$ref": "#/components/responses/AgentResourceError413"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置草稿",
+        "operationId": "listWorkbenchPublicationDrafts",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "responses": {
+          "200": {
+            "description": "列出配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationDraftPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeDraftId"}
+        ]
+      },
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "建立配置草稿",
+        "operationId": "createWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CreateWorkbenchPublicationDraftRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "建立配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置草稿",
+        "operationId": "getWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "patch": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "編輯或重設草稿基準",
+        "operationId": "updateWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UpdateWorkbenchPublicationDraftRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "編輯或重設草稿基準。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/preflight": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "預檢配置草稿",
+        "operationId": "preflightWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "預檢配置草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleasePreflight"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/approve": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "核准目前草稿版本",
+        "operationId": "approveWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "核准目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/reject": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "駁回目前草稿版本",
+        "operationId": "rejectWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "駁回目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ReleaseReview"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/publish": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseDraftId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "發布目前草稿版本",
+        "operationId": "publishWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ExpectedDraftVersionRequest"}}}
+        },
+        "responses": {
+          "200": {
+            "description": "發布目前草稿版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出配置版本",
+        "operationId": "listWorkbenchPublicationRevisions",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "responses": {
+          "200": {
+            "description": "列出配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationRevisionPage"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {"$ref": "#/components/parameters/ReleaseBeforeRevision"}
+        ]
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "讀取配置版本",
+        "operationId": "getWorkbenchPublicationRevision",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}, {"ProjectAdminBearer": []}],
+        "responses": {
+          "200": {
+            "description": "讀取配置版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationRevision"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}/restore": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/ReleaseRevisionNumber"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "以歷史版建立回復草稿",
+        "operationId": "restoreWorkbenchPublicationDraft",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RestoreReleaseRequest"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "以歷史版建立回復草稿。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WorkbenchPublicationDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/ReleaseConflict"}
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "取得目前儲存的案例集",
+        "operationId": "readWorkbenchEvaluationSuite",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "取得目前儲存的案例集。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationSuite"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "儲存新案例集版本",
+        "operationId": "saveWorkbenchEvaluationSuite",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "儲存新案例集版本。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationSuite"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/WorkbenchEvaluationConflict"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["expected_suite_revision", "cases"],
+                "properties": {
+                  "expected_suite_revision": {"type": "integer", "minimum": 0},
+                  "cases": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationCase"}, "maxItems": 20}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/quotes": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "預估兩版試跑費用",
+        "operationId": "quoteWorkbenchEvaluation",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。 baseline 與 candidate 指向 Workbench 發布版本或草稿。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "預估兩版試跑費用。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationQuote"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/WorkbenchEvaluationConflict"},
+          "413": {"$ref": "#/components/responses/AgentResourceError413"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["suite_revision", "baseline", "candidate", "workbench_target"],
+                "properties": {
+                  "suite_revision": {"type": "integer", "minimum": 1},
+                  "baseline": {"$ref": "#/components/schemas/EvaluationVersionRef"},
+                  "candidate": {"$ref": "#/components/schemas/EvaluationVersionRef"},
+                  "workbench_target": {"$ref": "#/components/schemas/WorkbenchTarget"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "列出範圍內的試跑紀錄",
+        "operationId": "listWorkbenchEvaluations",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "列出範圍內的試跑紀錄。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["runs"],
+                  "properties": {
+                    "runs": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationRun"}},
+                    "next_before_run_id": {"$ref": "#/components/schemas/Identifier"}
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        },
+        "parameters": [
+          {"$ref": "#/components/parameters/ReleasePageLimit"},
+          {
+            "name": "before_run_id",
+            "in": "query",
+            "required": false,
+            "schema": {"$ref": "#/components/schemas/Identifier"}
+          }
+        ]
+      },
+      "post": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "確認預估並排入試跑",
+        "operationId": "submitWorkbenchEvaluation",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "202": {
+            "description": "確認預估並排入試跑。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationRun"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/AgentResourceError403"},
+          "404": {"$ref": "#/components/responses/AgentResourceError404"},
+          "500": {"$ref": "#/components/responses/InternalError"},
+          "409": {"$ref": "#/components/responses/WorkbenchEvaluationConflict"},
+          "413": {"$ref": "#/components/responses/AgentResourceError413"}
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["quote_token"],
+                "properties": {"quote_token": {"type": "string", "minLength": 1, "maxLength": 4096}},
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/WorkbenchWorkspaceId"},
+        {"$ref": "#/components/parameters/WorkbenchProjectId"},
+        {"$ref": "#/components/parameters/CompanyAgentId"},
+        {"name": "run_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["公司 Agent 管理"],
+        "summary": "取得兩版試跑結果與費用",
+        "operationId": "getWorkbenchEvaluation",
+        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {
+            "description": "取得兩版試跑結果與費用。",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/EvaluationDetail"}}}
+          },
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
     }
   },
   "components": {
@@ -13664,6 +14244,18 @@
           "minLength": 1
         },
         "description": "依可見資源名稱搜尋，最多 128 個 UTF-8 位元組。"
+      },
+      "WorkbenchWorkspaceId": {
+        "name": "workbench_workspace_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/Identifier"}
+      },
+      "WorkbenchProjectId": {
+        "name": "workbench_project_id",
+        "in": "path",
+        "required": true,
+        "schema": {"$ref": "#/components/schemas/Identifier"}
       }
     },
     "headers": {
@@ -15395,6 +15987,36 @@
             }
           }
         }
+      },
+      "WorkbenchEvaluationConflict": {
+        "description": "試跑版本、報價、容量、隔離模型或資源政策的衝突。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {"$ref": "#/components/schemas/AgentResourcePolicyError"},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["error"],
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["code", "message"],
+                      "properties": {
+                        "code": {
+                          "enum": ["evaluation_quote_stale", "evaluation_scope_busy", "evaluation_route_unavailable", "evaluation_price_unavailable", "evaluation_tool_fixture_missing", "evaluation_input_limit"]
+                        },
+                        "message": {"type": "string", "minLength": 1}
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
       }
     },
     "schemas": {
@@ -16209,7 +16831,11 @@
               "assignment_domain_instructions",
               "assignment_harness",
               "catalog_manual_skill",
-              "assignment_manual_skill"
+              "assignment_manual_skill",
+              "workbench_agent_shared",
+              "workbench_group_shared",
+              "workbench_agent_private",
+              "workbench_group_private"
             ]
           },
           "trust": {
@@ -16473,6 +17099,22 @@
                 }
               ]
             }
+          },
+          {
+            "required": ["ref"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_shared", "workbench_group_shared"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"required": ["manual_id"]}
+          },
+          {
+            "required": ["manual_id"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_private", "workbench_group_private"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"anyOf": [{"required": ["ref"]}, {"required": ["package"]}]}
           }
         ],
         "allOf": [
@@ -19982,7 +20624,8 @@
           "baseline": {"$ref": "#/components/schemas/EvaluationBinding"},
           "candidate": {"$ref": "#/components/schemas/EvaluationBinding"},
           "estimated_cost": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationMoney"}},
-          "cost_ceiling": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationMoney"}}
+          "cost_ceiling": {"type": "array", "items": {"$ref": "#/components/schemas/EvaluationMoney"}},
+          "workbench_target": {"$ref": "#/components/schemas/WorkbenchTarget"}
         }
       },
       "EvaluationQuote": {
@@ -21673,7 +22316,22 @@
           "changes": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseChange"}},
           "workspace_checks": {"type": "array", "items": {"$ref": "#/components/schemas/ReleaseWorkspaceCheck"}},
           "approval_required": {"type": "boolean"},
-          "blocked": {"type": "boolean"}
+          "blocked": {"type": "boolean"},
+          "target_checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["target", "agent_id", "reason_code"],
+              "properties": {
+                "target": {"$ref": "#/components/schemas/WorkbenchTarget"},
+                "agent_id": {"$ref": "#/components/schemas/Identifier"},
+                "reason_code": {"type": "string"},
+                "field": {"type": "string"}
+              }
+            },
+            "description": "Workbench 每條直接或 Group 成員路徑的預檢結果。"
+          }
         }
       },
       "ReleaseReview": {
@@ -22347,7 +23005,11 @@
               "assignment_domain_instructions",
               "assignment_harness",
               "catalog_manual_skill",
-              "assignment_manual_skill"
+              "assignment_manual_skill",
+              "workbench_agent_shared",
+              "workbench_group_shared",
+              "workbench_agent_private",
+              "workbench_group_private"
             ]
           },
           "trust": {
@@ -22545,6 +23207,22 @@
                 }
               ]
             }
+          },
+          {
+            "required": ["ref"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_shared", "workbench_group_shared"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"required": ["manual_id"]}
+          },
+          {
+            "required": ["manual_id"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_private", "workbench_group_private"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"anyOf": [{"required": ["ref"]}, {"required": ["package"]}]}
           }
         ],
         "allOf": [
@@ -24208,6 +24886,317 @@
           "activated_scope": {"$ref": "#/components/schemas/AdminScope"},
           "activated_at": {"$ref": "#/components/schemas/Timestamp"},
           "reason": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "WorkbenchTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["type", "id"],
+        "properties": {"type": {"type": "string", "enum": ["agent", "group"]}, "id": {"$ref": "#/components/schemas/Identifier"}}
+      },
+      "WorkbenchResourceMount": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "ref": {"$ref": "#/components/schemas/AgentResourceReference"},
+          "private": {"$ref": "#/components/schemas/AgentResourceManualSkill"}
+        },
+        "oneOf": [{"required": ["ref"]}, {"required": ["private"]}]
+      },
+      "WorkbenchResourceMounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "harness": {"$ref": "#/components/schemas/WorkbenchResourceMount"},
+          "skills": {"type": "array", "items": {"$ref": "#/components/schemas/WorkbenchResourceMount"}, "maxItems": 64}
+        }
+      },
+      "WorkbenchPublicationSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["direct_agent_ids", "groups", "agents"],
+        "properties": {
+          "direct_agent_ids": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Identifier"},
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "groups": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/components/schemas/Identifier"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["strategy", "agent_ids"],
+              "properties": {
+                "strategy": {"type": "string", "enum": ["ordered", "round_robin"]},
+                "agent_ids": {
+                  "type": "array",
+                  "items": {"$ref": "#/components/schemas/Identifier"},
+                  "minItems": 1,
+                  "maxItems": 64,
+                  "uniqueItems": true
+                },
+                "resources": {"$ref": "#/components/schemas/WorkbenchResourceMounts"}
+              }
+            },
+            "maxProperties": 64
+          },
+          "agents": {
+            "type": "object",
+            "propertyNames": {"$ref": "#/components/schemas/Identifier"},
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["company_revision", "assignment_revision"],
+              "properties": {
+                "company_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+                "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+                "resources": {"$ref": "#/components/schemas/WorkbenchResourceMounts"}
+              }
+            },
+            "maxProperties": 64
+          }
+        },
+        "description": "直接 Agent 與 Group 成員均須對應同專案的固定版本。目標合計最多 64 個，Agent 路徑合計最多 128 條。"
+      },
+      "WorkbenchPublicationDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "draft_id", "draft_version", "base_revision", "change_reason_code", "updated_at", "state", "settings"],
+        "properties": {
+          "target": {"$ref": "#/components/schemas/ReleaseWorkspaceScope"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "author_id": {"$ref": "#/components/schemas/Identifier"},
+          "updated_at": {"$ref": "#/components/schemas/Timestamp"},
+          "state": {"type": "string", "enum": ["draft", "approved", "rejected", "published"]},
+          "settings": {"$ref": "#/components/schemas/WorkbenchPublicationSettings"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "published_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "preflight": {"$ref": "#/components/schemas/ReleasePreflight"},
+          "review": {"$ref": "#/components/schemas/ReleaseReview"}
+        }
+      },
+      "WorkbenchPublicationRevision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["target", "revision", "published_at", "change_reason_code", "deleted"],
+        "properties": {
+          "target": {"$ref": "#/components/schemas/ReleaseWorkspaceScope"},
+          "revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "previous_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "restored_from_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "published_at": {"$ref": "#/components/schemas/Timestamp"},
+          "published_by": {"$ref": "#/components/schemas/Identifier"},
+          "draft_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "deleted": {"type": "boolean"},
+          "settings": {"$ref": "#/components/schemas/WorkbenchPublicationSettings"},
+          "preflight": {"$ref": "#/components/schemas/ReleasePreflight"},
+          "review": {"$ref": "#/components/schemas/ReleaseReview"}
+        }
+      },
+      "WorkbenchPublicationDraftPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["drafts"],
+        "properties": {
+          "drafts": {"type": "array", "items": {"$ref": "#/components/schemas/WorkbenchPublicationDraft"}},
+          "next_before_draft_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "WorkbenchPublicationRevisionPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revisions", "governance_enabled"],
+        "properties": {
+          "revisions": {"type": "array", "items": {"$ref": "#/components/schemas/WorkbenchPublicationRevision"}},
+          "governance_enabled": {"type": "boolean"},
+          "next_before_revision": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "CreateWorkbenchPublicationDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["base_revision", "change_reason_code", "settings"],
+        "properties": {
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "settings": {"$ref": "#/components/schemas/WorkbenchPublicationSettings"}
+        }
+      },
+      "UpdateWorkbenchPublicationDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["expected_draft_version"],
+        "properties": {
+          "expected_draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "base_revision": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "change_reason_code": {"$ref": "#/components/schemas/Identifier"},
+          "settings": {"$ref": "#/components/schemas/WorkbenchPublicationSettings"}
+        },
+        "anyOf": [{"required": ["base_revision"]}, {"required": ["change_reason_code"]}, {"required": ["settings"]}]
+      },
+      "WorkbenchEffectiveResourceEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "source", "trust", "required", "content_format", "text_sha256", "text_size_bytes", "required_tools"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["harness", "skill"]},
+          "source": {
+            "type": "string",
+            "enum": ["platform_resource", "project_resource", "catalog_harness", "assignment_domain_instructions", "assignment_harness", "catalog_manual_skill", "assignment_manual_skill", "workbench_agent_shared", "workbench_group_shared", "workbench_agent_private", "workbench_group_private"]
+          },
+          "trust": {"type": "string", "enum": ["platform", "project"]},
+          "required": {"type": "boolean"},
+          "ref": {"$ref": "#/components/schemas/AgentResourceReference"},
+          "manual_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "content_format": {"type": "string", "const": "text/plain"},
+          "text_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "text_size_bytes": {"type": "integer", "format": "int64", "minimum": 1, "maximum": 32768},
+          "required_tools": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Identifier"},
+            "maxItems": 64,
+            "uniqueItems": true
+          },
+          "package": {"$ref": "#/components/schemas/AgentResourceDeliveredPackage"}
+        },
+        "oneOf": [
+          {
+            "required": ["ref"],
+            "properties": {"source": {"type": "string", "enum": ["platform_resource"]}},
+            "not": {"anyOf": [{"required": ["manual_id"]}]}
+          },
+          {
+            "required": ["ref"],
+            "properties": {
+              "source": {"type": "string", "enum": ["project_resource"]},
+              "trust": {"type": "string", "const": "project"}
+            },
+            "not": {"anyOf": [{"required": ["manual_id"]}]}
+          },
+          {
+            "required": ["manual_id"],
+            "properties": {
+              "source": {"type": "string", "enum": ["catalog_manual_skill"]},
+              "kind": {"type": "string", "const": "skill"},
+              "trust": {"type": "string", "const": "platform"}
+            },
+            "not": {"anyOf": [{"required": ["ref"]}, {"required": ["package"]}]}
+          },
+          {
+            "required": ["manual_id"],
+            "properties": {
+              "source": {"type": "string", "enum": ["assignment_manual_skill"]},
+              "kind": {"type": "string", "const": "skill"},
+              "trust": {"type": "string", "const": "project"}
+            },
+            "not": {"anyOf": [{"required": ["ref"]}, {"required": ["package"]}]}
+          },
+          {
+            "required": [],
+            "properties": {
+              "source": {"type": "string", "enum": ["catalog_harness"]},
+              "kind": {"type": "string", "const": "harness"},
+              "trust": {"type": "string", "const": "platform"}
+            },
+            "not": {
+              "anyOf": [
+                {"required": ["name"]},
+                {"required": ["ref"]},
+                {"required": ["manual_id"]},
+                {"required": ["package"]}
+              ]
+            }
+          },
+          {
+            "required": [],
+            "properties": {
+              "source": {"type": "string", "enum": ["assignment_domain_instructions", "assignment_harness"]},
+              "kind": {"type": "string", "const": "harness"},
+              "trust": {"type": "string", "const": "project"}
+            },
+            "not": {
+              "anyOf": [
+                {"required": ["name"]},
+                {"required": ["ref"]},
+                {"required": ["manual_id"]},
+                {"required": ["package"]}
+              ]
+            }
+          },
+          {
+            "required": ["ref"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_shared", "workbench_group_shared"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"required": ["manual_id"]}
+          },
+          {
+            "required": ["manual_id"],
+            "properties": {
+              "source": {"enum": ["workbench_agent_private", "workbench_group_private"]},
+              "trust": {"const": "project"}
+            },
+            "not": {"anyOf": [{"required": ["ref"]}, {"required": ["package"]}]}
+          }
+        ],
+        "allOf": [
+          {"if": {"required": ["package"]}, "then": {"properties": {"kind": {"type": "string", "const": "skill"}}}},
+          {
+            "if": {"properties": {"required": {"const": true}}},
+            "then": {
+              "properties": {
+                "kind": {"type": "string", "const": "skill"},
+                "source": {"type": "string", "const": "platform_resource"},
+                "trust": {"type": "string", "const": "platform"}
+              }
+            }
+          }
+        ]
+      },
+      "WorkbenchEffectiveResourceManifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["manifest_version", "resolver_version", "agent_revision", "assignment_revision", "manifest_sha256", "resolved_text_size_bytes", "attachments_size_bytes", "entries"],
+        "properties": {
+          "manifest_version": {"type": "integer", "const": 1},
+          "resolver_version": {"type": "integer", "const": 1},
+          "agent_revision": {"type": "integer", "format": "int64", "minimum": 1},
+          "assignment_revision": {"type": "integer", "format": "int64", "minimum": 0},
+          "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "resolved_text_size_bytes": {"type": "integer", "format": "int64", "minimum": 0, "maximum": 131072},
+          "attachments_size_bytes": {"type": "integer", "format": "int64", "minimum": 0, "maximum": 67108864},
+          "entries": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/WorkbenchEffectiveResourceEntry"},
+            "maxItems": 128
+          }
+        }
+      },
+      "WorkbenchEffectiveResources": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scope", "publication_revision", "target", "agent_id", "company_revision", "assignment_revision", "agent_resources"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/ReleaseWorkspaceScope"},
+          "publication_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "target": {"$ref": "#/components/schemas/WorkbenchTarget"},
+          "agent_id": {"$ref": "#/components/schemas/Identifier"},
+          "company_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "assignment_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "agent_resources": {"anyOf": [{"$ref": "#/components/schemas/WorkbenchEffectiveResourceManifest"}, {"type": "null"}]},
+          "agent_resource_policy": {"$ref": "#/components/schemas/AgentResourcePolicySnapshot"}
         }
       }
     }

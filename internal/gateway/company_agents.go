@@ -50,21 +50,22 @@ type CompanyAgentSummary struct {
 }
 
 type CompanyAgentSnapshot struct {
-	AgentID            string                         `json:"agent_id"`
-	AgentRevision      int64                          `json:"agent_revision,omitempty"`
-	AssignmentRevision int64                          `json:"assignment_revision,omitempty"`
-	PolicyVersion      int64                          `json:"policy_version,omitempty"`
-	Capability         string                         `json:"capability"`
-	ModelID            string                         `json:"model_id"`
-	ModelRoute         string                         `json:"model_route"`
-	ModelRequests      int64                          `json:"model_requests"`
-	Tools              []string                       `json:"tools"`
-	Harness            string                         `json:"harness"`
-	DomainInstructions string                         `json:"domain_instructions"`
-	Skills             []string                       `json:"skills"`
-	Pricing            AgentPricing                   `json:"pricing"`
-	Resources          *agentresources.Manifest       `json:"agent_resources,omitempty"`
-	ResourcePolicy     *agentresources.PolicySnapshot `json:"agent_resource_policy,omitempty"`
+	AgentID               string                         `json:"agent_id"`
+	AgentRevision         int64                          `json:"agent_revision,omitempty"`
+	AssignmentRevision    int64                          `json:"assignment_revision,omitempty"`
+	PolicyVersion         int64                          `json:"policy_version,omitempty"`
+	Capability            string                         `json:"capability"`
+	ModelID               string                         `json:"model_id"`
+	ModelRoute            string                         `json:"model_route"`
+	ModelRequests         int64                          `json:"model_requests"`
+	Tools                 []string                       `json:"tools"`
+	Harness               string                         `json:"harness"`
+	DomainInstructions    string                         `json:"domain_instructions"`
+	Skills                []string                       `json:"skills"`
+	Pricing               AgentPricing                   `json:"pricing"`
+	Resources             *agentresources.Manifest       `json:"agent_resources,omitempty"`
+	ResourcePolicy        *agentresources.PolicySnapshot `json:"agent_resource_policy,omitempty"`
+	WorkbenchResourcePins []agentresources.Ref           `json:"workbench_resource_pins,omitempty"`
 }
 
 // Raw input distinguishes an omitted extension from JSON null and permits a

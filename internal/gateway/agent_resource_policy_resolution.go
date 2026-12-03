@@ -401,6 +401,11 @@ func (c *resourcePolicyControls) addStep(step agentresources.PolicyStep) error {
 
 func (op *operation) resolveResourceConfiguration(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
 	parent *CompanyAgentSnapshot, legacyPreview bool) (resolvedResourceConfiguration, error) {
+	return op.resolveResourceConfigurationWithMounts(p, s, policy, parent, legacyPreview, nil)
+}
+
+func (op *operation) resolveResourceConfigurationWithMounts(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
+	parent *CompanyAgentSnapshot, legacyPreview bool, mounts *workbenchRouteMounts) (resolvedResourceConfiguration, error) {
 	out := resolvedResourceConfiguration{tools: s.Agent.Tools}
 	var controls resourcePolicyControls
 	if policy.managed() {
@@ -421,8 +426,8 @@ func (op *operation) resolveResourceConfiguration(p Project, s WorkspaceAgentAss
 	}
 
 	var names map[int]string
-	if policy.managed() || legacyPreview || needsResourceManifest(s) {
-		resources, err := op.resourceManifest(p, s, policy, controls.required)
+	if policy.managed() || legacyPreview || needsResourceManifest(s) || mounts != nil {
+		resources, err := op.resourceManifestWithMounts(p, s, policy, controls.required, mounts)
 		if err != nil {
 			return out, err
 		}

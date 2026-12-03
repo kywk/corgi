@@ -249,6 +249,7 @@ func publishReleaseDraft(op *operation) (reply, error) {
 		op.event.Action, op.event.ReasonCode = "revision.rollback", "restored"
 	}
 	projectReleaseRevision(&v, true, v.Target.ProjectID == "" && op.canReadAgentLifecycle(), v.Target.Scope, false)
+	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
 	return respond(http.StatusOK, v), op.expire()
 }
 
@@ -275,6 +276,9 @@ func (op *operation) recordPublishedRevision(v ReleaseRevision) error {
 
 func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after releaseSettings) error {
 	t := v.Target
+	if t.AgentID == workbenchPublicationSubject {
+		return nil
+	}
 	key, _ := json.Marshal([3]string{t.ProjectID, t.WorkspaceID, t.AgentID})
 	if _, err := op.exec(`SELECT set_config('gateway.release_target',$1,true),set_config('gateway.release_actor',$2,true)`,
 		string(key), v.PublishedBy); err != nil {
