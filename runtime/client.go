@@ -190,14 +190,19 @@ func (c *NodeClient) claim(ctx context.Context, requestID string) (*Assignment, 
 	return response.Assignment, err
 }
 
-func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome) error {
+func (c *NodeClient) finish(ctx context.Context, lease Lease, result Outcome, notSent bool) error {
+	var dispatchOutcome string
+	if notSent {
+		dispatchOutcome = "not_sent"
+	}
 	return c.attempt(ctx, lease, "/finish", struct {
-		LeaseVersion int64   `json:"lease_version"`
-		Status       string  `json:"status"`
-		Reclaimed    bool    `json:"reclaimed"`
-		ResultRef    string  `json:"result_ref,omitempty"`
-		Output       *string `json:"output,omitempty"`
-	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output}, nil)
+		LeaseVersion    int64   `json:"lease_version"`
+		Status          string  `json:"status"`
+		Reclaimed       bool    `json:"reclaimed"`
+		ResultRef       string  `json:"result_ref,omitempty"`
+		Output          *string `json:"output,omitempty"`
+		DispatchOutcome string  `json:"dispatch_outcome,omitempty"`
+	}{lease.LeaseVersion, string(result.Status), true, result.ResultRef, result.Output, dispatchOutcome}, nil)
 }
 
 // Model sends a non-streaming Chat Completions request through the Gateway.

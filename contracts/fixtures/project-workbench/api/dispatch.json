@@ -121,6 +121,40 @@
       "failed_task_fee_count": 0
     }
   },
+  "workbench_v1": {
+    "catalog": {
+      "method": "GET", "path": "/v1/workbench/targets", "as": "consumer-alpha",
+      "expect": {"status": 200, "body": {"publication_revision": 4, "targets": [
+        {"type": "agent", "id": "pw01-summary"},
+        {"type": "group", "id": "pw01-balanced", "strategy": "round_robin"},
+        {"type": "group", "id": "pw01-chain", "strategy": "ordered"}
+      ]}}
+    },
+    "submit-group": {
+      "method": "POST", "path": "/v1/workbench/tasks", "as": "consumer-alpha",
+      "body": {"target": {"type": "group", "id": "pw01-chain"}, "input": {"text": "合成筆記"}, "idempotency_key": "pw01-chain-first"},
+      "expect": {"status": 202, "body": {"task_id": "task-pw06-group"}}
+    },
+    "replay-legacy-direct": {
+      "method": "POST", "path": "/v1/workbench/tasks", "as": "consumer-alpha",
+      "body": {"target": {"type": "agent", "id": "pw01-summary"}, "input": {"format": "short", "text": "合成筆記"}, "idempotency_key": "pw01-submit"},
+      "expect": {"status": 202, "body": {"task_id": "task-pw01-alpha"}}
+    },
+    "reject-scope-override": {
+      "method": "POST", "path": "/v1/workbench/tasks", "as": "consumer-alpha",
+      "body": {"workspace_id": "pw01-team-b", "target": {"type": "group", "id": "pw01-chain"}, "input": {}, "idempotency_key": "pw01-scope"},
+      "expect": {"status": 400, "error_code": "invalid_request"}
+    },
+    "read-other-project": {
+      "method": "GET", "path": "/v1/workbench/tasks/task-pw06-group", "as": "consumer-beta",
+      "expect": {"status": 404, "error_code": "not_found"}
+    },
+    "verified-not-sent": {
+      "method": "POST", "path": "/v1/nodes/pw01-worker/attempts/attempt-pw06-group/model", "as": "worker-alpha",
+      "body": {"lease_version": 1, "request_id": "model-0", "request": {"messages": [{"role": "user", "content": "合成筆記"}]}},
+      "expect": {"status": 502, "error_code": "workbench_model_not_sent"}
+    }
+  },
   "proposal": {
     "project_id": "pw01-alpha",
     "workspaces": {"pw01-team-a": ["pw01-alpha", "pw01-alpha-lab"], "pw01-team-b": ["pw01-beta"]},

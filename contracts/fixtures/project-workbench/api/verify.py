@@ -167,6 +167,29 @@ def check_proposal(proposal, rejected_body):
             and [binding["provider_id"], binding["model_id"]] in proposal["eligible_models"]["after"][workspace],
             "the Group must skip the revoked Provider and use an authorized member")
 
+def check_workbench(spec, fixture):
+    steps = fixture["workbench_v1"]
+    old = fixture["v1"]["steps"]
+    proposed = fixture["proposal"]
+    for step_id, step in steps.items():
+        check_http_step(spec, step_id, step)
+    catalog = steps["catalog"]["expect"]["body"]
+    publication = proposed["publication"]
+    require(catalog["publication_revision"] == publication["revision"]
+            and [t["id"] for t in catalog["targets"] if t["type"] == "agent"] == publication["direct_agent_ids"]
+            and {t["id"]: t["strategy"] for t in catalog["targets"] if t["type"] == "group"} ==
+            {k: v["strategy"] for k, v in publication["groups"].items()}, "catalog must project the published fixture")
+    submit = steps["submit-group"]
+    require(submit["body"] == proposed["submissions"]["group-fallback"]["request"]
+            and submit["body"] == old["reject-typed-target"]["body"], "typed Group fixture must use the new entry point")
+    direct = steps["replay-legacy-direct"]
+    legacy = old["submit-agent"]
+    require(direct["expect"] == legacy["expect"]
+            and direct["body"] == {"target": {"type": "agent", "id": legacy["body"]["agent_id"]},
+                                   "input": legacy["body"]["input"], "idempotency_key": legacy["body"]["idempotency_key"]},
+            "same direct intent must replay the v1 receipt")
+    require(steps["read-other-project"]["path"].endswith("/" + submit["expect"]["body"]["task_id"]),
+            "the scope rejection must read the real Group task ID")
 
 if __name__ == "__main__":
     here = Path(__file__).resolve().parent
@@ -176,4 +199,6 @@ if __name__ == "__main__":
     check_v1(spec, v1)
     check_timeout(v1)
     check_proposal(fixture["proposal"], v1["steps"]["reject-typed-target"]["body"])
-    print(f"PW01 離線驗證通過（{len(v1['steps'])} 筆 v1 HTTP 樣本、{len(fixture['proposal']['submissions'])} 組新版送件情境）")
+    check_workbench(spec, fixture)
+    print(f"API 離線驗證通過（{len(v1['steps'])} 筆既有 HTTP 樣本、"
+          f"{len(fixture['workbench_v1'])} 筆 Workbench HTTP 樣本、{len(fixture['proposal']['submissions'])} 組調度情境）")
