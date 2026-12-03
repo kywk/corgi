@@ -18,8 +18,9 @@ func (g *Gateway) workflowRoutes() {
 	g.route("GET /v1/workflow-runs/{run_id}", RoleProject, "", getWorkflowRun)
 	g.route("POST /v1/workflow-runs/{run_id}/steps/{step}/dispatch", RoleProject, "workflow.dispatch", dispatchWorkflowStep)
 	g.route("POST /v1/workflow-runs/{run_id}/reports", RoleProject, "workflow.report", reportWorkflowEffect)
-	g.route("GET /v1/admin/workflow-runs", adminTaskRead, "", listAdminWorkflowRuns)
-	g.route("GET /v1/admin/workflow-runs/{run_id}", adminTaskRead, "", getAdminWorkflowRun)
+	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator)
+	g.route("GET /v1/admin/workflow-runs", adminTaskRead, "", listAdminWorkflowRuns, read)
+	g.route("GET /v1/admin/workflow-runs/{run_id}", adminTaskRead, "", getAdminWorkflowRun, read)
 	g.route("POST /v1/admin/workflow-runs/{run_id}/approval", RoleProjectAdmin, "workflow.approve", approveWorkflowRun)
 }
 

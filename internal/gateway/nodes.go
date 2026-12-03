@@ -114,6 +114,7 @@ type attemptState struct {
 
 func (g *Gateway) nodeRoutes() {
 	g.route("GET /v1/admin/nodes", RolePlatformAdmin, "", listNodes)
+	g.route("GET /v1/admin/nodes/availability", adminTaskRead, "", listOperationsNodes, workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator))
 	g.route("POST /v1/admin/nodes", RolePlatformAdmin, "node.create", createNode)
 	g.route("PUT /v1/admin/nodes/{node_id}", RolePlatformAdmin, "node.update", updateNode)
 	g.route("GET /v1/admin/nodes/{node_id}/credentials", RolePlatformAdmin, "", listNodeCredentials)

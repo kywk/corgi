@@ -7,8 +7,8 @@ import (
 )
 
 func (g *Gateway) enterpriseDiagnosticsRoutes() {
-	g.route("GET /v1/admin/tasks/{id}/diagnostics", adminTaskRead, "", getTaskDiagnostics)
-	g.route("GET /v1/admin/tasks/{id}/agent-configuration", RoleProjectAdmin, "", getTaskAgentConfiguration)
+	g.route("GET /v1/admin/tasks/{id}/diagnostics", adminTaskRead, "", getTaskDiagnostics, workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator))
+	g.route("GET /v1/admin/tasks/{id}/agent-configuration", RoleProjectAdmin, "", getTaskAgentConfiguration, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("GET /v1/admin/audit/events", adminAuditRead, "", listEnterpriseAudit, workbenchWorkspaceRoute(workbenchAuditRead, RoleAuditor))
 	export := workbenchWorkspaceRoute(PermissionAuditExport, RoleAuditor)
 	g.route("POST /v1/admin/audit/exports", adminAuditExport, "", createAuditExport, export)
@@ -18,11 +18,11 @@ func (g *Gateway) enterpriseDiagnosticsRoutes() {
 }
 
 func getTaskDiagnostics(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "cursor", "limit")
+	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id", "cursor", "limit")
 	if err != nil {
 		return reply{}, err
 	}
-	scope, err := op.queryScope()
+	scope, err := op.operationsReadScope(q, workbenchSettingsRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -39,8 +39,8 @@ func getTaskDiagnostics(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.scopeFilter("t.project_id", "t.workspace_id", &args)
-	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1
+	access := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1
 		AND ($2='' OR t.project_id=$2) AND ($3='' OR t.workspace_id=$3) AND (`+access+`)`, args...))
 	if err != nil {
 		return reply{}, err
@@ -128,6 +128,7 @@ func createAuditExport(op *operation) (reply, error) {
 		Scope          *Scope          `json:"scope"`
 		WorkbenchScope *workbenchScope `json:"workbench_scope"`
 		Query          eventFilters    `json:"query"`
+		Snapshot       bool            `json:"snapshot"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -171,7 +172,7 @@ func createAuditExport(op *operation) (reply, error) {
 	if err := body.Query.validate(); err != nil {
 		return reply{}, err
 	}
-	c, err := op.createAuditCheckpoint(body.Scope, selection, body.Query)
+	c, err := op.createAuditCheckpoint(body.Scope, selection, body.Query, body.Snapshot)
 	if err != nil {
 		return reply{}, err
 	}

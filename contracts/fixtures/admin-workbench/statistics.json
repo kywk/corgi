@@ -114,6 +114,7 @@
       }
     }
   ],
+  "by_price_version": {"current": [], "previous": []},
   "budgets": [
     {
       "project_id": "alpha", "currency": "USD", "period": "day", "mode": "shadow",

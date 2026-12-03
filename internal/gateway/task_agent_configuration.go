@@ -49,6 +49,7 @@ type taskAgentConfiguration struct {
 	SnapshotPurged         bool                      `json:"snapshot_purged"`
 	Snapshot               *taskAgentSettings        `json:"snapshot"`
 	Current                *currentTaskAgentSettings `json:"current"`
+	PublicationRevision    *int64                    `json:"publication_revision"`
 
 	AgentResourceDeliveries       []agentResourceDelivery       `json:"agent_resource_deliveries,omitempty"`
 	AgentResourcePolicyDeliveries []agentResourcePolicyDelivery `json:"agent_resource_policy_deliveries,omitempty"`
@@ -78,10 +79,12 @@ func agentResourceDeliveryView(attemptID, nodeID string, dispatchedAt time.Time,
 }
 
 func getTaskAgentConfiguration(op *operation) (reply, error) {
-	if _, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id"); err != nil {
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
+		"workbench_project_id", "workbench_workspace_id")
+	if err != nil {
 		return reply{}, err
 	}
-	scope, err := op.queryScope()
+	scope, err := op.operationsReadScope(query, workbenchSettingsRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -93,15 +96,20 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 	var snapshot, resources []byte
 	var harness, domainInstructions *bool
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
-	err = op.row(`SELECT t.project_id,t.workspace_id,t.agent_id,t.created_at,t.policy_version,t.payload_purged_at IS NOT NULL,
-		t.agent_snapshot - ARRAY['harness','domain_instructions','agent_resources'],
-		gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),
-		(t.agent_snapshot->>'harness') <> '', (t.agent_snapshot->>'domain_instructions') <> ''
-		FROM gateway_tasks t WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	err = op.row(`SELECT t.project_id,t.workspace_id,`+taskOriginalAgent+`,t.created_at,
+		COALESCE((submitted.snapshot->>'policy_version')::bigint,t.policy_version),t.payload_purged_at IS NOT NULL,
+		submitted.snapshot - CASE WHEN t.payload_purged_at IS NULL THEN ARRAY['harness','domain_instructions','agent_resources']
+            ELSE ARRAY['harness','domain_instructions','agent_resources','tools','skills'] END,
+		gateway_agent_resource_metadata(submitted.snapshot->'agent_resources'),
+		CASE WHEN t.payload_purged_at IS NULL THEN submitted.snapshot->>'harness' <> '' END,
+		CASE WHEN t.payload_purged_at IS NULL THEN submitted.snapshot->>'domain_instructions' <> '' END,d.publication_revision
+		FROM gateway_tasks t`+operationsDispatchJoin+`
+		CROSS JOIN LATERAL (SELECT `+submittedSnapshot+` AS snapshot) submitted
+		WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
 		AND ($3='' OR t.workspace_id=$3) AND `+allowed, args...).Scan(&comparison.ProjectID, &comparison.WorkspaceID,
 		&comparison.AgentID, &comparison.SubmittedAt, &comparison.SubmittedPolicyVersion, &comparison.SnapshotPurged,
-		&snapshot, &resources, &harness, &domainInstructions)
+		&snapshot, &resources, &harness, &domainInstructions, &comparison.PublicationRevision)
 	if err != nil {
 		return reply{}, missing(err)
 	}

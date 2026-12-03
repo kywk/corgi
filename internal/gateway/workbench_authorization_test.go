@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -105,5 +106,25 @@ func TestPW03WorkbenchRBACFixture(t *testing.T) {
 		t.Run("revoked/"+retry.CaseID, func(t *testing.T) {
 			run(t, fixture.Cases[index], fixture.Revoke.AssignmentID, retry.Expect)
 		})
+	}
+}
+
+func TestPW08OperationsScopeKeepsLegacyGrantsSeparate(t *testing.T) {
+	op := operation{
+		gate: adminCostRead,
+		actor: principal{AdminIdentity: AdminIdentity{Grants: []Grant{
+			{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "shared-project", WorkspaceID: "shared-team"}},
+		}}},
+	}
+	op.request = httptest.NewRequest("GET", "/v1/admin/statistics?project_id=shared-project&workspace_id=shared-team", nil)
+	scope, err := op.operationsReadScope(op.request.URL.Query(), workbenchStatistics)
+	if err != nil || scope != (Scope{ProjectID: "shared-project", WorkspaceID: "shared-team"}) {
+		t.Fatalf("v1 scope: %+v, %v", scope, err)
+	}
+	for _, query := range []string{"workbench_project_id=shared-project", "workbench_workspace_id=shared-team"} {
+		op.request = httptest.NewRequest("GET", "/v1/admin/statistics?"+query, nil)
+		if _, err := op.operationsReadScope(op.request.URL.Query(), workbenchStatistics); !errors.Is(err, errForbidden) {
+			t.Fatalf("canonical scope %q used a same-named v1 grant: %v", query, err)
+		}
 	}
 }
