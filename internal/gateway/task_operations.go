@@ -20,6 +20,15 @@ type taskOperations struct {
 type adminTask struct {
 	Task
 	taskOperations
+	ExecutionSummary *taskExecutionSummary `json:"execution_summary,omitempty"`
+}
+
+type taskExecutionSummary struct {
+	ProviderID   *string `json:"provider_id"`
+	ModelID      *string `json:"model_id"`
+	DurationMS   *int64  `json:"duration_ms"`
+	InputTokens  *string `json:"input_tokens"`
+	OutputTokens *string `json:"output_tokens"`
 }
 
 type adminTaskRow struct {
@@ -59,6 +68,8 @@ const (
 	taskEffectiveAgent = `CASE WHEN d.target_id IS NOT NULL THEN NULLIF(da.agent_snapshot->>'agent_id','')
 		WHEN a.id IS NOT NULL THEN NULLIF(t.agent_id,'') END`
 	attemptConfiguration = `CASE WHEN d.target_id IS NOT NULL THEN da.agent_snapshot ELSE t.agent_snapshot END`
+	attemptModelID       = `COALESCE(da.provider_model_id,NULLIF(attempt.snapshot->>'model_id',''),
+		CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END)`
 )
 
 const taskOperationsColumns = `, m.project_id AS workbench_project_id,m.workspace_id AS workbench_workspace_id,

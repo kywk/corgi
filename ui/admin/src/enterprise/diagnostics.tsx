@@ -14,7 +14,7 @@ import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSes
 import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 import { ResourceEntry, TaskAgentConfigurationPage } from './task-agent-configuration';
-import { money } from './costs';
+import { count, money } from './costs';
 import type { AuditExportFilters } from '../workbench-api';
 
 const pageSize = 50;
@@ -225,20 +225,31 @@ function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost }
         </details> : null}
       </form></search>
       <LiveRead resource={result} label="任務" />
-      {result.data?.tasks.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
-        <thead><tr><th scope="col">任務目標</th><th scope="col">狀態／原因</th>{operations ? <th scope="col">實際 Agent／類型</th> : null}
-          <th scope="col">Project／Workspace</th><th scope="col">最後更新</th></tr></thead>
-        <tbody>{result.data.tasks.map(task => <tr key={task.task_id}>
-          <th scope="row"><a className="admin-row-link" href={adminHref('tasks', { id: task.task_id, query: { ...shared, cursor } })}
-            ref={focusTask.current === task.task_id ? returnLink : undefined}>{taskTarget(task)}</a><code className="admin-subline">{task.task_id}</code></th>
-          <td><TaskStatusBadge status={task.status} />
-            {task.reason_code ? <span className="admin-subline">{reasonLabel(task.reason_code)}</span> : null}</td>
-          {operations ? <td><code>{task.effective_agent_id ?? '—'}</code>
-            {task.execution_kind ? <small className="admin-subline">{executionLabels[task.execution_kind]}</small> : null}</td> : null}
-          <td><code>{task.workbench_scope?.project_id ?? task.project_id}</code>
-            <code className="admin-subline">{task.workbench_scope?.workspace_id ?? task.workspace_id}</code></td>
-          <td><DateTime value={task.updated_at} /></td>
-        </tr>)}</tbody>
+      {result.data?.tasks.length ? <DataTable caption="Agent 任務清單" className="enterprise-task-list">
+        <thead><tr><th scope="col">任務目標</th><th scope="col">狀態／原因</th><th scope="col">實際 Agent／模型</th>
+          <th scope="col">Project／Workspace</th><th scope="col">最後更新</th><th scope="col">耗時／已回報 Token</th></tr></thead>
+        <tbody>{result.data.tasks.map(task => {
+          const execution = task.execution_summary;
+          const model = [execution?.provider_id, execution?.model_id].filter(Boolean).join('／');
+          const input = execution?.input_tokens ?? null;
+          const output = execution?.output_tokens ?? null;
+          const usage = input === null && output === null ? '—' : `輸入 ${count(input)}／輸出 ${count(output)}`;
+          return <tr key={task.task_id}>
+            <th scope="row"><a className="admin-row-link" href={adminHref('tasks', { id: task.task_id, query: { ...shared, cursor } })}
+              ref={focusTask.current === task.task_id ? returnLink : undefined}>{taskTarget(task)}</a><code className="admin-subline">{task.task_id}</code></th>
+            <td><TaskStatusBadge status={task.status} />
+              {task.reason_code ? <span className="admin-subline">{reasonLabel(task.reason_code)}</span> : null}</td>
+            <td><code>{task.effective_agent_id ?? '—'}</code><code className="admin-subline">{model || '—'}</code>
+              {task.execution_kind ? <small className="admin-subline">{executionLabels[task.execution_kind]}</small> : null}</td>
+            <td><code>{task.workbench_scope?.project_id ?? task.project_id}</code>
+              <code className="admin-subline">{task.workbench_scope?.workspace_id ?? task.workspace_id}</code></td>
+            <td><DateTime value={task.updated_at} /></td>
+            <td className="enterprise-task-metrics">
+              {execution?.duration_ms == null ? '—' : `${execution.duration_ms.toLocaleString('zh-TW')} ms`}
+              <small className="admin-subline">{usage}</small>
+            </td>
+          </tr>;
+        })}</tbody>
       </DataTable> : result.data ? <EmptyState title={Object.values(filters).some(Boolean) ? '沒有符合條件的任務' : '此範圍尚無任務'}
         text={Object.values(filters).some(Boolean) ? '調整篩選條件或選擇其他已授權範圍。' : '宿主送出任務後，進度會在此更新。'}
         heading="h3" action={Object.values(filters).some(Boolean) ? <a href={adminHref('tasks', { query: scopedQuery(scope) })}>清除篩選</a> : null} /> : null}
