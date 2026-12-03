@@ -1,5 +1,7 @@
 # 現行功能對接矩陣
 
+PW01 以 `dbff2b5` 盤點。下表的「新增」與「轉接」描述相對於該基線的工程範圍。整合後的實際路由以 [HTTP v1](../../../contracts/http-v1.md)、[模型來源](../../../contracts/workbench-providers-v1.md)、[目標調度](../../../contracts/workbench-dispatch-v1.md)、[資源與發布](../../../contracts/project-workbench-publication.md)及[隔離演練](../../../contracts/workbench-rehearsal-v1.md)為準。[各波驗收結果](../../tracking/implementation.md#工作台整合驗收)
+
 現行路徑以 [OpenAPI](../../../contracts/openapi-v1.json) 與 [HTTP v1](../../../contracts/http-v1.md) 核對。下表中管理端路徑省略 `/v1/admin`，花括號代表既有路徑參數。新增能力須在契約先提交資料形狀、權限、錯誤與正反例，再由 React 與 Go 實作共用。驗收編號對應[產品規格](SPEC.md)。
 
 | 工作台能力 | 現行讀寫與程式入口 | 新版接線、缺口與驗收 |
