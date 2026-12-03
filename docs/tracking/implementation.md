@@ -208,6 +208,12 @@ PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` �
 
 正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)
 
+## PW02 範圍遷移
+
+已整合 `826cdd3`、`863aa45`。Go 1.23.12 與隔離 PostgreSQL 16 執行 `go test ./internal/gateway -run '^Test(PostgresPW02ScopeBackfill|PW02MappingCandidates)$' -count=1 -v`，兩項通過。涵蓋明示歸屬回填兩次、碰撞及未認領例外、範圍拒絕與在途工作讀取。正式租戶歸屬清冊由部署方確認。[回填入口](../../cmd/workbench-backfill/README.md)
+
+PW03 身分（t1bz）、PW05 供應整合（t1c1）、PW07 資源與發布（t1c0）已在獨立工作樹開工。PW05 與 PW07 的正式授權驗收依 PW03。
+
 ## PW10 升級回歸準備
 
 - **離線已通過。** 2026-12-03，以 `33fe001` 為工作樹基線，在 macOS arm64／Python 3.9.6／Go 1.27.4 上使用暫存 Go 編譯快取執行 `./integration/pw10.sh offline`。範圍 3 個測試、API 20 筆 v1 樣本與 4 組新版情境、RBAC 32 筆 v1 步驟與 31 個新版判定均通過，另通過既有契約及 PT、A2A、內嵌 Notes MCP、Worker MCP 離線測試。
