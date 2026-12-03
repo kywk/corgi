@@ -62,11 +62,12 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
   </>;
 }
 
-function WorkspaceAgentSection({ client, enterprise, session, route, workspace, platformAdmin, checkAssignment, projectMode, onAccessLost }: {
+export function WorkspaceAgentSection({ client, enterprise, session, route, workspace, platformAdmin, checkAssignment, projectMode,
+  onAccessLost, canCustomize = true }: {
   client?: AdminClient; enterprise?: EnterpriseResources; session?: ScopedSession;
   route: AdminRoute;
   workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
-  checkAssignment: boolean; projectMode?: boolean; onAccessLost?: () => void;
+  checkAssignment: boolean; projectMode?: boolean; onAccessLost?: () => void; canCustomize?: boolean;
 }) {
   const { project_id: project, id } = workspace;
   const list = useCallback((signal: AbortSignal) => enterprise!.workspaceAgents!(project, id, signal), [enterprise, project, id]);
@@ -81,16 +82,17 @@ function WorkspaceAgentSection({ client, enterprise, session, route, workspace, 
   if (checkAssignment && agent && mode.data === undefined) return <ReadFeedback resource={mode} label="分配發布治理設定" />;
   const governed = checkAssignment ? (agent ? mode.data !== false : platformAdmin) : projectMode !== false;
   return governed && enterprise?.governance && enterprise.workspaceAgents && session
-    ? <GovernedAssignments resources={enterprise} project={project} workspace={id} session={session} onAccessLost={onAccessLost} />
+    ? <GovernedAssignments resources={enterprise} project={project} workspace={id} session={session}
+      canCustomize={canCustomize} onAccessLost={onAccessLost} />
     : client ? <WorkspaceAssignments client={client} workspace={workspace} platformAdmin={platformAdmin}
-      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} onAccessLost={onAccessLost} /> : null;
+      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} canCustomize={canCustomize} onAccessLost={onAccessLost} /> : null;
 }
 
 type AssignmentEditor = { kind: 'assign' } | { kind: 'delegation' | 'customize' | 'revoke'; assignment: WorkspaceAgentAssignment };
 
-export function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistory, onAccessLost, canCustomize = true }: {
+function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistory, onAccessLost, canCustomize }: {
   client: AdminClient; workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
-  showTaskHistory: boolean; onAccessLost?: () => void; canCustomize?: boolean;
+  showTaskHistory: boolean; onAccessLost?: () => void; canCustomize: boolean;
 }) {
   const { project_id: projectId, id: workspaceId } = workspace;
   const resource = useAdminRead(useCallback(signal => client.workspaceAgents(projectId, workspaceId, signal), [client, projectId, workspaceId]));
