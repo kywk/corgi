@@ -210,6 +210,15 @@ PW03 身分（t1bz）、PW05 供應整合（t1c1）、PW07 資源與發布（t1c
 
 PW06 調度（t1c2）、PW08 營運投影（t1c4）、PW09 前端接線（t1c3）已在獨立工作樹開工。依相依路由逐項驗收；正式部署與企業目錄由部署方確認。
 
+## 工作台整合驗收
+
+| 工作 | 整合紀錄 | 實際驗證 |
+| --- | --- | --- |
+| PW03、PW05 | `4914ca3`、`850bda0`、`7e3ae6e` | PostgreSQL 16 的六角色／撤權、Provider 同步與授權、舊設定遷移、過期同步結果均通過。 |
+| PW06、PW07 | `ae6bafb`、`9b8aedd`、`82a27c1`、`be2b72c` | PostgreSQL 驗證雙 Gateway 配額、確認未送達的備援、未知送達保留收據、覆核／封鎖與隔離試跑。 |
+| PW08、PW09 | `5ac0ec8`、`3cea865`、`db011e1` | 已接上範圍、Provider、發布、工作與帳務追查；管理端演練、Group 啟停及清單欄位另由 t1cb、t1cd、t1cc 整合。 |
+| PW10 相容性 | `b3b539e` | 三個合成租戶在同一 PostgreSQL 由舊版升級再回切。兩次回填一致，重送費用差額為零。詳細結果見[宿主交接](../handoff/project-workbench-consumers.md)。 |
+
 ## PW10 升級回歸準備
 
 - **離線已通過。** 2026-12-03，以 `33fe001` 為工作樹基線，在 macOS arm64／Python 3.9.6／Go 1.27.4 上使用暫存 Go 編譯快取執行 `./integration/pw10.sh offline`。範圍 3 個測試、API 20 筆 v1 樣本與 4 組新版情境、RBAC 32 筆 v1 步驟與 31 個新版判定均通過，另通過既有契約及 PT、A2A、內嵌 Notes MCP、Worker MCP 離線測試。
