@@ -1,5 +1,7 @@
 # 執行節點實作計畫
 
+新版採用 Workspace → Project → Group／Agent。開工、既有 API 接線、遷移、試行與回切依[專案工作台實作計畫](../requirements/project-workbench/plan.md)執行；PW01–PW10 目前均待開工。
+
 [需求與驗收條件](../requirements/agent-nodes/spec.md) · [分工與交接](delegation.md)
 
 此表集中追蹤進度。完工時記錄提交版本、可重跑指令、測試環境與結果。模擬 provider 的 CI 證據與站點實機證據分別登記。

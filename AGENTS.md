@@ -1,0 +1,14 @@
+# Corgi 開發導覽
+
+使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台；正式服務的既有呼叫方式以目前發布的契約為準。
+
+| 開始的工作 | 先讀 |
+| --- | --- |
+| 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
+| 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
+| 對接舊資料、端點、憑證、角色或排程 | [逐項對接矩陣](docs/requirements/project-workbench/integration.md)、[HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
+| 拆工、選擇可並行任務或回報進度 | [實作計畫](docs/requirements/project-workbench/plan.md)、[分工任務](docs/requirements/project-workbench/tasks.md)。先確認相依契約及檔案所有權，再依領域分工。 |
+
+若根目錄已有 `.codegraph/`，查找程式優先使用 CodeGraph；其餘情況使用 `rg`。需要的專案知識依任務載入。
+
+原型的 sessionStorage、角色切換、模擬模型清單與費率只供互動驗證。正式讀寫由 Gateway 驗證身分、動作與範圍；保留既有下游服務、節點與宿主的相容性。交付時附相對應的契約、跨範圍拒絕、資料移轉或瀏覽器驗證結果，並區分已驗證項目與尚待環境驗證項目。

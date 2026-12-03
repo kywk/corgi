@@ -1,5 +1,7 @@
 # 執行節點分工任務
 
+依[專案工作台分工任務](../requirements/project-workbench/tasks.md)領取 PW01–PW10，交接時附資料範圍、實際 API、fixture 與可重跑證據。
+
 各角色依[實作計畫](implementation.md)的前置條件接手。共同介面的變更先由整合者更新契約，再通知兩端。以下為預定分工。
 
 | 角色 | 任務與寫入範圍 | 交接成果 |

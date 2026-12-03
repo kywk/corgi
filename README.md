@@ -1,5 +1,7 @@
 # Corgi
 
+新版企業工作台開發入口：[產品](PRODUCT.md) · [規格與既有功能對接](SPEC.md) · [設計](DESIGN.md) · [分工與驗收](docs/requirements/project-workbench/tasks.md)。
+
 Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Agent 目錄管理執行設定，並將 Agent 分配給各 Project 的 Workspace。宿主以穩定的 Agent ID 送件，Gateway 負責排程、工具授權、模型額度與任務費率。外部 Agent 可透過 A2A 委派任務，Worker 可透過領域 callback 或 MCP 使用工具。
 
 - Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)

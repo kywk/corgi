@@ -1,5 +1,7 @@
 # Corgi 管理台功能規格
 
+本文件記錄前一期工作台規格與驗收基線。開發已選定的 A 專案工作台，請使用[新版規格](../project-workbench/SPEC.md)與[遷移及對接矩陣](../project-workbench/integration.md)。
+
 2026-12-01 定案。B 工作台統一全站導覽、字體、配色與操作；A 提供統計閱讀順序，C 提供發布差異與審閱順序。以下是目標產品行為。既有管理路由、資料型別與寫入條件依 [HTTP v1](../../../contracts/http-v1.md) 與 [OpenAPI](../../../contracts/openapi-v1.json)。逐項實機結果與部署條件見[驗收表](closure.md)。
 
 ## WB-01　角色、範圍與導覽

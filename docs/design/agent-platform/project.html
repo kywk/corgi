@@ -1,0 +1,240 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="corgi-favicon.svg" type="image/svg+xml"><title>專案工作台 · Corgi</title><script src="project-login.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172939;background:#f6f7f9;font:15px/1.55 "Inter","PingFang TC","Microsoft JhengHei",sans-serif}button,select,input{font:inherit}button,a,select{cursor:pointer}button,a.action{border:1px solid #cbd3da;border-radius:7px;background:white;color:inherit;padding:8px 13px;font-weight:600;text-decoration:none}button:hover,a.action:hover{background:#e8f0f4}button:disabled{opacity:.48;cursor:default}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #2191ae;outline-offset:2px}header,.bar,.row,.tools,.line{display:flex;align-items:center;gap:12px}header{height:65px;background:#fff;border-bottom:1px solid #d9dfe4;padding:0 3.2vw;justify-content:space-between}.brand{font:bold 28px Georgia,serif;letter-spacing:-1.3px}.brand i{color:#186a83}.muted,small{color:#596977}.bar{font-size:13px}.frame{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:calc(100vh - 65px)}aside{border-right:1px solid #d9dfe4;background:#eef1f4;padding:25px 15px}aside select{width:100%;margin:5px 0 18px}select,input{max-width:100%;border:1px solid #bac7cf;border-radius:6px;background:#fff;color:inherit;padding:8px}aside small{display:block;margin:18px 10px 7px}aside button{width:100%;border:0;background:transparent;text-align:left;font-size:14px;display:flex;align-items:center;gap:11px}aside button.on{color:#0e536c;background:#d8e6ed}svg{vertical-align:middle}main{padding:28px clamp(18px,3.2vw,54px) 56px;margin:auto;width:100%;max-width:1480px;align-self:start}h1,h2,h3,p{margin:0}h1{font-size:clamp(26px,3vw,38px);letter-spacing:-.035em}h2{font-size:20px}h3{font-size:16px}.line{justify-content:space-between;flex-wrap:wrap}.crumb{color:#5a6974;font-size:13px;margin-bottom:15px}.hero{background:#183744;color:white;border-radius:12px;margin:22px 0 28px;display:grid;grid-template-columns:1fr 1fr;overflow:hidden}.hero>div{padding:25px 28px}.hero p{color:#ccdee2;font-size:14px;margin:8px 0 18px}.hero h2{font-size:24px}.hero button{color:#183744;background:#c2edda;border:none}.map{display:flex;align-items:center;justify-content:center;background-color:#214650;background-image:radial-gradient(#527078 1px,transparent 1px);background-size:15px 15px}.nodes{display:grid;gap:9px}.node{display:block;border:1px solid #7fa7ab;background:#244e58;border-radius:5px;color:white;padding:6px 10px;font-size:13px}.connector{width:25px;height:1px;background:#99c4c5}.panel{background:white;border:1px solid #d5dde2;border-radius:12px;overflow:hidden;margin-top:16px}.panel>div,.panel>h3{padding:16px 20px}.record{display:grid;align-items:center;grid-template-columns:minmax(150px,1.3fr) minmax(145px,1fr) 105px auto;gap:14px;border-top:1px solid #e3e7ea;padding:13px 20px}.record small{display:block}.tag{display:inline-block;border-radius:5px;background:#dff3e9;color:#146046;font-size:12px;padding:3px 8px}.warn{background:#fbedd8;color:#7b521d}.primary{color:white;background:#17647c;border-color:#17647c}.primary:hover{background:#15576a}.secondary{background:transparent}.subsection{margin:28px 0 8px}.mono,code{font-family:"IBM Plex Mono",Menlo,monospace;font-size:12px;overflow-wrap:anywhere}.tabs{display:flex;gap:5px;flex-wrap:wrap}.tabs button{font-size:13px}.tabs .on{background:#183744;color:white}.notice{color:#085b45;font-size:14px;min-height:1.5em}dialog{width:min(520px,94vw);border:0;border-radius:12px;padding:25px;color:inherit;max-height:88vh}dialog::backdrop{background:#12293288}form>label,.field{display:block;margin:14px 0}label input:not([type=checkbox]),label select{display:block;width:100%;margin-top:4px}.choices label{display:block;margin:6px 0}.tools{justify-content:flex-end;flex-wrap:wrap}.empty{padding:28px;color:#566775}.active{color:#17647c}::selection{background:#c3e9dd}
+@media(max-width:950px){.hero{grid-template-columns:1fr}.map{display:none}.record{grid-template-columns:1fr 1fr}.frame{grid-template-columns:180px minmax(0,1fr)}}
+@media(max-width:670px){.frame{display:block}aside{border:0;padding:9px 14px;display:flex;overflow:auto;align-items:center;gap:5px}aside small,aside label{display:none}aside select{min-width:140px;margin:0}aside button{width:auto;white-space:nowrap}header{padding:0 15px}.bar span{display:none}main{padding:18px 14px}.hero>div{padding:18px}.record{padding:12px;gap:7px}.panel>div{padding:12px}.line,.row{gap:8px}.record button{justify-self:end}.titleArea{align-items:start}.bar{gap:5px}}
+
+.bar a{color:#315867}.bar details{position:relative}.bar summary{cursor:pointer;list-style:revert;padding:8px 10px;background:#eaf2f3;border-radius:7px;font-weight:650}.menuBody{position:absolute;z-index:3;right:0;top:45px;width:255px;padding:18px;background:#fff;border:1px solid #b9c7cc;border-radius:10px;box-shadow:0 8px 24px #223d461a}.menuBody label{display:block;margin:12px 0}.menuBody select{width:100%}.metricgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;border:1px solid #cfdbe0;border-radius:10px;overflow:hidden;background:#cfdbe0;margin:18px 0}.metricgrid>div{padding:15px;background:white}.metricgrid b{display:block;font-size:clamp(18px,2vw,28px);font-variant-numeric:tabular-nums}.metricgrid small{display:block}.ledger details{padding:12px 18px;border-bottom:1px solid #dde4e8}.ledger summary{cursor:pointer}.ledger summary strong{margin:0 8px}.ledger details p{margin:8px 0;color:#4d5d69}.panel h3{padding:15px 18px}.danger{margin-top:20px}.danger button{color:#964331}fieldset{border:1px solid #ccd9dc;border-radius:7px;margin:12px 0}fieldset label{display:block}header{position:relative;z-index:5}.barchart{display:grid;gap:9px}.barchart div{display:grid;align-items:center;grid-template-columns:90px minmax(20px,1fr) 86px;gap:10px}.barchart meter{width:100%;height:15px}.bar a:focus-visible,summary:focus-visible{outline:2px solid #227899}form>div>label,.menuBody label{display:block;margin:12px 0}.contextStrip{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}.contextStrip select{max-width:210px}.hero{margin:15px 0 20px}.roleNote{font-size:12px;color:#455e69}.ledger .line{padding:12px 18px}.read-grid{display:grid;grid-template-columns:95px 1fr;gap:10px}.read-grid dt{color:#576973}.read-grid dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:670px){.metricgrid{grid-template-columns:1fr 1fr}header .row>span{display:none}header .bar{gap:9px}.bar summary{max-width:215px}.contextStrip{align-items:end}.contextStrip select{max-width:170px}.bar a{white-space:nowrap}}
+textarea{display:block;width:100%;margin:4px 0 10px;padding:8px;border:1px solid #bac7cf;border-radius:6px;resize:vertical;font:inherit;color:inherit}.attention{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #d8c9a8;border-radius:10px;background:#faf6ec;padding:13px 17px;margin:16px 0}.attention div{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 14px}.attention small{color:#745827}.attention span{color:#5b5448}.attention button{flex-shrink:0}.menuBody button{display:block;width:100%;margin-top:12px}.menuBody button[hidden]{display:none}
+.audit-filter{display:flex;gap:12px;align-items:end;flex-wrap:wrap}.audit-filter label{display:grid;color:#415964;font-size:.87rem;gap:3px}.audit-filter input{width:min(100%,22rem)}aside{align-self:start;position:sticky;top:0;max-height:100dvh;overflow-y:auto}aside small{margin-top:16px}.hero button+button{margin-left:6px}.prototype-label{color:#50646b}.bar{align-items:center}
+@media(max-width:670px){aside{position:static;max-height:none}.bar .prototype-label{display:none}}
+</style>
+<link rel="stylesheet" href="project-shell.css">
+<div class="frame"><aside class="sidebar"><div class="rail-head"><button class="brand-home" type="button" onclick="go(home());window.scrollTo(0,0)" aria-label="Corgi 首頁"><img src="corgi-mark.svg" width="34" height="34" alt="">Corgi</button><button id="navToggle" type="button" aria-controls="side" aria-expanded="false">導覽選單</button></div><nav id="side" aria-label="功能導覽"></nav></aside><header><nav id="locationTrail" aria-label="目前位置"></nav><div class="bar"><small class="prototype-label">本機示範</small><details id="contextMenu"><summary id="contextLabel"></summary><div class="menuBody"><strong>工作環境</strong><label>Workspace<select id="workspace" onchange="selectW(this.value)"></select></label><label id="projectScope">Project<select id="activeProject" onchange="selectP(this.value)"></select></label><label>模擬角色<select id="roleSelect" onchange="changeRole(this.value)"></select></label><small>示範身分 · LDAP 尚未連線</small><button id="accessShortcut" type="button" onclick="go('identity')">身分與存取權</button><button type="button" onclick="ProjectLogin.logout()">登出</button></div></details></div></header><main id="main"></main></div><dialog id="dialog" aria-labelledby="dt"><form id="form"><div class="line"><h2 id="dt"></h2><button type="button" onclick="dialog.close()">關閉</button></div><div id="fields"></div><p role="alert" id="error"></p><div class="tools"><button id="submit" class="primary">儲存</button></div></form></dialog>
+<script>
+const labels={ws:'Workspace',project:'Project',provider:'LLM Provider',harness:'Harness',skill:'Skill',agent:'Agent',group:'Agent Group'};
+const seed={ws:[{id:'w1',name:'客戶體驗團隊'},{id:'w2',name:'平台工程團隊'}],project:[{id:'p1',w:'w1',name:'客服知識助手',rev:1,live:['g1','a3']},{id:'p2',w:'w1',name:'案件分流',rev:0,live:[]},{id:'p3',w:'w2',name:'開發者服務台',rev:0,live:[]}],provider:[{id:'v1',name:'企業模型閘道',type:'OpenAI 相容 API',endpoint:'https://gateway.example/v1',models:['gpt-4.1','gpt-4.1-mini'],off:[]},{id:'v2',name:'內部 AI Manager',type:'MCP AI Manager',endpoint:'https://manager.example/mcp',models:['qwen3-32b'],off:[]}],harness:[{id:'h1',name:'客服對話執行器',desc:'知識檢索與對話執行'}],skill:[{id:'s1',name:'知識庫檢索',desc:'搜尋已發布的客服文件'},{id:'s2',name:'摘要整理',desc:'提取案件重點'}],agent:[{id:'a1',p:'p1',name:'客服主線',v:'v1',model:'gpt-4.1',h:'h1',s:['s1']},{id:'a2',p:'p1',name:'內部備援',v:'v2',model:'qwen3-32b',h:'h1',s:['s1']},{id:'a3',p:'p1',name:'案件摘要',v:'v1',model:'gpt-4.1-mini',h:'h1',s:['s2']}],group:[{id:'g1',p:'p1',name:'客服問答',strategy:'依序備援',members:['a1','a2']}]};
+let db;try{db=JSON.parse(localStorage.getItem('corgi.project.v3'))}catch{}db??=structuredClone(seed);
+let w='w1',p='p1',page='overview',filter='all',msg='',saveForm;
+const icons={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',ws:'M3 20V6h8v14 M11 10h9v10 M2 20h20',project:'M3 6h7l2 3h9v11H3z',provider:'M3 4h18v7H3z M3 14h18v7H3z M6 7h2 M6 17h2',agent:'M4 8h16v12H4z M12 8V4 M8 13h1 M15 13h1 M9 17h6',group:'M8 3h8v5H8z M2 16h8v5H2z M14 16h8v5h-8z M12 8v4 M6 16v-4h12v4',skill:'M12 3l2.5 7L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2z',harness:'M4 6h16 M4 12h16 M4 18h16 M8 3v6 M15 9v6 M10 15v6'};
+const icon=k=>'<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="'+icons[k]+'"/></svg>';
+const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const get=(k,id)=>db[k].find(x=>x.id===id),name=(k,id)=>get(k,id)?.name||'—',pr=()=>get('project',p),items=k=>db[k].filter(x=>(!x.p||x.p===p)&&(!x.w||x.w===w)&&(!x.owner)&& (k!=='provider'||!scoped()||x.grants.includes(w))&&(k!=='ws'||!scoped()||x.id===w)),live=()=>pr()?.live||[];
+function avail(a){let v=get('provider',a.v);return !!v&&v.grants.includes(get('project',a.p)?.w)&&v.models.includes(a.model)&&!v.off.includes(a.model)}
+function ready(k,a){return k==='agent'?avail(a):a.members.some(id=>avail(get('agent',id)))}
+function persist(message){if(message)logChange(message,'配置',page==='provider'?'global':w,page==='provider'?'':p);try{localStorage.setItem('corgi.project.v3',JSON.stringify(db))}catch{}msg=message;render()}
+navToggle.onclick=()=>navToggle.setAttribute('aria-expanded',String(navToggle.getAttribute('aria-expanded')!=='true'));
+function go(k){if(!allowed(k))return;navToggle.setAttribute('aria-expanded','false');contextMenu.open=false;page=k;filter='all';msg='';render()}
+function selectW(id){if(!accessWorkspaces(role).includes(id))return;w=id;p=items('project')[0]?.id||'';go(home())}
+function selectP(id){p=id;go(home())}
+const btn=(k,t)=>'<button class="'+(page===k?'on':'')+'" onclick="go(\''+k+'\')">'+icon(k)+t+'</button>';
+const options=(arr,id)=>arr.map(x=>'<option value="'+esc(x.id)+'" '+(x.id===id?'selected':'')+'>'+esc(x.name)+'</option>').join('');
+const status=(ok,yes,no)=>'<span class="tag '+(ok?'':'warn')+'">'+(ok?yes:no)+'</span>';
+const action=(text,call,cls='')=>'<button class="'+cls+'" onclick="'+call+'">'+text+'</button>';
+const editBtn=(k,a)=>action(canEdit(k)?'編輯':'檢視',"edit('"+k+"','"+a.id+"')");
+const create=k=>(!canEdit(k)||(k==='ws'&&role!=='superadmin'))?'':action('新增 '+labels[k],"edit('"+k+"')",'primary');
+function overview(){if(!pr())return '<h1>尚無專案</h1>'+create('project');let rows=[...items('group').map(x=>['group',x]),...items('agent').map(x=>['agent',x])],g=items('group')[0];return '<div class="line titleArea"><h1>'+esc(pr().name)+'</h1><label>切換專案　<select onchange="selectP(this.value)">'+options(items('project'),p)+'</select></label></div><div class="hero"><div><h2>專案發布</h2><p>版本 v'+pr().rev+' ・ 已開放 '+live().length+' 個調用目標</p>'+(canEdit('agent')?action('檢查與發布','release()'):'')+action('查看調度路徑',"go('route')")+'</div><div class="map"><span class="node">下游服務</span><i class="connector"></i><span class="node">'+esc(g?.name||pr().name)+'</span><i class="connector"></i><div class="nodes">'+(g?g.members.slice(0,3).map(id=>'<span class="node">'+esc(name('agent',id))+'</span>').join(''):'<span class="node">待配置</span>')+'</div></div></div><div class="line"><h2>調用目標</h2>'+(canEdit('agent')?action('模擬調用','simulate()'):'')+'</div><div class="panel"><div class="line"><div class="tabs">'+[['all','全部'],['group','群組'],['agent','個別 Agent']].map(([v,t])=>action(t,"filter=\'"+v+"\';render()",filter===v?'on':'')).join('')+'</div>'+create('agent')+'</div>'+rows.filter(([k])=>filter==='all'||filter===k).map(([k,a])=>record(k,a,true)).join('')+(rows.length?'':'<div class="empty">建立第一個 Agent 後即可發布。</div>')+'</div><h2 class="subsection">下游串接</h2><div class="panel"><div class="line"><div><h3>專案調用範例</h3><small>使用專案識別碼及已發布的目標 ID。</small></div><code>'+esc(JSON.stringify({project:p,target:live()[0]||'…'}))+'</code></div></div>'}
+function record(k,a,scope=false){let info={provider:()=>a.type+' · '+a.models.length+' 個模型',skill:()=>a.desc,harness:()=>a.desc,ws:()=>db.project.filter(x=>x.w===a.id).length+' 個專案',project:()=>name('ws',a.w),agent:()=>name('provider',a.v)+' / '+a.model,group:()=>a.strategy+' · '+a.members.length+' 個成員'}[k]();let tag=k==='agent'||k==='group'?status(ready(k,a),'可用','無可用模型'):k==='provider'?status(a.models.length>a.off.length,'可用','已停用'):'';return '<section class="record"><div><strong>'+esc(a.name)+'</strong><small>'+labels[k]+' · <span class="mono">'+esc(a.id)+'</span></small></div><div>'+esc(info)+'</div><div>'+tag+(scope?'<small>'+(live().includes(a.id)?'已發布':'專案內部')+'</small>':'')+'</div><div class="tools">'+(k==='project'?action('開啟',"selectP('"+a.id+"')"):'')+editBtn(k,a)+'</div></section>'}
+function registry(){let k=page;return '<div class="line"><h1>'+labels[k]+' 管理</h1>'+((k==='agent'||k==='group')&&!pr()?'':create(k))+'</div><p class="muted">'+({agent:'每個 Agent 綁定一組 Provider 與模型。',group:'依序備援或輪流分流專案內的 Agent。',provider:'全域模型目錄與啟用狀態。',skill:'管理可掛載至 Agent 的能力。',harness:'管理 Agent 使用的執行環境。',ws:'管理團隊工作空間。',project:'管理目前 Workspace 對外提供的專案。'}[k])+'</p><div class="panel">'+items(k).map(a=>record(k,a)).join('')+(items(k).length?'':'<div class="empty">尚無資料</div>')+'</div>'}
+function openForm(title,html,button,fn){dt.textContent=title;fields.onchange=null;fields.innerHTML=html;submit.textContent=button;error.textContent='';saveForm=fn;dialog.showModal()}
+form.onsubmit=e=>{e.preventDefault();let f=new FormData(form);let problem=saveForm(f);if(problem)error.textContent=problem;else dialog.close()};
+const input=(title,key,v,attr='required')=>'<label>'+title+'<input name="'+key+'" value="'+esc(v)+'" '+attr+'></label>';
+const sel=(title,key,arr,id)=>'<label>'+title+'<select required name="'+key+'">'+options(arr,id)+'</select></label>';
+const checks=(title,key,arr,ids)=>'<fieldset class="choices"><legend>'+title+'</legend>'+arr.map(x=>'<label><input type="checkbox" name="'+key+'" value="'+esc(x.id)+'" '+(ids.includes(x.id)?'checked':'')+'> '+esc(x.name)+'</label>').join('')+'</fieldset>';
+const strings=arr=>arr.map(x=>({name:x,id:x}));
+function memberEditor(group){
+ const selected=group.members||[];
+ const ordered=[...selected.map(id=>get('agent',id)),...items('agent').filter(a=>!selected.includes(a.id))];
+ return '<fieldset><legend>成員與調度順序</legend>'+ordered.map(a=>'<div class="line member"><label><input type="checkbox" name="members" value="'+esc(a.id)+'" '+(selected.includes(a.id)?'checked':'')+'> '+esc(a.name)+'</label><button type="button" aria-label="提高 '+esc(a.name)+' 優先順序" onclick="moveMember(this)">上移</button></div>').join('')+'</fieldset>'
+}
+function moveMember(button){const row=button.closest('.member'),prev=row.previousElementSibling;if(prev?.classList.contains('member')){row.parentElement.insertBefore(row,prev);button.focus()}}
+function edit(k,id){if(!canEdit(k)){if(id)inspectResource(k,id);return}let a=get(k,id)||{},html=input('名稱','name',a.name);if(k==='provider'){html+=sel('連線方式','type',strings(['OpenAI 相容 API','MCP AI Manager']),a.type)+input('端點網址','endpoint',a.endpoint,'type="url" required')+action('取得模擬模型清單','discover()').replace('<button','<button type="button"')+'<div id="models">'+checks('全域啟用的模型','models',strings(a.models||[]),(a.models||[]).filter(m=>!a.off.includes(m)))+'</div>'}
+if(k==='harness'||k==='skill')html+=input('用途','desc',a.desc);
+if(k==='agent')html+=sel('LLM Provider','v',db.provider.filter(v=>v.grants.includes(w)),a.v)+sel('固定模型','model',[],a.model);
+if(k==='group'||k==='agent')html+=attachmentForm(a);
+if(k==='group')html+=sel('調度策略','strategy',strings(['依序備援','輪流分流']),a.strategy)+memberEditor(a);
+if(id&&canRemove(k))html+='<div class="danger">'+action('刪除'+labels[k],"removeItem('"+k+"','"+id+"')").replace('<button','<button type="button"')+'</div>';openForm((id?'編輯 ':'新增 ')+labels[k],html,'儲存',f=>{let v=Object.fromEntries(f);v.name=v.name.trim();if(!v.name)return '請輸入名稱。';if(k==='project')v.budget=a.budget??20;if(k==='harness'||k==='skill')v.w=a.w||w;if(k==='group'||k==='agent'){v.s=f.getAll('s');v.privateH=f.get('privateH').trim();v.privateS=f.get('privateS').trim();v.hBody=f.get('hBody').trim();v.sBody=f.get('sBody').trim();if((v.hBody&&!v.privateH)||(v.sBody&&!v.privateS))return '請為專屬資源設定名稱。'}if(k==='project')Object.assign(v,{w,live:a.live||[],rev:a.rev||0});if(k==='group'){v.p=p;v.members=f.getAll('members');if(!v.members.length)return '請至少選擇一個成員。'}if(k==='agent'){v.p=p;v.s=f.getAll('s')}if(k==='provider'){v.grants=a.grants||[];v.models=[...form.querySelectorAll('[name=models]')].map(x=>x.value);if(!v.models.length)return '請先取得模擬模型清單。';v.off=v.models.filter(m=>!f.getAll('models').includes(m));}if(id)Object.assign(a,v);else db[k].push({...v,id:k+'-'+Date.now().toString(36)});persist('已儲存 '+v.name);});
+if(k==='agent'){let v=form.elements.v;function refresh(){let source=get('provider',v.value);form.elements.model.innerHTML=options(strings(source?.models.filter(m=>!source.off.includes(m))||[]),a.model)}v.onchange=refresh;refresh()}if(k==='provider'){
+ const impact=document.createElement('p');impact.className='muted';impact.setAttribute('aria-live','polite');fields.append(impact);
+ function showImpact(){const allowed=new Set(new FormData(form).getAll('models'));const affected=db.agent.filter(agent=>agent.v===id&&!allowed.has(agent.model));impact.textContent=affected.length?'儲存後，以下 Agent 將無法使用：'+affected.map(agent=>name('project',agent.p)+'／'+agent.name).join('、'):'目前設定可維持所有已綁定 Agent 的模型存取。'}
+ fields.onchange=showImpact;showImpact();form.elements.type.onchange=()=>models.replaceChildren();form.elements.endpoint.oninput=()=>models.replaceChildren()}}
+function discover(){if(!form.elements.endpoint.reportValidity())return;let existing=[...form.querySelectorAll('[name=models]')];let list=form.elements.type.value==='MCP AI Manager'?['qwen3-32b','qwen3-14b']:['gpt-4.1','gpt-4.1-mini'];models.innerHTML=checks('全域啟用的模型','models',strings(list),list.filter(m=>!existing.some(x=>x.value===m&&!x.checked)));fields.dispatchEvent(new Event('change'))}
+function release(){if(!canEdit('agent'))return;let arr=[...items('group'),...items('agent')];openForm('發布專案目標',checks('開放給下游服務的目標','targets',arr,live())+'<p class="muted">儲存後更新專案的公開目錄。</p>','發布版本',f=>{let set=f.getAll('targets');if(set.some(id=>{let a=get('agent',id);return !ready(a?'agent':'group',a||get('group',id))}))return '所選目標含有無可用模型的項目，請調整後發布。';pr().live=set;pr().rev++;persist('已發布 v'+pr().rev)})}
+function simulate(){if(!canEdit('agent'))return;let targets=live().map(id=>get('agent',id)||get('group',id));openForm('模擬下游調用',targets.length?sel('已發布目標','target',targets)+input('測試訊息','prompt','查詢客服處理流程')+'<div id="sim"></div>':'<p>請先發布至少一個調用目標。</p>',targets.length?'執行測試':'返回',f=>{if(!targets.length)return;let id=f.get('target'),a=get('agent',id),g=get('group',id);if(g){let list=g.members.map(x=>get('agent',x)).filter(avail);a=list[g.strategy==='輪流分流'?(g.turn||0)%list.length:0];g.turn=(g.turn||0)+1}const ok=a&&avail(a);addJob(id,ok?a:null);if(!ok)return '工作失敗，已記入工作紀錄。請檢查模型與 Workspace 授權。';sim.innerHTML='<div class="panel"><div><strong>模擬調用成功</strong><p>'+esc(a.name)+' → '+esc(name('provider',a.v))+' → '+esc(a.model)+'</p></div></div>';return ' '})}
+const roles={
+ superadmin:'平台全部功能與授權',
+ 'ai manager':'分配 Provider 至各 Workspace',
+ 'workspace admin':'獲指派 Workspace 的管理功能',
+ 'workspace manager':'獲指派 Workspace 的 Agent、Group 與資源配置',
+ 'business manager':'跨 Workspace 統計與設定唯讀',
+ audit:'跨 Workspace 稽核事件唯讀'
+};
+let role='superadmin',range=7,jobStatus='全部',auditType='全部';
+const operations=['overview','stats','jobs','agent','group','harness','skill','project','ws'];
+const config=['provider','grant','identity'];
+const projectViews=['limits','overview','route','jobs','stats','flows','nodes','keys','eval','governance','group','agent','project'];
+const extraPages = {
+ limits:['專案執行政策','project',() => ProjectLimits.view()],
+ route:['調度演練', 'group', () => opsRoute()],
+ flows:['工作流程', 'jobs', () => opsFlows()],
+ nodes:['執行節點', 'provider', () => opsNodes()],
+ keys:['消費端憑證', 'grant', () => ProjectService.keys()],
+ eval:['版本試跑', 'overview', () => ProjectService.evaluateView()],
+ governance:['版本與發布', 'audit', () => Governance.view()]
+};
+const scoped=()=>role.startsWith('workspace ');
+function allowed(k){
+ if(role==='superadmin')return true;
+ if(k in extraPages){
+   if (role==='business manager') return !['flows','eval'].includes(k);
+   return scoped();
+ }
+ if(role==='audit')return k==='audit';
+ if(role==='ai manager')return ['provider','grant'].includes(k);
+ if(role==='business manager')return [...operations,...config].includes(k)&&k!=='jobs';
+ return [...operations,'provider','grant',...(role==='workspace admin'?['audit']:[])].includes(k);
+}
+function canEdit(k){
+ if(role==='superadmin')return true;
+ if(k in extraPages){
+   if(k==='keys'||k==='nodes'||k==='limits')return role==='workspace admin';
+   return scoped()&&['route','eval','governance'].includes(k);
+ }
+ if(role==='ai manager')return k==='grant';
+ if(role==='workspace admin')return ['project','group','agent','harness','skill','stats','ws'].includes(k);
+ return role==='workspace manager'&&['agent','group','harness','skill'].includes(k);
+}
+function canRemove(k){return canEdit(k)&&(k!=='ws'||role==='superadmin')}
+function home(){return role==='audit'?'audit':role==='ai manager'?'grant':'overview'}
+function changeRole(value){
+ if(!Object.hasOwn(roles,value))return;
+ clearAccessPreview();role=value;
+ if(!accessWorkspaces(role).includes(w)){w=accessWorkspaces(role)[0]||'';p=items('project')[0]?.id||''}
+ go(allowed(page)?page:home());
+}
+const fmt=n=>Math.round(n).toLocaleString('zh-TW'),money=n=>'$'+Number(n).toFixed(4);
+const jobCosts=j=>j.cost;
+function initData(){
+ if(db.jobs)return;
+ db.provider.forEach(v=>v.grants=v.id==='v1'?['w1','w2']:['w1']);
+ db.harness.forEach(r=>r.w='w1');db.skill.forEach(r=>r.w='w1');
+ db.group.push({id:'g2',name:'案件整理',p:'p1',strategy:'輪流分流',members:['a3','a1'],h:'h1',s:['s2'],privateH:'',privateS:'校對案件編號'});
+ db.project[0].live=['g1','g2','a3'];db.group[0].h='h1';db.group[0].s=['s1'];
+ db.project.forEach(x=>x.budget=20);
+ db.rates={input:2,output:8};db.jobs=[];db.audit=[];
+ const now=Date.now();
+ for(const project of db.project){
+  if(project.id!=='p1'){
+   const id='agent-'+project.id;
+   db.agent.push({id,p:project.id,name:'文件摘要',v:'v1',model:'gpt-4.1-mini',h:'',s:[]});project.live=[id];project.rev=1;
+  }
+  for(let day=0;day<18;day++)for(let i=0;i<(project.id==='p1'?5:2);i++){
+   const a=project.id==='p1'?db.agent[(day+i)%3]:get('agent',project.live[0]);
+   const input=950+day*83+i*127,output=291+i*75;
+   const target=project.id==='p1'?(a.id==='a3'?(i%2?'a3':'g2'):'g1'):a.id;
+   const failed=day%6===2&&i===1;
+   db.jobs.push({id:'run-'+project.id+'-'+day+'-'+i,time:now-day*86400000-(i+1)*60000,p:project.id,w:project.w,target,targetName:(get('group',target)||a).name,agent:a.name,model:a.model,provider:name('provider',a.v),input:failed?0:input,output:failed?0:output,cost:failed?0:(input*2+output*8)/1e6,ms:failed?4000:525+i*123,status:failed?'失敗':'完成',detail:failed?'上游模型逾時':'模型已回傳結果'});
+  }
+ }
+ db.audit=[{id:'evt-001',time:now-3600000,w:'w1',p:'p1',actor:'林怡安 · workspace admin',kind:'配置',text:'發布專案版本 v1',detail:'開放客服問答、案件整理與案件摘要。'},{id:'evt-002',time:now-7200000,w:'w2',p:'',actor:'陳志明 · ai manager',kind:'授權',text:'授予企業模型閘道使用權',detail:'平台工程團隊已可綁定授權模型。'}];
+}
+function logChange(message,kind='配置',ws=w,project=p,detail=''){
+ db.audit.unshift({id:'evt-'+Date.now().toString(36),time:Date.now(),w:ws,p:project,actor:(accessPreviewName()||'示範帳號')+' · '+role,kind,text:message,detail});
+}
+function saveState(){try{localStorage.setItem('corgi.project.v3',JSON.stringify(db))}catch{}}
+function attachments(a){
+ return {h:a?.privateH||name('harness',a?.h),s:[...(a?.s||[]).map(id=>name('skill',id)),...(a?.privateS||'').split(/[、,]/).map(x=>x.trim()).filter(Boolean)]}
+}
+function attachmentForm(a){
+ return '<fieldset><legend>共用資源</legend>'+sel('既有 Harness','h',[{id:'none',name:'不掛載'},...items('harness')],a.h||'none')+checks('既有 Skills','s',items('skill'),a.s||[])+'</fieldset><fieldset><legend>此目標專屬資源</legend>'+input('專屬 Harness 名稱','privateH',a.privateH,'maxlength="100"')+input('專屬 Skills（以頓號分隔）','privateS',a.privateS,'maxlength="250"')+'<label>專屬 Harness 執行設定<textarea name="hBody" rows="2" placeholder="例如：最多執行 3 輪">'+esc(a.hBody)+'</textarea></label><label>專屬 Skill 指令<textarea name="sBody" rows="2" placeholder="例如：核對案件編號與分類">'+esc(a.sBody)+'</textarea></label></fieldset><small>經 Group 調用才套用群組資源。Agent 專屬 Harness 優先，Skills 合併去重。</small>';
+}
+function addJob(target,a){
+ const g=get('group',target),t=g||get('agent',target),cfg=attachments(a),gc=attachments(g);
+ const id='run-'+Date.now().toString(36),input=a?520:0,output=a?180:0;
+ db.jobs.unshift({id,time:Date.now(),p,w,target,targetName:t.name,agent:a?.name||'—',provider:a?name('provider',a.v):'—',model:a?.model||'—',input,output,cost:(input*db.rates.input+output*db.rates.output)/1e6,ms:a?780:0,status:a?'完成':'失敗',detail:a?'Harness '+(cfg.h!=='—'?cfg.h:gc.h)+' ／ Skills '+([...new Set([...cfg.s,...gc.s])].join('、')||'無'):'無可用路由'});
+ logChange('模擬調用 '+t.name,'調用',w,p,id);saveState();render();
+}
+function inspectResource(k,id){
+ const a=get(k,id);if(!a)return;
+ const entries=[['識別碼',a.id],['名稱',a.name]];
+ if(k==='agent')entries.push(['上游',name('provider',a.v)+' ／ '+a.model]);
+ if(k==='group')entries.push(['策略',a.strategy],['成員',a.members.map(x=>name('agent',x)).join('、')]);
+ if(k==='agent'||k==='group')entries.push(['共用 Harness',name('harness',a.h)],['共用 Skills',(a.s||[]).map(id=>name('skill',id)).join('、')],['專屬 Harness',a.privateH],['專屬 Skills',a.privateS],['Harness 設定',a.hBody],['Skill 指令',a.sBody]);
+ if(k==='provider')entries.push(['連線',a.type],['端點',a.endpoint],['模型',a.models.map(m=>m+(a.off.includes(m)?'（已停用）':'')).join('、')]);
+ if(k==='project')entries.push(['發布目標',a.live.map(x=>(get('agent',x)||get('group',x))?.name).join('、')],['月預算',a.budget+' USD']);
+ if(a.desc)entries.push(['用途',a.desc]);
+ openForm(labels[k]+' 詳情','<dl class="read-grid">'+entries.map(([k,v])=>'<dt>'+esc(k)+'</dt><dd>'+esc(v||'—')+'</dd>').join('')+'</dl>','完成',()=>{});
+}
+function removeItem(k,id){
+ if(!canRemove(k))return;
+ const a=get(k,id);
+ const linked=(k==='ws'&&(id==='w1'||db.project.some(x=>x.w===id)||db.harness.some(x=>x.w===id)||db.skill.some(x=>x.w===id)))||(k==='agent'&&db.group.some(g=>g.members.includes(id)))||(['agent','group'].includes(k)&&live().includes(id))||(k==='provider'&&db.agent.some(t=>t.v===id))||(k==='project'&&['group','agent'].some(t=>db[t].some(x=>x.p===id)))||(['harness','skill'].includes(k)&&[...db.agent,...db.group].some(x=>x.h===id||x.s?.includes(id)));
+ if(linked){error.textContent='仍有配置引用此項目，請先解除引用再刪除。';return}
+ if(!confirm('刪除「'+a.name+'」？'))return;
+ db[k]=db[k].filter(x=>x.id!==id);if(k==='ws'){db.provider.forEach(v=>v.grants=v.grants.filter(x=>x!==id));if(w===id){w='w1';p=items('project')[0]?.id||''}}if(k==='project'&&p===id)p=items('project')[0]?.id||'';dialog.close();persist('已刪除 '+a.name)
+}
+Object.assign(labels,{overview:'專案工作台',stats:'用量與費用',jobs:'Agent 工作',audit:'稽核事件',grant:'Provider 授權',identity:'身分與存取權'});
+Object.assign(icons,{stats:'M3 20h18 M6 17v-5 M12 17V4 M18 17V8',jobs:'M4 4h16v16H4z M8 9h8 M8 14h6',audit:'M12 3l8 3v6q0 6-8 9-8-3-8-9V6z M8 12l3 3 5-6',grant:'M3 12h12 M10 8l5 4-5 4 M17 5h4v14h-4',identity:'M5 21v-3q0-5 7-5t7 5v3 M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0'});
+function jobsForProject(days=range){return db.jobs.filter(j=>j.p===p&&j.w===w&&j.time>=Date.now()-days*86400000).sort((a,b)=>b.time-a.time)}
+function metrics(jobs){
+ const token=jobs.reduce((s,j)=>s+j.input+j.output,0),total=jobs.reduce((s,j)=>s+j.cost,0),success=jobs.filter(j=>j.status==='完成').length;
+ return '<div class="metricgrid">'+[['工作總數',fmt(jobs.length),'次調用'],['成功率',jobs.length?(success/jobs.length*100).toFixed(1)+'%':'—',fmt(jobs.length-success)+' 次失敗'],['Token 用量',fmt(token),'輸入與輸出'],['預估費用',money(total),'USD · 模擬計價']].map(([l,v,u])=>'<div><small>'+l+'</small><b>'+v+'</b><small>'+u+'</small></div>').join('')+'</div>';
+}
+function stats(){
+ const jobs=jobsForProject(),agents=[...new Set(jobs.map(j=>j.agent))];
+ const month=db.jobs.filter(j=>j.p===p&&new Date(j.time).toLocaleDateString('en-CA').slice(0,7)===new Date().toLocaleDateString('en-CA').slice(0,7)).reduce((s,j)=>s+j.cost,0);
+ return '<div class="line"><h1>用量與費用</h1><label>統計期間 <select onchange="range=Number(this.value);render()">'+[1,7,30].map(n=>'<option '+(range===n?'selected':'')+' value="'+n+'">近 '+n+' 天</option>').join('')+'</select></label></div>'+metrics(jobs)+'<section class="panel"><div class="line"><h2>專案月預算</h2>'+(canEdit('stats')&&pr()?action('調整預算','budgetForm()'):'')+'</div><div><strong>USD '+money(month)+' ／ '+money(pr()?.budget??20)+'</strong><p>本月累計 · '+(month>(pr()?.budget??20)?'已超過預算':'預算內')+'</p></div></section><section class="panel"><div class="line"><h2>依 Agent 拆帳</h2><small>輸入 ／ 輸出 Token</small></div>'+agents.map(a=>{let runs=jobs.filter(j=>j.agent===a);return '<div class="line"><b>'+esc(a)+'</b><span>'+fmt(runs.reduce((s,j)=>s+j.input,0))+' ／ '+fmt(runs.reduce((s,j)=>s+j.output,0))+'</span><strong>USD '+money(runs.reduce((s,j)=>s+j.cost,0))+'</strong></div>'}).join('')+(agents.length?'':'<div>期間內沒有工作。</div>')+'</section><section class="panel"><div class="line"><div><h2>示範費率</h2><p>每百萬 Token · 輸入 USD '+esc(db.rates.input)+' ／ 輸出 USD '+esc(db.rates.output)+'</p></div>'+(role==='superadmin'?action('設定費率','ratesForm()'):'')+'</div></section>';
+}
+function budgetForm(){if(!canEdit('stats')||!pr())return;openForm('專案月預算',input('每月預算（USD）','budget',pr().budget??20,'type="number" min="0.01" step="0.01" required'),'套用預算',f=>{const old=pr().budget??20;pr().budget=Number(f.get('budget'));persist('調整月預算 USD '+old+' → '+pr().budget)})}
+function ratesForm(){if(role!=='superadmin')return;openForm('未來工作適用的示範費率',['input','output'].map((key,i)=>input((i?'輸出':'輸入')+' USD／百萬 Token',key,db.rates[key],'type="number" min="0" step="0.01" required')).join(''),'套用費率',f=>{db.rates={input:Number(f.get('input')),output:Number(f.get('output'))};logChange('更新全域 Token 費率','配置','global','',JSON.stringify(db.rates));saveState();render()})}
+function when(time){return new Date(time).toLocaleString('zh-TW',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}
+function dropdown(values,value,call){return '<select aria-label="篩選" onchange="'+call+'">'+options(strings(values),value)+'</select>'}
+function jobsView(){
+ const jobs=jobsForProject(30).filter(j=>jobStatus==='全部'||j.status===jobStatus);
+ return '<div class="line"><h1>Agent 工作</h1>'+dropdown(['全部','完成','失敗'],jobStatus,'jobStatus=this.value;render()')+'</div><p class="muted">近 30 天 · 展開工作可查看實際執行路徑與計量。</p><section class="panel ledger">'+jobs.map(j=>'<details><summary><span class="tag '+(j.status==='失敗'?'warn':'')+'">'+j.status+'</span><strong>'+esc(j.targetName)+'</strong> '+esc(when(j.time))+'</summary><p>'+esc((j.target===get('agent',j.target)?.id?'直接調用':'Group 調度')+' ／ '+j.agent+' → '+j.provider+' → '+j.model)+'</p><p>'+esc(j.detail)+' · '+j.ms+' ms · 輸入 '+fmt(j.input)+' ／ 輸出 '+fmt(j.output)+' Token · USD '+money(j.cost)+'</p><code>'+esc(j.id)+'</code></details>').join('')+(jobs.length?'':'<div>沒有符合條件的工作。</div>')+'</section>'
+}
+function auditView(){
+ const logs=db.audit.filter(e=>(e.w===w||(!scoped()&&e.w==='global'))&&(auditType==='全部'||e.kind===auditType));
+ return '<div class="line"><h1>稽核事件</h1>'+dropdown(['全部','配置','調用','授權'],auditType,'auditType=this.value;render()')+'</div><p class="muted">目前 Workspace 的事件'+(scoped()?'':'及平台全域異動')+' · 依時間排序</p><section class="panel ledger">'+logs.map(e=>'<details><summary><small>'+esc(when(e.time))+'</small><strong>'+esc(e.text)+'</strong><span class="tag">'+esc(e.kind)+'</span></summary><p>'+esc(e.actor)+' ／ '+esc(e.w==='global'?'全域':name('ws',e.w))+' ／ '+esc(name('project',e.p))+'</p><p>'+esc(e.detail)+'</p><code>'+esc(e.id)+'</code></details>').join('')+(logs.length?'':'<div>沒有符合條件的事件。</div>')+'</section>'
+}
+function grantsView(){return '<h1>Provider 授權</h1><p class="muted">Workspace 可在已授權的上游建立 Agent。</p><section class="panel">'+(scoped()?items('provider'):db.provider).map(v=>'<div class="line"><div><h3>'+esc(v.name)+'</h3><p>'+esc(v.grants.filter(id=>!scoped()||id===w).map(id=>name('ws',id)).join('、')||'尚未授權')+'</p></div>'+(canEdit('grant')?action('分配 Workspace',"grantForm('"+v.id+"')"):'')+'</div>').join('')+'</section>'}
+function grantForm(id){if(!canEdit('grant'))return;let v=get('provider',id);openForm('分配 '+v.name,checks('授權 Workspace','grant',db.ws,v.grants)+'<small>撤銷後，該 Workspace 綁定此 Provider 的 Agent 無法再接工作。</small>','儲存授權',f=>{let next=f.getAll('grant');for(const ws of db.ws)if(next.includes(ws.id)!==v.grants.includes(ws.id))logChange((next.includes(ws.id)?'授予 ':'撤銷 ')+v.name,'授權',ws.id,'',ws.name);v.grants=next;saveState();msg='已更新 Provider 授權';render()})}
+function identityView(){return '<h1>身分與角色</h1><p class="muted">LDAP 群組映射預覽 · 尚未連線</p><section class="panel">'+Object.entries(roles).map(([key,value])=>'<div class="line"><div><strong>'+esc(key)+'</strong><p>'+esc(value)+'</p></div><code>CN=corgi-'+esc(key.replaceAll(' ','-'))+'</code></div>').join('')+'</section>'}
+function render(){
+ if(!allowed(page))page=home();
+ contextLabel.textContent=name('ws',w);contextLabel.title=(accessPreviewName()||role);workspace.innerHTML=options(db.ws.filter(x=>accessWorkspaces(role).includes(x.id)),w);roleSelect.innerHTML=options(strings(Object.keys(roles)),role);
+ accessShortcut.hidden=!allowed('identity');
+ function nav(title,keys){const visible=keys.filter(allowed);return visible.length?'<small>'+title+'</small>'+visible.map(k=>btn(k,labels[k])).join(''):''}
+ side.innerHTML=nav('專案營運',['route','jobs','flows','stats'])+nav('配置與發布',['group','agent','harness','skill','eval','governance'])+nav('基礎設施',['project','limits','keys','nodes','ws','provider'])+nav('權限與追查',['grant','identity','audit']);
+ let body=extraPages[page]?extraPages[page][2]():page==='overview'?overview():page==='stats'?stats():page==='jobs'?jobsView():page==='audit'?auditView():page==='grant'?grantsView():page==='identity'?identityView():registry();
+ if(page==='overview'&&pr())body=body.replace('<div class="hero">','<div class="line subsection"><h2>近 7 天用量</h2>'+action('查看費用明細',"go(\'stats\')")+'</div>'+metrics(jobsForProject(7))+'<div class="hero">');
+ if(page==='overview' && pr() && allowed('jobs')){
+   const failed=jobsForProject(7).find(j=>j.status==='失敗');
+   if(failed){
+     const link=action('追查工作',"opsOpenJob('"+failed.id+"')");
+     const attention='<section class="attention"><div><small>最近失敗的工作</small><strong>'+esc(failed.targetName)+'</strong><span>'+esc(failed.detail)+'</span></div>'+link+'</section>';
+     body=body.replace('<div class="line"><h2>調用目標</h2>', attention+'<div class="line"><h2>調用目標</h2>');
+   }
+ }
+ const inProject=projectViews.includes(page)&&pr();
+ activeProject.innerHTML=options(items('project'),p);
+ projectScope.hidden=!inProject;
+ const path=[name('ws',w),...(inProject?[pr().name]:[]),labels[page]];
+ locationTrail.innerHTML=path.map((part,i)=>i===path.length-1?'<strong aria-current="page">'+esc(part)+'</strong>':'<span>'+esc(part)+'</span>').join('');
+ side.querySelector('.on')?.setAttribute('aria-current','page');
+ main.innerHTML=body+'<p class="notice" role="status">'+esc(msg)+'</p>';
+}
+for (const [key,[label,iconKey]] of Object.entries(extraPages)) {
+  labels[key]=label;
+  icons[key]=icons[iconKey];
+}
+initData();
+</script>
+<script src="project-limits.js"></script>
+<script src="project-audit.js"></script>
+<script src="project-service.js"></script>
+<script src="project-operations.js"></script>
+<script src="project-governance.js"></script>
+<script src="project-access.js"></script>
+<script>render()</script></html>

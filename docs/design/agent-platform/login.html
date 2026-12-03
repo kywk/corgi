@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="corgi-mark.svg" type="image/svg+xml"><title>登入 · Corgi</title>
+<script src="project-login.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:#fff;color:#172f40;font:16px/1.6 "Inter","PingFang TC","Microsoft JhengHei",sans-serif}
+main{min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.45fr) minmax(345px,1fr)}
+figure{margin:0;display:grid;place-items:center;border-right:1px solid #dae3e8;padding:clamp(20px,4vw,84px)}
+figure img{display:block;width:100%;height:auto;max-width:980px}
+section{display:flex;flex-direction:column;justify-content:center;background:#f6f8f9;padding:clamp(26px,5vw,85px)}
+form{width:100%;max-width:360px;margin:auto}
+h1{font-size:clamp(24px,2vw,34px);line-height:1.25;margin:22px 0 10px}
+p{color:#516675;margin:0 0 24px}
+label{display:block;margin:15px 0 5px;font-size:14px;font-weight:600}
+input,button{width:100%;min-height:44px;border:1px solid #b5c5ce;border-radius:6px;padding:9px 12px;font:inherit;color:inherit;background:white}
+button{cursor:pointer;font-weight:600}
+button[type=submit]{margin-top:18px;background:#175e74;color:white;border-color:#175e74}
+button[type=button]{margin-top:10px;color:#17576b}
+:focus-visible{outline:3px solid #2286a2;outline-offset:2px}
+#feedback{color:#913420;font-size:14px;margin:8px 0 0}
+#feedback:empty{display:none}
+.wordmark{display:flex;align-items:center;gap:8px;font:700 24px/1 "Inter",sans-serif;letter-spacing:-.04em}
+.wordmark img{width:32px;height:32px}
+@media(max-width:720px){main{display:flex;flex-direction:column}figure{border:0;border-bottom:1px solid #dae3e8;padding:15px}figure img{max-width:340px}section{flex:1;padding:26px 24px}}
+</style></head>
+<body><main><figure><img src="login-splash.png" width="1672" height="941" alt="Corgi Agent Gateway 將服務請求調度至不同 AI Agent 的示意圖"></figure>
+<section><form id="signIn"><div class="wordmark"><img src="corgi-mark.svg" alt="">Corgi</div><h1>登入專案工作台</h1><p>LDAP 登入預覽，請使用下方示範帳號。</p>
+<label for="account">示範帳號</label><input id="account" autocomplete="off" autocapitalize="none" spellcheck="false" required placeholder="demo">
+<label for="password">示範密碼</label><input id="password" type="password" autocomplete="off" required>
+<p id="feedback" role="alert"></p><button type="submit">登入</button><button id="fillDemo" type="button">一鍵示範登入</button>
+</form></section></main><script>
+const form=document.querySelector('#signIn');
+const account=document.querySelector('#account');
+const password=document.querySelector('#password');
+const feedback=document.querySelector('#feedback');
+document.querySelector('#fillDemo').onclick=()=>{
+  ProjectLogin.enter();
+};
+form.addEventListener('submit',event=>{
+  event.preventDefault();
+  if(account.value.trim()!=='demo'||password.value!=='corgi-demo'){
+    feedback.textContent='示範帳號為 demo，密碼為 corgi-demo。也可點選「一鍵示範登入」。';
+    return;
+  }
+  password.value='';ProjectLogin.enter();
+});
+</script></body></html>
