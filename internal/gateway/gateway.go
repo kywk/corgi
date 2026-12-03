@@ -203,9 +203,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
 	g.stop = stop
-	g.background.Add(2)
+	g.background.Add(3)
 	go g.sweep(runCtx)
 	go g.runEvaluations(runCtx)
+	go g.refreshWorkbenchManagers(runCtx)
 	return g, nil
 }
 

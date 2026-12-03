@@ -25,6 +25,7 @@ type (
 	Grant                           = core.Grant
 	WorkbenchScopeMapping           = core.WorkbenchScopeMapping
 	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
+	ProviderModelRef                = core.ProviderModelRef
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey

@@ -748,6 +748,9 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, claimID string, modelVersion int64) (reply, error) {
+	if err := op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID); err != nil {
+		return reply{}, err
+	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return reply{}, err
 	}

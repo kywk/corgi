@@ -30,6 +30,7 @@ type mcpSession struct {
 	sessionID   string
 	requestID   int
 	toolHeaders map[string]mcpHeaderBindings
+	extensions  map[string]any
 }
 
 type mcpRequest struct {
@@ -135,6 +136,9 @@ func (s *mcpSession) rpc(ctx context.Context, request mcpRequest, result any) er
 		meta["io.modelcontextprotocol/protocolVersion"] = s.protocol
 		meta["io.modelcontextprotocol/clientInfo"] = map[string]string{"name": "corgi-runtime", "version": "1"}
 		meta["io.modelcontextprotocol/clientCapabilities"] = struct{}{}
+		if len(s.extensions) != 0 {
+			meta["io.modelcontextprotocol/clientCapabilities"] = map[string]any{"extensions": s.extensions}
+		}
 		request.Params["_meta"] = meta
 	}
 	resp, err := s.send(ctx, http.MethodPost, &request)
@@ -234,7 +238,7 @@ func (s *mcpSession) send(ctx context.Context, method string, message *mcpReques
 			}
 		}
 		// Even transport-level retries must not resend an authorized tool call.
-		if message.Method == "tools/call" {
+		if message.Method == "tools/call" || message.Method == mcpModelChat {
 			req.GetBody = nil
 		}
 	}

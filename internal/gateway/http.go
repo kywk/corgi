@@ -139,6 +139,7 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.workbenchRoutes()
 	g.projectRoutes()
+	g.workbenchProviderRoutes()
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
 	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))

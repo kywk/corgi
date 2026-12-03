@@ -9,6 +9,9 @@ type taskEventDetails struct {
 func (op *operation) checkAttemptPolicy(a attemptState, t taskState) error {
 	err := op.runningAttempt(a, t)
 	if err == nil {
+		err = op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID)
+	}
+	if err == nil {
 		err = op.checkTaskResourcePolicy(t)
 	}
 	if err == nil {

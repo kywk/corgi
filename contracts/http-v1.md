@@ -4,6 +4,8 @@
 
 節點直連與外部 Worker 的後續欄位及介面見[執行節點 v1 擴充契約](agent-nodes-v1.md)。
 
+全域上游清冊、Workspace 授權與 Manager 模型連線見[工作台 Provider 契約](workbench-providers-v1.md)。
+
 Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報見 [Agent 資源 v1](agent-resources-v1.md)。所有路徑見[正式 OpenAPI](openapi-v1.json)。
 
 平台資源的 Project 適用政策、選擇、遷移與緊急封鎖見 [Agent 資源政策](agent-resource-policy.md)。需要新增執行保證的任務沿原 v1 路徑協商 [runtime manifest v2](agent-resource-runtime-v2.md)。
