@@ -122,6 +122,7 @@ export interface PublicationMounts {
 export interface PublicationGroup {
   strategy: 'ordered' | 'round_robin';
   agent_ids: string[];
+  disabled?: boolean;
   resources?: PublicationMounts;
 }
 
