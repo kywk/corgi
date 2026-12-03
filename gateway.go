@@ -25,6 +25,8 @@ type (
 	Grant                           = core.Grant
 	WorkbenchScopeMapping           = core.WorkbenchScopeMapping
 	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
+	WorkbenchPublishedCatalog       = core.WorkbenchPublishedCatalog
+	WorkbenchGroupRoute             = core.WorkbenchGroupRoute
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey
