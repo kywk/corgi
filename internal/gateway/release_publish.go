@@ -165,8 +165,8 @@ func (op *operation) reviewReleaseDraft(reject bool) (reply, error) {
 		return reply{}, err
 	}
 	if _, err := op.exec(`INSERT INTO gateway_release_reviews
-		(draft_id,draft_version,preflight_id,rejected,review,credential_id) VALUES ($1,$2,$3,$4,$5,$6)`,
-		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID); err != nil {
+		(draft_id,draft_version,preflight_id,rejected,review,credential_id,workbench_grant) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, grant.workbench); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = r.ReasonCode
@@ -179,6 +179,9 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 		r.DraftID != d.DraftID || r.DraftVersion != d.DraftVersion || r.PreflightID != d.Preflight.PreflightID ||
 		!r.Scope.covers(d.Target.Scope) || (r.ActorRole != RolePlatformAdmin && (d.platformOnly || r.ActorRole != RoleProjectAdmin)) {
 		return false, nil
+	}
+	if d.reviewWorkbench {
+		return op.workbenchReviewAuthorized(r.ActorID, d.Target.Scope, workbenchWorkspaceRoute(workbenchPublish, r.ActorRole))
 	}
 	var revoked bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations

@@ -53,6 +53,7 @@ type Grant struct {
 	Role        Role     `json:"role"`
 	Scope       Scope    `json:"scope"`
 	Permissions []string `json:"permissions,omitempty"`
+	workbench   bool
 }
 
 type AdminIdentity struct {
@@ -155,13 +156,33 @@ func (op *operation) adminGrants(permission string, roles ...Role) []Grant {
 	}
 	allowed := rolesForGate(op.gate)
 	var grants []Grant
-	for _, g := range op.actor.Grants {
-		if !slices.Contains(allowed, g.Role) || len(roles) != 0 && !slices.Contains(roles, g.Role) {
-			continue
+	add := func(g Grant) {
+		if len(roles) != 0 && !slices.Contains(roles, g.Role) {
+			return
 		}
-		if permission == "" || slices.Contains(g.Permissions, permission) {
-			grants = append(grants, g)
+		if permission != "" && !slices.Contains(g.Permissions, permission) {
+			return
 		}
+		grants = append(grants, g)
+	}
+	for _, grant := range op.actor.Grants {
+		if grant.Role == RolePlatformAdmin && slices.Contains(allowed, grant.Role) {
+			add(grant)
+		}
+	}
+	if op.hasWorkbenchAction(workbenchAssign) && slices.Contains(allowed, RolePlatformAdmin) {
+		add(Grant{Role: RolePlatformAdmin, workbench: true, Permissions: []string{
+			PermissionAuditExport, PermissionWorkflowApprove, PermissionAgentLifecycleRead, PermissionAgentLifecycleEdit,
+			PermissionEvaluationRead, PermissionEvaluationRun,
+		}})
+	}
+	for _, grant := range op.actor.Grants {
+		if grant.Role != RolePlatformAdmin && slices.Contains(allowed, grant.Role) {
+			add(grant)
+		}
+	}
+	for _, grant := range op.workbenchGrants {
+		add(grant)
 	}
 	return grants
 }
@@ -173,6 +194,9 @@ func (op *operation) authorize(scope Scope, roles ...Role) error {
 func (op *operation) authorizePermission(permission string, scope Scope, roles ...Role) error {
 	grants := op.adminGrants(permission, roles...)
 	if len(grants) == 0 {
+		if len(roles) == 0 && op.hasWorkbenchRouteAction() {
+			return errNotFound
+		}
 		return errForbidden
 	}
 	if scope.ProjectID == "" && scope.WorkspaceID != "" {
@@ -206,6 +230,9 @@ func (op *operation) authorizeAdminPath() error {
 		return nil
 	}
 	if err := op.authorize(scope); err != nil {
+		if op.workbenchAccess.action == workbenchKeyIssue && op.projectVisible(scope.ProjectID) {
+			return nil // Key handlers recheck every stored or requested allowlist member.
+		}
 		return err
 	}
 	for _, g := range op.adminGrants("") {

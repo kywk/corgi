@@ -16,6 +16,14 @@ GOCACHE="$(mktemp -d)" GOPROXY=off GOTOOLCHAIN=local go test ./contracts \
   -run '^TestPW01RBAC' -count=1 -v
 ```
 
+PW03 使用 Gateway 的正式判定重播 28 個初始案例與 3 個撤權重試。
+
+```sh
+GOTOOLCHAIN=local go test ./internal/gateway -run '^TestPW03WorkbenchRBACFixture$' -count=1 -v
+```
+
+合入 PW02 migration `028` 並設定專用 `GATEWAY_TEST_DATABASE_URL` 後，執行 `go test ./internal/gateway -run '^TestPostgresPW03WorkbenchRBAC$' -count=1 -v`。此測試透過合成 IdP 發出已簽章群組，重播同 cookie 授權、實際寫入、跨域拒絕、獨立匯出與 ACK、具名撤權稽核，以及兩個 Gateway 同時撤銷平台管理者。企業 IdP 的 LDAP 同步時效另於部署環境驗證。
+
 ## 在隔離 Gateway 重播 HTTP v1
 
 1. 在專用測試資料庫建立 `notes-project` 的 `qa`、`demo`，以及 `records-project` 的 `qa`。兩個 `qa` 的名稱皆為 `QA`。在測試中以 `events` 寫入 `gateway_audit`，比照既有 `TestPostgresEA3AuditSearchExportAndExpiry` 的種子資料。每個事件使用各自的 `scope`、`action` 和 `task_id`。

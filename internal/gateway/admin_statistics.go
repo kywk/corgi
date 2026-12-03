@@ -28,6 +28,7 @@ type statisticsQuery struct {
 
 type adminStatistics struct {
 	Scope           Scope               `json:"scope"`
+	WorkbenchScope  *workbenchScope     `json:"workbench_scope,omitempty"`
 	AgentID         *string             `json:"agent_id,omitempty"`
 	Currency        string              `json:"currency,omitempty"`
 	TimeZone        string              `json:"time_zone"`
@@ -142,11 +143,11 @@ func parseStatisticsQuery(query url.Values, now time.Time) (out statisticsQuery,
 }
 
 func (g *Gateway) getAdminStatistics(r *http.Request) (reply, error) {
-	return g.readAdminSnapshot(r, adminCostRead, getAdminStatistics)
+	return g.readAdminSnapshot(r, adminCostRead, getAdminStatistics, workbenchWorkspaceRoute(workbenchStatistics, RoleProjectAdmin))
 }
 
 func getAdminStatistics(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "agent_id", "currency", "from", "before", "agent_limit", "agent_offset")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "agent_id", "currency", "from", "before", "agent_limit", "agent_offset", "workbench_workspace_id", "workbench_project_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -154,11 +155,8 @@ func getAdminStatistics(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	filters.Scope, err = op.queryScope()
+	filters.Scope, err = op.reportScope(query, workbenchStatistics)
 	if err != nil {
-		return reply{}, err
-	}
-	if err := op.requireExistingScope(filters.Scope); err != nil {
 		return reply{}, err
 	}
 	out, err := op.readAdminStatistics(filters)
@@ -167,7 +165,7 @@ func getAdminStatistics(op *operation) (reply, error) {
 
 func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatistics, error) {
 	out := adminStatistics{
-		Scope: filters.Scope, AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
+		Scope: filters.Scope, WorkbenchScope: op.workbenchReportScope, AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
 		AvailableGroups: []string{"day", "agent"},
 		Current:         statisticsPeriod{statisticsWindow: filters.Current, Costs: []statisticsCost{}},
 		Previous:        statisticsPeriod{statisticsWindow: filters.Previous, Costs: []statisticsCost{}},
@@ -222,7 +220,7 @@ const statisticsTaskFilter = `($1='' OR t.project_id=$1) AND ($2='' OR t.workspa
 func (op *operation) statisticsTaskQuery(q statisticsQuery) (string, []any) {
 	args := []any{q.Scope.ProjectID, q.Scope.WorkspaceID, q.AgentID, q.Previous.From, q.Current.From, q.Current.Before,
 		op.now, q.AgentLimit + 1, q.AgentOffset}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
 	return `WITH samples AS (
 		SELECT t.created_at >= $5 AS is_current,
 			(CASE WHEN t.created_at >= $5 THEN NULLIF(t.agent_id,'') END) COLLATE "C" AS agent_id,
@@ -293,7 +291,7 @@ func (op *operation) loadStatisticsTasks(q statisticsQuery, out *adminStatistics
 
 func (op *operation) statisticsDays(q statisticsQuery) ([]statisticsTaskDay, error) {
 	args := []any{q.Scope.ProjectID, q.Scope.WorkspaceID, q.AgentID, q.Current.From, q.Current.Before}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
 	rows, err := op.rows(`WITH counts AS (
 		SELECT (t.created_at AT TIME ZONE 'UTC')::date AS day,count(*) AS tasks
 		FROM gateway_tasks t WHERE t.created_at >= $4 AND t.created_at < $5 AND `+statisticsTaskFilter+` AND `+allowed+`

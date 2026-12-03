@@ -182,6 +182,30 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 
 原有 Go `gateway.Open`、`Config.Identity` 與 `IdentityProvider` 呼叫端可直接升級。新的宿主可呼叫 `gateway.OpenWithAdmin(ctx, cfg, gateway.AdminConfig{Identity: provider})`，由經驗證的 `AdminIdentityProvider` 在每次管理請求回傳 `AdminIdentity{Actor, Grants}`。使用具名 `human` actor 與穩定 ID。回傳空身分時繼續使用 v1 宿主身分；Bearer 與管理 cookie 沿用既有優先順序。消費端仍使用 v1 `Identity.UserID` 或 `X-Gateway-User-ID`。
 
+### 工作台角色、Workspace 與會話
+
+工作台的 canonical Project 隸屬一個 Workspace。工作台指派的 `scope` 為 `{}` 或 `{"workspace_id":"ws-notes"}`。`superadmin` 限全域，`workspace admin` 與 `workspace manager` 須指定 Workspace。`ai manager`、`business manager` 與 `audit` 可採全域或單一 Workspace 範圍。跨角色只聯集各指派涵蓋的動作與範圍。角色動作見 [六角色驗收案例](fixtures/project-workbench/rbac/workbench.json)。
+
+下列路徑以 `/v1/admin/workbench` 為前綴。角色指派由 `superadmin` 或 v1 全域平台管理者操作。
+
+| 方法與後綴 | 參數與回應 |
+| --- | --- |
+| GET `/role-assignments` | 回 200 `{assignments:[…]}`，含作用範圍、來源、修訂與適用的 `revoked_at`。 |
+| PUT `/role-assignments/{assignment_id}` | 傳 `role`、`scope`、`reason`，以及 `actor_id`、`subject`、`group_id` 三者之一。`audit` 可額外帶 `permissions:["audit.export"]`。新建回 201，等值重送或恢復回 200。 |
+| POST `/role-assignments/{assignment_id}/revoke` | 傳 `reason`，撤銷整筆指派，回 204。 |
+| PUT `/actors/{actor_id}/role-assignments/{assignment_id}/revocation` | 傳 `revoked`、`reason`，只撤銷或恢復該 actor 從指定群組指派取得的權限，回 204。 |
+| GET `/effective-permissions` | 傳 `action`，可加 `workspace_id`、`project_id`。回 200 `{action,scope,assignment_ids,reason_code}`。可只帶 `project_id`，由 Gateway 查出父 Workspace；提供兩者時須吻合。缺少動作回 403，目標查無或超出範圍回 404。 |
+
+指派 ID 固定對應來源、角色、範圍與權限。變更其中一項時可建立新的指派 ID，再撤銷原指派。群組來源綁定目前設定的 OIDC issuer。尚未登入的個人可使用該 issuer 的已知 `subject` 預建具名 actor，之後以簽章驗證的 `(iss, sub)` 登入。同名帳號與電子郵件都無法取代此識別。撤權在下次請求生效。已有已驗證的 Workbench `superadmin` 時，將可用人數降為零的同時操作回 409 `last_superadmin`。群組路徑以最近一次簽章驗證的成員紀錄為依據。
+
+指派異動記錄在 `auth.assignment.put`、`auth.assignment.revoke` 與 `auth.assignment.actor`。可用 `resource_id` 關聯指派 ID，並查閱操作者、時間、範圍、修訂與動作代碼。全域平台管理者可由 `/v1/admin/audit` 查閱異動理由。有效權限的 `reason_code` 為 `role_assignment` 或 `legacy_global_grant`，`assignment_ids` 列出適用的工作台來源 ID。
+
+`GET /v1/admin/session` 保留 `role`、`actor`、`grants`，並可附 `workbench`。`workbench.assignments` 列出當前指派及每筆的 `actions`，`workbench.workspaces` 列出可選的 `{id,project_ids,legacy_scopes}`。每筆 `legacy_scopes` 包含 canonical `project_id` 與已確認的 `legacy_scope`，供 v1 頁面接線。只持有工作台指派的會話會得到相容的 v1 `role` 顯示值與空的 `grants`，工作台操作依 `workbench.assignments` 與伺服器驗權結果判定。PW02 對映資料供工作台連接既有管理端點。需要修改整個 legacy Project 的設定、資源庫或預算時，指派須涵蓋其所有既有與已配置的 Workspace。工作台 Workspace 管理者使用 v1 Key 路由時，每把消費端 Key 僅涵蓋一個已確認對應的 Project。平台額度、資源委派、發布預檢及第二人覆核仍適用。
+
+LDAP 群組由企業 OIDC IdP 放入簽章驗證的 `groups`。Gateway 逐次請求重查本地角色指派與撤權，較新的已驗證登入也可使舊會話失去工作台群組權限。已發行的會話只採用該次登入核准的群組。新增群組對映後，未保存該群組的既有會話需重新登入。純工作台部署可省略 `group_grants`，由平台管理者先建立個人或群組指派。企業目錄群組 ID、巢狀群組與移除同步時效待部署環境驗證。
+
+`/audit/events`、`/statistics` 與 `/costs` 支援 `workbench_workspace_id`、`workbench_project_id`。這組篩選與 v1 的 `workspace_id`、`project_id` 分開使用。統計與帳務在 canonical 範圍先限域再彙總，回傳 `workbench_scope`。舊 Project 整體預算不納入這組 canonical 篩選的預算警示。
+
 ### 作用域與管理路由
 
 所有 Workspace 授權以 `(project_id, workspace_id)` 判定。Project grant 涵蓋自己底下的 Workspace，空物件 `{}` 表示明確的全域授權。Project 層級的組態及 Key 管理需要整個 Project 的 grant。值班者可查詢自己範圍的任務，稽核者可讀取自己範圍的事件，兩者都可讀取選單及自己的 session。稽核匯出須在目標範圍有稽核讀取與 `audit.export`。查詢先限制範圍，再排序和分頁。角色或匯出權限不足回 403，角色允許但目標超出有效範圍回 404。
@@ -404,7 +428,7 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 
 ### 稽核匯出與清理
 
-匯出在所選 `scope` 須同時擁有稽核讀取與 `audit.export`。可指定單一 Project 或單一 Project／Workspace。明確提供 `scope: {}` 且具有全域授權時可外送部署內所有範圍。每次取頁及 ACK 重驗授權。
+匯出在所選範圍須同時擁有稽核讀取與 `audit.export`。v1 `scope` 可指定單一 Project 或單一 Project／Workspace。工作台可改傳 `workbench_scope`，依 canonical Workspace 或 Project 篩選，checkpoint 固定建檔當時的對映配對。兩組欄位擇一，回應回傳同一種範圍欄位。明確提供全域 `{}` 且具有全域匯出授權時可外送部署內所有範圍。每次取頁及 ACK 重驗授權。
 
 | 方法與後綴 | Body 或參數 | 成功回應 |
 | --- | --- | --- |

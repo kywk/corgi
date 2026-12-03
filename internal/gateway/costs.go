@@ -9,9 +9,9 @@ import (
 )
 
 func (g *Gateway) costRoutes() {
-	g.route("GET /v1/admin/costs", adminCostRead, "", listCosts)
+	g.route("GET /v1/admin/costs", adminCostRead, "", listCosts, workbenchWorkspaceRoute(workbenchCostRead, RoleProjectAdmin))
 	g.route("POST /v1/admin/projects/{project_id}/models/{model_id}/prices", RolePlatformAdmin, "model.price", createModelPrice)
-	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", RolePlatformAdmin, "cost.budget", putCostBudget)
+	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", RolePlatformAdmin, "cost.budget", putCostBudget, workbenchProjectRoute(workbenchBudgetWrite, RoleProjectAdmin))
 	g.route("POST /v1/admin/projects/{project_id}/cost-reconciliations", RolePlatformAdmin, "model.reconcile", reconcileProjectModel)
 }
 
@@ -81,12 +81,13 @@ type budgetAlert struct {
 }
 
 type costPage struct {
-	Entries    []costEntry   `json:"entries"`
-	Totals     []costTotal   `json:"totals"`
-	Budgets    []budgetAlert `json:"budgets"`
-	From       time.Time     `json:"from"`
-	Before     time.Time     `json:"before"`
-	NextOffset *int          `json:"next_offset,omitempty"`
+	WorkbenchScope *workbenchScope `json:"workbench_scope,omitempty"`
+	Entries        []costEntry     `json:"entries"`
+	Totals         []costTotal     `json:"totals"`
+	Budgets        []budgetAlert   `json:"budgets"`
+	From           time.Time       `json:"from"`
+	Before         time.Time       `json:"before"`
+	NextOffset     *int            `json:"next_offset,omitempty"`
 }
 
 // The accounting row set contains only metadata. Legacy receipts are joined
@@ -140,7 +141,7 @@ type costQuery struct {
 func (op *operation) costQuery(filters costQuery) (string, []any) {
 	args := []any{filters.scope.ProjectID, filters.scope.WorkspaceID, filters.currency, filters.taskID,
 		filters.from, filters.before, filters.agentID, filters.source, filters.atBasis}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
@@ -167,11 +168,8 @@ func listCosts(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, invalid("Invalid cost query")
 	}
-	scope, err := op.queryScope()
+	scope, err := op.reportScope(query, workbenchCostRead)
 	if err != nil {
-		return reply{}, err
-	}
-	if err := op.requireExistingScope(scope); err != nil {
 		return reply{}, err
 	}
 	agentID, err := queryAgentID(query)
@@ -206,7 +204,7 @@ func listCosts(op *operation) (reply, error) {
 			return reply{}, invalid("Invalid offset")
 		}
 	}
-	out := costPage{Before: op.now.Add(time.Microsecond)}
+	out := costPage{Before: op.now.Add(time.Microsecond), WorkbenchScope: op.workbenchReportScope}
 	if value := query.Get("before"); value != "" {
 		out.Before, err = time.Parse(time.RFC3339Nano, value)
 		if err != nil {
@@ -261,7 +259,7 @@ func listCosts(op *operation) (reply, error) {
 }
 
 func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAlert, error) {
-	if scope.WorkspaceID != "" {
+	if scope.WorkspaceID != "" || op.workbenchReportScope != nil {
 		return []budgetAlert{}, nil
 	}
 	args := []any{op.now, scope.ProjectID, currency}

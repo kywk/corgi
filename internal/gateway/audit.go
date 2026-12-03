@@ -110,7 +110,11 @@ func listAudit(op *operation) (reply, error) {
 		if actor.ID != "" {
 			e.Actor = &actor
 		}
-		if e.Reason != "" && op.authorize(Scope{e.ProjectID, e.WorkspaceID}, RolePlatformAdmin) != nil {
+		reasonScope := Scope{e.ProjectID, e.WorkspaceID}
+		if e.ProjectID == "" && e.WorkspaceID != "" {
+			reasonScope = Scope{} // Canonical Workspace events require global access to free-text reasons.
+		}
+		if e.Reason != "" && op.authorize(reasonScope, RolePlatformAdmin) != nil {
 			e.Reason = ""
 		}
 		asUTC(&e.At)
