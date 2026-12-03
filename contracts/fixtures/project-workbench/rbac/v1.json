@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "oidc_claims": {
+    "iss": "https://idp.pw01.invalid",
+    "sub": "pw01-reviewer",
+    "groups": ["pw01-audit-readers", "pw01-audit-exporters", "pw01-operators"]
+  },
+  "group_grants": {
+    "pw01-audit-readers": [{"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}}],
+    "pw01-audit-exporters": [{"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "permissions": ["audit.export"]}],
+    "pw01-operators": [{"role": "operator", "scope": {"project_id": "notes-project", "workspace_id": "demo"}}]
+  },
+  "events": [
+    {"action": "pw01.seed", "task_id": "pw01-visible", "scope": {"project_id": "notes-project", "workspace_id": "qa"}},
+    {"action": "pw01.seed", "task_id": "pw01-other-project", "scope": {"project_id": "records-project", "workspace_id": "qa"}},
+    {"action": "pw01.seed", "task_id": "pw01-other-workspace", "scope": {"project_id": "notes-project", "workspace_id": "demo"}},
+    {"action": "pw01.seed", "task_id": "pw01-global", "scope": {}}
+  ],
+  "routes": {
+    "oidc_start": {"method": "GET", "path": "/v1/admin/session/oidc", "gate": ""},
+    "oidc_callback": {"method": "GET", "path": "/v1/admin/session/oidc/callback", "gate": ""},
+    "session": {"method": "GET", "path": "/v1/admin/session", "gate": "adminSession"},
+    "logout": {"method": "DELETE", "path": "/v1/admin/session", "gate": "adminSession"},
+    "grant_revocation": {"method": "PUT", "path": "/v1/admin/actors/{actor_id}/grant-revocations", "gate": "RolePlatformAdmin"},
+    "session_revocation": {"method": "DELETE", "path": "/v1/admin/actors/{actor_id}/sessions", "gate": "RolePlatformAdmin"},
+    "audit_read": {"method": "GET", "path": "/v1/admin/audit/events", "gate": "adminAuditRead"},
+    "export_create": {"method": "POST", "path": "/v1/admin/audit/exports", "gate": "adminAuditExport"},
+    "export_page": {"method": "GET", "path": "/v1/admin/audit/exports/{checkpoint_id}", "gate": "adminAuditExport"},
+    "export_ack": {"method": "POST", "path": "/v1/admin/audit/exports/{checkpoint_id}/ack", "gate": "adminAuditExport"}
+  },
+  "steps": [
+    {"id": "no-session", "client": "anonymous", "route": "session", "expect": {"status": 401, "code": "unauthenticated"}},
+    {"id": "login-start", "client": "reviewer", "route": "oidc_start", "query": {"return_to": "#audit"}, "expect": {"status": 302}},
+    {"id": "login-callback", "client": "reviewer", "route": "oidc_callback", "expect": {"status": 303, "location_fragment": "#audit"}},
+    {"id": "login-callback-retry", "client": "reviewer", "route": "oidc_callback", "expect": {"status": 401, "code": "unauthenticated"}},
+    {"id": "session-before", "client": "reviewer", "route": "session", "save": {"actor_id": "actor.id"}, "expect": {"status": 200, "body_contains": {
+      "role": "operator", "actor": {"kind": "human", "role": "operator"},
+      "grants": [
+        {"role": "operator", "scope": {"project_id": "notes-project", "workspace_id": "demo"}},
+        {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "permissions": ["audit.export"]}
+      ]
+    }}},
+    {"id": "read-own-audit", "client": "reviewer", "route": "audit_read", "query": {"action": "pw01.seed"}, "expect": {"status": 200, "task_ids": ["pw01-visible"]}},
+    {"id": "read-other-project", "client": "reviewer", "route": "audit_read", "query": {"project_id": "records-project", "workspace_id": "qa"}, "expect": {"status": 404, "code": "not_found"}},
+    {"id": "read-other-workspace", "client": "reviewer", "route": "audit_read", "query": {"project_id": "notes-project", "workspace_id": "demo"}, "expect": {"status": 404, "code": "not_found"}},
+    {"id": "export-other-project", "client": "reviewer", "route": "export_create", "body": {"scope": {"project_id": "records-project", "workspace_id": "qa"}}, "expect": {"status": 404, "code": "not_found"}},
+    {"id": "export-global", "client": "reviewer", "route": "export_create", "body": {"scope": {}}, "expect": {"status": 404, "code": "not_found"}},
+    {"id": "export-own", "client": "reviewer", "route": "export_create", "body": {"scope": {"project_id": "notes-project", "workspace_id": "qa"}, "query": {"action": "pw01.seed"}}, "save": {"checkpoint_id": "checkpoint_id", "cursor": "cursor"}, "expect": {"status": 201, "body_contains": {"scope": {"project_id": "notes-project", "workspace_id": "qa"}}}},
+    {"id": "export-page", "client": "reviewer", "route": "export_page", "query": {"cursor": "{cursor}"}, "save": {"delivery_cursor": "delivery_cursor"}, "expect": {"status": 200, "task_ids": ["pw01-visible"]}},
+    {"id": "export-page-retry", "client": "reviewer", "route": "export_page", "query": {"cursor": "{cursor}"}, "expect": {"status": 200, "same_body_as": "export-page"}},
+    {"id": "revoke-export", "client": "platform", "route": "grant_revocation", "body": {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "permission": "audit.export", "revoked": true}, "expect": {"status": 204}},
+    {"id": "session-after-export-revoke", "client": "reviewer", "route": "session", "expect": {"status": 200, "body_contains": {
+      "role": "operator", "actor": {"id": "{actor_id}", "kind": "human", "role": "operator"},
+      "grants": [
+        {"role": "operator", "scope": {"project_id": "notes-project", "workspace_id": "demo"}},
+        {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}}
+      ]
+    }}},
+    {"id": "read-after-export-revoke", "client": "reviewer", "route": "audit_read", "query": {"action": "pw01.seed"}, "expect": {"status": 200, "task_ids": ["pw01-visible"]}},
+    {"id": "export-create-after-revoke", "client": "reviewer", "route": "export_create", "body": {"scope": {"project_id": "notes-project", "workspace_id": "qa"}, "query": {"action": "pw01.seed"}}, "expect": {"status": 403, "code": "forbidden"}},
+    {"id": "export-page-after-revoke", "client": "reviewer", "route": "export_page", "query": {"cursor": "{cursor}"}, "expect": {"status": 403, "code": "forbidden"}},
+    {"id": "export-ack-after-revoke", "client": "reviewer", "route": "export_ack", "body": {"cursor": "{delivery_cursor}"}, "expect": {"status": 403, "code": "forbidden"}},
+    {"id": "restore-export", "client": "platform", "route": "grant_revocation", "body": {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "permission": "audit.export", "revoked": false}, "expect": {"status": 204}},
+    {"id": "export-page-after-restore", "client": "reviewer", "route": "export_page", "query": {"cursor": "{cursor}"}, "expect": {"status": 200, "same_body_as": "export-page"}},
+    {"id": "export-ack", "client": "reviewer", "route": "export_ack", "body": {"cursor": "{delivery_cursor}"}, "expect": {"status": 200, "body_contains": {"checkpoint_id": "{checkpoint_id}", "cursor": "{delivery_cursor}"}}},
+    {"id": "export-ack-retry", "client": "reviewer", "route": "export_ack", "body": {"cursor": "{delivery_cursor}"}, "expect": {"status": 200, "same_body_as": "export-ack"}},
+    {"id": "revoke-auditor-grant", "client": "platform", "route": "grant_revocation", "body": {"role": "auditor", "scope": {"project_id": "notes-project", "workspace_id": "qa"}, "revoked": true}, "expect": {"status": 204}},
+    {"id": "read-after-grant-revoke", "client": "reviewer", "route": "audit_read", "query": {"action": "pw01.seed"}, "expect": {"status": 403, "code": "forbidden"}},
+    {"id": "revoke-session", "client": "platform", "route": "session_revocation", "expect": {"status": 204}},
+    {"id": "session-after-revoke", "client": "reviewer", "route": "session", "expect": {"status": 401, "code": "unauthenticated"}},
+    {"id": "relogin-start", "client": "reviewer", "route": "oidc_start", "expect": {"status": 302}},
+    {"id": "relogin-callback", "client": "reviewer", "route": "oidc_callback", "expect": {"status": 303}},
+    {"id": "relogin-session", "client": "reviewer", "route": "session", "expect": {"status": 200, "body_contains": {
+      "actor": {"id": "{actor_id}"}, "grants": [{"role": "operator", "scope": {"project_id": "notes-project", "workspace_id": "demo"}}]
+    }}},
+    {"id": "logout", "client": "reviewer", "route": "logout", "expect": {"status": 204}},
+    {"id": "session-after-logout", "client": "reviewer", "route": "session", "expect": {"status": 401, "code": "unauthenticated"}}
+  ]
+}
