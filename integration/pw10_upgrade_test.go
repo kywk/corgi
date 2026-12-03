@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -196,7 +197,11 @@ func startPW10Gateway(t *testing.T, version string) (harness, *process) {
 	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	p := start(t, cmd)
-	transport := &http.Transport{}
+	// Direct both the host proxy and the admin client to the selected binary.
+	dialer := &net.Dialer{}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, pw10Address)
+	}}
 	t.Cleanup(transport.CloseIdleConnections)
 	admin := api{client: &http.Client{Transport: transport, Timeout: 3 * time.Second}, base: "http://" + pw10Address, token: pw10Admin}
 	eventually(t, version+" Gateway readiness", func() bool {
@@ -307,7 +312,18 @@ func pw10TaskCosts(t *testing.T, admin api, from time.Time, scope gateway.Scope,
 		q.Set("project_id", scope.ProjectID)
 		q.Set("workspace_id", scope.WorkspaceID)
 	}
-	return readJSON[pw10Costs](t, admin.want(t, 200, "GET", "/v1/admin/costs?"+q.Encode(), nil))
+	page := readJSON[pw10Costs](t, admin.want(t, 200, "GET", "/v1/admin/costs?"+q.Encode(), nil))
+	// Compare every baseline ledger field across binaries. The candidate adds
+	// display dimensions and links a successful task fee to its final attempt.
+	for _, entry := range page.Entries {
+		for _, field := range []string{"workbench_scope", "target", "effective_agent_id", "provider_id", "provider_model_id", "execution_kind", "input_micros_per_token", "output_micros_per_token"} {
+			delete(entry, field)
+		}
+		if entry["source"] == "task_fee" {
+			delete(entry, "attempt_id")
+		}
+	}
+	return page
 }
 
 func pw10CheckReads(t *testing.T, admin api, tenant pw10Tenant, p ptTenant, from time.Time, job pw10Job) {
@@ -420,7 +436,9 @@ func pw10BackfillTwice(t *testing.T, tenants []pw10Tenant, f ptFixture, probeKey
 		pw10Equal(t, "projected model estimate", model.EstimatedCostMicros, &estimate)
 		expect(t, "projected unsettled model receipts", model.PendingModelReceipts, int64(0))
 	}
-	slices.SortFunc(grants, func(a, b core.WorkbenchKeyGrant) int { return cmp.Compare(a.SourceKeyID, b.SourceKeyID) })
+	compareKeys := func(a, b core.WorkbenchKeyGrant) int { return cmp.Compare(a.SourceKeyID, b.SourceKeyID) }
+	slices.SortFunc(grants, compareKeys)
+	slices.SortFunc(report.KeyGrants, compareKeys)
 	slices.SortFunc(exceptions, func(a, b core.WorkbenchBackfillException) int {
 		return cmp.Compare(a.LegacyScope.ProjectID, b.LegacyScope.ProjectID)
 	})
