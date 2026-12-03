@@ -15,7 +15,7 @@ func TestPTProductTenants(t *testing.T) {
 	f := loadPTFixture(t)
 	tenants := make([]ptTenant, 0, len(f.Tenants))
 	for _, config := range f.Tenants {
-		p := f.provision(t, h, config)
+		p := f.provision(t, h, config, gateway.AgentPricing{Kind: "free"})
 		p.discover(t, f)
 		tenants = append(tenants, p)
 	}
