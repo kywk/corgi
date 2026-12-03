@@ -110,7 +110,7 @@ def verify(page, contract, screenshots):
     expect(page.get_by_text("atlas／summary-v1", exact=True)).to_have_count(0)
     contract.can_run = False
     page.goto(ORIGIN + PAGE)
-    expect(page.get_by_text("目前具有演練紀錄的讀取權限。")).to_be_visible()
+    expect(page.get_by_text("目前可查閱紀錄，執行演練未開放。")).to_be_visible()
     expect(submit).to_have_count(0)
     expect(page.get_by_role("table", name="隔離調度演練歷程").get_by_text("結果未知", exact=True)).to_be_visible()
     assert not contract.aborted, contract.aborted
