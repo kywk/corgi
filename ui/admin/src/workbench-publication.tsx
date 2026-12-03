@@ -2,13 +2,13 @@ import { useCallback, useMemo, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
 import type { AdminRequest, AdminSession } from './api';
 import { adminResources } from './api';
-import { PackageContent } from './agent-resource-content';
 import { PolicyResolutionView } from './agent-resource-policy/runtime';
 import { AdminForm, DateTime, field, isIdentifier, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { ScopedEvaluation } from './enterprise/agent-evaluation';
 import type { ReleaseDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget } from './enterprise/model';
 import { releaseReadinessLabel } from './enterprise/model';
 import { gatewayEnterprise } from './enterprise/scoped-client';
+import { ResourceEntry } from './enterprise/task-agent-configuration';
 import { utcBoundary } from './enterprise/overview-links';
 import type { AdminRoute } from './routes';
 import { adminHref, agentResourcesHref, projectHref } from './routes';
@@ -467,13 +467,10 @@ function PublicationEvaluation({ api, scope, agent, target, route }: {
   </div>;
 }
 
-export function EffectiveManifest({ manifest }: { manifest: EffectiveResources['agent_resources'] }) {
+function EffectiveManifest({ manifest }: { manifest: EffectiveResources['agent_resources'] }) {
   return manifest?.entries?.length ? <ul className="ag-stack workbench-resource-list">
     {manifest.entries.map((entry, index) => <li key={JSON.stringify([entry.kind, entry.source, entry.ref ?? entry.manual_id, index])}>
-      <strong>{entry.kind === 'harness' ? 'Harness' : 'Skill'}</strong>{' '}
-      <code>{entry.ref?.resource_id ?? entry.manual_id}</code>
-      {entry.ref ? ` v${entry.ref.revision}` : ''} · {entry.source}{entry.required ? ' · 必要' : ''}
-      {entry.package ? <PackageContent manifest={entry.package} /> : null}
+      <ResourceEntry entry={entry} />
     </li>)}
   </ul> : <p className="ag-hint">此紀錄沒有可顯示的資源清冊。</p>;
 }

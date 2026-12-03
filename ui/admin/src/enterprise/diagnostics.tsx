@@ -383,6 +383,7 @@ function AttemptSummary({ attempt, current, costHref }: {
       ['模型設定版本', attempt?.model_version],
       ['實際 Agent', attempt?.effective_agent_id], ['Provider', attempt?.provider_id], ['Model', attempt?.model_id],
       ['結果', attempt?.outcome ? <Outcome value={attempt.outcome} /> : null], ['原因', reasonLabel(attempt?.reason_code)],
+      ['對帳', attempt?.pending_reconciliation ? <StatusBadge tone="active">待對帳</StatusBadge> : null],
     ]} />
     {attempt?.snapshot ? <details className="admin-details">
       <summary>查看當次執行快照</summary>

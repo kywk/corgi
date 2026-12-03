@@ -15,7 +15,7 @@ import { NodesPage } from '../nodes';
 import { ProjectKeys } from '../keys';
 import { ProjectModels } from '../models';
 import { AuditPage, TasksPage } from '../operations';
-import { ProjectAgents, WorkspaceAssignments } from '../project-agents';
+import { ProjectAgents, WorkspaceAgentSection } from '../project-agents';
 import { ProjectPage, ProjectPageHeader, ProjectResourceLibrary, ProjectsPage } from '../projects';
 import { adminHref, agentResourcesHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
@@ -365,8 +365,9 @@ function WorkbenchLegacyProject({ client, request, resources, session, route, on
     request={request} access="manage" actor={session.actor} grants={session.grants} />;
   if (route.detail === 'agents' && selectedWorkspace && (can('agent.write') || can('settings.read'))) return <>
     <ProjectPageHeader title="已分配的 Agent" id={projectId} backHref={projectHref(projectId)} />
-    <WorkspaceAssignments client={client} workspace={{ project_id: projectId, id: selectedWorkspace, name: selectedWorkspace }}
-      platformAdmin={false} canCustomize={can('agent.write')} showTaskHistory onAccessLost={onAccessLost} />
+    <WorkspaceAgentSection client={client} enterprise={resources} session={session} route={route}
+      workspace={{ project_id: projectId, id: selectedWorkspace, name: selectedWorkspace }} platformAdmin={false}
+      canCustomize={can('agent.write')} checkAssignment={can('release.publish')} projectMode={false} onAccessLost={onAccessLost} />
   </>;
   if ((route.detail === 'workspaces' || route.detail === 'policy') && canSettings) {
     return <ProjectPage client={client} id={projectId} detail={route.detail} platformAdmin={false}
