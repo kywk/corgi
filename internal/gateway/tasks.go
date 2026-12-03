@@ -181,9 +181,15 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		if err := op.checkTaskResourcePolicyByID(existingID); err != nil && !errors.Is(err, errResourceRevoked) {
 			return "", err
 		}
+		if err := op.workbenchLegacyResourceFence(p, body.WorkspaceID, body.AgentID, true); err != nil {
+			return "", err
+		}
 		return existingID, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if err := op.workbenchLegacyResourceFence(p, body.WorkspaceID, body.AgentID, false); err != nil {
 		return "", err
 	}
 	snapshot, err := op.snapshotCompanyAgent(p, assignment)

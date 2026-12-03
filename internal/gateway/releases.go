@@ -11,7 +11,7 @@ import (
 
 type ReleaseTarget struct {
 	Scope
-	AgentID string `json:"agent_id"`
+	AgentID string `json:"agent_id,omitempty"`
 }
 
 type ReleaseRevision struct {
@@ -67,6 +67,9 @@ func (g *Gateway) releaseRoutes() {
 }
 
 func (op *operation) releaseTarget(roles ...Role) (ReleaseTarget, error) {
+	if op.workbenchPathScope().ProjectID != "" {
+		return op.workbenchReleaseTarget(roles...)
+	}
 	target := ReleaseTarget{
 		Scope:   Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")},
 		AgentID: op.request.PathValue("agent_id"),
@@ -95,6 +98,9 @@ func (op *operation) namedReleaseActor() bool {
 var errReleaseGoverned = &apiError{http.StatusConflict, "invalid_state", "Release governance requires a draft"}
 
 func (op *operation) releaseEnforced(target ReleaseTarget) (bool, error) {
+	if target.AgentID == workbenchPublicationSubject {
+		return true, nil
+	}
 	var enforced bool
 	err := op.row("SELECT gateway_release_enforced($1,$2)", target.ProjectID, target.AgentID).Scan(&enforced)
 	return enforced, err
@@ -216,6 +222,9 @@ func (op *operation) latestReleaseRevision(target ReleaseTarget) (ReleaseRevisio
 }
 
 func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
+	if target.AgentID == workbenchPublicationSubject {
+		return op.authorize(target.Scope, RolePlatformAdmin, RoleProjectAdmin) == nil
+	}
 	if op.authorize(target.Scope, RolePlatformAdmin) == nil {
 		return true
 	}
@@ -227,7 +236,7 @@ func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 }
 
 func (op *operation) releaseHistoryTarget() (ReleaseTarget, error) {
-	if op.request.PathValue("project_id") == "" {
+	if op.request.PathValue("project_id") == "" && op.workbenchPathScope().ProjectID == "" {
 		return op.releaseTarget(RolePlatformAdmin, RoleAuditor)
 	}
 	return op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin, RoleAuditor)
@@ -312,6 +321,7 @@ func (op *operation) listReleaseHistory(linked bool) (reply, error) {
 	lifecycle := projectionTarget.ProjectID == "" && op.canReadAgentLifecycle()
 	for i := range revisions {
 		projectReleaseRevision(&revisions[i], full, lifecycle, target.Scope, linked)
+		revisions[i].Target = op.projectWorkbenchReleaseTarget(revisions[i].Target)
 	}
 	return respond(http.StatusOK, struct {
 		Revisions         []ReleaseRevision `json:"revisions"`
@@ -336,6 +346,7 @@ func (op *operation) getReleaseHistory(linked bool) (reply, error) {
 		return reply{}, missing(err)
 	}
 	projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), v.Target.ProjectID == "" && op.canReadAgentLifecycle(), target.Scope, linked)
+	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
 	return respond(http.StatusOK, v), nil
 }
 

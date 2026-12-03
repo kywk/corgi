@@ -67,6 +67,9 @@ func (op *operation) checkEvaluationFences(run evaluationRun, execution *evaluat
 		return errPolicy
 	}
 	pins := make(map[agentresources.Ref]struct{})
+	for _, ref := range execution.WorkbenchPins {
+		pins[ref] = struct{}{}
+	}
 	for side, manifest := range execution.ResourceManifests {
 		if manifest != nil {
 			for _, entry := range manifest.Entries {
