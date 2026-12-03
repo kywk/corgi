@@ -230,7 +230,7 @@ func (op *operation) authorizeAdminPath() error {
 		return nil
 	}
 	if err := op.authorize(scope); err != nil {
-		if op.workbenchAccess.action == workbenchKeyIssue && op.projectVisible(scope.ProjectID) {
+		if op.workbenchAccess.action == workbenchKeyIssue && slices.ContainsFunc(op.workbenchGrants, func(g Grant) bool { return g.Scope.ProjectID == scope.ProjectID }) {
 			return nil // Key handlers recheck every stored or requested allowlist member.
 		}
 		return err

@@ -194,7 +194,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	costPath := "/admin/costs?project_id=" + legacy.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
 	costs := unpack[costPage](t, f.want(200, "GET", costPath, testAdmin, "", nil))
-	if len(costs.Entries) != 1 || costs.Entries[0].AgentID != backup || costs.Entries[0].TaskFee == nil || *costs.Entries[0].TaskFee != "120" {
+	if len(costs.Entries) != 1 || costs.Entries[0].AgentID != primary || costs.Entries[0].EffectiveAgentID == nil || *costs.Entries[0].EffectiveAgentID != backup || costs.Entries[0].TaskFee == nil || *costs.Entries[0].TaskFee != "120" {
 		t.Fatalf("Group success did not charge exactly one fee for the backup Agent: %+v", costs.Entries)
 	}
 
