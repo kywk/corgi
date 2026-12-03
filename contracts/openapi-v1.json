@@ -16518,6 +16518,353 @@
         }
       }
     },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/targets": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchWorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchProjectId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "公司 Agent 管理"
+        ],
+        "summary": "列出可供調度演練的已發布目標",
+        "operationId": "listWorkbenchRehearsalTargets",
+        "description": "限具名管理者，依 PW07 試跑權限及目前的 EvaluationScopes 驗證映射後的 Project 與 Workspace。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出可供調度演練的已發布目標",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "publication_revision",
+                    "can_run",
+                    "targets"
+                  ],
+                  "properties": {
+                    "publication_revision": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0
+                    },
+                    "can_run": {
+                      "type": "boolean"
+                    },
+                    "targets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "type",
+                          "id",
+                          "strategy",
+                          "agent_ids"
+                        ],
+                        "properties": {
+                          "type": {
+                            "type": "string",
+                            "enum": [
+                              "agent",
+                              "group"
+                            ]
+                          },
+                          "id": {
+                            "$ref": "#/components/schemas/Identifier"
+                          },
+                          "strategy": {
+                            "type": "string",
+                            "enum": [
+                              "ordered",
+                              "round_robin"
+                            ]
+                          },
+                          "agent_ids": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/components/schemas/Identifier"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "調度依賴目前無法使用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/runs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchWorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchProjectId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "公司 Agent 管理"
+        ],
+        "summary": "列出 Project 的隔離演練紀錄",
+        "operationId": "listWorkbenchRehearsals",
+        "description": "限具名管理者，依 PW07 試跑權限及目前的 EvaluationScopes 驗證映射後的 Project 與 Workspace。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出 Project 的隔離演練紀錄",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "runs"
+                  ],
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkbenchRehearsalSummary"
+                      }
+                    },
+                    "next_before_run_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ReleasePageLimit"
+          },
+          {
+            "name": "before_run_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "公司 Agent 管理"
+        ],
+        "summary": "執行並保存隔離調度演練",
+        "operationId": "createWorkbenchRehearsal",
+        "description": "限具名管理者，依 PW07 試跑權限及目前的 EvaluationScopes 驗證映射後的 Project 與 Workspace。 另需試跑執行權限。只在 Gateway 注入模擬送達證據。相同操作者及 scope 重送同一意圖回原紀錄。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "執行並保存隔離調度演練",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchRehearsalRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "description": "發布版本已變更，或同一冪等鍵的意圖不同。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "version_conflict",
+                                "idempotency_conflict"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "調度依賴目前無法使用。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchRehearsalRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/runs/{run_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchWorkspaceId"
+        },
+        {
+          "$ref": "#/components/parameters/WorkbenchProjectId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "公司 Agent 管理"
+        ],
+        "summary": "讀取候選、快照與演練費用狀態",
+        "operationId": "getWorkbenchRehearsal",
+        "description": "限具名管理者，依 PW07 試跑權限及目前的 EvaluationScopes 驗證映射後的 Project 與 Workspace。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取候選、快照與演練費用狀態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchRehearsalRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/workbench/targets": {
       "get": {
         "tags": [
@@ -33658,6 +34005,248 @@
             "items": {
               "$ref": "#/components/schemas/ProviderModelRef"
             }
+          }
+        }
+      },
+      "WorkbenchRehearsalRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "publication_revision",
+          "fault",
+          "idempotency_key"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/WorkbenchTarget"
+          },
+          "publication_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "fault": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "first_connect_timeout",
+              "all_connect_timeout",
+              "response_timeout"
+            ]
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "WorkbenchRehearsalSummary": {
+        "type": "object",
+        "required": [
+          "workspace_id",
+          "project_id",
+          "run_id",
+          "execution_kind",
+          "target",
+          "publication_revision",
+          "strategy",
+          "fault",
+          "status",
+          "requested_by",
+          "created_at"
+        ],
+        "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "run_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "execution_kind": {
+            "type": "string",
+            "const": "rehearsal"
+          },
+          "target": {
+            "$ref": "#/components/schemas/WorkbenchTarget"
+          },
+          "publication_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "ordered",
+              "round_robin"
+            ]
+          },
+          "fault": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "first_connect_timeout",
+              "all_connect_timeout",
+              "response_timeout"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "blocked",
+              "unknown"
+            ]
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "WorkbenchRehearsalRun": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WorkbenchRehearsalSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "candidates"
+            ],
+            "properties": {
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/WorkbenchRehearsalCandidate"
+                }
+              }
+            }
+          }
+        ],
+        "unevaluatedProperties": false
+      },
+      "WorkbenchRehearsalCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agent_id",
+          "outcome",
+          "cost_state",
+          "pending_cost_ceiling"
+        ],
+        "properties": {
+          "agent_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "not_sent",
+              "unknown",
+              "skipped",
+              "not_reached",
+              "blocked"
+            ]
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "injected_fault": {
+            "type": "string",
+            "enum": [
+              "connect_timeout",
+              "response_timeout"
+            ]
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/WorkbenchRehearsalSnapshot"
+          },
+          "cost_state": {
+            "type": "string",
+            "enum": [
+              "not_incurred",
+              "released",
+              "unknown"
+            ]
+          },
+          "price_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "pending_cost_ceiling": {
+            "description": "依當次生效費率計算的單筆模擬預留上限。無費率或未出現未知送達時為 null。",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "WorkbenchRehearsalSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "model_alias",
+          "provider_id",
+          "provider_model_id",
+          "model_version",
+          "company_revision",
+          "assignment_revision",
+          "policy_version"
+        ],
+        "properties": {
+          "model_alias": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "provider_model_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "model_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "company_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "assignment_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "policy_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "resource_policy_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "agent_resources": {
+            "$ref": "#/components/schemas/AgentResourceResolution"
           }
         }
       },

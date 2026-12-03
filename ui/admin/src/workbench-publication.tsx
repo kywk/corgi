@@ -17,6 +17,7 @@ import { legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbench
 import type { EffectiveResources, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
 import { providerAPI, publicationAPI } from './workbench-api';
 import { emptyPublication, PublicationEditor } from './workbench-publication-editor';
+import { canReadRehearsals, rehearsalHref, WorkbenchRehearsalPage } from './workbench-rehearsal';
 import { DetailHeader } from './workbench-shell';
 
 type PublicationAPI = ReturnType<typeof publicationAPI>;
@@ -35,6 +36,13 @@ export function WorkbenchProjectPage({ request, route, scope, session, canReadTa
   const canEvaluate = session.actor?.kind === 'human' && (workbenchAction(session, 'evaluation.run', scope) ||
     Boolean(session.grants?.some(grant => grant.role === 'platform_admin' && !grant.scope.project_id &&
       grant.permissions?.includes('agent.evaluation.read') && grant.permissions?.includes('agent.evaluation.run'))));
+  const canRehearse = canReadRehearsals(session, scope);
+
+  if (route.id === 'rehearsal' && !route.detail) {
+    if (!canRehearse || !scope.workspace_id || !scope.project_id) return <Notice message="目前無法存取這個調度演練。" />;
+    return <WorkbenchRehearsalPage key={`${scope.workspace_id}/${scope.project_id}`} request={request}
+      scope={{ workspace_id: scope.workspace_id, project_id: scope.project_id }} query={route.query} />;
+  }
 
   if (!scope.project_id) {
     const workspaces = (workspace ? [workspace] : session.workbench?.workspaces ?? []).filter(item => {
@@ -78,17 +86,17 @@ export function WorkbenchProjectPage({ request, route, scope, session, canReadTa
   }
   return <PublicationWorkspace key={`${scope.workspace_id}/${scope.project_id}/${canRelease}`} request={request} api={api} target={target}
     route={route} scope={scope} canRelease={canRelease} canReadTasks={canReadTasks} canReadStatistics={canReadStatistics}
-    canEvaluate={canEvaluate} links={links}
+    canEvaluate={canEvaluate} canRehearse={canRehearse} links={links}
     canCheckModels={workbenchAction(session, 'agent.write', scope) || workbenchGlobalAdmin(session)}
     canEdit={canRelease && session.actor?.kind === 'human'} actor={session.actor?.id} />;
 }
 
 function PublicationWorkspace({ request, api, target, route, scope, canRelease, canEdit, canCheckModels, canReadTasks, canReadStatistics,
-  canEvaluate, links, actor }: {
+  canEvaluate, canRehearse, links, actor }: {
   request: AdminRequest; api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: WorkbenchScope;
   canRelease: boolean; canEdit: boolean; canCheckModels: boolean; actor?: string;
   canReadTasks: boolean; canReadStatistics: boolean;
-  canEvaluate: boolean; links: { label: string; href: string }[];
+  canEvaluate: boolean; canRehearse: boolean; links: { label: string; href: string }[];
 }) {
   const home = workbenchHref('workbench', scope);
   const draftHref = (id: string) => workbenchHref('workbench', scope, id, 'draft');
@@ -133,6 +141,7 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
           {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} revision={current} canEvaluate={canEvaluate} /> : null}
         </> : <EmptyState title={current ? '目前版本未提供發布設定' : '尚無已發布版本'} heading="h3" />}
         <div className="ag-actions">
+          {canRehearse ? <a href={rehearsalHref(scope)}>調度演練</a> : null}
           {canReadTasks ? <a href={workbenchHref('nodes', scope)}>節點席位</a> : null}
         </div>
       </Panel> : null}
