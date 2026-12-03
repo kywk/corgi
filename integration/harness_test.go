@@ -33,6 +33,7 @@ type api struct {
 	client      *http.Client
 	base, token string
 	user, actor string
+	headers     map[string]string
 }
 
 type response struct {
@@ -64,6 +65,9 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 	}
 	if a.actor != "" {
 		r.Header.Set("X-Corgi-PT-Actor", a.actor)
+	}
+	for name, value := range a.headers {
+		r.Header.Set(name, value)
 	}
 	reply, err := a.client.Do(r)
 	if err != nil {
