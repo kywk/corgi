@@ -4,7 +4,9 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
 
 ## Project 發布清冊
 
-以下 `P` 代表 `/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication`。GET 及資源解析需由 Gateway 驗證對映範圍內的管理 grant。草稿變更、預檢、覆核、發布和回復須具名。試跑另驗獨立權限。
+以下 `P` 代表 `/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication`。路徑使用 canonical Workbench ID，Workspace 是 Project 的上層。Gateway 以完整 ID 組合查 PW02 確認的對映，依同一範圍的 grant 驗權。舊版 Project／Workspace ID、名稱及查詢參數都無法替代路徑的範圍。
+
+目前版、歷史清單及單筆發布版開放給該範圍的 `settings.read` 或 `release.publish`。僅具 `settings.read` 時，回傳發布版號與中繼資料、直呼 Agent、Group 成員順序、策略與停用狀態，以及固定的公司／分配版號。資源掛載只回空設定，草稿識別、預檢差異與覆核資料省略。草稿與有效資源解析沿用 `release.publish`；草稿變更、預檢、覆核、發布和回復須具名。既有管理 grant 維持對映後的存取範圍。試跑另驗獨立權限。
 
 | 方法與路徑 | 請求與回應 |
 | --- | --- |
@@ -24,7 +26,7 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
   "direct_agent_ids": ["pw01-summary"],
   "groups": {
     "pw01-chain": {"strategy": "ordered", "agent_ids": ["pw01-summary", "pw01-backup"]},
-    "pw01-balanced": {"strategy": "round_robin", "agent_ids": ["pw01-summary", "pw01-backup"]}
+    "pw01-balanced": {"strategy": "round_robin", "agent_ids": ["pw01-summary", "pw01-backup"], "disabled": true}
   },
   "agents": {
     "pw01-summary": {"company_revision": 3, "assignment_revision": 2},
@@ -34,6 +36,8 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
 ```
 
 `settings` 是清冊完整內容。每筆直接 Agent 與 Group 成員都須有 `agents` 的固定版本，且版本須可由同一 Project 的 PW02 對映和既有分配關聯讀取。Group 成員次序原樣保留。同名 `agent` 和 `group` 依 `target.type` 識別。空清冊使用 `{"direct_agent_ids":[],"groups":{},"agents":{}}` 發布。
+
+`settings.groups[group_id].disabled` 是該 Group 的調用狀態。舊版或省略欄位時視為啟用。停用保留 Group ID、策略、成員與掛載，恢復時設為 `false` 或省略欄位。兩種操作均透過草稿、預檢、雙人覆核與發布才生效，成員和掛載仍依現有預檢規則驗證。歷史發布版與已保存的任務快照可以讀取各自原值。此欄位保存在既有發布 JSON，無資料庫 migration。會讀取該清冊的 Gateway 須升級到支援此欄位的版本後，才能發布含 `disabled: true` 的版本。
 
 ## 掛載、優先序與封鎖
 
@@ -50,8 +54,8 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
 
 ## PW06 調度介面
 
-- 探索可用 `Gateway.WorkbenchPublishedCatalog(ctx, WorkbenchConsumerIdentity)`。身分由可信任的呼叫端驗證，比照 PW02 依來源 Key、使用者及單一 Project 的對映核對。回傳 `revision`、`direct_agent_ids` 及 `groups` 的 `strategy`、`agent_ids`。目標狀態於選路時判定。
-- PW06 已取得合法消費範圍並持有 Gateway 交易鎖時，以 `op.workbenchPublishedCatalog(scope)` 取清冊，再用 `op.resolveWorkbenchAttempt(scope, target, selectedAgentID, revision, admittedAt)` 解析指定成員。首次接受輸入 `revision=0` 和零值時間。後續嘗試使用任務原來的 `publication_revision` 與接受時間。解析會核對目前清冊仍包含目標及成員，再以固定版處理內容並重驗政策。
+- 探索可用 `Gateway.WorkbenchPublishedCatalog(ctx, WorkbenchConsumerIdentity)`。身分由可信任的呼叫端驗證，比照 PW02 依來源 Key、使用者及單一 Project 的對映核對。回傳 `revision`、`direct_agent_ids` 及啟用中 `groups` 的 `strategy`、`agent_ids`。成員可用性於選路時判定。
+- PW06 已取得合法消費範圍並持有 Gateway 交易鎖時，以 `op.workbenchPublishedCatalog(scope)` 取清冊，再用 `op.resolveWorkbenchAttempt(scope, target, selectedAgentID, revision, admittedAt)` 解析指定成員。首次接受輸入 `revision=0` 和零值時間。後續嘗試使用任務原來的 `publication_revision` 與接受時間。解析會核對目前清冊仍包含目標及成員、確認 Group 啟用，再以固定版處理內容並重驗政策。停用 Group 的送件與資源解析回 `404 not_found`，同一 Project 的其他目標沿用各自規則。
 - 在同一交易保存 `WorkbenchAttemptConfiguration` 的 `publication_revision`、原始 `target` 和 `agent_snapshot`。`agent_snapshot` 包含公司／分配版號、有效 manifest、平台政策快照及 `workbench_resource_pins`。由 `insertTask` 寫入 `gateway_tasks.agent_snapshot` 時，031 將明確掛載連同有效 manifest 的引用保存到既有任務 pin 表。既有任務的每次嘗試以 `op.pinWorkbenchAttemptResources(taskID, configuration)` 將引用追加至防護集合，並由 PW06 保存獨立的 attempt 快照。租約、工具與結果讀回沿用既有 pin 封鎖檢查。
 - Provider／Model 授權、額度、輪流分流與可備援錯誤由 PW06 判定。資源政策封鎖或撤銷須保存實際原因代碼，供監控及前台查閱。 [PW01 調度 fixture](fixtures/project-workbench/api/dispatch.json)
 

@@ -65,6 +65,13 @@ func TestPW07FrozenPublicationAndMountValidation(t *testing.T) {
 		}
 	}
 	verify(t, p, true)
+	group := p.Groups["pw01-chain"]
+	if group.Disabled {
+		t.Fatal("a publication without disabled must remain enabled")
+	}
+	group.Disabled = true
+	p.Groups["pw01-chain"] = group
+	verify(t, p, true)
 	for name, edit := range map[string]func(*workbenchPublicationSettings){
 		"pin required": func(p *workbenchPublicationSettings) { delete(p.Agents, "pw01-backup") },
 		"duplicate direct": func(p *workbenchPublicationSettings) {
@@ -87,6 +94,54 @@ func TestPW07FrozenPublicationAndMountValidation(t *testing.T) {
 	}
 	if _, err := decodeReleaseSettings(ReleaseTarget{AgentID: workbenchPublicationSubject}, json.RawMessage(`null`)); err == nil {
 		t.Fatal("null publication settings must be rejected")
+	}
+}
+
+func TestPW09PublicationReadProjection(t *testing.T) {
+	scope, settings := pw07FrozenPublication(t)
+	group := settings.Groups["pw01-chain"]
+	group.Disabled = true
+	private := pw07Private("private-harness")
+	group.Resources.Harness = &private
+	settings.Groups["pw01-chain"] = group
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("GET", "/v1"+pw07PublicationPath(scope), nil)
+	r.SetPathValue("workbench_workspace_id", scope.WorkspaceID)
+	r.SetPathValue("workbench_project_id", scope.ProjectID)
+	legacy := Scope{ProjectID: "legacy", WorkspaceID: "qa"}
+	revision := ReleaseRevision{
+		Target: ReleaseTarget{Scope: legacy, AgentID: workbenchPublicationSubject}, Revision: 2, Settings: raw,
+		DraftID: "draft", DraftVersion: 1, Preflight: &ReleasePreflight{}, Review: &ReleaseReview{},
+	}
+	op := operation{request: r, actor: principal{workbenchAssignments: []workbenchAssignment{
+		{Role: workbenchBusinessManager, Scope: workbenchScope{WorkspaceID: scope.WorkspaceID}},
+		{Role: workbenchWorkspaceManager, Scope: workbenchScope{WorkspaceID: "other-workspace"}},
+	}}}
+	projected := revision
+	if err := op.projectWorkbenchPublicationRead(&projected); err != nil {
+		t.Fatal(err)
+	}
+	settingsView, err := decodeWorkbenchPublication(projected.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := settingsView.Groups["pw01-chain"]
+	if projected.Target != (ReleaseTarget{Scope: scope}) || projected.DraftID != "" || projected.DraftVersion != 0 ||
+		projected.Preflight != nil || projected.Review != nil || got.Resources.Harness != nil || !got.Disabled ||
+		!reflect.DeepEqual(got.WorkbenchGroupRoute, group.WorkbenchGroupRoute) ||
+		!reflect.DeepEqual(settingsView.Agents, settings.Agents) {
+		t.Fatalf("unexpected read-only revision: %+v, %s", projected, projected.Settings)
+	}
+	op.actor.workbenchAssignments[1].Scope.WorkspaceID = scope.WorkspaceID
+	if err := op.projectWorkbenchPublicationRead(&revision); err != nil {
+		t.Fatal(err)
+	}
+	if revision.Target != (ReleaseTarget{Scope: scope}) || revision.DraftID != "draft" || revision.Review == nil ||
+		string(revision.Settings) != string(raw) {
+		t.Fatalf("unexpected publishing revision: %+v", revision)
 	}
 }
 

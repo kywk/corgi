@@ -321,7 +321,9 @@ func (op *operation) listReleaseHistory(linked bool) (reply, error) {
 	lifecycle := projectionTarget.ProjectID == "" && op.canReadAgentLifecycle()
 	for i := range revisions {
 		projectReleaseRevision(&revisions[i], full, lifecycle, target.Scope, linked)
-		revisions[i].Target = op.projectWorkbenchReleaseTarget(revisions[i].Target)
+		if err := op.projectWorkbenchPublicationRead(&revisions[i]); err != nil {
+			return reply{}, err
+		}
 	}
 	return respond(http.StatusOK, struct {
 		Revisions         []ReleaseRevision `json:"revisions"`
@@ -346,7 +348,9 @@ func (op *operation) getReleaseHistory(linked bool) (reply, error) {
 		return reply{}, missing(err)
 	}
 	projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), v.Target.ProjectID == "" && op.canReadAgentLifecycle(), target.Scope, linked)
-	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
+	if err := op.projectWorkbenchPublicationRead(&v); err != nil {
+		return reply{}, err
+	}
 	return respond(http.StatusOK, v), nil
 }
 

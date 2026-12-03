@@ -198,11 +198,54 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		t.Fatalf("Group success did not charge exactly one fee for the backup Agent: %+v", costs.Entries)
 	}
 
+	group.IdempotencyKey = "running-before-group-pause"
+	beforePause := claim(f, pw06Submit(f, key, group), "before-group-pause")
+	checkFault(t, model(f, beforePause, 502), "workbench_model_not_sent")
+	group.IdempotencyKey = "queued-before-group-pause"
+	queuedBeforePause := pw06Submit(f, key, group)
+	pausedGroup := settings.Groups[groupID]
+	pausedGroup.Disabled = true
+	settings.Groups[groupID] = pausedGroup
+	pausedRevision := publish(secondRevision)
+	checkTargets(pausedRevision, primary)
+	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
+	group.IdempotencyKey = "new-during-group-pause"
+	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found")
+	if replay := other.submit(key, legacyDirect); replay != directID {
+		t.Fatalf("Group pause affected the v1 direct target: %s", replay)
+	}
+	checkFault(t, other.releaseWant(404, "POST", pw07PublicationPath(scope)+"/effective-resources", policyTestAuthor,
+		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
+	notSent(other, beforePause)
+	stopped := pw06Trace(f, key, beforePause.TaskID)
+	if stopped.Task.Status != "failed" || len(stopped.Dispatch.Attempts) != 1 ||
+		stopped.Dispatch.Attempts[0].Outcome != "not_sent" ||
+		!slices.Equal(stopped.Dispatch.Skipped, []workbenchSkippedAgent{{backup, "not_found"}}) {
+		t.Fatalf("paused Group selected a backup after confirmed non-delivery: %+v", stopped)
+	}
+	other.want(204, "POST", nodePath+"/claim", worker, "", claimBody(queuedBeforePause, "during-group-pause"))
+	stopped = pw06Trace(f, key, queuedBeforePause)
+	if stopped.Task.Status != "cancelled" || len(stopped.Dispatch.Attempts) != 0 {
+		t.Fatalf("paused Group assigned a queued task: %+v", stopped)
+	}
+	retained := pw06Trace(other, key, groupTask)
+	if retained.Task.ResultRef != result || retained.Dispatch.PublicationRevision != firstRevision || !slices.Equal(retained.Dispatch.Attempts, attempts) {
+		t.Fatalf("pause changed the completed Group result or attempt history: %+v", retained)
+	}
+	pausedGroup.Disabled = false
+	settings.Groups[groupID] = pausedGroup
+	currentRevision := publish(pausedRevision)
+	checkTargets(currentRevision, primary, groupID)
+	resumed := pw06Trace(f, key, pw06Submit(f, key, group))
+	if resumed.Dispatch.PublicationRevision != currentRevision || !slices.Equal(resumed.Dispatch.CandidateAgentIDs, pausedGroup.AgentIDs) {
+		t.Fatalf("resumed Group did not use the new version and original member order: %+v", resumed.Dispatch)
+	}
+
 	direct.IdempotencyKey, group.IdempotencyKey = "running-before-revoke", "queued-before-revoke"
 	running := claim(f, pw06Submit(f, key, direct), "before-revoke")
 	queued := pw06Submit(f, key, group)
 	grant(other, primary, false)
-	checkTargets(secondRevision, groupID)
+	checkTargets(currentRevision, groupID)
 	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
 	direct.IdempotencyKey = "direct-after-grant-revoke"
 	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
@@ -211,7 +254,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	selected := claim(f, queued, "queued-fallback")
 	pw10CheckResources(t, selected, backup, backupRef, groupSkill.Private.TextBody)
 	trace := pw06Trace(other, key, queued).Dispatch
-	if trace.PublicationRevision != secondRevision || len(trace.Attempts) != 1 || trace.Attempts[0].CompanyRevision != 2 ||
+	if trace.PublicationRevision != currentRevision || len(trace.Attempts) != 1 || trace.Attempts[0].CompanyRevision != 2 ||
 		!slices.Equal(trace.Skipped, []workbenchSkippedAgent{{primary, "policy_denied"}}) {
 		t.Fatalf("claim ignored current grant or publication: %+v", trace)
 	}
@@ -229,7 +272,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
 	legacyDirect.IdempotencyKey = "legacy-after-emergency"
 	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", legacyDirect), "resource_policy_emergency_disabled")
-	checkTargets(secondRevision, groupID)
+	checkTargets(currentRevision, groupID)
 	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
 		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {

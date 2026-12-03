@@ -37,7 +37,9 @@ export function PublicationEditor({ initial, reason, disabled, onSave, onCancel,
       const groupEntries = groups.map(({ key }): [string, PublicationGroup] => [
         field(data, `${key}.id`), {
           strategy: field(data, `${key}.strategy`) === 'round_robin' ? 'round_robin' : 'ordered',
-          agent_ids: list(field(data, `${key}.members`)), resources: readMounts(data, key),
+          agent_ids: list(field(data, `${key}.members`)),
+          disabled: field(data, `${key}.status`) === 'disabled' || undefined,
+          resources: readMounts(data, key),
         },
       ]);
 
@@ -78,7 +80,12 @@ export function PublicationEditor({ initial, reason, disabled, onSave, onCancel,
           <Field label="調度策略" required>{control => <select {...control} name={`${key}.strategy`} defaultValue={value?.strategy ?? 'ordered'}>
             <option value="ordered">依序備援</option><option value="round_robin">輪流分流</option>
           </select>}</Field>
+          <Field label="Group 調用狀態">{control => <select {...control} name={`${key}.status`}
+            defaultValue={value?.disabled ? 'disabled' : 'enabled'}>
+            <option value="enabled">啟用</option><option value="disabled">停用</option>
+          </select>}</Field>
         </div>
+        <p className="ag-hint">調用狀態在發布後生效。停用會保留成員、調度策略與資源掛載。</p>
         <TextAreaField label="有序成員 Agent ID" name={`${key}.members`} required rows={3} defaultValue={value?.agent_ids.join('\n')}
           hint="每行輸入一個上方已釘選版本的 Agent ID。由上到下決定出場順序。" />
         <MountFields prefix={key} initial={value?.resources} />

@@ -15255,6 +15255,7 @@
         ],
         "summary": "讀取目前 Project 發布版本",
         "operationId": "getWorkbenchPublication",
+        "description": "使用 canonical Workspace 與 Project 的路徑範圍驗證 settings.read 或 release.publish。僅具唯讀權限時回傳已發布目標與固定版號，省略掛載細節、預檢、覆核與草稿識別。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -15902,6 +15903,7 @@
         ],
         "summary": "列出配置版本",
         "operationId": "listWorkbenchPublicationRevisions",
+        "description": "依 canonical Workspace 與 Project 的範圍驗證 settings.read 或 release.publish。唯讀回應僅提供已發布清冊的投影。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -15971,6 +15973,7 @@
         ],
         "summary": "讀取配置版本",
         "operationId": "getWorkbenchPublicationRevision",
+        "description": "依 canonical Workspace 與 Project 的範圍驗證 settings.read 或 release.publish。唯讀回應僅提供該版已發布清冊的投影。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -33703,6 +33706,11 @@
                   "minItems": 1,
                   "maxItems": 64,
                   "uniqueItems": true
+                },
+                "disabled": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "停用此 Group 的調用。保留策略、成員與掛載，經草稿覆核與發布後生效。"
                 },
                 "resources": {
                   "$ref": "#/components/schemas/WorkbenchResourceMounts"
