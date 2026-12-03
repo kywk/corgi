@@ -13,6 +13,7 @@ import (
 )
 
 var functionName = agentchat.FunctionName
+var errWorkbenchModelNotSent = errors.New("Gateway confirmed the Workbench model request was not sent")
 
 type ToolDefinition struct {
 	ID          string          `json:"id"`
@@ -187,6 +188,9 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		return w.gatewayCompletion(ctx, a.Lease, requestID, request, decode)
 	})
 	if err != nil {
+		if w.direct == nil && hasCode(err, "workbench_model_not_sent") {
+			return Outcome{}, errWorkbenchModelNotSent
+		}
 		return Outcome{}, err
 	}
 	if a.GatewayVerified() {

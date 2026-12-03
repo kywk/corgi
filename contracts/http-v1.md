@@ -26,6 +26,8 @@ Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報�
 
 ## 消費端
 
+具型別的發布目標、送件與調度軌跡見 [專案工作台消費端調度 v1](workbench-dispatch-v1.md)。
+
 | 方法與路徑 | Body／參數 | 成功回應 |
 | --- | --- | --- |
 | `GET /agents?workspace_id=…` | 必填一個 `workspace_id` | 200 `{"agents":[{"id":"notes-summary","name":"筆記摘要"}]}` |

@@ -375,6 +375,9 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 			return respond(fault.status, map[string]*apiError{"error": fault}), nil
 		}
 		if observation.Status != modelSucceeded {
+			if t.workbench && confirmedWorkbenchModelNotSent(entry) {
+				return respond(errWorkbenchModelNotSent.status, map[string]*apiError{"error": errWorkbenchModelNotSent}), nil
+			}
 			return respond(errModelProvider.status, map[string]*apiError{"error": errModelProvider}), nil
 		}
 		return respond(200, response), nil
@@ -416,7 +419,18 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 				return reply{}, nil, errModelProvider
 			}
 			return respond(200, receipt.response), nil, nil
-		case modelFailed, modelUnknown:
+		case modelFailed:
+			if t.workbench {
+				entry, err := op.modelLedger(a.ID, primaryRouteAttempt(call.RequestID))
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return reply{}, nil, err
+				}
+				if confirmedWorkbenchModelNotSent(entry) {
+					return reply{}, nil, errWorkbenchModelNotSent
+				}
+			}
+			return reply{}, nil, errModelProvider
+		case modelUnknown:
 			return reply{}, nil, errModelProvider
 		default:
 			return reply{}, nil, errModelPending

@@ -40,6 +40,8 @@ type AttemptLease struct {
 
 type taskState struct {
 	Task
+	keyID                         string
+	workbench                     bool
 	Tools                         []string
 	ResourcePools                 []string
 	Input                         json.RawMessage
@@ -50,6 +52,7 @@ type taskState struct {
 	ModelRequests                 int64
 	ModelRoute                    string
 	AttemptModelRoute             string
+	attemptModelVersion           int64
 	attemptResourceManifestSHA256 *string
 	AgentSnapshot                 *CompanyAgentSnapshot
 	agentResources                *agentresources.Manifest
@@ -60,7 +63,8 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,t.result_ref,
 	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
-	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools'))
+	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
+	EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0)
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
 
@@ -73,18 +77,18 @@ func scanTask(row scanner) (taskState, error) {
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
-		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools))
+		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools),
+		&t.keyID, &t.workbench, &t.attemptModelVersion)
 	if err != nil {
 		return t, missing(err)
 	}
 	t.Input, t.ResumeInput = input, resumeInput
 	if snapshot != nil {
-		if err := json.Unmarshal(snapshot, &t.AgentSnapshot); err != nil {
+		var configuration CompanyAgentSnapshot
+		if err := json.Unmarshal(snapshot, &configuration); err != nil {
 			return t, err
 		}
-		t.ModelRoute = t.AgentSnapshot.ModelRoute
-		t.agentResources = t.AgentSnapshot.Resources
-		t.resourcePolicy = t.AgentSnapshot.ResourcePolicy
+		t.setAgentSnapshot(&configuration)
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
@@ -92,6 +96,11 @@ func scanTask(row scanner) (taskState, error) {
 		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC()}
 	}
 	return t, nil
+}
+
+func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
+	t.AgentSnapshot = snapshot
+	t.ModelRoute, t.agentResources, t.resourcePolicy = snapshot.ModelRoute, snapshot.Resources, snapshot.ResourcePolicy
 }
 
 func (g *Gateway) taskRoutes() {
@@ -103,6 +112,7 @@ func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks)
 	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask)
 	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
+	g.workbenchDispatchRoutes()
 }
 
 func listAgents(op *operation) (reply, error) {
@@ -124,6 +134,22 @@ type submitTask struct {
 	AgentID        string          `json:"agent_id"`
 	Input          json.RawMessage `json:"input"`
 	IdempotencyKey string          `json:"idempotency_key"`
+}
+
+func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []byte {
+	return jsonHash(struct {
+		UserID     string
+		Task       submitTask
+		A2AContext *string `json:",omitempty"`
+	}{userID, body, a2aContext})
+}
+
+func (op *operation) taskSubmission(projectID, key string) (string, []byte, error) {
+	var id string
+	var hash []byte
+	err := op.row(`SELECT id,request_hash FROM gateway_tasks WHERE project_id=$1 AND idempotency_key=$2`,
+		projectID, key).Scan(&id, &hash)
+	return id, hash, err
 }
 
 func createTask(op *operation) (reply, error) {
@@ -162,20 +188,16 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if err != nil {
 		return "", err
 	}
-	hash := jsonHash(struct {
-		UserID     string
-		Task       submitTask
-		A2AContext *string `json:",omitempty"`
-	}{op.actor.UserID, body, a2aContext})
-	var existingID string
-	var existingHash []byte
-	err = op.row(`SELECT id,request_hash FROM gateway_tasks WHERE project_id=$1 AND idempotency_key=$2`,
-		p.ID, body.IdempotencyKey).Scan(&existingID, &existingHash)
+	hash := taskSubmissionHash(op.actor.UserID, body, a2aContext)
+	existingID, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return "", errConflict
 		}
 		op.event.TaskID = existingID
+		if err := op.authorizeWorkbenchLegacyReplay(existingID, p.ID); err != nil {
+			return "", err
+		}
 		// A completed v1 submission keeps its receipt after a version
 		// revocation. The emergency policy fence also covers replays.
 		if err := op.checkTaskResourcePolicyByID(existingID); err != nil && !errors.Is(err, errResourceRevoked) {
@@ -438,14 +460,14 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
-			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id)
-				OR NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
-				OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
-				OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
-					SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
-					WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
-						AND c.enabled AND c.deleted_at IS NULL))
-				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
+			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id) OR k.revoked_at IS NOT NULL
+				OR ((t.status<>'queued' OR NOT EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id)) AND (
+					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
+					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
+						SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
+						WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
+							AND c.enabled AND c.deleted_at IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (

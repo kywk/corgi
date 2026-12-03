@@ -506,6 +506,17 @@ func (op *operation) heartbeatReply() (reply, error) {
 	}
 	assignments := make([]assignment, 0, len(tasks))
 	for _, t := range tasks {
+		if t.workbench && t.Status == "running" {
+			err := op.checkWorkbenchLease(t, t.attemptModelVersion)
+			if workbenchCandidateDenied(err) {
+				if err := op.stopWorkbenchLease(t); err != nil {
+					return reply{}, err
+				}
+				t.Status, t.ReasonCode = "cancelling", "policy_revoked"
+			} else if err != nil {
+				return reply{}, err
+			}
+		}
 		a, err := op.assignment(t, n)
 		if err != nil {
 			return reply{}, err
@@ -664,12 +675,14 @@ type claimCandidate struct {
 	id, projectID, workspaceID, modelID string
 	modelRequests, queueOrder           int64
 	resources                           resourceSchedulingRequirements
+	workbench                           bool
 }
 
 func scanClaimCandidate(row scanner) (claimCandidate, error) {
 	var c claimCandidate
 	var manifest, policy []byte
-	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.modelRequests, &c.queueOrder, &manifest, &policy)
+	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.modelRequests, &c.queueOrder, &manifest, &policy,
+		&c.workbench)
 	if err == nil {
 		err = c.resources.scan(manifest, policy)
 	}
@@ -682,14 +695,15 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
-			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy'
+			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
-			WHERE t.status='queued' AND t.project_id=ANY($1) AND t.capability=ANY($2)
-			AND ($3='' OR t.id=$3) AND v.policy->'resource_pools' ? $4
+			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+			WHERE t.status='queued' AND t.project_id=ANY($1) AND ($3='' OR t.id=$3)
 			AND ($8 OR t.workspace_id=ANY($9))
-			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$10)
-			AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $11)
+			AND ((d.task_id IS NOT NULL AND $10='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
+				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$10)
+				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $11)))
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
 			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs), node.ModelRoute,
@@ -702,6 +716,20 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 			return "", 0, err
 		}
 		for _, c := range candidates {
+			if c.workbench {
+				t, err := op.task(c.id)
+				if err != nil {
+					return "", 0, err
+				}
+				t, ready, err := op.refreshWorkbenchCandidate(t)
+				if err != nil {
+					return "", 0, err
+				}
+				if !ready || !slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) {
+					continue
+				}
+				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
+			}
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
@@ -740,6 +768,9 @@ func (op *operation) nextClaimableTask(node Node, requestedTaskID string) (strin
 }
 
 func (op *operation) claimed(t taskState, node Node) (reply, error) {
+	if err := op.checkWorkbenchLease(t, t.attemptModelVersion); err != nil {
+		return reply{}, err
+	}
 	a, err := op.assignment(t, node)
 	if err != nil {
 		return reply{}, err
@@ -780,6 +811,11 @@ func (op *operation) assign(t taskState, node Node, claimID string, modelVersion
 		expiry, modelVersion, t.ModelRequests, node.ModelRoute, op.now, manifestSHA256, policySnapshotDigest); err != nil {
 		return reply{}, err
 	}
+	if t.workbench {
+		if err := op.recordWorkbenchAttempt(t, id, modelVersion); err != nil {
+			return reply{}, err
+		}
+	}
 	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`,
 		t.ProjectID, t.ModelRequests); err != nil {
 		return reply{}, err
@@ -794,6 +830,7 @@ func (op *operation) assign(t taskState, node Node, claimID string, modelVersion
 	t.Status, t.ReasonCode, t.UpdatedAt = "running", "", op.now
 	t.Attempt = &AttemptLease{ID: id, NodeID: node.ID, LeaseVersion: version, ExpiresAt: expiry}
 	t.AttemptModelRoute = node.ModelRoute
+	t.attemptModelVersion = modelVersion
 	t.attemptResourceManifestSHA256 = manifestSHA256
 	op.setTaskScope(t)
 	op.metrics.taskIssued++
@@ -825,6 +862,11 @@ func (op *operation) ownedAttempt(version int64) (attemptState, taskState, error
 	t, err := op.task(a.TaskID)
 	if err != nil {
 		return a, t, err
+	}
+	if t.workbench && (a.ReclaimedAt != nil || t.Attempt == nil || t.Attempt.ID != a.ID) {
+		if err := op.loadWorkbenchAttemptSnapshot(a, &t); err != nil {
+			return a, t, err
+		}
 	}
 	op.setTaskScope(t)
 	op.event.AttemptID, op.event.NodeID = a.ID, a.NodeID
@@ -951,6 +993,9 @@ func finishAttempt(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if body.DispatchOutcome != nil && !t.workbench {
+		return reply{}, invalid("Dispatch outcome requires a Workbench task")
+	}
 	verified := wantsVerifiedResult(taskDeliveryPolicy(t))
 	input, hash, err := body.deliveryInput(verified)
 	if err != nil {
@@ -975,6 +1020,9 @@ func finishAttempt(op *operation) (reply, error) {
 		}
 	}
 	if body.Status == "succeeded" || body.Status == "waiting_input" {
+		if err := op.checkWorkbenchLease(t, a.ModelVersion); err != nil {
+			return reply{}, err
+		}
 		if err := op.requireTaskResourcePolicyLoaded(a, t); err != nil {
 			return reply{}, err
 		}
@@ -1001,16 +1049,33 @@ func finishAttempt(op *operation) (reply, error) {
 		t.ReasonCode = "execution_failed"
 	}
 	t.Status, t.ResultRef, t.UpdatedAt = body.Status, body.ResultRef, op.now
-	data, _ := json.Marshal(t.Task)
+	var completion workbenchCompletion
+	if t.workbench {
+		completion, err = op.workbenchCompletion(a, body)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	if err := op.reclaimModelCalls(a, t); err != nil {
 		return reply{}, err
 	}
+	used := a.Used
+	if t.workbench {
+		used, err = op.workbenchChargedModelRequests(a)
+		if err != nil {
+			return reply{}, err
+		}
+		if err := op.finishWorkbenchDispatch(a, &t, completion); err != nil {
+			return reply{}, err
+		}
+	}
+	data, _ := json.Marshal(t.Task)
 	if _, err := op.exec(`UPDATE gateway_attempts SET reclaimed_at=$2,finish_hash=$3,finish_response=$4 WHERE id=$1`,
 		a.ID, op.now, hash, data); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
-		t.ProjectID, a.Reserved, a.Used); err != nil {
+		t.ProjectID, a.Reserved, used); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref=$4,updated_at=$5 WHERE id=$1`,
@@ -1022,6 +1087,6 @@ func finishAttempt(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	op.event.Outcome = t.Status
+	op.event.Outcome = body.Status
 	return respond(200, t.Task), nil
 }
