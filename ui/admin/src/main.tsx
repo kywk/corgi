@@ -24,13 +24,14 @@ function sessionDenied(error: unknown) {
 function GatewayAdmin() {
   const [session, setSession] = useState<Session>('checking');
   const [probe, setProbe] = useState(0);
+  const [checkAccess, setCheckAccess] = useState(0);
   const [revoked, setRevoked] = useState(false);
   const expire = useCallback(() => {
     clearAgentWorkbench();
     setRevoked(true);
     setSession('anonymous');
   }, []);
-  const [client] = useState(() => createAdminClient(expire));
+  const [client] = useState(() => createAdminClient(expire, () => setCheckAccess(value => value + 1)));
   const retry = useCallback(() => {
     setSession('checking');
     setProbe(value => value + 1);
@@ -45,6 +46,7 @@ function GatewayAdmin() {
       if (sessionDenied(error)) {
         client.clearSession();
         clearAgentWorkbench();
+        if (error instanceof AdminError && error.status === 403) setRevoked(true);
       }
       setSession(sessionDenied(error) ? 'anonymous' : { error: describeAdminError(error) });
     });
@@ -70,6 +72,12 @@ function GatewayAdmin() {
     }
   }, [client, expire]);
   useAdminRead(refresh, 5000, isAuthenticated(session));
+  useEffect(() => {
+    if (!checkAccess) return;
+    const controller = new AbortController();
+    void refresh(controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [checkAccess, refresh]);
 
   if (isAuthenticated(session)) {
     const legacyRole = legacyConsoleRole(session);

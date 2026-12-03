@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import type { AdminScope } from './api';
+import type { AdminScope, ReportScope } from './api';
 
-const adminPages = ['overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
+const adminPages = ['workbench', 'providers', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
 export type AdminPage = typeof adminPages[number];
 export interface AdminRoute {
   page: AdminPage;
@@ -14,7 +14,10 @@ export interface AdminRoute {
   agentId?: string;
 }
 
-export const scopeQuery = (scope: AdminScope) => ({ project_id: scope.project_id, workspace_id: scope.workspace_id });
+export const scopeQuery = (scope: ReportScope) => ({
+  project_id: scope.project_id, workspace_id: scope.workspace_id,
+  workbench_workspace_id: scope.workbench_workspace_id, workbench_project_id: scope.workbench_project_id,
+});
 
 export function adminHref(page: AdminPage, options: {
   id?: string; detail?: string; query?: Record<string, string | undefined>;

@@ -104,30 +104,34 @@ export function Panel({ title, actions, flush, heading: Heading = 'h2', headingR
   </section>;
 }
 
-export function AdminForm({ title, submit, children, onSave, onCancel, success, className, danger, focusOnMount }: {
+export function AdminForm({ title, submit, children, onSave, onCancel, onConflictReload, success, className, danger, focusOnMount, disabled }: {
   title: string; submit: string; children: ReactNode;
   onSave: (data: FormData, element: HTMLFormElement) => Promise<void>;
   onCancel?: () => void; success?: string; className?: string; danger?: boolean; focusOnMount?: boolean;
+  onConflictReload?: () => void; disabled?: boolean;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { busy, error, run } = useAdminAction();
+  const { busy, error, failure, run } = useAdminAction();
   useEffect(() => {
     if (focusOnMount) heading.current?.focus();
   }, [focusOnMount]);
   return <form method="post" className={`ag-stack admin-form${className ? ` ${className}` : ''}`} aria-labelledby={id}
     onSubmit={event => {
       event.preventDefault();
+      if (disabled) return;
       const form = event.currentTarget;
       const values = new FormData(form);
       void run(() => onSave(values, form));
     }}>
     <h3 id={id} ref={heading} tabIndex={focusOnMount ? -1 : undefined}>{title}</h3>
-    {error ? <Notice message={error} /> : null}
+    {error ? <Notice message={error}
+      retry={failure instanceof AdminError && failure.code === 'version_conflict' ? onConflictReload : undefined}
+      retryLabel="查閱伺服器版本" /> : null}
     <fieldset className="ag-stack admin-fields" disabled={busy} aria-labelledby={id}>
       {children}
       <div className="ag-actions">
-        <Button type="submit" variant={danger ? 'danger-outline' : 'primary'}>{busy ? '送出中…' : submit}</Button>
+        <Button type="submit" disabled={disabled} variant={danger ? 'danger-outline' : 'primary'}>{busy ? '送出中…' : submit}</Button>
         {onCancel ? <Button onClick={onCancel}>取消</Button> : null}
       </div>
     </fieldset>

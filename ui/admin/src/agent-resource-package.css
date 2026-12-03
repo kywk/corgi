@@ -27,3 +27,12 @@
   margin-inline-end: 8px;
   padding: 4px 8px;
 }
+.resource-package-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px 16px;
+  margin: 8px 0 12px;
+}
+.resource-package-facts dt { color: var(--muted); font-size: var(--admin-caption); }
+.resource-package-facts dd { margin-inline-start: 0; overflow-wrap: anywhere; }
+.resource-package-facts .resource-digest { grid-column: 1 / -1; }

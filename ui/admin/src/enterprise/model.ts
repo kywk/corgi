@@ -1,10 +1,13 @@
 import type {
   AdminActor, AdminGrant, AdminRequest, AdminRole, AdminScope, AdminSession, AgentLifecycleSettings, AgentPricing,
-  CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings, GatewayTask, Project, TaskPage, TaskPageQuery, Workspace,
+  CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings, GatewayTask, Project, ReportScope, TaskPage, TaskPageQuery, Workspace,
   WorkspaceAgentAssignment, WorkspaceAssignmentSettings,
 } from '../api';
 import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
+import type { AgentResourceManifestMetadata } from '../agent-resource-metadata';
+import type { PublicationCheck } from '../workbench-api';
+import { workbenchAction } from '../workbench-auth';
 
 export type ScopedSession = AdminSession & { grants: AdminGrant[] };
 export type ProjectOption = Pick<Project, 'id' | 'name'>;
@@ -24,6 +27,15 @@ export function hasGrant(grants: AdminGrant[], roles: readonly AdminRole[], targ
       (!scope.workspace_id || scope.workspace_id === target.workspace_id)));
 }
 
+const platformBridgePermissions = [
+  'audit.export', 'workflow.approve', 'agent.lifecycle.read', 'agent.lifecycle.edit', 'agent.evaluation.read', 'agent.evaluation.run',
+];
+
+export function hasSessionGrant(session: ScopedSession, roles: readonly AdminRole[], target: AdminScope, permission?: string) {
+  return hasGrant(session.grants, roles, target, permission) || roles.includes('platform_admin') &&
+    workbenchAction(session, 'roles.assign') && (!permission || platformBridgePermissions.includes(permission));
+}
+
 export function canList(grants: AdminGrant[], roles: readonly AdminRole[], scope: AdminScope) {
   if (!scope.project_id) return !scope.workspace_id && grants.some(grant => roles.includes(grant.role));
   if (scope.workspace_id) return hasGrant(grants, roles, scope);
@@ -34,7 +46,7 @@ export function canList(grants: AdminGrant[], roles: readonly AdminRole[], scope
 export function sessionKey(session: ScopedSession) {
   return JSON.stringify([session.actor?.kind, session.actor?.id, session.grants.map(grant => [
     grant.role, grant.scope.project_id, grant.scope.workspace_id, [...(grant.permissions ?? [])].sort(),
-  ]).map(grant => JSON.stringify(grant)).sort()]);
+  ]).map(grant => JSON.stringify(grant)).sort(), session.workbench]);
 }
 
 export interface DiagnosticEvent {
@@ -44,6 +56,7 @@ export interface DiagnosticEvent {
   outcome: string;
   reason_code?: string;
   scope: AdminScope;
+  workbench_scope?: AdminScope;
   actor?: AdminActor;
   agent_id?: string;
   task_id?: string;
@@ -56,6 +69,8 @@ export interface DiagnosticEvent {
   policy_version?: number;
   decision_policy_version?: number;
   model_version?: number;
+  resource_id?: string;
+  credential_id?: string;
   lease_version?: number;
   agent_revision?: number;
   assignment_revision?: number;
@@ -85,6 +100,18 @@ export interface DiagnosticAttempt {
   reclaimed_at?: string;
   model_version?: number;
   model_route?: string;
+  effective_agent_id?: string | null;
+  provider_id?: string | null;
+  model_id?: string | null;
+  outcome?: string | null;
+  reason_code?: string | null;
+  snapshot?: {
+    policy_version: number | null;
+    agent_revision: number | null;
+    assignment_revision: number | null;
+    publication_revision: number | null;
+    agent_resources: AgentResourceManifestMetadata | null;
+  } | null;
   readiness?: TaskReadiness;
   model_receipts?: { request_id: string; status: string; input_tokens?: number; output_tokens?: number }[];
 }
@@ -97,6 +124,7 @@ export interface TaskDiagnostics {
   attempts: DiagnosticAttempt[];
   events: DiagnosticEvent[];
   partial?: boolean;
+  task_fee?: { attempt_id: string | null; currency: string; amount_minor: string; charged_at: string } | null;
   next_cursor?: string;
 }
 
@@ -132,7 +160,7 @@ export interface TaskAgentConfiguration extends Required<AdminScope> {
   }) | null;
 }
 
-export interface AuditSearch extends AdminScope {
+export interface AuditSearch extends ReportScope {
   query: string;
   action?: string;
   outcome?: string;
@@ -178,7 +206,7 @@ export type AssignmentConfig = WorkspaceAssignmentSettings;
 
 export type ReleaseConfig = CompanyReleaseSettings | AssignmentConfig;
 
-export interface ReleaseRevision {
+export interface ReleaseRevision<Settings = ReleaseConfig> {
   revision: number;
   previous_revision?: number;
   restored_from_revision?: number;
@@ -186,13 +214,13 @@ export interface ReleaseRevision {
   published_by?: string;
   change_reason_code?: string;
   deleted?: boolean;
-  settings?: ReleaseConfig | null;
+  settings?: Settings | null;
   lifecycle?: Partial<AgentLifecycleSettings>;
   preflight?: ReleasePreflight;
   review?: ReleaseReview;
 }
 
-export interface ReleaseDraft {
+export interface ReleaseDraft<Settings = ReleaseConfig> {
   draft_id: string;
   draft_version: number;
   base_revision: number;
@@ -201,7 +229,7 @@ export interface ReleaseDraft {
   updated_at?: string;
   state: 'draft' | 'approved' | 'rejected' | 'published';
   change_reason_code: string;
-  settings: ReleaseConfig | null;
+  settings: Settings | null;
   restored_from_revision?: number;
   published_revision?: number;
   preflight?: ReleasePreflight;
@@ -225,6 +253,7 @@ export interface ReleasePreflight {
   approval_required: boolean;
   blocked?: boolean;
   workspace_checks?: (AdminScope & { before?: ReleaseAvailability | null; after?: ReleaseAvailability | null })[];
+  target_checks?: PublicationCheck[];
 }
 
 interface ReleaseAvailability {
@@ -268,8 +297,8 @@ export interface AgentLifecycleFixture {
   };
 }
 
-export interface ReleaseEditor {
-  settings: ReleaseConfig | null;
+export interface ReleaseEditor<Settings = ReleaseConfig> {
+  settings: Settings | null;
   change_reason_code: string;
   base_revision?: number;
 }
@@ -284,33 +313,33 @@ export interface ReleaseReview {
   reason_code: 'approved' | 'rejected';
 }
 
-export interface ReleaseDrafts {
-  drafts: ReleaseDraft[];
+export interface ReleaseDrafts<Settings = ReleaseConfig> {
+  drafts: ReleaseDraft<Settings>[];
   next_before_draft_id?: string;
 }
 
-export interface ReleaseVersions {
-  revisions: ReleaseRevision[];
+export interface ReleaseVersions<Settings = ReleaseConfig> {
+  revisions: ReleaseRevision<Settings>[];
   current_revision?: number;
   governance_enabled: boolean;
   next_before_revision?: number;
 }
 
-export interface Governance {
+export interface Governance<Settings = ReleaseConfig> {
   agentResourceRequest?: AdminRequest;
-  versions: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: number; limit?: number }) => Promise<ReleaseVersions>;
-  version: (target: ReleaseTarget, revision: number, linked: boolean, signal: AbortSignal) => Promise<ReleaseRevision>;
-  drafts: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: string }) => Promise<ReleaseDrafts>;
-  draft: (target: ReleaseTarget, id: string, signal: AbortSignal) => Promise<ReleaseDraft>;
-  save: (target: ReleaseTarget, editor: ReleaseEditor, draft: ReleaseDraft | undefined, signal: AbortSignal) => Promise<ReleaseDraft>;
-  preflight: (target: ReleaseTarget, draft: ReleaseDraft, signal: AbortSignal) => Promise<ReleasePreflight>;
-  review: (target: ReleaseTarget, draft: ReleaseDraft, decision: 'approve' | 'reject', signal: AbortSignal) => Promise<ReleaseDraft>;
-  publish: (target: ReleaseTarget, draft: ReleaseDraft, signal: AbortSignal) => Promise<ReleaseRevision>;
-  restore: (target: ReleaseTarget, revision: number, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft>;
-  rebase: (target: ReleaseTarget, draft: ReleaseDraft, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft>;
+  versions: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: number; limit?: number }) => Promise<ReleaseVersions<Settings>>;
+  version: (target: ReleaseTarget, revision: number, linked: boolean, signal: AbortSignal) => Promise<ReleaseRevision<Settings>>;
+  drafts: (target: ReleaseTarget, signal: AbortSignal, options?: { before?: string }) => Promise<ReleaseDrafts<Settings>>;
+  draft: (target: ReleaseTarget, id: string, signal: AbortSignal) => Promise<ReleaseDraft<Settings>>;
+  save: (target: ReleaseTarget, editor: ReleaseEditor<Settings>, draft: ReleaseDraft<Settings> | undefined, signal: AbortSignal) => Promise<ReleaseDraft<Settings>>;
+  preflight: (target: ReleaseTarget, draft: ReleaseDraft<Settings>, signal: AbortSignal) => Promise<ReleasePreflight>;
+  review: (target: ReleaseTarget, draft: ReleaseDraft<Settings>, decision: 'approve' | 'reject', signal: AbortSignal) => Promise<ReleaseDraft<Settings>>;
+  publish: (target: ReleaseTarget, draft: ReleaseDraft<Settings>, signal: AbortSignal) => Promise<ReleaseRevision<Settings>>;
+  restore: (target: ReleaseTarget, revision: number, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft<Settings>>;
+  rebase: (target: ReleaseTarget, draft: ReleaseDraft<Settings>, baseRevision: number, signal: AbortSignal) => Promise<ReleaseDraft<Settings>>;
 }
 
-export interface CostQuery extends AdminScope {
+export interface CostQuery extends ReportScope {
   agent_id?: string;
   currency?: string;
   from?: string;
@@ -318,6 +347,11 @@ export interface CostQuery extends AdminScope {
   source?: CostEntry['source'];
   at_basis?: CostEntry['at_basis'];
   offset?: string;
+  task_id?: string;
+  attempt_id?: string;
+  request_id?: string;
+  provider_id?: string;
+  execution_kind?: string;
 }
 
 export interface CostEntry {
@@ -327,6 +361,11 @@ export interface CostEntry {
   project_id: string;
   workspace_id: string;
   agent_id?: string;
+  workbench_scope?: AdminScope | null;
+  target?: GatewayTask['target'];
+  effective_agent_id?: string | null;
+  provider_id?: string | null;
+  provider_model_id?: string | null;
   task_id: string;
   attempt_id?: string;
   request_id?: string;
@@ -383,6 +422,18 @@ export interface CostReport {
   from: string;
   before: string;
   next_offset?: number;
+  by_price_version?: CostPriceTotal[];
+}
+
+export interface CostPriceTotal extends CostTotals {
+  project_id: string;
+  model_id: string;
+  model_route: string;
+  route_key: string;
+  price_version: number;
+  period_start: string;
+  period_end: string;
+  entry_count: number;
 }
 
 export interface WorkflowStepView {
@@ -418,17 +469,18 @@ export interface WorkflowRunView {
 }
 
 export interface WorkflowReads {
-  list: (scope: AdminScope, signal: AbortSignal) => Promise<WorkflowRunView[]>;
-  detail: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<WorkflowRunView>;
+  list: (scope: ReportScope, signal: AbortSignal, options?: { cursor?: string; taskId?: string }) =>
+    Promise<{ runs: WorkflowRunView[]; next_cursor?: string }>;
+  detail: (id: string, scope: ReportScope, signal: AbortSignal) => Promise<WorkflowRunView>;
 }
 
 export interface EnterpriseResources {
   projects: (signal: AbortSignal) => Promise<ProjectOption[]>;
   workspaces: (project: string, signal: AbortSignal) => Promise<ScopeWorkspace[]>;
   tasks: (query: TaskPageQuery, signal: AbortSignal) => Promise<TaskPage>;
-  task: (id: string, signal: AbortSignal, scope: AdminScope) => Promise<GatewayTask>;
-  diagnostics?: (task: string, scope: AdminScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
-  taskAgentConfiguration?: (task: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfiguration>;
+  task: (id: string, signal: AbortSignal, scope: ReportScope) => Promise<GatewayTask>;
+  diagnostics?: (task: string, scope: ReportScope, cursor: string | undefined, signal: AbortSignal) => Promise<TaskDiagnostics>;
+  taskAgentConfiguration?: (task: string, scope: ReportScope, signal: AbortSignal) => Promise<TaskAgentConfiguration>;
   audit?: (query: AuditSearch, signal: AbortSignal) => Promise<AuditResults>;
   costs?: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   overview?: OverviewRead;

@@ -7,7 +7,7 @@ import { AgentResourcesPage } from './agent-resource-route';
 import type { ResourceAccess } from './agent-resources-api';
 import { DetailHeader } from './workbench-shell';
 import { SectionNav } from './section-nav';
-import { AdminForm, field, idHint, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+import { AdminForm, field, idHint, IdentifierList, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import { ProjectKeys } from './keys';
 import { ProjectModels } from './models';
 import { ProjectAgents } from './project-agents';
@@ -94,15 +94,18 @@ export function ProjectPageHeader({ title, id, backHref }: { title: string; id?:
   return <DetailHeader title={title} id={id} backHref={backHref} backLabel="返回 Project 清單" idLabel="Project ID" />;
 }
 
-export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost, resourceLibrary }: {
+export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost, resourceLibrary,
+  readOnly = false }: {
   client: AdminClient; id: string; detail?: string; platformAdmin: boolean; workspaceId?: string;
   enterprise?: EnterpriseResources; session?: ScopedSession; onAccessLost?: () => void;
   resourceLibrary?: { request: AdminRequest; access: ResourceAccess; actor?: AdminActor };
+  readOnly?: boolean;
 }) {
   const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
   const denied = useAccessRecovery(resource.failure, onAccessLost);
-  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources'));
-  const active = workspaceId ? 'agents' : tabs.find(([tab]) => tab === detail)?.[0] ?? 'workspaces';
+  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
+    (!readOnly || tab === 'policy' || tab === 'workspaces'));
+  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly ? 'agents' : 'workspaces');
   const project = resource.data;
   if (denied && onAccessLost) return null;
   return <>
@@ -113,12 +116,17 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
         label, icon, href: projectHref(id, tab, tab === 'agents' ? workspaceId : undefined), current: active === tab,
       }))} />
       {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
-      {active === 'workspaces' && project ? <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
+      {active === 'workspaces' && project ? readOnly ? <Panel title="Project 資訊">
+        <dl className="workbench-facts"><div><dt>名稱</dt><dd>{project.name}</dd></div>
+          <div><dt>背景</dt><dd className="resource-preserve">{project.background}</dd></div></dl>
+      </Panel> : <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
         workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
-      {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload} reloading={resource.loading} platformAdmin={platformAdmin} /> : null}
-      {active === 'keys' && project ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin} /> : null}
-      {active === 'models' ? <ProjectModels client={client} projectId={id} /> : null}
+      {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
+        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly} /> : null}
+      {active === 'keys' && project ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
+        workspaceId={workspaceId} /> : null}
+      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} /> : null}
     </> : null}
   </>;
 }
@@ -229,8 +237,9 @@ function PolicyFields({ title, value, prefix, disabled }: { title: string; value
   </fieldset>;
 }
 
-function ProjectPolicy({ client, project, onSaved, onReload, reloading, platformAdmin }: {
-  client: AdminClient; project: Project; onSaved: (project: Project) => void; onReload: () => void; reloading: boolean; platformAdmin: boolean;
+function ProjectPolicy({ client, project, onSaved, onReload, reloading, platformAdmin, readOnly }: {
+  client: AdminClient; project: Project; onSaved: (project: Project) => void; onReload: () => void; reloading: boolean;
+  platformAdmin: boolean; readOnly: boolean;
 }) {
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
@@ -240,8 +249,18 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
         <div><dt>已使用／已保留請求</dt><dd>{project.model_requests_used}／{project.model_requests_reserved}</dd></div></dl>
       <p className="ag-hint">啟用政策須在平台上限內。併行上限為 0 時暫停派工。載入目前政策會重新讀取已儲存的版本。</p>
     </div>
-    {reloading ? <p role="status">正在載入目前政策…</p> :
+    {reloading ? <p role="status">正在載入目前政策…</p> : readOnly ? <div className="admin-policy-grid">
+      {([['平台上限', project.limits], ['啟用政策', project.policy]] as const).map(([title, value]) => <section key={title}>
+        <h3>{title}</h3>
+        <dl className="workbench-facts">
+          <div><dt>併行上限</dt><dd>{value.max_concurrency}</dd></div>
+          <div><dt>模型請求額度</dt><dd>{value.model_request_budget}</dd></div>
+          {policyFields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd><IdentifierList values={value[key] ?? []} /></dd></div>)}
+        </dl>
+      </section>)}
+    </div> :
       <AdminForm key={project.policy_version} title="編輯任務政策" submit="儲存政策" success={success} className="admin-form-wide"
+        onConflictReload={onReload}
         onSave={async data => {
           setSuccess('');
           setSaving(true);

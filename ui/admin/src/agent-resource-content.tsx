@@ -7,6 +7,7 @@ import type { ResourcePackage } from './agent-resource-package';
 import { PackageAttachmentDownload } from './agent-resource-package-attachments';
 import { describeResourceError, resourceFieldLabel, resourceFields } from './agent-resources-api';
 import type { ResourceReview, ResourceSettings } from './agent-resources-api';
+import './agent-resource-package.css';
 
 export type ResourceRead<T> = ReturnType<typeof useAdminRead<T>>;
 
@@ -37,16 +38,16 @@ export function ReviewRecord({ review }: { review: ResourceReview }) {
   </div>;
 }
 
-function PackageContent({ manifest, download }: { manifest: ResourcePackage; download?: PackageDownload }) {
+export function PackageContent({ manifest, download }: { manifest: ResourcePackage; download?: PackageDownload }) {
   return <>
-    <dl className="resource-facts">
+    <dl className="resource-facts resource-package-facts">
       <div><dt>宿主類型</dt><dd><code>{manifest.host_type}</code></dd></div>
       <div><dt>套件版本</dt><dd><code>{manifest.version}</code></dd></div>
       <div><dt>入口檔案</dt><dd><code>{manifest.entrypoint}</code></dd></div>
       <div className="resource-digest"><dt>套件 SHA-256</dt><dd><code>{manifest.sha256}</code></dd></div>
     </dl>
     <ul className="resource-package-files" role="list" aria-label="套件附件">
-      {manifest.attachments.map(attachment => <li className="resource-package-file-action" key={attachment.path}>
+      {(manifest.attachments ?? []).map(attachment => <li className="resource-package-file-action" key={attachment.path}>
         <div>
           <code>{attachment.path}</code>
           <small>{attachment.size_bytes.toLocaleString('zh-TW')} 位元組 · SHA-256</small>
