@@ -32,12 +32,15 @@ func (op *operation) workbenchDispatchState(taskID string) (workbenchDispatchSta
 	return d, err
 }
 
-func (op *operation) recordWorkbenchDispatch(taskID string, scope Scope, target WorkbenchTaskTarget, revision int64,
-	strategy string, candidates []string, candidate workbenchCandidate, skipped []workbenchSkippedAgent) error {
-	if target.Type == "agent" {
+func (op *operation) recordWorkbenchDispatch(taskID string, scope Scope, strategy string,
+	candidates []string, candidate workbenchCandidate, skipped []workbenchSkippedAgent) error {
+	if candidate.Target.Type == "agent" {
 		strategy = "ordered"
 	}
-	snapshot, err := json.Marshal(candidate)
+	snapshot, err := json.Marshal(struct {
+		Snapshot CompanyAgentSnapshot   `json:"agent_snapshot"`
+		Model    workbenchDispatchModel `json:"model"`
+	}{candidate.Snapshot, candidate.Model})
 	if err != nil {
 		return err
 	}
@@ -49,7 +52,7 @@ func (op *operation) recordWorkbenchDispatch(taskID string, scope Scope, target 
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		provider_id,provider_model_id,model_version,initial_snapshot,skipped)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		taskID, scope.WorkspaceID, scope.ProjectID, target.Type, target.ID, revision, strategy, pq.Array(candidates),
+		taskID, scope.WorkspaceID, scope.ProjectID, candidate.Target.Type, candidate.Target.ID, candidate.PublicationRevision, strategy, pq.Array(candidates),
 		candidate.index, candidate.Model.ProviderID, candidate.Model.ModelID, candidate.Model.Version, snapshot, skips)
 	return err
 }
@@ -69,6 +72,9 @@ func (op *operation) appendWorkbenchSkips(taskID string, skipped []workbenchSkip
 // The queue projects the next selected candidate onto the original task.
 // The original admission and each issued lease keep their own snapshots.
 func (op *operation) projectWorkbenchCandidate(taskID string, c workbenchCandidate, skipped []workbenchSkippedAgent) error {
+	if err := op.pinWorkbenchAttemptResources(taskID, c.WorkbenchAttemptConfiguration); err != nil {
+		return err
+	}
 	if err := op.appendWorkbenchSkips(taskID, skipped); err != nil {
 		return err
 	}
@@ -81,22 +87,23 @@ func (op *operation) projectWorkbenchCandidate(taskID string, c workbenchCandida
 	if err != nil {
 		return err
 	}
-	if _, err := op.exec(`UPDATE gateway_tasks SET agent_id=$2,capability=$3,tools=$4,model_id=$5,model_requests=$6,
+	_, err = op.exec(`UPDATE gateway_tasks SET agent_id=$2,capability=$3,tools=$4,model_id=$5,model_requests=$6,
 		policy_version=$7,agent_snapshot=$8,updated_at=$9,queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`,
-		taskID, s.AgentID, s.Capability, pq.Array(s.Tools), s.ModelID, s.ModelRequests, s.PolicyVersion, raw, op.now); err != nil {
-		return err
-	}
-	if _, err := op.exec(`DELETE FROM gateway_task_agent_resource_pins WHERE task_id=$1`, taskID); err != nil {
-		return err
-	}
-	if _, err := op.exec(`INSERT INTO gateway_task_agent_resource_pins (task_id,resource_id,revision)
-		SELECT $1,pin.resource_id,pin.revision FROM gateway_task_agent_resource_refs($2::jsonb) pin`, taskID, raw); err != nil {
-		return err
-	}
-	return op.checkTaskResourcePolicyByID(taskID)
+		taskID, s.AgentID, s.Capability, pq.Array(s.Tools), s.ModelID, s.ModelRequests, s.PolicyVersion, raw, op.now)
+	return err
 }
 
 func (op *operation) recordWorkbenchAttempt(t taskState, attemptID string, modelVersion int64) error {
+	// Claim revalidates the route under the same lock. Pin the frozen
+	// snapshot actually issued to the worker, including resumed attempts.
+	if t.AgentSnapshot == nil {
+		return errState
+	}
+	if err := op.pinWorkbenchAttemptResources(t.ID, WorkbenchAttemptConfiguration{
+		Snapshot: *t.AgentSnapshot, legacyScope: Scope{ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID},
+	}); err != nil {
+		return err
+	}
 	// Match the model version admitted for this candidate in the same
 	// transaction as the node lease and reservation.
 	result, err := op.exec(`INSERT INTO gateway_workbench_dispatch_attempts
