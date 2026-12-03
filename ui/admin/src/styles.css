@@ -50,6 +50,11 @@ body { margin: 0; }
 .admin-task-list .ag-table { min-width: 34rem; }
 .admin-task-list th:first-child { width: 34%; }
 .admin-task-list th:nth-child(2) { width: 23%; }
+.enterprise-task-list .ag-table { min-width: 46rem; }
+.enterprise-task-list thead th:first-child { width: 22%; }
+.enterprise-task-list th:first-child { position: sticky; inset-inline-start: 0; }
+.enterprise-task-list th[scope="row"] { white-space: normal; overflow-wrap: anywhere; }
+.enterprise-task-metrics { font-variant-numeric: tabular-nums; }
 .admin-subline { display: block; margin-block-start: 4px; color: var(--muted); }
 .admin-identifiers { margin: 4px 0 0; padding: 0; list-style: none; line-height: 1.35; }
 .admin-token, .admin-confirm { border: 1px solid var(--line); border-radius: var(--radius); background: var(--subtle); padding: 16px; }
