@@ -351,7 +351,7 @@ func approveWorkflowRun(op *operation) (reply, error) {
 	if op.actor.Actor.Kind != "human" || len(op.adminGrants(PermissionWorkflowApprove)) == 0 {
 		return reply{}, errForbidden
 	}
-	run, err := op.adminWorkflow(Scope{})
+	run, err := op.adminWorkflow(operationsScope{})
 	if err != nil {
 		return reply{}, err
 	}

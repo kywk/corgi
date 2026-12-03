@@ -2,17 +2,18 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 )
 
 var errAuditCursorExpired = &apiError{410, "cursor_expired", "Cursor is outside the retained event window"}
 
 type auditCheckpoint struct {
-	ID     string `json:"checkpoint_id"`
-	Scope  Scope  `json:"scope"`
-	Cursor string `json:"cursor"`
+	ID       string `json:"checkpoint_id"`
+	Scope    Scope  `json:"scope"`
+	Cursor   string `json:"cursor"`
+	Snapshot bool   `json:"snapshot,omitempty"`
 
-	filters        string
 	acknowledgedID int64
 	deliveredID    *int64
 	deliveryCursor *string
@@ -35,16 +36,20 @@ func (g *Gateway) exportBacklog(ctx context.Context) (int64, error) {
 		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id
 		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
 		WHERE c.expired_at IS NULL AND e.export_retained
-		AND `+checkpointScopePredicate+` AND `+eventFilterPredicate).Scan(&count)
+		AND `+checkpointScopePredicate+` AND `+checkpointSnapshotPredicate+` AND `+eventFilterPredicate).Scan(&count)
 	return count, err
 }
 
-const checkpointScopePredicate = `(c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)`
+const checkpointScopePredicate = `
+	(COALESCE(c.filters->'_snapshot_scope'->>'project_id',c.project_id) IN ('',e.project_id))
+	AND (COALESCE(c.filters->'_snapshot_scope'->>'workspace_id',c.workspace_id) IN ('',e.workspace_id))`
 
-func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters) (auditCheckpoint, error) {
+const checkpointSnapshotPredicate = `((c.filters->>'_through_id') IS NULL OR e.id<=(c.filters->>'_through_id')::bigint)`
+
+func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters, snapshot bool) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	var err error
-	c.Scope = scope
+	c.Scope, c.Snapshot = scope, snapshot
 	c.ID, err = randomID("export-")
 	if err != nil {
 		return c, err
@@ -53,22 +58,37 @@ func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters) (a
 	if err != nil {
 		return c, err
 	}
-	c.filters, err = filters.databaseJSON()
+	filterJSON, err := filters.databaseJSON()
 	if err != nil {
 		return c, err
 	}
-	_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor)
-		VALUES ($1,$2,$3,$4,$5)`, c.ID, scope.ProjectID, scope.WorkspaceID, c.filters, c.Cursor)
+	if snapshot {
+		// An older instance sees an unmatched scope instead of streaming
+		// events beyond the boundary it cannot interpret.
+		_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor)
+			VALUES ($1,'@snapshot','',$4::jsonb || jsonb_build_object(
+				'_snapshot_scope',jsonb_build_object('project_id',$2::text,'workspace_id',$3::text),
+				'_through_id',(SELECT COALESCE(MAX(id),0) FROM gateway_audit)), $5)`,
+			c.ID, scope.ProjectID, scope.WorkspaceID, filterJSON, c.Cursor)
+	} else {
+		_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor)
+			VALUES ($1,$2,$3,$4,$5)`, c.ID, scope.ProjectID, scope.WorkspaceID, filterJSON, c.Cursor)
+	}
 	return c, err
 }
 
 func (op *operation) auditCheckpoint(id string) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	c.ID = id
-	err := op.row(`SELECT project_id,workspace_id,filters::text,acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
+	var snapshotScope []byte
+	err := op.row(`SELECT project_id,workspace_id,filters->'_snapshot_scope',acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
 		FROM gateway_audit_checkpoints WHERE id=$1 FOR UPDATE`, id).
-		Scan(&c.Scope.ProjectID, &c.Scope.WorkspaceID, &c.filters, &c.acknowledgedID, &c.Cursor,
+		Scan(&c.Scope.ProjectID, &c.Scope.WorkspaceID, &snapshotScope, &c.acknowledgedID, &c.Cursor,
 			&c.deliveredID, &c.deliveryCursor, &c.expiredAt)
+	if err == nil && len(snapshotScope) != 0 {
+		c.Snapshot = true
+		err = json.Unmarshal(snapshotScope, &c.Scope)
+	}
 	return c, missing(err)
 }
 
@@ -79,12 +99,12 @@ func (op *operation) deliverAuditPage(c auditCheckpoint, cursor string, limit in
 	if c.expiredAt != nil {
 		return auditDelivery{}, errAuditCursorExpired
 	}
-	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_diagnostic_events e
-		CROSS JOIN jsonb_to_record($1::jsonb)`+eventFilterRecord+`
-		WHERE e.export_retained AND `+eventScopePredicate+` AND `+eventFilterPredicate+`
-		AND e.id>$4 AND ($5::bigint IS NULL OR e.id<=$5)
-		ORDER BY e.id LIMIT CASE WHEN $5 IS NULL THEN $6::integer END`,
-		c.filters, c.Scope.ProjectID, c.Scope.WorkspaceID, c.acknowledgedID, c.deliveredID, limit)
+	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_audit_checkpoints c
+		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id AND (c.delivered_id IS NULL OR e.id<=c.delivered_id)
+		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
+		WHERE c.id=$1 AND e.export_retained AND `+checkpointScopePredicate+` AND `+checkpointSnapshotPredicate+`
+		AND `+eventFilterPredicate+`
+		ORDER BY e.id LIMIT CASE WHEN $2::bigint IS NULL THEN $3::integer END`, c.ID, c.deliveredID, limit)
 	if err != nil {
 		return auditDelivery{}, err
 	}

@@ -88,7 +88,7 @@ func seedAdminTask(t *testing.T, db *sql.DB, task Task, model string, requests i
 	}
 }
 
-func wantAdminTaskIDs(t *testing.T, tasks []Task, ids ...string) {
+func wantAdminTaskIDs(t *testing.T, tasks []adminTask, ids ...string) {
 	t.Helper()
 	got := make([]string, 0, len(tasks))
 	for _, task := range tasks {

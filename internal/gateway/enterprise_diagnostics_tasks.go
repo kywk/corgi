@@ -1,19 +1,26 @@
 package gateway
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"time"
+
+	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type diagnosticConfig struct {
-	PolicyVersion         int64  `json:"policy_version"`
-	DecisionPolicyVersion int64  `json:"decision_policy_version,omitempty"`
-	AgentRevision         int64  `json:"agent_revision,omitempty"`
-	AssignmentRevision    int64  `json:"assignment_revision,omitempty"`
-	ModelID               string `json:"model_id,omitempty"`
-	ModelRoute            string `json:"model_route,omitempty"`
-	ModelVersion          int64  `json:"model_version,omitempty"`
+	PolicyVersion         int64   `json:"policy_version"`
+	DecisionPolicyVersion int64   `json:"decision_policy_version,omitempty"`
+	AgentRevision         int64   `json:"agent_revision,omitempty"`
+	AssignmentRevision    int64   `json:"assignment_revision,omitempty"`
+	ModelID               string  `json:"model_id,omitempty"`
+	ModelRoute            string  `json:"model_route,omitempty"`
+	ModelVersion          int64   `json:"model_version,omitempty"`
+	ProviderID            *string `json:"provider_id"`
+	ProviderModelID       *string `json:"provider_model_id"`
 }
 
 type diagnosticReadiness struct {
@@ -38,12 +45,44 @@ type diagnosticReceipt struct {
 
 type diagnosticAttempt struct {
 	AttemptLease
-	ClaimedAt     *time.Time           `json:"claimed_at,omitempty"`
-	ReclaimedAt   *time.Time           `json:"reclaimed_at,omitempty"`
-	ModelVersion  int64                `json:"model_version,omitempty"`
-	ModelRoute    string               `json:"model_route"`
-	Readiness     *diagnosticReadiness `json:"readiness,omitempty"`
-	ModelReceipts []diagnosticReceipt  `json:"model_receipts"`
+	ClaimedAt             *time.Time           `json:"claimed_at,omitempty"`
+	ReclaimedAt           *time.Time           `json:"reclaimed_at,omitempty"`
+	AgentID               *string              `json:"effective_agent_id"`
+	ProviderID            *string              `json:"provider_id"`
+	ModelID               *string              `json:"model_id"`
+	ModelVersion          int64                `json:"model_version,omitempty"`
+	ModelRoute            string               `json:"model_route"`
+	Outcome               *string              `json:"outcome"`
+	ReasonCode            *string              `json:"reason_code"`
+	Snapshot              *attemptSnapshot     `json:"snapshot"`
+	Readiness             *diagnosticReadiness `json:"readiness,omitempty"`
+	ModelReceipts         []diagnosticReceipt  `json:"model_receipts"`
+	PendingReconciliation bool                 `json:"pending_reconciliation"`
+	modelBindingID        string
+}
+
+type attemptSnapshot struct {
+	PolicyVersion       *int64                   `json:"policy_version"`
+	AgentRevision       *int64                   `json:"agent_revision"`
+	AssignmentRevision  *int64                   `json:"assignment_revision"`
+	PublicationRevision *int64                   `json:"publication_revision"`
+	AgentResources      *agentresources.Manifest `json:"agent_resources"`
+}
+
+type diagnosticTaskFee struct {
+	AttemptID   *string   `json:"attempt_id"`
+	Currency    string    `json:"currency"`
+	AmountMinor string    `json:"amount_minor"`
+	ChargedAt   time.Time `json:"charged_at"`
+}
+
+type diagnosticDispatch struct {
+	Strategy          string   `json:"strategy"`
+	CandidateAgentIDs []string `json:"candidate_agent_ids"`
+	Skipped           []struct {
+		AgentID    string `json:"agent_id"`
+		ReasonCode string `json:"reason_code"`
+	} `json:"skipped"`
 }
 
 type diagnosticTask struct {
@@ -59,6 +98,7 @@ type diagnosticTask struct {
 	UpdatedAt     time.Time     `json:"updated_at"`
 	ReasonCode    string        `json:"reason_code,omitempty"`
 	Attempt       *AttemptLease `json:"attempt,omitempty"`
+	taskOperations
 }
 
 type taskDiagnostic struct {
@@ -66,6 +106,8 @@ type taskDiagnostic struct {
 	Config     diagnosticConfig    `json:"config"`
 	Queue      *diagnosticQueue    `json:"queue,omitempty"`
 	Attempts   []diagnosticAttempt `json:"attempts"`
+	Dispatch   *diagnosticDispatch `json:"dispatch"`
+	TaskFee    *diagnosticTaskFee  `json:"task_fee"`
 	Events     []telemetryEvent    `json:"events"`
 	NextCursor string              `json:"next_cursor,omitempty"`
 }
@@ -175,38 +217,54 @@ func nodeReadinessView(n Node, reason string) *diagnosticReadiness {
 	}
 }
 
-func attemptReadiness(n Node, t taskState, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
+func attemptReadiness(n Node, projectID string, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
 	reason := "ready"
+	var resources *agentresources.Manifest
+	if a.Snapshot != nil {
+		resources = a.Snapshot.AgentResources
+	}
 	switch {
 	case n.Status == "offline" || n.Status == "draining":
 		reason = "node_" + n.Status
 	case n.ModelRoute != a.ModelRoute:
 		reason = "node_route_changed"
-	case t.ModelID != "" && model.version == 0:
+	case a.modelBindingID != "" && model.version == 0:
 		reason = "model_not_configured"
-	case t.ModelID != "" && model.version != a.ModelVersion:
+	case a.modelBindingID != "" && model.version != a.ModelVersion:
 		reason = "model_version_changed"
-	case t.ModelID != "" && !n.readyForModel(t.ProjectID, t.ModelID, model):
+	case a.modelBindingID != "" && !n.readyForModel(projectID, a.modelBindingID, model):
 		reason = reasonModelNotReady
-	case !n.AgentResourceCapabilities.Supports(t.ProjectID, t.agentResources):
+	case !n.AgentResourceCapabilities.Supports(projectID, resources):
 		reason = reasonAgentResourcesNotReady
 	}
 	return nodeReadinessView(n, reason)
 }
 
-func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit int) (taskDiagnostic, error) {
+func (op *operation) taskDiagnostics(t adminTaskRow, position *eventPosition, limit int) (taskDiagnostic, error) {
 	d := taskDiagnostic{
 		Task: diagnosticTask{
 			ID: t.ID, ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID, UserID: t.UserID, AgentID: t.AgentID,
 			Capability: t.Capability, Status: t.Status, PolicyVersion: t.PolicyVersion, CreatedAt: t.CreatedAt,
 			UpdatedAt: t.UpdatedAt, ReasonCode: t.ReasonCode, Attempt: t.Attempt,
+			taskOperations: t.taskOperations,
 		},
 		Config: diagnosticConfig{PolicyVersion: t.PolicyVersion, ModelID: t.ModelID, ModelRoute: t.ModelRoute},
 	}
-	if err := op.row(`SELECT COALESCE((agent_snapshot->>'agent_revision')::bigint,0),
-		COALESCE((agent_snapshot->>'assignment_revision')::bigint,0) FROM gateway_tasks WHERE id=$1`, t.ID).
-		Scan(&d.Config.AgentRevision, &d.Config.AssignmentRevision); err != nil {
+	var strategy *string
+	var skipped []byte
+	var candidates []string
+	if err := op.row(`SELECT COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0),
+		COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0),d.strategy,d.skipped,d.candidate_ids,d.provider_id,d.provider_model_id
+		FROM gateway_tasks t LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id`+
+		op.operationsDispatchJoins()+` WHERE t.id=$1`, t.ID).
+		Scan(&d.Config.AgentRevision, &d.Config.AssignmentRevision, &strategy, &skipped, pq.Array(&candidates), &d.Config.ProviderID, &d.Config.ProviderModelID); err != nil {
 		return d, err
+	}
+	if strategy != nil {
+		d.Dispatch = &diagnosticDispatch{Strategy: *strategy, CandidateAgentIDs: candidates}
+		if err := json.Unmarshal(skipped, &d.Dispatch.Skipped); err != nil {
+			return d, err
+		}
 	}
 	p, err := op.project(t.ProjectID)
 	if err != nil {
@@ -214,7 +272,7 @@ func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit
 	}
 	view := schedulingProject{project: p}
 	if t.Status == "queued" {
-		decision, err := view.queueDecision(op, t)
+		decision, err := view.queueDecision(op, t.taskState)
 		if err != nil {
 			return d, err
 		}
@@ -226,15 +284,23 @@ func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit
 			DurationMS: max(0, op.now.Sub(t.UpdatedAt).Milliseconds()), Readiness: decision.readiness,
 		}
 	}
-	d.Attempts, err = op.diagnosticAttempts(t, &view)
+	d.Attempts, err = op.diagnosticAttempts(t.taskState, &view)
 	if err != nil {
 		return d, err
 	}
 	if t.Status != "queued" && t.Attempt != nil && len(d.Attempts) > 0 {
 		latest := d.Attempts[0]
 		d.Config.ModelRoute, d.Config.ModelVersion = latest.ModelRoute, latest.ModelVersion
+		d.Config.ProviderID, d.Config.ProviderModelID = latest.ProviderID, nil
+		if latest.ProviderID != nil {
+			d.Config.ProviderModelID = latest.ModelID
+		}
 	}
-	d.Events, err = op.diagnosticTimeline(t, position, limit+1)
+	d.TaskFee, err = op.diagnosticTaskFee(t.ID)
+	if err != nil {
+		return d, err
+	}
+	d.Events, err = op.diagnosticTimeline(t.taskState, position, limit+1)
 	if len(d.Events) > limit {
 		d.Events = d.Events[:limit]
 		d.NextCursor = d.Events[limit-1].cursor()
@@ -242,16 +308,50 @@ func (op *operation) taskDiagnostics(t taskState, position *eventPosition, limit
 	return d, err
 }
 
+func (op *operation) diagnosticTaskFee(taskID string) (*diagnosticTaskFee, error) {
+	var fee diagnosticTaskFee
+	err := op.row(`SELECT a.id,c.currency,c.amount_minor::text,c.charged_at
+		FROM gateway_task_charges c JOIN gateway_tasks t ON t.id=c.task_id
+		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id WHERE c.task_id=$1`, taskID).
+		Scan(&fee.AttemptID, &fee.Currency, &fee.AmountMinor, &fee.ChargedAt)
+	if errors.Is(missing(err), errNotFound) {
+		return nil, nil
+	}
+	asUTC(&fee.ChargedAt)
+	return &fee, err
+}
+
 func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([]diagnosticAttempt, error) {
-	rows, err := op.rows(`SELECT id,node_id,lease_version,expires_at,claimed_at,reclaimed_at,model_version,model_route
-		FROM gateway_attempts WHERE task_id=$1 ORDER BY lease_version DESC`, t.ID)
+	rows, err := op.rows(`SELECT a.id,a.node_id,a.lease_version,a.expires_at,a.claimed_at,a.reclaimed_at,COALESCE(da.model_version,a.model_version),a.model_route,
+		`+taskEffectiveAgent+`,da.provider_id,COALESCE(da.provider_model_id,NULLIF(attempt.snapshot->>'model_id',''),
+			CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END),
+		COALESCE(da.outcome,a.finish_response->>'status',CASE WHEN a.reclaimed_at IS NULL THEN 'running' END),
+		COALESCE(NULLIF(da.reason_code,''),NULLIF(a.finish_response->>'reason_code','')),
+		CASE WHEN jsonb_typeof(attempt.snapshot)='object' THEN jsonb_build_object(
+			'policy_version',COALESCE(attempt.snapshot->'policy_version',CASE WHEN d.target_id IS NULL THEN to_jsonb(t.policy_version) END),
+			'agent_revision',attempt.snapshot->'agent_revision','assignment_revision',attempt.snapshot->'assignment_revision',
+			'publication_revision',d.publication_revision,
+			'agent_resources',gateway_agent_resource_metadata(attempt.snapshot->'agent_resources')) END,
+		COALESCE(attempt.snapshot->>'model_id',CASE WHEN d.target_id IS NULL THEN t.model_id END,''),
+		(EXISTS (SELECT 1 FROM gateway_model_ledger l WHERE l.attempt_id=a.id AND l.state='pending')
+            OR a.reclaimed_at IS NOT NULL AND EXISTS (
+                SELECT 1 FROM gateway_model_calls m WHERE m.attempt_id=a.id AND m.status IN ('pending','reserved','unknown')
+                AND NOT EXISTS (SELECT 1 FROM gateway_model_ledger l WHERE l.attempt_id=m.attempt_id AND l.request_id=m.request_id)))
+		FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id`+op.operationsDispatchJoins()+`
+		CROSS JOIN LATERAL (SELECT `+attemptConfiguration+` AS snapshot) attempt
+		WHERE a.task_id=$1 ORDER BY a.lease_version DESC`, t.ID)
 	if err != nil {
 		return nil, err
 	}
 	attempts, err := collect(rows, func(row scanner) (diagnosticAttempt, error) {
 		a := diagnosticAttempt{ModelReceipts: []diagnosticReceipt{}}
+		var snapshot []byte
 		err := row.Scan(&a.ID, &a.NodeID, &a.LeaseVersion, &a.ExpiresAt,
-			&a.ClaimedAt, &a.ReclaimedAt, &a.ModelVersion, &a.ModelRoute)
+			&a.ClaimedAt, &a.ReclaimedAt, &a.ModelVersion, &a.ModelRoute,
+			&a.AgentID, &a.ProviderID, &a.ModelID, &a.Outcome, &a.ReasonCode, &snapshot, &a.modelBindingID, &a.PendingReconciliation)
+		if err == nil && snapshot != nil {
+			err = json.Unmarshal(snapshot, &a.Snapshot)
+		}
 		asUTC(&a.ExpiresAt)
 		asUTC(a.ClaimedAt)
 		asUTC(a.ReclaimedAt)
@@ -263,7 +363,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 	if err := view.loadSchedulingNodes(op); err != nil {
 		return nil, err
 	}
-	if t.ModelID != "" {
+	if slices.ContainsFunc(attempts, func(a diagnosticAttempt) bool { return a.modelBindingID != "" }) {
 		if err := view.loadSchedulingModels(op); err != nil {
 			return nil, err
 		}
@@ -279,7 +379,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		a := &attempts[i]
 		byID[a.ID] = a
 		if node, ok := nodes[a.NodeID]; ok {
-			a.Readiness = attemptReadiness(node, t, view.models[t.ModelID], *a)
+			a.Readiness = attemptReadiness(node, t.ProjectID, view.models[a.modelBindingID], *a)
 		}
 	}
 	rows, err = op.rows(`SELECT m.attempt_id,m.request_id,m.status FROM gateway_attempts a
@@ -322,7 +422,7 @@ func (op *operation) diagnosticTimeline(t taskState, position *eventPosition, li
 }
 
 func (op *operation) observeQueuedTask(id string) error {
-	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.status='queued' AND t.id=$1`, id))
+	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.status='queued' AND t.id=$1`, id))
 	if errors.Is(err, errNotFound) {
 		return nil
 	}
@@ -333,7 +433,7 @@ func (op *operation) observeQueuedTask(id string) error {
 	if err != nil {
 		return err
 	}
-	return op.recordQueueObservation(&schedulingProject{project: p}, t)
+	return op.recordQueueObservation(&schedulingProject{project: p}, t.taskState)
 }
 
 func (op *operation) observeQueueDuringSweep() error {
@@ -350,7 +450,7 @@ func (op *operation) observeQueueDuringSweep() error {
 }
 
 func (op *operation) observeQueuedTasks() error {
-	rows, err := op.rows(adminTaskSelect+` WHERE t.status='queued'
+	rows, err := op.rows(op.adminTaskSelect()+` WHERE t.status='queued'
 		AND (t.queue_observed_at IS NULL OR t.queue_observed_at<=$1)
 		ORDER BY t.queue_observed_at NULLS FIRST,t.queue_order LIMIT 64`, op.now.Add(-op.gateway.heartbeat))
 	if err != nil {
@@ -371,7 +471,7 @@ func (op *operation) observeQueuedTasks() error {
 			view = &schedulingProject{project: project}
 			views[task.ProjectID] = view
 		}
-		if err := op.recordQueueObservation(view, task); err != nil {
+		if err := op.recordQueueObservation(view, task.taskState); err != nil {
 			return err
 		}
 	}

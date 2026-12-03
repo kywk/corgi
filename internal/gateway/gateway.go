@@ -85,6 +85,7 @@ type Gateway struct {
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
 
+	operationsDispatch                    bool
 	agentResourcePolicyEnforcementEnabled bool
 	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
 }
@@ -190,6 +191,11 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err := g.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('gateway_workbench_dispatches') IS NOT NULL
+		AND to_regclass('gateway_workbench_dispatch_attempts') IS NOT NULL`).Scan(&g.operationsDispatch); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("check dispatch read tables: %w", err)
 	}
 	if err := g.registerBootstrap(ctx); err != nil {
 		db.Close()

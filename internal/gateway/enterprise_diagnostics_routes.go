@@ -13,11 +13,12 @@ func (g *Gateway) enterpriseDiagnosticsRoutes() {
 }
 
 func getTaskDiagnostics(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "cursor", "limit")
+	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
+		"workbench_project_id", "workbench_workspace_id", "cursor", "limit")
 	if err != nil {
 		return reply{}, err
 	}
-	scope, err := op.queryScope()
+	scope, err := op.queryOperationsScope(q)
 	if err != nil {
 		return reply{}, err
 	}
@@ -34,8 +35,8 @@ func getTaskDiagnostics(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.scopeFilter("t.project_id", "t.workspace_id", &args)
-	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1
+	access := op.operationsScopeFilter(scope, "t.project_id", "t.workspace_id", &args)
+	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1
 		AND ($2='' OR t.project_id=$2) AND ($3='' OR t.workspace_id=$3) AND (`+access+`)`, args...))
 	if err != nil {
 		return reply{}, err
@@ -92,8 +93,9 @@ func createAuditExport(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Scope *Scope       `json:"scope"`
-		Query eventFilters `json:"query"`
+		Scope    *Scope       `json:"scope"`
+		Query    eventFilters `json:"query"`
+		Snapshot bool         `json:"snapshot"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -107,7 +109,7 @@ func createAuditExport(op *operation) (reply, error) {
 	if err := body.Query.validate(); err != nil {
 		return reply{}, err
 	}
-	c, err := op.createAuditCheckpoint(*body.Scope, body.Query)
+	c, err := op.createAuditCheckpoint(*body.Scope, body.Query, body.Snapshot)
 	if err != nil {
 		return reply{}, err
 	}
