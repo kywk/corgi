@@ -134,7 +134,7 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 	p.consumer, p.keyID = api{client: admin.client, base: admin.base, token: issued.Token, user: f.User}, issued.Key.ID
 }
 
-func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig) ptTenant {
+func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig, pricing gateway.AgentPricing) ptTenant {
 	t.Helper()
 	p := ptTenant{ptTenantConfig: config}
 	policy := gateway.Policy{
@@ -158,7 +158,7 @@ func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig) ptT
 	h.admin.want(t, 201, "POST", companyAgentsPath, object{
 		"id": p.Agent, "name": p.AgentName, "enabled": true, "capability": p.Capability, "model_id": p.Model,
 		"model_route": "node_direct", "model_requests": 1, "tools": []string{f.Tool}, "skills": skills,
-		"harness": "Read synthetic evidence using the assigned Skill.", "pricing": gateway.AgentPricing{Kind: "free"},
+		"harness": "Read synthetic evidence using the assigned Skill.", "pricing": pricing,
 	})
 	assignmentPath := p.assignmentPath(f.Workspace)
 	h.admin.want(t, 200, "PUT", assignmentPath, object{"allow_project_customization": true})
