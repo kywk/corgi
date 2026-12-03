@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/lib/pq"
 	"golang.org/x/oauth2"
 )
 
@@ -103,9 +104,6 @@ func configureOIDC(ctx context.Context, admin AdminConfig, origin string) (strin
 			}
 		}
 		groups[group] = mergeGrants(grants)
-	}
-	if len(groups) == 0 {
-		return "", "", nil, fmt.Errorf("configure at least one approved OIDC group")
 	}
 	scopes := []string{oidc.ScopeOpenID}
 	for _, scope := range cfg.Scopes {
@@ -222,6 +220,7 @@ func (g *Gateway) startOIDC(w http.ResponseWriter, r *http.Request) {
 type oidcBrowserIdentity struct {
 	subject string
 	groups  []string
+	issued  time.Time
 	expires time.Time
 }
 
@@ -255,11 +254,11 @@ func (flow *oidcLogin) exchange(ctx context.Context, code, verifier, nonce strin
 	}
 	groups := []string{}
 	for _, group := range claims.Groups {
-		if _, approved := flow.groups[group]; approved && !slices.Contains(groups, group) {
+		if validLabel(group, 512) && !slices.Contains(groups, group) {
 			groups = append(groups, group)
 		}
 	}
-	return oidcBrowserIdentity{idToken.Subject, groups, idToken.Expiry}, nil
+	return oidcBrowserIdentity{idToken.Subject, groups, idToken.IssuedAt, idToken.Expiry}, nil
 }
 
 func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
@@ -313,32 +312,48 @@ func (g *Gateway) finishOIDC(w http.ResponseWriter, r *http.Request) {
 }
 
 func (op *operation) finishOIDC(identity oidcBrowserIdentity, returnTo string) (reply, error) {
-	if len(identity.groups) == 0 {
-		op.event.ReasonCode = "group_not_approved"
-		return reply{}, errForbidden
-	}
-	id, err := randomID("actor-oidc-")
+	approved, err := op.approvedOIDCGroups(identity.groups)
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.row(`INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,$2,$3)
-		ON CONFLICT (issuer,subject) DO UPDATE SET subject=excluded.subject RETURNING id`, id,
-		op.gateway.oidc.issuer, identity.subject).Scan(&id); err != nil {
+	id, known, err := op.identifyOIDCActor(identity.subject, approved)
+	if err != nil {
+		op.event.ReasonCode = "group_not_approved"
 		return reply{}, err
 	}
-	grants, err := op.oidcGrants(id, identity.groups)
+	// Preserve the v1 group snapshot per cookie. Workbench additionally uses
+	// the latest signed observation to remove groups from older cookies.
+	if _, err := op.exec(`UPDATE gateway_admin_actors SET workbench_groups=$2,workbench_client_id=$3,
+		workbench_groups_issued_at=$4,workbench_pending_identity=false WHERE id=$1 AND
+		(workbench_client_id<>$3 OR workbench_groups_issued_at IS NULL OR workbench_groups_issued_at<=$4)`,
+		id, pq.Array(approved), op.gateway.oidc.oauth.ClientID, identity.issued); err != nil {
+		return reply{}, err
+	}
+	grants, err := op.oidcGrants(id, approved)
+	if err != nil {
+		return reply{}, err
+	}
+	assignments, err := op.currentWorkbenchAssignments(id, approved, true)
 	if err != nil {
 		return reply{}, err
 	}
 	actor := Actor{Kind: "human", ID: id, Role: firstAdminRole(grants)}
 	op.event.Actor = &actor
-	if len(grants) == 0 {
+	if len(grants) == 0 && len(assignments) == 0 {
 		op.event.ReasonCode = "grant_revoked"
+		if len(approved) == 0 {
+			op.event.ReasonCode = "group_not_approved"
+		}
+		if known {
+			// Keep the verified loss of group membership even if no session can be issued.
+			op.event.Outcome = errForbidden.Code
+			return respond(http.StatusForbidden, map[string]*apiError{"error": errForbidden}), nil
+		}
 		return reply{}, errForbidden
 	}
 	op.event.ReasonCode = "authenticated"
-	p := principal{Identity: Identity{Role: actor.Role}, AdminIdentity: AdminIdentity{actor, grants}}
-	out, err := op.createAdminSession("oidc", p, nil, identity.groups, adminSessionTTL)
+	p := principal{Identity: Identity{Role: actor.Role}, AdminIdentity: AdminIdentity{actor, grants}, workbenchAssignments: assignments}
+	out, err := op.createAdminSession("oidc", p, nil, approved, adminSessionTTL)
 	out.status, out.location, out.body = http.StatusSeeOther, returnTo, nil
 	return out, err
 }

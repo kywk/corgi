@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func (g *Gateway) readAdminSnapshot(r *http.Request, gate Role, read endpoint) (reply, error) {
+func (g *Gateway) readAdminSnapshot(r *http.Request, gate Role, read endpoint, workbench ...workbenchRouteAccess) (reply, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
@@ -23,6 +23,9 @@ func (g *Gateway) readAdminSnapshot(r *http.Request, gate Role, read endpoint) (
 	}
 	defer auth.Rollback()
 	op := operation{ctx: ctx, tx: auth, now: now, request: r, gateway: g, host: host, gate: gate}
+	if len(workbench) != 0 {
+		op.workbenchAccess = workbench[0]
+	}
 	op.actor, err = op.authenticate(gate)
 	if err != nil {
 		return reply{}, err

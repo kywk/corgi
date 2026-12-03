@@ -16,10 +16,15 @@ type agentResourcePolicyAuthority struct {
 	CredentialID string   `json:"credential_id,omitempty"`
 	OIDCClientID string   `json:"oidc_client_id,omitempty"`
 	OIDCGroups   []string `json:"oidc_groups,omitempty"`
+	Workbench    bool     `json:"workbench,omitempty"`
 }
 
 func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyAuthority, error) {
 	a := agentResourcePolicyAuthority{CredentialID: op.actor.credentialID}
+	if op.hasWorkbenchAction(workbenchAssign) && !op.legacyGlobalWorkbenchAction(workbenchAssign) {
+		a.Workbench = true
+		return a, nil
+	}
 	if op.actor.sessionHash != nil && a.CredentialID == "" {
 		err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
 			op.actor.sessionHash).Scan(&a.OIDCClientID, pq.Array(&a.OIDCGroups))
@@ -38,6 +43,9 @@ func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role Role) 
 func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentResourcePolicyAuthority) (bool, error) {
 	if actor.Kind != "human" || actor.Role != RolePlatformAdmin || !validID(actor.ID) {
 		return false, nil
+	}
+	if a.Workbench {
+		return op.workbenchReviewAuthorized(actor.ID, Scope{}, workbenchProjectRoute(workbenchAssign, RolePlatformAdmin))
 	}
 	revoked, err := op.agentResourcePolicyGrantRevoked(actor.ID, actor.Role)
 	if err != nil || revoked {
