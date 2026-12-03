@@ -211,7 +211,7 @@ PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` �
 ## PW10 升級回歸準備
 
 - **離線已通過。** 2026-12-03，以 `33fe001` 為工作樹基線，在 macOS arm64／Python 3.9.6／Go 1.27.4 上使用暫存 Go 編譯快取執行 `./integration/pw10.sh offline`。範圍 3 個測試、API 20 筆 v1 樣本與 4 組新版情境、RBAC 32 筆 v1 步驟與 31 個新版判定均通過，另通過既有契約及 PT、A2A、內嵌 Notes MCP、Worker MCP 離線測試。
-- **實際 Gateway 待驗。** `./integration/pw10.sh gateway` 因本機 Docker socket 權限在啟動前中止。A2／A4／PT 與專用 PostgreSQL 上的既有 Gateway 回歸待隔離環境重播。最終放行待 PW02–09 整合後完成實際回填、舊新雙讀、前台回歸、逐宿主試行及回切。 [重播入口與退出條件](../../integration/README.md#pw10-升級回歸準備)
+- **實際 Gateway 基線通過。** 整合提交 `fd5b093` 以 Go 1.23.12、獨立 PostgreSQL 16 及隔離 Compose 執行 `./integration/pw10.sh gateway`，A2／A4／PT 及 10 個 PostgreSQL 測試全部通過，涵蓋 A2A、嵌入式宿主、升級、OIDC、授權範圍、稽核匯出及費用。最終放行待 PW02–09 整合後完成實際回填、舊新雙讀、前台回歸、逐宿主試行及回切。 [重播入口與退出條件](../../integration/README.md#pw10-升級回歸準備)
 
 ## Harness 與 Skill 管理
 
