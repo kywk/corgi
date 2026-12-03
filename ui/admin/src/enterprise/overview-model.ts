@@ -1,4 +1,4 @@
-import type { AdminScope } from '../api';
+import type { AdminScope, ReportScope } from '../api';
 import type { CostBudgetAlert, CostEntry, CostTotals } from './model';
 
 export interface OverviewWindow {
@@ -6,7 +6,7 @@ export interface OverviewWindow {
   before: string;
 }
 
-export interface OverviewQuery extends AdminScope, Partial<OverviewWindow> {
+export interface OverviewQuery extends ReportScope, Partial<OverviewWindow> {
   agent_id?: string;
   currency?: string;
   agent_offset?: string;

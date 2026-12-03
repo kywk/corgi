@@ -1,5 +1,7 @@
 import type { AgentTaskStatus } from '@agent-gateway/ui';
 import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
+import type { WorkbenchSession } from './workbench-auth';
+import type { ProviderModelRef } from './workbench-api';
 
 export interface Policy {
   workspace_ids: string[];
@@ -46,6 +48,11 @@ export interface AdminScope {
   workspace_id?: string;
 }
 
+export interface ReportScope extends AdminScope {
+  workbench_workspace_id?: string;
+  workbench_project_id?: string;
+}
+
 export interface AdminActor {
   kind: string;
   id: string;
@@ -62,6 +69,7 @@ export interface AdminSession {
   role: AdminRole;
   actor?: AdminActor;
   grants?: AdminGrant[];
+  workbench?: WorkbenchSession;
 }
 
 export interface Model {
@@ -73,8 +81,10 @@ export interface Model {
   enabled: boolean;
   credential_configured: boolean;
   version: number;
+  provider_model?: ProviderModelRef;
 }
-export type ModelSettings = Pick<Model, 'name' | 'endpoint' | 'model' | 'enabled'> & { credential?: string };
+export type ModelSettings = Pick<Model, 'name' | 'enabled'> &
+  (Pick<Model, 'endpoint' | 'model'> & { credential?: string } | { provider_model: ProviderModelRef });
 
 export type AgentModelRoute = 'none' | 'gateway' | 'node_direct' | 'external';
 
@@ -171,6 +181,13 @@ export interface GatewayTask {
   updated_at: string;
   reason_code?: string;
   attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string };
+  workbench_scope?: AdminScope | null;
+  target?: { type: 'agent' | 'group'; id: string } | null;
+  effective_agent_id?: string | null;
+  execution_kind?: 'production' | 'rehearsal' | 'evaluation';
+  publication_revision?: number | null;
+  workflow_run_id?: string | null;
+  workflow_step?: number | null;
 }
 
 export interface TaskPageQuery {
@@ -185,6 +202,12 @@ export interface TaskPageQuery {
   view?: 'statistics';
   cursor?: string;
   limit: number;
+  workbenchWorkspace?: string;
+  workbenchProject?: string;
+  targetType?: string;
+  targetId?: string;
+  effectiveAgentId?: string;
+  executionKind?: string;
 }
 
 export interface TaskPage {
@@ -225,7 +248,10 @@ const errors: Record<string, string> = {
   not_found: '找不到這筆資料。請確認識別碼或重新載入。',
   invalid_request: 'Gateway 拒絕了欄位值。請檢查識別碼、欄位格式及授權範圍。',
   policy_denied: '啟用政策超過平台上限，請檢查識別碼與額度。',
-  version_conflict: '政策已被更新。請載入目前版本，再確認要套用的變更。',
+  version_conflict: '版本已變更。請檢查伺服器的最新版本，再確認要套用的變更。',
+  last_superadmin: '請先確認另一位具名平台管理者已取得有效授權。',
+  publication_duplicate: '請確認 Agent 與 Group 的識別碼各自唯一。',
+  publication_members: '每個 Group 至少需要一個不重複的成員。每個直呼 Agent 與 Group 成員都須釘選版本。',
   conflict: '此識別碼已存在或資料狀態已變更。',
   already_exists: '此識別碼已存在。請更換識別碼後再試。',
   invalid_state: '資料目前無法執行這項操作。請重新載入後再確認。',
@@ -247,6 +273,7 @@ const errors: Record<string, string> = {
 export function describeAdminError(error: unknown): string {
   if (error instanceof AdminError) {
     return errors[error.code ?? ''] ?? (error.status === 409 ? errors.conflict : error.status === 401 ? errors.unauthenticated
+      : error.status === 403 ? errors.forbidden : error.status === 404 ? errors.not_found
       : `Gateway 無法處理這項操作（HTTP ${error.status}）。`);
   }
   return '無法連線至 Gateway。請確認網路或服務狀態後重試。';
@@ -279,7 +306,7 @@ export async function readAgentConfig<T>(response: Response): Promise<T> {
 
 export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
-export function createAdminClient(onUnauthorized: () => void) {
+export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: () => void) {
   let sessionGeneration = 0;
   let projectAdminKey: string | undefined;
 
@@ -300,11 +327,15 @@ export function createAdminClient(onUnauthorized: () => void) {
       headers,
     });
     if (!response.ok) {
-      if (response.status === 401 && path !== '/session' && generation === sessionGeneration && !options.signal?.aborted) {
-        clearSession();
-        onUnauthorized();
-      }
       const failure = await response.json().catch(() => undefined);
+      if (path !== '/session' && generation === sessionGeneration && !options.signal?.aborted) {
+        if (response.status === 401) {
+          clearSession();
+          onUnauthorized();
+        } else if (response.status === 403 || response.status === 404 && failure?.error?.code === 'not_found') {
+          onAccessDenied?.();
+        }
+      }
       throw new AdminError(response.status, failure?.error?.code, failure?.error);
     }
     const data = response.status === 204 ? undefined as T : await read(response);
@@ -323,7 +354,13 @@ export function createAdminClient(onUnauthorized: () => void) {
       if (session.role !== role) throw new AdminError(403, 'forbidden');
       projectAdminKey = role === 'project_admin' ? token : undefined;
       sessionGeneration += 1;
-      return session;
+      // The bootstrap POST sets the cookie. PW03 exposes the current projection on GET.
+      try {
+        return role === 'project_admin' ? session : await request<AdminSession>('/session');
+      } catch (error) {
+        clearSession();
+        throw error;
+      }
     },
     async logout() {
       try {
@@ -385,7 +422,8 @@ export function adminResources(request: AdminRequest) {
     resourcePool: (id: string, signal: AbortSignal) => request<ResourcePool>(`/resource-pools/${pathPart(id)}`, { signal }),
     saveResourcePool: (id: string, capacity: ResourcePool['capacity']) =>
       request<ResourcePool>(`/resource-pools/${pathPart(id)}`, json('PUT', { capacity })),
-    tasks: ({ project, workspace, status, query, reason, agentId, from, before, view, cursor, limit }: TaskPageQuery, signal: AbortSignal) => {
+    tasks: ({ project, workspace, status, query, reason, agentId, from, before, view, cursor, limit,
+      workbenchWorkspace, workbenchProject, targetType, targetId, effectiveAgentId, executionKind }: TaskPageQuery, signal: AbortSignal) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (project) params.set('project_id', project);
       if (workspace) params.set('workspace_id', workspace);
@@ -397,12 +435,20 @@ export function adminResources(request: AdminRequest) {
       if (before) params.set('before', before);
       if (view) params.set('view', view);
       if (cursor) params.set('cursor', cursor);
+      if (workbenchWorkspace) params.set('workbench_workspace_id', workbenchWorkspace);
+      if (workbenchProject) params.set('workbench_project_id', workbenchProject);
+      if (targetType) params.set('target_type', targetType);
+      if (targetId) params.set('target_id', targetId);
+      if (effectiveAgentId) params.set('effective_agent_id', effectiveAgentId);
+      if (executionKind) params.set('execution_kind', executionKind);
       return request<TaskPage>(`/tasks?${params}`, { signal });
     },
-    task: (id: string, signal: AbortSignal, scope?: AdminScope) => {
+    task: (id: string, signal: AbortSignal, scope?: ReportScope) => {
       const params = new URLSearchParams();
       if (scope?.project_id) params.set('project_id', scope.project_id);
       if (scope?.workspace_id) params.set('workspace_id', scope.workspace_id);
+      if (scope?.workbench_workspace_id) params.set('workbench_workspace_id', scope.workbench_workspace_id);
+      if (scope?.workbench_project_id) params.set('workbench_project_id', scope.workbench_project_id);
       return request<GatewayTask>(`/tasks/${pathPart(id)}${params.size ? `?${params}` : ''}`, { signal });
     },
     audit: async (project: string, after: number, limit: number, signal: AbortSignal, workspace?: string) => {

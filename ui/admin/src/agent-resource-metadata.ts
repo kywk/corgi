@@ -1,4 +1,5 @@
 import type { ResourceKind } from './agent-resources-api';
+import type { ResourcePackage } from './agent-resource-package';
 
 export interface AgentResourceEntryMetadata {
   kind: ResourceKind;
@@ -9,6 +10,7 @@ export interface AgentResourceEntryMetadata {
   manual_id?: string;
   text_sha256: string;
   text_size_bytes: number;
+  package?: ResourcePackage;
 }
 
 export interface AgentResourceManifestMetadata {

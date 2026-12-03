@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, AdminRequest, Workspace, WorkspaceAgentAssignment, WorkspaceAssignmentSettings } from './api';
 import { AssignmentSources } from './enterprise/agent-inspector';
-import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
+import { hasSessionGrant, managementRoles, platformRoles } from './enterprise/model';
 import type { EnterpriseResources, ScopedSession, ScopeWorkspace } from './enterprise/model';
 import { releaseTargetEnabled } from './enterprise/release-api';
 import { GovernedAssignments } from './enterprise/releases';
@@ -25,16 +25,16 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
   const workspaces = useAdminRead(read);
   const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(projectId, signal), [enterprise, projectId]);
   const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled &&
-    (!session || hasGrant(session.grants, managementRoles, { project_id: projectId })));
+    (!session || hasSessionGrant(session, managementRoles, { project_id: projectId })));
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
   const denied = useAccessRecovery(workspaces.failure, onAccessLost);
   const [legacyWorkspace, setLegacyWorkspace] = useState('');
   const options = workspaces.data?.filter(workspace => !session ||
-    hasGrant(session.grants, managementRoles, { project_id: projectId, workspace_id: workspace.id }));
+    hasSessionGrant(session, managementRoles, { project_id: projectId, workspace_id: workspace.id }));
   const selected = workspaceId ? options?.find(workspace => workspace.id === workspaceId)
     : options?.find(workspace => workspace.id === legacyWorkspace) ?? options?.[0];
   const scope = selected ? { project_id: projectId, workspace_id: selected.id } : undefined;
-  const platformForWorkspace = session && scope ? hasGrant(session.grants, platformRoles, scope) : platformAdmin;
+  const platformForWorkspace = session && scope ? hasSessionGrant(session, platformRoles, scope) : platformAdmin;
   if (denied && onAccessLost) return null;
 
   return <>
@@ -88,9 +88,9 @@ function WorkspaceAgentSection({ client, enterprise, session, route, workspace, 
 
 type AssignmentEditor = { kind: 'assign' } | { kind: 'delegation' | 'customize' | 'revoke'; assignment: WorkspaceAgentAssignment };
 
-function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistory, onAccessLost }: {
+export function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistory, onAccessLost, canCustomize = true }: {
   client: AdminClient; workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
-  showTaskHistory: boolean; onAccessLost?: () => void;
+  showTaskHistory: boolean; onAccessLost?: () => void; canCustomize?: boolean;
 }) {
   const { project_id: projectId, id: workspaceId } = workspace;
   const resource = useAdminRead(useCallback(signal => client.workspaceAgents(projectId, workspaceId, signal), [client, projectId, workspaceId]));
@@ -157,7 +157,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
         <td><div className="ag-actions">
           {showTaskHistory ? <a href={agentTaskHistoryHref(assignment.agent_id, { project_id: projectId, workspace_id: workspaceId })}
             aria-label={`查看任務快照（${assignment.agent_id}）`}>查看任務快照</a> : null}
-          {assignment.allow_project_customization ? <Button compact disabled={locked} aria-label={`編輯 ${assignment.agent_id} 的專案自訂`}
+          {canCustomize && assignment.allow_project_customization ? <Button compact disabled={locked} aria-label={`編輯 ${assignment.agent_id} 的專案自訂`}
             onClick={() => open({ kind: 'customize', assignment })}>編輯自訂</Button> : null}
           {platformAdmin ? <>
             <Button compact disabled={locked} aria-label={`設定 ${assignment.agent_id} 的委派`}

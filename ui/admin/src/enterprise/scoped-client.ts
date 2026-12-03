@@ -65,8 +65,8 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     costs: (filters, signal) => request<CostReport>(`/costs?${parameters({ ...filters })}`, { signal }),
     overview: (filters, signal) => request<OverviewReport>(`/statistics?${parameters({ ...filters })}`, { signal }),
     workflows: {
-      list: async (scope, signal) => (await request<{ runs: WorkflowRunView[] }>(
-        `/workflow-runs?${parameters({ ...scope })}`, { signal })).runs,
+      list: (scope, signal, options) => request<{ runs: WorkflowRunView[]; next_cursor?: string }>(
+        `/workflow-runs?${parameters({ ...scope, cursor: options?.cursor, task_id: options?.taskId })}`, { signal }),
       detail: (id, scope, signal) => request<WorkflowRunView>(
         `/workflow-runs/${encodeURIComponent(id)}?${parameters({ ...scope })}`, { signal }),
     },

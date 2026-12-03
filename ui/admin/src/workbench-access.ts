@@ -23,6 +23,9 @@ export function legacyConsoleRole({ role, actor, grants }: AdminSession): LoginR
 export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: AdminScope, connected: boolean, legacyRole?: LoginRole) {
   if (legacyRole && (page === 'release-inbox' || page === 'workflows' || page === 'costs' || page === 'overview')) return false;
   switch (page) {
+    case 'workbench':
+    case 'providers':
+    case 'access': return false;
     case 'scope': return true;
     case 'overview':
     case 'release-inbox':

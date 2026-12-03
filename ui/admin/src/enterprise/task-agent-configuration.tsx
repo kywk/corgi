@@ -3,10 +3,11 @@ import type { ReactNode } from 'react';
 import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
 import { formatAgentPrice } from '../agent-pricing';
 import type { AgentResourceDelivery, AgentResourceEntryMetadata, AgentResourceManifestMetadata } from '../agent-resource-metadata';
+import { PackageContent } from '../agent-resource-content';
 import { resourceKindLabel, resourceProblemText } from '../agent-resources-api';
 import type { ResourceProblem } from '../agent-resources-api';
 import { AdminError } from '../api';
-import type { AdminScope } from '../api';
+import type { ReportScope } from '../api';
 import { modelRoutes } from '../company-agents';
 import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
@@ -29,13 +30,14 @@ export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
 }
 
 export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAccessLost, taskHref }: {
-  id: string; scope: AdminScope;
-  readConfiguration?: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
+  id: string; scope: ReportScope;
+  readConfiguration?: (id: string, scope: ReportScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
   onAccessLost?: () => void; taskHref: string;
 }) {
-  const { project_id: project, workspace_id: workspace } = scope;
-  const read = useCallback((signal: AbortSignal) => readConfiguration!(id, { project_id: project, workspace_id: workspace }, signal),
-    [readConfiguration, id, project, workspace]);
+  const { project_id, workspace_id, workbench_project_id, workbench_workspace_id } = scope;
+  const read = useCallback((signal: AbortSignal) => readConfiguration!(id,
+    { project_id, workspace_id, workbench_project_id, workbench_workspace_id }, signal),
+  [readConfiguration, id, project_id, workspace_id, workbench_project_id, workbench_workspace_id]);
   const result = useAdminRead(read, undefined, Boolean(readConfiguration));
   const unsupported = !readConfiguration || result.failure instanceof AdminError && result.failure.status === 404 && !result.failure.code;
   const denied = useAccessRecovery(unsupported ? undefined : result.failure, onAccessLost);
@@ -149,7 +151,9 @@ function ResourceManifestComparison({ current, snapshot, purged }: Pick<TaskAgen
     );
     const count = Math.max(live?.entries.length ?? 0, submitted?.entries.length ?? 0);
     for (let index = 0; index < count; index += 1) {
-      fields.push([`來源 ${index + 1}`, resourceEntry(live?.entries[index]), resourceEntry(submitted?.entries[index])]);
+      const current = live?.entries[index];
+      const previous = submitted?.entries[index];
+      fields.push([`來源 ${index + 1}`, current && <ResourceEntry entry={current} />, previous && <ResourceEntry entry={previous} />]);
     }
   }
   return <>
@@ -166,9 +170,11 @@ const resourceSources: Record<string, string> = {
   platform_resource: '平台資源', project_resource: 'Project 資源', catalog_harness: '公司 Harness',
   assignment_domain_instructions: 'Workspace 領域指示', assignment_harness: 'Workspace 手寫 Harness',
   catalog_manual_skill: '公司手寫 Skill', assignment_manual_skill: 'Workspace 手寫 Skill',
+  workbench_agent_shared: 'Agent 共用掛載', workbench_agent_private: 'Agent 專屬掛載',
+  workbench_group_shared: 'Group 共用掛載', workbench_group_private: 'Group 專屬掛載',
 };
 
-function resourceEntry(entry?: AgentResourceEntryMetadata) {
+export function ResourceEntry({ entry }: { entry?: AgentResourceEntryMetadata }) {
   if (!entry) return null;
   return <>
     <span>{resourceSources[entry.source] ?? entry.source} · {resourceKindLabel[entry.kind]}</span>
@@ -176,6 +182,7 @@ function resourceEntry(entry?: AgentResourceEntryMetadata) {
     {entry.manual_id ? <code className="admin-subline">{entry.manual_id}</code> : null}
     <span className="admin-subline ag-hint">{entry.trust === 'platform' ? '平台信任' : 'Project 信任'}{entry.required ? ' · 必要' : ''} · {entry.text_size_bytes} 位元組</span>
     <span className="admin-subline ag-hint">正文 SHA-256 <code>{entry.text_sha256}</code></span>
+    {entry.package ? <PackageContent manifest={entry.package} /> : null}
   </>;
 }
 

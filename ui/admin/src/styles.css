@@ -424,3 +424,32 @@ select.ag-input:not([multiple], [size]) {
 .enterprise-cost-details .ag-table { min-width: 58rem; }
 .enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
 .enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }
+
+.workbench-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 12px 24px;
+  margin: 0 0 16px;
+}
+.workbench-facts > div { min-width: 0; }
+.workbench-facts dt { color: var(--muted); font-size: .875rem; }
+.workbench-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+
+.workbench-fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.workbench-fieldset legend { padding: 0 4px; font-weight: 600; overflow-wrap: anywhere; }
+.workbench-members, .workbench-resource-list { margin-block: 0; padding-inline-start: 20px; }
+.workbench-resource-list code, .enterprise-page .ag-table code { overflow-wrap: anywhere; }
+.workbench-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+  gap: 16px;
+  margin-inline-start: 0;
+}
+.workbench-compare > * { min-width: 0; }
+.workbench-compare .resource-text { white-space: pre-wrap; overflow-wrap: anywhere; }
