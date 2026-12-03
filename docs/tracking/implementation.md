@@ -198,6 +198,11 @@ PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` �
 
 正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)
 
+## PW10 升級回歸準備
+
+- **離線已通過。** 2026-12-03，以 `33fe001` 為工作樹基線，在 macOS arm64／Python 3.9.6／Go 1.27.4 上使用暫存 Go 編譯快取執行 `./integration/pw10.sh offline`。範圍 3 個測試、API 20 筆 v1 樣本與 4 組新版情境、RBAC 32 筆 v1 步驟與 31 個新版判定均通過，另通過既有契約及 PT、A2A、內嵌 Notes MCP、Worker MCP 離線測試。
+- **實際 Gateway 待驗。** `./integration/pw10.sh gateway` 因本機 Docker socket 權限在啟動前中止。A2／A4／PT 與專用 PostgreSQL 上的既有 Gateway 回歸待隔離環境重播。最終放行待 PW02–09 整合後完成實際回填、舊新雙讀、前台回歸、逐宿主試行及回切。 [重播入口與退出條件](../../integration/README.md#pw10-升級回歸準備)
+
 ## Harness 與 Skill 管理
 
 [分批實作與上線驗收](../requirements/agent-resources/implementation.md)
