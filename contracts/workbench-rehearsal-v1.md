@@ -1,6 +1,6 @@
 # 專案工作台隔離調度演練 v1
 
-演練使用 PW06 的候選選擇、備援判定和 Project 併行／模型請求額度判定，以及 PW07 的發布版本、有效資源與隔離授權。Gateway 以合成送達證據完成演練。演練路徑的模型、工具與節點呼叫次數皆為零，寫入範圍限演練紀錄、演練專用的輪流分流游標及稽核事件。 [消費端調度](workbench-dispatch-v1.md) · [Workbench 發布與版本試跑](project-workbench-publication.md)
+演練使用 PW06 的候選選擇與備援判定，以及 PW07 的發布版本、有效資源與隔離授權。Gateway 以唯讀方式檢查 Project 併行額度、模型請求額度及單筆模型請求的費用硬上限，再以合成送達證據完成演練。演練路徑的模型、工具與節點呼叫次數皆為零，寫入範圍限演練紀錄、演練專用的輪流分流游標及稽核事件。 [消費端調度](workbench-dispatch-v1.md) · [Workbench 發布與版本試跑](project-workbench-publication.md)
 
 ## 端點與授權
 

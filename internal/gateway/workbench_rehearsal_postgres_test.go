@@ -203,6 +203,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 		t.Fatalf("history did not advance past cursor: %+v", older)
 	}
 
+	skill.Private.TextBody = "isolated-test-new-resource-content"
 	secondRevision := publish(revision)
 	body.IdempotencyKey = "stale-publication"
 	checkFault(t, f.releaseWant(409, "POST", path+"/runs", writer, body), "version_conflict")
@@ -210,6 +211,13 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	if stored := f.releaseWant(200, "GET", readPath, reader, nil); !pw06EqualReply(t, accepted.body, stored.body) {
 		t.Fatal("new publication changed history")
 	}
+	ea5Budget(f, legacy.ProjectID, "TWD", "month", "hard", "0", "69")
+	blocked := start(chain, "first_connect_timeout", "hard-cost")
+	assertRehearsalOutcomes(t, blocked, "blocked", "blocked", "not_reached")
+	if blocked.ReasonCode != errCostBudget.Code || blocked.Candidates[0].InjectedFault != "" {
+		t.Fatalf("fault was applied to a budget-blocked candidate: %+v", blocked)
+	}
+	ea5Budget(f, legacy.ProjectID, "TWD", "month", "shadow", "0", "69")
 	f.releaseWant(200, "PUT", grantPath+primary, author, map[string]bool{"enabled": false})
 	preSkipped := start(chain, "first_connect_timeout", "grant-revoked")
 	assertRehearsalOutcomes(t, preSkipped, "failed", "skipped", "not_sent")
