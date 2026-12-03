@@ -72,6 +72,7 @@ def run(browser, url, admin_token, screenshots):
     cookie = next(item for item in context.cookies() if item["name"] == "gateway_admin_session")
     assert cookie["httpOnly"] and cookie["sameSite"] == "Strict" and cookie["path"] == "/v1/admin"
 
+    link("Projects").click()
     button("新增 Project").click()
     create = form("Project 基本資料")
     create.get_by_label("Project ID").fill(project_id)
