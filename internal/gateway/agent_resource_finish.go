@@ -20,8 +20,9 @@ type finishAttemptV1 struct {
 
 type finishAttemptRequest struct {
 	finishAttemptV1
-	Output json.RawMessage `json:"output"`
-	raw    json.RawMessage
+	Output          json.RawMessage `json:"output"`
+	DispatchOutcome json.RawMessage `json:"dispatch_outcome"`
+	raw             json.RawMessage
 }
 
 func decodeFinishAttempt(r *http.Request) (finishAttemptRequest, error) {
@@ -40,6 +41,13 @@ func decodeFinishAttempt(r *http.Request) (finishAttemptRequest, error) {
 		(!resultRef.MatchString(body.ResultRef) || strings.HasPrefix(body.ResultRef, gatewayResultPrefix)) {
 		return body, invalid("Invalid lease version, result reference or reclamation confirmation")
 	}
+	if body.DispatchOutcome != nil {
+		var outcome string
+		if err := json.Unmarshal(body.DispatchOutcome, &outcome); err != nil || outcome != modelNotSent ||
+			body.Status != "failed" || body.ResultRef != "" || body.Output != nil {
+			return body, invalid("Invalid Workbench dispatch outcome")
+		}
+	}
 	switch body.Status {
 	case "succeeded", "failed", "waiting_input", "cancelled":
 		return body, nil
@@ -53,7 +61,7 @@ func (body finishAttemptRequest) deliveryInput(verified bool) (string, []byte, e
 		if body.Output != nil {
 			return "", nil, invalid("Output requires a Gateway-verified delivery")
 		}
-		return "", jsonHash(body.finishAttemptV1), nil
+		return "", body.finishHash(), nil
 	}
 	if err := body.checkVerifiedFields(); err != nil {
 		return "", nil, err
@@ -62,7 +70,7 @@ func (body finishAttemptRequest) deliveryInput(verified bool) (string, []byte, e
 		if body.Output != nil {
 			return "", nil, invalid("Only a successful completion can include output")
 		}
-		return "", jsonHash(body.finishAttemptV1), nil
+		return "", body.finishHash(), nil
 	}
 	if len(body.Output) == 0 || body.Output[0] != '"' {
 		return "", nil, invalid("Successful Gateway-verified delivery requires a string output")
@@ -75,6 +83,16 @@ func (body finishAttemptRequest) deliveryInput(verified bool) (string, []byte, e
 		return "", nil, errResourcePolicyStepFailed
 	}
 	return output, verifiedFinishHash(body.Version, textSHA256(output)), nil
+}
+
+func (body finishAttemptRequest) finishHash() []byte {
+	if body.DispatchOutcome == nil {
+		return jsonHash(body.finishAttemptV1)
+	}
+	return jsonHash(struct {
+		finishAttemptV1
+		DispatchOutcome string `json:"dispatch_outcome"`
+	}{body.finishAttemptV1, modelNotSent})
 }
 
 func (body finishAttemptRequest) checkVerifiedFields() error {
@@ -90,7 +108,7 @@ func (body finishAttemptRequest) checkVerifiedFields() error {
 			return invalid("Invalid or repeated completion field")
 		}
 		switch name {
-		case "lease_version", "status", "reclaimed", "output":
+		case "lease_version", "status", "reclaimed", "output", "dispatch_outcome":
 		default:
 			return invalid("Unexpected Gateway-verified completion field")
 		}
@@ -151,7 +169,8 @@ func verifiedFinishHash(version int64, inputSHA256 string) []byte {
 func (op *operation) replayAttemptFinish(a attemptState, t taskState, body finishAttemptRequest, hash []byte) (reply, error) {
 	policy := taskDeliveryPolicy(t)
 	v2 := policy != nil && policy.RequiresV2()
-	if v2 && (t.Attempt == nil || t.Attempt.ID != a.ID || t.Attempt.LeaseVersion != a.LeaseVersion) {
+	receiptOnly := t.workbench && body.DispatchOutcome != nil
+	if v2 && !receiptOnly && (t.Attempt == nil || t.Attempt.ID != a.ID || t.Attempt.LeaseVersion != a.LeaseVersion) {
 		return reply{}, errStale
 	}
 	if !bytes.Equal(hash, a.FinishHash) {

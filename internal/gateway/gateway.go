@@ -86,6 +86,8 @@ type Gateway struct {
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
 
+	workbenchDispatch workbenchDispatchSource
+
 	agentResourcePolicyEnforcementEnabled bool
 	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
 }
@@ -184,6 +186,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 			return http.ErrUseLastResponse
 		}},
 		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
+		workbenchDispatch:                     workbenchDispatchOwners{},
 	}
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()

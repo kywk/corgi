@@ -28,6 +28,8 @@ type (
 	ProviderModelRef                = core.ProviderModelRef
 	WorkbenchPublishedCatalog       = core.WorkbenchPublishedCatalog
 	WorkbenchGroupRoute             = core.WorkbenchGroupRoute
+	WorkbenchTaskTarget             = core.WorkbenchTaskTarget
+	WorkbenchTaskSubmission         = core.WorkbenchTaskSubmission
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey

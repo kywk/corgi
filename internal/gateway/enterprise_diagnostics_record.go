@@ -12,6 +12,9 @@ func (op *operation) checkAttemptPolicy(a attemptState, t taskState) error {
 		err = op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID)
 	}
 	if err == nil {
+		err = op.checkWorkbenchLease(t, a.ModelVersion)
+	}
+	if err == nil {
 		err = op.checkTaskResourcePolicy(t)
 	}
 	if err == nil {
@@ -39,10 +42,10 @@ func (op *operation) recordTaskEventDetails(id int64, e AuditEvent) error {
 	}
 	detail := op.taskEvent
 	_, err := op.exec(`UPDATE gateway_audit e SET
-		policy_version=t.policy_version,
-		agent_revision=COALESCE((t.agent_snapshot->>'agent_revision')::bigint,0),
-		assignment_revision=COALESCE((t.agent_snapshot->>'assignment_revision')::bigint,0),
-		model_id=t.model_id,
+		policy_version=COALESCE((wa.agent_snapshot->>'policy_version')::bigint,t.policy_version),
+		agent_revision=COALESCE((COALESCE(wa.agent_snapshot,t.agent_snapshot)->>'agent_revision')::bigint,0),
+		assignment_revision=COALESCE((COALESCE(wa.agent_snapshot,t.agent_snapshot)->>'assignment_revision')::bigint,0),
+		model_id=COALESCE(wa.agent_snapshot->>'model_id',t.model_id),
 		model_route=COALESCE(NULLIF(e.model_route,''),a.model_route,t.agent_snapshot->>'model_route',''),
 		model_version=COALESCE(a.model_version,0),
 		lease_version=COALESCE(a.lease_version,0),
@@ -51,6 +54,7 @@ func (op *operation) recordTaskEventDetails(id int64, e AuditEvent) error {
 		duration_ms=$4
 		FROM gateway_tasks t JOIN gateway_projects p ON p.id=t.project_id
 		LEFT JOIN gateway_attempts a ON a.task_id=t.id AND a.id=$5
+		LEFT JOIN gateway_workbench_dispatch_attempts wa ON wa.attempt_id=a.id
 		WHERE e.id=$1 AND t.id=e.task_id AND t.project_id=e.project_id AND t.workspace_id=e.workspace_id`,
 		id, detail.policyDecision, detail.reason, detail.durationMS, e.AttemptID)
 	if err != nil {
