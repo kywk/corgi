@@ -347,16 +347,65 @@ func listTasks(op *operation) (reply, error) {
 			}
 			if opts.limit != 0 && len(page.Tasks) == opts.limit {
 				page.NextCursor = encodeTaskCursor(page.Tasks[len(page.Tasks)-1].Task)
-				return respond(200, page), nil
+				return op.adminTaskPageReply(page)
 			}
 			page.Tasks = append(page.Tasks, task)
 		}
 		if batchSize == 0 || len(batch) < batchSize {
-			return respond(200, page), nil
+			return op.adminTaskPageReply(page)
 		}
 		last := batch[len(batch)-1]
 		opts.position = &taskCursor{createdAt: last.CreatedAt, id: last.ID}
 	}
+}
+
+func (op *operation) adminTaskPageReply(page adminTaskPage) (reply, error) {
+	if len(page.Tasks) == 0 {
+		return respond(200, page), nil
+	}
+	taskIDs := make([]string, len(page.Tasks))
+	for i, task := range page.Tasks {
+		taskIDs[i] = task.ID
+	}
+	// Read only the authorized page. Aggregate the leases and the ledger
+	// separately because each lease can have multiple model route receipts.
+	rows, err := op.rows(`SELECT page.ordinal,da.provider_id,CASE WHEN a.id IS NOT NULL THEN `+attemptModelID+` END,
+		timing.duration_ms,token_usage.input_tokens,token_usage.output_tokens
+		FROM unnest($1::text[]) WITH ORDINALITY AS page(task_id,ordinal)
+		JOIN gateway_tasks t ON t.id=page.task_id
+		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id`+operationsDispatchJoins+`
+		CROSS JOIN LATERAL (SELECT `+attemptConfiguration+` AS snapshot) attempt
+		CROSS JOIN LATERAL (
+			SELECT CASE WHEN count(*)=count(elapsed) AND min(elapsed)>=interval '0'
+				THEN floor(extract(epoch FROM sum(elapsed))*1000)::bigint END AS duration_ms
+			FROM (
+				SELECT COALESCE(prior.reclaimed_at,CASE
+					WHEN prior.id=a.id AND t.status IN ('running','cancelling')
+					THEN least($2::timestamptz,prior.expires_at) END)-prior.claimed_at AS elapsed
+				FROM gateway_attempts prior WHERE prior.task_id=t.id
+			) attempts
+		) timing
+		CROSS JOIN LATERAL (
+			SELECT sum(l.input_tokens)::text AS input_tokens,sum(l.output_tokens)::text AS output_tokens
+			FROM gateway_attempts prior JOIN gateway_model_ledger l ON l.attempt_id=prior.id
+			WHERE prior.task_id=t.id AND l.project_id=t.project_id AND l.state<>'released'
+		) token_usage`, pq.Array(taskIDs), op.now)
+	if err != nil {
+		return reply{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var position int
+		var s taskExecutionSummary
+		if err := rows.Scan(&position, &s.ProviderID, &s.ModelID, &s.DurationMS, &s.InputTokens, &s.OutputTokens); err != nil {
+			return reply{}, err
+		}
+		page.Tasks[position-1].ExecutionSummary = &s
+	}
+	if err := rows.Err(); err != nil {
+		return reply{}, err
+	}
+	return respond(200, page), nil
 }
 
 func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit int) ([]adminTaskRow, error) {
