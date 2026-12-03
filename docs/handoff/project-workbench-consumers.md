@@ -35,7 +35,7 @@
 需有 `07b09a9` 的 Git 物件、Go 1.23 以上與 Go 模組快取或下載環境，以及可存取的 Linux amd64／arm64 Docker Engine 和支援 `up --wait` 的 Compose。Docker 須可掛載主機的暫存建置目錄。首次需要取得 `postgres:16` 映像。入口沿用 Compose 新建專用 PostgreSQL，驗收容器與 PostgreSQL 經私有 Unix socket 通訊，兩個 Gateway 各自在同一驗收容器內依序啟動。所有工作、使用者、管理憑證、加密金鑰、模型使用量及費率均為合成 fixture。入口自行設定 PostgreSQL 連線並清理本次的 Compose 服務與 volumes。
 
 1. 從 `07b09a9` 原始碼建置舊 Gateway，以 v1 HTTP 建立 Bloodhound、Charlotte、LADDI 的合成 Project、同名 `qa` Workspace、Agent 分配、Key 與工作。一筆舊工作模擬 Gateway 已受理但宿主遺失回應，再以原操作重送。保存工作、結果、attempt 與按幣別結算的帳務。
-2. 停舊版並啟動目前候選版，在同一資料庫套用 `028` 至 `032`。以同一 manifest 及同一 `as-of` 明示執行兩次 `workbench-backfill`，比較完整報表與 SHA-256。核對各舊複合範圍的映射、Key ID、可見 Agent、工作、attempt、成功費與模型收據，並檢查未認領 Workspace 例外。
+2. 停舊版並啟動目前候選版，在同一資料庫套用 `028` 至 `033`。以同一 manifest 及同一 `as-of` 明示執行兩次 `workbench-backfill`，比較完整報表與 SHA-256。核對各舊複合範圍的映射、Key ID、可見 Agent、工作、attempt、成功費與模型收據，並檢查未認領 Workspace 例外。
 3. 在候選版用舊 Key 及舊入口驗同鍵同內容回原 task ID、改內容回 `409`、其他使用者、Project 及未授權 Workspace 回 `404`。比對 v1 與工作台讀取的工作和帳務。試行工作走候選版的 `POST /v1/tasks`，由合成直連 Worker 完成。每筆完成工作只產生一筆 TWD 125 最小貨幣單位的成功費及一筆 USD 60 micros 的模型收據。試行結束前撤銷同範圍的另一把 Key。
 4. 停候選版，重新啟動同一個 `07b09a9` 執行檔，直接使用已展開的資料庫。比較 migration 記錄、試行工作的原 task ID、結果、attempt、稽核及帳務明細與彙總。送件與 finish 重送後核對帳務差額為零，驗證候選版撤銷的 Key 仍回 `401`。以舊入口恢復送件與重送，再驗證舊版撤銷原 Key 後的探索、讀取與重送皆回 `401`。
 

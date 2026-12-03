@@ -108,7 +108,7 @@ func TestPW10UpgradeRollback(t *testing.T) {
 		h, process := startPW10Gateway(t, "candidate")
 		defer process.stop(t)
 		upgradedMigrations = pw10MigrationVersions(t, db)
-		for version := int64(28); version <= 32; version++ {
+		for version := int64(28); version <= 33; version++ {
 			expect(t, fmt.Sprintf("migration %03d applied", version), slices.Contains(upgradedMigrations, version), true)
 		}
 		var asOf time.Time
