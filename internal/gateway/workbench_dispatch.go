@@ -247,7 +247,11 @@ func (op *operation) workbenchCandidateOrder(scope Scope, revision int64, route 
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(route.Agents[start:], route.Agents[:start]), nil
+	return rotateWorkbenchCandidates(route.Agents, start), nil
+}
+
+func rotateWorkbenchCandidates(agents []string, start int) []string {
+	return slices.Concat(agents[start:], agents[:start])
 }
 
 type workbenchCandidate struct {
