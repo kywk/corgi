@@ -1,6 +1,6 @@
 import { ProjectListLink } from '../project-list-link';
 import { ListSearch } from '../list-search';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
 import { AdminError } from '../api';
 import type { AdminClient, AdminConnection, AdminRequest, AdminScope, LoginRole } from '../api';
@@ -8,19 +8,23 @@ import { AgentResourcesPage } from '../agent-resource-route';
 import { resourceLibraryAccess } from '../agent-resources-api';
 import { NavIcon } from '../brand';
 import { CompanyAgentsPage } from '../company-agents';
+import { AuditExportPage, AuditExportStart } from '../audit-export';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
+import { ProjectKeys } from '../keys';
+import { ProjectModels } from '../models';
 import { AuditPage, TasksPage } from '../operations';
-import { ProjectAgents } from '../project-agents';
+import { ProjectAgents, WorkspaceAssignments } from '../project-agents';
 import { ProjectPage, ProjectPageHeader, ProjectResourceLibrary, ProjectsPage } from '../projects';
 import { adminHref, agentResourcesHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
 import { v1EntryHref as entryHref, v1Home, v1PageAllowed as pageAllowed, v1Roles } from '../workbench-access';
 import { adminNavigation, WorkbenchShell } from '../workbench-shell';
+import { workbenchAction, workbenchGlobalAdmin, anyWorkbenchAction, workbenchScopesForLegacy } from '../workbench-auth';
 import { CostPage } from './costs';
 import { AuditSearchPage, DiagnosticsPage } from './diagnostics';
-import { canList, hasGrant, managementRoles, platformRoles, roleLabels, sessionKey } from './model';
+import { auditRoles, canList, hasGrant, hasSessionGrant, managementRoles, platformRoles, roleLabels, sessionKey } from './model';
 import type { EnterpriseResources, ProjectOption, ScopedSession, ScopeWorkspace } from './model';
 import { OverviewPage } from './overview';
 import { overviewScopeFilters } from './overview-links';
@@ -29,6 +33,8 @@ import { ReleaseInboxPage, ReleaseInboxSummary } from './release-inbox';
 import { AuditRevision, GovernedCatalog } from './releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './scoped-client';
 import { WorkflowPage } from './workflows';
+
+const WorkbenchConsole = lazy(() => import('../workbench-console').then(module => ({ default: module.WorkbenchConsole })));
 
 function AccessFallback({ children }: { children?: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -53,6 +59,12 @@ export function GatewayConsole({ session, connection, legacyRole, onLogout }: {
   session: ScopedSession; connection: AdminConnection; legacyRole?: LoginRole; onLogout: () => Promise<void>;
 }) {
   const [resources] = useState(() => gatewayEnterprise(connection, connection.request));
+  if (session.workbench && (session.workbench.assignments.length > 0 || workbenchGlobalAdmin(session))) {
+    return <Suspense fallback={<Loading text="正在開啟專案工作台…" />}>
+      <WorkbenchConsole key={sessionKey(session)} session={{ ...session, workbench: session.workbench }}
+        connection={connection} onLogout={onLogout} legacyContent={workbenchLegacyContent} />
+    </Suspense>;
+  }
   return <EnterpriseConsole key={sessionKey(session)} session={session} resources={resources} connection={connection}
     legacyRole={legacyRole} onLogout={onLogout} />;
 }
@@ -223,17 +235,17 @@ function ConnectedContent({ connection, ...props }: ContentProps & { connection:
   return <EnterpriseContent {...props} client={client} request={request} resources={resources} />;
 }
 
-function EnterpriseContent({ client, request, resources, route, scope, session, projectName, legacyRole, onAccessLost }: ContentProps & {
-  client?: AdminClient; request?: AdminRequest; resources: EnterpriseResources;
+function EnterpriseContent({ client, request, resources, route, scope, session, projectName, legacyRole, onAccessLost, globalAdministrator }: ContentProps & {
+  client?: AdminClient; request?: AdminRequest; resources: EnterpriseResources; globalAdministrator?: boolean;
 }) {
   const { project_id: project, workspace_id: workspace } = scope;
   const projectScope = { project_id: project };
-  const fullProject = hasGrant(session.grants, managementRoles, projectScope);
-  const platformAdmin = hasGrant(session.grants, platformRoles, projectScope);
-  const library = request ? resourceLibraryAccess(session.grants, project) : undefined;
+  const fullProject = globalAdministrator || hasGrant(session.grants, managementRoles, projectScope);
+  const platformAdmin = Boolean(globalAdministrator || hasGrant(session.grants, platformRoles, projectScope));
+  const library = request ? globalAdministrator ? 'manage' : resourceLibraryAccess(session.grants, project) : undefined;
   const openingLibrary = route.page === 'projects' && route.detail === 'agent-resources';
   const deniedProjectTab = route.page === 'projects' && project && (openingLibrary ? !library :
-    !canList(session.grants, managementRoles, scope) || route.detail && route.detail !== 'agents' &&
+    !globalAdministrator && !canList(session.grants, managementRoles, scope) || route.detail && route.detail !== 'agents' &&
     (!fullProject || route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
@@ -248,16 +260,22 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
     ? <TasksPage client={client} id={route.id} scope={scope} onAccessLost={onAccessLost} />
     : <DiagnosticsPage resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost} />;
   if (route.page === 'workflows') return resources.workflows
-    ? <WorkflowPage reads={resources.workflows} id={route.id} scope={scope} onAccessLost={onAccessLost} />
+    ? <WorkflowPage reads={resources.workflows} id={route.id} query={route.query} scope={scope} onAccessLost={onAccessLost} />
     : <EmptyState title="目前沒有工作流資料" />;
   if (route.page === 'audit') {
+    const canExport = hasGrant(session.grants, auditRoles, scope, 'audit.export');
+    if (route.detail === 'export' && route.id && request) return session.grants.some(grant => grant.permissions?.includes('audit.export'))
+      ? <AuditExportPage request={request} id={route.id} back={route.query.get('return_to') ?? undefined} />
+      : <Notice message="目前身分沒有稽核匯出權限。" />;
     if (route.detail === 'revision' && resources.governance) return <AuditRevision governance={resources.governance}
       target={{ ...scope, agent_id: route.id }} revision={Number(route.query.get('revision'))}
       linked={route.query.has('linked')} session={session} onAccessLost={onAccessLost} />;
     const legacy = client ? <AuditPage client={client} scope={!legacyRole || project ? scope : undefined} onAccessLost={onAccessLost} /> : undefined;
     if (legacyRole) return legacy;
     return resources.audit ? <AuditSearchPage audit={resources.audit} route={route} scope={scope}
-      session={session} onAccessLost={onAccessLost} legacy={legacy} /> : legacy;
+      session={session} onAccessLost={onAccessLost} legacy={legacy}
+      exportControls={request && canExport ? (filters, keyword) =>
+        <AuditExportStart request={request} scope={scope} canonical={false} filters={filters} keyword={keyword} /> : undefined} /> : legacy;
   }
   if (route.page === 'company-agents') return legacyRole && client
     ? <CompanyAgentsPage client={client} selectedId={route.agentId} onAccessLost={onAccessLost} />
@@ -267,7 +285,7 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
   if (route.page === 'nodes') return client ? <NodesPage client={client} /> : <EmptyState title="此預覽未提供節點管理" />;
   if (route.page !== 'projects') return null;
 
-  const globalPlatform = hasGrant(session.grants, platformRoles, {});
+  const globalPlatform = Boolean(globalAdministrator || hasGrant(session.grants, platformRoles, {}));
   if (!project && client && (globalPlatform || legacyRole)) return <ProjectsPage client={client} platformAdmin={globalPlatform} />;
   if (!project) return <AuthorizedProjects resources={resources} session={session} connected={Boolean(request)} />;
   if (openingLibrary && library === 'read' && request) return <ProjectResourceLibrary projectId={project}
@@ -281,6 +299,102 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
     <ProjectPageHeader title="已分配 Agent" backHref="#projects" />
     <ProjectAgents client={client} enterprise={resources} session={session} projectId={project}
       platformAdmin={platformAdmin} workspaceId={workspace} onAccessLost={onAccessLost} />
+  </>;
+}
+
+function workbenchLegacyContent({ client, request, resources, session, route, globalAdministrator, onAccessLost }: {
+  client: AdminClient; request: AdminRequest; resources: EnterpriseResources; session: ScopedSession;
+  route: AdminRoute; globalAdministrator: boolean; onAccessLost: () => void;
+}) {
+  const scope = { ...route.scope, project_id: route.page === 'projects' ? route.id || route.scope.project_id : route.scope.project_id };
+  const workbenchOnlyProject = route.page === 'projects' && !globalAdministrator && !pageAllowed('projects', session, scope, true);
+  return workbenchOnlyProject ? <WorkbenchLegacyProject client={client} request={request} resources={resources} session={session}
+    route={route} onAccessLost={onAccessLost} /> : <EnterpriseContent client={client} request={request} resources={resources} route={route}
+    session={session} scope={scope} globalAdministrator={globalAdministrator} onAccessLost={onAccessLost} />;
+}
+
+function WorkbenchLegacyProject({ client, request, resources, session, route, onAccessLost }: {
+  client: AdminClient; request: AdminRequest; resources: EnterpriseResources; session: ScopedSession;
+  route: AdminRoute; onAccessLost: () => void;
+}) {
+  const projectId = route.id || route.scope.project_id;
+  const selectedWorkspace = route.scope.workspace_id;
+  const mapped = workbenchScopesForLegacy(session, { project_id: projectId });
+  const workspaceOptions = session.workbench?.workspaces.flatMap(workspace => (workspace.legacy_scopes ?? [])
+    .filter(mapping => mapping.legacy_scope.project_id === projectId)
+    .map(mapping => ({
+      id: mapping.legacy_scope.workspace_id, scope: { workspace_id: workspace.id, project_id: mapping.project_id },
+    }))) ?? [];
+  const can = (action: string) => workspaceOptions.some(workspace =>
+    (!selectedWorkspace || workspace.id === selectedWorkspace) && workbenchAction(session, action, workspace.scope));
+  const projectAction = (action: string) => mapped.length > 0 && mapped.every(scope => workbenchAction(session, action, scope));
+  const canSettings = projectAction('settings.read');
+  const canKeys = can('key.issue');
+  const canManageResources = projectAction('harness.write') || projectAction('skill.write');
+  const menu = useAdminRead(resources.projects, undefined, !projectId && anyWorkbenchAction(session, 'settings.read'));
+  const projects = new Map((menu.data ?? []).map(item => [item.id, item]));
+  for (const workspace of session.workbench?.workspaces ?? []) {
+    for (const mapping of workspace.legacy_scopes ?? []) {
+      const scope = { workspace_id: workspace.id, project_id: mapping.project_id };
+      const id = mapping.legacy_scope.project_id;
+      if (!projects.has(id) && ['settings.read', 'agent.write', 'harness.write', 'key.issue']
+        .some(action => workbenchAction(session, action, scope))) projects.set(id, { id, name: id });
+    }
+  }
+  if (!projectId) return <>
+    <PageHeader title="Projects" />
+    <Panel title="已授權的既有 Project" flush>
+      <ReadFeedback resource={menu} label="Project" />
+      {projects.size ? <DataTable caption="已授權的既有 Project">
+        <thead><tr><th scope="col">Project</th></tr></thead>
+        <tbody>{[...projects.values()].map(project => <tr key={project.id}><th scope="row">
+          <ProjectListLink {...project} href={projectHref(project.id)} />
+        </th></tr>)}</tbody>
+      </DataTable> : !menu.loading && !menu.error ? <EmptyState heading="h3" title="沒有已確認對應的既有 Project" /> : null}
+    </Panel>
+  </>;
+  if (route.detail === 'keys' && canKeys && selectedWorkspace) return <>
+    <ProjectPageHeader title="消費端 API Keys" id={projectId} backHref={projectHref(projectId)} />
+    <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace} />
+  </>;
+  if (route.detail === 'models' && canSettings) return <>
+    <ProjectPageHeader title="Project 模型" id={projectId} backHref={projectHref(projectId)} />
+    <ProjectModels client={client} projectId={projectId} readOnly />
+  </>;
+  if (route.detail === 'agent-resources' && canManageResources) return <ProjectResourceLibrary projectId={projectId}
+    request={request} access="manage" actor={session.actor} grants={session.grants} />;
+  if (route.detail === 'agents' && selectedWorkspace && (can('agent.write') || can('settings.read'))) return <>
+    <ProjectPageHeader title="已分配的 Agent" id={projectId} backHref={projectHref(projectId)} />
+    <WorkspaceAssignments client={client} workspace={{ project_id: projectId, id: selectedWorkspace, name: selectedWorkspace }}
+      platformAdmin={false} canCustomize={can('agent.write')} showTaskHistory onAccessLost={onAccessLost} />
+  </>;
+  if ((route.detail === 'workspaces' || route.detail === 'policy') && canSettings) {
+    return <ProjectPage client={client} id={projectId} detail={route.detail} platformAdmin={false}
+      readOnly={!projectAction('project.write')} onAccessLost={onAccessLost} />;
+  }
+  if (route.detail || !mapped.length) return <Notice message="目前無法存取這個 Project 設定。" />;
+  return <>
+    <ProjectPageHeader title={projectId} backHref={adminHref('projects')} />
+    <Panel title="Project 設定">
+      <div className="ag-actions">
+        {canSettings ? <>
+          <a href={projectHref(projectId, 'workspaces')}>基本資料</a>
+          <a href={projectHref(projectId, 'policy')}>政策與配額</a>
+          <a href={projectHref(projectId, 'models')}>模型</a>
+        </> : null}
+        {canManageResources ? <a href={agentResourcesHref(projectId)}>Harness 與 Skill</a> : null}
+      </div>
+    </Panel>
+    <Panel title="Workspace 與 Agent 分配">
+      <ul className="ag-stack">{workspaceOptions.map(workspace => <li key={workspace.id}>
+        <p><code>{workspace.id}</code></p>
+        <div className="ag-actions">
+          {workbenchAction(session, 'agent.write', workspace.scope) || workbenchAction(session, 'settings.read', workspace.scope)
+            ? <a href={projectHref(projectId, 'agents', workspace.id)}>Agent 分配</a> : null}
+          {workbenchAction(session, 'key.issue', workspace.scope) ? <a href={projectHref(projectId, 'keys', workspace.id)}>消費端 API Keys</a> : null}
+        </div>
+      </li>)}</ul>
+    </Panel>
   </>;
 }
 
@@ -301,7 +415,7 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   const summary = resources.releaseInbox && !route.id && !route.agentId
     ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
-  const lifecycleRead = hasGrant(session.grants, platformRoles, {}, 'agent.lifecycle.read');
+  const lifecycleRead = hasSessionGrant(session, platformRoles, {}, 'agent.lifecycle.read');
   if ((mode.data !== false || route.id || lifecycleRead) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
       session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;

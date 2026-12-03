@@ -5,7 +5,10 @@ import { AdminForm, DateTime, field, IdentifierList, OneTimeToken, Panel, ReadFe
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
 
-export function ProjectKeys({ client, project, platformAdmin }: { client: AdminClient; project: Project; platformAdmin: boolean }) {
+export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
+  client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
+  platformAdmin: boolean; workspaceId?: string;
+}) {
   const projectId = project.id;
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
   const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
@@ -15,6 +18,7 @@ export function ProjectKeys({ client, project, platformAdmin }: { client: AdminC
   const [message, setMessage] = useState('');
   const { busy, error, run } = useAdminAction();
   const locked = Boolean(issued || confirmation || issuing || resource.loading || resource.error);
+  const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
 
   return <Panel title="API Keys" flush actions={<Button compact variant="primary" disabled={locked}
     onClick={() => { setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
@@ -25,8 +29,9 @@ export function ProjectKeys({ client, project, platformAdmin }: { client: AdminC
       {message ? <p className="admin-success" role="status">{message}</p> : null}
       {issuing ? <>
         <ReadFeedback resource={workspaces} label="Workspace" />
-        {workspaces.data && !workspaces.error ? <IssueKeyForm platformAdmin={platformAdmin}
-          workspaces={workspaces.data.filter(item => item.enabled && project.limits.workspace_ids.includes(item.id))}
+        {workspaces.data && !workspaces.error ? <IssueKeyForm platformAdmin={platformAdmin} singleWorkspace={Boolean(workspaceId)}
+          workspaces={workspaces.data.filter(item => item.enabled && (!workspaceId || item.id === workspaceId) &&
+            (!project.limits || project.limits.workspace_ids.includes(item.id)))}
           onCancel={() => setIssuing(false)} onSave={async values => {
             setIssued(await client.issueKey(projectId, values));
             setIssuing(false);
@@ -55,9 +60,9 @@ export function ProjectKeys({ client, project, platformAdmin }: { client: AdminC
         </div>
       </div> : null}
     </div>
-    {resource.data?.length ? <DataTable caption="已核發的 API Keys">
+    {keys?.length ? <DataTable caption="已核發的 API Keys">
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">建立時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
-      <tbody>{resource.data.map(key => <tr key={key.id}>
+      <tbody>{keys.map(key => <tr key={key.id}>
         <td><strong>{key.name}</strong></td>
         <td>{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
         <td><DateTime value={key.created_at} /></td>
@@ -72,8 +77,8 @@ export function ProjectKeys({ client, project, platformAdmin }: { client: AdminC
   </Panel>;
 }
 
-function IssueKeyForm({ workspaces, platformAdmin, onCancel, onSave }: {
-  workspaces: Workspace[]; platformAdmin: boolean; onCancel: () => void;
+function IssueKeyForm({ workspaces, platformAdmin, singleWorkspace, onCancel, onSave }: {
+  workspaces: Workspace[]; platformAdmin: boolean; singleWorkspace: boolean; onCancel: () => void;
   onSave: (data: Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'>) => Promise<void>;
 }) {
   const [role, setRole] = useState<KeyEntry['role']>('project');
@@ -97,7 +102,7 @@ function IssueKeyForm({ workspaces, platformAdmin, onCancel, onSave }: {
     {role === 'project' ? <fieldset className="admin-options" onChange={() => setScopeError(false)}>
       <legend>授權 Workspace</legend>
       {workspaces.length ? workspaces.map(workspace =>
-        <label className="admin-check" key={workspace.id}><input name="workspace_ids" type="checkbox" value={workspace.id} />
+        <label className="admin-check" key={workspace.id}><input name="workspace_ids" type={singleWorkspace ? 'radio' : 'checkbox'} value={workspace.id} />
           <span>{workspace.name} <code>{workspace.id}</code></span></label>)
         : <p className="ag-hint">請先綁定並啟用 Workspace，再將它加入平台上限。</p>}
       {scopeError ? <p className="ag-field-error" role="alert">消費端服務須選擇至少一個 Workspace。</p> : null}

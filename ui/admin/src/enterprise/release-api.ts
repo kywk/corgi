@@ -1,6 +1,6 @@
 import { AdminError, agentConfigJSON, json, readAgentConfig } from '../api';
 import type { AdminRequest } from '../api';
-import type { Governance, ReleaseDraft, ReleaseDrafts, ReleasePreflight, ReleaseReview, ReleaseRevision, ReleaseTarget, ReleaseVersions } from './model';
+import type { Governance, ReleaseConfig, ReleaseDraft, ReleaseDrafts, ReleasePreflight, ReleaseReview, ReleaseRevision, ReleaseTarget, ReleaseVersions } from './model';
 
 function releasePath(target: ReleaseTarget) {
   const agent = encodeURIComponent(target.agent_id);
@@ -10,57 +10,56 @@ function releasePath(target: ReleaseTarget) {
   return `/projects/${project}/workspaces/${workspace}/agents/${agent}`;
 }
 
-function draftPath(target: ReleaseTarget, draft: string) {
-  return `${releasePath(target)}/drafts/${encodeURIComponent(draft)}`;
-}
+const expected = (draft: Pick<ReleaseDraft, 'draft_version'>) => ({ expected_draft_version: draft.draft_version });
 
-const expected = (draft: ReleaseDraft) => ({ expected_draft_version: draft.draft_version });
-
-export function releaseGovernance(request: AdminRequest): Governance {
+export function releaseGovernance<Settings = ReleaseConfig>(
+  request: AdminRequest, path = releasePath, read = readAgentConfig,
+): Governance<Settings> {
+  const draftPath = (target: ReleaseTarget, draft: string) => `${path(target)}/drafts/${encodeURIComponent(draft)}`;
   return {
     agentResourceRequest: request,
     versions: async (target, signal, options) => {
       const params = new URLSearchParams();
       if (options?.before) params.set('before_revision', String(options.before));
       if (options?.limit) params.set('limit', String(options.limit));
-      const result = await request<ReleaseVersions>(
-        `${releasePath(target)}/revisions${params.size ? `?${params}` : ''}`, { signal }, readAgentConfig);
+      const result = await request<ReleaseVersions<Settings>>(
+        `${path(target)}/revisions${params.size ? `?${params}` : ''}`, { signal }, read);
       return { ...result, current_revision: result.revisions[0]?.revision };
     },
-    version: (target, revision, linked, signal) => request<ReleaseRevision>(
-      `${releasePath(target)}/${linked ? 'agent-revisions' : 'revisions'}/${revision}`, { signal }, readAgentConfig),
-    drafts: (target, signal, options) => request<ReleaseDrafts>(
-      `${releasePath(target)}/drafts${options?.before ? `?before_draft_id=${encodeURIComponent(options.before)}` : ''}`,
-      { signal }, readAgentConfig),
-    draft: (target, id, signal) => request<ReleaseDraft>(draftPath(target, id), { signal }, readAgentConfig),
+    version: (target, revision, linked, signal) => request<ReleaseRevision<Settings>>(
+      `${path(target)}/${linked ? 'agent-revisions' : 'revisions'}/${revision}`, { signal }, read),
+    drafts: (target, signal, options) => request<ReleaseDrafts<Settings>>(
+      `${path(target)}/drafts${options?.before ? `?before_draft_id=${encodeURIComponent(options.before)}` : ''}`,
+      { signal }, read),
+    draft: (target, id, signal) => request<ReleaseDraft<Settings>>(draftPath(target, id), { signal }, read),
     save: (target, editor, draft, signal) => {
       const { settings, change_reason_code } = editor;
       return draft
-        ? request<ReleaseDraft>(draftPath(target, draft.draft_id), {
+        ? request<ReleaseDraft<Settings>>(draftPath(target, draft.draft_id), {
           ...agentConfigJSON('PATCH', { ...expected(draft), settings, change_reason_code }), signal,
-        }, readAgentConfig)
-        : request<ReleaseDraft>(`${releasePath(target)}/drafts`, {
+        }, read)
+        : request<ReleaseDraft<Settings>>(`${path(target)}/drafts`, {
           ...agentConfigJSON('POST', { base_revision: editor.base_revision ?? 0, settings, change_reason_code }), signal,
-        }, readAgentConfig);
+        }, read);
     },
     preflight: (target, draft, signal) => request<ReleasePreflight>(`${draftPath(target, draft.draft_id)}/preflight`, {
       ...json('POST', expected(draft)), signal,
-    }, readAgentConfig),
+    }, read),
     review: async (target, draft, decision, signal) => {
       const review = await request<ReleaseReview>(`${draftPath(target, draft.draft_id)}/${decision}`, {
         ...json('POST', expected(draft)), signal,
       });
       return { ...draft, review, state: review.reason_code };
     },
-    publish: (target, draft, signal) => request<ReleaseRevision>(`${draftPath(target, draft.draft_id)}/publish`, {
+    publish: (target, draft, signal) => request<ReleaseRevision<Settings>>(`${draftPath(target, draft.draft_id)}/publish`, {
       ...json('POST', expected(draft)), signal,
-    }, readAgentConfig),
-    restore: (target, revision, baseRevision, signal) => request<ReleaseDraft>(`${releasePath(target)}/revisions/${revision}/restore`, {
+    }, read),
+    restore: (target, revision, baseRevision, signal) => request<ReleaseDraft<Settings>>(`${path(target)}/revisions/${revision}/restore`, {
       ...json('POST', { base_revision: baseRevision, change_reason_code: 'restore_previous_configuration' }), signal,
-    }, readAgentConfig),
-    rebase: (target, draft, baseRevision, signal) => request<ReleaseDraft>(draftPath(target, draft.draft_id), {
+    }, read),
+    rebase: (target, draft, baseRevision, signal) => request<ReleaseDraft<Settings>>(draftPath(target, draft.draft_id), {
       ...json('PATCH', { ...expected(draft), base_revision: baseRevision }), signal,
-    }, readAgentConfig),
+    }, read),
   };
 }
 
