@@ -1,6 +1,6 @@
 # 執行節點實作計畫
 
-新版採用 Workspace → Project → Group／Agent。開工、既有 API 接線、遷移、試行與回切依[專案工作台實作計畫](../requirements/project-workbench/plan.md)執行；PW01 已完成。基線 `dbff2b5`，三線 fixture 提交 `a0e2115`、`0fa3139`、`43c5344`。整合後兩組 Python fixture 與 Go 1.23.12 全部 contracts 測試通過；隔離 Compose PT 基線通過。PW02–PW10 依各自的交付相依放行。
+新版採用 Workspace → Project → Group／Agent。開工、既有 API 接線、遷移、試行與回切依[專案工作台實作計畫](../requirements/project-workbench/plan.md)執行；PW01 已完成。基線 `dbff2b5`，三線 fixture 提交 `a0e2115`、`0fa3139`、`43c5344`。整合後兩組 Python fixture 與 Go 1.23.12 全部 contracts 測試通過；隔離 Compose PT 基線通過。下一批已由 Herdr Core 啟動：PW02 資料工程（t1by）、PW04 前端外框（t1bx）、PW10 回歸準備（t1bw）。三者分別從 `33fe001` 建立工作樹。PW10 最終放行仍依 PW02–09。
 
 [需求與驗收條件](../requirements/agent-nodes/spec.md) · [分工與交接](delegation.md)
 
