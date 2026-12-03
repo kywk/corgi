@@ -405,6 +405,10 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 配置欄位包含能力、模型路由與 ID、模型請求上限、工具、有效 Skill 與每筆成功任務的費率。費率沿用 `AgentPricing`，按各自幣別表示。Harness 與領域指示只提供是否已設定。任務內容依保留政策清理後標記 `snapshot_purged: true`，快照保留版本、模型中繼資料與費率。工具與 Skill 未保存時為 `null`，已知零項為空陣列。參考目前配置時，送件授權與派工就緒狀態仍依各自檢查點判定。
 
+#### PW06／PW08 調度讀寫交接
+
+PW06 的 migration 032 以 `gateway_workbench_dispatches.task_id` 保存提交目標、初始快照及發布版本，以 `gateway_workbench_dispatch_attempts.attempt_id` 保存當次 Agent 快照、Provider、Model 與選路結果。PW08 透過相同任務與租約識別對應模型帳本及成功費。Group 備援後，診斷維持各次實際版本及資源來源。舊資料只顯示可由原任務或租約確認的值。
+
 ### 管理工作流檢視
 
 `GET /v1/admin/workflow-runs` 回 200 `{"runs":[…]}`，`GET /v1/admin/workflow-runs/{run_id}` 回 200 WorkflowRun。平台管理者、專案管理者和值班者都依當前 Project／Workspace grant 查詢。兩個入口都可選用 `project_id` 與 `workspace_id`，指定 Workspace 時須一起指定 Project。清單先限域再按 `created_at` 與 `run_id` 遞減排序。可使用 `limit` 取最近 1–200 筆，預設 50。明細跨域或不存在回 404，角色不符回 403。
@@ -438,12 +442,14 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 
 | 方法與後綴 | Body 或參數 | 成功回應 |
 | --- | --- | --- |
-| POST `/audit/exports` | `{scope, query?}`。結構化 `query` 可填 `action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before` | 201 `{checkpoint_id, scope, cursor}` |
+| POST `/audit/exports` | `{scope, query?, snapshot?}` 或 `{workbench_scope, query?, snapshot?}`。結構化 `query` 可填 `action`、`outcome`、`reason_code`、`task_id`、`attempt_id`、`from`、`before` | 201 `{checkpoint_id, scope 或 workbench_scope, cursor, snapshot?}` |
 | GET `/audit/exports/{checkpoint_id}` | 選用目前已確認的 `cursor` 與 `limit`（預設 50，上限 200） | 200 `{cursor, events, delivery_cursor?}` |
-| POST `/audit/exports/{checkpoint_id}/ack` | `{cursor}`，填持久接收後取得的 `delivery_cursor` | 200 `{checkpoint_id, scope, cursor}` |
+| POST `/audit/exports/{checkpoint_id}/ack` | `{cursor}`，填持久接收後取得的 `delivery_cursor` | 200 `{checkpoint_id, scope 或 workbench_scope, cursor, snapshot?}` |
 | POST `/retention/purge` | `{scope, task_payload_before?, task_replay_before?, audit_before?, export_before?, limit?}` | 200 `{batch_id, scope, results}` |
 
 Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保存窗口的最早事件開始，依寫入順序送出。接收端可省略 `cursor` 以服務端最近確認的進度續傳。送出的頁面在 ACK 前會以同一批 `event_id` 與 `delivery_cursor` 重送，接收端以 `event_id` 去重。重送目前已確認的 ACK 會成功，空頁省略 `delivery_cursor`。不符該 checkpoint 的游標回 400 `invalid_request`。清理移除該查詢尚未確認的事件時，合法游標回 410 `cursor_expired`。接收端確認缺口後，可用原 scope 及 query 新建 checkpoint。
+
+匯出檔案時，`POST /audit/exports` 的 body 帶 `snapshot: true`。Gateway 固定建立當下最後的事件寫入序號，並沿用 checkpoint 的 scope、query、`cursor` 與 `delivery_cursor`。接收整頁後 ACK 該筆 `delivery_cursor`，收到沒有 `delivery_cursor` 的空頁即為快照結束。舊呼叫省略 `snapshot` 可繼續用原本的持續匯出。
 
 清理需全域平台管理授權。截止時間採 UTC RFC 3339，早於截止時間的資料才到期。任務內容和重送截止時間須成對提供，取較早者。稽核查詢和外送窗口可各自指定。每類每批預設上限 500 筆，可設定 1–1000。任務只清理已終態、租約已回收、已過重送窗口且無待對帳模型收據的內容，保留任務、費率、收據、冪等及結算中繼資料。進行中的工作流會保留摘要步驟內容。事件在兩個窗口都移除後才從主庫刪除。每批以 `retention.purge` 記錄執行者、scope、清理類別、截止時間、批次 ID 與筆數。保存期限需依部署核准後換算成每類截止時間。[企業資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
 
@@ -513,10 +519,29 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 | 下鑽目標 | 傳遞條件 |
 | --- | --- |
-| `GET /v1/admin/tasks` | 帶 `view=statistics`、原 `project_id`／`workspace_id`，以及點選期間或日期桶的 `from`／`before`。Agent 列使用該列 `agent_id`，`null` 使用空值。狀態圖可帶 `status`。 |
-| `GET /v1/admin/costs` | 帶原範圍、期間和 Agent 篩選。點選成本列時帶該列 `source`、`at_basis` 與 `currency`，`null` 幣別使用 `currency=unknown`。 |
+| `GET /v1/admin/tasks` | 帶 `view=statistics`、原範圍與調度篩選，以及點選期間或日期桶的 `from`／`before`。Agent 列使用該列 `agent_id`，`null` 使用空值。狀態圖可帶 `status`。 |
+| `GET /v1/admin/costs` | 帶原範圍、期間和調度篩選。點選成本列時帶該列 `source`、`at_basis` 與 `currency`，`null` 幣別使用 `currency=unknown`。 |
 
 下鑽會重新驗證當前 grant。從明細回到統計時沿用原期間和篩選。 [回應 fixture](fixtures/admin-workbench/statistics.json) · [OpenAPI](openapi-v1.json)
+
+### 專案工作台營運讀取（PW08）
+
+下列路徑以 `/v1/admin` 開頭。舊 `project_id`／`workspace_id` 仍使用 v1 範圍。工作台可傳 `workbench_project_id` 或 `workbench_workspace_id`，兩者併用時 Gateway 驗證父子關係。混用兩套 ID 回 `400`，角色缺少動作權限回 `403`，範圍查無或未獲授權回 `404`。每次請求重新驗證授權，canonical 查詢依已確認的舊範圍配對取資料。回應原有的 `project_id`／`workspace_id` 保留來源識別。任務和成本明細另帶 `workbench_scope`，沒有已確認對映時為 `null`。成本與統計使用 canonical 篩選時，回應也在最外層提供已解析的 `workbench_scope`。
+
+| GET 路徑 | 頁面與下鑽 |
+| --- | --- |
+| `/tasks`、`/tasks/{id}` | `target` 為 `{type,id}`，`effective_agent_id` 為最近一次有記錄的實際 Agent，`publication_revision` 為送件時發布版。未知欄位用 `null`。清單可加 `target_type`、`target_id`、`effective_agent_id`、`provider_id` 和 `execution_kind`，以原條件帶入 `next_cursor` 作為 `cursor`。 |
+| `/tasks/{id}/diagnostics` | `dispatch` 含候選順序、策略與略過原因，舊送件為 `null`。`attempts` 按租約版本遞減。各筆提供 `effective_agent_id`、`provider_id`、`model_id`、`outcome`、`reason_code`、`pending_reconciliation` 與當次 `snapshot`。已知 Provider 時 `model_id` 是該 Provider 的 Model ID，舊資料沿用已保存的模型 ID。`snapshot.agent_resources.entries` 帶 `source` 與版本參照。診斷的 `next_cursor` 用於事件時間線。 |
+| `/tasks/{id}/agent-configuration` | `snapshot` 與 `publication_revision` 來自送件時資料。`current` 是同一範圍內該送件 Agent 的現行設定。用診斷內各 attempt 的 `snapshot` 比對備援執行版本。 |
+| `/workflow-runs`、`/workflow-runs/{run_id}` | 工作的 `workflow_run_id` 可開工作流，`workflow_step` 為第 1 或 2 步，父任務為 `null`。工作流的 `parent_task_id` 與各步的 `task_id` 可反查。清單支援 `task_id` 與 `cursor`，依建立時間及 run ID 遞減。 |
+| `/nodes/availability` | 傳 `workbench_project_id` 或舊 `project_id`，舊 Workspace grant 另傳 `workspace_id`。回該範圍節點的狀態、心跳、容量及可用席位。在該 Project 有節點模型回報時提供 `ready_model_ids`。設備配置及憑證仍走既有平台路由。 |
+| `/statistics`、`/costs` | 可帶 `agent_id`（送件 Agent）、`target_type`、`target_id`、`effective_agent_id`、`provider_id` 和 `execution_kind`。任務數依最近一次實際執行篩選，`by_agent` 依送件 Agent 分組。成本以帳務紀錄所屬的 attempt 作歸屬，因此一次工作可在兩個 Agent 的費用查詢出現。 |
+
+舊任務有 Agent ID 時視為直呼目標，已有領件紀錄時可辨識實際 Agent。每筆模型收據可用診斷的 `attempt_id` 和 `model_receipts[].request_id` 查 `/costs`。受管模型另可帶 `route_attempt`、`route_key` 和 `price_version`。從診斷的 `task_fee` 或以 `source=task_fee&task_id=…` 查成功費，已知時連到成功的 attempt。舊費用若無可確認的 attempt，仍可依 task 查到收費。收據及費用只投影識別、帳務與配置中繼資料。
+
+`totals` 按幣別涵蓋整份查詢，`by_price_version` 另依來源 Project、模型、路由、原價格版本、幣別與帳期彙總已知版本的模型記錄。統計回 `by_price_version.current` 與 `by_price_version.previous`。費率是收據保存的 `input_micros_per_token`／`output_micros_per_token`，與金額、用量同用十進位字串。未知值為 `null`。成功費以最小貨幣單位呈現，模型費及預留以 micros 呈現。保留各幣別的原始單位。專案預算警示沿用有完整舊 Project 授權的入口。
+
+`execution_kind` 於既有和一般調度工作為 `production`。PW07 隔離試跑走 evaluation API，回 `execution_kind: "evaluation"`，其用量在隔離試跑明細中查看。工作與成本的完整範圍篩選、日期和空值定義由 Gateway 回傳，前台可沿用原欄位。
 
 ### 實體資源池上限
 

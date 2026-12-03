@@ -179,7 +179,7 @@ var purgeExportSQL = `WITH selected AS MATERIALIZED (
 	WHERE c.expired_at IS NULL AND EXISTS (
 		SELECT 1 FROM gateway_diagnostic_events e JOIN selected ON selected.id=e.id
 		CROSS JOIN jsonb_to_record(c.filters)` + eventFilterRecord + `
-		WHERE ` + checkpointScopePredicate + `
+		WHERE ` + checkpointScopePredicate + ` AND ` + checkpointSnapshotPredicate + `
 		AND e.id>c.acknowledged_id AND ` + eventFilterPredicate + `
 	)
 )
