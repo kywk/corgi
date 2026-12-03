@@ -41,7 +41,7 @@
 
 `07b09a9` 的 `internal/gateway/gateway.go` 中，`migrate` 逐一讀取執行檔內嵌的 `001` 至 `027`，以版本精確查詢 `gateway_schema_migrations`。因此該 reader 容許表中已有較新的 migration 記錄。演練採單一 Gateway 寫入者，於工作結算後切換程序，範圍為 v1 直呼、既有 `node_direct` 模型及授權設定。工作台 Provider 專屬模型、具型別的寫入與 Group 調度須另驗可回切的設定與操作範圍。
 
-請保存完整測試輸出，包含舊版與候選版 SHA、候選 Gateway 原始碼是否有工作樹變更、PostgreSQL cluster ID、兩次報表雜湊、範圍／Key ID、task／attempt／收據與帳務差額。三階段都通過且退出碼為 `0` 才能記為完成。整合者已在 PostgreSQL cluster `7714980185014075429` 完成 `07b09a9 → b3b539e → 07b09a9` 三階段驗收。兩次回填報表的 SHA-256 均為 `82bc6220d54177d369a2895f661f20a2e86252f25e317cee3a349d2f6a553037`。回切後從舊版讀回試行工作 `task-pSPtDi2-f4l86KSi_IjcPG24kIlNpIVRktWtL_iSOcI` 與原收據，重送帳務差額為零，已撤銷 Key 持續回 401。
+請保存完整測試輸出，包含舊版與候選版 SHA、候選 Gateway 原始碼是否有工作樹變更、PostgreSQL cluster ID、兩次報表雜湊、範圍／Key ID、task／attempt／收據與帳務差額。三階段都通過且退出碼為 `0` 才能記為完成。整合者已在 PostgreSQL cluster `7714982772284461093` 完成 `07b09a9 → 124b0c0 → 07b09a9` 三階段驗收，涵蓋 migration 033。兩次回填報表的 SHA-256 均為 `358a39736e94579cb5d5da91c212c0c93d7c1f5df192e79df679802682d056bc`。回切後從舊版讀回試行工作 `task-1DDdDVIwGxeI7AfGVkeobCTCRN-W-8k8oXIKYhfObhs` 與原收據，重送帳務差額為零，已撤銷 Key 持續回 401。
 
 站點放行證據待補。
 

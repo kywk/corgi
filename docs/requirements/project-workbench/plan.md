@@ -1,6 +1,6 @@
 # 專案工作台實作與切換計畫
 
-本次交付為開工基線。原型已選定 A，正式資料接線、資料庫遷移與下列關卡均待執行。前台實作入口為 `ui/admin`，共用元件位於 `ui/packages/design-system`。Go Gateway、PostgreSQL 與 runtime 延用現行任務租約、預留及收據交易。每個工作包的寫入範圍、依賴與交接見[分工任務](tasks.md)，畫面對應既有行為見[原型與現行實作對照](../../design/agent-platform/implementation-map.md)。
+採用 A 專案工作台與 B 的隔離演練及工作追查。下表保留各波進入條件；工程實作與隔離環境的驗收結果見[工作台整合驗收](../../tracking/implementation.md#工作台整合驗收)。正式租戶試行與擴大切換仍由部署方逐站放行。前台實作入口為 `ui/admin`，共用元件位於 `ui/packages/design-system`。Go Gateway、PostgreSQL 與 runtime 延用現行任務租約、預留及收據交易。每個工作包的寫入範圍、依賴與交接見[分工任務](tasks.md)，畫面對應既有行為見[原型與現行實作對照](../../design/agent-platform/implementation-map.md)。
 
 ## 波次與放行條件
 

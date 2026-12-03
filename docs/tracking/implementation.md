@@ -1,6 +1,6 @@
 # 執行節點實作計畫
 
-新版採用 Workspace → Project → Group／Agent。開工、既有 API 接線、遷移、試行與回切依[專案工作台實作計畫](../requirements/project-workbench/plan.md)執行；PW01 已完成。基線 `07b09a9`，三線 fixture 提交 `a0e2115`、`0fa3139`、`43c5344`。整合後兩組 Python fixture 與 Go 1.23.12 全部 contracts 測試通過；隔離 Compose PT 基線通過。下一批已由 Herdr Core 啟動：PW02 資料工程（t1by）、PW04 前端外框（t1bx）、PW10 回歸準備（t1bw）。三者分別從 `33fe001` 建立工作樹。PW10 最終放行仍依 PW02–09。
+新版採用 Workspace → Project → Group／Agent。PW01–PW10 已完成工程整合與隔離環境驗收。正式租戶試行的責任人、站點資料與回切窗口見[消費端交接](../handoff/project-workbench-consumers.md)。[工作台整合驗收](#工作台整合驗收)
 
 [需求與驗收條件](../requirements/agent-nodes/spec.md) · [分工與交接](delegation.md)
 
@@ -216,8 +216,14 @@ PW06 調度（t1c2）、PW08 營運投影（t1c4）、PW09 前端接線（t1c3�
 | --- | --- | --- |
 | PW03、PW05 | `4914ca3`、`850bda0`、`7e3ae6e` | PostgreSQL 16 的六角色／撤權、Provider 同步與授權、舊設定遷移、過期同步結果均通過。 |
 | PW06、PW07 | `ae6bafb`、`9b8aedd`、`82a27c1`、`be2b72c` | PostgreSQL 驗證雙 Gateway 配額、確認未送達的備援、未知送達保留收據、覆核／封鎖與隔離試跑。 |
-| PW08、PW09 | `5ac0ec8`、`3cea865`、`db011e1` | 已接上範圍、Provider、發布、工作與帳務追查；管理端演練、Group 啟停及清單欄位另由 t1cb、t1cd、t1cc 整合。 |
+| PW08、PW09 | `5ac0ec8`、`3cea865`、`db011e1` | 已接上範圍、Provider、發布、工作與帳務追查；隔離調度演練、Group 啟停與唯讀清冊、工作清單模型／耗時／Token 分別整合於 `9b8c38c`、`e3fc221`、`b457cc9`。 |
 | PW10 相容性 | `b3b539e` | 三個合成租戶在同一 PostgreSQL 由舊版升級再回切。兩次回填一致，重送費用差額為零。詳細結果見[宿主交接](../handoff/project-workbench-consumers.md)。 |
+
+### 最終整合結果
+
+- 在 macOS arm64、Go 1.23.12 與隔離 PostgreSQL 16 執行 `go test -race -count=1 -timeout 25m ./...`，程式版本 `4075512` 全部通過。演練採用 migration 033、獨立紀錄與分流游標；測試核對雙 Gateway 冪等、硬預算及正式工作與帳本無新增。後續 `02166e3` 僅新增快照中繼資料斷言，單獨以 race 驗證通過。
+- `./integration/run.sh all` 的 A2、A4 和 PT 均通過。候選版 `124b0c0` 執行 `./integration/pw10.sh upgrade` 通過舊版建立資料、升級回填、切回舊版三階段。保留原工作與收據，重送帳差為零。[逐宿主切換證據](../handoff/project-workbench-consumers.md)
+- `npm --prefix ui run build`、PW09 六角色及隔離演練的 Chromium 契約案例均通過。以 PostgreSQL 16、實際 Gateway、Chrome 執行 `ui/scripts/smoke.py`，從舊宿主送件一路查至任務、attempt、稽核及登出，合成工作 ID 為 `task-vaq_Z8n2uAscGId6BnruHN8t3UpULihDLT2vQb7S9Rw`。企業 LDAP／IdP、實際 Provider 與各站點資料仍待部署方驗收。
 
 ## PW10 升級回歸準備
 
