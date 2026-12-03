@@ -181,7 +181,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET preflight=$2,dependency_hash=$3,updated_at=$4,
-		review=NULL,review_credential_id='',review_oidc_client_id='',review_oidc_groups=NULL WHERE resource_id=$1`,
+		review=NULL,review_credential_id='',review_oidc_client_id='',review_oidc_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
 		d.ResourceID, data, hash, op.now); err != nil {
 		return reply{}, err
 	}
@@ -272,8 +272,8 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 		}
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET review=$2,review_credential_id=$3,
-		review_oidc_client_id=$4,review_oidc_groups=$5,updated_at=$6 WHERE resource_id=$1`, d.ResourceID,
-		data, op.actor.credentialID, clientID, pq.Array(groups), op.now); err != nil {
+		review_oidc_client_id=$4,review_oidc_groups=$5,updated_at=$6,review_workbench_grant=$7 WHERE resource_id=$1`, d.ResourceID,
+		data, op.actor.credentialID, clientID, pq.Array(groups), op.now, grant.workbench); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = decision
@@ -291,6 +291,9 @@ func (op *operation) agentResourceReviewValid(r storedAgentResource, d storedAge
 		review.DraftVersion != d.DraftVersion || review.PreflightID != d.Preflight.PreflightID ||
 		!slices.Contains(agentResourceManagerRoles, review.Actor.Role) || !review.Scope.covers(Scope{ProjectID: r.ProjectID}) {
 		return false, nil
+	}
+	if d.reviewWorkbench {
+		return op.workbenchReviewAuthorized(review.Actor.ID, Scope{ProjectID: r.ProjectID}, workbenchProjectRoute(workbenchHarnessWrite, review.Actor.Role))
 	}
 	var revoked bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations

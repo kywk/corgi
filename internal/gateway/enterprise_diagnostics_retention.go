@@ -170,7 +170,7 @@ UPDATE gateway_audit e SET audit_retained=false FROM selected WHERE e.id=selecte
 
 // Check a subscription against the exact batch being removed, including its
 // immutable filters. Acknowledged events and unrelated gaps never expire it.
-const purgeExportSQL = `WITH selected AS MATERIALIZED (
+var purgeExportSQL = `WITH selected AS MATERIALIZED (
 	SELECT id FROM gateway_audit WHERE export_retained AND at<$3
 	AND ($1='' OR project_id=$1) AND ($2='' OR workspace_id=$2)
 	ORDER BY at,id LIMIT $4

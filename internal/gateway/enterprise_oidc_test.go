@@ -32,16 +32,20 @@ const (
 
 type pendingOIDCCode struct {
 	nonce, challenge, mode string
+	subject                string
+	groups                 []string
 }
 
 type enterpriseOIDCProvider struct {
-	t        *testing.T
-	issuer   *url.URL
-	callback string
-	key      *rsa.PrivateKey
-	mu       sync.Mutex
-	nextMode string
-	pending  map[string]pendingOIDCCode
+	t           *testing.T
+	issuer      *url.URL
+	callback    string
+	key         *rsa.PrivateKey
+	mu          sync.Mutex
+	nextMode    string
+	nextSubject string
+	nextGroups  []string
+	pending     map[string]pendingOIDCCode
 }
 
 func newEnterpriseOIDCProvider(t *testing.T, callback string) *enterpriseOIDCProvider {
@@ -63,6 +67,12 @@ func (p *enterpriseOIDCProvider) mode(mode string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.nextMode = mode
+}
+
+func (p *enterpriseOIDCProvider) workbenchIdentity(subject string, groups []string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.nextSubject, p.nextGroups = subject, slices.Clone(groups)
 }
 
 func (p *enterpriseOIDCProvider) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +114,8 @@ func (p *enterpriseOIDCProvider) authorize(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	p.mu.Lock()
-	p.pending[code] = pendingOIDCCode{query.Get("nonce"), query.Get("code_challenge"), p.nextMode}
+	p.pending[code] = pendingOIDCCode{nonce: query.Get("nonce"), challenge: query.Get("code_challenge"), mode: p.nextMode,
+		subject: p.nextSubject, groups: p.nextGroups}
 	p.mu.Unlock()
 	callback := p.callback + "?" + url.Values{"code": {code}, "state": {query.Get("state")}, "iss": {p.issuer.String()}}.Encode()
 	http.Redirect(w, r, callback, http.StatusFound)
@@ -134,6 +145,9 @@ func (p *enterpriseOIDCProvider) token(w http.ResponseWriter, r *http.Request) {
 		"iss": p.issuer.String(), "sub": "fixture-stable-subject", "aud": testOIDCClient,
 		"nonce": pending.nonce, "iat": now.Add(-time.Second).Unix(), "exp": now.Add(time.Minute).Unix(),
 		"email": "fixture@example.invalid", "groups": []string{"notes-qa", "notes-demo", "audit-qa", "unapproved"},
+	}
+	if pending.subject != "" {
+		claims["sub"], claims["groups"] = pending.subject, append([]string{}, pending.groups...)
 	}
 	switch pending.mode {
 	case "issuer":

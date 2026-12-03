@@ -1,0 +1,267 @@
+package gateway
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
+	f := newPostgresFixture(t)
+	mux := http.NewServeMux()
+	server := httptest.NewUnstartedServer(mux)
+	t.Cleanup(server.Close)
+	origin := "http://" + server.Listener.Addr().String()
+	idp := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
+	admin := AdminConfig{OIDC: &OIDCConfig{
+		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
+	}, EvaluationScopes: []Scope{{"intake-project", "qa"}, {"records-project", "qa"}}}
+	app := openEnterprise(t, f.config, admin)
+	if !app.workbenchScopes {
+		t.Skip("requires PW02 migration 028")
+	}
+	mux.Handle("/v1/", app)
+	server.Start()
+	f.base = origin
+	rbac := loadWorkbenchRBACFixture(t)
+	for _, id := range []string{"notes-project", "intake-project", "records-project"} {
+		policy := basicPolicy("qa")
+		if id == "notes-project" {
+			policy = basicPolicy("qa", "unconfirmed")
+		}
+		f.project(id, policy, policy)
+	}
+	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ws-notes'),('ws-records');
+		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES
+			('pr-notes','ws-notes'),('pr-intake','ws-notes'),('pr-records','ws-records');
+		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by) VALUES
+			('notes-project','qa','pr-notes','ws-notes','fixture','validation'),
+			('intake-project','qa','pr-intake','ws-notes','fixture','validation'),
+			('records-project','qa','pr-records','ws-records','fixture','validation');
+		INSERT INTO gateway_audit (` + auditFields + `) VALUES
+			(now(),'workbench.fixture','ok','notes-project','qa','','note-event','','','',0),
+			(now(),'workbench.fixture','ok','intake-project','qa','','intake-event','','','',0),
+			(now(),'workbench.fixture','ok','records-project','qa','','record-event','','','',0),
+			(now(),'workbench.fixture','ok','notes-project','unconfirmed','','hidden-event','','','',0);`); err != nil {
+		t.Fatal(err)
+	}
+	const assignments = "/admin/workbench/role-assignments/"
+	for _, assignment := range rbac.Assignments {
+		body := map[string]any{"role": assignment.Role, "scope": assignment.Scope, "reason": "RBAC fixture"}
+		if assignment.ActorID != "" {
+			body["subject"] = assignment.ActorID
+		} else {
+			body["group_id"] = assignment.GroupID
+		}
+		if len(assignment.Permissions) > 0 {
+			body["permissions"] = assignment.Permissions
+		}
+		f.want(201, "PUT", assignments+assignment.ID, testAdmin, "", body)
+	}
+	login := func(subject string, groups []string) (*http.Client, adminSessionView) {
+		t.Helper()
+		idp.workbenchIdentity(subject, groups)
+		client := enterpriseBrowserClient(t)
+		enterpriseRequest(t, client, "GET", beginTestOIDC(t, client, origin), nil, 303)
+		_, wire := enterpriseRequest(t, client, "GET", origin+"/v1/admin/session", nil, 200)
+		return client, unpack[adminSessionView](t, wire)
+	}
+	clients := map[string]*http.Client{"": enterpriseBrowserClient(t)}
+	sessions := map[string]adminSessionView{}
+	for subject, groups := range rbac.GroupsByActor {
+		clients[subject], sessions[subject] = login(subject, groups)
+	}
+	request := func(client *http.Client, status int, method, path string, body any) wireResponse {
+		t.Helper()
+		_, wire := enterpriseRequest(t, client, method, origin+"/v1/admin"+path, body, status)
+		if code := map[int]string{400: "invalid_request", 401: "unauthenticated", 403: "forbidden", 404: "not_found"}[status]; code != "" {
+			checkFault(t, wire, code)
+		}
+		return wire
+	}
+	verify := func(tc workbenchFixtureCase, expect workbenchFixtureDecision) {
+		t.Helper()
+		params := url.Values{"action": {tc.Action}}
+		if tc.Scope.ProjectID != "" {
+			params.Set("project_id", tc.Scope.ProjectID)
+		}
+		if tc.Scope.WorkspaceID != "" {
+			params.Set("workspace_id", tc.Scope.WorkspaceID)
+		}
+		status := map[string]int{"allow": 200, "unauthenticated": 401, "forbidden": 403, "not_found": 404}[expect.Decision]
+		wire := request(clients[tc.ActorID], status, "GET", "/workbench/effective-permissions?"+params.Encode(), nil)
+		if status == 200 && !slices.Equal(unpack[workbenchDecision](t, wire).AssignmentIDs, expect.AssignmentIDs) {
+			t.Fatalf("%s: expected assignment IDs %v; got %s", tc.ID, expect.AssignmentIDs, wire.body)
+		}
+	}
+	for _, tc := range rbac.Cases {
+		verify(tc, tc.Expect)
+	}
+	workspaceAdmin := sessions["pw01-admin"]
+	if len(workspaceAdmin.Grants) != 0 || workspaceAdmin.Workbench == nil || len(workspaceAdmin.Workbench.Workspaces) != 1 ||
+		workspaceAdmin.Workbench.Workspaces[0].ID != "ws-notes" ||
+		!slices.Equal(workspaceAdmin.Workbench.Workspaces[0].ProjectIDs, []string{"pr-intake", "pr-notes"}) {
+		t.Fatalf("unexpected session projection: %+v", workspaceAdmin.Workbench)
+	}
+
+	owner, manager := clients["pw01-owner"], clients["pw01-builder"]
+	reader, reviewer := clients["pw01-audit-only"], clients["pw01-reviewer"]
+	workspaceAdminClient, business, ai := clients["pw01-admin"], clients["pw01-finance"], clients["pw01-provider"]
+	request(owner, 200, "GET", "/workbench/role-assignments", nil)
+	request(reader, 403, "GET", "/workbench/role-assignments", nil)
+	keys := map[string]any{"name": "fixture", "workspace_ids": []string{"qa"}}
+	request(workspaceAdminClient, 201, "POST", "/projects/notes-project/keys", keys)
+	request(workspaceAdminClient, 404, "POST", "/projects/records-project/keys", keys)
+	request(workspaceAdminClient, 404, "POST", "/projects/notes-project/keys", map[string]any{"name": "cross", "workspace_ids": []string{"qa", "unconfirmed"}})
+	request(workspaceAdminClient, 403, "POST", "/projects/notes-project/keys", map[string]any{"name": "admin", "role": RoleProjectAdmin})
+	request(workspaceAdminClient, 200, "PATCH", "/projects/intake-project", map[string]string{"name": "Intake"})
+	request(workspaceAdminClient, 404, "PATCH", "/projects/notes-project", map[string]string{"name": "Ambiguous"})
+	request(business, 403, "PATCH", "/projects/intake-project", map[string]string{"name": "Denied"})
+	request(manager, 403, "POST", "/projects/notes-project/keys", keys)
+	request(manager, 403, "POST", "/projects/notes-project/models/assist/prices", map[string]any{})
+	f.gatewayModel("intake-project", true)
+	for _, client := range []*http.Client{ai, business} {
+		models := request(client, 200, "GET", "/projects/intake-project/models", nil)
+		if !bytes.Contains(models.body, []byte(`"credential_configured":true`)) || bytes.Contains(models.body, []byte("fixture-credential")) {
+			t.Fatalf("incorrect credential projection: %s", models.body)
+		}
+		request(client, 403, "PUT", "/projects/intake-project/models/assist", map[string]any{"enabled": false})
+	}
+	request(business, 200, "GET", "/statistics?workbench_workspace_id=ws-notes", nil)
+	request(business, 200, "GET", "/costs?workbench_project_id=pr-records", nil)
+	request(business, 404, "GET", "/statistics?workbench_workspace_id=ws-notes&workbench_project_id=pr-records", nil)
+
+	f.addAgent(testAgent, "work", "none", 0)
+	for _, project := range []string{"intake-project", "records-project"} {
+		f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/qa/agents/"+testAgent,
+			testAdmin, "", map[string]bool{"allow_project_customization": true})
+	}
+	agentPath := "/workspaces/qa/agents/" + testAgent
+	settings := map[string]string{"domain_instructions": "Workbench scope"}
+	request(manager, 200, "PATCH", "/projects/intake-project"+agentPath, settings)
+	request(manager, 404, "PATCH", "/projects/records-project"+agentPath, settings)
+	request(manager, 200, "GET", "/projects/records-project"+agentPath, nil)
+	request(manager, 200, "GET", "/projects/intake-project"+agentPath+"/evaluation/suite", nil)
+	request(manager, 404, "GET", "/projects/records-project"+agentPath+"/evaluation/suite", nil)
+	request(manager, 400, "POST", "/projects/intake-project"+agentPath+"/drafts", map[string]any{})
+	request(manager, 404, "POST", "/projects/records-project"+agentPath+"/drafts", map[string]any{})
+
+	q := "/audit/events?workbench_workspace_id=ws-notes&action=workbench.fixture"
+	assertEvents := func(wire wireResponse, want ...string) {
+		t.Helper()
+		events := unpack[auditEventPage](t, wire).Events
+		var ids []string
+		for _, event := range events {
+			ids = append(ids, event.TaskID)
+		}
+		slices.Sort(ids)
+		if !slices.Equal(ids, want) {
+			t.Fatalf("events=%v want %v", ids, want)
+		}
+	}
+	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "note-event")
+	assertEvents(request(reviewer, 200, "GET", strings.Replace(q, "ws-notes", "ws-records", 1), nil), "record-event")
+	export := map[string]any{"workbench_scope": workbenchScope{WorkspaceID: "ws-notes"}, "query": eventFilters{Action: "workbench.fixture"}}
+	request(reader, 403, "POST", "/audit/exports", export)
+	checkpoint := unpack[auditCheckpoint](t, request(reviewer, 201, "POST", "/audit/exports", export))
+	if checkpoint.Scope != nil || checkpoint.WorkbenchScope == nil || checkpoint.WorkbenchScope.WorkspaceID != "ws-notes" {
+		t.Fatalf("unexpected checkpoint scope %+v", checkpoint)
+	}
+	exportPath := "/audit/exports/" + checkpoint.ID
+	page := request(reviewer, 200, "GET", exportPath, nil)
+	delivery := unpack[auditDelivery](t, page)
+	if len(delivery.Events) != 2 || delivery.DeliveryCursor == "" {
+		t.Fatalf("unexpected export page: %s", page.body)
+	}
+	ack := map[string]string{"cursor": delivery.DeliveryCursor}
+	f.want(204, "POST", assignments+rbac.Revoke.AssignmentID+"/revoke", testAdmin, "", map[string]string{"reason": "remove export grant"})
+	for _, retry := range rbac.Revoke.Retries {
+		for _, tc := range rbac.Cases {
+			if retry.CaseID == tc.ID {
+				verify(tc, retry.Expect)
+			}
+		}
+	}
+	request(reviewer, 403, "POST", "/audit/exports", export)
+	request(reviewer, 403, "GET", exportPath, nil)
+	request(reviewer, 403, "POST", exportPath+"/ack", ack)
+	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "note-event")
+	f.want(200, "PUT", assignments+rbac.Revoke.AssignmentID, testAdmin, "", map[string]any{
+		"role": workbenchAudit, "actor_id": sessions["pw01-reviewer"].Actor.ID, "reason": "restore export grant",
+		"scope": workbenchScope{WorkspaceID: "ws-notes"}, "permissions": []string{PermissionAuditExport},
+	})
+	if retried := request(reviewer, 200, "GET", exportPath, nil); !bytes.Equal(retried.body, page.body) {
+		t.Fatal("restored exporter did not receive the same pending page")
+	}
+	firstAck := request(reviewer, 200, "POST", exportPath+"/ack", ack)
+	if retried := request(reviewer, 200, "POST", exportPath+"/ack", ack); !bytes.Equal(retried.body, firstAck.body) {
+		t.Fatal("repeated ACK changed the checkpoint")
+	}
+
+	individual := "/admin/workbench/actors/" + sessions["pw01-reviewer"].Actor.ID + "/role-assignments/audit-records/revocation"
+	f.want(204, "PUT", individual, testAdmin, "", map[string]any{"revoked": true, "reason": "remove one member"})
+	otherScope := strings.Replace(q, "ws-notes", "ws-records", 1)
+	request(reviewer, 404, "GET", otherScope, nil)
+	assertEvents(request(reader, 200, "GET", otherScope, nil), "record-event")
+	var reason, resource, workspace string
+	if err := app.db.QueryRow(`SELECT reason,resource_id,workspace_id FROM gateway_audit WHERE action='auth.assignment.actor'
+		AND target_actor_id=$1 AND outcome='ok'`, sessions["pw01-reviewer"].Actor.ID).Scan(&reason, &resource, &workspace); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "remove one member" || resource != "audit-records" || workspace != "ws-records" {
+		t.Fatalf("incorrect assignment revocation audit: %q %q %q", reason, resource, workspace)
+	}
+
+	idp.workbenchIdentity("pw01-audit-only", nil)
+	later := enterpriseBrowserClient(t)
+	enterpriseRequest(t, later, "GET", beginTestOIDC(t, later, origin), nil, 403)
+	request(reader, 403, "GET", "/session", nil)
+	request(reader, 204, "DELETE", "/session", nil)
+	request(reader, 401, "GET", "/session", nil)
+
+	body := map[string]string{"reason": "verify last administrator protection"}
+	checkFault(t, f.want(409, "POST", assignments+"platform/revoke", testAdmin, "", body), "last_superadmin")
+	f.want(201, "PUT", assignments+"second-owner", testAdmin, "", map[string]any{
+		"role": workbenchSuperadmin, "scope": workbenchScope{}, "subject": "second-owner", "reason": "second verified owner",
+	})
+	checkFault(t, f.want(409, "POST", assignments+"platform/revoke", testAdmin, "", body), "last_superadmin")
+	login("second-owner", nil)
+	secondApp := openEnterprise(t, f.config, admin)
+	secondServer := httptest.NewServer(secondApp.Handler())
+	t.Cleanup(secondServer.Close)
+	other := f
+	other.base = secondServer.URL
+	type revocation struct {
+		wire wireResponse
+		err  error
+	}
+	results := make(chan revocation, 2)
+	for _, candidate := range []struct {
+		fixture fixture
+		id      string
+	}{{f, "platform"}, {other, "second-owner"}} {
+		go func() {
+			wire, err := candidate.fixture.exchange("POST", assignments+candidate.id+"/revoke", testAdmin, "", body)
+			results <- revocation{wire, err}
+		}()
+	}
+	var statuses []int
+	for range 2 {
+		result := <-results
+		if result.err != nil {
+			t.Fatal(result.err)
+		}
+		statuses = append(statuses, result.wire.code)
+		if result.wire.code == 409 {
+			checkFault(t, result.wire, "last_superadmin")
+		}
+	}
+	slices.Sort(statuses)
+	if !slices.Equal(statuses, []int{204, 409}) {
+		t.Fatalf("concurrent revocations: %v", statuses)
+	}
+}

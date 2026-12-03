@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -120,6 +121,12 @@ func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string
 }
 
 func (g *Gateway) executeAgentResource(r *http.Request, roles []Role, action string, handle agentResourceEndpoint) (reply, error) {
+	var workbench []workbenchRouteAccess
+	if r.PathValue("project_id") != "" {
+		// Both library kinds share the same Workspace roles. The catalog
+		// and its attachments stay behind the global platform gate.
+		workbench = append(workbench, workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin))
+	}
 	return g.execute(r, adminScopeRead, action, func(op *operation) (reply, error) {
 		projectID := r.PathValue("project_id")
 		grant, err := op.agentResourceGrant(projectID, roles...)
@@ -140,7 +147,7 @@ func (g *Gateway) executeAgentResource(r *http.Request, roles []Role, action str
 			op.event.Actor.Role = grant.Role
 		}
 		return handle(op, projectID)
-	})
+	}, workbench...)
 }
 
 // agentResourceGrant selects an actual grant covering the entire library.
@@ -157,7 +164,7 @@ func (op *operation) agentResourceGrant(projectID string, roles ...Role) (Grant,
 			return grant, nil
 		}
 	}
-	if allowedRole {
+	if allowedRole || op.hasWorkbenchRouteAction() && (len(roles) == 0 || slices.Contains(roles, RoleProjectAdmin)) {
 		return Grant{}, errNotFound
 	}
 	return Grant{}, errForbidden

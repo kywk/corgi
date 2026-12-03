@@ -32,6 +32,7 @@ type storedReleaseDraft struct {
 	editorIDs          []string
 	dependencyHash     []byte
 	reviewCredentialID string
+	reviewWorkbench    bool
 }
 
 var (
@@ -46,11 +47,11 @@ var (
 
 const releaseDraftFields = `d.project_id,d.workspace_id,d.agent_id,d.id,d.version,d.base_revision,
 	d.change_reason_code,d.author_id,d.updated_at,d.settings,d.restored_from_revision,d.published_revision,
-	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,'')`
+	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,''),COALESCE(r.workbench_grant,false)`
 
 const releaseDraftData = ` FROM gateway_release_drafts d
 	LEFT JOIN LATERAL (
-		SELECT review,credential_id FROM gateway_release_reviews
+		SELECT review,credential_id,workbench_grant FROM gateway_release_reviews
 		WHERE draft_id=d.id AND draft_version=d.version AND preflight_id=d.preflight->>'preflight_id'
 		ORDER BY rejected DESC LIMIT 1
 	) r ON true
@@ -61,7 +62,7 @@ func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
 	var settings, preflight, review []byte
 	err := row.Scan(&d.Target.ProjectID, &d.Target.WorkspaceID, &d.Target.AgentID, &d.DraftID, &d.DraftVersion,
 		&d.BaseRevision, &d.ChangeReasonCode, &d.AuthorID, &d.UpdatedAt, &settings, &d.RestoredFromRevision,
-		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review, &d.reviewCredentialID)
+		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review, &d.reviewCredentialID, &d.reviewWorkbench)
 	if err != nil {
 		return d, missing(err)
 	}
@@ -109,7 +110,8 @@ func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) 
 	}
 	var grant Grant
 	for _, candidate := range op.adminGrants("", roles...) {
-		if candidate.Scope.covers(target.Scope) && (grant.Role == "" || grant.Scope.covers(candidate.Scope)) {
+		if candidate.Scope.covers(target.Scope) && (grant.Role == "" || grant.Scope.covers(candidate.Scope) &&
+			(candidate.Scope != grant.Scope || !candidate.workbench)) {
 			grant = candidate
 		}
 	}

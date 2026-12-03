@@ -74,6 +74,7 @@ type Gateway struct {
 	identity         IdentityProvider
 	adminIdentity    AdminIdentityProvider
 	adminBasePath    string
+	workbenchScopes  bool
 	bootstrap        []bootstrapCredential
 	oidc             *oidcLogin
 	a2a              *a2aAgent
@@ -190,6 +191,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err := g.migrate(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT to_regclass('gateway_workbench_scope_mappings') IS NOT NULL`).Scan(&g.workbenchScopes); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("check Workbench scope catalog: %w", err)
 	}
 	if err := g.registerBootstrap(ctx); err != nil {
 		db.Close()

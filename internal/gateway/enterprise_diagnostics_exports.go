@@ -2,17 +2,19 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"time"
 )
 
 var errAuditCursorExpired = &apiError{410, "cursor_expired", "Cursor is outside the retained event window"}
 
 type auditCheckpoint struct {
-	ID     string `json:"checkpoint_id"`
-	Scope  Scope  `json:"scope"`
-	Cursor string `json:"cursor"`
+	ID             string          `json:"checkpoint_id"`
+	Scope          *Scope          `json:"scope,omitempty"`
+	WorkbenchScope *workbenchScope `json:"workbench_scope,omitempty"`
+	Cursor         string          `json:"cursor"`
 
-	filters        string
 	acknowledgedID int64
 	deliveredID    *int64
 	deliveryCursor *string
@@ -39,12 +41,62 @@ func (g *Gateway) exportBacklog(ctx context.Context) (int64, error) {
 	return count, err
 }
 
-const checkpointScopePredicate = `(c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)`
+var checkpointScopePredicate = `(CASE WHEN c.workbench_selection IS NULL THEN
+	(c.project_id='' OR e.project_id=c.project_id) AND (c.workspace_id='' OR e.workspace_id=c.workspace_id)
+	ELSE ` + workbenchAuditPredicate("c.workbench_selection") + ` END)`
 
-func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters) (auditCheckpoint, error) {
+type workbenchAuditSelection struct {
+	Scope   workbenchScope `json:"scope"`
+	Global  bool           `json:"global,omitempty"`
+	Members []Scope        `json:"members"`
+}
+
+func workbenchAuditPredicate(selection string) string {
+	return fmt.Sprintf(`((%[1]s->>'global')::boolean IS TRUE OR EXISTS (
+		SELECT 1 FROM jsonb_to_recordset(%[1]s->'members') AS member(project_id text,workspace_id text)
+		WHERE e.project_id=COALESCE(member.project_id,'') AND e.workspace_id=COALESCE(member.workspace_id,'')
+	))`, selection)
+}
+
+func (op *operation) workbenchAuditSelection(scope workbenchScope) (workbenchAuditSelection, error) {
+	selection := workbenchAuditSelection{Scope: scope, Global: scope == (workbenchScope{}), Members: []Scope{}}
+	if selection.Global {
+		return selection, nil
+	}
+	rows, err := op.rows(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
+		WHERE workspace_id=$1 AND ($2='' OR project_id=$2) ORDER BY legacy_project_id,legacy_workspace_id`, scope.WorkspaceID, scope.ProjectID)
+	if err != nil {
+		return selection, err
+	}
+	selection.Members, err = collect(rows, func(row scanner) (Scope, error) {
+		var s Scope
+		err := row.Scan(&s.ProjectID, &s.WorkspaceID)
+		return s, err
+	})
+	if scope.ProjectID == "" {
+		selection.Members = append(selection.Members, Scope{WorkspaceID: scope.WorkspaceID})
+	}
+	return selection, err
+}
+
+func (op *operation) createAuditCheckpoint(scope *Scope, selection *workbenchAuditSelection, filters eventFilters) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	var err error
 	c.Scope = scope
+	var projectID, workspaceID string
+	var selected any
+	if selection != nil {
+		c.WorkbenchScope = &selection.Scope
+		// Older instances cannot read a canonical checkpoint as a legacy global export.
+		projectID = "@workbench"
+		encoded, err := json.Marshal(selection)
+		if err != nil {
+			return c, err
+		}
+		selected = string(encoded)
+	} else {
+		projectID, workspaceID = scope.ProjectID, scope.WorkspaceID
+	}
 	c.ID, err = randomID("export-")
 	if err != nil {
 		return c, err
@@ -53,23 +105,33 @@ func (op *operation) createAuditCheckpoint(scope Scope, filters eventFilters) (a
 	if err != nil {
 		return c, err
 	}
-	c.filters, err = filters.databaseJSON()
+	filterJSON, err := filters.databaseJSON()
 	if err != nil {
 		return c, err
 	}
-	_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor)
-		VALUES ($1,$2,$3,$4,$5)`, c.ID, scope.ProjectID, scope.WorkspaceID, c.filters, c.Cursor)
+	_, err = op.exec(`INSERT INTO gateway_audit_checkpoints (id,project_id,workspace_id,filters,cursor,workbench_selection)
+		VALUES ($1,$2,$3,$4,$5,$6)`, c.ID, projectID, workspaceID, filterJSON, c.Cursor, selected)
 	return c, err
 }
 
 func (op *operation) auditCheckpoint(id string) (auditCheckpoint, error) {
 	var c auditCheckpoint
 	c.ID = id
-	err := op.row(`SELECT project_id,workspace_id,filters::text,acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
+	var scope Scope
+	var canonical []byte
+	err := op.row(`SELECT project_id,workspace_id,workbench_selection->'scope',acknowledged_id,cursor,delivered_id,delivery_cursor,expired_at
 		FROM gateway_audit_checkpoints WHERE id=$1 FOR UPDATE`, id).
-		Scan(&c.Scope.ProjectID, &c.Scope.WorkspaceID, &c.filters, &c.acknowledgedID, &c.Cursor,
+		Scan(&scope.ProjectID, &scope.WorkspaceID, &canonical, &c.acknowledgedID, &c.Cursor,
 			&c.deliveredID, &c.deliveryCursor, &c.expiredAt)
-	return c, missing(err)
+	if err != nil {
+		return c, missing(err)
+	}
+	if len(canonical) == 0 {
+		c.Scope = &scope
+	} else {
+		err = json.Unmarshal(canonical, &c.WorkbenchScope)
+	}
+	return c, err
 }
 
 func (op *operation) deliverAuditPage(c auditCheckpoint, cursor string, limit int) (auditDelivery, error) {
@@ -79,12 +141,11 @@ func (op *operation) deliverAuditPage(c auditCheckpoint, cursor string, limit in
 	if c.expiredAt != nil {
 		return auditDelivery{}, errAuditCursorExpired
 	}
-	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_diagnostic_events e
-		CROSS JOIN jsonb_to_record($1::jsonb)`+eventFilterRecord+`
-		WHERE e.export_retained AND `+eventScopePredicate+` AND `+eventFilterPredicate+`
-		AND e.id>$4 AND ($5::bigint IS NULL OR e.id<=$5)
-		ORDER BY e.id LIMIT CASE WHEN $5 IS NULL THEN $6::integer END`,
-		c.filters, c.Scope.ProjectID, c.Scope.WorkspaceID, c.acknowledgedID, c.deliveredID, limit)
+	rows, err := op.rows(`SELECT `+enterpriseEventColumns+op.lifecycleAuditColumn()+` FROM gateway_audit_checkpoints c
+		JOIN gateway_diagnostic_events e ON e.id>c.acknowledged_id AND (c.delivered_id IS NULL OR e.id<=c.delivered_id)
+		CROSS JOIN LATERAL jsonb_to_record(c.filters)`+eventFilterRecord+`
+		WHERE c.id=$1 AND e.export_retained AND `+checkpointScopePredicate+` AND `+eventFilterPredicate+`
+		ORDER BY e.id LIMIT CASE WHEN $2::bigint IS NULL THEN $3::integer END`, c.ID, c.deliveredID, limit)
 	if err != nil {
 		return auditDelivery{}, err
 	}
