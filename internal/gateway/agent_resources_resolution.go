@@ -412,6 +412,11 @@ func (r *manifestResolution) addHarness(source, trust, text string) error {
 
 func (op *operation) resourceManifest(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
 	required []resolutionPolicyRule) (manifestResolution, error) {
+	return op.resourceManifestWithMounts(p, s, policy, required, nil)
+}
+
+func (op *operation) resourceManifestWithMounts(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
+	required []resolutionPolicyRule, mounts *workbenchRouteMounts) (manifestResolution, error) {
 	empty := manifestResolution{}
 	catalog, custom := catalogResourceSettings(&s.Agent), assignmentResourceSettings(&s)
 	scope := Scope{ProjectID: s.ProjectID, WorkspaceID: s.WorkspaceID}
@@ -499,6 +504,11 @@ func (op *operation) resourceManifest(p Project, s WorkspaceAgentAssignment, pol
 			if err := r.add(entry, skill.Name); err != nil {
 				return empty, err
 			}
+		}
+	}
+	if mounts != nil {
+		if err := op.addWorkbenchMounts(&r, p, s, *mounts); err != nil {
+			return empty, err
 		}
 	}
 	if err := populateAgentResourcePackageMetadata(&r.manifest); err != nil {

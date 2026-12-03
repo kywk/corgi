@@ -18,18 +18,19 @@ type ReleaseChange struct {
 }
 
 type ReleasePreflight struct {
-	PreflightID        string                  `json:"preflight_id"`
-	DraftID            string                  `json:"draft_id"`
-	DraftVersion       int64                   `json:"draft_version"`
-	BaseRevision       int64                   `json:"base_revision"`
-	AuthorID           string                  `json:"author_id,omitempty"`
-	ChangeReasonCode   string                  `json:"change_reason_code"`
-	At                 time.Time               `json:"at"`
-	AffectedWorkspaces []Scope                 `json:"affected_workspaces"`
-	Changes            []ReleaseChange         `json:"changes"`
-	ApprovalRequired   bool                    `json:"approval_required"`
-	Blocked            bool                    `json:"blocked"`
-	WorkspaceChecks    []releaseWorkspaceCheck `json:"workspace_checks"`
+	PreflightID        string                      `json:"preflight_id"`
+	DraftID            string                      `json:"draft_id"`
+	DraftVersion       int64                       `json:"draft_version"`
+	BaseRevision       int64                       `json:"base_revision"`
+	AuthorID           string                      `json:"author_id,omitempty"`
+	ChangeReasonCode   string                      `json:"change_reason_code"`
+	At                 time.Time                   `json:"at"`
+	AffectedWorkspaces []Scope                     `json:"affected_workspaces"`
+	Changes            []ReleaseChange             `json:"changes"`
+	ApprovalRequired   bool                        `json:"approval_required"`
+	Blocked            bool                        `json:"blocked"`
+	WorkspaceChecks    []releaseWorkspaceCheck     `json:"workspace_checks"`
+	TargetChecks       []workbenchPublicationCheck `json:"target_checks,omitempty"`
 }
 
 type releaseWorkspaceCheck struct {
@@ -77,6 +78,7 @@ type releaseAssignmentSettings struct {
 type releaseSettings struct {
 	agent             *CompanyAgent
 	assignment        *WorkspaceAgentAssignment
+	publication       *workbenchPublicationSettings
 	lifecycle         AgentLifecycle
 	lifecycleProvided bool
 }
@@ -87,6 +89,11 @@ func decodeReleaseSettings(target ReleaseTarget, raw json.RawMessage) (releaseSe
 
 func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited releaseSettings) (releaseSettings, error) {
 	var settings releaseSettings
+	if target.AgentID == workbenchPublicationSubject && raw != nil {
+		publication, err := decodeWorkbenchPublication(raw)
+		settings.publication = publication
+		return settings, err
+	}
 	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return settings, nil
 	}
@@ -169,6 +176,9 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 func (s releaseSettings) json() json.RawMessage {
 	// Both settings types contain only JSON-native values.
 	switch {
+	case s.publication != nil:
+		raw, _ := json.Marshal(s.publication)
+		return raw
 	case s.agent != nil:
 		body := struct {
 			companyAgentConfig
@@ -190,7 +200,9 @@ func (s releaseSettings) json() json.RawMessage {
 	}
 }
 
-func (s releaseSettings) deleted() bool { return s.agent == nil && s.assignment == nil }
+func (s releaseSettings) deleted() bool {
+	return s.agent == nil && s.assignment == nil && s.publication == nil
+}
 
 func (s releaseSettings) delegated() bool {
 	return s.assignment != nil && s.assignment.AllowProjectCustomization
@@ -477,6 +489,9 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 }
 
 func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after releaseSettings) (ReleasePreflight, []byte, error) {
+	if d.Target.AgentID == workbenchPublicationSubject {
+		return op.computeWorkbenchPublicationPreflight(d, before, after)
+	}
 	out := ReleasePreflight{
 		DraftID: d.DraftID, DraftVersion: d.DraftVersion, BaseRevision: d.BaseRevision, AuthorID: d.AuthorID,
 		ChangeReasonCode: d.ChangeReasonCode, At: op.now, AffectedWorkspaces: []Scope{}, WorkspaceChecks: []releaseWorkspaceCheck{},

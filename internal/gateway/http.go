@@ -142,6 +142,7 @@ func (g *Gateway) routes() {
 	g.workbenchProviderRoutes()
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
+	g.workbenchPublicationRoutes()
 	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
 	g.evaluationRoutes()
 	g.taskRoutes()

@@ -59,23 +59,26 @@ type evaluationMoney struct {
 }
 
 type evaluationDefinition struct {
-	Target        ReleaseTarget     `json:"target"`
-	SuiteID       string            `json:"suite_id"`
-	SuiteRevision int64             `json:"suite_revision"`
-	CaseCount     int               `json:"case_count"`
-	PolicyVersion int64             `json:"policy_version"`
-	Baseline      evaluationBinding `json:"baseline"`
-	Candidate     evaluationBinding `json:"candidate"`
-	EstimatedCost []evaluationMoney `json:"estimated_cost"`
-	CostCeiling   []evaluationMoney `json:"cost_ceiling"`
+	Target          ReleaseTarget     `json:"target"`
+	WorkbenchTarget *WorkbenchTarget  `json:"workbench_target,omitempty"`
+	SuiteID         string            `json:"suite_id"`
+	SuiteRevision   int64             `json:"suite_revision"`
+	CaseCount       int               `json:"case_count"`
+	PolicyVersion   int64             `json:"policy_version"`
+	Baseline        evaluationBinding `json:"baseline"`
+	Candidate       evaluationBinding `json:"candidate"`
+	EstimatedCost   []evaluationMoney `json:"estimated_cost"`
+	CostCeiling     []evaluationMoney `json:"cost_ceiling"`
 }
 
 type evaluationExecution struct {
-	Cases             []evaluationCase
-	Agents            [2]CompanyAgent
-	Prices            [2]modelPrice
-	ResourceManifests [2]*agentresources.Manifest        `json:",omitempty"`
-	ResourcePolicies  *[2]*agentresources.PolicySnapshot `json:",omitempty"`
+	Cases              []evaluationCase
+	Agents             [2]CompanyAgent
+	Prices             [2]modelPrice
+	ResourceManifests  [2]*agentresources.Manifest        `json:",omitempty"`
+	ResourcePolicies   *[2]*agentresources.PolicySnapshot `json:",omitempty"`
+	WorkbenchPins      []agentresources.Ref               `json:",omitempty"`
+	DomainInstructions *[2]string                         `json:",omitempty"`
 }
 
 type evaluationPlan struct {
@@ -86,11 +89,12 @@ type evaluationPlan struct {
 func (p evaluationPlan) fingerprint() []byte { return jsonHash(p) }
 
 type evaluationTicket struct {
-	Target      ReleaseTarget
-	Actor       string
-	ExpiresAt   time.Time
-	Request     evaluationRequest
-	Fingerprint []byte
+	Target          ReleaseTarget
+	Actor           string
+	ExpiresAt       time.Time
+	Request         evaluationRequest
+	Fingerprint     []byte
+	WorkbenchTarget *WorkbenchTarget `json:",omitempty"`
 }
 
 func evaluationSuiteKey(id string, revision int64) string {
@@ -131,7 +135,7 @@ func (op *operation) evaluationAgent(agentID string, v evaluationVersion) (*Comp
 	return out.agent, nil
 }
 
-func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequest) (evaluationPlan, error) {
+func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequest, workbenchTarget *WorkbenchTarget) (evaluationPlan, error) {
 	var plan evaluationPlan
 	if request.SuiteRevision < 1 || !request.Baseline.valid() || !request.Candidate.valid() ||
 		request.Baseline == request.Candidate {
@@ -161,22 +165,21 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	}
 	def := &plan.Definition
 	def.Target, def.SuiteID, def.SuiteRevision = target, suite.ID, suite.Revision
+	def.WorkbenchTarget = workbenchTarget
 	def.PolicyVersion, def.CaseCount = project.PolicyVersion, len(suite.Cases)
 	plan.Execution.Cases = suite.Cases
 	estimate, ceiling := map[string]*big.Int{}, map[string]*big.Int{}
 	for side, ref := range []evaluationVersion{request.Baseline, request.Candidate} {
-		agent, err := op.evaluationAgent(target.AgentID, ref)
+		agent, snapshot, err := op.evaluationSide(target, project, workbenchTarget, ref)
 		if err != nil {
 			return plan, err
 		}
-		if !agent.allowedBy(project.Policy) {
-			return plan, errPolicy
-		}
-		snapshot, err := op.snapshotCompanyAgent(project, WorkspaceAgentAssignment{
-			ProjectID: project.ID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID, Agent: *agent,
-		})
-		if err != nil {
-			return plan, err
+		plan.Execution.WorkbenchPins = append(plan.Execution.WorkbenchPins, snapshot.WorkbenchResourcePins...)
+		if snapshot.DomainInstructions != "" {
+			if plan.Execution.DomainInstructions == nil {
+				plan.Execution.DomainInstructions = new([2]string)
+			}
+			plan.Execution.DomainInstructions[side] = snapshot.DomainInstructions
 		}
 		policyManifest, err := checkAgentResourcePolicyEvaluationRuntime(snapshot.ResourcePolicy, snapshot.Resources)
 		if err != nil {
@@ -213,7 +216,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		perRequest := price.cost(price.InputTokens, price.OutputTokens)
 		for _, test := range suite.Cases {
-			initial, _, err := evaluationChat(test, *agent, manifest, policyManifest)
+			initial, _, err := evaluationChat(test, *agent, manifest, policyManifest, snapshot.DomainInstructions)
 			if err != nil {
 				return plan, err
 			}
@@ -239,9 +242,65 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	return plan, nil
 }
 
+func (op *operation) evaluationSide(target ReleaseTarget, project Project, workbench *WorkbenchTarget,
+	ref evaluationVersion) (*CompanyAgent, CompanyAgentSnapshot, error) {
+	if workbench != nil {
+		return op.workbenchEvaluationSide(target, project, *workbench, ref)
+	}
+	agent, err := op.evaluationAgent(target.AgentID, ref)
+	if err != nil {
+		return nil, CompanyAgentSnapshot{}, err
+	}
+	if !agent.allowedBy(project.Policy) {
+		return nil, CompanyAgentSnapshot{}, errPolicy
+	}
+	snapshot, err := op.snapshotCompanyAgent(project, WorkspaceAgentAssignment{
+		ProjectID: project.ID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID, Agent: *agent,
+	})
+	return agent, snapshot, err
+}
+
+func (op *operation) workbenchEvaluationSide(target ReleaseTarget, project Project, workbench WorkbenchTarget,
+	ref evaluationVersion) (*CompanyAgent, CompanyAgentSnapshot, error) {
+	empty := CompanyAgentSnapshot{}
+	var raw []byte
+	if ref.Revision > 0 {
+		if err := op.row(`SELECT settings FROM gateway_release_revisions WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND revision=$4`,
+			target.ProjectID, target.WorkspaceID, workbenchPublicationSubject, ref.Revision).Scan(&raw); err != nil {
+			return nil, empty, missing(err)
+		}
+	} else {
+		d, err := scanReleaseDraft(op.row("SELECT "+releaseDraftFields+releaseDraftData+" AND d.id=$4",
+			target.ProjectID, target.WorkspaceID, workbenchPublicationSubject, ref.DraftID))
+		if err != nil {
+			return nil, empty, err
+		}
+		if d.DraftVersion != ref.DraftVersion || d.PublishedRevision != 0 {
+			return nil, empty, errReleaseDraftVersion
+		}
+		raw = d.Settings
+	}
+	settings, err := decodeWorkbenchPublication(raw)
+	if err != nil {
+		return nil, empty, err
+	}
+	config, err := op.workbenchConfiguration(project, target.Scope, settings, ref.Revision, workbench, target.AgentID, time.Time{})
+	if err != nil {
+		return nil, empty, err
+	}
+	s := config.Snapshot
+	if s.ModelRoute != routeGateway || s.ModelRequests < 1 || s.ModelRequests > evaluationMaxRounds {
+		return nil, empty, errEvaluationRoute
+	}
+	return &CompanyAgent{ID: s.AgentID, Revision: s.AgentRevision, companyAgentConfig: companyAgentConfig{
+		Enabled: true, Capability: s.Capability, ModelID: s.ModelID, ModelRoute: s.ModelRoute,
+		ModelRequests: s.ModelRequests, Tools: s.Tools, Harness: s.Harness, Skills: s.Skills, Pricing: s.Pricing,
+	}}, s, nil
+}
+
 func evaluationChat(test evaluationCase, agent CompanyAgent, manifest *agentresources.Manifest,
-	policy *agentresources.PolicyManifest) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
-	input := agentchat.Input{Input: test.Input, Skills: agent.Skills}
+	policy *agentresources.PolicyManifest, domainInstructions string) (agentchat.Request, map[string]agentchat.ToolHandler, error) {
+	input := agentchat.Input{Input: test.Input, Skills: agent.Skills, DomainInstructions: domainInstructions}
 	var request agentchat.Request
 	var err error
 	if policy == nil {
@@ -336,7 +395,7 @@ func (op *operation) acceptEvaluation(ticket evaluationTicket, hash []byte) (rep
 	if !ticket.ExpiresAt.After(op.now) {
 		return reply{}, errEvaluationQuote
 	}
-	plan, err := op.planEvaluation(ticket.Target, ticket.Request)
+	plan, err := op.planEvaluation(ticket.Target, ticket.Request, ticket.WorkbenchTarget)
 	if err != nil {
 		var fault *apiError
 		if errors.As(err, &fault) {
