@@ -3938,7 +3938,7 @@
         "operationId": "callModel",
         "description": "限綁定 gateway 路由的受管 attempt。依 attempt 與 request_id 去重，每個邏輯請求占一個模型請求額度。每次核准路由嘗試獨立預留與結算。只有已證明未送出時才在總時限內繼續核准備援。可能已送出的請求保留原預留待對帳。供應商呼叫拒絕重新導向。工具執行須透過工具授權流程。",
         "security": [
-          {}
+          {"NodeBearer": []}
         ],
         "requestBody": {
           "required": true,
@@ -4373,6 +4373,355 @@
         }
       }
     },
+    "/v1/admin/workbench/role-assignments": {
+      "get": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "列出工作台角色指派",
+        "operationId": "listWorkbenchRoleAssignments",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchAssignments"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/role-assignments/{assignment_id}": {
+      "put": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "建立或恢復角色指派",
+        "operationId": "putWorkbenchRoleAssignment",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "description": "使用已知 actor ID、目前 OIDC issuer 的 subject 或已簽章群組 ID。相同內容重試安全。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutWorkbenchAssignment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchAssignment"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchAssignment"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/role-assignments/{assignment_id}/revoke": {
+      "post": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "撤銷角色指派",
+        "operationId": "revokeWorkbenchRoleAssignment",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchRevocationReason"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已撤銷。"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/actors/{actor_id}/role-assignments/{assignment_id}/revocation": {
+      "put": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "對具名 actor 撤銷或恢復單一群組指派",
+        "operationId": "setWorkbenchActorAssignmentRevocation",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          },
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkbenchActorRevocation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "撤權狀態已儲存。"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "既有指派內容不同、最後一位有效管理者或 OIDC 尚未設定。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/effective-permissions": {
+      "get": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "查驗目前身分的有效權限",
+        "operationId": "getWorkbenchEffectivePermission",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "description": "依 canonical Workspace 與 Project 驗權。可由 project_id 推得父 Workspace。403 表示缺少動作授權，404 表示目標不在有效範圍。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkbenchDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/session": {
       "parameters": [
         {
@@ -4440,9 +4789,9 @@
         "summary": "查詢目前管理身分",
         "operationId": "getAdminSession",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []},
+          {"ProjectAdminBearer": []}
         ],
         "responses": {
           "200": {
@@ -10186,8 +10535,8 @@
         "summary": "列出 Project 的受管模型",
         "operationId": "listModels",
         "security": [
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
         ],
         "responses": {
           "200": {
@@ -10243,8 +10592,8 @@
         "operationId": "putModel",
         "description": "模型依 routes 授權 Gateway 轉送或節點直連。選用 fallback 限同 Project、模型版本、出口、相容能力及資料區域的管理者核准目標。更新啟用新版本，使用舊版本的執行中 attempt 會進入取消與回收。條件式建立成功也回 200。",
         "security": [
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
         ],
         "parameters": [
           {
@@ -11169,11 +11518,13 @@
         "operationId": "getAdminStatistics",
         "description": "平台與 Project 管理者依有效 Workspace／Project grant 查詢。預設最近七個完整 UTC 日。自訂 from 和 before 須成對，區間最長 90 日，不超過觀測時間，精確到微秒。前期緊鄰且等長。任務依建立時間，成本依帳務時間。幣別只篩選成本及預算。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []},
+          {"ProjectAdminBearer": []}
         ],
         "parameters": [
+          {"name": "workbench_workspace_id", "in": "query", "description": "工作台 Workspace。可與 workbench_project_id 一起使用。", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"name": "workbench_project_id", "in": "query", "description": "工作台 Project。父 Workspace 由 Gateway 驗證。", "schema": {"$ref": "#/components/schemas/Identifier"}},
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -11273,11 +11624,13 @@
         "operationId": "listCosts",
         "description": "先按有效 Project／Workspace 授權過濾明細與彙總。Project 警示僅供具整個 Project 授權的管理者讀取。預設取 UTC 當月。Agent、來源與時間基準篩選適用於明細與彙總。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []},
+          {"ProjectAdminBearer": []}
         ],
         "parameters": [
+          {"name": "workbench_workspace_id", "in": "query", "description": "工作台 Workspace。可與 workbench_project_id 一起使用。", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"name": "workbench_project_id", "in": "query", "description": "工作台 Project。父 Workspace 由 Gateway 驗證。", "schema": {"$ref": "#/components/schemas/Identifier"}},
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -11933,11 +12286,13 @@
         "operationId": "listEnterpriseAuditEvents",
         "description": "稽核及授權管理者可讀。依目前授權與查詢條件在資料庫篩選，按 at、event_id 遞減分頁。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []},
+          {"ProjectAdminBearer": []}
         ],
         "parameters": [
+          {"name": "workbench_workspace_id", "in": "query", "description": "工作台 Workspace。可與 workbench_project_id 一起使用。", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"name": "workbench_project_id", "in": "query", "description": "工作台 Project。父 Workspace 由 Gateway 驗證。", "schema": {"$ref": "#/components/schemas/Identifier"}},
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -12079,9 +12434,8 @@
         "operationId": "createAuditCheckpoint",
         "description": "須具所選 scope 的稽核讀取及 audit.export。以固定 scope 和 query 從仍可取得的外送邊界開始。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
         ],
         "requestBody": {
           "required": true,
@@ -12152,9 +12506,8 @@
         "operationId": "getAuditDelivery",
         "description": "每次驗證目前對 checkpoint scope 的匯出權。持久確認前重送同一批事件，接收端用 event_id 去重。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
         ],
         "parameters": [
           {
@@ -12238,9 +12591,8 @@
         "operationId": "acknowledgeAuditDelivery",
         "description": "下游持久寫入後提交 delivery_cursor。對目前已確認的 cursor 重送 ACK 會成功。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []}
         ],
         "requestBody": {
           "required": true,
@@ -12377,9 +12729,9 @@
         "operationId": "listAuditEvents",
         "description": "以 ID 遞增回傳稽核事件，保留範圍識別碼與結果碼。",
         "security": [
-          {},
-          {},
-          {}
+          {"PlatformAdminBearer": []},
+          {"AdminSessionCookie": []},
+          {"ProjectAdminBearer": []}
         ],
         "parameters": [
           {
@@ -18269,6 +18621,7 @@
           "not_found",
           "idempotency_conflict",
           "invalid_state",
+          "last_superadmin",
           "stale_lease",
           "version_conflict",
           "capacity_exhausted",
@@ -19533,6 +19886,7 @@
         "additionalProperties": false,
         "required": ["entries", "totals", "budgets", "from", "before"],
         "properties": {
+          "workbench_scope": {"$ref": "#/components/schemas/WorkbenchScope"},
           "entries": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostEntry"}},
           "totals": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostTotal"}},
           "budgets": {"type": "array", "items": {"$ref": "#/components/schemas/AdminCostBudgetAlert"}},
@@ -19546,6 +19900,7 @@
         "additionalProperties": false,
         "required": ["scope", "time_zone", "observed_at", "available_groupings", "current", "previous", "by_day", "by_agent", "budgets"],
         "properties": {
+          "workbench_scope": {"$ref": "#/components/schemas/WorkbenchScope"},
           "scope": {"$ref": "#/components/schemas/AdminScope", "description": "請求的範圍篩選。空物件查詢所有有效管理 grant 所涵蓋的資料。"},
           "agent_id": {"anyOf": [{"$ref": "#/components/schemas/Identifier"}, {"const": ""}]},
           "currency": {"$ref": "#/components/schemas/CostCurrency"},
@@ -20239,11 +20594,332 @@
           "grants": {"type": "array", "items": {"$ref": "#/components/schemas/AdminGrant"}}
         }
       },
+      "WorkbenchScope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "WorkbenchAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "role",
+          "scope",
+          "revision"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "superadmin",
+              "ai manager",
+              "workspace admin",
+              "workspace manager",
+              "business manager",
+              "audit"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WorkbenchScope"
+          },
+          "actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "group_id": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "issuer": {
+            "type": "string",
+            "format": "uri"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "const": "audit.export"
+            },
+            "maxItems": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revoked_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "WorkbenchAssignments": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assignments"
+        ],
+        "properties": {
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkbenchAssignment"
+            }
+          }
+        }
+      },
+      "PutWorkbenchAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "scope",
+          "reason"
+        ],
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "superadmin",
+              "ai manager",
+              "workspace admin",
+              "workspace manager",
+              "business manager",
+              "audit"
+            ]
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WorkbenchScope"
+          },
+          "actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "group_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "const": "audit.export"
+            },
+            "maxItems": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "actor_id"
+            ]
+          },
+          {
+            "required": [
+              "subject"
+            ]
+          },
+          {
+            "required": [
+              "group_id"
+            ]
+          }
+        ]
+      },
+      "WorkbenchRevocationReason": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
+      },
+      "WorkbenchActorRevocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason",
+          "revoked"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "revoked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WorkbenchDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action",
+          "scope",
+          "assignment_ids",
+          "reason_code"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/WorkbenchScope"
+          },
+          "assignment_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          "reason_code": {
+            "enum": [
+              "role_assignment",
+              "legacy_global_grant"
+            ]
+          }
+        }
+      },
+      "WorkbenchSession": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "assignments",
+          "workspaces"
+        ],
+        "properties": {
+          "assignments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "role",
+                "scope",
+                "revision",
+                "actions"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "superadmin",
+                    "ai manager",
+                    "workspace admin",
+                    "workspace manager",
+                    "business manager",
+                    "audit"
+                  ]
+                },
+                "scope": {
+                  "$ref": "#/components/schemas/WorkbenchScope"
+                },
+                "actor_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "group_id": {
+                  "type": "string",
+                  "maxLength": 512
+                },
+                "issuer": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "permissions": {
+                  "type": "array",
+                  "items": {
+                    "const": "audit.export"
+                  },
+                  "maxItems": 1
+                },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "revoked_at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                },
+                "actions": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                }
+              }
+            }
+          },
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "project_ids",
+                "legacy_scopes"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "project_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                },
+                "legacy_scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["project_id", "legacy_scope"],
+                    "properties": {
+                      "project_id": {"$ref": "#/components/schemas/Identifier"},
+                      "legacy_scope": {"$ref": "#/components/schemas/AdminScope"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "AdminSession": {
         "type": "object",
         "additionalProperties": false,
         "required": ["role", "actor", "grants"],
         "properties": {
+          "workbench": {"$ref": "#/components/schemas/WorkbenchSession"},
           "role": {"$ref": "#/components/schemas/AdminRole"},
           "actor": {"$ref": "#/components/schemas/AdminActor"},
           "grants": {"type": "array", "items": {"$ref": "#/components/schemas/AdminGrant"}}
@@ -21845,6 +22521,7 @@
           "scope"
         ],
         "properties": {
+          "workbench_scope": {"$ref": "#/components/schemas/WorkbenchScope"},
           "schema_version": {
             "type": "integer",
             "const": 1
@@ -22067,8 +22744,9 @@
       "CreateAuditCheckpoint": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["scope"],
+        "oneOf": [{"required": ["scope"]}, {"required": ["workbench_scope"]}],
         "properties": {
+          "workbench_scope": {"$ref": "#/components/schemas/WorkbenchScope"},
           "scope": {"$ref": "#/components/schemas/AdminScope"},
           "query": {
             "type": "object",
@@ -22094,8 +22772,10 @@
       "AuditCheckpoint": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["checkpoint_id","scope","cursor"],
+        "required": ["checkpoint_id","cursor"],
+        "oneOf": [{"required": ["scope"]}, {"required": ["workbench_scope"]}],
         "properties": {
+          "workbench_scope": {"$ref": "#/components/schemas/WorkbenchScope"},
           "checkpoint_id": {"$ref": "#/components/schemas/Identifier"},
           "scope": {"$ref": "#/components/schemas/AdminScope"},
           "cursor": {"$ref": "#/components/schemas/TaskCursor"}

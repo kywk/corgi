@@ -58,17 +58,20 @@ type reply struct {
 func respond(status int, body any) reply { return reply{status: status, body: body} }
 
 type operation struct {
-	ctx       context.Context
-	tx        *sql.Tx
-	now       time.Time
-	request   *http.Request
-	gateway   *Gateway
-	host      principal
-	actor     principal
-	gate      Role
-	event     AuditEvent
-	taskEvent taskEventDetails
-	metrics   transactionMetrics
+	ctx                  context.Context
+	tx                   *sql.Tx
+	now                  time.Time
+	request              *http.Request
+	gateway              *Gateway
+	host                 principal
+	actor                principal
+	gate                 Role
+	workbenchAccess      workbenchRouteAccess
+	workbenchGrants      []Grant
+	workbenchReportScope *workbenchScope
+	event                AuditEvent
+	taskEvent            taskEventDetails
+	metrics              transactionMetrics
 }
 
 type endpoint func(*operation) (reply, error)
@@ -134,10 +137,11 @@ func (g *Gateway) routes() {
 	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
 	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
+	g.workbenchRoutes()
 	g.projectRoutes()
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
 	g.evaluationRoutes()
 	g.taskRoutes()
 	g.route("GET /v1/tasks/{id}/result", RoleProject, "", getVerifiedTaskResult)
@@ -155,9 +159,9 @@ func (g *Gateway) routes() {
 	}
 }
 
-func (g *Gateway) route(pattern string, role Role, action string, handle endpoint) {
+func (g *Gateway) route(pattern string, role Role, action string, handle endpoint, workbench ...workbenchRouteAccess) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-		return g.execute(r, role, action, handle)
+		return g.execute(r, role, action, handle, workbench...)
 	}))
 }
 
@@ -197,7 +201,7 @@ func canceledRequest(ctx context.Context, err error) bool {
 	return errors.As(err, &queryErr) && queryErr.Code.Name() == "query_canceled"
 }
 
-func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint) (reply, error) {
+func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint, workbench ...workbenchRouteAccess) (reply, error) {
 	ctx := r.Context()
 	host, err := g.hostIdentity(r, role)
 	if err != nil {
@@ -209,6 +213,9 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host, gate: role}
+	if len(workbench) != 0 {
+		op.workbenchAccess = workbench[0]
+	}
 	if role != "" {
 		op.actor, err = op.authenticate(role)
 		if err != nil {

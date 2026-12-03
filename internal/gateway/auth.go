@@ -21,10 +21,11 @@ const (
 type principal struct {
 	Identity
 	AdminIdentity
-	keyID        string
-	nodeID       string
-	credentialID string
-	sessionHash  []byte
+	workbenchAssignments []workbenchAssignment
+	keyID                string
+	nodeID               string
+	credentialID         string
+	sessionHash          []byte
 }
 
 func (g *Gateway) hostIdentity(r *http.Request, required Role) (principal, error) {
@@ -110,8 +111,13 @@ func (op *operation) authenticate(required Role) (principal, error) {
 	}
 	if admin {
 		op.actor = actor
+		op.workbenchGrants, err = op.workbenchLegacyGrants(op.workbenchAccess, r.PathValue("project_id"))
+		if err != nil {
+			return principal{}, err
+		}
 		grants := op.adminGrants("")
-		if len(grants) == 0 && !(required == adminSession && r.Method == http.MethodDelete && actor.sessionHash != nil) {
+		validSession := required == adminSession && (len(actor.workbenchAssignments) != 0 || r.Method == http.MethodDelete && actor.sessionHash != nil)
+		if len(grants) == 0 && !validSession && !op.hasWorkbenchRouteAction() {
 			return principal{}, errForbidden
 		}
 		actor.Role = firstAdminRole(grants)
@@ -218,6 +224,10 @@ func (op *operation) sessionActor(token string) (principal, error) {
 			return principal{}, err
 		}
 		actor.AdminIdentity = AdminIdentity{Actor{Kind: "human", ID: actorID, Role: firstAdminRole(grants)}, grants}
+		actor.workbenchAssignments, err = op.currentWorkbenchAssignments(actorID, groups, true)
+		if err != nil {
+			return principal{}, err
+		}
 	} else {
 		if !op.gateway.configuredCredential(bootstrapHash, source) {
 			return principal{}, errUnauthenticated
@@ -334,6 +344,7 @@ func login(op *operation) (reply, error) {
 type adminSessionView struct {
 	Role Role `json:"role"`
 	AdminIdentity
+	Workbench *workbenchSessionView `json:"workbench,omitempty"`
 }
 
 func sessionView(actor principal) adminSessionView {
@@ -341,11 +352,21 @@ func sessionView(actor principal) adminSessionView {
 	if identity.Grants == nil {
 		identity.Grants = []Grant{}
 	}
-	return adminSessionView{actor.Role, identity}
+	role := firstAdminRole(identity.Grants)
+	if role == "" {
+		role = workbenchSessionRole(actor.workbenchAssignments)
+		identity.Actor.Role = role
+	}
+	return adminSessionView{Role: role, AdminIdentity: identity}
 }
 
 func session(op *operation) (reply, error) {
-	return respond(200, sessionView(op.actor)), nil
+	view := sessionView(op.actor)
+	var err error
+	if op.gateway.workbenchScopes || len(op.actor.workbenchAssignments) != 0 {
+		view.Workbench, err = op.workbenchSession()
+	}
+	return respond(200, view), err
 }
 
 func logout(op *operation) (reply, error) {
