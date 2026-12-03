@@ -46,7 +46,7 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
 
 目前生效的政策與緊急封鎖在解析時檢查。明確掛載的封鎖引用會限制該路徑，即使其內容因 Agent 優先序而未載入。封鎖回 `409 resource_policy_emergency_disabled`，撤銷固定版回 `409 resource_revoked`。封鎖可透過既有資源政策草稿、第二位具名覆核與發布解除；解除後的新工作恢復。已被圍阻的排隊工作、租約與結果沿用既有防護。移除清冊目標或 Group 成員會阻擋後續嘗試。公司的停止服務、分配解除與 Workspace 停用也會限制後續解析。
 
-同一對映範圍內，v1 `/v1/tasks` 與 A2A 的舊直接呼叫會套用目前清冊中同名直接目標的資源封鎖。v1 任務仍存舊入口解析的快照，保留既有冪等與結算行為。共用的版本撤銷與緊急政策繼續約束實際載入該資源的舊任務。
+同一對映範圍內，v1 `/v1/tasks` 與 A2A 的直接呼叫會套用目前清冊中同名直接目標的資源封鎖。v1 的執行與結算使用送件時由舊入口解析的任務快照，冪等重送使用原任務。共用的版本撤銷與緊急政策同時約束實際載入該資源的 v1 任務。
 
 ## PW06 調度介面
 
@@ -60,3 +60,5 @@ PW07 對應 PW-01、PW-04 與 PW-07。Migration 031 以 PW02 確認的 Workspace
 `P/agents/{agent_id}/evaluation` 沿用 `suite`、`quotes`、`runs` 與 `runs/{run_id}`。Agent 是用來比較的實際成員。報價附 `workbench_target:{type,id}`，`baseline`、`candidate` 各用 `{revision}` 或 `{draft_id,draft_version}` 指向 Project 清冊，兩側都須包含該路徑與成員。案例與報價沿用具名授權、合成或已核准去識別資料、工具替身、費率及成本上限。已封鎖資源會阻擋報價或後續試跑。既有內建試跑支援文字層，套件及需要進階執行環境的政策回傳執行環境不可用的原因。 [Agent 版本試跑](http-v1.md#agent-版本試跑)
 
 `AdminConfig.EvaluationScopes` 使用 PW02 對映後的既有 scope，並各自配置隔離模型帳號。Workbench 與公司版試跑使用同範圍及 Agent 的案例集，Workbench 執行紀錄以 `workbench_target` 識別，歷史由對應入口讀取。報價綁操作者、版本與執行定義。更新候選草稿須重新報價。試跑記錄 `execution_kind: "evaluation"`，費用寫入隔離試跑紀錄。
+
+在設定專用 PostgreSQL 的 `GATEWAY_TEST_DATABASE_URL` 後，使用 `go test -race -count=1 ./internal/gateway -run 'TestPostgresPW07'` 重跑 migration、發布競爭、封鎖解除、跨範圍拒絕與實際隔離試跑。
