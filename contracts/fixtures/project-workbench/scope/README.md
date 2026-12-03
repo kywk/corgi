@@ -15,4 +15,4 @@ python3 -B contracts/fixtures/project-workbench/scope/verify.py -v
 
 `key_id` 是測試資料的憑證參照，`user_id` 代表宿主已驗證並傳給 Gateway 的身分。`proposed_submits`、`proposed_task_reads` 是供 PW02、PW06 討論的新版範圍案例。新版直呼樣本以同一業務請求取回既有工作，Group 樣本有自己的請求鍵。端點、型別與狀態碼由 PM 再凍結。把含 `target` 的 body 送到現行 v1 會得到 `400 invalid_request`。
 
-重播驗證成對識別、原始資料、授權集合、帳本勾稽和已發布的契約形狀。Gateway、PostgreSQL 遷移、宿主 smoke 及切回演練仍需在隔離環境執行。對應測試及各宿主證據見 [PW01 交接](../../../../pw01-scope.md)。
+重播驗證成對識別、原始資料、授權集合、帳本勾稽和已發布的契約形狀。Gateway、PostgreSQL 遷移、宿主 smoke 及切回演練仍需在隔離環境執行。對應測試及各宿主證據見 [PW01 交接](../../../../docs/requirements/project-workbench/integration.md#pw01-範圍與宿主相容交接)。
