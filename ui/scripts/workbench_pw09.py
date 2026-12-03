@@ -46,6 +46,18 @@ TASK = {
     "agent_id": "summary", "target": {"type": "group", "id": "chain"}, "effective_agent_id": "backup",
     "execution_kind": "production", "status": "failed", "reason_code": "execution_failed",
     "publication_revision": 3, "created_at": WHEN, "updated_at": WHEN, "policy_version": 2,
+    "workflow_run_id": "workflow-notes", "workflow_step": 1,
+}
+WORKFLOW = {
+    "run_id": "workflow-notes", "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+    "workflow_id": "summary", "workflow_version": 1, "parent_task_id": "task-notes", "policy_version": 2,
+    "status": "waiting_approval", "approval": {"status": "waiting", "version": 1, "deadline": WHEN},
+    "steps": [
+        {"step": 1, "agent_id": "summary", "agent_revision": 1, "assignment_revision": 2,
+         "status": "succeeded", "task_id": "task-notes", "attempt_id": "attempt-backup"},
+        {"step": 2, "agent_id": "handoff", "agent_revision": 1, "assignment_revision": 1, "status": "undispatched"},
+    ],
+    "reconciliation": "not_dispatched", "created_at": WHEN, "updated_at": WHEN,
 }
 TRACE = {
     "task": TASK, "config": {"agent_revision": 1, "assignment_revision": 2}, "events": [],
@@ -55,6 +67,7 @@ TRACE = {
          "model_route": "gateway", "outcome": "failed", "reason_code": "not_sent"},
         {"attempt_id": "attempt-backup", "node_id": "worker", "lease_version": 2, "expires_at": WHEN,
          "effective_agent_id": "backup", "provider_id": "boreal", "model_id": "summary-v1", "model_route": "gateway",
+         "pending_reconciliation": True,
          "snapshot": {"publication_revision": 3, "agent_revision": 1, "assignment_revision": 2, "policy_version": 2,
                       "agent_resources": {"manifest_sha256": "d" * 64, "entries": [
                           {"kind": "skill", "source": "workbench_group_shared", "trust": "project", "required": False,
@@ -145,6 +158,9 @@ class Contract:
             respond({"tasks": [TASK]})
         elif path == "/tasks/task-notes/diagnostics":
             respond(TRACE)
+        elif path == "/workflow-runs/workflow-notes":
+            assert query.get("workbench_project_id") == ["pr-notes"]
+            respond(WORKFLOW)
         elif path == "/workbench/role-assignments":
             respond({"assignments": [*read_assignments("pw01-owner"), *read_assignments("pw01-admin")]})
         elif path == "/workbench/providers":
@@ -199,11 +215,14 @@ class Contract:
         elif path == "/agent-resources/history-skill":
             respond({"resource_id": "history-skill", "kind": "skill", "scope": "platform", "status": "active",
                      "latest_revision": 2, "created_at": WHEN, **RESOURCE_SETTINGS})
-        elif path == "/agent-resources/history-skill/versions/1":
-            respond({"resource_id": "history-skill", "revision": 1, "previous_revision": 0, "draft_version": 1,
-                     "status": "published", "author": session["actor"], "published_by": session["actor"], "published_at": WHEN,
-                     "change_reason_code": "release", "text_sha256": "e" * 64, "text_size_bytes": 5,
-                     "settings": RESOURCE_SETTINGS, **RESOURCE_SETTINGS})
+        elif path in ("/agent-resources/history-skill/versions", "/agent-resources/history-skill/versions/1"):
+            version = {"resource_id": "history-skill", "revision": 1, "previous_revision": 0, "draft_version": 1,
+                       "status": "published", "author": session["actor"], "published_by": session["actor"], "published_at": WHEN,
+                       "change_reason_code": "release", "text_sha256": "e" * 64, "text_size_bytes": 5,
+                       "settings": RESOURCE_SETTINGS, **RESOURCE_SETTINGS}
+            respond(version if path.endswith("/1") else {"versions": [version]})
+        elif path == "/agent-resources/history-skill/usage":
+            respond({"usage": [], "total": 0})
         elif path == "/agent-resources/history-skill/versions/1/attachments/" + "b" * 64:
             route.fulfill(body="guide", content_type="application/octet-stream")
         elif path == "/release-governance":
@@ -237,6 +256,10 @@ def test(page, contract, screenshots):
     expect(login).to_have_attribute("href", "./v1/admin/session/oidc?return_to=" + quote(deep, safe=""))
     if screenshots:
         page.screenshot(path=screenshots / "login-1440.png")
+    no_overflow(page, 390)
+    if screenshots:
+        page.screenshot(path=screenshots / "login-390.png")
+    no_overflow(page, 1440)
     login.click()
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
     checked(page, deep)
@@ -244,12 +267,18 @@ def test(page, contract, screenshots):
     expect(page.get_by_text("references/guide.md", exact=True)).to_be_visible()
     expect(page.get_by_text("SKILL.md", exact=True).last).to_be_visible()
     expect(page.get_by_text("boreal", exact=True)).to_be_visible()
+    expect(page.get_by_text("待對帳", exact=True)).to_be_visible()
     for width in (1440, 1280, 390, 1920):
         no_overflow(page, width)
     no_overflow(page, 390)
     if screenshots:
         page.screenshot(path=screenshots / "task-390.png", full_page=True)
     no_overflow(page, 1440)
+    page.get_by_role("link", name="查看工作流程（步驟 1）").click()
+    expect(page.get_by_role("heading", name="工作流程執行")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("heading", name="委派步驟")).to_be_visible()
+    expect(page.get_by_role("link", name="task-notes").first).to_have_attribute("href", deep)
 
     for actor, role in [("pw01-owner", "superadmin"), ("pw01-provider", "ai manager"), ("pw01-admin", "workspace admin"),
                         ("pw01-builder", "workspace manager"), ("pw01-finance", "business manager"), ("pw01-audit-only", "audit")]:
@@ -258,6 +287,10 @@ def test(page, contract, screenshots):
         expect(table.get_by_role("rowheader", name=ROLES[role][1])).to_be_visible()
     if screenshots:
         page.screenshot(path=screenshots / "identity-1440.png")
+    contract.revoked.add("finance")
+    navigate(page, contract, "pw01-builder", deep)
+    expect(page.get_by_role("heading", name="目前無法存取這個頁面")).to_be_visible()
+    contract.revoked.remove("finance")
 
     navigate(page, contract, "pw01-provider", "#providers?" + NOTES)
     expect(page.get_by_role("link", name="新增 Provider")).to_have_count(0)
@@ -314,7 +347,7 @@ def test(page, contract, screenshots):
     expect(page.get_by_role("button", name="建立目前條件的匯出")).to_have_count(0)
     page.goto(ORIGIN + "#audit?" + NOTES)
     page.get_by_role("button", name="建立目前條件的匯出").click()
-    expect(page.get_by_role("heading", name="稽核匯出")).to_be_visible()
+    expect(page.get_by_role("heading", level=1, name="稽核匯出")).to_be_visible()
     page.reload()
     with page.expect_download() as download:
         page.get_by_role("button", name="下載本批 JSON").click()
@@ -360,6 +393,7 @@ def main():
         browser = playwright.chromium.launch(executable_path=args.chromium_executable,
                                              args=["--single-process", "--no-zygote"] if args.single_process else [])
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
+        page.set_default_timeout(7000)
         page_errors = []
         page.on("pageerror", lambda error: page_errors.append(str(error)))
         contract = Contract()
