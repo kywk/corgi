@@ -3,6 +3,7 @@ package gateway
 import (
 	"testing"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/modelmeter"
 )
 
@@ -29,5 +30,29 @@ func TestWorkbenchRehearsalDelivery(t *testing.T) {
 				t.Fatalf("unexpected delivery evidence or fallback: %+v, %q", completion, injected)
 			}
 		})
+	}
+}
+
+func TestWorkbenchRehearsalSnapshotMetadata(t *testing.T) {
+	manifest := &agentresources.Manifest{Entries: []agentresources.Entry{{
+		Source: "workbench_group_shared", TextBody: "resource body",
+		Package: &agentresources.Package{Attachments: []agentresources.Attachment{{Path: "guide.md", AssetID: "asset-id"}}},
+	}}}
+	candidate := workbenchCandidate{
+		WorkbenchAttemptConfiguration: WorkbenchAttemptConfiguration{Snapshot: CompanyAgentSnapshot{
+			ModelID: "assist", AgentRevision: 2, AssignmentRevision: 3, PolicyVersion: 4, Resources: manifest,
+		}},
+		Model: workbenchDispatchModel{ProviderID: "provider", ModelID: "model", Version: 5},
+	}
+	snapshot := rehearsalSnapshot(candidate)
+	entry := snapshot.Resources.Entries[0]
+	if snapshot.ModelAlias != "assist" || snapshot.ModelID != "model" || snapshot.CompanyRevision != 2 ||
+		snapshot.AssignmentRevision != 3 || entry.Source != "workbench_group_shared" || entry.TextBody != "" ||
+		entry.Package.Attachments[0].AssetID != "" || entry.Package.Attachments[0].Path != "guide.md" {
+		t.Fatalf("unexpected metadata: %+v, %+v", snapshot, entry)
+	}
+	original := manifest.Entries[0]
+	if original.TextBody != "resource body" || original.Package.Attachments[0].AssetID != "asset-id" {
+		t.Fatal("rehearsal metadata mutated the resolved snapshot")
 	}
 }
