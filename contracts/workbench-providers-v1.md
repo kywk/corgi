@@ -15,7 +15,7 @@ Provider ID 為全域識別碼。模型以 `provider_id` 和 `model_id` 的組�
 
 未驗證回 `401 unauthenticated`，沒有動作權限回 `403 forbidden`，目標超出範圍或不存在回 `404 not_found`。建立 Provider 傳 `expected_version:0`，後續更新傳目前版本。已變更的版本或 Provider 種類回 `409 version_conflict`。管理者寫入時可設定 Bearer 憑證，傳空字串清除。端點變更時清除舊憑證，允許同時提交新憑證。所有回應只提供 `credential_configured`。Grant 寫入以 Workspace、Provider、操作者與 `granted`／`revoked` 留下稽核。
 
-PW03 整合前，Provider 路由需要全域 `platform_admin` grant。整合時沿用 `adminSession`，將 `authorizeProviderAction` 的判定交由 `authorizeWorkbench(action, workbenchScope{WorkspaceID: workspaceID})`，覆蓋 PW01 的角色與範圍案例。AI manager 可讀全域清冊並在獲准範圍變更 grant。Workspace 的 Agent 管理者可讀取該 Workspace 的可選模型。
+Provider 路由透過 Gateway session 逐次核對動作與 Workspace 範圍。AI manager 可讀全域清冊並在獲准範圍變更 grant。Workspace 的 Agent 管理者可讀取該 Workspace 的可選模型。
 
 ## 探索與同步
 

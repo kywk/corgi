@@ -76,26 +76,9 @@ func (g *Gateway) workbenchProviderRoutes() {
 	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/models", adminSession, "", listWorkbenchEligibleModels)
 }
 
-// Authorize these actions through the existing, global v1 platform grant until
-// the PW03 Workbench action gate is installed. Scoped legacy grants are not
-// interpreted as canonical Workspace grants.
 func (op *operation) authorizeProviderAction(action, workspaceID string) error {
-	if err := op.authorize(Scope{}, RolePlatformAdmin); err != nil {
-		return err
-	}
-	switch action {
-	case providerRead, providerSettingsWrite:
-		if workspaceID == "" {
-			return nil
-		}
-	case providerGrantWrite, providerBindingRead:
-		if !validID(workspaceID) {
-			return errNotFound
-		}
-		var id string
-		return missing(op.row(`SELECT id FROM gateway_workbench_workspaces WHERE id=$1`, workspaceID).Scan(&id))
-	}
-	return errForbidden
+	_, err := op.authorizeWorkbench(action, workbenchScope{WorkspaceID: workspaceID})
+	return err
 }
 
 const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,p.credential IS NOT NULL,p.version,
