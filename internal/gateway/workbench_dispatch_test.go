@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"testing"
 	"time"
@@ -83,11 +82,16 @@ func TestPW06TaskIntentMatchesLegacy(t *testing.T) {
 
 type pw06CandidateSource struct {
 	workbenchDispatchSource
-	revoked string
+	revoked    string
+	resolveErr error
 }
 
-func (s pw06CandidateSource) resolve(_ *operation, _ Scope, _ WorkbenchTaskTarget, member string, _ int64, _ time.Time) (CompanyAgentSnapshot, error) {
-	return CompanyAgentSnapshot{AgentID: member, ModelID: member, ModelRequests: 1, ModelRoute: routeGateway}, nil
+func (s pw06CandidateSource) resolve(_ *operation, _ Scope, target WorkbenchTaskTarget, member string, _ int64, _ time.Time) (WorkbenchAttemptConfiguration, error) {
+	if member == s.revoked && s.resolveErr != nil {
+		return WorkbenchAttemptConfiguration{}, s.resolveErr
+	}
+	return WorkbenchAttemptConfiguration{Target: WorkbenchTarget(target),
+		Snapshot: CompanyAgentSnapshot{AgentID: member, ModelID: member, ModelRequests: 1, ModelRoute: routeGateway}}, nil
 }
 
 func (s pw06CandidateSource) binding(_ *operation, _ Scope, _, model string) (workbenchDispatchModel, error) {
@@ -102,15 +106,27 @@ func TestPW06SelectAuthorizedCandidate(t *testing.T) {
 	direct := f.Proposal.Submissions["direct-not-sent"].Request.Target
 	group := f.Proposal.Submissions["group-after-revocation"].Request.Target
 	order := f.Proposal.Publication.Groups[group.ID].Agents
-	op := operation{ctx: context.Background(), gateway: &Gateway{workbenchDispatch: pw06CandidateSource{revoked: direct.ID}}}
 	scope := Scope{ProjectID: "project", WorkspaceID: "team"}
-	chosen, skipped, err := op.selectWorkbenchCandidate(scope, "legacy", group, 4, time.Time{}, order, 0)
-	if err != nil || chosen.Snapshot.AgentID != order[1] || chosen.index != 1 || len(skipped) != 1 ||
-		skipped[0] != (workbenchSkippedAgent{order[0], "policy_denied"}) {
-		t.Fatalf("chosen %+v, skipped %+v, error %v", chosen, skipped, err)
-	}
-	if _, _, err := op.selectWorkbenchCandidate(scope, "legacy", direct, 4, time.Time{}, []string{direct.ID}, 0); !errors.Is(err, errPolicy) {
-		t.Fatalf("direct target with a revoked binding: %v", err)
+	for _, tc := range []struct {
+		name       string
+		resolveErr error
+		wantCode   string
+	}{
+		{"provider grant", nil, "policy_denied"},
+		{"emergency disable", errResourcePolicyResolutionEmergency, "resource_policy_emergency_disabled"},
+		{"revoked inherited resource", referenceProblem(errResourceRevoked, "/agent_resources/required_skill_refs/0"), "resource_revoked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			op := operation{ctx: context.Background(), gateway: &Gateway{workbenchDispatch: pw06CandidateSource{revoked: direct.ID, resolveErr: tc.resolveErr}}}
+			chosen, skipped, err := op.selectWorkbenchCandidate(scope, "legacy", group, 0, time.Time{}, order, 0)
+			if err != nil || chosen.Snapshot.AgentID != order[1] || chosen.index != 1 || len(skipped) != 1 ||
+				skipped[0] != (workbenchSkippedAgent{order[0], tc.wantCode}) {
+				t.Fatalf("chosen %+v, skipped %+v, error %v", chosen, skipped, err)
+			}
+			if _, _, err := op.selectWorkbenchCandidate(scope, "legacy", direct, 0, time.Time{}, []string{direct.ID}, 0); err == nil || err.Error() != tc.wantCode {
+				t.Fatalf("direct target got error %v, want %s", err, tc.wantCode)
+			}
+		})
 	}
 }
 

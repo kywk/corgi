@@ -35,7 +35,8 @@ type workbenchDispatchModel struct {
 // The provider owner supplies a single composite binding and its live grant.
 type workbenchDispatchSource interface {
 	catalog(*operation, Scope) (int64, []workbenchTargetRoute, error)
-	resolve(*operation, Scope, WorkbenchTaskTarget, string, int64, time.Time) (CompanyAgentSnapshot, error)
+	// Resolve the latest publication with zero values, or the admitted revision and time of an existing task.
+	resolve(*operation, Scope, WorkbenchTaskTarget, string, int64, time.Time) (WorkbenchAttemptConfiguration, error)
 	binding(*operation, Scope, string, string) (workbenchDispatchModel, error)
 }
 
@@ -87,7 +88,7 @@ func listWorkbenchTargets(op *operation) (reply, error) {
 	targets := make([]workbenchTargetRoute, 0, len(routes))
 	for _, route := range routes {
 		_, _, err := op.selectWorkbenchCandidate(identity.Scope, legacy.ProjectID, route.WorkbenchTaskTarget,
-			revision, time.Time{}, route.Agents, 0)
+			0, time.Time{}, route.Agents, 0)
 		if err == nil {
 			targets = append(targets, route)
 		} else if !workbenchCandidateDenied(err) {
@@ -196,7 +197,7 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 	hash := workbenchSubmissionHash(identity.UserID, legacy.WorkspaceID, body)
 	existing, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
 	if err == nil {
-		if _, _, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, revision, time.Time{}, route.Agents, 0); err != nil {
+		if _, _, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, 0, time.Time{}, route.Agents, 0); err != nil {
 			return "", err
 		}
 		if !bytes.Equal(hash, existingHash) {
@@ -215,7 +216,7 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 	if err != nil {
 		return "", err
 	}
-	candidate, skipped, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, revision, time.Time{}, candidates, 0)
+	candidate, skipped, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, 0, time.Time{}, candidates, 0)
 	if err != nil {
 		return "", err
 	}
@@ -227,7 +228,7 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 		Input: body.Input, IdempotencyKey: body.IdempotencyKey}, candidate.Snapshot, identity.SourceKeyID, hash, nil); err != nil {
 		return "", err
 	}
-	if err := op.recordWorkbenchDispatch(id, identity.Scope, body.Target, revision, route.Strategy, candidates, candidate, skipped); err != nil {
+	if err := op.recordWorkbenchDispatch(id, identity.Scope, route.Strategy, candidates, candidate, skipped); err != nil {
 		return "", err
 	}
 	op.event.TaskID, op.event.AgentID = id, candidate.Snapshot.AgentID
@@ -250,9 +251,9 @@ func (op *operation) workbenchCandidateOrder(scope Scope, revision int64, route 
 }
 
 type workbenchCandidate struct {
-	index    int
-	Snapshot CompanyAgentSnapshot   `json:"agent_snapshot"`
-	Model    workbenchDispatchModel `json:"model"`
+	index int
+	WorkbenchAttemptConfiguration
+	Model workbenchDispatchModel
 }
 
 type workbenchSkippedAgent struct {
@@ -261,8 +262,16 @@ type workbenchSkippedAgent struct {
 }
 
 func workbenchCandidateDenied(err error) bool {
-	return errors.Is(err, errNotFound) || errors.Is(err, errPolicy) || errors.Is(err, errResourceRevoked) ||
-		errors.Is(err, errResourcePolicyEmergencyDisabled)
+	var fault *apiError
+	if !errors.As(err, &fault) {
+		return false
+	}
+	switch fault.Code {
+	case errNotFound.Code, errPolicy.Code, errResourceRevoked.Code, errResourcePolicyEmergencyDisabled.Code:
+		return true
+	default:
+		return false
+	}
 }
 
 func (op *operation) resolveWorkbenchCandidate(scope Scope, projectID string, target WorkbenchTaskTarget,
@@ -271,15 +280,16 @@ func (op *operation) resolveWorkbenchCandidate(scope Scope, projectID string, ta
 	if source == nil {
 		return workbenchCandidate{}, errWorkbenchDispatchUnavailable
 	}
-	snapshot, err := source.resolve(op, scope, target, agentID, revision, admitted)
+	config, err := source.resolve(op, scope, target, agentID, revision, admitted)
 	if err != nil {
 		return workbenchCandidate{}, err
 	}
+	snapshot := config.Snapshot
 	if snapshot.AgentID != agentID || snapshot.ModelRoute != routeGateway || snapshot.ModelID == "" || snapshot.ModelRequests < 1 {
 		return workbenchCandidate{}, errPolicy
 	}
 	model, err := source.binding(op, scope, projectID, snapshot.ModelID)
-	return workbenchCandidate{Snapshot: snapshot, Model: model}, err
+	return workbenchCandidate{WorkbenchAttemptConfiguration: config, Model: model}, err
 }
 
 func (op *operation) selectWorkbenchCandidate(scope Scope, projectID string, target WorkbenchTaskTarget,
