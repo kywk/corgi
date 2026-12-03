@@ -16641,6 +16641,9 @@
           },
           "503": {
             "$ref": "#/components/responses/WorkbenchDispatchUnavailable"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
           }
         }
       }
