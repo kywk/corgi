@@ -37,7 +37,11 @@ export function WorkbenchProjectPage({ request, route, scope, session, canReadTa
       grant.permissions?.includes('agent.evaluation.read') && grant.permissions?.includes('agent.evaluation.run'))));
 
   if (!scope.project_id) {
-    const workspaces = workspace ? [workspace] : session.workbench?.workspaces ?? [];
+    const workspaces = (workspace ? [workspace] : session.workbench?.workspaces ?? []).filter(item => {
+      const scope = { workspace_id: item.id };
+      return workbenchGlobalAdmin(session) || workbenchAction(session, 'release.publish', scope) ||
+        workbenchAction(session, 'settings.read', scope);
+    });
     return <>
       <PageHeader title="專案工作台" />
       <Panel title="可用 Project" flush>
@@ -72,7 +76,7 @@ export function WorkbenchProjectPage({ request, route, scope, session, canReadTa
     if (can('budget.write')) links.push({ label: 'Project 預算', href: adminHref('costs', { query: { project_id: legacy.project_id, view: 'budgets' } }) });
     if (can('harness.write') || can('skill.write')) links.push({ label: 'Harness 與 Skill', href: agentResourcesHref(legacy.project_id) });
   }
-  return <PublicationWorkspace key={`${scope.workspace_id}/${scope.project_id}`} request={request} api={api} target={target}
+  return <PublicationWorkspace key={`${scope.workspace_id}/${scope.project_id}/${canRelease}`} request={request} api={api} target={target}
     route={route} scope={scope} canRelease={canRelease} canReadTasks={canReadTasks} canReadStatistics={canReadStatistics}
     canEvaluate={canEvaluate} links={links}
     canCheckModels={workbenchAction(session, 'agent.write', scope) || workbenchGlobalAdmin(session)}
@@ -86,15 +90,16 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
   canReadTasks: boolean; canReadStatistics: boolean;
   canEvaluate: boolean; links: { label: string; href: string }[];
 }) {
-  const latest = useAdminRead(useCallback(signal => api.versions(target, signal, { limit: 1 }), [api, target]));
-  const current = latest.data?.revisions[0];
   const home = workbenchHref('workbench', scope);
   const draftHref = (id: string) => workbenchHref('workbench', scope, id, 'draft');
   const revisionHref = (number: number) => workbenchHref('workbench', scope, String(number), 'revision');
   const openedDraft = route.detail === 'draft' && route.id && canRelease;
   const openedRevision = route.detail === 'revision' && /^[1-9]\d*$/.test(route.id);
+  const validPage = !route.id || Boolean(openedDraft || openedRevision);
+  const latest = useAdminRead(useCallback(signal => api.versions(target, signal, { limit: 1 }), [api, target]), undefined, validPage);
+  const current = latest.data?.revisions[0];
   const versionLoading = !latest.data || latest.loading || Boolean(latest.error);
-  if (route.id && !openedDraft && !openedRevision) return <Notice message="找不到這個發布頁面。" />;
+  if (!validPage) return <Notice message="找不到這個發布頁面。" />;
 
   return <>
     {route.id ? <DetailHeader title={openedDraft ? '專案發布草稿' : `發布版本 v${route.id}`}
@@ -125,14 +130,14 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
           <p>發布版本 <a href={revisionHref(current.revision)}>v{current.revision}</a>
             {current.published_at ? <> · <DateTime value={current.published_at} /></> : null}</p>
           <PublicationTargets settings={current.settings} />
-          <EffectiveResourceLookup key={current.revision} api={api} target={target} revision={current} canEvaluate={canEvaluate} />
+          {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} revision={current} canEvaluate={canEvaluate} /> : null}
         </> : <EmptyState title={current ? '目前版本未提供發布設定' : '尚無已發布版本'} heading="h3" />}
         <div className="ag-actions">
           {canReadTasks ? <a href={workbenchHref('nodes', scope)}>節點席位</a> : null}
         </div>
       </Panel> : null}
       {canCheckModels ? <EligibleModels request={request} workspace={scope.workspace_id!} /> : null}
-      {canRelease ? <PublicationHistory api={api} target={target} route={route} scope={scope} /> : null}
+      {!latest.error ? <PublicationHistory api={api} target={target} route={route} scope={scope} canRelease={canRelease} /> : null}
     </> : null}
   </>;
 }
@@ -198,17 +203,19 @@ function NewPublicationDraft({ api, target, current, loading, onRefresh, onCance
   </Panel>;
 }
 
-function PublicationHistory({ api, target, route, scope }: { api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: WorkbenchScope }) {
-  const before = route.query.get('before_draft_id') || undefined;
+function PublicationHistory({ api, target, route, scope, canRelease }: {
+  api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: WorkbenchScope; canRelease: boolean;
+}) {
+  const before = canRelease ? route.query.get('before_draft_id') || undefined : undefined;
   const rawRevision = route.query.get('before_revision');
   const beforeRevision = rawRevision && /^[1-9]\d*$/.test(rawRevision) ? Number(rawRevision) : undefined;
-  const drafts = useAdminRead(useCallback(signal => api.drafts(target, signal, { before }), [api, target, before]));
+  const drafts = useAdminRead(useCallback(signal => api.drafts(target, signal, { before }), [api, target, before]), undefined, canRelease);
   const versions = useAdminRead(useCallback(signal => api.versions(target, signal, { before: beforeRevision }), [api, target, beforeRevision]));
   const page = (draft?: string, revision?: number) => adminHref('workbench', {
     query: { ...workbenchScopeQuery(scope), before_draft_id: draft, before_revision: revision?.toString() },
   });
   return <>
-    <Panel title="發布草稿" flush actions={<Button compact disabled={drafts.loading} onClick={drafts.reload}>重新整理</Button>}>
+    {canRelease ? <Panel title="發布草稿" flush actions={<Button compact disabled={drafts.loading} onClick={drafts.reload}>重新整理</Button>}>
       <ReadFeedback resource={drafts} label="發布草稿" />
       {drafts.data?.drafts.length ? <DataTable caption="發布草稿">
         <thead><tr><th scope="col">草稿</th><th scope="col">提案人</th><th scope="col">狀態</th><th scope="col">更新時間</th></tr></thead>
@@ -223,7 +230,7 @@ function PublicationHistory({ api, target, route, scope }: { api: PublicationAPI
         {before ? <a href={page(undefined, beforeRevision)}>最新草稿</a> : null}
         {drafts.data?.next_before_draft_id ? <a href={page(drafts.data.next_before_draft_id, beforeRevision)}>較早的草稿</a> : null}
       </div> : null}
-    </Panel>
+    </Panel> : null}
     <Panel title="發布紀錄" flush>
       <ReadFeedback resource={versions} label="發布紀錄" />
       {versions.data?.revisions.length ? <DataTable caption="發布紀錄">
@@ -370,9 +377,10 @@ function PublicationTargets({ settings }: { settings: PublicationSettings }) {
   const agents = Object.entries(settings.agents);
   return groups.length || agents.length ? <div className="ag-stack">
     {groups.length ? <DataTable caption="發布 Group">
-      <thead><tr><th scope="col">Group</th><th scope="col">策略</th><th scope="col">成員順序</th></tr></thead>
+      <thead><tr><th scope="col">Group</th><th scope="col">調用狀態</th><th scope="col">策略</th><th scope="col">成員順序</th></tr></thead>
       <tbody>{groups.map(([id, group]) => <tr key={id}>
         <th scope="row"><code>{id}</code><MountSummary mounts={group.resources} /></th>
+        <td><StatusBadge tone={group.disabled ? 'neutral' : 'active'}>{group.disabled ? '已停用' : '啟用中'}</StatusBadge></td>
         <td>{group.strategy === 'ordered' ? '依序備援' : '輪流分流'}</td>
         <td><ol className="workbench-members">{group.agent_ids.map(agent => <li key={agent}><code>{agent}</code></li>)}</ol></td>
       </tr>)}</tbody>
@@ -404,7 +412,8 @@ function EffectiveResourceLookup({ api, target, revision, canEvaluate }: {
   const settings = revision.settings!;
   const choices: { target: PublicationTarget; members: string[] }[] = [
     ...settings.direct_agent_ids.map(id => ({ target: { type: 'agent' as const, id }, members: [id] })),
-    ...Object.entries(settings.groups).map(([id, group]) => ({ target: { type: 'group' as const, id }, members: group.agent_ids })),
+    ...Object.entries(settings.groups).filter(([, group]) => !group.disabled)
+      .map(([id, group]) => ({ target: { type: 'group' as const, id }, members: group.agent_ids })),
   ];
   const [selection, setSelection] = useState(0);
   const [agent, setAgent] = useState('');

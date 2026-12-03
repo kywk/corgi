@@ -192,6 +192,61 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 		f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/qa/agents/"+testAgent,
 			testAdmin, "", map[string]bool{"allow_project_customization": true})
 	}
+	intakeScope := Scope{ProjectID: "pr-intake", WorkspaceID: "ws-notes"}
+	publication := strings.TrimPrefix(pw07PublicationPath(intakeScope), "/admin")
+	harness := pw07Private("publication-harness")
+	publicationSettings := workbenchPublicationSettings{
+		DirectAgentIDs: []string{},
+		Groups: map[string]workbenchGroup{"intake-group": {
+			WorkbenchGroupRoute: WorkbenchGroupRoute{Strategy: "ordered", AgentIDs: []string{testAgent}},
+			Disabled:            true,
+			Resources:           workbenchResourceMounts{Harness: &harness},
+		}},
+		Agents: map[string]workbenchAgentPin{testAgent: {CompanyRevision: 1, AssignmentRevision: 1}},
+	}
+	draft := unpack[ReleaseDraft](t, request(manager, 201, "POST", publication+"/drafts", releaseBody(0, "pause_group", publicationSettings)))
+	draftPath := publication + "/drafts/" + draft.DraftID
+	request(manager, 200, "POST", draftPath+"/preflight", releaseExpected(1))
+	request(manager, 403, "POST", draftPath+"/approve", releaseExpected(1))
+	request(owner, 200, "POST", draftPath+"/approve", releaseExpected(1))
+	request(manager, 200, "POST", draftPath+"/publish", releaseExpected(1))
+	if visible := request(manager, 200, "GET", publication, nil); !bytes.Contains(visible.body, []byte(harness.Private.TextBody)) {
+		t.Fatalf("publisher could not read the full version: %s", visible.body)
+	}
+	request(reader, 403, "GET", publication, nil)
+	f.want(201, "PUT", assignments+"pw09-readers", testAdmin, "", map[string]any{
+		"role": workbenchBusinessManager, "scope": workbenchScope{WorkspaceID: intakeScope.WorkspaceID},
+		"group_id": "pw09-readers", "reason": "verify scoped publication reads",
+	})
+	f.want(201, "PUT", assignments+"pw09-managers", testAdmin, "", map[string]any{
+		"role": workbenchWorkspaceManager, "scope": workbenchScope{WorkspaceID: "ws-records"},
+		"group_id": "pw09-managers", "reason": "verify action scope isolation",
+	})
+	scopedReader, _ := login("pw09-reader", []string{"pw09-readers"})
+	mixed, _ := login("pw09-mixed", []string{"pw09-readers", "pw09-managers"})
+	for _, client := range []*http.Client{business, scopedReader, mixed} {
+		for _, path := range []string{publication, publication + "/revisions", publication + "/revisions/1"} {
+			body := request(client, 200, "GET", path, nil).body
+			if !bytes.Contains(body, []byte(`"disabled":true`)) || !bytes.Contains(body, []byte(`"project_id":"pr-intake"`)) ||
+				bytes.Contains(body, []byte(harness.Private.TextBody)) || bytes.Contains(body, []byte(draft.DraftID)) ||
+				bytes.Contains(body, []byte(`"preflight":`)) || bytes.Contains(body, []byte(`"review":`)) {
+				t.Fatalf("unexpected publication projection: %s", body)
+			}
+		}
+	}
+	recordsPublication := "/workbench/workspaces/ws-records/projects/pr-records/publication"
+	request(scopedReader, 404, "GET", recordsPublication+"/revisions?workbench_workspace_id=ws-notes", nil)
+	request(business, 404, "GET", "/workbench/workspaces/ws-notes/projects/pr-records/publication/revisions", nil)
+	request(mixed, 200, "GET", recordsPublication+"/drafts", nil)
+	request(mixed, 404, "GET", draftPath, nil)
+	request(mixed, 404, "POST", draftPath+"/publish", releaseExpected(1))
+	request(scopedReader, 403, "GET", publication+"/drafts", nil)
+	request(scopedReader, 403, "POST", publication+"/drafts", releaseBody(1, "denied", publicationSettings))
+	request(scopedReader, 403, "POST", publication+"/revisions/1/restore", map[string]any{"base_revision": 1, "change_reason_code": "denied"})
+	request(scopedReader, 403, "POST", publication+"/effective-resources", nil)
+	f.want(204, "POST", assignments+"pw09-readers/revoke", testAdmin, "", map[string]string{"reason": "verify revocation"})
+	request(mixed, 404, "GET", publication+"/revisions/1", nil)
+
 	agentPath := "/workspaces/qa/agents/" + testAgent
 	settings := map[string]string{"domain_instructions": "Workbench scope"}
 	request(manager, 200, "PATCH", "/projects/intake-project"+agentPath, settings)
