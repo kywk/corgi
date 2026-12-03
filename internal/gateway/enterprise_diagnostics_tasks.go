@@ -325,8 +325,7 @@ func (op *operation) diagnosticTaskFee(taskID string) (*diagnosticTaskFee, error
 
 func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([]diagnosticAttempt, error) {
 	rows, err := op.rows(`SELECT a.id,a.node_id,a.lease_version,a.expires_at,a.claimed_at,a.reclaimed_at,COALESCE(da.model_version,a.model_version),a.model_route,
-		`+taskEffectiveAgent+`,da.provider_id,COALESCE(da.provider_model_id,NULLIF(attempt.snapshot->>'model_id',''),
-			CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END),
+		`+taskEffectiveAgent+`,da.provider_id,`+attemptModelID+`,
 		COALESCE(da.outcome,a.finish_response->>'status',CASE WHEN a.reclaimed_at IS NULL THEN 'running' END),
 		COALESCE(NULLIF(da.reason_code,''),NULLIF(a.finish_response->>'reason_code','')),
 		CASE WHEN jsonb_typeof(attempt.snapshot)='object' THEN jsonb_build_object(

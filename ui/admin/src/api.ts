@@ -184,6 +184,13 @@ export interface GatewayTask {
   workbench_scope?: AdminScope | null;
   target?: { type: 'agent' | 'group'; id: string } | null;
   effective_agent_id?: string | null;
+  execution_summary?: {
+    provider_id: string | null;
+    model_id: string | null;
+    duration_ms: number | null;
+    input_tokens: string | null;
+    output_tokens: string | null;
+  };
   execution_kind?: 'production' | 'rehearsal' | 'evaluation';
   publication_revision?: number | null;
   workflow_run_id?: string | null;

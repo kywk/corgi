@@ -12568,7 +12568,7 @@
         ],
         "responses": {
           "200": {
-            "description": "任務中繼資料，有下一頁時包含 next_cursor。",
+            "description": "任務中繼資料與執行摘要，有下一頁時包含 next_cursor。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -22981,6 +22981,9 @@
               }
             ]
           },
+          "execution_summary": {
+            "$ref": "#/components/schemas/AdminTaskExecutionSummary"
+          },
           "execution_kind": {
             "enum": [
               "production",
@@ -29545,11 +29548,70 @@
           "tasks": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/AdminTask"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AdminTask"
+                },
+                {
+                  "required": [
+                    "execution_summary"
+                  ]
+                }
+              ]
             }
           },
           "next_cursor": {
             "$ref": "#/components/schemas/TaskCursor"
+          }
+        }
+      },
+      "AdminTaskExecutionSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "model_id",
+          "duration_ms",
+          "input_tokens",
+          "output_tokens"
+        ],
+        "properties": {
+          "provider_id": {
+            "description": "與實際 Agent 對應的最近領件租約所記錄的 Provider。未領件或缺少記錄時為 null。",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_id": {
+            "description": "與實際 Agent 對應的最近領件租約所記錄的模型 ID，舊資料沿用診斷可確認的 ID。未領件或缺少記錄時為 null。",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "duration_ms": {
+            "description": "各次領件至回收的時間總和，以整數毫秒表示。執行或取消中的未回收租約計至查詢時刻與租約到期中較早的一點。未領件或任一次缺少有效時間時為 null。",
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NonNegativeInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_tokens": {
+            "description": "所有嘗試的未釋放帳本列中，已回報輸入 Token 的十進位字串小計。每筆路由列計一次。無回報時為 null。",
+            "$ref": "#/components/schemas/AdminCostTotal/properties/input_tokens"
+          },
+          "output_tokens": {
+            "description": "所有嘗試的未釋放帳本列中，已回報輸出 Token 的十進位字串小計。每筆路由列計一次。無回報時為 null。",
+            "$ref": "#/components/schemas/AdminCostTotal/properties/output_tokens"
           }
         }
       },

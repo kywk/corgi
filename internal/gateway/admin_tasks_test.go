@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -166,6 +167,105 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 	checkFault(t, f.want(404, "GET", "/admin/tasks/task-13-other", admin, "", nil), "not_found")
 	checkFault(t, f.want(404, "GET", "/admin/tasks?project_id=beta&limit=1", admin, "", nil), "not_found")
 	checkFault(t, f.want(400, "GET", "/admin/tasks?limit=201", testAdmin, "", nil), "invalid_request")
+}
+
+func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
+	f := postgresFixture(t)
+	policy := basicPolicy("qa")
+	f.project("alpha", policy, policy)
+	f.project("beta", policy, policy)
+	admin := f.key("alpha", RoleProjectAdmin).Token
+	f.node("statistics-node", "managed", "alpha", "beta")
+	db := adminTaskFixtureDB(t, f)
+	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
+	for i, task := range []struct{ id, project, status, model string }{
+		{"fallback", "alpha", "succeeded", "backup-binding"},
+		{"unclaimed", "alpha", "queued", "assist"},
+		{"legacy", "alpha", "succeeded", "legacy-binding"},
+		{"partial", "alpha", "succeeded", "assist"},
+		{"other-scope", "beta", "succeeded", "assist"},
+	} {
+		seedAdminTask(t, db, Task{
+			ID: task.id, ProjectID: task.project, Status: task.status, CreatedAt: at.Add(-time.Duration(i) * time.Second),
+		}, task.model, 0)
+	}
+	first := seedStatisticsAttempt(t, db, "fallback", 1, at.Add(time.Second), routeGateway)
+	second := seedStatisticsAttempt(t, db, "fallback", 2, at.Add(10*time.Second), routeGateway)
+	resumed := seedStatisticsAttempt(t, db, "fallback", 3, at.Add(time.Minute), routeGateway)
+	legacy := seedStatisticsAttempt(t, db, "legacy", 1, nil, routeGateway)
+	partial := seedStatisticsAttempt(t, db, "partial", 1, at, routeGateway)
+	other := seedStatisticsAttempt(t, db, "other-scope", 1, at, routeGateway)
+	ea3Exec(t, db, `UPDATE gateway_attempts SET reclaimed_at=claimed_at+CASE id
+		WHEN $1 THEN interval '1800 milliseconds' WHEN $2 THEN interval '700 milliseconds'
+		WHEN $3 THEN interval '500 milliseconds' ELSE interval '0' END
+		WHERE id IN ($1,$2,$3,$4)`, first, second, resumed, partial)
+	pw06Mapping(t, db, "alpha", Scope{WorkspaceID: "alpha-team", ProjectID: "alpha-project"})
+	ea3Exec(t, db, `INSERT INTO gateway_workbench_dispatches
+		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
+		 provider_id,provider_model_id,model_version,initial_snapshot) VALUES
+		('fallback','alpha-team','alpha-project','group','chain',1,'ordered',ARRAY['primary','backup'],1,
+		 'boreal','backup-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"primary-binding"}}'),
+		('unclaimed','alpha-team','alpha-project','agent','primary',1,'ordered',ARRAY['primary'],0,
+		 'atlas','primary-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"assist"}}')`)
+	ea3Exec(t, db, `INSERT INTO gateway_workbench_dispatch_attempts
+		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome) VALUES
+		($1,'fallback',0,'atlas','primary-model',1,'{"agent_id":"primary","model_id":"primary-binding"}','not_sent'),
+		($2,'fallback',1,'boreal','backup-model',1,'{"agent_id":"backup","model_id":"backup-binding"}','waiting_input'),
+		($3,'fallback',1,'boreal','backup-model',1,'{"agent_id":"backup","model_id":"backup-binding"}','succeeded')`, first, second, resumed)
+	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status,response) VALUES
+		($1,'shared-request',''::bytea,'failed',NULL),
+		($2,'shared-request',''::bytea,'succeeded',NULL),
+		($3,'shared-request',''::bytea,'succeeded',NULL),($3,'partial',''::bytea,'unknown',NULL),
+		($4,'legacy-receipt',''::bytea,'succeeded','private-model-response'::bytea),
+		($5,'zero',''::bytea,'succeeded',NULL),($6,'other-scope',''::bytea,'succeeded',NULL)`, first, second, resumed, legacy, partial, other)
+	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
+		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,reserved_at,
+		 period_start,period_end,state,outcome,reason_code,input_tokens,output_tokens) VALUES
+		($1,'shared-request',1,'primary','alpha','primary-binding',1,'gateway',$6,$6,$7,'released','not_sent','provider_connect_failed',NULL,NULL),
+		($2,'shared-request',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,2),
+		($3,'shared-request',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'released','not_sent','not_sent',NULL,NULL),
+		($3,'shared-request',2,'fallback','alpha','backup-binding',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,0),
+		($3,'partial',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'pending','unknown','outcome_unknown',7,NULL),
+		($4,'zero',1,'primary','alpha','assist',1,'gateway',$6,$6,$7,'pending','succeeded','usage_unreported',NULL,0),
+		($5,'other-scope',1,'primary','beta','assist',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',900,90)`,
+		first, second, resumed, partial, other, at, at.Add(time.Hour))
+
+	checkSummary := func(task adminTask, want taskExecutionSummary) {
+		t.Helper()
+		if !reflect.DeepEqual(task.ExecutionSummary, &want) {
+			got, _ := json.Marshal(task.ExecutionSummary)
+			expected, _ := json.Marshal(want)
+			t.Fatalf("%s execution summary = %s, want %s", task.ID, got, expected)
+		}
+	}
+	page := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?limit=2", admin, "", nil))
+	wantAdminTaskIDs(t, page.Tasks, "fallback", "unclaimed")
+	provider, model, input, output, duration := "boreal", "backup-model", "17", "2", int64(3000)
+	expected := taskExecutionSummary{
+		ProviderID: &provider, ModelID: &model, DurationMS: &duration, InputTokens: &input, OutputTokens: &output,
+	}
+	checkSummary(page.Tasks[0], expected)
+	canonical := unpack[adminTaskPage](t, f.want(200, "GET",
+		"/admin/tasks?workbench_workspace_id=alpha-team&workbench_project_id=alpha-project&limit=1", testAdmin, "", nil))
+	wantAdminTaskIDs(t, canonical.Tasks, "fallback")
+	checkSummary(canonical.Tasks[0], expected)
+	if agent := page.Tasks[0].EffectiveAgentID; agent == nil || *agent != "backup" {
+		t.Fatalf("expected the model to match the backup Agent, got %v", agent)
+	}
+	checkSummary(page.Tasks[1], taskExecutionSummary{})
+	if page.NextCursor == "" {
+		t.Fatal("missing task cursor")
+	}
+	wire := f.want(200, "GET", "/admin/tasks?limit=2&cursor="+url.QueryEscape(page.NextCursor), admin, "", nil)
+	last := unpack[adminTaskPage](t, wire)
+	wantAdminTaskIDs(t, last.Tasks, "legacy", "partial")
+	legacyModel, partialModel, zeroTokens, zeroMS := "legacy-binding", "assist", "0", int64(0)
+	checkSummary(last.Tasks[0], taskExecutionSummary{ModelID: &legacyModel})
+	checkSummary(last.Tasks[1], taskExecutionSummary{ModelID: &partialModel, DurationMS: &zeroMS, OutputTokens: &zeroTokens})
+	if last.NextCursor != "" || strings.Contains(string(wire.body), "private-model-response") {
+		t.Fatalf("unexpected final page: %s", wire.body)
+	}
+	f.want(404, "GET", "/admin/tasks?project_id=beta&limit=1", admin, "", nil)
 }
 
 func TestPostgresAdminTaskSearch(t *testing.T) {

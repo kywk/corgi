@@ -397,6 +397,12 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 清單與明細皆依角色及 Project／Workspace grant 授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
+`GET /v1/admin/tasks` 的清單項目包含 `execution_summary`。
+
+- `provider_id`、`model_id` 取自與 `effective_agent_id` 對應的最近領件租約。備援尚在等待下一次領件時顯示前一次嘗試。舊任務可使用診斷所記錄的模型 ID，Provider 或模型無記錄時各自為 `null`。首次領件前兩者皆為 `null`。
+- `duration_ms` 為各次租約持有時間的總毫秒數，捨去不足 1 毫秒的尾數。每次從 `claimed_at` 計至 `reclaimed_at`。仍在執行或取消中的未回收租約計至查詢時間與租約到期時間中較早的一點。領件前、各次嘗試之間的排隊或等待補充時間在租約之外；未領件或任一次缺少有效時間時回 `null`。
+- `input_tokens`、`output_tokens` 是各自的已回報小計，使用十進位字串。彙總同一任務所有嘗試下未釋放的模型帳本列，每筆 `(attempt_id, request_id, route_attempt)` 只計一次。該方向沒有已回報數值時為 `null`，實測零為 `"0"`。歷史收據若缺少帳本用量，維持未知。
+
 #### 目前配置與任務快照
 
 `GET /v1/admin/tasks/{id}/agent-configuration` 開放平台與 Project 管理者。選用 `project_id` 與 `workspace_id`，指定 Workspace 時須同時指定 Project。依任務本身的 Project、Workspace 與當次有效管理 grant 限域。角色不符回 403 `forbidden`。超出授權範圍、查詢範圍與任務不符或任務不存在均回 404 `not_found`。
