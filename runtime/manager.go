@@ -133,19 +133,21 @@ type nodeSession struct {
 }
 
 type localAttempt struct {
-	guard   *leaseGuard
-	done    <-chan workerCompletion
-	outcome Outcome
-	missing bool
-	orphan  bool
-	policy  *agentresources.PolicyManifest
-	project string
-	expires time.Time
+	guard           *leaseGuard
+	done            <-chan workerCompletion
+	outcome         Outcome
+	missing         bool
+	orphan          bool
+	policy          *agentresources.PolicyManifest
+	project         string
+	expires         time.Time
+	dispatchNotSent bool
 }
 
 type workerCompletion struct {
-	outcome      Outcome
-	controlError error
+	outcome         Outcome
+	controlError    error
+	dispatchNotSent bool
 }
 
 // Run registers, reconciles, and polls for assignments. Provision one live
@@ -277,7 +279,7 @@ func (s *nodeSession) claim(ctx context.Context) error {
 				if hasCode(err, "stale_lease") || hasCode(err, "policy_denied") || hasCode(err, "resource_policy_emergency_disabled") {
 					status = Cancelled
 				}
-				done <- workerCompletion{Outcome{Status: status}, err}
+				done <- workerCompletion{outcome: Outcome{Status: status}, controlError: err}
 				return
 			}
 		}
@@ -292,7 +294,8 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		} else if err != nil || !validOutcome(outcome, assignment.GatewayVerified()) {
 			outcome = Outcome{Status: Failed}
 		}
-		done <- workerCompletion{outcome, controlErr}
+		done <- workerCompletion{outcome: outcome, controlError: controlErr,
+			dispatchNotSent: errors.Is(err, errWorkbenchModelNotSent)}
 	}()
 	return nil
 }
@@ -435,6 +438,7 @@ func (a *localAttempt) cancel() {
 		a.guard.cancel()
 	} else {
 		a.outcome = Outcome{Status: Cancelled}
+		a.dispatchNotSent = false
 	}
 }
 
@@ -443,8 +447,10 @@ func (s *nodeSession) collect() {
 		select {
 		case result := <-attempt.done:
 			outcome := result.outcome
+			attempt.dispatchNotSent = result.dispatchNotSent
 			if attempt.guard.stop() {
 				outcome = Outcome{Status: Cancelled}
+				attempt.dispatchNotSent = false
 			}
 			attempt.done = nil
 			attempt.outcome = outcome
@@ -499,7 +505,7 @@ func (s *nodeSession) finish(ctx context.Context) error {
 				request, release = context.WithDeadline(ctx, attempt.expires)
 			}
 		}
-		err := s.manager.client.finish(request, lease, attempt.outcome)
+		err := s.manager.client.finish(request, lease, attempt.outcome, attempt.dispatchNotSent)
 		release()
 		if err == nil {
 			delete(s.attempts, lease)

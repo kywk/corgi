@@ -1,6 +1,6 @@
 # PW01 API 合成 fixture
 
-[dispatch.json](dispatch.json) 收錄現行 v1 HTTP 樣本，以及供 PM 審定的新版送件與調度情境。`proposal.submissions.*.request` 的 `target.type`／`target.id` 是候選欄位，路徑與回應契約待定。相同 Group 請求送到現行 `/v1/tasks` 的預期是 `400 invalid_request`。[核實矩陣](../../../../pw01-api.md) · [HTTP v1](../../../http-v1.md)
+[dispatch.json](dispatch.json) 收錄既有 v1 HTTP 樣本與新版送件、調度情境。`workbench_v1` 對應 PW06 的 typed API。相同 Group 請求送到 `/v1/tasks` 的預期是 `400 invalid_request`。[HTTP v1](../../../http-v1.md) · [Workbench 調度 v1](../../../workbench-dispatch-v1.md)
 
 ## 離線驗證
 
@@ -19,4 +19,8 @@ python3 -I -B contracts/fixtures/project-workbench/api/verify.py
 3. 以受管節點 `pw01-worker` 報到並宣告 `assistant` 就緒，領取 Alpha 的工作。為 `assistant` 的 `primary` 建立當期價格、輸出上界欄位 `max_completion_tokens` 及足以預留的 TWD 月預算。可在內嵌測試 Gateway 設 `Config.LeaseTTL` 為 120 秒並維持心跳，讓測試客戶端等待超過預設的 60 秒上游逾時。上游收到 `call-timeout` 後保持連線直到逾時。於同一租約有效期間重播 `replay-model-timeout`，再用原帳本識別對帳兩次並送出衝突的用量。透過 `GET /v1/admin/costs` 以 `project_id` 和 `task_id` 查詢該筆明細，核對 `timeout_ledger` 的一次發送、`70` micros 預留與原價結算 `14` micros。若將該工作以失敗完成，成功任務費筆數為 0。[節點設定](../../../agent-nodes-v1.md#gateway-配置與報到)
 4. 以 `platform-author` 在公司 Agent revision 3 上建立草稿並編輯到 draft version 2。保留草稿中的合成設定，然後用 version 1 發布。比對 `409 version_conflict`，重讀同草稿仍為 version 2，當前公司版本仍為 3。
 
-新版情境可依 `proposal.grants` 重播撤權前後的模型可用集合，再依 `proposal.submissions` 驗證直呼、Group 備援、未知結果與撤權後跳過成員。送件路徑、版本與實際 attempt／費用欄位須在新版契約落定後接入隔離 Gateway。
+新版情境可依 `proposal.grants` 重播撤權前後的模型可用集合，再依 `proposal.submissions` 驗證直呼、Group 備援、未知結果與撤權後跳過成員。PW06 的雙 Gateway、租約、收據測試使用合成上游及相依介面的測試替身。有測試 PostgreSQL 時可執行下列命令。
+
+```sh
+go test ./internal/gateway -run 'TestPostgresPW06' -count=1 -v
+```
