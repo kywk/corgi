@@ -14,7 +14,7 @@ PAGE = "#workbench/rehearsal?" + NOTES
 API = "/v1/admin/workbench/workspaces/ws-notes/projects/pr-notes/rehearsals"
 SCOPE = {"workspace_id": "ws-notes", "project_id": "pr-notes"}
 TARGET = {"type": "group", "id": "chain"}
-MEMBERS = ["摘要-" + "summary-with-a-long-id-" * 2, "backup"]
+MEMBERS = ["summary-" + "long-agent-identifier-" * 4 + "primary", "backup"]
 
 
 class RehearsalContract(Contract):
@@ -67,7 +67,8 @@ class RehearsalContract(Contract):
                 route.fulfill(status=201, json=self.run)
         elif path == API + "/runs":
             assert parse_qs(address.query) == {"limit": ["20"]}, request.url
-            route.fulfill(json={"runs": [self.run] if self.run else []})
+            summary = {key: value for key, value in self.run.items() if key != "candidates"} if self.run else None
+            route.fulfill(json={"runs": [summary] if summary else []})
         elif path == API + "/runs/rehearsal-trace" and self.run:
             route.fulfill(json=self.run)
         else:
@@ -111,13 +112,14 @@ def verify(page, contract, screenshots):
     page.goto(ORIGIN + PAGE)
     expect(page.get_by_text("目前具有演練紀錄的讀取權限。")).to_be_visible()
     expect(submit).to_have_count(0)
-    expect(page.get_by_role("table", name="隔離調度演練歷程").get_by_text("結果未知")).to_be_visible()
+    expect(page.get_by_role("table", name="隔離調度演練歷程").get_by_text("結果未知", exact=True)).to_be_visible()
     assert not contract.aborted, contract.aborted
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--chromium-executable")
+    parser.add_argument("--single-process", action="store_true")
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     if not (DIST / "index.html").is_file():
@@ -125,7 +127,8 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=args.chromium_executable)
+        browser = playwright.chromium.launch(executable_path=args.chromium_executable,
+                                             args=["--single-process", "--no-zygote", "--disable-gpu"] if args.single_process else [])
         try:
             page = browser.new_page(viewport={"width": 1440, "height": 1000})
             page.set_default_timeout(7000)
