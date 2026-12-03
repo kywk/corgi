@@ -260,13 +260,18 @@ func getTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	view, err := op.consumerTaskView(t, p)
+	return respond(200, view), err
+}
+
+func (op *operation) consumerTaskView(t taskState, p Project) (Task, error) {
+	var err error
 	t.ResultRef, err = op.taskResultReference(t)
 	if err != nil {
-		return reply{}, err
+		return Task{}, err
 	}
 	project := schedulingProject{project: p}
-	view, err := project.taskView(op, t)
-	return respond(200, view), err
+	return project.taskView(op, t)
 }
 
 func cancelTask(op *operation) (reply, error) {
