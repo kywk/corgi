@@ -31,10 +31,12 @@ const outcomeLabels: Record<RehearsalCandidate['outcome'], [string, BadgeTone]> 
 };
 const reasonLabels: Record<string, string> = {
   no_eligible_candidate: '沒有可調度的候選 Agent', provider_connect_failed: '上游連線逾時，已確認未送達',
-  outcome_unknown: '上游可能已收到請求，停止備援', policy_denied: '模型、授權或政策未放行',
+  outcome_unknown: '模擬送達結果未知，停止備援', policy_denied: '模型、授權或政策未放行',
   not_found: 'Agent 或目前的分配已不可用', resource_revoked: '資源版本已撤銷',
   resource_policy_emergency_disabled: '資源遭緊急封鎖', project_concurrency_exhausted: '已達 Project 併行上限',
   model_budget_exhausted: '已達 Project 模型請求額度',
+  model_cost_budget_exhausted: '模型預留金額超出 Project 硬上限',
+  model_cost_route_unavailable: '此模型路徑不具備硬上限要求的費率或計量條件',
 };
 
 export function canReadRehearsals(session: AdminSession, scope: WorkbenchScope) {
@@ -117,7 +119,7 @@ function RehearsalHome({ api, scope, before }: { api: RehearsalAPI; scope: Requi
               </select>}</Field>
               <Button variant="primary" type="submit">{action.busy ? '執行中…' : '執行演練'}</Button>
             </fieldset>
-          </form> : <p>目前具有演練紀錄的讀取權限。</p>}
+          </form> : <p>目前可查閱紀錄，執行演練未開放。</p>}
           {action.error ? <Notice message={action.error} retry={action.failure instanceof AdminError &&
             action.failure.code === 'version_conflict' ? refresh : undefined} retryLabel="重新載入發布目標" /> : null}
           <RehearsalTopology project={scope.project_id} target={target} revision={publication.publication_revision} />

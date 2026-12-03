@@ -112,11 +112,19 @@ func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
 	for _, route := range routes {
 		targets = append(targets, target{route.WorkbenchTaskTarget, rehearsalStrategy(route), route.Agents})
 	}
+	canRun := op.authorizePermission(PermissionEvaluationRun, legacy) == nil
+	if canRun {
+		_, _, err := op.workbenchReleaseProject(legacy)
+		if err != nil && !errors.Is(err, errPolicy) && !errors.Is(err, errNotFound) {
+			return reply{}, err
+		}
+		canRun = err == nil
+	}
 	return respond(http.StatusOK, struct {
 		PublicationRevision int64    `json:"publication_revision"`
 		CanRun              bool     `json:"can_run"`
 		Targets             []target `json:"targets"`
-	}{revision, op.authorizePermission(PermissionEvaluationRun, legacy) == nil, targets}), nil
+	}{revision, canRun, targets}), nil
 }
 
 func createWorkbenchRehearsal(op *operation) (reply, error) {
@@ -224,6 +232,10 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 	for i, id := range order {
 		run.Candidates[i] = workbenchRehearsalCandidate{AgentID: id, Outcome: "not_reached", CostState: "not_incurred"}
 	}
+	hardCost, err := op.hasHardCostBudget(project.ID)
+	if err != nil {
+		return err
+	}
 	scheduling := schedulingProject{project: project}
 	run.Status, run.ReasonCode = "failed", "no_eligible_candidate"
 	first := true
@@ -246,6 +258,16 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 		if err != nil {
 			return err
 		}
+		var price *modelPrice
+		if blocker == "" && (hardCost || run.Fault == "response_timeout") {
+			price, err = op.workbenchRehearsalPrice(project.ID, step.Snapshot, hardCost)
+			switch {
+			case errors.Is(err, errCostRoute), errors.Is(err, errCostBudget):
+				blocker = err.Error()
+			case err != nil:
+				return err
+			}
+		}
 		if blocker != "" {
 			step.Outcome, step.ReasonCode = "blocked", blocker
 			run.Status, run.ReasonCode = step.Outcome, blocker
@@ -260,8 +282,9 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 			step.CostState, run.Status = "released", "failed"
 		case modelUnknown:
 			step.CostState = "unknown"
-			if err := op.workbenchRehearsalCeiling(project.ID, step); err != nil {
-				return err
+			if price != nil {
+				ceiling := evaluationCost(price.Currency, big.NewInt(price.cost(price.InputTokens, price.OutputTokens)))
+				step.PriceVersion, step.PendingCostCeiling = price.Version, &ceiling
 			}
 		}
 		if !completion.canAdvance(run.Target) {
@@ -299,13 +322,15 @@ func rehearsalSnapshot(candidate workbenchCandidate) *workbenchRehearsalSnapshot
 	return view
 }
 
-func (op *operation) workbenchRehearsalCeiling(projectID string, step *workbenchRehearsalCandidate) error {
-	s := step.Snapshot
+func (op *operation) workbenchRehearsalPrice(projectID string, s *workbenchRehearsalSnapshot, hard bool) (*modelPrice, error) {
 	price, err := op.modelPrice(projectID, s.ModelAlias, s.Version, routeGateway, primaryModelRoute)
-	if err != nil || price == nil {
-		return err
+	if err != nil || !hard {
+		return price, err
 	}
-	ceiling := evaluationCost(price.Currency, big.NewInt(price.cost(price.InputTokens, price.OutputTokens)))
-	step.PriceVersion, step.PendingCostCeiling = price.Version, &ceiling
-	return nil
+	budget, err := op.costPriceUsable(projectID, s.ModelAlias, s.Version, routeGateway, primaryModelRoute, price, hard)
+	if err != nil {
+		return nil, err
+	}
+	// A hard budget evaluates a single model reservation at its full ceiling.
+	return price, op.checkCostCapacity(projectID, price.Currency, budget, op.now, price.cost(price.InputTokens, price.OutputTokens))
 }
