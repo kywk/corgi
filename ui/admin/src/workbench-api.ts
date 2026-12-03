@@ -1,9 +1,9 @@
 import { json } from './api';
 import type { AdminRequest } from './api';
 import type { AgentResourceRef, ManualAgentSkill } from './agent-resource-config';
+import type { AgentResourceManifestMetadata } from './agent-resource-metadata';
 import type { PolicySnapshot } from './agent-resource-policy/api';
-import type { ResourcePackage } from './agent-resource-package';
-import type { DiagnosticEvent, ReleaseRevision, ReleaseTarget } from './enterprise/model';
+import type { DiagnosticEvent, ReleaseTarget } from './enterprise/model';
 import { releaseGovernance } from './enterprise/release-api';
 import { scopedEvaluationAPI } from './enterprise/evaluation-api';
 import type { WorkbenchAssignment, WorkbenchRole, WorkbenchScope } from './workbench-auth';
@@ -151,17 +151,7 @@ export interface EffectiveResources {
   company_revision: number;
   assignment_revision: number;
   agent_resource_policy?: PolicySnapshot;
-  agent_resources: {
-    manifest_sha256: string;
-    entries: {
-      kind: string;
-      source: string;
-      ref?: AgentResourceRef;
-      manual_id?: string;
-      required: boolean;
-      package?: ResourcePackage;
-    }[];
-  } | null;
+  agent_resources: AgentResourceManifestMetadata | null;
 }
 
 function publicationPath(scope: ReleaseTarget) {
@@ -171,8 +161,6 @@ function publicationPath(scope: ReleaseTarget) {
 export function publicationAPI(request: AdminRequest) {
   return {
     ...releaseGovernance<PublicationSettings>(request, publicationPath, response => response.json()),
-    current: (scope: ReleaseTarget, signal: AbortSignal) =>
-      request<ReleaseRevision<PublicationSettings>>(publicationPath(scope), { signal }),
     resources: (scope: ReleaseTarget, target: PublicationTarget, agentId: string) =>
       request<EffectiveResources>(`${publicationPath(scope)}/effective-resources`, json('POST', { target, agent_id: agentId })),
     evaluation: (scope: ReleaseTarget, agent: string, target: PublicationTarget) =>

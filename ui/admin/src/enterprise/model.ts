@@ -105,6 +105,7 @@ export interface DiagnosticAttempt {
   model_id?: string | null;
   outcome?: string | null;
   reason_code?: string | null;
+  pending_reconciliation?: boolean;
   snapshot?: {
     policy_version: number | null;
     agent_revision: number | null;

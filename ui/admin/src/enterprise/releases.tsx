@@ -336,9 +336,9 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
   </>;
 }
 
-export function GovernedAssignments({ resources, project, workspace, session, onAccessLost }: {
+export function GovernedAssignments({ resources, project, workspace, session, onAccessLost, canCustomize = true }: {
   resources: EnterpriseResources; project: string; workspace: string;
-  session: ScopedSession; onAccessLost?: () => void;
+  session: ScopedSession; onAccessLost?: () => void; canCustomize?: boolean;
 }) {
   const route = useRoute();
   const read = useCallback((signal: AbortSignal) => resources.workspaceAgents!(project, workspace, signal), [resources, project, workspace]);
@@ -369,7 +369,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
       : adminHref('audit', { id: selectedId, detail: 'revision', query: { ...scopeQuery(scope), linked: '1', revision: String(companyRevision) } })
     : undefined;
   const canInspect = Boolean(selected || platform);
-  const writable = platform || Boolean(selected?.allow_project_customization);
+  const writable = platform || canCustomize && Boolean(selected?.allow_project_customization);
   const previewTarget = { project, workspace, agent: selectedId };
   const assignmentRevision = (current?: ReleaseRevision) => current ? current.deleted ? 0 : current.revision : selected ? selected.revision : 0;
 

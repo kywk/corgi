@@ -66,16 +66,13 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
         return report('audit.read');
       case 'tasks':
       case 'workflows':
-        // PW08 applies its explicit canonical filter on the server. Pure v1 grants
-        // can still use their own routes, including historic deep links.
-        return target.workspace_id ? globalAdministrator || workbenchAction(session, 'settings.read', target) ||
-          workbenchAction(session, 'agent.write', target)
-          : globalAdministrator || fromLegacy(page) || anyWorkbenchAction(session, 'settings.read', 'agent.write');
+        return target.workspace_id ? globalAdministrator || workbenchAction(session, 'settings.read', target)
+          : globalAdministrator || fromLegacy(page) || anyWorkbenchAction(session, 'settings.read');
       case 'projects': return globalAdministrator || fromLegacy(page) ||
         anyWorkbenchAction(session, 'settings.read', 'project.write', 'key.issue', 'agent.write', 'harness.write', 'skill.write');
       case 'release-inbox': return globalAdministrator || fromLegacy(page);
-      case 'nodes': return target.project_id ? globalAdministrator || workbenchAction(session, 'settings.read', target) ||
-        workbenchAction(session, 'agent.write', target) : globalAdministrator || fromLegacy(page);
+      case 'nodes': return target.project_id ? globalAdministrator || workbenchAction(session, 'settings.read', target)
+        : globalAdministrator || fromLegacy(page);
       case 'company-agents':
       case 'agent-resources': return globalAdministrator || fromLegacy(page);
     }
@@ -195,7 +192,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
   const resources = useMemo(() => gatewayEnterprise(client, request), [client, request]);
   const reportScope: ReportScope = canonical ? workbenchScopeQuery(scope) : scopeQuery(route.scope);
   const legacy = route.scope;
-  const canCompare = canonical ? globalAdministrator || workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'agent.write', scope)
+  const canCompare = canonical ? globalAdministrator || workbenchAction(session, 'settings.read', scope)
     : globalAdministrator || hasGrant(session.grants, ['platform_admin', 'project_admin'], legacy);
   switch (route.page) {
     case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
