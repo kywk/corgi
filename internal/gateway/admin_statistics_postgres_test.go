@@ -295,7 +295,7 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			start := end.AddDate(0, 0, -tc.days)
 			q := statisticsQuery{
-				Scope: tc.grant.Scope, AgentLimit: 50,
+				Scope: operationsScope{Scope: tc.grant.Scope}, AgentLimit: 50,
 				Current:  statisticsWindow{From: start, Before: end},
 				Previous: statisticsWindow{From: start.AddDate(0, 0, -tc.days), Before: start},
 			}
