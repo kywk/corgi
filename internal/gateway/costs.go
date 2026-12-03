@@ -91,7 +91,7 @@ type costPage struct {
 
 // The accounting row set contains only metadata. Legacy receipts are joined
 // by identity and keep their unknown cost and usage, regardless of cache expiry.
-const costRows = `
+const costEntries = `
 ), entries AS (
 	SELECT 'task_fee' AS source,c.charged_at AS at,'charged' AS at_basis,
 		t.project_id,t.workspace_id,t.agent_id,t.id AS task_id,'' AS attempt_id,'' AS request_id,
@@ -123,7 +123,9 @@ const costRows = `
 		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,'',NULL,'',a.model_route,'',NULL,NULL,NULL,NULL,NULL,NULL,NULL,
 		'unknown','unknown','external_usage_unobservable',NULL,NULL,NULL,NULL,NULL,NULL
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id WHERE a.model_route='external'
-), filtered AS (
+)`
+
+const costRows = costEntries + `, filtered AS (
 	SELECT * FROM entries WHERE ($3='' OR currency=$3 OR ($3='unknown' AND currency IS NULL))
 		AND at >= $5 AND at < $6 AND ($8='' OR source=$8) AND ($9='' OR at_basis=$9)
 )`

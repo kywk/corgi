@@ -23,6 +23,8 @@ type (
 	Actor                           = core.Actor
 	Scope                           = core.Scope
 	Grant                           = core.Grant
+	WorkbenchScopeMapping           = core.WorkbenchScopeMapping
+	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey
