@@ -25,6 +25,40 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## PW10 升級回歸準備
+
+從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。新版驗收與最終放行待 PW02–09。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)
+
+```sh
+./integration/pw10.sh offline
+./integration/pw10.sh gateway
+```
+
+### 離線預期
+
+需 Python 3.9 以上、Go 1.23 以上及已快取的 Go 模組。此模式以記憶體和本機資料驗證，Go 停用模組下載。首次需備妥相依套件時，可先在有網路的環境執行 `go mod download`。
+
+| 凍結 fixture | 重播的預期 |
+| --- | --- |
+| 範圍與宿主 `a0e2115` | 回填兩次結果一致。同名 Workspace 隔離，多 Workspace Key 依原範圍拆分，未認領資料留在 v1。保留在途租約、原任務快照、分幣別收據及稽核。 [範圍重播](../contracts/fixtures/project-workbench/scope/README.md) |
+| API 與調度 `0fa3139` | 核對 20 筆 v1 HTTP 樣本及 4 組新版情境，涵蓋送件重送、跨 Project 拒絕、直呼／Group、撤權、逾時預留與版本衝突保留草稿。 [API 重播](../contracts/fixtures/project-workbench/api/README.md) |
+| 身分與 RBAC `43c5344` | 核對 32 筆 v1 路由、狀態和 gate，重播新版六角色的 28 個案例及 3 個撤權重試，包含範圍與獨立稽核匯出權限。 [RBAC 重播](../contracts/fixtures/project-workbench/rbac/README.md) |
+
+同次執行既有 OpenAPI／管理路由、PT 配置、A2A 參數、內嵌 Notes MCP 及 Worker MCP 模擬遺失回應測試。這些結果是離線契約與單元測試證據。
+
+### 實際 Gateway 的既有回歸
+
+需 Docker Engine／Compose，並在執行環境設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL 測試資料庫。Compose 自建並清除自己的資料庫，Go 測試則在指定資料庫建立及清除各自的 schema。
+
+1. 既有 `run.sh all` 啟動 Compose Gateway、PostgreSQL、節點與 Worker MCP，重播 A2、A4、PT。PT 使用 Bloodhound、Charlotte、LADDI 的合成宿主，驗同名範圍、回應遺失、重啟、租約回收、費率及單租戶回復。
+2. Go 測試透過 HTTP 呼叫由測試啟動的 Gateway，重跑 A2A、Go 內嵌權限、不同 Project 的同名 Workspace 隔離、舊 Key／節點／會話升級，以及 OIDC、稽核 checkpoint、帳本預留及冪等結算。測試使用專用 PostgreSQL、本機模擬 IdP 與 provider。
+
+### 退出條件
+
+- **準備完成**須有三線 fixture 與離線回歸的通過紀錄。兩個模式各自回報結果，測試失敗回非零。`gateway` 缺少測試資料庫設定時以退出碼 `2` 結束。略過或未執行的案例列為待驗。
+- **最終放行**須等 PW02–09 整合，以同一候選版本重跑兩個模式，並依計畫完成 PostgreSQL、前台與站點驗收。實際 PostgreSQL 回填兩次，逐範圍比對 Key、工作、在途租約、版本、帳期、幣別與稽核。以舊、新入口雙讀同一工作和收據，核對跨租戶拒絕、同鍵重送、撤權、Group 備援及結果未知時的預留。驗收企業目錄、MCP Manager 與實際上游，並在正式管理台驗六角色、深連結、Workspace 切換、會話失效及 390px／鍵盤操作。 [驗收計畫](../docs/requirements/project-workbench/plan.md#驗收環境與交付證據) · [前台重跑](../ui/README.md#真-api-瀏覽器-smoke)
+- **試行與回切**逐 Project 指定單一寫入方，保留在途租約與收據。依對接矩陣逐宿主重播，包含 Whippet、Recruitment 與三產品的站點驗收。回切後用舊入口重讀試行期間的 task、結果、收據及稽核，恢復送件並驗證同鍵重送與 Key 撤銷。記錄基線／候選版本、環境、時間、範圍對照、Key ID、task／attempt／收據識別、費用差異及結果。遇到越權、無法對映的生產 Key、遺失工作或快照、重複扣款或未解差額時，停止該範圍切換。 [逐宿主交接](../docs/handoff/project-workbench-consumers.md) · [正式進度](../docs/tracking/implementation.md#pw10-升級回歸準備)
+
 ## 驗收內容
 
 Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 透過 `gateway.OpenWithAdmin` 套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。PT 的兩個具名管理者由隔離 fixture 的身分提供器識別，以便驗證發布與回復。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。A2、A4 以部署用的執行檔啟動 Worker 與 MCP 轉接器。A4 的費率斷言透過 PostgreSQL socket 讀取測試資料庫的入帳紀錄。驗收環境使用一秒心跳、五秒租約。
