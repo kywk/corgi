@@ -43,7 +43,7 @@ export function ProjectAgents({ client, projectId, platformAdmin, enterprise, wo
       <div className="admin-filter">
         <Field label="Workspace">{control => <select {...control} name="workspace" value={selected.id} onChange={event => {
           const next = event.currentTarget.value;
-          if (enterprise) window.location.hash = projectHref(projectId, 'agents', next);
+          if (enterprise || workspaceId) window.location.hash = projectHref(projectId, 'agents', next);
           else setLegacyWorkspace(next);
         }}>
           {options?.map(workspace => <option key={workspace.id} value={workspace.id}>

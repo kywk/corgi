@@ -61,10 +61,14 @@ const taskRefreshMs = 3000;
 
 type TaskWithResourceDelivery = GatewayTask & { agent_resource_delivery?: AgentResourceDelivery };
 
-export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'request'> & AdminClient; id: string }) {
-  const { detail: view, scope } = useRoute();
+export function TasksPage({ client, id, scope, onAccessLost }: {
+  client: Pick<AdminConnection, 'request'> & AdminClient; id: string; scope: AdminScope; onAccessLost: () => void;
+}) {
+  const { detail: view } = useRoute();
+  const { project_id: scopedProject, workspace_id: workspace } = scope;
   const showConfiguration = Boolean(id && view === 'agent-configuration');
-  const [project, setProject] = useState('');
+  const [projectFilter, setProject] = useState('');
+  const project = scopedProject ?? projectFilter;
   const [status, setStatus] = useState<GatewayTask['status'] | ''>('');
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -80,18 +84,18 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
     return () => clearTimeout(timer);
   }, [keyword, search]);
 
-  const projects = useAdminRead(client.projects, undefined, !id);
-  const readPage = useCallback((signal: AbortSignal) => client.tasks({ project, status, query: search, cursor, limit: taskPageSize }, signal),
-    [client, project, status, search, cursor]);
+  const projects = useAdminRead(client.projects, undefined, !id && !scopedProject);
+  const readPage = useCallback((signal: AbortSignal) => client.tasks({ project, workspace, status, query: search, cursor, limit: taskPageSize }, signal),
+    [client, project, workspace, status, search, cursor]);
   const resource = useAdminRead(readPage, taskRefreshMs, !id);
   const readTask = useCallback(async (signal: AbortSignal): Promise<TaskWithResourceDelivery | null> => {
     try {
-      return await client.task(id, signal);
+      return await client.task(id, signal, { project_id: scopedProject, workspace_id: workspace });
     } catch (error) {
       if (error instanceof AdminError && error.status === 404) return null;
       throw error;
     }
-  }, [client, id]);
+  }, [client, id, scopedProject, workspace]);
   const detail = useAdminRead(readTask, taskRefreshMs, Boolean(id) && !showConfiguration);
   const readConfiguration = useCallback((taskId: string, scope: AdminScope, signal: AbortSignal) => {
     const params = new URLSearchParams();
@@ -100,8 +104,11 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
     return client.request<TaskAgentConfigurationResponse>(
       `/tasks/${encodeURIComponent(taskId)}/agent-configuration${params.size ? `?${params}` : ''}`, { signal }, readAgentConfig);
   }, [client]);
+  const denied = useAccessRecovery(resource.failure ?? detail.failure, onAccessLost);
+  const queryScope = scopeQuery(scope);
+  if (denied) return null;
   if (showConfiguration) return <TaskAgentConfigurationPage key={id} id={id} scope={scope} readConfiguration={readConfiguration}
-    taskHref={adminHref('tasks', { id })} />;
+    taskHref={adminHref('tasks', { id, query: queryScope })} onAccessLost={onAccessLost} />;
 
   const selected = detail.data;
   const tasks = resource.data?.tasks;
@@ -110,7 +117,7 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
   const hasFilter = Boolean(project || status || search);
 
   if (id) return <>
-    <DetailHeader focusHeading title="任務明細" id={id} idLabel="任務 ID" backHref="#tasks" backLabel="返回任務清單" />
+    <DetailHeader focusHeading title="任務明細" id={id} idLabel="任務 ID" backHref={adminHref('tasks', { query: queryScope })} backLabel="返回任務清單" />
     {selected !== null ? <ReadFeedback resource={detail} label="任務進度" /> : null}
     {selected ? <TaskProgress task={{
       id: selected.task_id, status: selected.status, reason: describeReason(selected),
@@ -127,10 +134,10 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
   return <>
     <PageHeader title="Agent 任務" description="查看任務進度、等待原因及派工紀錄。" />
     <Panel title="任務清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理任務</Button>}>
-      <div className="ag-panel-body admin-filter-bar"><ProjectFilter projects={projects.data ?? []} value={project} onChange={value => {
+      <div className="ag-panel-body admin-filter-bar">{scopedProject ? null : <ProjectFilter projects={projects.data ?? []} value={project} onChange={value => {
         setProject(value);
         setCursors([]);
-      }} />
+      }} />}
         <Field label="任務狀態">{control => <select {...control} value={status} onChange={event => {
           setStatus(event.currentTarget.value as GatewayTask['status'] | '');
           setCursors([]);
@@ -146,7 +153,7 @@ export function TasksPage({ client, id }: { client: Pick<AdminConnection, 'reque
       {tasks?.length ? <DataTable caption="Agent 任務清單" className="admin-task-list">
         <thead><tr><th scope="col">任務</th><th scope="col">狀態</th><th scope="col">Project／Workspace</th><th scope="col">最後更新</th></tr></thead>
         <tbody>{tasks.map(task => <tr key={task.task_id} className={id === task.task_id ? 'admin-row-selected' : undefined}>
-          <th scope="row"><a className="admin-row-link" href={`#tasks/${encodeURIComponent(task.task_id)}`} aria-current={task.task_id === id ? 'true' : undefined}>{task.capability}</a>
+          <th scope="row"><a className="admin-row-link" href={adminHref('tasks', { id: task.task_id, query: queryScope })}>{task.capability}</a>
             <code className="admin-subline">{task.task_id}</code></th>
           <td><TaskStatusBadge status={task.status} />{task.reason_code ? <span className="admin-subline ag-hint">{describeReason(task)}</span> : null}</td>
           <td><code>{task.project_id}</code><code className="admin-subline">{task.workspace_id}</code></td>
@@ -206,7 +213,8 @@ export function AuditPage({ client, scope, onAccessLost }: { client: AdminClient
               <dl>{([
                 ['使用者', event.user_id], ['任務', event.task_id], ['Attempt', event.attempt_id],
                 ['節點', event.node_id], ['工具', event.tool_id], ['政策版本', event.policy_version],
-              ] as const).map(([name, value]) => value != null ? <div key={name}><dt>{name}</dt><dd>{name === '任務' ? <a href={`#tasks/${encodeURIComponent(value)}`}><code>{value}</code></a> : <code>{value}</code>}</dd></div> : null)}</dl>
+              ] as const).map(([name, value]) => value != null ? <div key={name}><dt>{name}</dt><dd>{name === '任務' ?
+                <a href={adminHref('tasks', { id: String(value), query: scopeQuery(scope ?? {}) })}><code>{value}</code></a> : <code>{value}</code>}</dd></div> : null)}</dl>
             </details> : <span className="ag-hint">—</span>}</td>
           </tr>)}</tbody>
         </DataTable> : <EmptyState title={query.trim() ? '本頁沒有符合條件的事件' : '此頁沒有稽核事件'} heading="h3" />}
