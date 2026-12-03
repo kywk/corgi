@@ -40,6 +40,33 @@ type pw02ExpectedProject struct {
 	} `json:"money"`
 }
 
+func TestPW02MappingCandidates(t *testing.T) {
+	alpha := WorkbenchScopeMapping{LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"},
+		Scope: Scope{ProjectID: "alpha-qa", WorkspaceID: "team-alpha"}, Source: "synthetic/pw01-scope", ConfirmedBy: "fixture-owner"}
+	beta := WorkbenchScopeMapping{LegacyScope: Scope{ProjectID: "pw01-beta", WorkspaceID: "qa"},
+		Scope: Scope{ProjectID: "beta-qa", WorkspaceID: "team-beta"}, Source: alpha.Source, ConfirmedBy: alpha.ConfirmedBy}
+	remap := alpha
+	remap.Scope.ProjectID = "alpha-qa-remap"
+	first, second := alpha, alpha
+	first.LegacyScope.WorkspaceID, second.LegacyScope.WorkspaceID = "unclaimed", "unclaimed"
+	first.Scope.ProjectID, second.Scope.ProjectID = "first-owner", "second-owner"
+	collisionA, collisionB := alpha, beta
+	collisionA.LegacyScope.WorkspaceID, collisionB.LegacyScope.WorkspaceID = "review", "extra"
+	collisionA.Scope.ProjectID, collisionB.Scope.ProjectID = "same-project", "same-project"
+	input := []WorkbenchScopeMapping{alpha, remap, first, second, collisionA, collisionB, beta, beta}
+	ready, exceptions := selectWorkbenchMappings(input, map[Scope]WorkbenchScopeMapping{alpha.LegacyScope: alpha})
+	want := []WorkbenchBackfillException{
+		{Reason: "existing_mapping_conflict", LegacyScope: remap.LegacyScope, Candidate: &remap},
+		{Reason: "ambiguous_source", LegacyScope: first.LegacyScope, Candidate: &first},
+		{Reason: "ambiguous_source", LegacyScope: second.LegacyScope, Candidate: &second},
+		{Reason: "target_project_collision", LegacyScope: collisionA.LegacyScope, Candidate: &collisionA},
+		{Reason: "target_project_collision", LegacyScope: collisionB.LegacyScope, Candidate: &collisionB},
+	}
+	if !reflect.DeepEqual(ready, []WorkbenchScopeMapping{beta}) || !reflect.DeepEqual(exceptions, want) {
+		t.Fatalf("unexpected candidate selection: %+v, %+v", ready, exceptions)
+	}
+}
+
 func TestPostgresPW02ScopeBackfill(t *testing.T) {
 	f := newPostgresFixture(t)
 	db := f.releaseDB()
