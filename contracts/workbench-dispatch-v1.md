@@ -22,6 +22,6 @@ Key 或使用者無效回 `401 unauthenticated`。角色或生效政策禁止回
 
 ## Gateway 整合
 
-- 併入 PW03、PW05、PW07 後，以 `pw06_integration` 建置所有提供調度的 Gateway。接線透過 `workbenchPublishedCatalog`、`resolveWorkbenchAttempt`、`ProviderModelRef`、`requireProviderModel`。各相依就位後可移除接線檔的暫用建置條件。
+- Gateway 的一般建置直接接上發布清冊與 Provider 授權，使用相同的 `WorkbenchTarget`。每次解析核對發布版號，再交由派工交易處理。
 - 保留 PW05 在既有入口的 Provider 即時檢查。調整例行到期檢查時，將 Provider 條件和 Agent、模型政策放在同一個條件內，讓仍在排隊的 typed Group 由領件重新挑選候選。
 - Migration 032 保存原始受理快照、每次嘗試、略過原因及分流游標。工作追查以 `gateway_workbench_dispatches.task_id`、`gateway_workbench_dispatch_attempts.attempt_id` 串接既有任務、模型收據及帳本。任務內容依既有留存政策清除時，調度留下識別與版號。

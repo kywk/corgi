@@ -27,7 +27,10 @@ func (workbenchDispatchOwners) catalog(op *operation, scope Scope) (int64, []wor
 
 func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agentID string,
 	revision int64, admitted time.Time) (CompanyAgentSnapshot, error) {
-	config, err := op.resolveWorkbenchAttempt(scope, WorkbenchTarget{Type: target.Type, ID: target.ID}, agentID, revision, admitted)
+	config, err := op.resolveWorkbenchAttempt(scope, target, agentID, revision, admitted)
+	if err == nil && config.PublicationRevision != revision {
+		return CompanyAgentSnapshot{}, errVersion
+	}
 	return config.Snapshot, err
 }
 

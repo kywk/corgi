@@ -11,15 +11,7 @@ import (
 	"time"
 )
 
-// WorkbenchTaskTarget is the consumer's typed dispatch key.
-type WorkbenchTaskTarget struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
-}
-
-func (t WorkbenchTaskTarget) valid() bool {
-	return (t.Type == "agent" || t.Type == "group") && validID(t.ID)
-}
+type WorkbenchTaskTarget = WorkbenchTarget
 
 type WorkbenchTaskSubmission struct {
 	Target         WorkbenchTaskTarget `json:"target"`
