@@ -104,9 +104,25 @@ func (op *operation) applyWorkbenchMappings(input []WorkbenchScopeMapping) (map[
 	for _, m := range current {
 		applied[m.LegacyScope] = m
 	}
+	candidates, exceptions := selectWorkbenchMappings(input, applied)
+	for _, m := range candidates {
+		reason, err := op.insertWorkbenchMapping(m)
+		if err != nil {
+			return nil, nil, err
+		}
+		if reason != "" {
+			exceptions = append(exceptions, WorkbenchBackfillException{Reason: reason, LegacyScope: m.LegacyScope, Candidate: &m})
+			continue
+		}
+		applied[m.LegacyScope] = m
+	}
+	return applied, exceptions, nil
+}
+
+func selectWorkbenchMappings(input []WorkbenchScopeMapping, applied map[Scope]WorkbenchScopeMapping) ([]WorkbenchScopeMapping, []WorkbenchBackfillException) {
 	byLegacy, byProject := map[Scope]int{}, map[string]int{}
 	seen := map[WorkbenchScopeMapping]bool{}
-	var candidates []WorkbenchScopeMapping
+	var distinct []WorkbenchScopeMapping
 	for _, m := range input {
 		if seen[m] {
 			continue
@@ -114,11 +130,12 @@ func (op *operation) applyWorkbenchMappings(input []WorkbenchScopeMapping) (map[
 		seen[m] = true
 		byLegacy[m.LegacyScope]++
 		byProject[m.Scope.ProjectID]++
-		candidates = append(candidates, m)
+		distinct = append(distinct, m)
 	}
 
+	var ready []WorkbenchScopeMapping
 	exceptions := []WorkbenchBackfillException{}
-	for _, m := range candidates {
+	for _, m := range distinct {
 		old, exists := applied[m.LegacyScope]
 		if exists && old == m {
 			continue
@@ -132,18 +149,12 @@ func (op *operation) applyWorkbenchMappings(input []WorkbenchScopeMapping) (map[
 		case byProject[m.Scope.ProjectID] > 1:
 			reason = "target_project_collision"
 		default:
-			reason, err = op.insertWorkbenchMapping(m)
-			if err != nil {
-				return nil, nil, err
-			}
-		}
-		if reason != "" {
-			exceptions = append(exceptions, WorkbenchBackfillException{Reason: reason, LegacyScope: m.LegacyScope, Candidate: &m})
+			ready = append(ready, m)
 			continue
 		}
-		applied[m.LegacyScope] = m
+		exceptions = append(exceptions, WorkbenchBackfillException{Reason: reason, LegacyScope: m.LegacyScope, Candidate: &m})
 	}
-	return applied, exceptions, nil
+	return ready, exceptions
 }
 
 func (op *operation) insertWorkbenchMapping(m WorkbenchScopeMapping) (string, error) {
