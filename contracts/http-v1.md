@@ -9,6 +9,7 @@
 Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報見 [Agent 資源 v1](agent-resources-v1.md)。所有路徑見[正式 OpenAPI](openapi-v1.json)。
 
 Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 [Workbench 發布契約](project-workbench-publication.md)。
+管理端的故障情境、逐次選路與隔離紀錄見 [Workbench 調度演練](workbench-rehearsal-v1.md)。
 
 平台資源的 Project 適用政策、選擇、遷移與緊急封鎖見 [Agent 資源政策](agent-resource-policy.md)。需要新增執行保證的任務沿原 v1 路徑協商 [runtime manifest v2](agent-resource-runtime-v2.md)。
 
@@ -541,7 +542,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 `totals` 按幣別涵蓋整份查詢，`by_price_version` 另依來源 Project、模型、路由、原價格版本、幣別與帳期彙總已知版本的模型記錄。統計回 `by_price_version.current` 與 `by_price_version.previous`。費率是收據保存的 `input_micros_per_token`／`output_micros_per_token`，與金額、用量同用十進位字串。未知值為 `null`。成功費以最小貨幣單位呈現，模型費及預留以 micros 呈現。保留各幣別的原始單位。專案預算警示沿用有完整舊 Project 授權的入口。
 
-`execution_kind` 於既有和一般調度工作為 `production`。PW07 隔離試跑走 evaluation API，回 `execution_kind: "evaluation"`，其用量在隔離試跑明細中查看。工作與成本的完整範圍篩選、日期和空值定義由 Gateway 回傳，前台可沿用原欄位。
+`execution_kind` 於既有和一般調度工作為 `production`。PW07 版本試跑走 evaluation API，回 `execution_kind: "evaluation"`，其用量在試跑明細中查看。PW09 調度演練回 `execution_kind: "rehearsal"`，逐次選路和模擬費用在專案的演練歷程查看。工作與成本的完整範圍篩選、日期和空值定義由 Gateway 回傳，前台可沿用原欄位。
 
 ### 實體資源池上限
 

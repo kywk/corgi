@@ -99,19 +99,13 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 	if !t.Scope.valid() || t.WorkspaceID == "" {
 		return t, invalid("Invalid evaluation scope")
 	}
-	if err := op.authorizePermission(PermissionEvaluationRead, t.Scope); err != nil {
+	if err := op.authorizeEvaluationScope(t.Scope, write); err != nil {
 		return t, err
 	}
 	if write {
-		if err := op.authorizePermission(PermissionEvaluationRun, t.Scope); err != nil {
-			return t, err
-		}
 		if _, err := op.companyAgent(t.AgentID); err != nil {
 			return t, err
 		}
-	}
-	if !slices.Contains(op.gateway.evaluationScopes, t.Scope) {
-		return t, errNotFound
 	}
 	op.event.ProjectID, op.event.WorkspaceID = t.ProjectID, t.WorkspaceID
 	var exists bool
@@ -122,6 +116,21 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 		err = errNotFound
 	}
 	return t, err
+}
+
+func (op *operation) authorizeEvaluationScope(scope Scope, write bool) error {
+	if err := op.authorizePermission(PermissionEvaluationRead, scope); err != nil {
+		return err
+	}
+	if write {
+		if err := op.authorizePermission(PermissionEvaluationRun, scope); err != nil {
+			return err
+		}
+	}
+	if !slices.Contains(op.gateway.evaluationScopes, scope) {
+		return errNotFound
+	}
+	return nil
 }
 
 func evaluationOptions(op *operation) (reply, error) {

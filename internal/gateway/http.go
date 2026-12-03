@@ -145,6 +145,7 @@ func (g *Gateway) routes() {
 	g.workbenchPublicationRoutes()
 	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
 	g.evaluationRoutes()
+	g.workbenchRehearsalRoutes()
 	g.taskRoutes()
 	g.route("GET /v1/tasks/{id}/result", RoleProject, "", getVerifiedTaskResult)
 	g.workflowRoutes()
@@ -204,6 +205,10 @@ func canceledRequest(ctx context.Context, err error) bool {
 }
 
 func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint, workbench ...workbenchRouteAccess) (reply, error) {
+	return g.executeOperation(r, role, action, handle, false, workbench...)
+}
+
+func (g *Gateway) executeOperation(r *http.Request, role Role, action string, handle endpoint, isolatedEvaluation bool, workbench ...workbenchRouteAccess) (reply, error) {
 	ctx := r.Context()
 	host, err := g.hostIdentity(r, role)
 	if err != nil {
@@ -227,7 +232,13 @@ func (g *Gateway) execute(r *http.Request, role Role, action string, handle endp
 	if err := op.authorizeAdminPath(); err != nil {
 		return reply{}, err
 	}
-	if err := op.expire(); err != nil {
+	if isolatedEvaluation {
+		// Reject service identities before the audit savepoint. Authentication's
+		// credential usage update rolls back with the denied request.
+		if !op.namedReleaseActor() {
+			return reply{}, errForbidden
+		}
+	} else if err := op.expire(); err != nil {
 		return reply{}, err
 	}
 	op.event = AuditEvent{

@@ -125,6 +125,10 @@ type workbenchCompletion struct {
 	reason  string
 }
 
+func (c workbenchCompletion) canAdvance(target WorkbenchTarget) bool {
+	return c.outcome == modelNotSent && target.Type == "group"
+}
+
 type workbenchDeliveryEvidence struct {
 	unresolvedModel bool
 	providerNotSent bool
@@ -190,7 +194,7 @@ func (op *operation) finishWorkbenchDispatch(a attemptState, t *taskState, c wor
 		return nil
 	}
 	d, err := op.workbenchDispatchState(t.ID)
-	if err != nil || d.Target.Type != "group" {
+	if err != nil || !c.canAdvance(d.Target) {
 		return err
 	}
 	if err := op.checkWorkbenchConsumer(*t, d); err != nil {
