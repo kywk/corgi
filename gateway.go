@@ -26,6 +26,8 @@ type (
 	WorkbenchScopeMapping           = core.WorkbenchScopeMapping
 	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
 	ProviderModelRef                = core.ProviderModelRef
+	WorkbenchPublishedCatalog       = core.WorkbenchPublishedCatalog
+	WorkbenchGroupRoute             = core.WorkbenchGroupRoute
 
 	Project    = core.Project
 	ProjectKey = core.ProjectKey
