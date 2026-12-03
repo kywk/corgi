@@ -1,0 +1,300 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+)
+
+func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
+	base := newPostgresFixture(t)
+	base.config.LeaseTTL = 2 * time.Minute
+	admin := releaseTestAdmin(map[string][]Grant{
+		policyTestAuthor:   {{Role: RolePlatformAdmin}},
+		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	})
+	// Independent Gateways use the owners installed by Open and share the schema.
+	f, other := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
+	legacy := Scope{ProjectID: "pw10-legacy", WorkspaceID: "qa"}
+	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
+	projectPath := "/admin/projects/" + legacy.ProjectID
+	grantPath := "/admin/workbench/workspaces/" + scope.WorkspaceID + "/provider-grants/"
+	const primary, backup, groupID = "pw10-primary", "pw10-backup", "pw10-group"
+	const primaryAlias, backupAlias = "assist", "assist-backup"
+	policy := basicPolicy(legacy.WorkspaceID)
+	policy.ModelIDs = []string{primaryAlias, backupAlias}
+	policy.ModelRequestBudget = 4
+	f.project(legacy.ProjectID, policy, policy)
+	pw07Map(t, f, legacy, scope)
+	grant := func(g fixture, provider string, enabled bool) {
+		t.Helper()
+		g.releaseWant(200, "PUT", grantPath+provider, policyTestAuthor, map[string]bool{"enabled": enabled})
+	}
+	backupSource := &providerTestSource{}
+	primaryUpstream := httptest.NewServer(&providerTestSource{})
+	backupUpstream := httptest.NewServer(backupSource)
+	t.Cleanup(primaryUpstream.Close)
+	t.Cleanup(backupUpstream.Close)
+	for _, source := range []struct {
+		id, alias, url string
+		fee            int64
+	}{
+		{primary, primaryAlias, primaryUpstream.URL, 110}, {backup, backupAlias, backupUpstream.URL, 120},
+	} {
+		path := providerAdminPath + "/" + source.id
+		f.want(200, "PUT", path, testAdmin, "", map[string]any{
+			"kind": providerOpenAI, "name": source.id, "endpoint": source.url + "/v1", "enabled": true,
+			"expected_version": 0, "credential": providerTestCredential,
+		})
+		if synced := unpack[workbenchProvider](t, f.want(200, "POST", path+"/sync", testAdmin, "", nil)); !synced.Available {
+			t.Fatalf("Provider %s unavailable after sync: %s", source.id, synced.SyncErrorCode)
+		}
+		grant(f, source.id, true)
+		model := unpack[Model](t, f.want(200, "PUT", projectPath+"/models/"+source.alias, testAdmin, "", map[string]any{
+			"name": source.alias, "enabled": true, "provider_model": ProviderModelRef{ProviderID: source.id, ModelID: "summary-v1"},
+		}))
+		ea6Price(f, model, routeGateway, "primary", "", 5)
+		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
+			"id": source.id, "name": source.id, "enabled": true, "capability": "work", "model_route": routeGateway,
+			"model_id": source.alias, "model_requests": 1, "pricing": AgentPricing{Kind: "fixed", AmountMinor: source.fee, Currency: "TWD"},
+		})
+		f.assignAgent(legacy.ProjectID, legacy.WorkspaceID, source.id)
+	}
+	primaryPolicy, primaryRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-first-skill", "First member skill")
+	_, backupRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-next-skill", "Backup member skill")
+	groupSkill := pw07Private("pw10-group-skill")
+	settings := workbenchPublicationSettings{
+		DirectAgentIDs: []string{primary},
+		Groups: map[string]workbenchGroup{groupID: {
+			WorkbenchGroupRoute: WorkbenchGroupRoute{Strategy: "ordered", AgentIDs: []string{primary, backup}},
+			Resources:           workbenchResourceMounts{Skills: []workbenchResourceMount{groupSkill}},
+		}},
+		Agents: map[string]workbenchAgentPin{
+			primary: {CompanyRevision: 1, AssignmentRevision: 1, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &primaryRef}}}},
+			backup:  {CompanyRevision: 1, AssignmentRevision: 1, Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &backupRef}}}},
+		},
+	}
+	publish := func(base int64) int64 {
+		t.Helper()
+		path := pw07PublicationPath(scope)
+		d := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "pw10-review", settings)))
+		return pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer).Revision
+	}
+	firstRevision := publish(0)
+	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID).Token
+	checkTargets := func(revision int64, ids ...string) {
+		t.Helper()
+		out := unpack[struct {
+			Revision int64                  `json:"publication_revision"`
+			Targets  []workbenchTargetRoute `json:"targets"`
+		}](t, other.want(200, "GET", "/workbench/targets", key, "alice", nil))
+		var actual []string
+		for _, target := range out.Targets {
+			actual = append(actual, target.ID)
+		}
+		if out.Revision != revision || !slices.Equal(actual, ids) {
+			t.Fatalf("published targets revision %d: got %v, want revision %d and %v", out.Revision, actual, revision, ids)
+		}
+	}
+	checkTargets(firstRevision, primary, groupID)
+	const node = "pw10-worker"
+	nodePath := "/nodes/" + node
+	worker := f.node(node, "managed", legacy.ProjectID)
+	f.want(200, "POST", nodePath+"/register", worker, "", map[string]any{
+		"capabilities": []string{"work"}, "ready_model_ids": policy.ModelIDs,
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
+	})
+	claimBody := func(id, request string) map[string]string {
+		return map[string]string{"task_id": id, "request_id": request}
+	}
+	claim := func(g fixture, id, request string) assignment {
+		t.Helper()
+		return unpack[map[string]assignment](t, g.want(200, "POST", nodePath+"/claim", worker, "", claimBody(id, request)))["assignment"]
+	}
+	model := func(g fixture, a assignment, code int) wireResponse {
+		t.Helper()
+		return g.want(code, "POST", nodePath+"/attempts/"+a.AttemptID+"/model", worker, "", modelCall{
+			Version: a.LeaseVersion, RequestID: "model-0", Request: json.RawMessage(`{"messages":[{"role":"user","content":"note"}],"max_completion_tokens":5}`),
+		})
+	}
+	notSent := func(g fixture, a assignment) wireResponse {
+		t.Helper()
+		return g.want(200, "POST", nodePath+"/attempts/"+a.AttemptID+"/finish", worker, "", map[string]any{
+			"lease_version": a.LeaseVersion, "status": "failed", "reclaimed": true, "dispatch_outcome": "not_sent",
+		})
+	}
+	direct := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: primary}, Input: json.RawMessage(`{}`), IdempotencyKey: "direct"}
+	group := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "group", ID: groupID}, Input: direct.Input, IdempotencyKey: "group"}
+	directID := pw06Submit(f, key, direct)
+	legacyDirect := submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: primary, Input: direct.Input, IdempotencyKey: direct.IdempotencyKey}
+	if replay := other.submit(key, legacyDirect); replay != directID {
+		t.Fatalf("legacy replay returned %s, want %s", replay, directID)
+	}
+	other.want(404, "GET", "/workbench/tasks/"+directID, key, "another-user", nil)
+	first := claim(other, directID, "direct")
+	pw10CheckResources(t, first, primary, primaryRef, "")
+	primaryUpstream.Close() // The real Provider transport now confirms non-delivery at connect time.
+	checkFault(t, model(f, first, 502), "workbench_model_not_sent")
+	notSent(other, first)
+	if view := pw06Trace(f, key, directID); view.Task.Status != "failed" || len(view.Dispatch.Attempts) != 1 {
+		t.Fatalf("direct target must stop after confirmed non-delivery: %+v", view.Dispatch)
+	}
+
+	submitted := pw10ParallelPost(t, f, other, 202, "/workbench/tasks", key, "alice", group)
+	groupTask := unpack[map[string]string](t, submitted)["task_id"]
+	first = unpack[map[string]assignment](t, pw10ParallelPost(t, f, other, 200, nodePath+"/claim", worker, "", claimBody(groupTask, "first")))["assignment"]
+	pw10CheckResources(t, first, primary, primaryRef, groupSkill.Private.TextBody)
+	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsReserved != 1 {
+		t.Fatalf("parallel claim reserved %d model requests, want 1", p.ModelRequestsReserved)
+	}
+	checkFault(t, model(other, first, 502), "workbench_model_not_sent")
+	oldGroupText := groupSkill.Private.TextBody
+	groupSkill.Private.TextBody = "Reviewed Group skill revision 2"
+	f.want(200, "PATCH", "/admin/company-agents/"+backup, testAdmin, "", map[string]string{"name": "Backup revision 2"})
+	backupPin := settings.Agents[backup]
+	backupPin.CompanyRevision = 2
+	settings.Agents[backup] = backupPin
+	secondRevision := publish(firstRevision)
+	firstReceipt := notSent(f, first)
+	if task := unpack[Task](t, firstReceipt); task.Status != "queued" {
+		t.Fatalf("confirmed Group non-delivery did not requeue: %+v", task)
+	}
+	second := claim(other, groupTask, "fallback")
+	pw10CheckResources(t, second, backup, backupRef, oldGroupText)
+	if second.TaskID != first.TaskID || second.LeaseVersion != first.LeaseVersion+1 {
+		t.Fatalf("Group fallback skipped a lease version or used a different task: %+v", second)
+	}
+	if !pw06EqualReply(t, firstReceipt.body, notSent(other, first).body) {
+		t.Fatal("replayed finish changed after issuing the backup lease")
+	}
+	answer := model(f, second, 200)
+	if !pw06EqualReply(t, answer.body, model(other, second, 200).body) || backupSource.modelCalls.Load() != 1 {
+		t.Fatalf("model replay changed the receipt or made another upstream call, calls=%d", backupSource.modelCalls.Load())
+	}
+	const result = "pw10-result"
+	completed := f.finish(200, node, worker, second, "succeeded", result)
+	if !pw06EqualReply(t, completed.body, other.finish(200, node, worker, second, "succeeded", result).body) {
+		t.Fatal("success replay changed the original receipt")
+	}
+	view := pw06Trace(f, key, groupTask)
+	attempts := view.Dispatch.Attempts
+	if view.Task.ProjectID != scope.ProjectID || view.Task.WorkspaceID != scope.WorkspaceID ||
+		view.Task.Status != "succeeded" || view.Task.ResultRef != result || view.Dispatch.PublicationRevision != firstRevision || len(attempts) != 2 ||
+		attempts[0].AttemptID != first.AttemptID || attempts[0].ProviderID != primary || attempts[0].Outcome != "not_sent" ||
+		attempts[1].AttemptID != second.AttemptID || attempts[1].ProviderID != backup || attempts[1].ProviderModelID != "summary-v1" ||
+		attempts[1].CompanyRevision != 1 || attempts[1].AssignmentRevision != 1 || attempts[1].Outcome != "succeeded" {
+		t.Fatalf("Group did not retain both attempts from its admitted publication: %+v", view.Dispatch)
+	}
+	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsUsed != 1 || p.ModelRequestsReserved != 0 {
+		t.Fatalf("model request accounting after replay: used=%d reserved=%d", p.ModelRequestsUsed, p.ModelRequestsReserved)
+	}
+	costPath := "/admin/costs?project_id=" + legacy.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
+	costs := unpack[costPage](t, f.want(200, "GET", costPath, testAdmin, "", nil))
+	if len(costs.Entries) != 1 || costs.Entries[0].AgentID != backup || costs.Entries[0].TaskFee == nil || *costs.Entries[0].TaskFee != "120" {
+		t.Fatalf("Group success did not charge exactly one fee for the backup Agent: %+v", costs.Entries)
+	}
+
+	direct.IdempotencyKey, group.IdempotencyKey = "running-before-revoke", "queued-before-revoke"
+	running := claim(f, pw06Submit(f, key, direct), "before-revoke")
+	queued := pw06Submit(f, key, group)
+	grant(other, primary, false)
+	checkTargets(secondRevision, groupID)
+	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	direct.IdempotencyKey = "direct-after-grant-revoke"
+	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	checkFault(t, model(f, running, 403), "policy_denied")
+	f.finish(200, node, worker, running, "cancelled", "")
+	selected := claim(f, queued, "queued-fallback")
+	pw10CheckResources(t, selected, backup, backupRef, groupSkill.Private.TextBody)
+	trace := pw06Trace(other, key, queued).Dispatch
+	if trace.PublicationRevision != secondRevision || len(trace.Attempts) != 1 || trace.Attempts[0].CompanyRevision != 2 ||
+		!slices.Equal(trace.Skipped, []workbenchSkippedAgent{{primary, "policy_denied"}}) {
+		t.Fatalf("claim ignored current grant or publication: %+v", trace)
+	}
+	grant(f, primary, true)
+
+	// Only the prior attempt used primaryRef. Its fence must still cover the Group result.
+	f.releaseWant(202, "POST", primaryPolicy+"/emergency-disable", policyTestAuthor, map[string]any{
+		"scope":   agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{legacy.ProjectID}},
+		"confirm": true, "idempotency_key": "pw10-disable", "reason": "fixture-incident",
+	})
+	if blocked := pw06Trace(other, key, groupTask); blocked.Task.ResultRef != "" || blocked.Task.Status != "succeeded" {
+		t.Fatalf("previous attempt's resource fence lost the historical result boundary: %+v", blocked.Task)
+	}
+	checkFault(t, other.finish(409, node, worker, second, "succeeded", result), "resource_policy_emergency_disabled")
+	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
+	legacyDirect.IdempotencyKey = "legacy-after-emergency"
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", legacyDirect), "resource_policy_emergency_disabled")
+	checkTargets(secondRevision, groupID)
+	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
+	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
+		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {
+		t.Fatalf("backup must respect the task's earlier fence: %+v", beat.Assignments)
+	}
+	checkFault(t, model(f, selected, 409), "resource_policy_emergency_disabled")
+	f.finish(200, node, worker, selected, "cancelled", "")
+
+	group.IdempotencyKey = "fresh-after-emergency"
+	fresh := pw06Submit(other, key, group)
+	selected = claim(f, fresh, "fresh-fallback")
+	pw10CheckResources(t, selected, backup, backupRef, groupSkill.Private.TextBody)
+	if skips := pw06Trace(f, key, fresh).Dispatch.Skipped; !slices.Equal(skips, []workbenchSkippedAgent{{primary, "resource_policy_emergency_disabled"}}) {
+		t.Fatalf("fresh Group did not record the blocked path: %+v", skips)
+	}
+	f.releaseWant(200, "POST", platformAgentResourcesPath+"/"+backupRef.ResourceID+"/versions/1/revoke", policyTestAuthor,
+		map[string]string{"change_reason_code": "fixture_revoke", "idempotency_key": "pw10-revoke"})
+	if stopped := pw06Trace(other, key, fresh).Task; stopped.Status != "cancelling" || stopped.ReasonCode != "resource_revoked" {
+		t.Fatalf("revoking the backup's fixed resource did not stop its lease: %+v", stopped)
+	}
+	f.finish(200, node, worker, selected, "cancelled", "")
+	group.IdempotencyKey = "after-backup-resource-revoke"
+	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", group), "resource_revoked")
+}
+
+func pw10ParallelPost(t *testing.T, a, b fixture, code int, path, token, user string, body any) wireResponse {
+	t.Helper()
+	type response struct {
+		wireResponse
+		err error
+	}
+	start, replies := make(chan struct{}), make(chan response, 2)
+	for _, f := range []fixture{a, b} {
+		go func() {
+			<-start
+			wire, err := f.exchange("POST", path, token, user, body)
+			replies <- response{wire, err}
+		}()
+	}
+	close(start)
+	first, second := <-replies, <-replies
+	for _, r := range []response{first, second} {
+		if r.err != nil || r.code != code {
+			t.Fatalf("parallel POST %s returned %d %s (%v), want %d", path, r.code, r.body, r.err, code)
+		}
+	}
+	if !pw06EqualReply(t, first.body, second.body) {
+		t.Fatalf("parallel POST %s issued different responses: %s / %s", path, first.body, second.body)
+	}
+	return first.wireResponse
+}
+
+func pw10CheckResources(t *testing.T, a assignment, agentID string, ref agentresources.Ref, groupText string) {
+	t.Helper()
+	if a.AssignmentWork == nil || a.AgentID != agentID || a.AgentResources == nil || !a.AgentResources.VerifyText() ||
+		!slices.ContainsFunc(a.AgentResources.Entries, func(e agentresources.Entry) bool { return e.Ref != nil && *e.Ref == ref }) {
+		t.Fatalf("Agent %s did not receive its pinned resource %v: %+v", agentID, ref, a.AssignmentWork)
+	}
+	var actual string
+	for _, e := range a.AgentResources.Entries {
+		if e.Source == "workbench_group_private" {
+			actual = e.TextBody
+		}
+	}
+	if actual != groupText {
+		t.Fatalf("Agent %s got Group text %q, want %q", agentID, actual, groupText)
+	}
+}

@@ -50,18 +50,20 @@ func (s *pw06TestPublications) catalog(_ *operation, scope Scope) (int64, []work
 }
 
 func (s *pw06TestPublications) resolve(op *operation, scope Scope, request WorkbenchTaskTarget, agent string, revision int64,
-	_ time.Time) (CompanyAgentSnapshot, error) {
+	_ time.Time) (WorkbenchAttemptConfiguration, error) {
 	published, routes, err := s.catalog(op, scope)
-	if err != nil || published != revision || !slices.ContainsFunc(routes, func(r workbenchTargetRoute) bool {
+	if err != nil || revision != 0 && published != revision || !slices.ContainsFunc(routes, func(r workbenchTargetRoute) bool {
 		return r.WorkbenchTaskTarget == request && slices.Contains(r.Agents, agent)
 	}) {
-		return CompanyAgentSnapshot{}, errNotFound
+		return WorkbenchAttemptConfiguration{}, errNotFound
 	}
 	p, err := op.project(pw06LegacyProject)
 	if err != nil {
-		return CompanyAgentSnapshot{}, err
+		return WorkbenchAttemptConfiguration{}, err
 	}
-	return op.resolveCompanyAgent(p, "qa", agent)
+	snapshot, err := op.resolveCompanyAgent(p, "qa", agent)
+	return WorkbenchAttemptConfiguration{PublicationRevision: published, Target: WorkbenchTarget(request),
+		Snapshot: snapshot, legacyScope: Scope{ProjectID: p.ID, WorkspaceID: "qa"}}, err
 }
 
 func (s *pw06TestPublications) binding(op *operation, scope Scope, legacy, model string) (workbenchDispatchModel, error) {
