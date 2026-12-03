@@ -4,7 +4,7 @@
 
 | 操作 | 契約 |
 | --- | --- |
-| `GET /v1/workbench/targets` | 回傳目前發布的 `publication_revision` 與可派工的 `targets`。目標使用 `type`、`id`，Group 另帶 `strategy`。至少一位成員合格的 Group 才會列出。尚無發布時回傳 revision `0` 與空陣列。 |
+| `GET /v1/workbench/targets` | 回傳目前發布的 `publication_revision` 與可派工的 `targets`。目標使用 `type`、`id`，Group 另帶 `strategy`。Group 啟用且至少一位成員合格時才會列出。尚無發布時回傳 revision `0` 與空陣列。 |
 | `POST /v1/workbench/tasks` | 僅接受 `target`、`input`、`idempotency_key`。目標型別為 `agent` 或 `group`。受理和可重送的請求均回 `202 {"task_id":"…"}`。 |
 | `GET /v1/workbench/tasks/{id}` | 同一 Project 的原使用者可取得 `task`。新調度另附 `dispatch`，含發布版、原選路順序、略過原因、歷次 attempt、實際 Provider／Model、各版號與待對帳狀態。既有工作以相同 task ID 讀取。 |
 
@@ -13,6 +13,7 @@ Key 或使用者無效回 `401 unauthenticated`。角色或生效政策禁止回
 ## 執行與費用
 
 - Dispatch 讀取 PW07 已發布版及固定的公司版本、分配與資源。Agent 的單一 `model_id` 指向 PW05 受管模型別名，該別名固定一組 Provider／Model。既有模型及 Agent 配置入口負責管理此綁定。發布清冊、Workspace grant 和執行政策在派工時重新核對。
+- 調度依目前發布版檢查 Group 停用狀態。停用時送件及冪等重送回 `404 not_found`，排隊領件與後續備援皆無法再選該 Group 的成員，既有租約仍依目前清冊重新驗權。完成的結果與記錄的配置、版本和歷次 attempt 仍依原授權讀取。恢復發布後，新派工以新發布版為準。
 - `ordered` 使用發布順序。`round_robin` 按 Project、Group 與發布版分開推進，每筆首次成功提交只推進一次。各 Gateway 共用資料庫交易鎖，首次受理保存候選次序。略過無法派工的候選會留下原因，第一個成功取得租約的候選才會佔用 Project 併行與模型請求額度。
 - Group 僅在 runtime 回報已回收且確認未送出、Gateway 帳本證實上游連線建立失敗、當次所有模型路徑均已釋放、無已消耗工具 grant 時換用下一位原候選。直接調用固定指定 Agent。續行沿用原 Agent 及前次執行狀態。
 - Gateway 已確認連線建立失敗時，typed 租約的受管模型請求回 `502 workbench_model_not_sent`。受管 chat runtime 在 `finish` 回報 `status: "failed"`、`reclaimed: true` 與 `dispatch_outcome: "not_sent"`。Gateway 再核對持久化證據。可能已送出的逾時或失聯會停止選路並保留原模型預留。已消耗工具 grant 也會阻止備援，模型若確定未送達，其預留仍可釋放。

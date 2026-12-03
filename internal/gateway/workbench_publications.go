@@ -47,6 +47,7 @@ type workbenchPublicationSettings struct {
 
 type workbenchGroup struct {
 	WorkbenchGroupRoute
+	Disabled  bool                    `json:"disabled,omitempty"`
 	Resources workbenchResourceMounts `json:"resources,omitempty"`
 }
 
@@ -129,19 +130,21 @@ func (p *workbenchPublicationSettings) members(target WorkbenchTarget) []string 
 }
 
 func (g *Gateway) workbenchPublicationRoutes() {
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication", RoleProjectAdmin, "", getWorkbenchPublication, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "", listReleaseDrafts, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "workbench.publication.draft.create", createReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "", getReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("PATCH /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "workbench.publication.draft.update", updateReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/preflight", RoleProjectAdmin, "", preflightReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/approve", RoleProjectAdmin, "workbench.publication.approve", approveReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/reject", RoleProjectAdmin, "workbench.publication.reject", rejectReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/publish", RoleProjectAdmin, "workbench.publication.publish", publishReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions", RoleProjectAdmin, "", listReleaseRevisions, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}", RoleProjectAdmin, "", getReleaseRevision, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}/restore", RoleProjectAdmin, "workbench.publication.draft.restore", restoreReleaseDraft, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/effective-resources", RoleProjectAdmin, "", getWorkbenchEffectiveResources, workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin))
+	publish := workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin)
+	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin, workbenchPublish)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication", RoleProjectAdmin, "", getWorkbenchPublication, read)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "", listReleaseDrafts, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "workbench.publication.draft.create", createReleaseDraft, publish)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "", getReleaseDraft, publish)
+	g.route("PATCH /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "workbench.publication.draft.update", updateReleaseDraft, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/preflight", RoleProjectAdmin, "", preflightReleaseDraft, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/approve", RoleProjectAdmin, "workbench.publication.approve", approveReleaseDraft, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/reject", RoleProjectAdmin, "workbench.publication.reject", rejectReleaseDraft, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/publish", RoleProjectAdmin, "workbench.publication.publish", publishReleaseDraft, publish)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions", RoleProjectAdmin, "", listReleaseRevisions, read)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}", RoleProjectAdmin, "", getReleaseRevision, read)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}/restore", RoleProjectAdmin, "workbench.publication.draft.restore", restoreReleaseDraft, publish)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/effective-resources", RoleProjectAdmin, "", getWorkbenchEffectiveResources, publish)
 }
 
 func (op *operation) workbenchPathScope() Scope {
@@ -165,6 +168,9 @@ func (op *operation) workbenchReleaseTarget(roles ...Role) (ReleaseTarget, error
 		return ReleaseTarget{}, err
 	}
 	if err := op.authorize(legacy, roles...); err != nil {
+		if errors.Is(err, errForbidden) && op.hasWorkbenchRouteAction() {
+			return ReleaseTarget{}, errNotFound
+		}
 		return ReleaseTarget{}, err
 	}
 	op.event.ProjectID, op.event.WorkspaceID, op.event.ResourceID = legacy.ProjectID, legacy.WorkspaceID, scope.ProjectID
@@ -176,6 +182,43 @@ func (op *operation) projectWorkbenchReleaseTarget(target ReleaseTarget) Release
 		return ReleaseTarget{Scope: op.workbenchPathScope()}
 	}
 	return target
+}
+
+func (op *operation) projectWorkbenchPublicationRead(v *ReleaseRevision) error {
+	if v.Target.AgentID != workbenchPublicationSubject {
+		return nil
+	}
+	scope := op.workbenchPathScope()
+	// The read route's translated grants can include settings.read. Determine
+	// publishing access from the original grants in this target's scope.
+	legacy := v.Target.Scope
+	canPublish := slices.ContainsFunc(op.actor.Grants, func(grant Grant) bool {
+		return (grant.Role == RolePlatformAdmin || grant.Role == RoleProjectAdmin) && grant.Scope.covers(legacy)
+	}) || slices.ContainsFunc(op.actor.workbenchAssignments, func(a workbenchAssignment) bool {
+		return a.allows(workbenchPublish) && a.covers(workbenchScope{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID})
+	})
+	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
+	if canPublish {
+		return nil
+	}
+	v.Preflight, v.Review, v.DraftID, v.DraftVersion = nil, nil, "", 0
+	if v.Settings == nil {
+		return nil
+	}
+	settings, err := decodeWorkbenchPublication(v.Settings)
+	if err != nil {
+		return err
+	}
+	for id, group := range settings.Groups {
+		group.Resources = workbenchResourceMounts{}
+		settings.Groups[id] = group
+	}
+	for id, agent := range settings.Agents {
+		agent.Resources = workbenchResourceMounts{}
+		settings.Agents[id] = agent
+	}
+	v.Settings = releaseSettings{publication: settings}.json()
+	return nil
 }
 
 func getWorkbenchPublication(op *operation) (reply, error) {
@@ -190,7 +233,9 @@ func getWorkbenchPublication(op *operation) (reply, error) {
 	if v.Revision == 0 {
 		return reply{}, errNotFound
 	}
-	v.Target = op.projectWorkbenchReleaseTarget(target)
+	if err := op.projectWorkbenchPublicationRead(&v); err != nil {
+		return reply{}, err
+	}
 	return respond(http.StatusOK, v), nil
 }
 
@@ -214,7 +259,9 @@ func (op *operation) workbenchPublishedCatalog(scope Scope) (WorkbenchPublishedC
 	}
 	out := WorkbenchPublishedCatalog{Revision: rev, DirectAgentIDs: settings.DirectAgentIDs, Groups: make(map[string]WorkbenchGroupRoute, len(settings.Groups))}
 	for id, group := range settings.Groups {
-		out.Groups[id] = group.WorkbenchGroupRoute
+		if !group.Disabled {
+			out.Groups[id] = group.WorkbenchGroupRoute
+		}
 	}
 	return out, nil
 }
@@ -245,8 +292,8 @@ type WorkbenchAttemptConfiguration struct {
 
 // resolveWorkbenchAttempt runs under the Gateway transaction after PW06 has
 // authorized the consumer and selected a candidate. An existing task supplies
-// its original publication revision and admission time. Current membership
-// still gates retries and the effective policies are checked again.
+// its original publication revision and admission time. The current Group
+// state and membership still gate retries before resolving the pinned version.
 func (op *operation) resolveWorkbenchAttempt(scope Scope, target WorkbenchTarget, agentID string, revision int64, admittedAt time.Time) (WorkbenchAttemptConfiguration, error) {
 	if !validWorkbenchScope(scope) || !target.valid() || !validID(agentID) || revision < 0 {
 		return WorkbenchAttemptConfiguration{}, invalid("Invalid Workbench attempt selector")
@@ -257,6 +304,9 @@ func (op *operation) resolveWorkbenchAttempt(scope Scope, target WorkbenchTarget
 	current, settings, err := op.workbenchPublishedSettings(scope, 0)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
+	}
+	if target.Type == "group" && settings.Groups[target.ID].Disabled {
+		return WorkbenchAttemptConfiguration{}, errNotFound
 	}
 	if !slices.Contains(settings.members(target), agentID) {
 		return WorkbenchAttemptConfiguration{}, errNotFound
