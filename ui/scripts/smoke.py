@@ -4,6 +4,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -36,8 +37,14 @@ def run(browser, url, admin_token, screenshots):
     def form(name):
         return page.get_by_role("form", name=name, exact=True)
 
+    def api_response(response, path, method="GET"):
+        return response.request.method == method and urlsplit(response.url).path.endswith(f"/v1{path}")
+
+    def search_response(response, path, keyword):
+        return api_response(response, path) and parse_qs(urlsplit(response.url).query).get("q") == [keyword]
+
     def issue_token(trigger, path):
-        with page.expect_response(lambda response: response.url.endswith(path) and response.request.method == "POST") as result:
+        with page.expect_response(lambda response: api_response(response, path, "POST")) as result:
             trigger.click()
         assert result.value.status == 201, f"Expected one-time issuance, got HTTP {result.value.status}"
         payload = result.value.json()
@@ -47,8 +54,8 @@ def run(browser, url, admin_token, screenshots):
         expect(page.locator(".admin-token-value")).to_have_count(0)
         return payload
 
-    def call(method, path, token=None, body=None, *, status=200):
-        headers = {"Authorization": f"Bearer {token}", "X-Gateway-User-ID": "ui-smoke-user"} if token else {}
+    def call(method, path, token=None, body=None, *, status=200, user_id="ui-smoke-user"):
+        headers = {"Authorization": f"Bearer {token}", "X-Gateway-User-ID": user_id} if token else {}
         try:
             response = runtime.fetch(f"{url}/v1{path}", method=method, data=body, headers=headers)
         except PlaywrightError:
@@ -66,12 +73,15 @@ def run(browser, url, admin_token, screenshots):
         page.locator("input[name=admin_token]").fill(admin_token)
     except PlaywrightError:
         raise RuntimeError("Unable to enter the isolated admin token") from None
-    with page.expect_response(lambda response: response.url.endswith("/admin/session") and response.request.method == "POST") as session:
+    with page.expect_response(lambda response: api_response(response, "/admin/session", "POST")) as session:
         button("登入管理台").click()
     assert session.value.status == 200, f"Login returned HTTP {session.value.status}"
     cookie = next(item for item in context.cookies() if item["name"] == "gateway_admin_session")
     assert cookie["httpOnly"] and cookie["sameSite"] == "Strict" and cookie["path"] == "/v1/admin"
 
+    home = page.get_by_role("heading", name="專案工作台", exact=True)
+    expect(home).to_be_visible()
+    # The Projects entry serves v1 Projects whose scopes have not been mapped.
     link("Projects").click()
     button("新增 Project").click()
     create = form("Project 基本資料")
@@ -126,9 +136,17 @@ def run(browser, url, admin_token, screenshots):
     expect(old_row).to_contain_text("已撤銷")
     call("GET", "/agents?workspace_id=qa", old["token"], status=401)
     call("GET", "/admin/projects", current["token"], status=403)
-    page.reload()
+    with page.expect_response(lambda response: api_response(response, "/admin/session")) as restored:
+        page.reload()
     expect(page.get_by_role("heading", name="API Keys", exact=True)).to_be_visible()
     assert page.locator(".admin-token-value").count() == 0
+    assert restored.value.status == 200
+    identity = restored.value.json()
+    assert identity["actor"]["kind"] == "system"
+    assert any(grant["role"] == "platform_admin" and grant["scope"] == {} for grant in identity["grants"])
+    mapped_projects = {mapping["legacy_scope"]["project_id"]
+                       for workspace in identity["workbench"]["workspaces"] for mapping in workspace["legacy_scopes"]}
+    assert project_id not in mapped_projects, "Expected the smoke Project to stay unmapped"
 
     link("執行節點").click()
     button("登錄節點").click()
@@ -150,17 +168,38 @@ def run(browser, url, admin_token, screenshots):
     }, status=201)
     call("PUT", f"/admin/projects/{project_id}/workspaces/qa/agents/{agent_id}",
          admin_token, {"allow_project_customization": False})
-    browser_task = call("POST", "/tasks", current["token"], {
+    assert call("GET", "/agents?workspace_id=qa", current["token"]).json()["agents"] == [
+        {"id": agent_id, "name": "Smoke assistant"},
+    ]
+    submission = {
         "workspace_id": "qa", "agent_id": agent_id, "input": {"text": "synthetic"},
         "idempotency_key": f"{project_id}-first",
-    }, status=202).json()
+    }
+    task_id = call("POST", "/tasks", current["token"], submission, status=202).json()["task_id"]
+    task_path = f"/tasks/{task_id}"
+    assert call("POST", "/tasks", current["token"], submission, status=202).json()["task_id"] == task_id
+    call("GET", task_path, current["token"], status=404, user_id="ui-smoke-other-user")
 
-    link("Agent 任務").click()
-    page.get_by_label("篩選 Project").select_option(project_id)
-    link("summarize").click()
-    progress = page.get_by_role("region", name="任務進度")
-    expect(progress).to_contain_text("排隊中")
-    expect(progress).to_contain_text(browser_task["task_id"])
+    target = re.compile(rf"^(Agent · )?{re.escape(agent_id)}$")
+    task_summary = page.get_by_role("region", name=target)
+
+    def open_task(status):
+        link("Agent 任務").click()
+        filters = form("任務篩選")
+        filters.get_by_label("搜尋任務").fill(task_id)
+        with page.expect_response(lambda response: search_response(response, "/admin/tasks", task_id)) as result:
+            filters.get_by_role("button", name="套用篩選").click()
+        assert result.value.status == 200, f"Task search returned HTTP {result.value.status}"
+        table = page.get_by_role("table", name="Agent 任務清單", exact=True)
+        row = table.get_by_role("row").filter(has=page.get_by_text(task_id, exact=True))
+        expect(row.get_by_text(project_id, exact=True)).to_be_visible()
+        expect(row.get_by_text(status, exact=True)).to_be_visible()
+        row.get_by_role("link", name=target).click()
+        expect(page.get_by_role("heading", name="任務明細", exact=True)).to_be_visible()
+        expect(task_summary.get_by_text(task_id, exact=True)).to_be_visible()
+        expect(task_summary.get_by_text(status, exact=True)).to_be_visible()
+
+    open_task("排隊中")
     call("POST", f"/nodes/{node_id}/register", node_token, {
         "capabilities": ["summarize"], "ready_model_ids": ["sample-model"],
     })
@@ -173,7 +212,7 @@ def run(browser, url, admin_token, screenshots):
     def lookup_pool():
         lookup = form("查詢資源池")
         lookup.get_by_label("資源池 ID").fill(project_id)
-        with page.expect_response(lambda response: response.url.endswith(pool_path) and response.request.method == "GET") as result:
+        with page.expect_response(lambda response: api_response(response, pool_path)) as result:
             lookup.get_by_role("button", name="查詢資源池").click()
         assert result.value.status == 200
         return result.value.json()
@@ -181,7 +220,7 @@ def run(browser, url, admin_token, screenshots):
     def save_pool(capacity):
         editor = form("設定池總容量")
         editor.get_by_role("spinbutton", name="池總容量").fill("" if capacity is None else str(capacity))
-        with page.expect_response(lambda response: response.url.endswith(pool_path) and response.request.method == "PUT") as result:
+        with page.expect_response(lambda response: api_response(response, pool_path, "PUT")) as result:
             editor.get_by_role("button", name="儲存容量").click()
         assert result.value.status == 200
         assert result.value.request.post_data_json == {"capacity": capacity}
@@ -204,7 +243,7 @@ def run(browser, url, admin_token, screenshots):
     expect(pool_panel.get_by_text("暫停新派工", exact=True)).to_be_visible()
     expect(node_row.get_by_role("cell", name="0／2")).to_be_visible()
     call("POST", f"/nodes/{node_id}/claim", node_token, {"request_id": f"{project_id}-paused"}, status=204)
-    waiting = call("GET", f"/tasks/{browser_task['task_id']}", current["token"]).json()
+    waiting = call("GET", task_path, current["token"]).json()
     assert (waiting["status"], waiting["reason_code"]) == ("queued", "capacity_exhausted")
 
     pool = save_pool(2)
@@ -212,7 +251,7 @@ def run(browser, url, admin_token, screenshots):
     expect_pool_stats("2", "0", "2")
     expect(pool_panel.get_by_text("暫停新派工", exact=True)).to_have_count(0)
     assignment = call("POST", f"/nodes/{node_id}/claim", node_token, {"request_id": f"{project_id}-claim"}).json()["assignment"]
-    assert assignment["task_id"] == browser_task["task_id"]
+    assert assignment["task_id"] == task_id
     expect_pool_stats("2", "1", "1")
     expect(node_row.get_by_role("cell", name="1／2")).to_be_visible()
     if screenshots:
@@ -225,39 +264,64 @@ def run(browser, url, admin_token, screenshots):
     pool = lookup_pool()
     assert pool == unlimited_with_lease
 
-    link("Agent 任務").click()
-    page.get_by_label("篩選 Project").select_option(project_id)
-    link("summarize").click()
-    expect(progress).to_contain_text("執行中")
-    expect(progress).to_contain_text(assignment["attempt_id"])
+    open_task("執行中")
+    timeline = page.get_by_role("region", name="任務時間線", exact=True)
+    attempt = timeline.get_by_role("heading", name=f"Attempt {assignment['attempt_id']}", exact=True)
+    expect(attempt).to_be_visible()
     call("POST", f"/nodes/{node_id}/attempts/{assignment['attempt_id']}/finish", node_token, {
         "lease_version": assignment["lease_version"], "status": "failed", "reclaimed": True,
     })
-    expect(progress.get_by_role("status")).to_contain_text("失敗")
-    expect(progress).to_contain_text("節點回報執行失敗")
+    expect(task_summary.get_by_text("失敗", exact=True)).to_be_visible(timeout=8000)
+    expect(task_summary).to_contain_text("節點回報執行失敗")
+    expect(attempt).to_be_visible()
+    finished = call("GET", task_path, current["token"]).json()
+    assert (finished["project_id"], finished["workspace_id"], finished["user_id"], finished["agent_id"]) == (
+        project_id, "qa", "ui-smoke-user", agent_id,
+    )
+    assert (finished["status"], finished["reason_code"]) == ("failed", "execution_failed")
 
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
     if screenshots:
         page.screenshot(path=screenshots / "gateway-task-mobile.png", full_page=True)
 
-    button("導覽").click()
-    with page.expect_response(lambda response: "/v1/admin/audit?" in response.url) as audit:
+    audit_path = "/admin/audit/events"
+
+    def check_audit(response):
+        assert response.status == 200, f"Audit returned HTTP {response.status}"
+        content = response.text()
+        if any(secret in content for secret in (model_secret, old["token"], current["token"], node_token)):
+            raise AssertionError("Credential appeared in audit response")
+
+    nav_toggle = button("導覽")
+    nav_toggle.press("Enter")
+    expect(nav_toggle).to_have_attribute("aria-expanded", "true")
+    with page.expect_response(lambda response: api_response(response, audit_path)) as audit:
         link("稽核紀錄").click()
-    assert audit.value.status == 200
-    if model_secret in audit.value.text() or old["token"] in audit.value.text() or current["token"] in audit.value.text():
-        raise AssertionError("Credential appeared in audit response")
-    page.get_by_label("篩選 Project").select_option(project_id)
-    expect(page.get_by_role("table", name="Gateway 稽核事件")).to_contain_text("project.create")
+    check_audit(audit.value)
+    expect(nav_toggle).to_have_attribute("aria-expanded", "false")
+
+    search = form("稽核搜尋")
+    search.get_by_label("搜尋事件").fill(project_id)
+    with page.expect_response(lambda response: search_response(response, audit_path, project_id)) as filtered:
+        search.get_by_role("button", name="搜尋", exact=True).click()
+    check_audit(filtered.value)
+    events = page.get_by_role("table", name="伺服器稽核事件", exact=True)
+    creation = events.get_by_role("row").filter(has_text="project.create")
+    expect(creation.get_by_text(project_id, exact=True)).to_be_visible()
+
+    link("Corgi 首頁").click()
+    expect(home).to_be_visible()
+    page.get_by_label("Workspace 與帳戶", exact=True).press("Enter")
+    expect(page.get_by_role("group", name="工作環境")).to_contain_text("平台管理者")
+    button("登出").click()
+    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
+    assert not any(item["name"] == "gateway_admin_session" for item in context.cookies())
     assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")
     assert all("/v1/admin/" in request.url and not request.header_value("authorization")
                for request in browser_requests), "Browser used an unauthorized consumer transport"
     assert not errors, "Browser raised a JavaScript error"
-    page.get_by_text("帳戶", exact=True).click()
-    button("登出").click()
-    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
-    assert not any(item["name"] == "gateway_admin_session" for item in context.cookies())
-    print(f"Gateway UI smoke passed for {project_id}")
+    print(f"Gateway UI smoke passed for {project_id}, task {task_id}, attempt {assignment['attempt_id']}")
 
 
 def main():
