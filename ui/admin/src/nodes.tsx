@@ -2,7 +2,7 @@ import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { NodeAgentResourceCapabilities } from './agent-resource-metadata';
-import type { AdminClient, GatewayNode, NodeSettings } from './api';
+import type { AdminClient, AdminRequest, GatewayNode, NodeSettings, ReportScope } from './api';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, ids, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
 const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> = {
@@ -15,6 +15,35 @@ const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> 
 const seatRefreshMs = 5000;
 
 type NodeWithAgentResources = GatewayNode & { agent_resource_capabilities?: NodeAgentResourceCapabilities | null };
+type AvailableNode = Pick<GatewayNode, 'node_id' | 'name' | 'kind' | 'mode' | 'status' | 'capacity' |
+  'available_slots' | 'last_heartbeat_at' | 'ready_model_ids'> & { model_route: string };
+
+export function ProjectNodeAvailability({ request, scope }: { request: AdminRequest; scope: ReportScope }) {
+  const { workbench_workspace_id, workbench_project_id } = scope;
+  const read = useCallback(async (signal: AbortSignal) => {
+    const query = new URLSearchParams({ workbench_workspace_id: workbench_workspace_id!, workbench_project_id: workbench_project_id! });
+    return (await request<{ nodes: AvailableNode[] }>(`/nodes/availability?${query}`, { signal })).nodes;
+  }, [request, workbench_workspace_id, workbench_project_id]);
+  const nodes = useAdminRead(read, seatRefreshMs);
+  return <>
+    <PageHeader title="Project 節點席位" />
+    <Panel title="執行節點可用量" flush actions={<Button compact onClick={nodes.reload} disabled={nodes.loading}>重新整理</Button>}>
+      <ReadFeedback resource={nodes} label="Project 節點席位" />
+      {nodes.data?.length ? <DataTable caption="Project 節點席位">
+        <thead><tr><th scope="col">節點</th><th scope="col">狀態</th><th scope="col">可用／上限</th>
+          <th scope="col">就緒模型</th><th scope="col">最後心跳</th></tr></thead>
+        <tbody>{nodes.data.map(node => <tr key={node.node_id}>
+          <th scope="row">{node.name}<code className="admin-subline">{node.node_id}</code>
+            <small className="admin-subline">{node.kind} · {node.model_route}</small></th>
+          <td><StatusBadge tone={health[node.status]?.tone ?? 'neutral'}>{health[node.status]?.label ?? node.status}</StatusBadge></td>
+          <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}</td>
+          <td><IdentifierList values={node.ready_model_ids ?? []} /></td>
+          <td><DateTime value={node.last_heartbeat_at} /></td>
+        </tr>)}</tbody>
+      </DataTable> : nodes.data ? <EmptyState heading="h3" title="此 Project 尚無可用的執行節點" /> : null}
+    </Panel>
+  </>;
+}
 
 export function NodesPage({ client }: { client: AdminClient }) {
   const resource = useAdminRead<NodeWithAgentResources[]>(client.nodes, seatRefreshMs);

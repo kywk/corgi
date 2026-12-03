@@ -3,7 +3,6 @@ import { Button, Field } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField } from './components';
 import { packageSizeProblem } from './agent-resource-package';
 import type { PackageFileRow, PackageHeader, ResourcePackage } from './agent-resource-package';
-import './agent-resource-package.css';
 
 const pathPart = '[A-Za-z0-9_][A-Za-z0-9._\\-]{0,127}';
 const pathPattern = `${pathPart}(?:/${pathPart})*`;

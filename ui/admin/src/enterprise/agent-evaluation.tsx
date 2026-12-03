@@ -6,11 +6,12 @@ import { AdminForm, DateTime, Panel, ReadFeedback, TextAreaField, TextField, use
 import { adminHref, agentSelectionHref } from '../routes';
 import type { EvaluationAPI, EvaluationCase, EvaluationQuote, EvaluationScope, EvaluationSuite, ScopedEvaluationAPI } from './evaluation-api';
 import { EvaluationHistory, EvaluationCosts, evaluationVersionLabel } from './evaluation-results';
-import type { Governance, ScopedSession } from './model';
+import type { Governance, ReleaseTarget, ScopedSession } from './model';
+import { hasSessionGrant, platformRoles } from './model';
 import './agent-evaluation.css';
 
 const canRead = (session: ScopedSession) => session.actor?.kind === 'human' &&
-  session.grants.some(({ role, permissions }) => role === 'platform_admin' && permissions?.includes('agent.evaluation.read'));
+  hasSessionGrant(session, platformRoles, {}, 'agent.evaluation.read');
 
 const scopeKey = (scope: EvaluationScope) => `${scope.project_id}/${scope.workspace_id}`;
 const scopeLabel = (scope: EvaluationScope) => `${scope.project_name} / ${scope.workspace_name}（${scopeKey(scope)}）`;
@@ -55,24 +56,33 @@ function AvailableEvaluation({ agent, api, governance }: { agent: string; api: E
         <option value="" disabled>選擇隔離 Workspace</option>
         {scopes.map(item => <option key={scopeKey(item)} value={scopeKey(item)}>{scopeLabel(item)}</option>)}
       </select>}</Field>
-      {scope ? <ScopedEvaluation key={scopeKey(scope)} agent={agent} client={api} governance={governance} scope={scope}
-        onScopeChanged={options.reload} /> : null}
+      {scope ? <CompanyScopedEvaluation key={scopeKey(scope)} agent={agent} client={api} governance={governance}
+        scope={scope} onScopeChanged={options.reload} /> : null}
     </> : null}
   </div>;
 }
 
-function ScopedEvaluation({ agent, client, governance, scope, onScopeChanged }: {
+function CompanyScopedEvaluation({ agent, client, governance, scope, onScopeChanged }: {
   agent: string; client: EvaluationAPI; governance: Governance; scope: EvaluationScope; onScopeChanged: () => void;
 }) {
   const [api] = useState(() => client.forScope(agent, scope));
+  const [target] = useState(() => ({ agent_id: agent }));
+  return <ScopedEvaluation api={api} governance={governance} target={target} scope={scope} onScopeChanged={onScopeChanged} />;
+}
+
+export function ScopedEvaluation<Settings>({ api, governance, target, scope, onScopeChanged, runId, onRunSelect }: {
+  api: ScopedEvaluationAPI; governance: Governance<Settings>; target: ReleaseTarget; scope: EvaluationScope;
+  onScopeChanged?: () => void; runId?: string; onRunSelect?: (run: string) => void;
+}) {
   const suite = useAdminRead(api.suite);
   const [editing, setEditing] = useState(false);
   const [run, setRun] = useState('');
   const [historyGeneration, setHistoryGeneration] = useState(0);
 
   if (denied(suite.failure)) {
-    return <Notice message="目前無法存取此試跑範圍。" retry={() => { onScopeChanged(); suite.reload(); }} retryLabel="更新授權範圍" />;
+    return <Notice message="目前無法存取此試跑範圍。" retry={() => { onScopeChanged?.(); suite.reload(); }} retryLabel="更新授權範圍" />;
   }
+  const selectRun = onRunSelect ?? setRun;
   return <div className="evaluation-workspace ag-stack">
     <ReadFeedback resource={suite} label="測試案例" />
     {suite.data ? <>
@@ -99,11 +109,11 @@ function ScopedEvaluation({ agent, client, governance, scope, onScopeChanged }: 
           </li>)}</ul> : null}
       </section>
       {scope.can_run && suite.data.cases.length > 0 ? <EvaluationLaunch key={suite.data.suite_revision}
-        agent={agent} api={api} governance={governance} suite={suite.data} scope={scope}
-        onRun={id => { setRun(id); setHistoryGeneration(value => value + 1); }} /> : null}
+        target={target} api={api} governance={governance} suite={suite.data} scope={scope}
+        onRun={id => { selectRun(id); setHistoryGeneration(value => value + 1); }} /> : null}
       {!scope.can_run ? <p className="ag-hint">目前僅能查閱此範圍的案例與試跑紀錄。</p> : null}
     </> : null}
-    <EvaluationHistory key={historyGeneration} api={api} selected={run} onSelect={setRun} />
+    <EvaluationHistory key={historyGeneration} api={api} selected={runId ?? run} onSelect={selectRun} />
   </div>;
 }
 
@@ -159,18 +169,17 @@ function CaseEditor({ suite, onSave, onCancel }: {
   </AdminForm>;
 }
 
-function EvaluationLaunch({ agent, api, governance, suite, scope, onRun }: {
-  agent: string; api: ScopedEvaluationAPI; governance: Governance; suite: EvaluationSuite;
+function EvaluationLaunch<Settings>({ target, api, governance, suite, scope, onRun }: {
+  target: ReleaseTarget; api: ScopedEvaluationAPI; governance: Governance<Settings>; suite: EvaluationSuite;
   scope: EvaluationScope; onRun: (id: string) => void;
 }) {
   const [quote, setQuote] = useState<EvaluationQuote>();
   const quoteHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (quote) quoteHeading.current?.focus(); }, [quote]);
   const load = useCallback(async (signal: AbortSignal) => {
-    const target = { agent_id: agent };
     const [versions, drafts] = await Promise.all([governance.versions(target, signal), governance.drafts(target, signal)]);
     return { versions, drafts };
-  }, [agent, governance]);
+  }, [target, governance]);
   const releases = useAdminRead(load);
   const more = useAdminAction();
   const submit = useAdminAction();
@@ -228,7 +237,6 @@ function EvaluationLaunch({ agent, api, governance, suite, scope, onRun }: {
         {before || beforeDraft ? <Button compact disabled={releases.loading || more.busy} onClick={() => {
           const current = releases.data!;
           void more.run(async () => {
-            const target = { agent_id: agent };
             const { signal } = new AbortController();
             const [versions, drafts] = await Promise.all([
               before ? governance.versions(target, signal, { before }) : undefined,
