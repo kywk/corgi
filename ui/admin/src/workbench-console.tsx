@@ -21,6 +21,7 @@ import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGl
   workbenchScopeQuery, workbenchScopesForLegacy } from './workbench-auth';
 import { IdentityPage } from './workbench-identity';
 import { WorkbenchProjectPage } from './workbench-publication';
+import { canReadRehearsals } from './workbench-rehearsal';
 import { WorkbenchShell } from './workbench-shell';
 
 type LegacyContentProps = {
@@ -56,7 +57,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
     switch (page) {
       case 'scope':
       case 'access': return true;
-      case 'workbench': return report('settings.read') || report('release.publish');
+      case 'workbench': return current && route.id === 'rehearsal'
+        ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
       case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
       case 'overview': return report('statistics.read');
       case 'costs': return report('cost.read');
@@ -132,6 +134,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   </div>;
 
   return <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry}
+    location={canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined}
     canNavigate={page => allowed(page, canOpen ? scope : {})} href={page => href(page, canOpen ? scope : {})}
     workspace={canOpen ? scope.workspace_id ?? route.scope.workspace_id : undefined}
     project={canOpen ? scope.project_id ?? (route.page === 'projects' ? route.id || undefined : route.scope.project_id) : undefined}
