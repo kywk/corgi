@@ -32,6 +32,9 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 		return err
 	}
 	_, route, err := op.currentWorkbenchRoute(d.Scope, d.Target)
+	if workbenchCandidateDenied(err) {
+		return errPolicy
+	}
 	if err != nil {
 		return err
 	}
@@ -39,7 +42,7 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 		return errPolicy
 	}
 	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, t.ProjectID, t.ModelID)
-	if err == nil && (model != d.Model || modelVersion != d.Model.Version) {
+	if workbenchCandidateDenied(err) || err == nil && (model != d.Model || modelVersion != d.Model.Version) {
 		return errPolicy
 	}
 	return err
