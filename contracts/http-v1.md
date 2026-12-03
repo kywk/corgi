@@ -6,6 +6,8 @@
 
 Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報見 [Agent 資源 v1](agent-resources-v1.md)。所有路徑見[正式 OpenAPI](openapi-v1.json)。
 
+Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 [Workbench 發布契約](project-workbench-publication.md)。
+
 平台資源的 Project 適用政策、選擇、遷移與緊急封鎖見 [Agent 資源政策](agent-resource-policy.md)。需要新增執行保證的任務沿原 v1 路徑協商 [runtime manifest v2](agent-resource-runtime-v2.md)。
 
 獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至宿主管理的 PostgreSQL 並於啟動套用遷移，以 `GATEWAY_ADMIN_TOKEN` 初始化平台管理身分，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, AdminToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。

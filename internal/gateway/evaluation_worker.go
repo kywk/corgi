@@ -225,7 +225,11 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
 			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution}
-			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i], manifests[i]); err != nil {
+			domain := ""
+			if execution.DomainInstructions != nil {
+				domain = execution.DomainInstructions[i]
+			}
+			if err := g.evaluateCase(ctx, job, test, execution.Agents[i], execution.ResourceManifests[i], manifests[i], domain); err != nil {
 				return err
 			}
 		}
@@ -234,8 +238,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 }
 
 func (g *Gateway) evaluateCase(ctx context.Context, job evaluationJob, test evaluationCase, agent CompanyAgent,
-	manifest *agentresources.Manifest, policy *agentresources.PolicyManifest) error {
-	request, tools, err := evaluationChat(test, agent, manifest, policy)
+	manifest *agentresources.Manifest, policy *agentresources.PolicyManifest, domain string) error {
+	request, tools, err := evaluationChat(test, agent, manifest, policy, domain)
 	if err != nil {
 		return err
 	}

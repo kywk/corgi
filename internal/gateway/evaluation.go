@@ -57,6 +57,12 @@ func (g *Gateway) evaluationRoutes() {
 	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "", listEvaluations)
 	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "evaluation.run.submit", submitEvaluation)
 	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs/{run_id}", RolePlatformAdmin, "evaluation.run.read", getEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", RolePlatformAdmin, "evaluation.suite.read", readEvaluationSuite)
+	g.route("PUT /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", RolePlatformAdmin, "evaluation.suite.save", saveEvaluationSuite)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/quotes", RolePlatformAdmin, "", quoteEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "", listEvaluations)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "evaluation.run.submit", submitEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}", RolePlatformAdmin, "evaluation.run.read", getEvaluation)
 }
 
 func (op *operation) evaluationCatalog() (string, error) {
@@ -68,11 +74,24 @@ func (op *operation) evaluationCatalog() (string, error) {
 }
 
 func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
-	agentID, err := op.evaluationCatalog()
-	if err != nil {
-		return ReleaseTarget{}, err
+	var t ReleaseTarget
+	var err error
+	if op.workbenchPathScope().ProjectID != "" {
+		if !op.namedReleaseActor() {
+			return t, errForbidden
+		}
+		t, err = op.workbenchReleaseTarget(RolePlatformAdmin)
+		if err != nil {
+			return t, err
+		}
+		t.AgentID, err = op.companyAgentPathID()
+	} else {
+		t.Scope = Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")}
+		t.AgentID, err = op.evaluationCatalog()
 	}
-	t := ReleaseTarget{Scope: Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")}, AgentID: agentID}
+	if err != nil {
+		return t, err
+	}
 	if !t.Scope.valid() || t.WorkspaceID == "" {
 		return t, invalid("Invalid evaluation scope")
 	}
@@ -266,14 +285,30 @@ func quoteEvaluation(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var request evaluationRequest
-	if err := decode(op.request, &request, false); err != nil {
+	var workbenchTarget *WorkbenchTarget
+	if op.workbenchPathScope().ProjectID != "" {
+		var body struct {
+			evaluationRequest
+			WorkbenchTarget *WorkbenchTarget `json:"workbench_target"`
+		}
+		if err := decode(op.request, &body, false); err != nil {
+			return reply{}, err
+		}
+		if body.WorkbenchTarget == nil || !body.WorkbenchTarget.valid() {
+			return reply{}, invalid("A Workbench quote requires a valid workbench_target")
+		}
+		request, workbenchTarget = body.evaluationRequest, body.WorkbenchTarget
+	} else if err := decode(op.request, &request, false); err != nil {
 		return reply{}, err
 	}
-	plan, err := op.planEvaluation(target, request)
+	plan, err := op.planEvaluation(target, request, workbenchTarget)
 	if err != nil {
 		return reply{}, err
 	}
-	ticket := evaluationTicket{target, op.actor.Actor.ID, op.now.Add(evaluationQuoteTTL), request, plan.fingerprint()}
+	ticket := evaluationTicket{
+		Target: target, Actor: op.actor.Actor.ID, ExpiresAt: op.now.Add(evaluationQuoteTTL), Request: request,
+		Fingerprint: plan.fingerprint(), WorkbenchTarget: workbenchTarget,
+	}
 	encrypted, err := op.gateway.sealEvaluation("quote", "", ticket)
 	if err != nil {
 		return reply{}, err
@@ -300,7 +335,8 @@ func submitEvaluation(op *operation) (reply, error) {
 	encrypted, err := base64.RawURLEncoding.Strict().DecodeString(body.Token)
 	if len(body.Token) > 4096 || err != nil || base64.RawURLEncoding.EncodeToString(encrypted) != body.Token ||
 		op.gateway.openEvaluation("quote", "", encrypted, &ticket) != nil ||
-		ticket.Target != target || ticket.Actor != op.actor.Actor.ID {
+		ticket.Target != target || ticket.Actor != op.actor.Actor.ID ||
+		(ticket.WorkbenchTarget != nil) != (op.workbenchPathScope().ProjectID != "") {
 		return reply{}, errEvaluationQuote
 	}
 	return op.acceptEvaluation(ticket, tokenHash(body.Token))

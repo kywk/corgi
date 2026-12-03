@@ -13,10 +13,14 @@ const purgeAgentResourceBodySQL = `WITH selected AS MATERIALIZED (
 		WHERE gateway_agent_resource_has_reference(s.agent_resources,v.resource_id,v.revision))
 	AND NOT EXISTS (SELECT 1 FROM gateway_release_drafts d
 		WHERE d.published_revision=0 AND gateway_agent_resource_has_reference(d.settings,v.resource_id,v.revision))
+	AND NOT EXISTS (SELECT 1 FROM gateway_workbench_live_resource_settings w
+		WHERE gateway_agent_resource_has_reference(w.settings,v.resource_id,v.revision))
 	AND NOT EXISTS (SELECT 1 FROM gateway_tasks t WHERE t.payload_purged_at IS NULL
 		AND t.agent_snapshot ? 'agent_resources'
 		AND (t.agent_snapshot#>'{agent_resources,entries}') @>
 			jsonb_build_array(jsonb_build_object('ref',jsonb_build_object('resource_id',v.resource_id,'revision',v.revision))))
+	AND NOT EXISTS (SELECT 1 FROM gateway_task_agent_resource_pins pin JOIN gateway_tasks t ON t.id=pin.task_id
+		WHERE pin.resource_id=v.resource_id AND pin.revision=v.revision AND t.payload_purged_at IS NULL)
 	AND NOT EXISTS (SELECT 1 FROM gateway_evaluation_runs e WHERE e.status IN ('queued','running')
 		AND (r.project_id IS NULL OR e.project_id=r.project_id))
 	AND NOT EXISTS (SELECT 1 FROM gateway_audit e WHERE e.resource_id=v.resource_id

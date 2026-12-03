@@ -98,12 +98,14 @@ func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) 
 		if err := op.authorize(target.Scope, RoleProjectAdmin); err != nil {
 			return Grant{}, err
 		}
-		assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
-		if err != nil && err != errNotFound {
-			return Grant{}, err
-		}
-		if !assignment.AllowProjectCustomization {
-			return Grant{}, errForbidden
+		if target.AgentID != workbenchPublicationSubject {
+			assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
+			if err != nil && err != errNotFound {
+				return Grant{}, err
+			}
+			if !assignment.AllowProjectCustomization {
+				return Grant{}, errForbidden
+			}
 		}
 		roles = []Role{RoleProjectAdmin}
 	}
@@ -123,11 +125,12 @@ func (op *operation) auditReleaseDraft(d ReleaseDraft) {
 	op.event.RestoredFromRevision = d.RestoredFromRevision
 }
 
-func projectReleaseDraft(d ReleaseDraft, lifecycleRead bool) ReleaseDraft {
+func (op *operation) projectReleaseDraft(d ReleaseDraft, lifecycleRead bool) ReleaseDraft {
 	if d.Target.ProjectID == "" {
 		d.Settings, _ = projectLifecycleSettings(d.Settings, lifecycleRead)
 		d.Preflight = projectLifecyclePreflight(d.Preflight, lifecycleRead)
 	}
+	d.Target = op.projectWorkbenchReleaseTarget(d.Target)
 	return d
 }
 
@@ -194,7 +197,7 @@ func listReleaseDrafts(op *operation) (reply, error) {
 	lifecycleRead := target.ProjectID == "" && op.canReadAgentLifecycle()
 	drafts, err := collect(rows, func(row scanner) (ReleaseDraft, error) {
 		d, err := scanReleaseDraft(row)
-		return projectReleaseDraft(d.ReleaseDraft, lifecycleRead), err
+		return op.projectReleaseDraft(d.ReleaseDraft, lifecycleRead), err
 	})
 	if err != nil {
 		return reply{}, err
@@ -212,7 +215,7 @@ func listReleaseDrafts(op *operation) (reply, error) {
 
 func getReleaseDraft(op *operation) (reply, error) {
 	d, _, err := op.authorizedReleaseDraft()
-	return respond(http.StatusOK, projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), err
+	return respond(http.StatusOK, op.projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), err
 }
 
 type createReleaseRequest struct {
@@ -290,6 +293,10 @@ func nullableReleaseJSON(value json.RawMessage) any {
 }
 
 func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candidate releaseSettings) (Grant, bool, error) {
+	if target.AgentID == workbenchPublicationSubject {
+		grant, err := op.releaseDraftGrant(target, false)
+		return grant, false, err
+	}
 	platformOnly := target.ProjectID == "" || !active.delegated() || !candidate.delegated()
 	if !platformOnly {
 		before, next := active.assignment.ResourceDelegation, candidate.assignment.ResourceDelegation
@@ -403,7 +410,7 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	if op.event.Actor != nil {
 		op.event.Actor.Role = grant.Role
 	}
-	return respond(http.StatusCreated, projectReleaseDraft(d, op.canReadAgentLifecycle())), err
+	return respond(http.StatusCreated, op.projectReleaseDraft(d, op.canReadAgentLifecycle())), err
 }
 
 func (d ReleaseDraft) checkExpectedVersion(expected int64) error {
@@ -526,7 +533,7 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	if op.event.Actor != nil {
 		op.event.Actor.Role = grant.Role
 	}
-	return respond(http.StatusOK, projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), nil
+	return respond(http.StatusOK, op.projectReleaseDraft(d.ReleaseDraft, op.canReadAgentLifecycle())), nil
 }
 
 // Drafts created before resource settings existed may be rebased onto a revision
