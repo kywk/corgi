@@ -8,8 +8,10 @@ import (
 	"time"
 )
 
+type WorkbenchTaskTarget = WorkbenchTarget
+
 // The build constraint allows this branch to run before PW05 and PW07 land.
-// Enable in the combined build, then remove the constraint once both merge.
+// Enable in the combined build, then drop the standalone wire key and this constraint.
 type workbenchDispatchOwners struct{}
 
 func init() {
@@ -35,7 +37,10 @@ func (workbenchDispatchOwners) catalog(op *operation, scope Scope) (int64, []wor
 
 func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agentID string,
 	revision int64, admitted time.Time) (CompanyAgentSnapshot, error) {
-	config, err := op.resolveWorkbenchAttempt(scope, WorkbenchTarget{Type: target.Type, ID: target.ID}, agentID, revision, admitted)
+	config, err := op.resolveWorkbenchAttempt(scope, target, agentID, revision, admitted)
+	if err == nil && config.PublicationRevision != revision {
+		return CompanyAgentSnapshot{}, errVersion
+	}
 	return config.Snapshot, err
 }
 
