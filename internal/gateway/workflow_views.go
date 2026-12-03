@@ -60,12 +60,12 @@ const workflowSelect = `SELECT r.id,r.project_id,r.workspace_id,r.workflow_id,r.
 	COALESCE(t1.id,''),COALESCE(t1.attempt_id,''),COALESCE(a1.lease_version,0),
 	s2.agent_id,s2.agent_revision,s2.assignment_revision,COALESCE(t2.status,'undispatched'),
 	COALESCE(t2.id,''),COALESCE(t2.attempt_id,'')
-	FROM gateway_workflow_runs r JOIN gateway_tasks p ON p.id=r.parent_task_id
+	FROM gateway_workflow_runs r JOIN gateway_tasks p ON p.id=r.parent_task_id AND p.project_id=r.project_id AND p.workspace_id=r.workspace_id
 	JOIN gateway_workflow_steps s1 ON s1.run_id=r.id AND s1.step=1
 	JOIN gateway_workflow_steps s2 ON s2.run_id=r.id AND s2.step=2
-	LEFT JOIN gateway_tasks t1 ON t1.id=s1.task_id
-	LEFT JOIN gateway_attempts a1 ON a1.id=t1.attempt_id
-	LEFT JOIN gateway_tasks t2 ON t2.id=s2.task_id`
+	LEFT JOIN gateway_tasks t1 ON t1.id=s1.task_id AND t1.project_id=r.project_id AND t1.workspace_id=r.workspace_id
+	LEFT JOIN gateway_attempts a1 ON a1.id=t1.attempt_id AND a1.task_id=t1.id
+	LEFT JOIN gateway_tasks t2 ON t2.id=s2.task_id AND t2.project_id=r.project_id AND t2.workspace_id=r.workspace_id`
 
 func scanWorkflow(row scanner) (storedWorkflow, error) {
 	var run storedWorkflow
@@ -143,7 +143,7 @@ func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
 		return storedWorkflow{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.scopeFilter("r.project_id", "r.workspace_id", &args)
+	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
 	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1
 		AND ($2='' OR r.project_id=$2) AND ($3='' OR r.workspace_id=$3) AND (`+access+`)`, args...))
 }
@@ -162,10 +162,12 @@ func getWorkflowRun(op *operation) (reply, error) {
 }
 
 func getAdminWorkflowRun(op *operation) (reply, error) {
-	if _, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id"); err != nil {
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
+		"workbench_project_id", "workbench_workspace_id")
+	if err != nil {
 		return reply{}, err
 	}
-	scope, err := op.queryScope()
+	scope, err := op.operationsReadScope(query, workbenchSettingsRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -174,11 +176,12 @@ func getAdminWorkflowRun(op *operation) (reply, error) {
 }
 
 func listAdminWorkflowRuns(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "limit")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
+		"workbench_project_id", "workbench_workspace_id", "limit", "cursor", "task_id")
 	if err != nil {
 		return reply{}, err
 	}
-	scope, err := op.queryScope()
+	scope, err := op.operationsReadScope(query, workbenchSettingsRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -186,9 +189,23 @@ func listAdminWorkflowRuns(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	args := []any{scope.ProjectID, scope.WorkspaceID, limit}
-	access := op.scopeFilter("r.project_id", "r.workspace_id", &args)
+	taskID := query.Get("task_id")
+	if query.Has("task_id") && !validID(taskID) {
+		return reply{}, invalid("Invalid task_id")
+	}
+	var at, id any
+	if raw := query.Get("cursor"); raw != "" {
+		cursor, err := decodeTaskCursor(raw)
+		if err != nil {
+			return reply{}, err
+		}
+		at, id = cursor.createdAt, cursor.id
+	}
+	args := []any{scope.ProjectID, scope.WorkspaceID, limit + 1, taskID, at, id}
+	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
 	rows, err := op.rows(workflowSelect+` WHERE ($1='' OR r.project_id=$1) AND ($2='' OR r.workspace_id=$2)
+		AND ($4='' OR p.id=$4 OR t1.id=$4 OR t2.id=$4)
+		AND ($5::timestamptz IS NULL OR (r.created_at,r.id)<($5,$6::text))
 		AND (`+access+`) ORDER BY r.created_at DESC,r.id DESC LIMIT $3`, args...)
 	if err != nil {
 		return reply{}, err
@@ -197,5 +214,14 @@ func listAdminWorkflowRuns(op *operation) (reply, error) {
 		run, err := scanWorkflow(row)
 		return run.view, err
 	})
-	return respond(http.StatusOK, map[string][]workflowRun{"runs": runs}), err
+	page := struct {
+		Runs       []workflowRun `json:"runs"`
+		NextCursor string        `json:"next_cursor,omitempty"`
+	}{Runs: runs}
+	if len(runs) > limit {
+		last := runs[limit-1]
+		page.Runs = runs[:limit]
+		page.NextCursor = encodeCreatedCursor(last.CreatedAt, last.ID)
+	}
+	return respond(http.StatusOK, page), err
 }

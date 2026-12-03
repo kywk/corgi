@@ -11635,11 +11635,37 @@
         "operationId": "listAdminWorkflowRuns",
         "description": "依當前 Project／Workspace grant 篩選。僅平台管理、專案管理和值班角色可讀取。",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "$ref": "#/components/schemas/TaskCursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -11710,11 +11736,23 @@
         "summary": "查詢授權範圍內的工作流執行",
         "operationId": "getAdminWorkflowRun",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -11916,20 +11954,25 @@
         ],
         "parameters": [
           {
-            "name": "workbench_workspace_id",
-            "in": "query",
-            "description": "工作台 Workspace。可與 workbench_project_id 一起使用。",
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
           },
           {
-            "name": "workbench_project_id",
-            "in": "query",
-            "description": "工作台 Project。父 Workspace 由 Gateway 驗證。",
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetType"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsEffectiveAgentID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsExecutionKind"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProviderID"
           },
           {
             "$ref": "#/components/parameters/ProjectFilter"
@@ -11944,7 +11987,14 @@
             "in": "query",
             "name": "currency",
             "schema": {
-              "$ref": "#/components/schemas/CostCurrency"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CostCurrency"
+                },
+                {
+                  "const": "unknown"
+                }
+              ]
             }
           },
           {
@@ -12042,19 +12092,61 @@
         ],
         "parameters": [
           {
-            "name": "workbench_workspace_id",
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetType"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsEffectiveAgentID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsExecutionKind"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProviderID"
+          },
+          {
             "in": "query",
-            "description": "工作台 Workspace。可與 workbench_project_id 一起使用。",
+            "name": "attempt_id",
             "schema": {
               "$ref": "#/components/schemas/Identifier"
             }
           },
           {
-            "name": "workbench_project_id",
             "in": "query",
-            "description": "工作台 Project。父 Workspace 由 Gateway 驗證。",
+            "name": "request_id",
             "schema": {
               "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "in": "query",
+            "name": "route_key",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "in": "query",
+            "name": "route_attempt",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "in": "query",
+            "name": "price_version",
+            "schema": {
+              "$ref": "#/components/schemas/PositiveInteger"
             }
           },
           {
@@ -12397,11 +12489,38 @@
         "operationId": "listAdminTasks",
         "description": "依 created_at 由新到舊排序，同一時間依 task_id 遞增。提供 limit、cursor、status、reason_code、q、agent_id、from、before 或 view=statistics 即啟用分頁。值班者預設分頁。既有管理者可省略這些參數取得完整清單。",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetType"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsTargetID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsEffectiveAgentID"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsExecutionKind"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProviderID"
+          },
           {
             "$ref": "#/components/parameters/AdminWorkspaceFilter"
           },
@@ -12500,11 +12619,23 @@
         "summary": "查詢管理範圍內的任務",
         "operationId": "getAdminTask",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
           {
             "$ref": "#/components/parameters/AdminWorkspaceFilter"
           },
@@ -12566,11 +12697,23 @@
         "operationId": "getTaskAgentConfiguration",
         "description": "平台與 Project 管理者可讀。依任務的 Project／Workspace 與目前有效管理 grant 限域。",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -12635,11 +12778,23 @@
         "operationId": "getTaskDiagnostics",
         "description": "值班及授權管理者可讀。時間線依 at、event_id 遞減。回傳任務、可確認的模型就緒狀態、版本、attempt 與模型收據。",
         "security": [
-          {},
-          {},
-          {}
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
         ],
         "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          },
           {
             "$ref": "#/components/parameters/ProjectFilter"
           },
@@ -12724,20 +12879,10 @@
         ],
         "parameters": [
           {
-            "name": "workbench_workspace_id",
-            "in": "query",
-            "description": "工作台 Workspace。可與 workbench_project_id 一起使用。",
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
           },
           {
-            "name": "workbench_project_id",
-            "in": "query",
-            "description": "工作台 Project。父 Workspace 由 Gateway 驗證。",
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
+            "$ref": "#/components/parameters/OperationsProjectFilter"
           },
           {
             "$ref": "#/components/parameters/ProjectFilter"
@@ -16554,6 +16699,68 @@
           }
         }
       }
+    },
+    "/v1/admin/nodes/availability": {
+      "get": {
+        "tags": [
+          "任務與稽核管理"
+        ],
+        "summary": "查詢單一 Project 的節點就緒與容量",
+        "operationId": "listOperationsNodes",
+        "description": "使用既有任務讀取授權及 Project 資源池與 Workspace 綁定。請選舊 Project 或工作台 Project。",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "ProjectAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsWorkspaceFilter"
+          },
+          {
+            "$ref": "#/components/parameters/OperationsProjectFilter"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Project 節點投影。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationsNodeList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17116,6 +17323,65 @@
         "name": "workbench_project_id",
         "in": "path",
         "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "OperationsWorkspaceFilter": {
+        "name": "workbench_workspace_id",
+        "in": "query",
+        "description": "工作台 Workspace。可與工作台 Project 一起使用。 與 v1 project_id、workspace_id 擇一套使用。",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "OperationsProjectFilter": {
+        "name": "workbench_project_id",
+        "in": "query",
+        "description": "工作台 Project。Gateway 解析父 Workspace 及舊範圍。 與 v1 project_id、workspace_id 擇一套使用。",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "OperationsTargetType": {
+        "name": "target_type",
+        "in": "query",
+        "schema": {
+          "enum": [
+            "agent",
+            "group"
+          ]
+        }
+      },
+      "OperationsTargetID": {
+        "name": "target_id",
+        "in": "query",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "OperationsEffectiveAgentID": {
+        "name": "effective_agent_id",
+        "in": "query",
+        "description": "比對實際執行的 Agent。成本依該筆收據或成功費的 attempt 比對。",
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "OperationsExecutionKind": {
+        "name": "execution_kind",
+        "in": "query",
+        "schema": {
+          "enum": [
+            "production",
+            "rehearsal",
+            "evaluation"
+          ]
+        }
+      },
+      "OperationsProviderID": {
+        "name": "provider_id",
+        "in": "query",
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
@@ -22422,6 +22688,9 @@
           "runs"
         ],
         "properties": {
+          "next_cursor": {
+            "$ref": "#/components/schemas/TaskCursor"
+          },
           "runs": {
             "type": "array",
             "items": {
@@ -22679,6 +22948,70 @@
           "updated_at"
         ],
         "properties": {
+          "workbench_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperationsTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effective_agent_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution_kind": {
+            "enum": [
+              "production",
+              "rehearsal",
+              "evaluation"
+            ]
+          },
+          "publication_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workflow_run_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workflow_step": {
+            "enum": [
+              1,
+              2,
+              null
+            ]
+          },
           "task_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -24295,6 +24628,79 @@
           "held_micros"
         ],
         "properties": {
+          "workbench_scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkbenchScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperationsTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "effective_agent_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "execution_kind": {
+            "enum": [
+              "production",
+              "rehearsal",
+              "evaluation"
+            ]
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_model_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input_micros_per_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_micros_per_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source": {
             "$ref": "#/components/schemas/CostSource"
           },
@@ -24601,6 +25007,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "by_price_version",
           "entries",
           "totals",
           "budgets",
@@ -24638,6 +25045,12 @@
           "next_offset": {
             "type": "integer",
             "minimum": 0
+          },
+          "by_price_version": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsPriceTotal"
+            }
           }
         }
       },
@@ -24645,6 +25058,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "by_price_version",
           "scope",
           "time_zone",
           "observed_at",
@@ -24674,7 +25088,14 @@
             ]
           },
           "currency": {
-            "$ref": "#/components/schemas/CostCurrency"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostCurrency"
+              },
+              {
+                "const": "unknown"
+              }
+            ]
           },
           "time_zone": {
             "const": "UTC"
@@ -24716,6 +25137,28 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/AdminCostBudgetAlert"
+            }
+          },
+          "by_price_version": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "current",
+              "previous"
+            ],
+            "properties": {
+              "current": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OperationsPriceTotal"
+                }
+              },
+              "previous": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/OperationsPriceTotal"
+                }
+              }
             }
           }
         }
@@ -27599,6 +28042,16 @@
           "snapshot"
         ],
         "properties": {
+          "publication_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "task_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -29360,6 +29813,22 @@
           "policy_version"
         ],
         "properties": {
+          "provider_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_model_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "policy_version": {
             "$ref": "#/components/schemas/PositiveInteger"
           },
@@ -29474,6 +29943,67 @@
           "model_receipts"
         ],
         "properties": {
+          "effective_agent_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outcome": {
+            "enum": [
+              null,
+              "running",
+              "succeeded",
+              "failed",
+              "not_sent",
+              "unknown",
+              "waiting_input",
+              "cancelled"
+            ]
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperationsAttemptSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_reconciliation": {
+            "type": "boolean"
+          },
           "attempt_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -29522,6 +30052,26 @@
           "events"
         ],
         "properties": {
+          "task_fee": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperationsTaskFee"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OperationsDispatch"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "task": {
             "$ref": "#/components/schemas/AdminTask"
           },
@@ -29603,6 +30153,11 @@
                 "$ref": "#/components/schemas/Timestamp"
               }
             }
+          },
+          "snapshot": {
+            "type": "boolean",
+            "default": false,
+            "description": "固定建立時的事件範圍、條件及寫入上限。"
           }
         }
       },
@@ -29649,6 +30204,9 @@
           },
           "cursor": {
             "$ref": "#/components/schemas/TaskCursor"
+          },
+          "snapshot": {
+            "const": true
           }
         }
       },
@@ -34084,6 +34642,367 @@
           },
           "pending_reconciliation": {
             "type": "boolean"
+          }
+        }
+      },
+      "OperationsNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "name",
+          "kind",
+          "mode",
+          "model_route",
+          "status",
+          "capacity",
+          "available_slots",
+          "last_heartbeat_at",
+          "ready_model_ids"
+        ],
+        "properties": {
+          "node_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "manager",
+              "worker"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "managed",
+              "self_managed"
+            ]
+          },
+          "model_route": {
+            "$ref": "#/components/schemas/NodeModelRoute"
+          },
+          "status": {
+            "enum": [
+              "online",
+              "busy",
+              "draining",
+              "offline"
+            ]
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "available_slots": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "last_heartbeat_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ready_model_ids": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdentifierList"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "OperationsNodeList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nodes"
+        ],
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperationsNode"
+            }
+          }
+        }
+      },
+      "OperationsTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "id"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "agent",
+              "group"
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "OperationsPriceTotal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "project_id",
+          "model_id",
+          "model_route",
+          "route_key",
+          "price_version",
+          "period_start",
+          "period_end",
+          "entry_count",
+          "currency",
+          "successful_task_fees_minor",
+          "input_tokens",
+          "output_tokens",
+          "estimated_cost_micros",
+          "held_micros",
+          "unresolved_model_attempts",
+          "incomplete_usage_attempts",
+          "external_attempts"
+        ],
+        "properties": {
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_route": {
+            "$ref": "#/components/schemas/NodeModelRoute"
+          },
+          "route_key": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "price_version": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "period_start": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "period_end": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "entry_count": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostCurrency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "successful_task_fees_minor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "estimated_cost_micros": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "held_micros": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CostUnsigned"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unresolved_model_attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "incomplete_usage_attempts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "external_attempts": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "OperationsAttemptSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_version",
+          "agent_revision",
+          "assignment_revision",
+          "publication_revision",
+          "agent_resources"
+        ],
+        "properties": {
+          "policy_version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assignment_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publication_revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositiveInteger"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_resources": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentResourceResolution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "OperationsTaskFee": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "attempt_id",
+          "currency",
+          "amount_minor",
+          "charged_at"
+        ],
+        "properties": {
+          "attempt_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CostCurrency"
+          },
+          "amount_minor": {
+            "$ref": "#/components/schemas/CostUnsigned"
+          },
+          "charged_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        }
+      },
+      "OperationsDispatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "strategy",
+          "candidate_agent_ids",
+          "skipped"
+        ],
+        "properties": {
+          "strategy": {
+            "enum": [
+              "ordered",
+              "round_robin"
+            ]
+          },
+          "candidate_agent_ids": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "agent_id",
+                "reason_code"
+              ],
+              "properties": {
+                "agent_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "reason_code": {
+                  "$ref": "#/components/schemas/Identifier"
+                }
+              }
+            }
           }
         }
       }

@@ -79,16 +79,19 @@ func seedAdminTask(t *testing.T, db *sql.DB, task Task, model string, requests i
 	if task.Capability == "" {
 		task.Capability = "work"
 	}
+	if task.WorkspaceID == "" {
+		task.WorkspaceID = "qa"
+	}
 	_, err := db.Exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,capability,tools,model_id,model_requests,
 		input,resume_input,background,policy_version,status,reason_code,result_ref,prior_result_ref,idempotency_key,request_hash,created_at,updated_at)
-		VALUES ($1,$2,'qa','fixture-user',$3,ARRAY[]::text[],$4,$5,$6,$6,'private-context',1,$7,$8,$9,'private-prior',$1,$6,$10,$10)`,
-		task.ID, task.ProjectID, task.Capability, model, requests, []byte(`"private-input"`), task.Status, task.ReasonCode, task.ResultRef, task.CreatedAt)
+		VALUES ($1,$2,$3,'fixture-user',$4,ARRAY[]::text[],$5,$6,$7,$7,'private-context',1,$8,$9,$10,'private-prior',$1,$7,$11,$11)`,
+		task.ID, task.ProjectID, task.WorkspaceID, task.Capability, model, requests, []byte(`"private-input"`), task.Status, task.ReasonCode, task.ResultRef, task.CreatedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func wantAdminTaskIDs(t *testing.T, tasks []Task, ids ...string) {
+func wantAdminTaskIDs(t *testing.T, tasks []adminTask, ids ...string) {
 	t.Helper()
 	got := make([]string, 0, len(tasks))
 	for _, task := range tasks {

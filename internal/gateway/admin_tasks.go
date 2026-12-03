@@ -21,8 +21,8 @@ const (
 )
 
 type adminTaskPage struct {
-	Tasks      []Task `json:"tasks"`
-	NextCursor string `json:"next_cursor,omitempty"`
+	Tasks      []adminTask `json:"tasks"`
+	NextCursor string      `json:"next_cursor,omitempty"`
 }
 
 type taskCursor struct {
@@ -31,7 +31,11 @@ type taskCursor struct {
 }
 
 func encodeTaskCursor(t Task) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(t.CreatedAt.UTC().Format(time.RFC3339Nano) + "|" + t.ID))
+	return encodeCreatedCursor(t.CreatedAt, t.ID)
+}
+
+func encodeCreatedCursor(createdAt time.Time, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(createdAt.UTC().Format(time.RFC3339Nano) + "|" + id))
 }
 
 func decodeTaskCursor(raw string) (*taskCursor, error) {
@@ -51,6 +55,8 @@ func decodeTaskCursor(raw string) (*taskCursor, error) {
 }
 
 type adminTaskQuery struct {
+	operationsTaskFilter
+	providerID          string
 	agentID             *string
 	from, before        *time.Time
 	status              string
@@ -94,8 +100,19 @@ func queryTime(query url.Values, name string) (*time.Time, error) {
 }
 
 func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
+	if opts.operationsTaskFilter, err = parseOperationsTaskFilter(query); err != nil {
+		return opts, err
+	}
+	opts.providerID = query.Get("provider_id")
+	if query.Has("provider_id") && !validID(opts.providerID) {
+		return opts, invalid("Invalid provider_id")
+	}
+	if query.Get("view") == "statistics" && opts.executionKind == "" {
+		opts.executionKind = "production"
+	}
 	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") &&
-		!query.Has("agent_id") && !query.Has("from") && !query.Has("before") && query.Get("view") != "statistics" {
+		!query.Has("agent_id") && !query.Has("from") && !query.Has("before") && query.Get("view") != "statistics" &&
+		!query.Has("workbench_workspace_id") && !query.Has("workbench_project_id") && opts.operationsTaskFilter == (operationsTaskFilter{}) && opts.providerID == "" {
 		return opts, nil
 	}
 	if opts.agentID, err = queryAgentID(query); err != nil {
@@ -159,32 +176,45 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 }
 
 // Pull only the public Task fields and the data needed to explain a queued task.
-const adminTaskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
+const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
 	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
-	a.agent_resource_load_receipt
+	a.agent_resource_load_receipt` + taskOperationsColumns + `
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
-	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
+	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins
 
-func scanAdminTask(row scanner) (taskState, error) {
-	var t taskState
+func (op *operation) adminTaskSelect() string {
+	return adminTaskBaseSelect + operationsDispatchJoins
+}
+
+func scanAdminTask(row scanner) (adminTaskRow, error) {
+	var t adminTaskRow
 	var attemptID, nodeID *string
 	var version *int64
 	var expiry, dispatchedAt *time.Time
 	var resources, policy, loadReceipt []byte
+	var workbenchProject, workbenchWorkspace, targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt)
+		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
+		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
+		&t.WorkflowRunID, &t.WorkflowStep)
 	if err != nil {
 		return t, missing(err)
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
+	if workbenchProject != nil && workbenchWorkspace != nil {
+		t.WorkbenchScope = &workbenchScope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
+	}
+	if targetType != nil && targetID != nil {
+		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}
+	}
 	if attemptID != nil {
 		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC()}
 		if dispatchedAt != nil {
@@ -210,27 +240,32 @@ func scanAdminTask(row scanner) (taskState, error) {
 
 type adminTaskViews map[string]*schedulingProject
 
-func (views adminTaskViews) taskView(op *operation, t taskState) (Task, error) {
+func (views adminTaskViews) taskView(op *operation, t adminTaskRow) (adminTask, error) {
 	if op.authorize(Scope{t.ProjectID, t.WorkspaceID}, RolePlatformAdmin, RoleProjectAdmin) != nil {
 		t.UserID = ""
 	}
 	if t.Status != "queued" {
-		return t.Task, nil
+		return adminTask{Task: t.Task, taskOperations: t.taskOperations}, nil
 	}
 	view := views[t.ProjectID]
 	if view == nil {
 		project, err := op.project(t.ProjectID)
 		if err != nil {
-			return Task{}, err
+			return adminTask{}, err
 		}
 		view = &schedulingProject{project: project}
 		views[t.ProjectID] = view
 	}
-	return view.taskView(op, t)
+	task, err := view.taskView(op, t.taskState)
+	return adminTask{Task: task, taskOperations: t.taskOperations}, err
 }
 
 func getAdminTask(op *operation) (reply, error) {
-	scope, err := op.queryScope()
+	query, err := url.ParseQuery(op.request.URL.RawQuery)
+	if err != nil {
+		return reply{}, invalid("Invalid task query")
+	}
+	scope, err := op.operationsReadScope(query, workbenchSettingsRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -239,8 +274,8 @@ func getAdminTask(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.scopeFilter("t.project_id", "t.workspace_id", &args)
-	t, err := scanAdminTask(op.row(adminTaskSelect+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
 		AND ($3='' OR t.workspace_id=$3) AND `+allowed, args...))
 	if err != nil {
 		return reply{}, err
@@ -255,14 +290,21 @@ func listTasks(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid task query")
 	}
 	statisticsView := query.Get("view") == "statistics"
+	action := workbenchSettingsRead
 	if statisticsView {
+		action = workbenchStatistics
+		op.workbenchAccess = workbenchWorkspaceRoute(workbenchStatistics, RoleOperator)
+		op.workbenchGrants, err = op.workbenchLegacyGrants(op.workbenchAccess, "")
+		if err != nil {
+			return reply{}, err
+		}
 		// Match the grants used for the aggregate, including for actors with a broader operator grant.
 		op.gate = adminCostRead
-		if len(op.adminGrants("")) == 0 {
+		if len(op.adminGrants("")) == 0 && !op.hasWorkbenchRouteAction() {
 			return reply{}, errForbidden
 		}
 	}
-	scope, err := op.queryScope()
+	scope, err := op.operationsReadScope(query, action)
 	if err != nil {
 		return reply{}, err
 	}
@@ -278,7 +320,7 @@ func listTasks(op *operation) (reply, error) {
 	if opts.limit == 0 && len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0 {
 		opts.limit = defaultTaskPageLimit
 	}
-	page := adminTaskPage{Tasks: make([]Task, 0, opts.limit)}
+	page := adminTaskPage{Tasks: make([]adminTask, 0, opts.limit)}
 	views := make(adminTaskViews)
 	batchSize := 0 // An omitted page size keeps the original v1 list behavior.
 	if opts.limit != 0 {
@@ -304,7 +346,7 @@ func listTasks(op *operation) (reply, error) {
 				continue
 			}
 			if opts.limit != 0 && len(page.Tasks) == opts.limit {
-				page.NextCursor = encodeTaskCursor(page.Tasks[len(page.Tasks)-1])
+				page.NextCursor = encodeTaskCursor(page.Tasks[len(page.Tasks)-1].Task)
 				return respond(200, page), nil
 			}
 			page.Tasks = append(page.Tasks, task)
@@ -317,10 +359,10 @@ func listTasks(op *operation) (reply, error) {
 	}
 }
 
-func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit int) ([]taskState, error) {
+func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit int) ([]adminTaskRow, error) {
 	const orderAndLimit = ` ORDER BY created_at DESC,id ASC LIMIT NULLIF($5::integer, 0)`
 	// Queued reason codes are computed from current quotas and nodes. Include those candidates only if a live reason could match.
-	filtered := adminTaskSelect + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
+	filtered := op.adminTaskSelect() + ` WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.status=$2)
 		AND ($6='' OR t.workspace_id=$6)
 		AND ($7='' OR (t.status='queued' AND $8) OR (t.status<>'queued' AND t.reason_code=$7))
 		AND ($3='' OR ($4 AND t.status='queued')
@@ -328,6 +370,8 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 			OR strpos(lower(t.capability COLLATE "C"), $3)>0
 			OR strpos(lower(t.workspace_id COLLATE "C"), $3)>0
 			OR strpos(lower(t.project_id COLLATE "C"), $3)>0
+			OR strpos(lower((` + taskTargetID + `) COLLATE "C"), $3)>0
+			OR strpos(lower((` + taskEffectiveAgent + `) COLLATE "C"), $3)>0
 			OR strpos(lower(a.node_id COLLATE "C"), $3)>0
 			OR (t.status<>'queued' AND strpos(lower(t.reason_code COLLATE "C"), $3)>0))`
 	args := []any{scope.ProjectID, opts.status, opts.keyword, opts.canMatchQueueReason, limit, scope.WorkspaceID,
@@ -338,10 +382,19 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 		args = append(args, cursor.createdAt, cursor.id)
 		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
-	filtered += " AND " + op.scopeFilter("t.project_id", "t.workspace_id", &args)
+	filtered += " AND " + op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	for _, f := range []struct{ expr, value string }{
+		{taskTargetType, opts.targetType}, {taskTargetID, opts.targetID},
+		{taskExecutionKind, opts.executionKind}, {taskEffectiveAgent, opts.effectiveAgentID}, {"da.provider_id", opts.providerID},
+	} {
+		if f.value != "" {
+			args = append(args, f.value)
+			filtered += fmt.Sprintf(" AND (%s)=$%d", f.expr, len(args))
+		}
+	}
 	if opts.agentID != nil {
 		args = append(args, *opts.agentID)
-		filtered += fmt.Sprintf(" AND t.agent_id=$%d", len(args))
+		filtered += fmt.Sprintf(" AND "+taskOriginalAgent+"=$%d", len(args))
 	}
 	if opts.from != nil {
 		args = append(args, *opts.from)
@@ -364,8 +417,14 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 	return collect(rows, scanAdminTask)
 }
 
-func matchesAdminTask(task Task, keyword string) bool {
+func matchesAdminTask(task adminTask, keyword string) bool {
 	values := []string{task.ID, task.Capability, task.WorkspaceID, task.ProjectID, task.ReasonCode}
+	if task.Target != nil {
+		values = append(values, task.Target.ID)
+	}
+	if task.EffectiveAgentID != nil {
+		values = append(values, *task.EffectiveAgentID)
+	}
 	if task.Attempt != nil {
 		values = append(values, task.Attempt.NodeID)
 	}

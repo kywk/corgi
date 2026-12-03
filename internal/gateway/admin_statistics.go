@@ -19,9 +19,11 @@ type statisticsWindow struct {
 }
 
 type statisticsQuery struct {
-	Scope                   Scope
+	Scope Scope
+	operationsTaskFilter
 	AgentID                 *string
 	Currency                string
+	ProviderID              string
 	Current, Previous       statisticsWindow
 	AgentLimit, AgentOffset int
 }
@@ -40,6 +42,12 @@ type adminStatistics struct {
 	ByAgent         []statisticsAgent   `json:"by_agent"`
 	NextAgentOffset *int                `json:"next_agent_offset,omitempty"`
 	Budgets         []budgetAlert       `json:"budgets"`
+	ByPriceVersion  statisticsPrices    `json:"by_price_version"`
+}
+
+type statisticsPrices struct {
+	Current  []costPriceTotal `json:"current"`
+	Previous []costPriceTotal `json:"previous"`
 }
 
 type statisticsPeriod struct {
@@ -95,12 +103,23 @@ type statisticsCost struct {
 }
 
 func parseStatisticsQuery(query url.Values, now time.Time) (out statisticsQuery, err error) {
+	out.operationsTaskFilter, err = parseOperationsTaskFilter(query)
+	if err != nil {
+		return out, err
+	}
+	if out.executionKind == "" {
+		out.executionKind = "production"
+	}
+	out.ProviderID = query.Get("provider_id")
+	if query.Has("provider_id") && !validID(out.ProviderID) {
+		return out, invalid("Invalid provider_id")
+	}
 	out.AgentID, err = queryAgentID(query)
 	if err != nil {
 		return out, err
 	}
 	out.Currency = query.Get("currency")
-	if out.Currency != "" && !agentCurrency.MatchString(out.Currency) {
+	if out.Currency != "" && out.Currency != "unknown" && !agentCurrency.MatchString(out.Currency) {
 		return out, invalid("Invalid currency")
 	}
 	from, err := queryTime(query, "from")
@@ -147,7 +166,9 @@ func (g *Gateway) getAdminStatistics(r *http.Request) (reply, error) {
 }
 
 func getAdminStatistics(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "agent_id", "currency", "from", "before", "agent_limit", "agent_offset", "workbench_workspace_id", "workbench_project_id")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id",
+		"agent_id", "currency", "from", "before", "agent_limit", "agent_offset",
+		"target_type", "target_id", "effective_agent_id", "execution_kind", "provider_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -165,7 +186,8 @@ func getAdminStatistics(op *operation) (reply, error) {
 
 func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatistics, error) {
 	out := adminStatistics{
-		Scope: filters.Scope, WorkbenchScope: op.workbenchReportScope, AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
+		Scope: filters.Scope, WorkbenchScope: op.workbenchReportScope,
+		AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
 		AvailableGroups: []string{"day", "agent"},
 		Current:         statisticsPeriod{statisticsWindow: filters.Current, Costs: []statisticsCost{}},
 		Previous:        statisticsPeriod{statisticsWindow: filters.Previous, Costs: []statisticsCost{}},
@@ -179,6 +201,9 @@ func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatisti
 		return out, err
 	}
 	if err := op.loadStatisticsCosts(filters, &out); err != nil {
+		return out, err
+	}
+	if err := op.loadStatisticsPrices(filters, &out); err != nil {
 		return out, err
 	}
 	out.Current.setAvailability()
@@ -215,22 +240,41 @@ func (p *statisticsPeriod) setAvailability() {
 }
 
 const statisticsTaskFilter = `($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2)
-	AND ($3::text IS NULL OR t.agent_id=$3)`
+	AND ($3::text IS NULL OR ` + taskOriginalAgent + `=$3)`
+
+func (op *operation) statisticsDispatchFilter(q statisticsQuery, args *[]any) string {
+	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", args)
+	for _, f := range []struct{ expr, value string }{
+		{taskTargetType, q.targetType}, {taskTargetID, q.targetID}, {taskExecutionKind, q.executionKind},
+		{taskEffectiveAgent, q.effectiveAgentID}, {"da.provider_id", q.ProviderID},
+	} {
+		if f.value != "" {
+			*args = append(*args, f.value)
+			allowed += fmt.Sprintf(" AND (%s)=$%d", f.expr, len(*args))
+		}
+	}
+	return allowed
+}
 
 func (op *operation) statisticsTaskQuery(q statisticsQuery) (string, []any) {
 	args := []any{q.Scope.ProjectID, q.Scope.WorkspaceID, q.AgentID, q.Previous.From, q.Current.From, q.Current.Before,
 		op.now, q.AgentLimit + 1, q.AgentOffset}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.statisticsDispatchFilter(q, &args)
+	workspace := "t.project_id,t.workspace_id"
+	if op.workbenchReportScope != nil {
+		workspace = "'' AS project_id,'' AS workspace_id"
+	}
 	return `WITH samples AS (
 		SELECT t.created_at >= $5 AS is_current,
-			(CASE WHEN t.created_at >= $5 THEN NULLIF(t.agent_id,'') END) COLLATE "C" AS agent_id,
-			t.project_id,t.workspace_id,t.status,(a.task_id IS NOT NULL OR t.attempt_id IS NOT NULL) AS claimed,
-			CASE WHEN a.claimed_at >= t.created_at AND a.claimed_at <= $7::timestamptz
-				THEN floor(extract(epoch FROM a.claimed_at-t.created_at)*1000)::bigint END AS wait_ms,
+			(CASE WHEN t.created_at >= $5 THEN NULLIF(` + taskOriginalAgent + `,'') END) COLLATE "C" AS agent_id,
+			` + workspace + `,t.status,(first.task_id IS NOT NULL OR t.attempt_id IS NOT NULL) AS claimed,
+			CASE WHEN first.claimed_at >= t.created_at AND first.claimed_at <= $7::timestamptz
+				THEN floor(extract(epoch FROM first.claimed_at-t.created_at)*1000)::bigint END AS wait_ms,
 			CASE WHEN t.status='queued'
 				THEN greatest(0,floor(extract(epoch FROM $7::timestamptz-t.updated_at)*1000)::bigint) END AS queued_ms
 		FROM gateway_tasks t
-		LEFT JOIN gateway_attempts a ON a.task_id=t.id AND a.lease_version=1
+		LEFT JOIN gateway_attempts first ON first.task_id=t.id AND first.lease_version=1
+		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + operationsDispatchJoins + `
 		WHERE t.created_at >= $4 AND t.created_at < $6 AND ` + statisticsTaskFilter + ` AND ` + allowed + `
 	), totals AS (
 		SELECT is_current,grouping(agent_id)=1 AS is_total,agent_id,count(*) AS task_count,
@@ -291,10 +335,11 @@ func (op *operation) loadStatisticsTasks(q statisticsQuery, out *adminStatistics
 
 func (op *operation) statisticsDays(q statisticsQuery) ([]statisticsTaskDay, error) {
 	args := []any{q.Scope.ProjectID, q.Scope.WorkspaceID, q.AgentID, q.Current.From, q.Current.Before}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.statisticsDispatchFilter(q, &args)
 	rows, err := op.rows(`WITH counts AS (
 		SELECT (t.created_at AT TIME ZONE 'UTC')::date AS day,count(*) AS tasks
-		FROM gateway_tasks t WHERE t.created_at >= $4 AND t.created_at < $5 AND `+statisticsTaskFilter+` AND `+allowed+`
+		FROM gateway_tasks t LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id`+operationsDispatchJoins+`
+		WHERE t.created_at >= $4 AND t.created_at < $5 AND `+statisticsTaskFilter+` AND `+allowed+`
 		GROUP BY day
 	)
 	SELECT to_char(d.day,'YYYY-MM-DD'),greatest(d.day AT TIME ZONE 'UTC',$4),
@@ -315,8 +360,9 @@ func (op *operation) statisticsDays(q statisticsQuery) ([]statisticsTaskDay, err
 }
 
 func (op *operation) statisticsCostQuery(q statisticsQuery) (string, []any) {
-	cte, args := op.costQuery(costQuery{scope: q.Scope, agentID: q.AgentID, currency: q.Currency,
-		from: q.Previous.From, before: q.Current.Before})
+	cte, args := op.costQuery(costQuery{scope: q.Scope, agentID: q.AgentID, currency: q.Currency, providerID: q.ProviderID,
+		operationsTaskFilter: q.operationsTaskFilter,
+		from:                 q.Previous.From, before: q.Current.Before})
 	args = append(args, q.Current.From)
 	return cte + fmt.Sprintf(` SELECT at >= $%d AS is_current,source,at_basis,count(*),%s
 		FROM filtered GROUP BY is_current,source,at_basis,currency
@@ -343,4 +389,19 @@ func (op *operation) loadStatisticsCosts(q statisticsQuery, out *adminStatistics
 		period.Costs = append(period.Costs, cost)
 	}
 	return rows.Err()
+}
+
+func (op *operation) loadStatisticsPrices(q statisticsQuery, out *adminStatistics) error {
+	filters := costQuery{scope: q.Scope, agentID: q.AgentID, currency: q.Currency, providerID: q.ProviderID,
+		operationsTaskFilter: q.operationsTaskFilter, from: q.Current.From, before: q.Current.Before}
+	cte, args := op.costQuery(filters)
+	var err error
+	out.ByPriceVersion.Current, err = op.costPriceTotals(cte, args)
+	if err != nil {
+		return err
+	}
+	filters.from, filters.before = q.Previous.From, q.Previous.Before
+	cte, args = op.costQuery(filters)
+	out.ByPriceVersion.Previous, err = op.costPriceTotals(cte, args)
+	return err
 }

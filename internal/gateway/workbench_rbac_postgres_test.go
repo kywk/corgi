@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
@@ -135,6 +136,57 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	request(business, 200, "GET", "/costs?workbench_project_id=pr-records", nil)
 	request(business, 404, "GET", "/statistics?workbench_workspace_id=ws-notes&workbench_project_id=pr-records", nil)
 
+	// The v1 pair has the same IDs as the canonical selection, but maps elsewhere.
+	aliasPolicy := basicPolicy("ws-notes")
+	f.project("pr-notes", aliasPolicy, aliasPolicy)
+	ea3Exec(t, app.db, `INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('pr-alias','ws-records');
+		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
+		VALUES ('pr-notes','ws-notes','pr-alias','ws-records','fixture','validation');
+		INSERT INTO gateway_audit (`+auditFields+`) VALUES
+		(now(),'workbench.fixture','ok','pr-notes','ws-notes','','alias-event','','','',0);`)
+	at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	for _, task := range []Task{
+		{ID: "pwnotes", ProjectID: "notes-project", Status: "succeeded", CreatedAt: at},
+		{ID: "pwintake", ProjectID: "intake-project", Status: "succeeded", CreatedAt: at},
+		{ID: "pwalias", ProjectID: "pr-notes", WorkspaceID: "ws-notes", Status: "succeeded", CreatedAt: at},
+		{ID: "pwunconfirmed", ProjectID: "notes-project", WorkspaceID: "unconfirmed", Status: "succeeded", CreatedAt: at},
+	} {
+		seedAdminTask(t, app.db, task, "", 0)
+	}
+	ea3Exec(t, app.db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
+		VALUES ('pwnotes',9,'TWD',$1),('pwintake',5,'TWD',$1),('pwalias',99,'TWD',$1),('pwunconfirmed',88,'TWD',$1)`, at)
+	const notesScope = "?workbench_project_id=pr-notes"
+	const aliasScope = "?project_id=pr-notes&workspace_id=ws-notes"
+	taskPage := request(workspaceAdminClient, 200, "GET", "/tasks"+notesScope+"&view=statistics", nil)
+	wantAdminTaskIDs(t, unpack[adminTaskPage](t, taskPage).Tasks, "pwnotes")
+	request(workspaceAdminClient, 200, "GET", "/tasks/pwnotes/diagnostics"+notesScope, nil)
+	request(workspaceAdminClient, 200, "GET", "/tasks/pwnotes/agent-configuration"+notesScope, nil)
+	request(workspaceAdminClient, 404, "GET", "/tasks/pwalias/diagnostics"+notesScope, nil)
+	request(workspaceAdminClient, 404, "GET", "/tasks"+aliasScope, nil)
+	request(workspaceAdminClient, 400, "GET", "/tasks"+notesScope+"&project_id=notes-project", nil)
+	request(workspaceAdminClient, 404, "GET", "/workflow-runs?workbench_project_id=pr-alias", nil)
+	request(ai, 403, "GET", "/tasks"+notesScope, nil)
+	legacyAdmin := f.key("pr-notes", RoleProjectAdmin).Token
+	wantAdminTaskIDs(t, unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks"+aliasScope, legacyAdmin, "", nil)).Tasks, "pwalias")
+	f.want(403, "GET", "/admin/tasks"+notesScope, legacyAdmin, "", nil)
+	window := statisticsWindowParams(statisticsWindow{From: at, Before: at.Add(time.Hour)}).Encode()
+	stats := unpack[adminStatistics](t, request(workspaceAdminClient, 200, "GET", "/statistics?workbench_workspace_id=ws-notes&"+window, nil))
+	if stats.WorkbenchScope == nil || stats.WorkbenchScope.WorkspaceID != "ws-notes" || stats.Current.Tasks.TaskCount != 2 ||
+		stats.Current.Tasks.ActiveWorkspaces != 1 || len(stats.Budgets) != 0 {
+		t.Fatalf("unexpected scoped statistics: %+v", stats)
+	}
+	costs := unpack[costPage](t, request(workspaceAdminClient, 200, "GET", "/costs"+notesScope+"&"+window, nil))
+	if costs.WorkbenchScope == nil || costs.WorkbenchScope.WorkspaceID != "ws-notes" || len(costs.Entries) != 1 ||
+		costs.Entries[0].TaskID != "pwnotes" || len(costs.Budgets) != 0 {
+		t.Fatalf("unexpected scoped costs: %+v", costs)
+	}
+	f.node("notes-node", "managed", "notes-project")
+	f.node("alias-node", "managed", "pr-notes")
+	nodes := unpack[map[string][]operationsNode](t, request(workspaceAdminClient, 200, "GET", "/nodes/availability"+notesScope, nil))["nodes"]
+	if len(nodes) != 1 || nodes[0].ID != "notes-node" {
+		t.Fatalf("unexpected scoped node availability: %+v", nodes)
+	}
+
 	f.addAgent(testAgent, "work", "none", 0)
 	for _, project := range []string{"intake-project", "records-project"} {
 		f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/qa/agents/"+testAgent,
@@ -164,19 +216,23 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 		}
 	}
 	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "note-event")
-	assertEvents(request(reviewer, 200, "GET", strings.Replace(q, "ws-notes", "ws-records", 1), nil), "record-event")
-	export := map[string]any{"workbench_scope": workbenchScope{WorkspaceID: "ws-notes"}, "query": eventFilters{Action: "workbench.fixture"}}
+	assertEvents(request(reviewer, 200, "GET", strings.Replace(q, "ws-notes", "ws-records", 1), nil), "alias-event", "record-event")
+	export := map[string]any{"workbench_scope": workbenchScope{WorkspaceID: "ws-notes"},
+		"query": eventFilters{Action: "workbench.fixture"}, "snapshot": true}
 	request(reader, 403, "POST", "/audit/exports", export)
 	checkpoint := unpack[auditCheckpoint](t, request(reviewer, 201, "POST", "/audit/exports", export))
-	if checkpoint.Scope != nil || checkpoint.WorkbenchScope == nil || checkpoint.WorkbenchScope.WorkspaceID != "ws-notes" {
+	if !checkpoint.Snapshot || checkpoint.Scope != nil || checkpoint.WorkbenchScope == nil || checkpoint.WorkbenchScope.WorkspaceID != "ws-notes" {
 		t.Fatalf("unexpected checkpoint scope %+v", checkpoint)
 	}
+	ea3Exec(t, app.db, `INSERT INTO gateway_audit (`+auditFields+`) VALUES
+		($1,'workbench.fixture','ok','notes-project','qa','','late-fixture','','','',0)`, at)
 	exportPath := "/audit/exports/" + checkpoint.ID
 	page := request(reviewer, 200, "GET", exportPath, nil)
 	delivery := unpack[auditDelivery](t, page)
 	if len(delivery.Events) != 2 || delivery.DeliveryCursor == "" {
 		t.Fatalf("unexpected export page: %s", page.body)
 	}
+	assertEvents(page, "intake-event", "note-event")
 	ack := map[string]string{"cursor": delivery.DeliveryCursor}
 	f.want(204, "POST", assignments+rbac.Revoke.AssignmentID+"/revoke", testAdmin, "", map[string]string{"reason": "remove export grant"})
 	for _, retry := range rbac.Revoke.Retries {
@@ -189,7 +245,7 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	request(reviewer, 403, "POST", "/audit/exports", export)
 	request(reviewer, 403, "GET", exportPath, nil)
 	request(reviewer, 403, "POST", exportPath+"/ack", ack)
-	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "note-event")
+	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "late-fixture", "note-event")
 	f.want(200, "PUT", assignments+rbac.Revoke.AssignmentID, testAdmin, "", map[string]any{
 		"role": workbenchAudit, "actor_id": sessions["pw01-reviewer"].Actor.ID, "reason": "restore export grant",
 		"scope": workbenchScope{WorkspaceID: "ws-notes"}, "permissions": []string{PermissionAuditExport},
@@ -201,12 +257,15 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	if retried := request(reviewer, 200, "POST", exportPath+"/ack", ack); !bytes.Equal(retried.body, firstAck.body) {
 		t.Fatal("repeated ACK changed the checkpoint")
 	}
+	if last := unpack[auditDelivery](t, request(reviewer, 200, "GET", exportPath, nil)); len(last.Events) != 0 || last.DeliveryCursor != "" {
+		t.Fatalf("canonical snapshot included post-checkpoint events: %+v", last)
+	}
 
 	individual := "/admin/workbench/actors/" + sessions["pw01-reviewer"].Actor.ID + "/role-assignments/audit-records/revocation"
 	f.want(204, "PUT", individual, testAdmin, "", map[string]any{"revoked": true, "reason": "remove one member"})
 	otherScope := strings.Replace(q, "ws-notes", "ws-records", 1)
 	request(reviewer, 404, "GET", otherScope, nil)
-	assertEvents(request(reader, 200, "GET", otherScope, nil), "record-event")
+	assertEvents(request(reader, 200, "GET", otherScope, nil), "alias-event", "record-event")
 	var reason, resource, workspace string
 	if err := app.db.QueryRow(`SELECT reason,resource_id,workspace_id FROM gateway_audit WHERE action='auth.assignment.actor'
 		AND target_actor_id=$1 AND outcome='ok'`, sessions["pw01-reviewer"].Actor.ID).Scan(&reason, &resource, &workspace); err != nil {

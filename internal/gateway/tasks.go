@@ -109,8 +109,9 @@ func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/tasks/{id}", RoleProject, "", getTask)
 	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
 	g.route("POST /v1/tasks/{id}/resume", RoleProject, "task.resume", resumeTask)
-	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks)
-	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask)
+	taskRead := workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator)
+	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks, taskRead)
+	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask, taskRead)
 	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
 	g.workbenchDispatchRoutes()
 }
