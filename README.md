@@ -106,3 +106,5 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 ### AI Worker 與 AI Manager 外掛
 
 Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker 啟動前先以 `go build -o /指定路徑/worker-mcp ./cmd/worker-mcp` 建置轉接器，設定絕對路徑 `CORGI_WORKER_BINARY`、`CORGI_WORKER_CONFIG`，依 [Worker 部署指南](docs/guides/worker-mcp.md) 注入節點及 callback 憑證，再使用 corgi-worker Skill。Manager 使用 corgi-manager Skill 確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務。[Manager 配置流程](plugins/manager/skills/corgi-manager/SKILL.md)
+
+從 GitHub 安裝可在 Claude Code 執行 `/plugin marketplace add kywk/corgi`，再執行 `/plugin install corgi-worker@corgi` 或 `/plugin install corgi-manager@corgi`。Worker 另需上述轉接器及節點設定。

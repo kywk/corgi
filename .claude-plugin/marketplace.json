@@ -1,0 +1,8 @@
+{
+  "name": "corgi",
+  "owner": { "name": "kywk" },
+  "plugins": [
+    { "name": "corgi-worker", "source": "./plugins/worker", "description": "使用外部 Worker MCP 領取並完成 Corgi 任務。" },
+    { "name": "corgi-manager", "source": "./plugins/manager", "description": "配置並提供 Corgi 模型清冊與推論服務。" }
+  ]
+}
