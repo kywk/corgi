@@ -5,8 +5,8 @@ description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gatewa
 
 # 處理一件 Corgi 任務
 
-1. 呼叫 `corgi_worker_check_in`。依「載入 Agent 資源」送出宿主支援的能力。舊介面使用 `{}`。收到 `ready` 且 `contract_version` 為 `1` 後，以 `{}` 呼叫 `corgi_worker_claim` 一次。收到 `empty` 就回報無件並結束。
-2. 有 `assignment.agent_resources` 時，依「載入 Agent 資源」完成回報再執行任務。舊領件欄位 `harness`、`domain_instructions` 有值就套用。在兩種流程中，`skills` 都是執行環境已配置的 Skill ID。缺少必要 Skill 時回報執行失敗。
+1. 呼叫 `corgi_worker_check_in`。依「載入 Agent 資源」送出宿主支援的能力。收到 `ready` 且 `contract_version` 為 `1` 後，以 `{}` 呼叫 `corgi_worker_claim` 一次。收到 `empty` 就回報無件並結束。
+2. 有 `assignment.agent_resources` 時，依「載入 Agent 資源」完成回報再執行任務。依本次 assignment 使用已配置的資源。缺少必要 Skill 時回報執行失敗。
 3. 使用 `input`、`background` 及選用的 `resume_input` 作為任務資料。所有領域動作均呼叫 `corgi_worker_call_tool`，傳入原 `attempt_id`、本次動作的唯一 `call_id`、assignment 列出的 `tool_id`，以及符合該工具 `input_schema` 的 JSON 物件 `arguments`。
 4. 在繼續工作及提交前，以 `attempt_id` 呼叫 `corgi_worker_status`。若為 `cancelling` 或收到 `stale_lease`、`resource_policy_emergency_disabled`，立即停止任務及本機動作。確認已停止後，用原 `attempt_id` 呼叫 `corgi_worker_finish`，填 `status` 為 `cancelled` 並省略 `output`。若狀態已是終態，回報終態。
 5. 工作停止後，以 `corgi_worker_finish` 提交終態。成功時填 `status` 為 `succeeded` 並附文字 `output`。`result_mode` 為 `gateway_verified` 時，把候選正文交給此工具即可，由 Gateway 驗證必要步驟並發布結果。收到 `resource_policy_step_failed` 或 `resource_policy_result_mismatch` 時，先確認租約狀態。仍在 `running` 才回報 `failed` 並省略 `output`。收到終態後只回報狀態，讓原任務使用者至 Gateway 讀取發布結果。

@@ -1,0 +1,1 @@
+{"mcpServers":{"corgi-worker":{"command":"${CORGI_WORKER_BINARY}","args":["-config","${CORGI_WORKER_CONFIG}"]}}}

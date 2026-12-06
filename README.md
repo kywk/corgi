@@ -102,3 +102,7 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 平台及 Project 資源庫管理 Harness 與 Skill。Agent 以固定版本引用資源，任務可追查實際下發及宿主載入狀態。[操作指南](docs/guides/agent-resources.md) · [契約](contracts/agent-resources-v1.md) · [分批驗收](docs/requirements/agent-resources/acceptance.md)
 
 平台管理者可以按 Project 開放、預設套用或強制套用 Harness 與 Skill。Project 保有自有資源，任務會保存生效的固定版本及執行限制。 [平台政策操作指南](docs/guides/agent-resource-policy.md) · [分批驗收](docs/requirements/agent-resource-policy/acceptance.md)
+
+### AI Worker 與 AI Manager 外掛
+
+Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker 啟動前先以 `go build -o /指定路徑/worker-mcp ./cmd/worker-mcp` 建置轉接器，設定絕對路徑 `CORGI_WORKER_BINARY`、`CORGI_WORKER_CONFIG`，依 [Worker 部署指南](docs/guides/worker-mcp.md) 注入節點及 callback 憑證，再使用 corgi-worker Skill。Manager 使用 corgi-manager Skill 確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務。[Manager 配置流程](plugins/manager/skills/corgi-manager/SKILL.md)
