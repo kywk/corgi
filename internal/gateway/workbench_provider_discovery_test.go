@@ -166,6 +166,7 @@ func TestWorkbenchProviderManagerProtocol(t *testing.T) {
 					}
 					result = map[string]any{"resultType": "complete", "manager_id": "boreal", "revision": 2, "models": []string{"summary-v1"}}
 					if req.Params.Cursor == "" {
+						result["max_workers"], result["busy_workers"] = 4, 1
 						result["nextCursor"] = "second"
 					} else {
 						result["revision"], result["models"] = tc.secondRevision, []string{"second"}
@@ -190,7 +191,7 @@ func TestWorkbenchProviderManagerProtocol(t *testing.T) {
 			if tc.wantCatalog != "" {
 				return
 			}
-			if catalog.revision != 2 || !slices.Equal(catalog.models, []string{"second", "summary-v1"}) {
+			if catalog.capacity == nil || catalog.capacity.MaxWorkers != 4 || catalog.capacity.BusyWorkers != 1 || catalog.revision != 2 || !slices.Equal(catalog.models, []string{"second", "summary-v1"}) {
 				t.Fatalf("catalog: %+v", catalog)
 			}
 			wire := []byte(`{"model":"summary-v1","messages":[{"role":"user","content":"fixture"}]}`)

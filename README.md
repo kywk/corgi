@@ -88,7 +88,7 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 | --- | --- |
 | 在本機或 DMZ 啟動受管節點 | [Manager 快速部署](deploy/nodes/manager.md) · [Worker 快速部署](deploy/nodes/worker.md) |
 | 用互動 Agent 領一件工作 | [MCP 安裝與接線](docs/guides/worker-mcp.md) · [Worker Skill](skills/corgi-worker/SKILL.md) |
-| 自行整合 Pi、Hermes、dsh 等框架 | [Worker adapter 開發指南](docs/guides/worker-adapter.md) |
+| 自行配置外部 AI 宿主 | [Manager／Worker Skill 指引](docs/guides/worker-adapter.md) |
 | 決定模型出口與 Manager 職責 | [執行架構](docs/architecture/execution.md) · [節點契約](contracts/agent-nodes-v1.md) |
 
 內建的框架專用 Worker 暫停開發。通用 MCP 接單與內建 Go 節點各有自己的使用入口。需求、驗收與分工見[功能規格](docs/requirements/agent-nodes/spec.md)、[實作計畫](docs/tracking/implementation.md)與[分工任務](docs/tracking/delegation.md)。
@@ -105,6 +105,6 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 
 ### AI Worker 與 AI Manager 外掛
 
-Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker 啟動前先以 `go build -o /指定路徑/worker-mcp ./cmd/worker-mcp` 建置轉接器，設定絕對路徑 `CORGI_WORKER_BINARY`、`CORGI_WORKER_CONFIG`，依 [Worker 部署指南](docs/guides/worker-mcp.md) 注入節點及 callback 憑證，再使用 corgi-worker Skill。Manager 使用 corgi-manager Skill 確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務。[Manager 配置流程](plugins/manager/skills/corgi-manager/SKILL.md)
+Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker Skill 隨附 Go 轉接器原始碼與離線啟動器。備妥 Go 1.23 以上、節點設定、憑證與 `CORGI_WORKER_CONFIG` 後即可領件。Manager 使用 corgi-manager Skill 確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務。[Manager 配置流程](plugins/manager/skills/corgi-manager/SKILL.md)
 
-從 GitHub 安裝可在 Claude Code 執行 `/plugin marketplace add kywk/corgi`，再執行 `/plugin install corgi-worker@corgi` 或 `/plugin install corgi-manager@corgi`。Worker 另需上述轉接器及節點設定。
+從 GitHub 安裝可在 Claude Code 執行 `/plugin marketplace add kywk/corgi`，再執行 `/plugin install corgi-worker@corgi` 或 `/plugin install corgi-manager@corgi`。有既有模型端點的部署也可以只複製 Manager Skill 目錄，以 Python 3 直接執行其中的 scripts/manager.py；設定與 Gateway 授權步驟見該目錄的 SKILL.md。

@@ -28526,6 +28526,8 @@
             ],
             "format": "date-time"
           },
+          "max_workers": {"type":"integer","minimum":1},
+          "busy_workers": {"type":"integer","minimum":0},
           "manager_revision": {
             "$ref": "#/components/schemas/PositiveInteger"
           },

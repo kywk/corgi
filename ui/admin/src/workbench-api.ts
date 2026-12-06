@@ -24,6 +24,8 @@ export interface Provider {
   last_sync_attempt_at?: string;
   last_sync_success_at?: string;
   manager_revision?: number;
+  max_workers?: number;
+  busy_workers?: number;
   available_until?: string;
 }
 

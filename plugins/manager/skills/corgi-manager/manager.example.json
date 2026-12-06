@@ -1,0 +1,12 @@
+{
+  "manager_id": "example",
+  "revision": 1,
+  "listen": "127.0.0.1",
+  "port": 8765,
+  "chat_url": "https://upstream.example/v1/chat/completions",
+  "upstream_token_env": "MODEL_TOKEN",
+  "models": [
+    "summary-model", "coding-model"
+  ],
+  "max_workers": 1
+}

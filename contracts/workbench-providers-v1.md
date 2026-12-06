@@ -51,6 +51,8 @@ Workspace Agent 的分配、送件、領件與上游送出都重查目前的 Pro
 | `corgi/models/list` | `manager_id`，續頁帶 `cursor` | `{"resultType":"complete","manager_id":"boreal","revision":2,"models":["summary-v1"]}`，有下一頁時附 `nextCursor` |
 | `corgi/models/chat` | `manager_id`、已確認的 `revision`、Chat Completions `request` 物件 | `resultType:"complete"`、相同 `manager_id` 和 `revision`、Chat Completions `response` 物件，含可取得的 `usage` |
 
+清冊可一併回傳整數 `max_workers` 與 `busy_workers`，代表整個 Manager 程序的並行推論上限及取樣時正在處理的數量。兩欄須成對，上限為正數，忙碌數介於零與上限。Gateway 在成功同步時更新 Provider 的同名欄位，取樣時間可參照 `last_sync_success_at`。容量變動沿用原清冊 revision。
+
 所有清冊頁的 Manager ID 與正整數 revision 須相同。同 revision 重送相同模型集合會更新成功時間，較舊 revision 或同 revision 異內容會留下 `manager_revision_conflict`。Manager 應在送出模型請求前核對身分、revision 與模型，並執行一次非串流 Chat Completions。Gateway 為 request 設定綁定的模型 ID，使用既有模型帳本決定用量上界與記錄結果。已放行的 MCP 呼叫若逾時、連線中斷或回覆無法驗證，保留 `unknown` 供對帳。
 
 ## 重跑驗收

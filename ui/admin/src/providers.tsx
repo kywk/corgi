@@ -140,6 +140,7 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
         {provider.last_sync_attempt_at ? <div><dt>最近同步嘗試</dt><dd><DateTime value={provider.last_sync_attempt_at} /></dd></div> : null}
         <div><dt>最近成功同步</dt><dd>{provider.last_sync_success_at ? <DateTime value={provider.last_sync_success_at} /> : '尚未同步成功'}</dd></div>
         {provider.manager_revision !== undefined ? <div><dt>Manager 版本</dt><dd>{provider.manager_revision}</dd></div> : null}
+        {provider.max_workers !== undefined && provider.busy_workers !== undefined ? <div><dt>最近同步的推論容量</dt><dd>使用中 {provider.busy_workers} ／ 上限 {provider.max_workers}</dd></div> : null}
         {provider.available_until ? <div><dt>能力宣告有效至</dt><dd><DateTime value={provider.available_until} /></dd></div> : null}
       </dl>
       {action.error ? <Notice message={action.error} /> : null}

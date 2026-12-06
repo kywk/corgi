@@ -29,6 +29,7 @@ type providerSyncJob struct {
 }
 
 type providerCatalog struct {
+	capacity  *runtime.ManagerCapacity
 	models    []string
 	revision  int64
 	errorCode string
@@ -92,7 +93,7 @@ func (g *Gateway) discoverProvider(ctx context.Context, job providerSyncJob) pro
 		result = g.discoverOpenAIModels(ctx, job.endpoint, secret)
 	case providerManager:
 		manager := runtime.NewMCPModelProvider(job.endpoint, secret, g.modelHTTP)
-		result.revision, result.models, err = manager.Catalog(ctx, job.id)
+		result.revision, result.models, result.capacity, err = manager.CatalogWithCapacity(ctx, job.id)
 		if err != nil {
 			result.errorCode = "manager_discovery_failed"
 			switch {
@@ -260,6 +261,10 @@ func (op *operation) saveProviderCatalog(job providerSyncJob, result providerCat
 		job.id, models); err != nil {
 		return err
 	}
+	var maxWorkers, busyWorkers *int64
+	if result.capacity != nil {
+		maxWorkers, busyWorkers = &result.capacity.MaxWorkers, &result.capacity.BusyWorkers
+	}
 	var until *time.Time
 	var revision *int64
 	if job.kind == providerManager {
@@ -267,8 +272,8 @@ func (op *operation) saveProviderCatalog(job providerSyncJob, result providerCat
 		until, revision = &availableUntil, &result.revision
 	}
 	_, err := op.exec(`UPDATE gateway_workbench_providers SET sync_status='succeeded',sync_error_code='',
-		last_sync_success_at=$2,catalog_verified=true,manager_revision=$3,available_until=$4 WHERE id=$1`,
-		job.id, op.now, revision, until)
+		last_sync_success_at=$2,catalog_verified=true,manager_revision=$3,available_until=$4,max_workers=$5,busy_workers=$6 WHERE id=$1`,
+		job.id, op.now, revision, until, maxWorkers, busyWorkers)
 	return err
 }
 

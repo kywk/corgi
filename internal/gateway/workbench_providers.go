@@ -22,6 +22,8 @@ const (
 )
 
 type workbenchProvider struct {
+	MaxWorkers           *int64     `json:"max_workers,omitempty"`
+	BusyWorkers          *int64     `json:"busy_workers,omitempty"`
 	ID                   string     `json:"id"`
 	Kind                 string     `json:"kind"`
 	Name                 string     `json:"name"`
@@ -82,14 +84,14 @@ func (op *operation) authorizeProviderAction(action, workspaceID string) error {
 }
 
 const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,p.credential IS NOT NULL,p.version,
-	p.sync_status,p.sync_error_code,p.last_sync_attempt_at,p.last_sync_success_at,p.manager_revision,p.available_until,
+	p.sync_status,p.sync_error_code,p.last_sync_attempt_at,p.last_sync_success_at,p.manager_revision,p.available_until,p.max_workers,p.busy_workers,
 	EXISTS (SELECT 1 FROM gateway_workbench_provider_availability a
 		WHERE a.provider_id=p.id AND (a.available_until IS NULL OR a.available_until>$1))`
 
 func scanWorkbenchProvider(row scanner) (workbenchProvider, error) {
 	var p workbenchProvider
 	err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.Endpoint, &p.Enabled, &p.CredentialConfigured, &p.Version,
-		&p.SyncStatus, &p.SyncErrorCode, &p.LastSyncAttemptAt, &p.LastSyncSuccessAt, &p.ManagerRevision, &p.AvailableUntil, &p.Available)
+		&p.SyncStatus, &p.SyncErrorCode, &p.LastSyncAttemptAt, &p.LastSyncSuccessAt, &p.ManagerRevision, &p.AvailableUntil, &p.MaxWorkers, &p.BusyWorkers, &p.Available)
 	for _, timestamp := range []*time.Time{p.LastSyncAttemptAt, p.LastSyncSuccessAt, p.AvailableUntil} {
 		if timestamp != nil {
 			asUTC(timestamp)
@@ -180,7 +182,8 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 			VALUES ($1,$2,$3,$4,$5,$6)`, id, body.Kind, body.Name, endpoint, *body.Enabled, storedCredential)
 	} else {
 		_, err = op.exec(`UPDATE gateway_workbench_providers SET name=$2,endpoint=$3,enabled=$4,credential=$5,version=version+1,
-			catalog_verified=catalog_verified AND NOT $6,
+			max_workers=CASE WHEN $6 THEN NULL ELSE max_workers END,busy_workers=CASE WHEN $6 THEN NULL ELSE busy_workers END,
+ catalog_verified=catalog_verified AND NOT $6,
 			sync_status=CASE WHEN $6 THEN 'pending' ELSE sync_status END,
 			sync_error_code=CASE WHEN $6 THEN '' ELSE sync_error_code END,
 			last_sync_attempt_at=CASE WHEN $6 THEN NULL ELSE last_sync_attempt_at END,

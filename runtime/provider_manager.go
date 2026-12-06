@@ -49,6 +49,16 @@ func mcpModelProviderError(err error) error {
 // Catalog reads one complete revision. The configured Provider ID must be
 // declared by the Manager and remain consistent on every page.
 func (p *MCPModelProvider) Catalog(ctx context.Context, managerID string) (int64, []string, error) {
+	revision, models, _, err := p.CatalogWithCapacity(ctx, managerID)
+	return revision, models, err
+}
+
+type ManagerCapacity struct {
+	MaxWorkers  int64
+	BusyWorkers int64
+}
+
+func (p *MCPModelProvider) CatalogWithCapacity(ctx context.Context, managerID string) (int64, []string, *ManagerCapacity, error) {
 	s := p.session()
 	var offer struct {
 		Supported    []string `json:"supportedVersions"`
@@ -60,16 +70,17 @@ func (p *MCPModelProvider) Catalog(ctx context.Context, managerID string) (int64
 		} `json:"capabilities"`
 	}
 	if err := s.rpc(ctx, mcpRequest{Method: "server/discover"}, &offer); err != nil {
-		return 0, nil, mcpModelProviderError(err)
+		return 0, nil, nil, mcpModelProviderError(err)
 	}
 	capability := offer.Capabilities.Extensions[mcpModelProviderExtension]
 	if !slices.Contains(offer.Supported, s.protocol) || capability.Version != mcpModelProviderVersion ||
 		capability.ManagerID != managerID {
-		return 0, nil, ErrMCPModelProviderCatalog
+		return 0, nil, nil, ErrMCPModelProviderCatalog
 	}
 
 	var models []string
 	var revision int64
+	var capacity *ManagerCapacity
 	var cursor string
 	seen := make(map[string]bool)
 	for page := 0; page < 32; page++ {
@@ -78,30 +89,38 @@ func (p *MCPModelProvider) Catalog(ctx context.Context, managerID string) (int64
 			params["cursor"] = cursor
 		}
 		var result struct {
-			ManagerID  string   `json:"manager_id"`
-			Revision   int64    `json:"revision"`
-			Models     []string `json:"models"`
-			NextCursor string   `json:"nextCursor"`
+			ManagerID   string   `json:"manager_id"`
+			Revision    int64    `json:"revision"`
+			Models      []string `json:"models"`
+			MaxWorkers  *int64   `json:"max_workers"`
+			BusyWorkers *int64   `json:"busy_workers"`
+			NextCursor  string   `json:"nextCursor"`
 		}
 		if err := s.rpc(ctx, mcpRequest{Method: mcpModelCatalog, Params: params}, &result); err != nil {
-			return 0, nil, mcpModelProviderError(err)
+			return 0, nil, nil, mcpModelProviderError(err)
 		}
 		if result.ManagerID != managerID || result.Revision <= 0 || revision != 0 && result.Revision != revision ||
 			result.Models == nil || len(models)+len(result.Models) > 4096 {
-			return 0, nil, ErrMCPModelProviderCatalog
+			return 0, nil, nil, ErrMCPModelProviderCatalog
+		}
+		if result.MaxWorkers != nil || result.BusyWorkers != nil {
+			if result.MaxWorkers == nil || result.BusyWorkers == nil || *result.MaxWorkers <= 0 || *result.BusyWorkers < 0 || *result.BusyWorkers > *result.MaxWorkers {
+				return 0, nil, nil, ErrMCPModelProviderCatalog
+			}
+			capacity = &ManagerCapacity{*result.MaxWorkers, *result.BusyWorkers}
 		}
 		revision = result.Revision
 		models = append(models, result.Models...)
 		cursor = result.NextCursor
 		if cursor == "" {
-			return revision, models, nil
+			return revision, models, capacity, nil
 		}
 		if len(cursor) > 1024 || strings.ContainsRune(cursor, 0) || seen[cursor] {
-			return 0, nil, ErrMCPModelProviderCatalog
+			return 0, nil, nil, ErrMCPModelProviderCatalog
 		}
 		seen[cursor] = true
 	}
-	return 0, nil, ErrMCPModelProviderCatalog
+	return 0, nil, nil, ErrMCPModelProviderCatalog
 }
 
 // Chat sends a permitted completion once. The Manager must check the supplied

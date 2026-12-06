@@ -1,1 +1,12 @@
-{"mcpServers":{"corgi-worker":{"command":"${CORGI_WORKER_BINARY}","args":["-config","${CORGI_WORKER_CONFIG}"]}}}
+{
+  "mcpServers": {
+    "corgi-worker": {
+      "command": "/bin/sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/skills/corgi-worker/scripts/worker.sh",
+        "-config",
+        "${CORGI_WORKER_CONFIG}"
+      ]
+    }
+  }
+}
