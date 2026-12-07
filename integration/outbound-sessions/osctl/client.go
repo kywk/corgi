@@ -339,10 +339,14 @@ func (c *nodeClient) runPoll(ctx context.Context, s sessionInfo, until time.Time
 	return endReason{code: "poll_window_end", gotState: got}
 }
 
-func backoff(n int) time.Duration {
+// backoff 為契約退避；持有未結束 attempt 時上限 2 秒（契約 1.0.3）。
+func backoff(n int, holding bool) time.Duration {
 	limit := 30.0
+	if holding {
+		limit = 2
+	}
 	if n < 5 {
-		limit = float64(int(1) << n)
+		limit = min(limit, float64(int(1)<<n))
 	}
 	return time.Duration(rand.Float64() * limit * float64(time.Second))
 }
@@ -372,7 +376,7 @@ func (c *nodeClient) run(ctx context.Context) error {
 			}
 			c.rec.add("open_failed", "")
 			n++
-			if !sleepCtx(ctx, backoff(n)) {
+			if !sleepCtx(ctx, backoff(n, len(c.leases()) > 0)) {
 				return nil
 			}
 			continue
@@ -426,7 +430,7 @@ func (c *nodeClient) run(ctx context.Context) error {
 		if r.code == "session_expired" || r.code == "transport_replaced" {
 			n = 0
 		}
-		if !sleepCtx(ctx, backoff(n)) {
+		if !sleepCtx(ctx, backoff(n, len(c.leases()) > 0)) {
 			return nil
 		}
 	}
