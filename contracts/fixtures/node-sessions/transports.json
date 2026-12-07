@@ -1,0 +1,715 @@
+{
+  "contract": "node-sessions-v1",
+  "websocket": {
+    "upgrade": {
+      "route": "GET /v1/nodes/notes-team/sessions/sess-7Yq2/stream",
+      "subprotocol": "corgi.session.v1",
+      "status": 101
+    },
+    "frames": [
+      {
+        "direction": "client_to_gateway",
+        "message": {
+          "type": "heartbeat",
+          "seq": 12,
+          "draining": false,
+          "leases": [
+            {
+              "attempt_id": "attempt-1",
+              "lease_version": 3
+            }
+          ],
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "host_type": "claude_code",
+              "model": "claude-opus-5-5",
+              "capacity": 3
+            },
+            {
+              "pool_id": "codex",
+              "host_type": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2
+            }
+          ]
+        }
+      },
+      {
+        "direction": "gateway_to_client",
+        "message": {
+          "type": "state",
+          "ack": 12,
+          "agent": {
+            "node_id": "notes-team",
+            "name": "Notes team",
+            "kind": "manager",
+            "mode": "self_managed",
+            "pool_id": "default",
+            "capabilities": [
+              "notes.summarize"
+            ],
+            "ready_model_ids": [],
+            "status": "busy",
+            "available_slots": 2,
+            "last_heartbeat_at": "2026-12-08T03:00:00Z",
+            "model_route": "external",
+            "worker_pools": [
+              {
+                "pool_id": "claude",
+                "model": "claude-opus-5-5",
+                "capacity": 3,
+                "busy": 1
+              },
+              {
+                "pool_id": "codex",
+                "model": "gpt-6.2-sol",
+                "capacity": 2,
+                "busy": 0
+              }
+            ]
+          },
+          "assignments": [],
+          "heartbeat_interval_seconds": 10,
+          "lease_ttl_seconds": 60,
+          "work_available": false,
+          "session": {
+            "session_id": "sess-7Yq2",
+            "epoch": 4,
+            "transport": "websocket",
+            "wake_reason": "heartbeat"
+          }
+        }
+      },
+      {
+        "direction": "client_to_gateway",
+        "message": {
+          "type": "heartbeat",
+          "seq": 5,
+          "revision": 2,
+          "max_workers": 4,
+          "busy_workers": 1,
+          "free_slots": 3
+        },
+        "role": "model_provider"
+      },
+      {
+        "direction": "gateway_to_client",
+        "message": {
+          "type": "state",
+          "ack": 5,
+          "available_until": "2026-12-08T03:01:00Z",
+          "offers": [],
+          "session": {
+            "session_id": "msess-2",
+            "epoch": 7,
+            "transport": "websocket",
+            "wake_reason": "heartbeat"
+          }
+        },
+        "role": "model_provider"
+      }
+    ],
+    "ping_interval_seconds": 20,
+    "client_idle_timeout_seconds": 45,
+    "write_timeout_seconds": 10,
+    "max_message_bytes": 1048576
+  },
+  "long_poll": {
+    "route": "POST /v1/nodes/notes-team/sessions/sess-7Yq2/poll",
+    "request": {
+      "draining": false,
+      "leases": [
+        {
+          "attempt_id": "attempt-1",
+          "lease_version": 3
+        }
+      ],
+      "worker_pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "wait_seconds": 25
+    },
+    "status": 200,
+    "response": {
+      "agent": {
+        "node_id": "notes-team",
+        "name": "Notes team",
+        "kind": "manager",
+        "mode": "self_managed",
+        "pool_id": "default",
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "ready_model_ids": [],
+        "status": "busy",
+        "available_slots": 2,
+        "last_heartbeat_at": "2026-12-08T03:00:00Z",
+        "model_route": "external",
+        "worker_pools": [
+          {
+            "pool_id": "claude",
+            "model": "claude-opus-5-5",
+            "capacity": 3,
+            "busy": 1
+          },
+          {
+            "pool_id": "codex",
+            "model": "gpt-6.2-sol",
+            "capacity": 2,
+            "busy": 0
+          }
+        ]
+      },
+      "assignments": [],
+      "heartbeat_interval_seconds": 10,
+      "lease_ttl_seconds": 60,
+      "work_available": false,
+      "session": {
+        "session_id": "sess-7Yq2",
+        "epoch": 4,
+        "transport": "long_poll",
+        "wake_reason": "timeout"
+      }
+    },
+    "provider_request": {
+      "revision": 2,
+      "max_workers": 4,
+      "busy_workers": 1,
+      "free_slots": 3,
+      "wait_seconds": 25
+    }
+  },
+  "wait_cases": [
+    {
+      "wait_seconds": 60,
+      "poll_wait_max_seconds": 25,
+      "lease_ttl_seconds": 60,
+      "effective_seconds": 25
+    },
+    {
+      "wait_seconds": 10,
+      "poll_wait_max_seconds": 25,
+      "lease_ttl_seconds": 60,
+      "effective_seconds": 10
+    },
+    {
+      "wait_seconds": 25,
+      "poll_wait_max_seconds": 25,
+      "lease_ttl_seconds": 30,
+      "effective_seconds": 10
+    },
+    {
+      "wait_seconds": 1,
+      "poll_wait_max_seconds": 25,
+      "lease_ttl_seconds": 60,
+      "effective_seconds": 1
+    }
+  ],
+  "invalid_wait_seconds": [
+    0,
+    61
+  ],
+  "states": [
+    {
+      "role": "node",
+      "wake_reason": "heartbeat",
+      "transport": "websocket",
+      "note": "回覆 seq 12 的心跳",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "websocket",
+          "wake_reason": "heartbeat"
+        }
+      },
+      "ack": 12
+    },
+    {
+      "role": "node",
+      "wake_reason": "timeout",
+      "transport": "long_poll",
+      "note": "長輪詢等待 25 秒無事件",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "long_poll",
+          "wake_reason": "timeout"
+        }
+      }
+    },
+    {
+      "role": "node",
+      "wake_reason": "work",
+      "transport": "websocket",
+      "note": "任務入列通知，客戶端呼叫 /claim",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": true,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "websocket",
+          "wake_reason": "work"
+        }
+      },
+      "ack": null
+    },
+    {
+      "role": "node",
+      "wake_reason": "lease",
+      "transport": "websocket",
+      "note": "使用者取消，assignment 為精簡取消格式",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [
+          {
+            "task_id": "task-1",
+            "attempt_id": "attempt-1",
+            "lease_version": 3,
+            "expires_at": "2026-12-08T03:01:00Z",
+            "cancel_requested": true,
+            "reason_code": "cancelled"
+          }
+        ],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "websocket",
+          "wake_reason": "lease"
+        }
+      },
+      "ack": null
+    },
+    {
+      "role": "node",
+      "wake_reason": "policy",
+      "transport": "long_poll",
+      "note": "節點被停派",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "draining",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "long_poll",
+          "wake_reason": "policy"
+        }
+      }
+    },
+    {
+      "role": "node",
+      "wake_reason": "replaced",
+      "transport": "long_poll",
+      "note": "同一 session 改由 WebSocket 傳輸，舊長輪詢立即回應",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "long_poll",
+          "wake_reason": "replaced"
+        }
+      }
+    },
+    {
+      "role": "node",
+      "wake_reason": "heartbeat",
+      "transport": "long_poll",
+      "note": "leases 與 Gateway 不一致，立即回應",
+      "state": {
+        "agent": {
+          "node_id": "notes-team",
+          "name": "Notes team",
+          "kind": "manager",
+          "mode": "self_managed",
+          "pool_id": "default",
+          "capabilities": [
+            "notes.summarize"
+          ],
+          "ready_model_ids": [],
+          "status": "busy",
+          "available_slots": 2,
+          "last_heartbeat_at": "2026-12-08T03:00:00Z",
+          "model_route": "external",
+          "worker_pools": [
+            {
+              "pool_id": "claude",
+              "model": "claude-opus-5-5",
+              "capacity": 3,
+              "busy": 1
+            },
+            {
+              "pool_id": "codex",
+              "model": "gpt-6.2-sol",
+              "capacity": 2,
+              "busy": 0
+            }
+          ]
+        },
+        "assignments": [
+          {
+            "task_id": "task-1",
+            "attempt_id": "attempt-1",
+            "lease_version": 3,
+            "expires_at": "2026-12-08T03:01:00Z",
+            "project_id": "notes-project",
+            "workspace_id": "notes-ws",
+            "user_id": "user-1",
+            "capability": "notes.summarize",
+            "input": {
+              "text": "範例"
+            },
+            "background": "",
+            "tools": [],
+            "policy_version": 1,
+            "cancel_requested": false,
+            "model_route": "external",
+            "worker_pool": "claude",
+            "worker_slot": 0,
+            "worker_model": "claude-opus-5-5"
+          }
+        ],
+        "heartbeat_interval_seconds": 10,
+        "lease_ttl_seconds": 60,
+        "work_available": false,
+        "session": {
+          "session_id": "sess-7Yq2",
+          "epoch": 4,
+          "transport": "long_poll",
+          "wake_reason": "heartbeat"
+        }
+      }
+    },
+    {
+      "role": "model_provider",
+      "wake_reason": "heartbeat",
+      "transport": "websocket",
+      "note": "回覆 seq 5 的心跳",
+      "state": {
+        "available_until": "2026-12-08T03:01:00Z",
+        "offers": [],
+        "session": {
+          "session_id": "msess-2",
+          "epoch": 7,
+          "transport": "websocket",
+          "wake_reason": "heartbeat"
+        }
+      },
+      "ack": 5
+    },
+    {
+      "role": "model_provider",
+      "wake_reason": "timeout",
+      "transport": "long_poll",
+      "note": "長輪詢等待逾時",
+      "state": {
+        "available_until": "2026-12-08T03:01:00Z",
+        "offers": [],
+        "session": {
+          "session_id": "msess-2",
+          "epoch": 7,
+          "transport": "long_poll",
+          "wake_reason": "timeout"
+        }
+      }
+    },
+    {
+      "role": "model_provider",
+      "wake_reason": "call",
+      "transport": "websocket",
+      "note": "提供一筆呼叫，不含正文",
+      "state": {
+        "available_until": "2026-12-08T03:01:00Z",
+        "offers": [
+          {
+            "call_id": "call-Q8f1",
+            "deadline": "2026-12-08T03:05:00Z"
+          }
+        ],
+        "session": {
+          "session_id": "msess-2",
+          "epoch": 7,
+          "transport": "websocket",
+          "wake_reason": "call"
+        }
+      },
+      "ack": null
+    },
+    {
+      "role": "model_provider",
+      "wake_reason": "policy",
+      "transport": "long_poll",
+      "note": "模型清冊被管理者停用",
+      "state": {
+        "available_until": "2026-12-08T03:01:00Z",
+        "offers": [],
+        "session": {
+          "session_id": "msess-2",
+          "epoch": 7,
+          "transport": "long_poll",
+          "wake_reason": "policy"
+        }
+      }
+    },
+    {
+      "role": "model_provider",
+      "wake_reason": "replaced",
+      "transport": "long_poll",
+      "note": "傳輸被取代",
+      "state": {
+        "available_until": "2026-12-08T03:01:00Z",
+        "offers": [],
+        "session": {
+          "session_id": "msess-2",
+          "epoch": 7,
+          "transport": "long_poll",
+          "wake_reason": "replaced"
+        }
+      }
+    }
+  ],
+  "fallback": [
+    {
+      "event": "upgrade_response",
+      "status": 403,
+      "action": "use_long_poll"
+    },
+    {
+      "event": "upgrade_response",
+      "status": 426,
+      "action": "use_long_poll"
+    },
+    {
+      "event": "upgrade_response",
+      "status": 502,
+      "action": "use_long_poll"
+    },
+    {
+      "event": "upgrade_response",
+      "status": 401,
+      "action": "stop"
+    },
+    {
+      "event": "upgrade_response",
+      "status": 409,
+      "action": "follow_error_code"
+    },
+    {
+      "event": "ws_drops_without_state",
+      "count": 3,
+      "within_seconds": 300,
+      "action": "use_long_poll"
+    },
+    {
+      "event": "long_poll_retry_ws",
+      "interval_seconds": 1800,
+      "action": "retry_websocket"
+    }
+  ],
+  "session_unchanged_on_switch": true
+}

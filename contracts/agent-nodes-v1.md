@@ -45,6 +45,10 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 
 不支援的欄位組合回 `400 invalid_request`，報到身分或路由與核發值不符回 `409 invalid_state`。其他 node ID 的有效 token 回 `404 not_found`。
 
+## 常駐 session 與 Manager 模式
+
+節點可改以主動連出的常駐 session 取代輪詢：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的 `external_models` 限制可派的群組。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
+
 ## 節點設定 v1
 
 `gateway_url` 指向部署根路徑，例如 `https://gateway.example.internal/corgi`。節點移除尾斜線、保留 `/corgi`，再附加 `/v1/nodes/...`，使用 `GATEWAY_NODE_TOKEN` 的 Bearer 憑證。遠端使用 HTTPS，沿用系統的 TLS 信任根，可用 `gateway_ca_file` 載入 Gateway 的私有 CA PEM。URL 不含帳密、query 或 fragment，Gateway 呼叫拒絕重新導向。`capacity` 是本機執行上限，管理端容量另外限制實際席位。新部署明確設定 `kind` 與 `model_route`。
@@ -94,6 +98,8 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 3. 以相同 ID 與摘要重送 `/reserve` 時，回既有狀態與 `dispatch: false`，即使原租約已停止也只查收據。沒有收到首次放行回應且連線恢復時，用原 ID 與摘要對帳。若先前交易未提交，仍可依有效租約首次放行。已提交的放行交易保留一次用量。收到 `dispatch: false` 時禁止重送 provider，包含以新 ID 重試同一個結果不明的呼叫。
 4. 已收到可用結果以 `succeeded` 結算。可確認請求未送出、provider 拒絕或回覆無效時以 `failed` 結算。斷線、逾時或程序中斷而無法確認結果時以 `unknown` 結算。`/settle` 只更新原節點、attempt、lease_version 與 request ID 的收據。取消或過期後仍可結算原本已放行的呼叫。相同終態重送回原收據，不同終態回 `409 idempotency_conflict`。終態不得改寫。
 5. 已知結算尚未確認時，節點用原請求重送，並在清理時先對帳再 `/finish`。回收交易將殘留的 `reserved`（Gateway 路徑為尚未確認的 `pending`）以結果未知計入，釋放 attempt 的全部預留並將已放行數加入已使用額度。`failed` 與 `unknown` 各計一次，重送 `/finish` 不重複結算。模型收據與任務結果分開，舊 attempt 即使可對帳也無法發布新結果。
+
+單次推論期限由 Gateway 的 `GATEWAY_MODEL_CALL_TIMEOUT`（預設 300 秒，範圍 10–3600）決定，`node_direct` 節點以 `model_call_timeout_seconds` 作為直連上游的逾時。節點呼叫 `gateway` 路由的 `/model` 時可帶 `X-Gateway-Model-Wait: 1`：Gateway 最多等 25 秒，未完成回 `202 {"request_id","status":"pending","retry_after_seconds":1}`，節點以完全相同的內容與 `request_id` 重送直到取得原本的 `200`。未帶標頭的舊客戶端維持同步等待，上限為 `min(GATEWAY_MODEL_CALL_TIMEOUT, 60 秒)`，進行中的重送仍回 `409 model_request_pending`。見 [節點 session v1](node-sessions-v1.md#推論期限與長推論d6d9)。
 
 ### 受管模型帳務與路由嘗試
 

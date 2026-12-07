@@ -1,0 +1,153 @@
+{
+  "contract": "node-sessions-v1",
+  "node_open": {
+    "route": "POST /v1/nodes/notes-team/sessions",
+    "node_id": "notes-team",
+    "request": {
+      "protocol_version": 1,
+      "client_name": "worker-mcp",
+      "client_version": "1.4.0",
+      "transport_fallbacks": 0
+    },
+    "status": 200,
+    "response": {
+      "session_id": "sess-7Yq2",
+      "epoch": 4,
+      "transports": {
+        "websocket": "/v1/nodes/notes-team/sessions/sess-7Yq2/stream",
+        "long_poll": "/v1/nodes/notes-team/sessions/sess-7Yq2/poll"
+      },
+      "heartbeat_interval_seconds": 10,
+      "lease_ttl_seconds": 60,
+      "poll_wait_max_seconds": 25,
+      "model_call_timeout_seconds": 300
+    }
+  },
+  "provider_open": {
+    "route": "POST /v1/model-providers/boreal/sessions",
+    "provider_id": "boreal",
+    "request": {
+      "protocol_version": 1,
+      "client_name": "manager.py",
+      "client_version": "2.0.0",
+      "transport_fallbacks": 1,
+      "manager_id": "boreal",
+      "revision": 2,
+      "models": [
+        "summary-v1"
+      ],
+      "max_workers": 4,
+      "busy_workers": 0
+    },
+    "status": 200,
+    "response": {
+      "session_id": "msess-2",
+      "epoch": 7,
+      "transports": {
+        "websocket": "/v1/model-providers/boreal/sessions/msess-2/stream",
+        "long_poll": "/v1/model-providers/boreal/sessions/msess-2/poll"
+      },
+      "heartbeat_interval_seconds": 10,
+      "lease_ttl_seconds": 60,
+      "poll_wait_max_seconds": 25,
+      "model_call_timeout_seconds": 300
+    }
+  },
+  "close": {
+    "route": "DELETE /v1/nodes/notes-team/sessions/sess-7Yq2",
+    "status": 204
+  },
+  "open_errors": [
+    {
+      "name": "node_not_registered",
+      "status": 409,
+      "code": "invalid_state"
+    },
+    {
+      "name": "unsupported_protocol_version",
+      "request": {
+        "protocol_version": 2,
+        "client_name": "worker-mcp",
+        "client_version": "1.4.0",
+        "transport_fallbacks": 0
+      },
+      "status": 400,
+      "code": "invalid_request"
+    },
+    {
+      "name": "provider_not_outbound",
+      "status": 409,
+      "code": "invalid_state"
+    },
+    {
+      "name": "provider_revision_older",
+      "request": {
+        "protocol_version": 1,
+        "client_name": "manager.py",
+        "client_version": "2.0.0",
+        "transport_fallbacks": 1,
+        "manager_id": "boreal",
+        "revision": 1,
+        "models": [
+          "summary-v1"
+        ],
+        "max_workers": 4,
+        "busy_workers": 0
+      },
+      "status": 409,
+      "code": "manager_revision_conflict"
+    },
+    {
+      "name": "provider_same_revision_different_models",
+      "request": {
+        "protocol_version": 1,
+        "client_name": "manager.py",
+        "client_version": "2.0.0",
+        "transport_fallbacks": 1,
+        "manager_id": "boreal",
+        "revision": 2,
+        "models": [
+          "other-v1"
+        ],
+        "max_workers": 4,
+        "busy_workers": 0
+      },
+      "status": 409,
+      "code": "manager_revision_conflict"
+    },
+    {
+      "name": "busy_workers_exceeds_max",
+      "request": {
+        "protocol_version": 1,
+        "client_name": "manager.py",
+        "client_version": "2.0.0",
+        "transport_fallbacks": 1,
+        "manager_id": "boreal",
+        "revision": 2,
+        "models": [
+          "summary-v1"
+        ],
+        "max_workers": 4,
+        "busy_workers": 5
+      },
+      "status": 400,
+      "code": "invalid_request"
+    },
+    {
+      "name": "other_identity_token",
+      "status": 404,
+      "code": "not_found"
+    },
+    {
+      "name": "invalid_token",
+      "status": 401,
+      "code": "unauthenticated"
+    },
+    {
+      "name": "capacity_protection",
+      "status": 503,
+      "retry_after_seconds": 5,
+      "code": null
+    }
+  ]
+}

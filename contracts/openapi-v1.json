@@ -16278,6 +16278,11 @@
         "name": "X-Gateway-User-ID",
         "description": "宿主已驗證的使用者 ID。搭配 ProjectBearer，每次請求均須提供符合 Identifier 格式的值。"
       },
+      "ModelProviderBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "管理端為 outbound Provider 核發的 token，綁定 provider_id。"
+      },
       "NodeBearer": {
         "type": "http",
         "scheme": "bearer",
@@ -30352,6 +30357,648 @@
             }
           }
         }
+      },
+      "SessionErrorCode": {
+        "type": "string",
+        "description": "節點 session 契約新增的錯誤碼，實作任務併入 ErrorCode。契約見 node-sessions-v1.md。",
+        "enum": [
+          "session_superseded",
+          "session_expired",
+          "manager_revision_conflict"
+        ]
+      },
+      "SessionTransport": {
+        "type": "string",
+        "enum": [
+          "websocket",
+          "long_poll"
+        ]
+      },
+      "SessionOpenRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "protocol_version": {
+            "type": "integer",
+            "const": 1
+          },
+          "client_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "client_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "transport_fallbacks": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "protocol_version",
+          "client_name",
+          "client_version"
+        ]
+      },
+      "ModelProviderSessionOpenRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SessionOpenRequest"
+          },
+          {
+            "type": "object",
+            "required": [
+              "manager_id",
+              "revision",
+              "models",
+              "max_workers",
+              "busy_workers"
+            ],
+            "properties": {
+              "manager_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Identifier"
+                }
+              },
+              "max_workers": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "busy_workers": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "allOf 疊加欄位；實作端對聯集欄位拒絕未知欄位。"
+      },
+      "SessionOpened": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "transports": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "websocket": {
+                "type": "string"
+              },
+              "long_poll": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "websocket",
+              "long_poll"
+            ]
+          },
+          "heartbeat_interval_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lease_ttl_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "poll_wait_max_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "model_call_timeout_seconds": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "session_id",
+          "epoch",
+          "transports",
+          "heartbeat_interval_seconds",
+          "lease_ttl_seconds",
+          "poll_wait_max_seconds",
+          "model_call_timeout_seconds"
+        ]
+      },
+      "SessionInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "transport": {
+            "$ref": "#/components/schemas/SessionTransport"
+          },
+          "wake_reason": {
+            "type": "string",
+            "enum": [
+              "heartbeat",
+              "timeout",
+              "work",
+              "lease",
+              "policy",
+              "replaced",
+              "call"
+            ],
+            "description": "節點：heartbeat、timeout、work、lease、policy、replaced；Provider：heartbeat、timeout、call、policy、replaced。"
+          }
+        },
+        "required": [
+          "session_id",
+          "epoch",
+          "transport",
+          "wake_reason"
+        ]
+      },
+      "WorkerPoolDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pool_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "host_type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "model": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          }
+        },
+        "required": [
+          "pool_id",
+          "capacity"
+        ],
+        "description": "各群組容量加總不得超過節點容量，群組數上限 16。"
+      },
+      "WorkerPoolStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pool_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "capacity": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64
+          },
+          "busy": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "pool_id",
+          "capacity",
+          "busy"
+        ]
+      },
+      "NodeSessionHeartbeat": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draining": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ready_model_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "ready_models": {
+            "$ref": "#/components/schemas/ProjectReadyModels"
+          },
+          "leases": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "attempt_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "lease_version": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              },
+              "required": [
+                "attempt_id",
+                "lease_version"
+              ]
+            }
+          },
+          "worker_pools": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/WorkerPoolDeclaration"
+            }
+          }
+        },
+        "description": "同 HeartbeatRequest，另可帶 worker_pools。"
+      },
+      "NodePollRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/NodeSessionHeartbeat"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "wait_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "default": 25
+              }
+            }
+          }
+        ]
+      },
+      "NodeSessionState": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/Agent"
+          },
+          "assignments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Assignment"
+            }
+          },
+          "heartbeat_interval_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "lease_ttl_seconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "work_available": {
+            "type": "boolean"
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionInfo"
+          }
+        },
+        "required": [
+          "agent",
+          "assignments",
+          "heartbeat_interval_seconds",
+          "lease_ttl_seconds",
+          "work_available",
+          "session"
+        ],
+        "description": "長輪詢回應本體；WebSocket 訊息另有 type（const state）與 ack（整數或 null）。Manager 模式的 agent 另含 worker_pools（WorkerPoolStatus 陣列）。"
+      },
+      "ModelProviderHeartbeat": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_workers": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "busy_workers": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "free_slots": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "revision",
+          "max_workers",
+          "busy_workers",
+          "free_slots"
+        ]
+      },
+      "ModelProviderPollRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ModelProviderHeartbeat"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "wait_seconds": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 60,
+                "default": 25
+              }
+            }
+          }
+        ]
+      },
+      "ModelProviderCallOffer": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "call_id",
+          "deadline"
+        ],
+        "description": "只含識別與期限，不含推論正文。"
+      },
+      "ModelProviderSessionState": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "available_until": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "offers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelProviderCallOffer"
+            }
+          },
+          "session": {
+            "$ref": "#/components/schemas/SessionInfo"
+          }
+        },
+        "required": [
+          "available_until",
+          "offers",
+          "session"
+        ],
+        "description": "WebSocket 訊息另有 type 與 ack。"
+      },
+      "ModelProviderCallAcceptRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        "required": [
+          "session_id"
+        ]
+      },
+      "ModelProviderCallAccepted": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "method": {
+            "type": "string",
+            "const": "corgi/models/chat"
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "manager_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "request": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "manager_id",
+              "revision",
+              "request"
+            ]
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "call_id",
+          "method",
+          "params",
+          "deadline"
+        ]
+      },
+      "ModelProviderCallResultRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id"
+        ],
+        "properties": {
+          "session_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "result": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "manager_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "response": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "manager_id",
+              "revision",
+              "response"
+            ]
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "not_sent",
+                  "upstream_failed",
+                  "unknown"
+                ]
+              }
+            },
+            "required": [
+              "code"
+            ]
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "result"
+            ]
+          },
+          {
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      },
+      "ModelProviderCallStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "offered",
+          "accepted",
+          "succeeded",
+          "failed",
+          "unknown",
+          "not_sent"
+        ]
+      },
+      "ModelProviderCallResultAck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "call_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "succeeded",
+              "failed",
+              "unknown",
+              "not_sent"
+            ]
+          }
+        },
+        "required": [
+          "call_id",
+          "status"
+        ]
+      },
+      "ProviderCredentialIssueRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "credential_type": {
+            "type": "string",
+            "enum": [
+              "bearer"
+            ],
+            "description": "mtls 為保留值，回 400。"
+          }
+        }
+      },
+      "ProviderCredentialRotateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "overlap_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 604800,
+            "default": 3600
+          }
+        }
+      },
+      "ProviderCredential": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "credential_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "credential_type": {
+            "type": "string",
+            "enum": [
+              "bearer"
+            ]
+          },
+          "token": {
+            "type": "string",
+            "description": "只在核發與輪替回應出現一次。"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "previous_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "僅輪替回應。"
+          }
+        },
+        "required": [
+          "credential_id",
+          "credential_type",
+          "token",
+          "created_at",
+          "expires_at"
+        ]
       }
     }
   },
@@ -30411,5 +31058,993 @@
         "$ref": "#/components/schemas/AgentResourceLoadedReceipt"
       }
     }
+  },
+  "x-corgi-planned-paths": {
+    "/v1/nodes/{node_id}/sessions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "開啟節點的常駐 session",
+        "operationId": "openNodeSession",
+        "description": "規劃中（node-sessions-v1.md）。讓同一身分較舊的 session 失效。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session 與傳輸路徑。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOpened"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}/stream": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "節點 session 的 WebSocket 傳輸",
+        "operationId": "streamNodeSession",
+        "description": "規劃中。WebSocket 升級，子協定 corgi.session.v1。訊息為 JSON 文字框：客戶端 heartbeat，Gateway state。關閉碼 4001、4009、4010、4011、4400 見契約。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}/poll": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "節點 session 的長輪詢傳輸",
+        "operationId": "pollNodeSession",
+        "description": "規劃中。先處理心跳，再立即回應或掛住至 min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds ÷ 2 − 5)。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodePollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "最新狀態。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "關閉節點 session",
+        "operationId": "closeNodeSession",
+        "description": "規劃中。不改變租約。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已關閉。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/sessions": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "開啟outbound 推論供應服務的常駐 session",
+        "operationId": "openModelProviderSession",
+        "description": "規劃中（node-sessions-v1.md）。讓同一身分較舊的 session 失效。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProviderSessionOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session 與傳輸路徑。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOpened"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/sessions/{session_id}/stream": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "outbound 推論供應服務 session 的 WebSocket 傳輸",
+        "operationId": "streamModelProviderSession",
+        "description": "規劃中。WebSocket 升級，子協定 corgi.session.v1。訊息為 JSON 文字框：客戶端 heartbeat，Gateway state。關閉碼 4001、4009、4010、4011、4400 見契約。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/sessions/{session_id}/poll": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "outbound 推論供應服務 session 的長輪詢傳輸",
+        "operationId": "pollModelProviderSession",
+        "description": "規劃中。先處理心跳，再立即回應或掛住至 min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds ÷ 2 − 5)。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProviderPollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "最新狀態。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProviderSessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/sessions/{session_id}": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "關閉outbound 推論供應服務 session",
+        "operationId": "closeModelProviderSession",
+        "description": "規劃中。不改變租約。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已關閉。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/calls/{call_id}/accept": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "接受推論呼叫",
+        "operationId": "acceptModelProviderCall",
+        "description": "規劃中。同一 session 重送回相同內容。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProviderCallAcceptRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "呼叫內容與截止時間。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProviderCallAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/model-providers/{provider_id}/calls/{call_id}/result": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "call_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "提交推論結果",
+        "operationId": "submitModelProviderCallResult",
+        "description": "規劃中。result 與 error 擇一；內容不同或已終結回 409 idempotency_conflict。",
+        "security": [
+          {
+            "ModelProviderBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProviderCallResultRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "呼叫終態。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelProviderCallResultAck"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/credentials": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "核發 outbound Provider 憑證",
+        "operationId": "issueWorkbenchProviderCredential",
+        "x-corgi-action": "provider.settings.write",
+        "description": "規劃中。token 只出現一次。",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderCredentialIssueRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新憑證。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "credential_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "輪替 outbound Provider 憑證",
+        "operationId": "rotateWorkbenchProviderCredential",
+        "x-corgi-action": "provider.settings.write",
+        "description": "規劃中。舊 token 保留到重疊期限。",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderCredentialRotateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "新憑證。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCredential"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}": {
+      "parameters": [
+        {
+          "name": "provider_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "credential_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "撤銷 outbound Provider 憑證",
+        "operationId": "revokeWorkbenchProviderCredential",
+        "x-corgi-action": "provider.settings.write",
+        "description": "規劃中。使用中的 session 收到 4001 或 401。",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {}
+        ],
+        "responses": {
+          "204": {
+            "description": "已撤銷。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "x-corgi-planned-changes": {
+    "contract": "node-sessions-v1.md",
+    "status": "planned",
+    "note": "尚未實作。實作任務註冊路由時，把 x-corgi-planned-paths 的項目移入 paths，並把下列變更併入既有結構。",
+    "changes": [
+      {
+        "target": "POST /v1/nodes/{node_id}/register 回應與 NodeHeartbeat",
+        "change": "新增 model_call_timeout_seconds；Manager 模式 agent 新增 worker_pools"
+      },
+      {
+        "target": "HeartbeatRequest、RegisterRequest",
+        "change": "新增選用 worker_pools"
+      },
+      {
+        "target": "POST /v1/nodes/{node_id}/claim",
+        "change": "新增選用 worker_pool、worker_slot（須成對）；Assignment 新增 worker_pool、worker_slot、worker_model；新增 409 capacity_exhausted 情境"
+      },
+      {
+        "target": "POST /v1/admin/nodes、PUT /v1/admin/nodes/{node_id}",
+        "change": "接受 kind=manager、mode=self_managed、model_route=external，capacity 1–64"
+      },
+      {
+        "target": "公司 Agent",
+        "change": "model_route=external 時新增 external_models"
+      },
+      {
+        "target": "PUT /v1/admin/workbench/providers/{provider_id}",
+        "change": "mcp_manager 新增 connection_mode（inbound、outbound）；WorkbenchProvider 新增 connection_mode、connection_state、transport、last_seen_at、session_epoch"
+      },
+      {
+        "target": "POST /v1/nodes/{node_id}/attempts/{attempt_id}/model",
+        "change": "請求標頭 X-Gateway-Model-Wait: 1；新增 202 {request_id,status:pending,retry_after_seconds}"
+      },
+      {
+        "target": "ErrorCode",
+        "change": "併入 SessionErrorCode"
+      }
+    ]
   }
 }

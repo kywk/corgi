@@ -1,0 +1,84 @@
+{
+  "contract": "node-sessions-v1",
+  "endpoints": [
+    {
+      "route": "POST /v1/nodes/{node_id}/sessions",
+      "operation_id": "openNodeSession",
+      "owner": "OS03"
+    },
+    {
+      "route": "GET /v1/nodes/{node_id}/sessions/{session_id}/stream",
+      "operation_id": "streamNodeSession",
+      "owner": "OS03"
+    },
+    {
+      "route": "POST /v1/nodes/{node_id}/sessions/{session_id}/poll",
+      "operation_id": "pollNodeSession",
+      "owner": "OS03"
+    },
+    {
+      "route": "DELETE /v1/nodes/{node_id}/sessions/{session_id}",
+      "operation_id": "closeNodeSession",
+      "owner": "OS03"
+    },
+    {
+      "route": "POST /v1/model-providers/{provider_id}/sessions",
+      "operation_id": "openModelProviderSession",
+      "owner": "OS09"
+    },
+    {
+      "route": "GET /v1/model-providers/{provider_id}/sessions/{session_id}/stream",
+      "operation_id": "streamModelProviderSession",
+      "owner": "OS09"
+    },
+    {
+      "route": "POST /v1/model-providers/{provider_id}/sessions/{session_id}/poll",
+      "operation_id": "pollModelProviderSession",
+      "owner": "OS09"
+    },
+    {
+      "route": "DELETE /v1/model-providers/{provider_id}/sessions/{session_id}",
+      "operation_id": "closeModelProviderSession",
+      "owner": "OS09"
+    },
+    {
+      "route": "POST /v1/model-providers/{provider_id}/calls/{call_id}/accept",
+      "operation_id": "acceptModelProviderCall",
+      "owner": "OS09"
+    },
+    {
+      "route": "POST /v1/model-providers/{provider_id}/calls/{call_id}/result",
+      "operation_id": "submitModelProviderCallResult",
+      "owner": "OS09"
+    },
+    {
+      "route": "POST /v1/admin/workbench/providers/{provider_id}/credentials",
+      "operation_id": "issueWorkbenchProviderCredential",
+      "owner": "OS09"
+    },
+    {
+      "route": "POST /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate",
+      "operation_id": "rotateWorkbenchProviderCredential",
+      "owner": "OS09"
+    },
+    {
+      "route": "DELETE /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}",
+      "operation_id": "revokeWorkbenchProviderCredential",
+      "owner": "OS09"
+    }
+  ],
+  "reserved_migrations": [
+    {
+      "number": "035",
+      "owner": "OS03"
+    },
+    {
+      "number": "036",
+      "owner": "OS07"
+    },
+    {
+      "number": "037",
+      "owner": "OS09"
+    }
+  ]
+}
