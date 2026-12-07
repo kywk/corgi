@@ -1,6 +1,6 @@
-# 對外常駐連線部署指南（草稿）
+# 對外常駐連線部署指南
 
-狀態：**草稿**，待 OS06／OS08 的 `serve` 子命令與 OS03 的 session 端點落地後，由 PM 依實際參數校對。契約見 [node-sessions v1](../../contracts/node-sessions-v1.md)，部署順序與退回見[實作計畫](../requirements/outbound-sessions/implementation.md)。
+狀態：S5 負載與退回演練已依本機隔離環境校對（結果見第六節）；站點試行待驗。契約見 [node-sessions v1](../../contracts/node-sessions-v1.md)，部署順序與退回見[實作計畫](../requirements/outbound-sessions/implementation.md)。
 
 ## 結論
 
@@ -36,40 +36,26 @@
 
 ## 三、常駐服務（Worker 模式／Manager 模式）
 
-以下為部署形態草稿，實際子命令與旗標以 OS06／OS08 交付為準。
+### serve 參數與範本
+
+| 項目 | 內容 |
+| --- | --- |
+| 啟動 | `worker-mcp serve -config node.json`（唯一旗標 `-config`，預設 `node.json`）。宿主端 MCP 改用 `worker-mcp attach`（不持有憑證）。單件 stdio 模式為不帶子命令的 `worker-mcp -config node.json`，也是退回目標。 |
+| 設定 | `worker_pools[]`：`pool_id`、`capacity`、`host`（`type`、`command` argv、`working_dir` 絕對路徑、`env_allowlist`、`max_runtime_seconds`、`stop_grace_seconds`）。範例：[`node.serve.example.json`](../../plugins/worker/skills/corgi-worker/assets/node.serve.example.json)。Worker 模式一組一個名額。`env_allowlist` 不得列入節點 token 或 callback 憑證名稱。 |
+| 憑證 | `node.env`（權限 `0600`）放 `GATEWAY_NODE_TOKEN` 等；由範本 `run-serve.sh` 載入，不進設定檔、日誌或程序參數。 |
+| launchd | [`plugins/worker/templates/com.corgi.worker.plist`](../../plugins/worker/templates/com.corgi.worker.plist)：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.corgi.worker.plist`；停止 `launchctl bootout gui/$(id -u)/com.corgi.worker`。 |
+| systemd（使用者層級） | [`plugins/worker/templates/corgi-worker.service`](../../plugins/worker/templates/corgi-worker.service)：`systemctl --user enable --now corgi-worker`；`KillMode=process`，宿主程序群組由 serve 自行回收。 |
+| 啟動腳本 | [`plugins/worker/templates/run-serve.sh`](../../plugins/worker/templates/run-serve.sh)：以 `CORGI_WORKER_DIR`（含 `node.json` 與 `node.env`）載入環境後 `exec` serve。 |
+
+### 部署原則
 
 | 項目 | 建議 |
 | --- | --- |
-| 執行身分 | 專用的非特權使用者；工作目錄與 `state_dir` 僅該使用者可讀寫（權限 `0700`）。 |
-| 憑證 | 以環境變數或僅本人可讀的檔案提供；不寫入設定檔範例、日誌或程序參數。 |
+| 執行身分 | 專用的非特權使用者；`state_dir` 與工作目錄僅該使用者可讀寫（`0700`）。 |
 | 子程序環境 | 只傳白名單環境變數；不要讓子程序繼承節點 token。 |
-| 重啟 | 服務重啟會先對帳舊租約、終止舊子程序，再領新件。重啟前先 `draining`，等處理中的任務結束。 |
+| 重啟 | 服務重啟會先對帳舊租約、終止舊子程序，再領新件。 |
 | 停止 | 送 `SIGTERM`；超過 `stop_grace_seconds` 才強制結束程序群組。 |
 | 資源 | 每個 Worker 同時只處理一件；Manager 模式的群組容量加總不得超過管理端設定的節點容量。 |
-
-systemd 單元範例（路徑與子命令為占位，請依實際調整）：
-
-```ini
-[Unit]
-Description=Corgi resident worker service
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-User=corgi
-EnvironmentFile=/etc/corgi/worker.env   # 權限 0600，僅含 GATEWAY_NODE_TOKEN 等憑證
-ExecStart=/usr/local/bin/worker-mcp serve --config /etc/corgi/worker.json
-Restart=on-failure
-RestartSec=5
-KillMode=control-group
-TimeoutStopSec=60
-NoNewPrivileges=yes
-ProtectSystem=strict
-ReadWritePaths=/var/lib/corgi
-
-[Install]
-WantedBy=multi-user.target
-```
 
 ## 四、退回
 
@@ -77,15 +63,35 @@ WantedBy=multi-user.target
 | --- | --- | --- |
 | 常駐服務 | 停止服務，改回單件 stdio 模式。 | journal、租約、attempt 收據。 |
 | Manager 模式 | 停派該節點，待執行中的 attempt 結束，改用 Worker 模式節點。 | attempt 上的群組紀錄。 |
-| 內建節點 | 以設定關閉 session，退回 `PollInterval` 輪詢。 | 同上。 |
+| 內建節點 | 設定 `disable_session: true` 並重啟，退回 `PollInterval` 輪詢。 | 同上。 |
 | 推論供應服務 | 把 grant 移回 `inbound` Provider，停止連出模式。處理中的呼叫依截止時間結算為 `unknown` 或 `not_sent`。 | 呼叫中繼資料與模型收據。 |
-| Gateway | 部署前一版；新增資料表與欄位保留不刪。新客戶端偵測到 `404` 自動退回舊協定。 | 所有資料。 |
+| Gateway | 見下方步驟。新增資料表與欄位保留不刪。 | 所有資料。 |
+
+### Gateway 退回步驟（SA12 已演練）
+
+1. 先停新版 Gateway，在同一位址以前一版二進位啟動（資料庫不需回復；新增資料表與欄位舊版不讀取）。確認 `/healthz` 正常。
+2. 客戶端對舊版開 session 回 `404 not_found`，**新啟動**的客戶端會自動退回 `/heartbeat` 舊協定：`cmd/node` 持續在線，`worker-mcp` 照常 check_in、claim、finish。
+3. 已在執行的 `cmd/node` 重連遇 `404` 也會退回舊協定（整合分支 dac0867 修正；實測約 31 秒內改用 `/heartbeat`，不需重啟）。早於 dac0867 的客戶端須重啟才會退回。
+4. 切回新版後，客戶端自動恢復 session（實測 0.3 秒，epoch 遞增）；新啟動的 `worker-mcp` 直接使用 session。
+5. 以 `integration/outbound-sessions/rollback.sh` 重跑演練（建置前一版、同一隔離資料庫來回切換）。
 
 ## 五、驗收與觀測
 
 測試骨架見[`integration/outbound-sessions/`](../../integration/outbound-sessions/README.md)。日常觀測的指標：`gateway_sessions_active`、`gateway_poll_waiters`、`gateway_session_wake_total`、`gateway_wake_latency_seconds`、`gateway_transport_fallback_total`、`gateway_notify_listener_up`（為 0 時功能正確但延遲退化到輪詢等級，需處理 LISTEN 連線）。
 
+## 六、負載結果摘要（本機隔離環境，一次）
+
+環境：macOS（本機迴路）、單一 Gateway 實例、隔離 PostgreSQL、`ulimit -n` 放寬至 12,096（`load.sh` 自行提高）；基準流量每秒 2 件送件，送出 2 秒後取消。Gateway 的 DB 連線池上限為 12。
+
+| 規模 | 結果 | RSS 峰值 | DB 連線峰值 | p95 通知延遲（WS／長輪詢） | 備註 |
+| --- | --- | --- | --- | --- | --- |
+| `-n 2000 -d 30m`（4,000 session） | **未通過**：只建立 3,666／4,000 個 session | 276 MB | 13 | 68.7 秒／70.1 秒 | 30 分鐘僅送出 57 件（32 件 `POST /v1/tasks` 失敗）；Gateway 日誌 21,000 多行 `session replacement could not be announced`。已交 OS02 修正，修正後重跑。 |
+| `-n 500 -d 10m`（1,000 session） | 通過（全部建立） | 115 MB | 13 | 10.6 秒／10.1 秒 | 通知延遲仍遠高於 SA2 的 1 秒（WS）與 2 秒（跨實例）門檻；10 分鐘僅送出 72 件，送件速度偏低。 |
+
+與[容量基準](enterprise-capacity-baseline.md)比較：基準以 8 個 Worker 輪詢，每秒 40＋2 件送件，未含常駐 session；本次 2,000 規模在 12 條連線池下，session 開啟與基準流量的資料庫操作相互排擠，不能同時滿足。Gateway 目前未輸出 `go_goroutines`，goroutine 數無法量測；`gateway_sessions_active` 在 `load.sh` 取樣中為 0（指標格式待核對）。
+
 ## 待驗項目
 
-- `serve` 子命令的實際旗標、單元與 launchd 範例：待 OS06／OS08。
+- `-n 2000` 修正後重跑；p95 通知延遲須回到 SA2 門檻內。
 - 試行環境的試行（72 小時）：待環境，標示「待驗」。
+- Manager 模式（OS08）的 serve 旗標與範本：待 OS08 合併後補充。

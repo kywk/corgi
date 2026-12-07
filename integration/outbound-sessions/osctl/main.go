@@ -29,6 +29,7 @@ func usage() {
   load                -gateway … -n 2000
   proxy               -listen 127.0.0.1:18480 -upstream 127.0.0.1:18480,…   單獨執行故障 proxy
   refclient           -gateway … -node-bin … -dir …   以 cmd/node 驗證 SA5 與 /heartbeat 回歸
+  scan                -dsn … [-literals 檔] [-file 檔]…   SA13：掃描資料表與檔案有無 token／推論正文
 管理 token 由環境變數 OS_ADMIN_TOKEN 提供，不接受命令列參數。`)
 }
 
@@ -53,6 +54,8 @@ func main() {
 		code = cmdProxy(ctx, os.Args[2:])
 	case "refclient":
 		code = cmdRefClient(ctx, os.Args[2:])
+	case "scan":
+		code = cmdScan(ctx, os.Args[2:])
 	default:
 		usage()
 		code = 2
