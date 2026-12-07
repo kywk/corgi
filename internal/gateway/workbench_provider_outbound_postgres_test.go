@@ -247,7 +247,7 @@ func TestPostgresOutboundProviderConfigAndCredentials(t *testing.T) {
 
 	issued := unpack[ProviderCredential](t, f.want(201, "POST", providerAdminPath+"/boreal/credentials", testAdmin, "", map[string]string{"credential_type": "bearer"}))
 	if !strings.HasPrefix(issued.Token, providerTokenPrefix) || issued.CredentialType != "bearer" || issued.ExpiresAt != nil {
-		t.Fatalf("issued credential: %+v", issued)
+		t.Fatalf("issued credential %s has an unexpected shape", issued.CredentialID)
 	}
 	var stored []byte
 	var kind string
@@ -304,7 +304,7 @@ func TestPostgresOutboundProviderRotateAndRevoke(t *testing.T) {
 	checkFault(t, f.want(400, "POST", providerAdminPath+"/boreal/credentials/"+first.CredentialID+"/rotate", testAdmin, "", map[string]int{"overlap_seconds": 604801}), "invalid_request")
 	rotated := unpack[ProviderCredential](t, f.want(201, "POST", providerAdminPath+"/boreal/credentials/"+first.CredentialID+"/rotate", testAdmin, "", map[string]int{"overlap_seconds": 3600}))
 	if rotated.PreviousExpiresAt == nil || rotated.Token == first.Token || rotated.CredentialID == first.CredentialID {
-		t.Fatalf("rotated: %+v", rotated)
+		t.Fatalf("rotated credential %s has an unexpected shape", rotated.CredentialID)
 	}
 	oldClient := &outboundClient{t: t, f: f, id: "boreal", token: first.Token}
 	newClient := &outboundClient{t: t, f: f, id: "boreal", token: rotated.Token}
@@ -585,6 +585,8 @@ func TestPostgresOutboundProviderOfferLimits(t *testing.T) {
 				}
 			}
 		}
+		// Report the capacity first: the sweeper may offer as soon as calls appear.
+		s.provider.poll(free, max, 1)
 		insert(inFlight, "accepted", "acc")
 		insert(8, "queued", "que")
 		if got, _ := s.provider.poll(free, max, 1); got.code != 200 {
@@ -695,5 +697,15 @@ func TestPostgresModelCallTimeoutConfig(t *testing.T) {
 	defer g.Close()
 	if g.modelHTTP.Timeout != 45*time.Second {
 		t.Fatal("HTTP client timeout must follow GATEWAY_MODEL_CALL_TIMEOUT")
+	}
+	// Node sessions advertise the same value.
+	server := httptest.NewServer(g.Handler())
+	defer server.Close()
+	f.base = server.URL
+	token := f.node("timeout-node", "managed")
+	opened, err := f.exchange("POST", "/nodes/timeout-node/sessions", token, "", map[string]any{
+		"protocol_version": 1, "client_name": "test", "client_version": "1"})
+	if err != nil || opened.code != 200 || !bytes.Contains(opened.body, []byte(`"model_call_timeout_seconds":45`)) {
+		t.Fatalf("node session: %d %s %v", opened.code, opened.body, err)
 	}
 }

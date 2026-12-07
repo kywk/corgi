@@ -35,11 +35,7 @@ const (
 	providerRotateMax     = 604800
 )
 
-var (
-	errSessionSuperseded = &apiError{409, "session_superseded", "A newer session replaced this session"}
-	errSessionExpired    = &apiError{409, "session_expired", "Session expired without a heartbeat"}
-	errManagerRevision   = &apiError{409, "manager_revision_conflict", "Manager catalog revision conflicts with the stored catalog"}
-)
+var errManagerRevision = &apiError{409, "manager_revision_conflict", "Manager catalog revision conflicts with the stored catalog"}
 
 func (g *Gateway) outboundProviderRoutes() {
 	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials", adminSession, "provider.credential.issue", issueProviderCredential)
@@ -488,7 +484,7 @@ func (g *Gateway) openProviderSession(r *http.Request) (reply, error) {
 			Transports:               SessionTransports{WebSocket: prefix + "/stream", LongPoll: prefix + "/poll"},
 			HeartbeatIntervalSeconds: int64(op.gateway.heartbeat / time.Second),
 			LeaseTTLSeconds:          int64(op.gateway.leaseTTL / time.Second),
-			PollWaitMaxSeconds:       int64(op.gateway.sessions.cfg.PollWaitMax / time.Second),
+			PollWaitMaxSeconds:       int64(op.gateway.sessions.pollWait(time.Hour) / time.Second),
 			ModelCallTimeoutSeconds:  int64(op.gateway.modelCallTimeout / time.Second),
 		}
 		op.event.ResourceID = p.ID
