@@ -31,11 +31,16 @@ type Agent struct {
 
 type Node struct {
 	Agent
-	Capacity        int                  `json:"capacity"`
-	ProjectIDs      []string             `json:"project_ids"`
-	Enabled         bool                 `json:"enabled"`
-	WorkspaceIDs    []string             `json:"workspace_ids,omitempty"`
-	ReadyModels     *map[string][]string `json:"ready_models,omitempty"`
+	Capacity     int                  `json:"capacity"`
+	ProjectIDs   []string             `json:"project_ids"`
+	Enabled      bool                 `json:"enabled"`
+	WorkspaceIDs []string             `json:"workspace_ids,omitempty"`
+	ReadyModels  *map[string][]string `json:"ready_models,omitempty"`
+	// Session projection (node-sessions-v1 "管理端節點投影").
+	ConnectionState string     `json:"connection_state"`
+	Transport       *string    `json:"transport"`
+	LastSeenAt      *time.Time `json:"last_seen_at"`
+	SessionEpoch    *int64     `json:"session_epoch"`
 	draining        bool
 	modelAccounting bool
 }
@@ -124,6 +129,7 @@ func (g *Gateway) nodeRoutes() {
 	g.route("POST /v1/nodes/{node_id}/register", roleNode, "node.register", registerNode)
 	g.route("POST /v1/nodes/{node_id}/heartbeat", roleNode, "", heartbeatNode)
 	g.route("POST /v1/nodes/{node_id}/claim", roleNode, "attempt.claim", claimTask)
+	g.nodeSessionRoutes()
 	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/finish", roleNode, "attempt.finish", finishAttempt)
 	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded", roleNode, "attempt.agent_resources.loaded", reportAgentResourcesLoaded)
 	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/tool-grants", roleNode, "tool.grant", grantTool)
@@ -136,8 +142,9 @@ const nodeSelect = `SELECT n.id,n.name,n.kind,n.mode,n.model_route,n.pool_id,n.c
 	n.capacity,n.project_ids,n.enabled,n.draining,n.workspace_ids,n.ready_models,n.model_accounting,n.agent_resource_capabilities,
 	(SELECT count(*) FROM gateway_attempts WHERE node_id=n.id AND reclaimed_at IS NULL) +
 	(SELECT count(*) FROM gateway_resource_leases WHERE node_id=n.id AND status IN ('active','cancelling')),
-	p.capacity, COALESCE(o.occupied_slots,0)
+	p.capacity, COALESCE(o.occupied_slots,0), ns.transport, ns.last_seen_at, ns.epoch, ns.closed_at
 	FROM gateway_nodes n
+	LEFT JOIN gateway_node_sessions ns ON ns.node_id=n.id
 	LEFT JOIN gateway_resource_pools p ON p.pool_id=n.pool_id
 	LEFT JOIN gateway_pool_occupancy o ON o.pool_id=p.pool_id`
 
@@ -145,14 +152,17 @@ func (op *operation) scanNode(row scanner) (Node, error) {
 	var n Node
 	var nodeOccupied, poolOccupied int
 	var poolCapacity *int
+	var sessionLastSeen, sessionClosed *time.Time
 	var readyModels, resourceCapabilities []byte
 	err := row.Scan(&n.ID, &n.Name, &n.Kind, &n.Mode, &n.ModelRoute, &n.PoolID, pq.Array(&n.Capabilities),
 		pq.Array(&n.ReadyModelIDs), &n.LastHeartbeatAt, &n.Capacity, pq.Array(&n.ProjectIDs),
 		&n.Enabled, &n.draining, pq.Array(&n.WorkspaceIDs), &readyModels, &n.modelAccounting, &resourceCapabilities,
-		&nodeOccupied, &poolCapacity, &poolOccupied)
+		&nodeOccupied, &poolCapacity, &poolOccupied, &n.Transport, &sessionLastSeen, &n.SessionEpoch, &sessionClosed)
 	if err != nil {
 		return n, missing(err)
 	}
+	session := projectSession(op.now, op.gateway.leaseTTL, n.Transport, sessionLastSeen, n.SessionEpoch, sessionClosed)
+	n.ConnectionState, n.Transport, n.LastSeenAt, n.SessionEpoch = session.ConnectionState, session.Transport, session.LastSeenAt, session.SessionEpoch
 	if n.ModelRoute == routeNodeDirect {
 		if err := json.Unmarshal(readyModels, &n.ReadyModels); err != nil {
 			return n, err
@@ -376,6 +386,10 @@ func updateNode(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if err := op.expire(); err != nil {
+		return reply{}, err
+	}
+	// Enabling, scope and capacity changes reach a connected node at once.
+	if err := op.notifyNode(f.ID, WakePolicy); err != nil {
 		return reply{}, err
 	}
 	n, err := op.node(f.ID)
