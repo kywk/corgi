@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -41,6 +42,10 @@ type Identity struct {
 // IdentityProvider returns an empty identity to defer to Gateway credentials.
 type IdentityProvider func(*http.Request) (Identity, error)
 
+// defaultDBMaxOpenConns sizes the pool for the capacity baseline: 4,000 idle
+// sessions plus request traffic on one instance.
+const defaultDBMaxOpenConns = 40
+
 type Config struct {
 	DatabaseURL       string
 	AdminToken        string
@@ -50,6 +55,9 @@ type Config struct {
 	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
+	// DBMaxOpenConns is GATEWAY_DB_MAX_OPEN_CONNS, the PostgreSQL pool size of
+	// one instance (default 40; range 4 to 500).
+	DBMaxOpenConns int
 	// Sessions tunes the outbound session transport; zero values use defaults.
 	Sessions SessionConfig
 	// ModelCallTimeout is GATEWAY_MODEL_CALL_TIMEOUT: the deadline of every model
@@ -78,6 +86,9 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
+	// sessionExpireAt is the last unix-nano time a session request ran the
+	// lease expiry pass; see sessionExpireDue.
+	sessionExpireAt  atomic.Int64
 	db               *sql.DB
 	mux              *http.ServeMux
 	cipher           cipher.AEAD
@@ -203,7 +214,12 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(12)
+	maxConns := cfg.DBMaxOpenConns
+	if maxConns <= 0 {
+		maxConns = defaultDBMaxOpenConns
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
@@ -261,22 +277,29 @@ func (g *Gateway) Close() error {
 }
 
 func (g *Gateway) transaction(ctx context.Context) (*sql.Tx, time.Time, error) {
+	return g.beginTransaction(ctx, ctx.Value(lockFreeKey{}) == nil)
+}
+
+// beginTransaction opens a transaction; lock takes the global advisory lock.
+func (g *Gateway) beginTransaction(ctx context.Context, lock bool) (*sql.Tx, time.Time, error) {
 	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	// Serialize lease, quota, and authorization changes across Gateway processes.
-	var started time.Time
-	if g.metrics != nil {
-		started = time.Now()
-	}
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
-	if g.metrics != nil {
-		g.metrics.observeLock(time.Since(started), err)
-	}
-	if err != nil {
-		tx.Rollback()
-		return nil, time.Time{}, err
+	if lock {
+		var started time.Time
+		if g.metrics != nil {
+			started = time.Now()
+		}
+		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
+		if g.metrics != nil {
+			g.metrics.observeLock(time.Since(started), err)
+		}
+		if err != nil {
+			tx.Rollback()
+			return nil, time.Time{}, err
+		}
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {

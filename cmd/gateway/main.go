@@ -62,6 +62,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	dbConns, err := dbMaxOpenConns(os.Getenv)
+	if err != nil {
+		return err
+	}
 	callTimeout, err := modelCallTimeout(os.Getenv)
 	if err != nil {
 		return err
@@ -73,7 +77,7 @@ func run() error {
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
-		Sessions: sessions, ModelCallTimeout: callTimeout,
+		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)
 	if err != nil {
 		return err

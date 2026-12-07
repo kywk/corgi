@@ -58,6 +58,9 @@ type reply struct {
 func respond(status int, body any) reply { return reply{status: status, body: body} }
 
 type operation struct {
+	// lockFree is set for a session transaction that runs without the global
+	// advisory lock; code that must hold it returns errNeedsLock instead.
+	lockFree             bool
 	ctx                  context.Context
 	tx                   *sql.Tx
 	now                  time.Time
@@ -241,8 +244,10 @@ func (g *Gateway) executeOperation(r *http.Request, role Role, action string, ha
 		if !op.namedReleaseActor() {
 			return reply{}, errForbidden
 		}
-	} else if err := op.expire(); err != nil {
-		return reply{}, err
+	} else if ctx.Value(lockFreeKey{}) == nil {
+		if err := op.expire(); err != nil {
+			return reply{}, err
+		}
 	}
 	op.event = AuditEvent{
 		At: now, Action: action, Outcome: "ok",
