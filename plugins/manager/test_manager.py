@@ -58,12 +58,13 @@ def fixture(name):
 class FakeGateway:
     """依 provider-calls.json／session-open.json 的形狀回應；記錄請求供斷言。"""
 
-    def __init__(self, calls, states=None, result_failures=0, open_status=None, poll_status=None):
+    def __init__(self, calls, states=None, result_failures=0, open_status=None, poll_status=None, poll_delay=0.02):
         self.calls = calls          # call_id -> params
         self.states = list(states or [])   # 依序由 poll／WebSocket 回傳的 offers 清單
         self.result_failures = result_failures
         self.open_status = open_status      # [(status, code)]，依序回應開 session
         self.poll_status = poll_status
+        self.poll_delay = poll_delay
         self.opens, self.accepts, self.results, self.auth_ok = [], [], {}, True
         self.result_posts = 0
         self.lock = threading.Lock()
@@ -110,7 +111,7 @@ class FakeGateway:
                     if gateway.poll_status:
                         status, code = gateway.poll_status.pop(0)
                         return self.reply(status, {"error": {"code": code}})
-                    time.sleep(0.02)
+                    time.sleep(gateway.poll_delay)
                     return self.reply(200, gateway.next_state(body))
                 if path.endswith("/accept"):
                     call_id = path.split("/")[-2]
@@ -303,6 +304,18 @@ class OutboundTest(unittest.TestCase):
         self.finish()
         self.assertEqual(self.exit, [0])
 
+    def test_stop_interrupts_a_pending_long_poll(self):
+        gateway = FakeGateway({}, poll_delay=30)  # 假 Gateway 掛住長輪詢 30 秒
+        self.start(gateway, FakeUpstream())
+        self.assertTrue(self.wait_for(lambda: len(gateway.opens) >= 1))
+        time.sleep(0.5)
+        began = time.time()
+        self.client.stop.set()
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())
+        self.assertLess(time.time() - began, 3)
+        self.assertEqual(self.exit, [0])
+
     def test_open_retries_with_retry_after(self):
         gateway = FakeGateway({}, open_status=[(503, "overloaded")])
         self.start(gateway, FakeUpstream())
@@ -387,6 +400,15 @@ class OutboundUnitTest(unittest.TestCase):
         backoff.reset()
         self.assertEqual(Backoff(lambda: 0.5).next(), 0.5)
         self.assertEqual(Backoff(lambda: 0).next(), 0)
+
+    def test_backoff_caps_at_two_seconds_while_holding_calls(self):
+        backoff = Backoff(lambda: 1.0)
+        self.assertEqual([backoff.next(holding=True) for _ in range(4)], [1.0, 2.0, 2.0, 2.0])
+        self.assertEqual(backoff.next(7, holding=True), 2.0)
+        self.assertEqual(backoff.next(1.5, holding=True), 1.5)
+        idle = Backoff(lambda: 1.0)
+        self.assertEqual([idle.next() for _ in range(7)], [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0])
+        self.assertEqual(idle.next(7), 7.0)
 
     def test_upstream_timeout_from_deadline(self):
         timing = fixture("provider-calls.json")["timing"]
