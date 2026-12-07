@@ -95,7 +95,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	mgr, err := runtime.NewManager(client, worker, runtime.ManagerConfig{Capacity: 1, Capabilities: []string{"stem.demo.qa"}, Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: ready})
+	mgr, err := runtime.NewManager(client, worker, runtime.ManagerConfig{UseSession: true, Capacity: 1, Capabilities: []string{"stem.demo.qa"}, Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: ready})
 	if err != nil {
 		return err
 	}

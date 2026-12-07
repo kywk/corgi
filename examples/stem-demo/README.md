@@ -4,7 +4,7 @@
 
 ## 在本機啟動教室
 
-需 Python 3.10 以上。在已有教室憑證及結果資料夾的工作站，確認教室 Worker 在線後，從 repo 根目錄啟動網站：
+建議使用仍受支援的 Python 3.13（與 Compose 映像一致）。在已有教室憑證及結果資料夾的工作站，確認教室 Worker 在線後，從 repo 根目錄啟動網站：
 
 ~~~sh
 export GATEWAY_URL=https://gateway.example.invalid/corgi
@@ -23,7 +23,7 @@ python3 examples/stem-demo/site/server.py
 
 ### 使用 OpenCode 宿主
 
-先讓工作站上的 OpenCode 登入可用的模型供應商，再依 [常駐服務指南](../../docs/guides/outbound-sessions-deploy.md) 設定 `worker-mcp serve`。宿主從當前席位領件，先用規劃模型整理教學步驟，再用該席位的模型作答。將外部 Agent 設為純文字作答，工具及 Agent 資源由其他支援的宿主處理。
+先讓工作站上的 OpenCode 登入可用的模型供應商，再依 [常駐服務指南](../../docs/guides/outbound-sessions-deploy.md) 設定 `worker-mcp serve`。宿主以 OpenCode 2.x 的 `run --standalone` 啟動專用模型程序，從當前席位領件，先用規劃模型整理教學步驟，再用該席位的模型作答。將外部 Agent 設為純文字作答，工具及 Agent 資源由其他支援的宿主處理。
 
 在每個 `worker_pools[].host.command` 填入下列 argv，換上實際的模型與允許的 Project、Workspace 和 Agent。可以重複 `--agent-id`。每個池宣告的 `model` 與實際使用的作答模型要對應。
 

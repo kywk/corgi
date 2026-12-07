@@ -64,6 +64,9 @@ func (t localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	response := httptest.NewRecorder()
 	t.handler.ServeHTTP(response, req)
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
 	return response.Result(), nil
 }
 

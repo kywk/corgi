@@ -6,7 +6,11 @@
 
 宿主保留 `document-handoff` 第 7 版定義。原使用者 `alice` 提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。兩個子任務均在 `alpha / qa` 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
 
-1. 宿主以原使用者身分呼叫 `POST /v1/workflow-runs`。將以下範例期限更新為未來的 UTC 時間。
+1. 宿主以原使用者身分呼叫 `POST /v1/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
+
+   ```sh
+   python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))'
+   ```
 
    ```json
    {
@@ -17,7 +21,7 @@
      "summary_agent_id": "document-summary",
      "draft_agent_id": "handoff-draft",
      "approver_id": "manager",
-     "approval_deadline": "2026-12-31T10:00:00Z",
+     "approval_deadline": "<填入上一步的 UTC 時間>",
      "model_request_limit": 3,
      "idempotency_key": "handoff-start"
    }

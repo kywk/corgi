@@ -2,6 +2,8 @@
 
 以 Codex、Pi 或 Claude Code 的模型讀取並完成一件 Corgi 任務。每個工作階段由客戶端啟動一個本機 `worker-mcp`，由轉接器主動連 Gateway。準備 Go 1.23 以上、macOS 或 Linux、支援 `external` 節點路由的 Gateway，以及能依 attempt 冪等存放結果的領域端點。參見 [Worker MCP v1](../../contracts/worker-mcp-v1.md) 與 [節點設定 v1](../../contracts/agent-nodes-v1.md#節點設定-v1)。
 
+常駐部署請從[常駐模式](#常駐模式serveattach預設)開始。下列接線步驟供互動式單件模式使用。
+
 ## 部署轉接器
 
 1. 在 Gateway 建立 Project、Workspace、能力與資源池政策，核發獨立 `worker/self_managed/external` 節點身分。以下範例假設 `notes-project` 開放 `qa`、`notes.summarize`、`notes.read` 與 `external` 資源池。
@@ -35,7 +37,7 @@
 
 ## 安裝 Skill 與接線
 
-從 repo 根目錄複製下表中的 [corgi-worker Skill 目錄](../../skills/corgi-worker/) 到客戶端查找路徑。合併對應 MCP 範例，將每個 `/absolute/path` 換成上述部署路徑，沿用客戶端自己的 provider 和模型設定。一次啟動一個使用同一節點憑證與狀態目錄的客戶端。
+從 repo 根目錄複製下表中的 [corgi-worker Skill 目錄](../../plugins/worker/skills/corgi-worker/) 到客戶端查找路徑。合併對應 MCP 範例，將每個 `/absolute/path` 換成上述部署路徑，沿用客戶端自己的 provider 和模型設定。一次啟動一個使用同一節點憑證與狀態目錄的客戶端。
 
 | 客戶端 | Skill 安裝 | MCP 設定與啟動 |
 | --- | --- | --- |

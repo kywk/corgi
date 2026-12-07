@@ -11,7 +11,7 @@ services:
       STEM_COOKIE_PATH: /classroom/
       GATEWAY_URL: ${GATEWAY_URL:?set GATEWAY_URL}
     volumes:
-      - ./site:/app:ro
+      - ../site:/app:ro
       - ./state:/state:ro
       - ./state/results:/state/results
     networks:

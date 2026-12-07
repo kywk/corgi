@@ -12,14 +12,14 @@ import time
 
 
 def infer(opencode, model, role, prompt):
-    # Use the authenticated workstation service, an empty working directory and a text-only agent.
+    # Use a private server with the workstation credentials, an empty working directory and a text-only agent.
     with tempfile.TemporaryDirectory(prefix="corgi-model-") as folder:
         env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ}
         env.setdefault("HOME", str(Path.home()))
         profile = {"agent": {"classroom": {"mode": "primary", "description": "Classroom text response",
                                            "permission": {"*": "deny"}}}}
         (Path(folder) / "opencode.json").write_text(json.dumps(profile))
-        args = [opencode, "run", "--agent", "classroom", "--archived", "--model", model,
+        args = [opencode, "run", "--standalone", "--agent", "classroom", "--archived", "--model", model,
                 "--format", "json", "--title", "Corgi classroom " + role]
         # Keep the assignment out of argv and process listings.
         run = subprocess.run(args, input=prompt, text=True, capture_output=True, cwd=folder, env=env, timeout=180)
