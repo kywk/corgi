@@ -1,0 +1,40 @@
+{
+  "gateway_url": "https://gateway.example",
+  "node_id": "notes-team",
+  "kind": "manager",
+  "model_route": "external",
+  "capacity": 5,
+  "capabilities": ["notes.summarize"],
+  "state_dir": "/var/lib/corgi/notes-team",
+  "projects": {
+    "notes-project": {"result_url": "https://results.example/v1/results"}
+  },
+  "worker_pools": [
+    {
+      "pool_id": "claude",
+      "model": "claude-opus-5-5",
+      "capacity": 3,
+      "host": {
+        "type": "claude_code",
+        "command": ["claude", "-p", "--plugin-dir", "/opt/corgi/plugins/worker", "--allowedTools", "mcp__plugin_corgi-worker_corgi-worker__*", "--", "使用 corgi-worker Skill 處理一件 Corgi 任務"],
+        "working_dir": "/srv/corgi/work/claude",
+        "env_allowlist": ["PATH", "HOME", "USER", "TMPDIR", "LANG", "ANTHROPIC_API_KEY"],
+        "max_runtime_seconds": 3600,
+        "stop_grace_seconds": 30
+      }
+    },
+    {
+      "pool_id": "codex",
+      "model": "gpt-6.2-sol",
+      "capacity": 2,
+      "host": {
+        "type": "codex",
+        "command": ["codex", "exec", "使用 corgi-worker Skill 處理一件 Corgi 任務"],
+        "working_dir": "/srv/corgi/work/codex",
+        "env_allowlist": ["PATH", "HOME", "USER", "TMPDIR", "LANG", "OPENAI_API_KEY"],
+        "max_runtime_seconds": 3600,
+        "stop_grace_seconds": 30
+      }
+    }
+  ]
+}
