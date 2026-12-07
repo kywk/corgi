@@ -144,11 +144,22 @@ func runLoad(ctx context.Context, admin api, run string, c loadConfig, out func(
 		if v, ok := m["go_goroutines"]; ok {
 			s.Goroutines = &v
 		}
-		if v, ok := m["gateway_sessions_active"]; ok {
-			s.WSActive = &v
+		// Gateway 不輸出 go_goroutines（只輸出 gateway_* 指標）；有則記錄，無則留空並於摘要標示。
+		var active, waiters float64
+		var haveActive, haveWaiters bool
+		for k, v := range m {
+			switch {
+			case strings.HasPrefix(k, "gateway_sessions_active"):
+				active, haveActive = active+v, true
+			case strings.HasPrefix(k, "gateway_poll_waiters"):
+				waiters, haveWaiters = waiters+v, true
+			}
 		}
-		if v, ok := m["gateway_poll_waiters"]; ok {
-			s.PollWait = &v
+		if haveActive {
+			s.WSActive = &active
+		}
+		if haveWaiters {
+			s.PollWait = &waiters
 		}
 		if db != nil {
 			var n int
@@ -209,6 +220,19 @@ func runLoad(ctx context.Context, admin api, run string, c loadConfig, out func(
 		}
 	}
 	summary["max_rss_mb"], summary["max_goroutines"], summary["max_db_connections"] = maxRSS, maxG, maxDB
+	var maxActive, maxWait float64
+	for _, s := range samples {
+		if s.WSActive != nil && *s.WSActive > maxActive {
+			maxActive = *s.WSActive
+		}
+		if s.PollWait != nil && *s.PollWait > maxWait {
+			maxWait = *s.PollWait
+		}
+	}
+	summary["max_sessions_active"], summary["max_poll_waiters"] = maxActive, maxWait
+	if maxG == 0 {
+		summary["goroutines_note"] = "Gateway 未輸出 go_goroutines，無法取得"
+	}
 	out(summary)
 	if established.Load() < int64(total) {
 		return "fail", fmt.Sprintf("只有 %d／%d 個 session 建立成功", established.Load(), total)

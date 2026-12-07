@@ -22,7 +22,16 @@ set +e
 "$OS_TMP/osctl" load -gateway "$OS_GW_URL_1" -n "$n" -duration "$dur" -ramp "$ramp" -rate "$rate" \
   -gateway-pid "${OS_PIDS[1]}" -metrics-url "$OS_GW_METRICS_1" -dsn "$(os_db_url)" >"$out"
 status=$?
+# SA13：負載後掃描隔離資料庫與 Gateway 日誌（token 樣式與本次管理／指標 token；輸出只含位置與命中數）。
+lit="$OS_TMP/literals.tsv"
+( umask 077; printf 'admin_token\t%s\nmetrics_token\t%s\n' "$OS_ADMIN_TOKEN" "$OS_METRICS_TOKEN" >"$lit" )
+"$OS_TMP/osctl" scan -dsn "$(os_db_url)" -schema "$OS_SCHEMA" -literals "$lit" -file "$OS_TMP/gateway-1.log" >"$OS_TMP/scan.jsonl"
+scan_status=$?
+rm -f "$lit"
 set -e
 grep -v '"event":"sample"' "$out" || true
+cat "$OS_TMP/scan.jsonl"
 os_summarize "$out"
+os_summarize "$OS_TMP/scan.jsonl"
+(( status != 0 )) || status=$scan_status
 exit "$status"
