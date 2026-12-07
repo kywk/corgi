@@ -3771,7 +3771,7 @@
         ],
         "summary": "領取排隊任務",
         "operationId": "claimTask",
-        "description": "依 Workspace、政策、節點能力、允許的模型路由、Project 模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
+        "description": "依 Workspace、政策、節點能力、允許的模型路由、Project 模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式，以及 worker_pool、worker_slot。external 節點的群組不存在或編號超出範圍回 400；群組沒有名額或該編號已有未結束的 attempt 回 409 capacity_exhausted。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
         "security": [
           {}
         ],
@@ -17414,6 +17414,14 @@
           "pricing"
         ],
         "properties": {
+          "external_models": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+          },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger",
             "readOnly": true
@@ -20417,6 +20425,21 @@
           "$ref": "#/components/schemas/CatalogReleaseSettingsInput/else"
         },
         "properties": {
+          "external_models": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "name": {
             "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/name"
           },
@@ -21935,6 +21958,41 @@
         "additionalProperties": false,
         "required": ["attempt_id", "node_id", "lease_version", "expires_at"],
         "properties": {
+          "worker_pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅管理端任務回應；未記錄時為 null。"
+          },
+          "worker_slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 63
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅管理端任務回應；未記錄時為 null。"
+          },
+          "worker_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅管理端任務回應；未記錄時為 null。"
+          },
           "attempt_id": {"$ref": "#/components/schemas/Identifier"},
           "lease_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "node_id": {"$ref": "#/components/schemas/Identifier"},
@@ -22183,6 +22241,13 @@
           "last_heartbeat_at"
         ],
         "properties": {
+          "worker_pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkerPoolStatus"
+            },
+            "description": "external manager，或已宣告群組的 external worker。"
+          },
           "node_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -22268,6 +22333,13 @@
           "enabled"
         ],
         "properties": {
+          "worker_pools": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkerPoolStatus"
+            },
+            "description": "external 節點的群組；未宣告時為 Gateway 推定的單一 default 群組。"
+          },
           "node_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -22403,6 +22475,7 @@
           },
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capacity": {
+            "description": "external worker 固定為 1；external manager（self_managed、external）為 1–64。",
             "type": "integer",
             "format": "int32",
             "minimum": 1,
@@ -22446,6 +22519,7 @@
           },
           "pool_id": {"$ref": "#/components/schemas/Identifier"},
           "capacity": {
+            "description": "external worker 固定為 1；external manager（self_managed、external）為 1–64。",
             "type": "integer",
             "format": "int32",
             "minimum": 1,
@@ -22484,6 +22558,21 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "worker_pools": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/WorkerPoolDeclaration"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅 external 節點。各群組容量加總不得超過節點容量。省略、null 或空陣列代表單一 default 群組。"
+          },
           "kind": {
             "$ref": "#/components/schemas/NodeKind"
           },
@@ -22525,6 +22614,21 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "worker_pools": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/WorkerPoolDeclaration"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅 external 節點。省略或 null 沿用原宣告，空陣列改回單一 default 群組。"
+          },
           "draining": {
             "type": [
               "boolean",
@@ -22590,6 +22694,17 @@
           "policy_version"
         ],
         "properties": {
+          "worker_pool": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "worker_slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "worker_model": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "task_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -22742,6 +22857,17 @@
           "reason_code"
         ],
         "properties": {
+          "worker_pool": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "worker_slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63
+          },
+          "worker_model": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "task_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -22815,6 +22941,16 @@
         "additionalProperties": false,
         "required": ["request_id"],
         "properties": {
+          "worker_pool": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "external 節點的 Worker 群組，與 worker_slot 成對。容量大於 1 的 external 節點必填。"
+          },
+          "worker_slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63,
+            "description": "0 至群組容量減 1。"
+          },
           "request_id": {
             "$ref": "#/components/schemas/Identifier",
             "description": "節點範圍內的冪等識別碼，綁定首次有效請求的接單模式。"
@@ -25178,6 +25314,21 @@
           "pricing"
         ],
         "properties": {
+          "external_models": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -25283,6 +25434,22 @@
         "additionalProperties": false,
         "description": "省略的欄位沿用。pricing 以整個物件取代。更新後的 model_id 及 model_requests 須與 model_route 相符。tools 或 skills 為 null 時清空，其餘欄位為 null 時沿用。",
         "properties": {
+          "external_models": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "省略沿用（改為非 external 路由時清除），null 或空陣列清除。"
+          },
           "name": {
             "anyOf": [
               {
@@ -25415,6 +25582,22 @@
           "pricing"
         ],
         "properties": {
+          "external_models": {
+            "anyOf": [
+              {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "省略沿用目前版本，null 或空陣列清除。"
+          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -25531,6 +25714,14 @@
           "pricing"
         ],
         "properties": {
+          "external_models": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
+          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -26349,6 +26540,38 @@
         "additionalProperties": false,
         "required": ["attempt_id","node_id","lease_version","expires_at","model_route","model_receipts"],
         "properties": {
+          "worker_pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker_slot": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 63
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "effective_agent_id": {
             "anyOf": [
               {
@@ -30844,6 +31067,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "host_type": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "僅管理端節點投影。"
+          },
           "pool_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -32018,23 +32247,7 @@
     "changes": [
       {
         "target": "POST /v1/nodes/{node_id}/register 回應與 NodeHeartbeat",
-        "change": "新增 model_call_timeout_seconds；Manager 模式 agent 新增 worker_pools"
-      },
-      {
-        "target": "HeartbeatRequest、RegisterRequest",
-        "change": "新增選用 worker_pools"
-      },
-      {
-        "target": "POST /v1/nodes/{node_id}/claim",
-        "change": "新增選用 worker_pool、worker_slot（須成對）；Assignment 新增 worker_pool、worker_slot、worker_model；新增 409 capacity_exhausted 情境"
-      },
-      {
-        "target": "POST /v1/admin/nodes、PUT /v1/admin/nodes/{node_id}",
-        "change": "接受 kind=manager、mode=self_managed、model_route=external，capacity 1–64"
-      },
-      {
-        "target": "公司 Agent",
-        "change": "model_route=external 時新增 external_models"
+        "change": "新增 model_call_timeout_seconds"
       },
       {
         "target": "PUT /v1/admin/workbench/providers/{provider_id}",

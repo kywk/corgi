@@ -360,8 +360,8 @@ func (h nodeSessionHandler) run(ctx context.Context, ref SessionRef, body []byte
 	return out, nil
 }
 
-// sessionHeartbeatBody removes the transport fields and the pool declaration
-// (handled by OS07) from a session heartbeat so it matches a /heartbeat body.
+// sessionHeartbeatBody removes the transport fields from a session heartbeat so
+// it matches a /heartbeat body.
 func sessionHeartbeatBody(raw json.RawMessage) ([]byte, []leaseReference, error) {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
@@ -371,7 +371,7 @@ func sessionHeartbeatBody(raw json.RawMessage) ([]byte, []leaseReference, error)
 	if raw[0] != '{' || json.Unmarshal(raw, &fields) != nil {
 		return nil, nil, invalid("Expected a JSON object")
 	}
-	for _, name := range []string{"type", "seq", "wait_seconds", "worker_pools"} {
+	for _, name := range []string{"type", "seq", "wait_seconds"} {
 		delete(fields, name)
 	}
 	clean, err := json.Marshal(fields)
@@ -440,8 +440,10 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
 		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
 		WHERE t.status='queued' AND t.project_id=ANY($1) AND ($2 OR t.workspace_id=ANY($3))
-		AND (d.task_id IS NOT NULL OR t.capability=ANY($4)))`,
-		pq.Array(n.ProjectIDs), n.ModelRoute != routeExternal, pq.Array(n.WorkspaceIDs), pq.Array(n.Capabilities)).Scan(&found)
+		AND (d.task_id IS NOT NULL OR t.capability=ANY($4))
+		AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ?| $5))`,
+		pq.Array(n.ProjectIDs), n.ModelRoute != routeExternal, pq.Array(n.WorkspaceIDs), pq.Array(n.Capabilities),
+		pq.Array(n.freeWorkerModels())).Scan(&found)
 	return found, err
 }
 
