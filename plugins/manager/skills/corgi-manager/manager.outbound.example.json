@@ -1,0 +1,14 @@
+{
+  "connection_mode": "outbound",
+  "gateway_url": "https://gateway.example",
+  "manager_id": "example",
+  "revision": 1,
+  "chat_url": "https://upstream.example/v1/chat/completions",
+  "upstream_token_env": "MODEL_TOKEN",
+  "token_env": "CORGI_MANAGER_TOKEN",
+  "transport": "auto",
+  "models": [
+    "summary-model", "coding-model"
+  ],
+  "max_workers": 4
+}
