@@ -8,6 +8,7 @@ import { DetailHeader } from './workbench-shell';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { AgentResourceDeliveries, TaskAgentConfigurationPage } from './enterprise/task-agent-configuration';
 import type { TaskAgentConfigurationResponse } from './enterprise/task-agent-configuration';
+import { AttemptWorker } from './outbound-sessions-view';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 
 export const taskReasons: Record<string, string> = {
@@ -126,6 +127,7 @@ export function TasksPage({ client, id, scope, onAccessLost }: {
       {selected.agent_id ? <a href={adminHref('tasks', { id, detail: 'agent-configuration', query: scopeQuery(selected) })}>比對目前配置與任務快照</a> : null}
       <a href={projectHref(selected.project_id, 'policy')}>查看 Project 政策</a><Button compact disabled={detail.loading} onClick={detail.reload}>重新整理任務</Button>
     </>} /> : null}
+    {selected?.attempt ? <AttemptWorker attempt={selected.attempt} /> : null}
     {selected?.agent_resource_delivery ? <AgentResourceDeliveries title="最近一次 Agent 資源下發" deliveries={[selected.agent_resource_delivery]} /> : null}
     {selected === null ? <EmptyState title="找不到這筆任務" text="確認任務 ID 或目前的 Project 存取權限。"
       action={<Button compact onClick={detail.reload}>重新整理任務</Button>} /> : null}

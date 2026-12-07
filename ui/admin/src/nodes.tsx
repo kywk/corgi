@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { NodeAgentResourceCapabilities } from './agent-resource-metadata';
 import type { AdminClient, AdminRequest, GatewayNode, NodeSettings, ReportScope } from './api';
+import { ConnectionSummary, WorkerPools } from './outbound-sessions-view';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, ids, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
 const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> = {
@@ -87,7 +88,7 @@ export function NodesPage({ client }: { client: AdminClient }) {
         <span className="admin-result-count" role="status">{nodes.length} 個節點</span>
       </div>
       {nodes.length ? <DataTable caption="執行節點清單">
-        <thead><tr><th scope="col">節點</th><th scope="col">資源池／Project</th><th scope="col">狀態</th><th scope="col">可用席位／節點上限</th>
+        <thead><tr><th scope="col">節點</th><th scope="col">資源池／Project</th><th scope="col">狀態</th><th scope="col">連線</th><th scope="col">可用席位／節點上限</th>
           <th scope="col">最後心跳</th><th scope="col">操作</th></tr></thead>
         <tbody>{nodes.map(node => {
           const state = node.enabled ? health[node.status] : { label: '已停用', tone: 'neutral' as const };
@@ -97,7 +98,8 @@ export function NodesPage({ client }: { client: AdminClient }) {
               <NodeCapabilities node={node} /></th>
             <td><code>{node.pool_id}</code><IdentifierList values={node.project_ids} /></td>
             <td><StatusBadge tone={state.tone}>{state.label}</StatusBadge></td>
-            <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}</td>
+            <td><ConnectionSummary source={node} /></td>
+            <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}<WorkerPools pools={node.worker_pools} /></td>
             <td><DateTime value={node.last_heartbeat_at} /></td>
             <td><Button compact disabled={locked} aria-label={`編輯節點 ${node.node_id}`} onClick={() => { setEditing({ id: node.node_id }); setMessage(''); }}>編輯</Button></td>
           </tr>;

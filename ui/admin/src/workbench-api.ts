@@ -6,6 +6,7 @@ import type { PolicySnapshot } from './agent-resource-policy/api';
 import type { DiagnosticEvent, ReleaseTarget } from './enterprise/model';
 import { releaseGovernance } from './enterprise/release-api';
 import { scopedEvaluationAPI } from './enterprise/evaluation-api';
+import type { IssuedCredential } from './outbound-sessions';
 import type { WorkbenchAssignment, WorkbenchRole, WorkbenchScope } from './workbench-auth';
 
 export type ProviderKind = 'openai_compatible' | 'mcp_manager';
@@ -27,11 +28,20 @@ export interface Provider {
   max_workers?: number;
   busy_workers?: number;
   available_until?: string;
+  // node-sessions-v1：舊 Gateway 不回傳；省略 connection_mode 視為 inbound
+  connection_mode?: ProviderConnectionMode;
+  connection_state?: string | null;
+  transport?: string | null;
+  last_seen_at?: string | null;
+  session_epoch?: number | null;
 }
+
+export type ProviderConnectionMode = 'inbound' | 'outbound';
 
 export type ProviderSettings = Pick<Provider, 'kind' | 'name' | 'endpoint' | 'enabled'> & {
   expected_version: number;
   credential?: string;
+  connection_mode?: ProviderConnectionMode;
 };
 
 export interface ProviderModelRef {
@@ -60,6 +70,12 @@ export function providerAPI(request: AdminRequest) {
     list: async (signal: AbortSignal) =>
       (await request<{ providers: Provider[] }>('/workbench/providers', { signal })).providers,
     save: (id: string, body: ProviderSettings) => request<Provider>(providerPath(id), json('PUT', body)),
+    issueCredential: (id: string) => request<IssuedCredential>(`${providerPath(id)}/credentials`, json('POST', { credential_type: 'bearer' })),
+    rotateCredential: (id: string, credentialId: string, overlap_seconds: number) =>
+      request<IssuedCredential>(`${providerPath(id)}/credentials/${part(credentialId)}/rotate`, json('POST', { overlap_seconds })),
+    revokeCredential: async (id: string, credentialId: string) => {
+      await request<void>(`${providerPath(id)}/credentials/${part(credentialId)}`, { method: 'DELETE' });
+    },
     sync: (id: string) => request<Provider>(`${providerPath(id)}/sync`, { method: 'POST' }),
     models: async (id: string, signal: AbortSignal) =>
       (await request<{ models: ProviderModel[] }>(`${providerPath(id)}/models`, { signal })).models,
