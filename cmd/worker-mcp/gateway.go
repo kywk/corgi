@@ -110,6 +110,33 @@ func (g gatewayClient) beat(ctx context.Context, path string, payload any) (node
 	return beat, code
 }
 
+// rootURL is the deployment root that session transport paths are relative to.
+func (g gatewayClient) rootURL() string { return strings.TrimSuffix(g.baseURL, "/v1") }
+
+func (g gatewayClient) openSession(ctx context.Context, fallbacks int) (sessionOpened, int, http.Header, fault) {
+	var opened sessionOpened
+	status, headers, code := g.request(ctx, "/sessions", struct {
+		ProtocolVersion    int    `json:"protocol_version"`
+		ClientName         string `json:"client_name"`
+		ClientVersion      string `json:"client_version"`
+		TransportFallbacks int    `json:"transport_fallbacks"`
+	}{1, "worker-mcp", "1", fallbacks}, &opened)
+	return opened, status, headers, code
+}
+
+// closeSession is best effort: an unclosed session expires with its lease.
+func (g gatewayClient) closeSession(ctx context.Context, sessionID string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		g.baseURL+g.nodePath+"/sessions/"+url.PathEscape(sessionID), nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	if resp, err := g.client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
 func (g gatewayClient) claim(ctx context.Context, requestID string) (*assignment, fault) {
 	var response struct {
 		Assignment json.RawMessage `json:"assignment"`
