@@ -13,4 +13,4 @@ go test ./examples/worker-adapter
 
 ## 使用者自行接入
 
-提供模型時，依 [Manager Skill](../../plugins/manager/skills/corgi-manager/SKILL.md) 確認端點、模型清單與容量。讓 Pi 等 AI 宿主接任務時，由使用者安裝並啟動宿主，載入 [Worker Skill](../../plugins/worker/skills/corgi-worker/SKILL.md)，將 stdio MCP 指向隨附的啟動器。[宿主設定範例](worker-mcp.md)
+提供模型時，依[推論供應服務 Skill（corgi-manager）](../../plugins/manager/skills/corgi-manager/SKILL.md) 確認端點、模型清單與容量。讓 Pi 等 AI 宿主接任務時，由使用者安裝並啟動宿主，載入 [Worker Skill](../../plugins/worker/skills/corgi-worker/SKILL.md)，將 stdio MCP 指向隨附的啟動器。[宿主設定範例](worker-mcp.md)

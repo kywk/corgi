@@ -35,6 +35,7 @@ const (
 	reclaimPending               fault = "reclaim_pending"
 	toolOutcomeUnknown           fault = "tool_outcome_unknown"
 	toolFailed                   fault = "tool_failed"
+	capacityExhausted            fault = "capacity_exhausted"
 )
 
 func (f fault) retryable() bool {
@@ -44,6 +45,17 @@ func (f fault) retryable() bool {
 type assignment struct {
 	runtime.Assignment
 	deliveredResources *deliveredManifest
+	// Where the Gateway placed a Manager-mode claim (empty without worker_pool).
+	workerPool string
+	workerSlot int
+}
+
+// wirePool is one group as the Gateway sees it.
+type wirePool struct {
+	PoolID   string `json:"pool_id"`
+	HostType string `json:"host_type,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Capacity int    `json:"capacity"`
 }
 
 // The Gateway also supplies an unsigned display name for some entries.
@@ -82,13 +94,14 @@ func newGatewayClient(cfg config) gatewayClient {
 	return gatewayClient{cfg.gatewayHTTP, cfg.GatewayURL + "/v1", "/nodes/" + url.PathEscape(cfg.NodeID), cfg.nodeToken}
 }
 
-func (g gatewayClient) register(ctx context.Context, capabilities []string) (nodeBeat, fault) {
+func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []wirePool) (nodeBeat, fault) {
 	return g.beat(ctx, "/register", struct {
-		Kind         string   `json:"kind"`
-		ModelRoute   string   `json:"model_route"`
-		Capabilities []string `json:"capabilities"`
-		Draining     bool     `json:"draining"`
-	}{"worker", "external", capabilities, true})
+		Kind         string     `json:"kind"`
+		ModelRoute   string     `json:"model_route"`
+		Capabilities []string   `json:"capabilities"`
+		Draining     bool       `json:"draining"`
+		WorkerPools  []wirePool `json:"worker_pools,omitempty"`
+	}{kind, "external", capabilities, true, pools})
 }
 
 func (g gatewayClient) heartbeat(ctx context.Context, leases []runtime.Lease, draining bool, capabilities *agentresources.Capabilities) (nodeBeat, fault) {
@@ -110,11 +123,43 @@ func (g gatewayClient) beat(ctx context.Context, path string, payload any) (node
 	return beat, code
 }
 
-func (g gatewayClient) claim(ctx context.Context, requestID string) (*assignment, fault) {
+// rootURL is the deployment root that session transport paths are relative to.
+func (g gatewayClient) rootURL() string { return strings.TrimSuffix(g.baseURL, "/v1") }
+
+func (g gatewayClient) openSession(ctx context.Context, fallbacks int) (sessionOpened, int, http.Header, fault) {
+	var opened sessionOpened
+	status, headers, code := g.request(ctx, "/sessions", struct {
+		ProtocolVersion    int    `json:"protocol_version"`
+		ClientName         string `json:"client_name"`
+		ClientVersion      string `json:"client_version"`
+		TransportFallbacks int    `json:"transport_fallbacks"`
+	}{1, "worker-mcp", "1", fallbacks}, &opened)
+	return opened, status, headers, code
+}
+
+// closeSession is best effort: an unclosed session expires with its lease.
+func (g gatewayClient) closeSession(ctx context.Context, sessionID string) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		g.baseURL+g.nodePath+"/sessions/"+url.PathEscape(sessionID), nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	if resp, err := g.client.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
+// claim asks for one task. A non-empty pool names the seat the work is for.
+func (g gatewayClient) claim(ctx context.Context, requestID, pool string, slot int) (*assignment, fault) {
 	var response struct {
 		Assignment json.RawMessage `json:"assignment"`
 	}
-	status, _, code := g.request(ctx, "/claim", map[string]string{"request_id": requestID}, &response)
+	body := map[string]any{"request_id": requestID}
+	if pool != "" {
+		body["worker_pool"], body["worker_slot"] = pool, slot
+	}
+	status, _, code := g.request(ctx, "/claim", body, &response)
 	if code != "" || status == http.StatusNoContent {
 		return nil, code
 	}
@@ -122,15 +167,18 @@ func (g gatewayClient) claim(ctx context.Context, requestID string) (*assignment
 	if !isObject(response.Assignment) || json.Unmarshal(response.Assignment, &a) != nil {
 		return nil, gatewayUnavailable
 	}
-	if a.AgentResources != nil {
-		var display struct {
-			AgentResources *deliveredManifest `json:"agent_resources"`
-		}
-		if json.Unmarshal(response.Assignment, &display) != nil {
-			return nil, gatewayUnavailable
-		}
-		a.deliveredResources = display.AgentResources
+	var extra struct {
+		AgentResources *deliveredManifest `json:"agent_resources"`
+		WorkerPool     string             `json:"worker_pool"`
+		WorkerSlot     int                `json:"worker_slot"`
 	}
+	if json.Unmarshal(response.Assignment, &extra) != nil {
+		return nil, gatewayUnavailable
+	}
+	if a.AgentResources != nil {
+		a.deliveredResources = extra.AgentResources
+	}
+	a.workerPool, a.workerSlot = extra.WorkerPool, extra.WorkerSlot
 	return &a, ""
 }
 
@@ -285,7 +333,7 @@ func decodeGateway(status int, body []byte, received bool, result any) fault {
 		}
 		if json.Unmarshal(body, &envelope) == nil {
 			switch envelope.Error.Code {
-			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict, resourceDigestMismatch,
+			case invalidRequest, invalidState, notFound, policyDenied, staleLease, idempotencyConflict, capacityExhausted, resourceDigestMismatch,
 				resourcePolicyLoadRequired, resourcePolicyEmergency, resourcePolicyStepFailed, resourcePolicyResultMismatch:
 				return envelope.Error.Code
 			}

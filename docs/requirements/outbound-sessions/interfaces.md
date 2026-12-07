@@ -1,6 +1,31 @@
 # 對外常駐連線介面設計
 
-本文件是 S0 凍結前的介面草案。凍結後，session、傳輸與 Manager 模式寫入 `contracts/node-sessions-v1.md`；推論供應服務寫入 [Provider 契約](../../../contracts/workbench-providers-v1.md)的新章節；推論期限寫入 [節點契約](../../../contracts/agent-nodes-v1.md#受管模型呼叫)，並同步更新 [OpenAPI](../../../contracts/openapi-v1.json)。需求與決策編號見[規格](spec.md)。
+**狀態：已凍結（契約版本 1，2026-12-07）。** 本文件是設計說明；可實作的正式契約為 [節點 session v1](../../../contracts/node-sessions-v1.md)（session、傳輸、Manager 模式、推論供應反向呼叫與推論期限），範例資料見 [fixtures](../../../contracts/fixtures/node-sessions/README.md)，OpenAPI 的新端點已全部實作並移入 [`openapi-v1.json`](../../../contracts/openapi-v1.json) 的 `paths`（`x-corgi-planned-paths` 為空）。兩者不一致時以契約與 fixture 為準；凍結時補定義的項目（關閉碼 `4400`／`1013`、`/claim` 群組錯誤對應、憑證端點請求與回應、`202` 標頭規則）只寫在契約中。
+
+| 項目 | 內容 |
+| --- | --- |
+| 版本 | 契約 1.0.3（2026-12-07）；本文件已與 1.0.1–1.0.3 的補充對齊，見下節。版本紀錄在契約的「變更流程」。 |
+| 相依 | Go 端 `github.com/coder/websocket` v1.8.13（ISC 授權），已寫入 `go.mod`／`go.sum`。 |
+| 遷移號碼 | 035（OS03）、036（OS07）、037（OS09）已保留。 |
+
+### 變更流程
+
+1. 實作任務發現需要變更時，先以 `hc send` 向 PM 提出原因、影響的任務與相容性，不得自行修改本文件、契約、fixture 或 OpenAPI。
+2. PM 核可後只由 OS01 修改，並重跑 `go test -race -count=1 ./contracts/...`。
+3. 相容的新增（選用欄位、`wake_reason`、錯誤碼）遞增次版號；不相容的變更須新版本 `v2` 與雙軌期。
+4. 已決議的 D1–D9 不在此流程內調整，須由 PM 重新決議。
+
+### 與契約 1.0.1–1.0.3 的補充對齊
+
+下列補充以契約為準，本文件各章節已同步修正：
+
+| 契約版本 | 補充 | 對應章節 |
+| --- | --- | --- |
+| 1.0.1 | `GET /v1/admin/nodes` 的節點物件新增 `connection_state`、`transport`、`last_seen_at`、`session_epoch`、`worker_pools`（含 `busy`）；任務明細的 attempt 帶 `worker_pool`、`worker_slot`、`worker_model`。 | Manager 模式 |
+| 1.0.2 | `available_until` 到期後的行為；outbound `result` 本文上限 2 MiB（與 inbound 相同）。 | 推論供應反向呼叫 |
+| 1.0.3 | 持有未結束的 attempt 或已接受的呼叫時，重連退避上限 2 秒（閒置維持 30 秒）。 | 共通規則 |
+
+本文件下列章節為原設計草案，保留作為設計理由。凍結後，session、傳輸與 Manager 模式寫入 `contracts/node-sessions-v1.md`；推論供應服務寫入 [Provider 契約](../../../contracts/workbench-providers-v1.md)的新章節；推論期限寫入 [節點契約](../../../contracts/agent-nodes-v1.md#受管模型呼叫)。需求與決策編號見[規格](spec.md)。
 
 ## 共通規則
 
@@ -11,7 +36,7 @@
 | 識別碼 | `session_id`、`call_id` 採 [v1 識別碼格式](../../../contracts/http-v1.md#通用格式與身分)，由 Gateway 產生。 |
 | 時間 | 長輪詢等待上限 `poll_wait_max_seconds` 預設 25。Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, LeaseTTL ÷ 2 − 5)`。所有時間為 UTC RFC 3339。 |
 | 狀態變更 | 領件、提交、工具授權、資源回報、推論接受與結果一律走既有或新增的 HTTP 端點，帶冪等鍵。WebSocket 和長輪詢只傳遞心跳與狀態通知（D1）。 |
-| 重連退避 | 連線失敗或 `5xx`：從 1 秒開始加倍，上限 30 秒，採完全隨機抖動（`sleep = random(0, min(30, 2^n))`）。收到狀態訊息後歸零。`429`、`503` 依 `Retry-After`。 |
+| 重連退避 | 連線失敗或 `5xx`：從 1 秒開始加倍，採完全隨機抖動。閒置時上限 30 秒（`sleep = random(0, min(30, 2^n))`）；持有未結束的 attempt（節點）或已接受的呼叫（推論供應服務）時上限改為 2 秒（`random(0, min(2, 2^n))`），確保中斷 45 秒後仍能在租約到期前恢復（契約 1.0.3）。收到狀態訊息後歸零。`429`、`503` 依 `Retry-After`，持有租約時最多等 2 秒。 |
 | 容量保護 | 每個 Gateway 實例設定 WebSocket 連線數與掛住中的長輪詢上限（預設各 10,000）。超過時回 `503` 並附 `Retry-After: 5`。 |
 | 等待時的資源 | WebSocket 閒置與長輪詢掛住期間都不得持有資料庫連線或交易。 |
 | Proxy 要求 | 反向代理須允許 `Upgrade: websocket`，讀取逾時大於 60 秒，而且不緩衝回應。不允許升級時，客戶端改用長輪詢，此時讀取逾時須大於 35 秒。 |
@@ -168,6 +193,8 @@
 {"request_id":"claim-claude-0-118","worker_pool":"claude","worker_slot":0}
 ```
 
+`GET /v1/admin/nodes` 的節點物件新增 `connection_state`、`transport`、`last_seen_at`、`session_epoch` 與 `worker_pools`（每筆含 `busy`，即未結束的 attempt 數），命名與 Provider 一致；任務明細的每個 attempt 帶 `worker_pool`、`worker_slot`、`worker_model`，未記錄時為 `null`（契約 1.0.1）。
+
 Gateway 核對：群組存在、該群組還有名額、該 `worker_slot` 沒有未結束的 attempt、任務 Agent 的 `external_models` 與群組模型相符，以及既有的所有派工條件。Assignment 增加 `worker_pool`、`worker_slot`、`worker_model`，attempt 也記錄這三個欄位供追查。
 
 ## 常駐服務
@@ -273,7 +300,7 @@ Provider 回應新增 `connection_mode`、`connection_state`（`connected`、`di
 }
 ```
 
-`available_until` = 最後一次心跳時間 + 60 秒。過期後模型不可用，新推論立即得到 `not_sent`。
+`available_until` = 最後一次心跳時間 + 60 秒。session 關閉或過期但仍在此時間內，新推論立即得到 `not_sent`；超過此時間，模型自清冊下架，`/model` 回 `403 policy_denied`，未結束的工作走既有取消流程，與 `inbound` 清冊失效相同。撤銷憑證立即下架。下架後以同一 `request_id` 重送或長推論輪詢，政策檢查先於收據回放，回 `403 policy_denied`；收據維持原終態（例如 `unknown`），不重送上游（契約 1.0.2）。
 
 ### 提供、接受、結果（D2）
 
@@ -285,7 +312,7 @@ Provider 回應新增 `connection_mode`、`connection_state`（`connected`、`di
 - `offers` 只含識別與期限，推論正文只在 `accept` 回應中傳送。
 - `params` 與現行 `corgi/models/chat` 相同（`manager_id`、`revision`、`request`），`result` 與現行結果物件相同（`manager_id`、`revision`、`response`），推論供應服務可沿用既有處理函式。
 - 名額共同管理（D3）：Gateway 每次最多提供 `min(free_slots, max_workers − Gateway 記錄的進行中數)` 筆。推論供應服務仍可用 `not_sent` 拒絕。
-- 結果重送：同內容回原狀態；內容不同或呼叫已終結回 `409 idempotency_conflict`。
+- 結果重送：同內容回原狀態；內容不同或呼叫已終結回 `409 idempotency_conflict`。`result` 本文上限 2 MiB，與 `inbound` 相同（契約 1.0.2）。
 
 | `error.code` | 推論供應服務的保證 | Gateway 收據 |
 | --- | --- | --- |

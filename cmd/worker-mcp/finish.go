@@ -12,7 +12,7 @@ import (
 // accounted for. Replaying an unanswered claim in this state cannot take a new task.
 func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 	if b.state.Lease == nil && b.state.ClaimID != "" && !b.state.Empty {
-		old, code := b.gateway.claim(ctx, b.state.ClaimID)
+		old, code := b.gateway.claim(ctx, b.state.ClaimID, b.pool, b.slot)
 		if code != "" && code != staleLease {
 			return code
 		}
@@ -39,6 +39,7 @@ func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 	if b.state.Lease != nil && !b.done() {
 		if b.guard == nil {
 			b.guard = newLeaseGuard(b.ctx, b.state.Lease.ExpiresAt)
+			b.publishHeld()
 		}
 		if code := b.expire(); code != "" {
 			return code
@@ -57,9 +58,11 @@ func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 		b.guard = nil
 	}
 	if b.state.ClaimID == "" && b.state.Lease == nil {
+		b.publishHeld()
 		return ""
 	}
 	b.state = journal{Scope: b.state.Scope}
+	b.publishHeld()
 	return b.save()
 }
 
@@ -74,7 +77,7 @@ func (b *bridge) settlePrevious(ctx context.Context, remoteHeld bool) fault {
 		}
 		return ""
 	}
-	if b.state.Offered && f == nil || b.state.toolUnconfirmed() {
+	if b.state.Offered && f == nil && !b.state.Stopped || b.state.toolUnconfirmed() {
 		return reclaimPending
 	}
 	if f != nil && (f.Status == "cancelled" || !f.Rejected && b.active() || b.canReplayFinish()) {
@@ -116,6 +119,10 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	defer b.mu.Unlock()
 	if code := b.ownedAttempt(id); code != "" {
 		return nil, code
+	}
+	if b.softStop != "" && status == "cancelled" && b.state.Finish == nil {
+		// A daemon-side limit ended the work: report it as a failure, not a user cancellation.
+		status = "failed"
 	}
 	wanted := finishRecord{Status: status, Output: output}
 	if status == "succeeded" {

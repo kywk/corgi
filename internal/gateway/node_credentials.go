@@ -128,5 +128,9 @@ func revokeNodeCredential(op *operation) (reply, error) {
 		return reply{}, missing(err)
 	}
 	op.event.NodeID, op.event.CredentialID, op.event.ReasonCode = nodeID, found, "revoked"
+	// A session that authenticated with this credential ends with 4001/401.
+	if err := op.notifyNode(nodeID, WakePolicy); err != nil {
+		return reply{}, err
+	}
 	return respond(204, nil), nil
 }

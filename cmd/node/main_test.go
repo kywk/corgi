@@ -105,6 +105,9 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 					"attempt-"+role.id, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
 			}
 			return fixtureJSON(200, pulse)
+		case "sessions":
+			// An older Gateway has no session endpoint: the node falls back to polling.
+			return fixtureJSON(404, `{"error":{"code":"not_found","message":"not found"}}`)
 		case "claim":
 			if role.claimed {
 				return fixtureJSON(204, "")

@@ -10,6 +10,7 @@ import { AgentSelectionLink, AgentWorkbench, CompanyAgentStatus, CompanyAgentSum
 import { AdminError } from './api';
 import type { AdminClient, AdminRequest, AgentLifecycleSettings, AgentModelRoute, AgentPricing, CompanyAgent, CompanyAgentSettings, CompanyReleaseSettings } from './api';
 import { AdminForm, field, idHint, identifier, IdentifierList, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+import { parseExternalModels } from './outbound-sessions';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref } from './routes';
 
@@ -148,6 +149,8 @@ export function CompanyAgentRuntimeSettings({ agent, showSkills = true }: { agen
     <dl className="enterprise-values">
       <div><dt>能力</dt><dd><code>{agent.capability}</code></dd></div>
       <div><dt>模型路由</dt><dd>{modelRoutes[agent.model_route]}</dd></div>
+      {agent.model_route === 'external' ? <div><dt>接受的外部模型</dt><dd>{agent.external_models?.length
+        ? <IdentifierList values={agent.external_models} /> : '不限模型'}</dd></div> : null}
       {agent.model_id ? <>
         <div><dt>模型 ID</dt><dd><code>{agent.model_id}</code></dd></div>
         <div><dt>每件任務模型請求上限</dt><dd>{agent.model_requests} 次</dd></div>
@@ -204,6 +207,7 @@ export function CompanyAgentForm({ request, agent, onSave, onCancel, release }: 
     className="admin-form-wide" focusOnMount onCancel={onCancel} onSave={data => onSave(agent?.id ?? field(data, 'id'), {
       name: field(data, 'name').trim(), enabled: data.has('enabled'), capability: field(data, 'capability'),
       model_route: route, model_id: managed ? field(data, 'model_id') : '', model_requests: managed ? readPositiveInteger(data, 'model_requests') : '0',
+      ...externalModels(route, data, agent),
       tools: ids(data, 'tools'), harness: field(data, 'harness'), skills: ids(data, 'skills'),
       ...(includeResources ? { agent_resources: resources } : {}),
       pricing: {
@@ -231,6 +235,11 @@ export function CompanyAgentForm({ request, agent, onSave, onCancel, release }: 
             hint="使用獲配 Project 中設定的受管模型 ID。" />
           <TextField label="每件任務模型請求上限" name="model_requests" {...positiveInteger}
             required={managed} defaultValue={agent?.model_requests && agent.model_requests !== '0' ? agent.model_requests : '1'} />
+        </fieldset>
+        <fieldset className="admin-fields" hidden={route !== 'external'} disabled={route !== 'external'} aria-label="外部模型">
+          <TextAreaField label="接受的外部模型" name="external_models" rows={3} spellCheck={false}
+            defaultValue={agent?.external_models?.join('\n')}
+            hint="每行一個模型 ID，也可用逗號分隔。留空代表不限模型；有值時只派給宣告其中任一模型的 Worker 群組。" />
         </fieldset>
       </fieldset>
       <fieldset className="admin-policy-side ag-stack">
@@ -269,6 +278,13 @@ export function CompanyAgentForm({ request, agent, onSave, onCancel, release }: 
       </fieldset>
     </fieldset>
   </AdminForm>;
+}
+
+/** 舊 Gateway 不認得 external_models：只在有值、或原本就有此欄位（需要清空）時才送出。 */
+export function externalModels(route: AgentModelRoute, data: FormData, agent?: Pick<CompanyAgent, 'external_models'>) {
+  if (route !== 'external') return {};
+  const models = parseExternalModels(field(data, 'external_models'));
+  return models.length || agent?.external_models !== undefined ? { external_models: models } : {};
 }
 
 function lifecycleEdits(data: FormData, initial?: Partial<AgentLifecycleSettings>) {

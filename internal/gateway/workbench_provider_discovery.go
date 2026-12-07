@@ -57,6 +57,10 @@ func (g *Gateway) syncWorkbenchProvider(r *http.Request) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
+		if provider.ConnectionMode == providerOutbound {
+			// An outbound Provider's catalog arrives with its session; nothing is dialed.
+			return reply{}, errState
+		}
 		if !provider.Enabled {
 			return reply{}, errPolicy
 		}
@@ -315,7 +319,7 @@ func (g *Gateway) dueManagerSyncJobs(ctx context.Context) ([]providerSyncJob, er
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 	rows, err := op.rows(`WITH due AS (
-		SELECT id FROM gateway_workbench_providers WHERE kind='mcp_manager' AND enabled AND credential IS NOT NULL
+		SELECT id FROM gateway_workbench_providers WHERE kind='mcp_manager' AND connection_mode='inbound' AND enabled AND credential IS NOT NULL
 			AND (last_sync_attempt_at IS NULL OR last_sync_attempt_at<=$2)
 			ORDER BY last_sync_attempt_at NULLS FIRST,id LIMIT 16
 	) UPDATE gateway_workbench_providers p SET sync_sequence=p.sync_sequence+1,last_sync_attempt_at=$1

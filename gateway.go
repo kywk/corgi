@@ -10,6 +10,7 @@ import (
 type (
 	Gateway                         = core.Gateway
 	Config                          = core.Config
+	SessionConfig                   = core.SessionConfig
 	A2AConfig                       = core.A2AConfig
 	Role                            = core.Role
 	Identity                        = core.Identity

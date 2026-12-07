@@ -1,0 +1,160 @@
+{
+  "contract": "node-sessions-v1",
+  "route": "POST /v1/nodes/notes-team/attempts/attempt-1/model",
+  "config": {
+    "env": "GATEWAY_MODEL_CALL_TIMEOUT",
+    "default_seconds": 300,
+    "min_seconds": 10,
+    "max_seconds": 3600,
+    "invalid_values": [
+      9,
+      3601
+    ],
+    "applies_to": [
+      "openai_compatible",
+      "inbound",
+      "outbound"
+    ]
+  },
+  "advertised": {
+    "register_response_field": "model_call_timeout_seconds",
+    "session_response_field": "model_call_timeout_seconds",
+    "example": 300
+  },
+  "wait": {
+    "header": "X-Gateway-Model-Wait",
+    "value": "1",
+    "max_hold_seconds": 25,
+    "retry_after_seconds": 1,
+    "invalid_header_values": [
+      "0",
+      "true",
+      "2"
+    ],
+    "invalid_status": 400
+  },
+  "exchanges": [
+    {
+      "step": 1,
+      "request_headers": {
+        "X-Gateway-Model-Wait": "1"
+      },
+      "request": {
+        "lease_version": 3,
+        "request_id": "model-req-1",
+        "model": "assistant",
+        "messages": [
+          {
+            "role": "user",
+            "content": "<redacted>"
+          }
+        ]
+      },
+      "status": 202,
+      "response": {
+        "request_id": "model-req-1",
+        "status": "pending",
+        "retry_after_seconds": 1
+      },
+      "upstream_calls": 1
+    },
+    {
+      "step": 2,
+      "request_headers": {
+        "X-Gateway-Model-Wait": "1"
+      },
+      "request": {
+        "lease_version": 3,
+        "request_id": "model-req-1",
+        "model": "assistant",
+        "messages": [
+          {
+            "role": "user",
+            "content": "<redacted>"
+          }
+        ]
+      },
+      "status": 202,
+      "response": {
+        "request_id": "model-req-1",
+        "status": "pending",
+        "retry_after_seconds": 1
+      },
+      "upstream_calls": 1
+    },
+    {
+      "step": 3,
+      "request_headers": {
+        "X-Gateway-Model-Wait": "1"
+      },
+      "request": {
+        "lease_version": 3,
+        "request_id": "model-req-1",
+        "model": "assistant",
+        "messages": [
+          {
+            "role": "user",
+            "content": "<redacted>"
+          }
+        ]
+      },
+      "status": 200,
+      "response": {
+        "id": "chatcmpl-1",
+        "object": "chat.completion",
+        "choices": [
+          {
+            "index": 0,
+            "message": {
+              "role": "assistant",
+              "content": "<redacted>"
+            },
+            "finish_reason": "stop"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 10,
+          "completion_tokens": 5,
+          "total_tokens": 15
+        }
+      },
+      "upstream_calls": 1
+    }
+  ],
+  "cross_instance": {
+    "retry_hits_other_instance": true,
+    "result_delivery": "NOTIFY"
+  },
+  "legacy": {
+    "request_headers": {},
+    "wait_limit_formula": "min(GATEWAY_MODEL_CALL_TIMEOUT, 60)",
+    "cases": [
+      {
+        "timeout_seconds": 300,
+        "wait_limit_seconds": 60
+      },
+      {
+        "timeout_seconds": 30,
+        "wait_limit_seconds": 30
+      }
+    ],
+    "in_flight_retry": {
+      "status": 409,
+      "code": "model_request_pending"
+    }
+  },
+  "proxy_scenario": {
+    "proxy_read_timeout_seconds": 60,
+    "inference_seconds": 240,
+    "model_call_timeout_seconds": 300,
+    "max_request_seconds": 25,
+    "upstream_calls": 1,
+    "final_status": 200
+  },
+  "timeout_exceeded": {
+    "status": 502,
+    "code": "model_provider_failed",
+    "receipt": "unknown",
+    "upstream_calls": 1
+  }
+}

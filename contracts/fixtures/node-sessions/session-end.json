@@ -1,0 +1,143 @@
+{
+  "contract": "node-sessions-v1",
+  "superseded": {
+    "websocket": {
+      "close_code": 4009,
+      "reason": "session_superseded"
+    },
+    "long_poll": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "session_superseded",
+          "message": "session has been superseded by a newer session"
+        }
+      }
+    },
+    "later_requests": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "session_superseded",
+          "message": "session has been superseded by a newer session"
+        }
+      }
+    },
+    "client_action": "stop_and_exit",
+    "reopen": false,
+    "scenario": [
+      {
+        "step": "process_a_open",
+        "session_id": "sess-A",
+        "epoch": 4
+      },
+      {
+        "step": "process_b_open",
+        "session_id": "sess-B",
+        "epoch": 5
+      },
+      {
+        "step": "process_a_next_request",
+        "result": "session_superseded"
+      },
+      {
+        "step": "process_b_claim",
+        "result": "allowed"
+      }
+    ]
+  },
+  "expired": {
+    "websocket": {
+      "close_code": 4010,
+      "reason": "session_expired"
+    },
+    "long_poll": {
+      "status": 409,
+      "body": {
+        "error": {
+          "code": "session_expired",
+          "message": "session expired without heartbeat"
+        }
+      }
+    },
+    "client_action": "reopen_and_reconcile_leases",
+    "reopen": true,
+    "scenario": [
+      {
+        "step": "silence",
+        "seconds": 70
+      },
+      {
+        "step": "next_request",
+        "result": "session_expired"
+      },
+      {
+        "step": "open_session",
+        "session_id": "sess-8Rt5",
+        "epoch": 5
+      },
+      {
+        "step": "heartbeat_with_leases",
+        "result": "stale_lease_reclaimed"
+      }
+    ],
+    "closed_gone_status": 404,
+    "closed_gone_after_seconds": 600
+  },
+  "transport_replaced": {
+    "websocket": {
+      "close_code": 4011,
+      "reason": "transport_replaced"
+    },
+    "client_action": "close_without_reconnect",
+    "old_long_poll_wake_reason": "replaced"
+  },
+  "unauthenticated": {
+    "websocket": {
+      "close_code": 4001,
+      "reason": "unauthenticated"
+    },
+    "http": {
+      "status": 401,
+      "body": {
+        "error": {
+          "code": "unauthenticated",
+          "message": "credential invalid or revoked"
+        }
+      }
+    },
+    "client_action": "stop_and_report"
+  },
+  "invalid_message": {
+    "websocket": {
+      "close_code": 4400,
+      "reason": "invalid_request"
+    },
+    "client_action": "reopen_session"
+  },
+  "capacity": {
+    "http": {
+      "status": 503,
+      "retry_after_seconds": 5
+    },
+    "websocket": {
+      "close_code": 1013
+    },
+    "client_action": "backoff_retry_after"
+  },
+  "gateway_shutdown": {
+    "websocket": {
+      "close_code": 1001
+    },
+    "client_action": "reconnect_with_backoff"
+  },
+  "reconnect_backoff": {
+    "initial_seconds": 1,
+    "max_seconds": 30,
+    "jitter": "full",
+    "retry_after_overrides": [
+      429,
+      503
+    ]
+  }
+}

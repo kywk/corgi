@@ -55,6 +55,10 @@ Workspace Agent 的分配、送件、領件與上游送出都重查目前的 Pro
 
 所有清冊頁的 Manager ID 與正整數 revision 須相同。同 revision 重送相同模型集合會更新成功時間，較舊 revision 或同 revision 異內容會留下 `manager_revision_conflict`。Manager 應在送出模型請求前核對身分、revision 與模型，並執行一次非串流 Chat Completions。Gateway 為 request 設定綁定的模型 ID，使用既有模型帳本決定用量上界與記錄結果。已放行的 MCP 呼叫若逾時、連線中斷或回覆無法驗證，保留 `unknown` 供對帳。
 
+## `outbound` 連線模式
+
+`mcp_manager` Provider 可設定 `connection_mode: "outbound"`（預設 `inbound`，即上節行為）。`outbound` 的 `endpoint` 須省略，Gateway 不做背景同步，也不連出；推論供應服務以管理端核發的 Bearer token 主動開 session（`/v1/model-providers/{provider_id}/sessions`），帶清冊與 `max_workers`／`busy_workers`，並以心跳維持可用（最後一次心跳後 60 秒內可用）。推論採「提供、接受」兩段式：`state` 的 `offers` 只含 `call_id` 與期限，服務以 `accept` 取得推論正文，再以 `result` 提交結果。未被接受前的失敗為 `not_sent`，接受後逾時或斷線為 `unknown`；服務可回報 `not_sent`、`upstream_failed`、`unknown`，分別對應 `not_sent`、`failed`、`unknown` 收據。憑證以 `POST …/credentials`、`…/rotate`、`DELETE …/credentials/{credential_id}` 核發、輪替與撤銷，Gateway 只保存雜湊，`mtls` 為保留值。Provider 回應新增 `connection_mode`、`connection_state`、`transport`、`last_seen_at`、`session_epoch`。細節見 [節點 session v1](node-sessions-v1.md#推論供應反向呼叫)。
+
 ## 重跑驗收
 
 - `go test ./contracts ./runtime ./internal/gateway`

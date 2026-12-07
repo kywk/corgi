@@ -58,6 +58,9 @@ type reply struct {
 func respond(status int, body any) reply { return reply{status: status, body: body} }
 
 type operation struct {
+	// lockFree is set for a session transaction that runs without the global
+	// advisory lock; code that must hold it returns errNeedsLock instead.
+	lockFree             bool
 	ctx                  context.Context
 	tx                   *sql.Tx
 	now                  time.Time
@@ -108,9 +111,10 @@ func (g *Gateway) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			if measured, ok := w.(*metricResponse); ok {
 				limitWriter = measured.ResponseWriter
 			}
-			body, err := io.ReadAll(http.MaxBytesReader(limitWriter, original, requestLimit))
+			limit := requestBodyLimit(r)
+			body, err := io.ReadAll(http.MaxBytesReader(limitWriter, original, limit))
 			if err != nil {
-				writeError(w, invalid("Could not read JSON body or body exceeds 1 MiB"))
+				writeError(w, invalid("Could not read JSON body or body exceeds "+strconv.FormatInt(limit>>20, 10)+" MiB"))
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
@@ -140,6 +144,8 @@ func (g *Gateway) routes() {
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.workbenchProviderRoutes()
+	// OS09 provider sessions: credentials, sessions, accept and result routes.
+	g.outboundProviderRoutes()
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
 	g.workbenchPublicationRoutes()
@@ -238,8 +244,10 @@ func (g *Gateway) executeOperation(r *http.Request, role Role, action string, ha
 		if !op.namedReleaseActor() {
 			return reply{}, errForbidden
 		}
-	} else if err := op.expire(); err != nil {
-		return reply{}, err
+	} else if ctx.Value(lockFreeKey{}) == nil {
+		if err := op.expire(); err != nil {
+			return reply{}, err
+		}
 	}
 	op.event = AuditEvent{
 		At: now, Action: action, Outcome: "ok",
@@ -332,6 +340,17 @@ func writeError(w http.ResponseWriter, err *apiError) {
 }
 
 const requestLimit = 1 << 20
+
+// providerResultLimit matches the 2 MiB inbound model response limit so outbound
+// Providers can return the same results (node-sessions-v1 1.0.2).
+const providerResultLimit = 2 << 20
+
+func requestBodyLimit(r *http.Request) int64 {
+	if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/model-providers/") && strings.HasSuffix(r.URL.Path, "/result") {
+		return providerResultLimit
+	}
+	return requestLimit
+}
 
 func decode(r *http.Request, value any, optional bool) error {
 	var body []byte

@@ -3,6 +3,7 @@ module github.com/whippet/corgi
 go 1.23.0
 
 require (
+	github.com/coder/websocket v1.8.13
 	github.com/coreos/go-oidc/v3 v3.15.0
 	github.com/lib/pq v1.10.9
 	golang.org/x/oauth2 v0.30.0

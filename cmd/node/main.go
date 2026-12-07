@@ -21,16 +21,18 @@ import (
 )
 
 type config struct {
-	GatewayURL    string                   `json:"gateway_url"`
-	GatewayCAFile string                   `json:"gateway_ca_file"`
-	NodeID        string                   `json:"node_id"`
-	Kind          string                   `json:"kind"`
-	ModelRoute    runtime.ModelRoute       `json:"model_route"`
-	Capacity      int                      `json:"capacity"`
-	Capabilities  []string                 `json:"capabilities"`
-	ReadyModelIDs []string                 `json:"ready_model_ids"`
-	Tools         []runtime.ToolDefinition `json:"tools"`
-	Projects      map[string]project       `json:"projects"`
+	GatewayURL    string `json:"gateway_url"`
+	GatewayCAFile string `json:"gateway_ca_file"`
+	// DisableSession keeps the legacy polling protocol instead of a Gateway session.
+	DisableSession bool                     `json:"disable_session"`
+	NodeID         string                   `json:"node_id"`
+	Kind           string                   `json:"kind"`
+	ModelRoute     runtime.ModelRoute       `json:"model_route"`
+	Capacity       int                      `json:"capacity"`
+	Capabilities   []string                 `json:"capabilities"`
+	ReadyModelIDs  []string                 `json:"ready_model_ids"`
+	Tools          []runtime.ToolDefinition `json:"tools"`
+	Projects       map[string]project       `json:"projects"`
 }
 
 type project struct {
@@ -137,6 +139,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 	manager, err := runtime.NewManager(node, worker, runtime.ManagerConfig{
 		Capacity: cfg.Capacity, Capabilities: cfg.Capabilities, Kind: cfg.Kind, ModelRoute: cfg.ModelRoute,
 		ReadyModelIDs: cfg.ReadyModelIDs, ReadyModels: readyModels, RuntimeCapabilities: runtimeCapabilities,
+		UseSession: !cfg.DisableSession,
 		OnRegistered: func() {
 			route := cfg.ModelRoute
 			if route == "" {

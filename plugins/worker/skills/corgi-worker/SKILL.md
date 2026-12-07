@@ -1,9 +1,24 @@
 ---
 name: corgi-worker
-description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gateway 任務。使用者要求接單或處理一件 Corgi 任務時使用。
+description: Worker 模式：以外部 Worker MCP 常駐接單（或單件模式），報到、領取並完成一件 Corgi Gateway 任務；宿主在 Manager 模式下也用本 Skill 處理單件任務。使用者要求接單或處理一件 Corgi 任務時使用。要設定多名額的工頭用 corgi-manager-mode，推論供應服務用 corgi-manager。
 ---
 
 # 處理一件 Corgi 任務
+
+## 常駐模式（預設）
+
+預設由常駐服務 `worker-mcp serve` 持有節點連線並領件，領到任務後才啟動宿主，宿主以 `worker-mcp attach` 連到該任務專屬的本機 socket。Skill 的流程不變（check_in → claim → 工具 → finish），宿主不持有任何憑證。舊的單件模式（宿主自己啟動 `worker-mcp -config`）仍保留，供除錯與相容。
+
+**安裝前必須取得使用者明確同意。** 先向使用者說明下列內容，使用者同意後才建立設定、載入 launchd／systemd：
+
+- 運作方式：常駐服務開機後持續連 Gateway，空閒時只送心跳與等待通知；有任務才啟動一個宿主處理，處理完立即結束宿主。
+- 資源占用：空閒時為一個小型 Go 程序（記憶體數十 MB 以下、近乎無 CPU）。執行任務時多一個宿主程序，其資源由宿主與模型決定；`max_runtime_seconds` 限制單件時間。
+- 權限：服務以安裝者身分執行，持有節點 token（`node.env`，權限 0600）。宿主只繼承 `env_allowlist` 列出的環境變數，拿不到節點 token 或 callback 憑證；宿主能做的本機動作取決於宿主自己的權限設定，請限制其工具與目錄。
+- 停止方式：macOS `launchctl bootout gui/$(id -u)/com.corgi.worker`；Linux `systemctl --user disable --now corgi-worker`。停止時進行中的任務會被取消回收，再次啟動會對帳舊租約，不會重做舊工作。
+
+launchd／systemd 範本在 `plugins/worker/templates/`，設定範例為 `assets/node.serve.example.json`。常駐模式下 `corgi_worker_check_in` 可不帶參數；若帶 `agent_resource_capabilities`，須涵蓋設定檔 `host.agent_resource_capabilities` 所宣告的能力，否則回 `invalid_state`。`corgi_worker_claim` 回常駐服務已領到的任務；收到 `empty` 以外的結果才會有宿主，宿主不需要自行輪詢。
+
+## 單件模式
 
 首次設定以本 Skill 目錄為基準。macOS／Linux 需有 Go 1.23 以上、sh 與 tar。複製 `assets/node.example.json` 到部署目錄，依已核發的 external 節點填 Gateway、節點 ID、Project、工具、回呼端點及獨立可寫的 state_dir。由部署者注入 GATEWAY_NODE_TOKEN 和設定檔 token_env 指定的密鑰。單獨安裝 Skill 時，在宿主的 stdio MCP 設定使用 `/bin/sh`，參數依序為本 Skill 的 `scripts/worker.sh` 絕對路徑、`-config`、節點 JSON 絕對路徑。以外掛安裝時設定 CORGI_WORKER_CONFIG 為節點 JSON 絕對路徑即可。啟動器從隨附原始碼離線建置轉接器。
 

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -41,6 +42,10 @@ type Identity struct {
 // IdentityProvider returns an empty identity to defer to Gateway credentials.
 type IdentityProvider func(*http.Request) (Identity, error)
 
+// defaultDBMaxOpenConns sizes the pool for the capacity baseline: 4,000 idle
+// sessions plus request traffic on one instance.
+const defaultDBMaxOpenConns = 40
+
 type Config struct {
 	DatabaseURL       string
 	AdminToken        string
@@ -50,7 +55,21 @@ type Config struct {
 	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
+	// DBMaxOpenConns is GATEWAY_DB_MAX_OPEN_CONNS, the PostgreSQL pool size of
+	// one instance (default 40; range 4 to 500).
+	DBMaxOpenConns int
+	// Sessions tunes the outbound session transport; zero values use defaults.
+	Sessions SessionConfig
+	// ModelCallTimeout is GATEWAY_MODEL_CALL_TIMEOUT: the deadline of every model
+	// call, whatever the Provider kind. Zero means 300 seconds; the range is 10 to 3600 seconds.
+	ModelCallTimeout time.Duration
 }
+
+const (
+	defaultModelCallTimeout = 300 * time.Second
+	minModelCallTimeout     = 10 * time.Second
+	maxModelCallTimeout     = 3600 * time.Second
+)
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
 type AdminConfig struct {
@@ -67,6 +86,9 @@ type AdminConfig struct {
 }
 
 type Gateway struct {
+	// sessionExpireAt is the last unix-nano time a session request ran the
+	// lease expiry pass; see sessionExpireDue.
+	sessionExpireAt  atomic.Int64
 	db               *sql.DB
 	mux              *http.ServeMux
 	cipher           cipher.AEAD
@@ -85,12 +107,18 @@ type Gateway struct {
 	stop             context.CancelFunc
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
+	sessions         *sessionTransport
+	modelCallTimeout time.Duration
+	runCtx           context.Context
 
 	workbenchDispatch workbenchDispatchSource
 
 	agentResourcePolicyEnforcementEnabled bool
 	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
 }
+
+// defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
+const defaultLeaseTTL = 60 * time.Second
 
 //go:embed migrations/*.sql
 var migrations embed.FS
@@ -151,11 +179,23 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		cfg.HeartbeatInterval = 10 * time.Second
 	}
 	if cfg.LeaseTTL == 0 {
-		cfg.LeaseTTL = 3 * cfg.HeartbeatInterval
+		// D5: 60 seconds, so a 25 second long poll stays below LeaseTTL/2 - 5.
+		cfg.LeaseTTL = max(defaultLeaseTTL, 3*cfg.HeartbeatInterval)
+	}
+	// The long poll wait never exceeds 25 seconds.
+	if cfg.Sessions.PollWaitMax <= 0 || cfg.Sessions.PollWaitMax > defaultPollWaitMax {
+		cfg.Sessions.PollWaitMax = defaultPollWaitMax
 	}
 	if cfg.HeartbeatInterval < time.Second || cfg.LeaseTTL <= cfg.HeartbeatInterval ||
 		cfg.HeartbeatInterval%time.Second != 0 || cfg.LeaseTTL%time.Second != 0 {
 		return nil, fmt.Errorf("configure whole-second intervals with a lease longer than the heartbeat")
+	}
+	if cfg.ModelCallTimeout == 0 {
+		cfg.ModelCallTimeout = defaultModelCallTimeout
+	}
+	if cfg.ModelCallTimeout < minModelCallTimeout || cfg.ModelCallTimeout > maxModelCallTimeout ||
+		cfg.ModelCallTimeout%time.Second != 0 {
+		return nil, fmt.Errorf("configure a model call timeout of 10 to 3600 whole seconds")
 	}
 	a2a, err := newA2AAgent(cfg.A2A, cfg.EncryptionKey)
 	if err != nil {
@@ -174,7 +214,12 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(12)
+	maxConns := cfg.DBMaxOpenConns
+	if maxConns <= 0 {
+		maxConns = defaultDBMaxOpenConns
+	}
+	db.SetMaxOpenConns(maxConns)
+	db.SetMaxIdleConns(maxConns)
 	g := &Gateway{
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
@@ -182,12 +227,14 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,
-		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		modelCallTimeout:    cfg.ModelCallTimeout,
+		modelHTTP: &http.Client{Timeout: cfg.ModelCallTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
 		workbenchDispatch:                     workbenchDispatchOwners{},
 	}
+	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}
@@ -205,11 +252,15 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	}
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
-	g.stop = stop
-	g.background.Add(3)
+	g.stop, g.runCtx = stop, runCtx
+	g.background.Add(4)
 	go g.sweep(runCtx)
 	go g.runEvaluations(runCtx)
 	go g.refreshWorkbenchManagers(runCtx)
+	go g.sweepProviderCalls(runCtx)
+	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
+		return notifyTx(ctx, g.db, n, g.sessions.origin())
+	})
 	return g, nil
 }
 
@@ -219,28 +270,36 @@ func (g *Gateway) Handler() http.Handler { return g }
 func (g *Gateway) AdminBasePath() string { return g.adminBasePath }
 
 func (g *Gateway) Close() error {
+	g.sessions.Close()
 	g.stop()
 	g.background.Wait()
 	return g.db.Close()
 }
 
 func (g *Gateway) transaction(ctx context.Context) (*sql.Tx, time.Time, error) {
+	return g.beginTransaction(ctx, ctx.Value(lockFreeKey{}) == nil)
+}
+
+// beginTransaction opens a transaction; lock takes the global advisory lock.
+func (g *Gateway) beginTransaction(ctx context.Context, lock bool) (*sql.Tx, time.Time, error) {
 	tx, err := g.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, time.Time{}, err
 	}
 	// Serialize lease, quota, and authorization changes across Gateway processes.
-	var started time.Time
-	if g.metrics != nil {
-		started = time.Now()
-	}
-	_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
-	if g.metrics != nil {
-		g.metrics.observeLock(time.Since(started), err)
-	}
-	if err != nil {
-		tx.Rollback()
-		return nil, time.Time{}, err
+	if lock {
+		var started time.Time
+		if g.metrics != nil {
+			started = time.Now()
+		}
+		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(741409, 1)`)
+		if g.metrics != nil {
+			g.metrics.observeLock(time.Since(started), err)
+		}
+		if err != nil {
+			tx.Rollback()
+			return nil, time.Time{}, err
+		}
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {

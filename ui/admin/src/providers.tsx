@@ -2,9 +2,10 @@ import { useCallback, useMemo, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminRequest } from './api';
 import { AdminForm, DateTime, field, identifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
+import { ConnectionSummary, ProviderCredentials } from './outbound-sessions-view';
 import { DetailHeader } from './workbench-shell';
 import { providerAPI } from './workbench-api';
-import type { Provider, ProviderKind } from './workbench-api';
+import type { Provider, ProviderConnectionMode, ProviderKind } from './workbench-api';
 import { workbenchHref } from './workbench-auth';
 import type { WorkbenchScope } from './workbench-auth';
 
@@ -44,11 +45,12 @@ export function ProvidersPage({ request, scope, id, detail, creating, canReadCat
       grants.reload();
     }} disabled={providers.loading}>重新整理</Button>}>
       {providers.data.length ? <DataTable caption="Provider 清單">
-        <thead><tr><th scope="col">Provider</th><th scope="col">類型</th><th scope="col">狀態</th>
+        <thead><tr><th scope="col">Provider</th><th scope="col">類型</th><th scope="col">狀態</th><th scope="col">連線</th>
           <th scope="col">最近成功同步</th>{workspace && canGrant ? <th scope="col">Workspace 使用權</th> : null}</tr></thead>
         <tbody>{providers.data.map(provider => <tr key={provider.id}>
           <th scope="row"><a href={href(provider.id)}>{provider.name}</a><code className="admin-subline">{provider.id}</code></th>
           <td>{kinds[provider.kind] ?? provider.kind}</td><td><ProviderState provider={provider} /></td>
+          <td>{provider.connection_mode === 'outbound' ? <ConnectionSummary source={provider} /> : <span className="ag-hint">主動連線</span>}</td>
           <td>{provider.last_sync_success_at ? <DateTime value={provider.last_sync_success_at} /> : '尚未同步成功'}</td>
           {workspace && canGrant ? <td>{grants.data
             ? grants.data.some(grant => grant.provider_id === provider.id && grant.enabled) ? '已授權' : '未授權'
@@ -123,6 +125,7 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
   const readModels = useCallback((signal: AbortSignal) => api.models(provider.id, signal), [api, provider.id]);
   const models = useAdminRead(readModels);
   const action = useAdminAction();
+  const outbound = provider.connection_mode === 'outbound';
   const refresh = () => { reload(); models.reload(); };
   const sync = () => { void action.run(async () => {
     try { await api.sync(provider.id); } finally { refresh(); }
@@ -132,7 +135,9 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
       <dl className="workbench-facts">
         <div><dt>狀態</dt><dd><ProviderState provider={provider} /></dd></div>
         <div><dt>類型</dt><dd>{kinds[provider.kind] ?? provider.kind}</dd></div>
-        <div><dt>端點</dt><dd><code>{provider.endpoint}</code></dd></div>
+        <div><dt>連線模式</dt><dd>{provider.connection_mode === 'outbound' ? 'Outbound（服務主動連入）' : 'Inbound（Gateway 連出）'}</dd></div>
+        {outbound ? <div><dt>連線狀態</dt><dd><ConnectionSummary source={provider} /></dd></div>
+          : <div><dt>端點</dt><dd><code>{provider.endpoint}</code></dd></div>}
         <div><dt>憑證狀態</dt><dd>{provider.credential_configured ? '已設定' : '未設定'}</dd></div>
         <div><dt>設定版本</dt><dd>v{provider.version}</dd></div>
         <div><dt>同步結果</dt><dd>{syncLabels[provider.sync_status] ?? provider.sync_status}
@@ -145,7 +150,7 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
       </dl>
       {action.error ? <Notice message={action.error} /> : null}
       <div className="ag-actions">
-        {canConfigure ? <Button onClick={sync} disabled={action.busy}>{action.busy ? '處理中…' : '同步模型清冊'}</Button> : null}
+        {canConfigure && !outbound ? <Button onClick={sync} disabled={action.busy}>{action.busy ? '處理中…' : '同步模型清冊'}</Button> : null}
         <Button onClick={refresh}>重新整理</Button>
       </div>
       {editing && canConfigure ? <ProviderForm key={provider.version} api={api} provider={provider} onSaved={() => {
@@ -153,6 +158,9 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
         window.location.hash = viewHref;
       }} onCancel={() => { window.location.hash = viewHref; }} onConflict={reload} /> : null}
     </Panel>
+    {outbound && canConfigure ? <ProviderCredentials providerId={provider.id} api={{
+      issue: api.issueCredential, rotate: api.rotateCredential, revoke: api.revokeCredential,
+    }} /> : null}
     {grant ? <Panel title="Workspace 使用權">
       <p>Workspace <code>{grant.workspace}</code></p>
       <ReadFeedback resource={grant.read} label="Workspace 授權" />
@@ -188,32 +196,45 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
 function ProviderForm({ api, provider, onSaved, onCancel, onConflict }: {
   api: ProviderAPI; provider?: Provider; onSaved: (provider: Provider) => void; onCancel: () => void; onConflict?: () => void;
 }) {
+  const [kind, setKind] = useState<ProviderKind>(provider?.kind ?? 'openai_compatible');
+  const [mode, setMode] = useState<ProviderConnectionMode>(provider?.connection_mode ?? 'inbound');
+  const outbound = kind === 'mcp_manager' && mode === 'outbound';
   return <AdminForm title={provider ? 'Provider 設定' : 'Provider 基本資料'} submit="儲存 Provider"
     onCancel={onCancel} onConflictReload={onConflict} onSave={async (data, form) => {
       const credential = field(data, 'credential');
       const input = form.elements.namedItem('credential') as HTMLInputElement;
       input.value = '';
       const saved = await api.save(provider?.id ?? field(data, 'id'), {
-        kind: provider?.kind ?? field(data, 'kind') as ProviderKind,
-        name: field(data, 'name').trim(), endpoint: field(data, 'endpoint').trim(),
+        kind,
+        name: field(data, 'name').trim(), endpoint: outbound ? '' : field(data, 'endpoint').trim(),
+        ...(kind === 'mcp_manager' && (provider?.connection_mode || mode === 'outbound') ? { connection_mode: mode } : {}),
         enabled: data.has('enabled'), expected_version: provider?.version ?? 0,
-        credential: credential || (data.has('clear_credential') ? '' : undefined),
+        credential: outbound ? undefined : credential || (data.has('clear_credential') ? '' : undefined),
       });
       onSaved(saved);
     }}>
     {!provider ? <div className="admin-filter-bar">
       <TextField name="id" label="Provider ID" required {...identifier} />
-      <Field label="類型" required>{control => <select {...control} name="kind">
+      <Field label="類型" required>{control => <select {...control} name="kind" value={kind}
+        onChange={event => setKind(event.currentTarget.value as ProviderKind)}>
         {Object.entries(kinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>}</Field>
     </div> : null}
+    {kind === 'mcp_manager' ? <Field label="連線模式" required
+      hint={provider ? '連線模式建立後不可變更。' : 'Inbound：Gateway 連到端點同步清冊。Outbound：推論供應服務主動連入，不填端點。'}>
+      {control => <select {...control} name="connection_mode" value={mode} disabled={Boolean(provider)}
+        onChange={event => setMode(event.currentTarget.value as ProviderConnectionMode)}>
+        <option value="inbound">Inbound（Gateway 連出）</option><option value="outbound">Outbound（服務主動連入）</option>
+      </select>}</Field> : null}
     <div className="admin-filter-bar">
       <TextField label="名稱" name="name" defaultValue={provider?.name} required maxLength={256} />
-      <TextField label="端點" name="endpoint" type="url" required defaultValue={provider?.endpoint} />
+      {outbound ? null : <TextField label="端點" name="endpoint" type="url" required defaultValue={provider?.endpoint} />}
     </div>
+    {outbound ? <p className="ag-hint">Outbound Provider 不設端點與憑證欄位；儲存後於詳情頁核發 outbound 憑證。</p> : <>
     <TextField label="新憑證" name="credential" type="password" autoComplete="new-password"
       hint={provider ? '端點未變更時，留空會保留目前憑證。變更端點時可同時提供新憑證。' : undefined} />
     {provider?.credential_configured ? <label className="admin-check"><input type="checkbox" name="clear_credential" />清除已設定的憑證</label> : null}
+    </>}
     <label className="admin-check"><input type="checkbox" name="enabled" defaultChecked={provider?.enabled ?? true} />啟用 Provider</label>
   </AdminForm>;
 }

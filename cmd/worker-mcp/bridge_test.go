@@ -446,6 +446,8 @@ type fixture struct {
 	toolStarted                                                           chan struct{}
 	stored, finishBody, final                                             string
 	resources                                                             *fixtureResources
+	seatPool                                                              string // the seat named by the last claim
+	seatSlot                                                              int
 }
 
 func (f *fixture) change(fn func()) {
@@ -520,6 +522,8 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		f.cancelReason = "lease_expired"
 	}
 	switch r.URL.Path {
+	case nodePath + "/sessions": // a Gateway without node sessions
+		return response(404, nil), nil
 	case nodePath + "/register":
 		var body struct {
 			Kind      string          `json:"kind"`
@@ -528,7 +532,7 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 			Resources json.RawMessage `json:"agent_resource_capabilities"`
 		}
 		f.decode(r, &body)
-		if body.Kind != "worker" || body.Route != "external" || !body.Draining || body.Resources != nil {
+		if body.Kind != "worker" && body.Kind != "manager" || body.Route != "external" || !body.Draining || body.Resources != nil {
 			f.t.Errorf("invalid register request %+v", body)
 		}
 		if f.resources != nil {
@@ -573,9 +577,14 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		}
 		return f.beatResponse(), nil
 	case nodePath + "/claim":
-		var body map[string]string
+		var body struct {
+			RequestID  string `json:"request_id"`
+			WorkerPool string `json:"worker_pool"`
+			WorkerSlot int    `json:"worker_slot"`
+		}
 		f.decode(r, &body)
-		return f.claim(body["request_id"])
+		f.seatPool, f.seatSlot = body.WorkerPool, body.WorkerSlot
+		return f.claim(body.RequestID)
 	case nodePath + "/attempts/attempt-test/tool-grants":
 		f.grants++
 		var body struct {
