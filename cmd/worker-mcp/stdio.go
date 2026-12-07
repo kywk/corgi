@@ -110,8 +110,13 @@ var (
 	integerID      = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 )
 
+// toolHost answers the MCP tool calls: the bridge itself, or the daemon's view of one attempt.
+type toolHost interface {
+	invoke(ctx context.Context, name string, raw json.RawMessage) (any, fault)
+}
+
 type stdioServer struct {
-	bridge *bridge
+	bridge toolHost
 	ctx    context.Context
 	cancel context.CancelFunc
 	output *json.Encoder
@@ -124,7 +129,7 @@ type stdioServer struct {
 	writeFailed   bool
 }
 
-func serveStdio(parent context.Context, input io.ReadCloser, output io.Writer, b *bridge) fault {
+func serveStdio(parent context.Context, input io.ReadCloser, output io.Writer, b toolHost) fault {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { input.Close() })
@@ -132,10 +137,20 @@ func serveStdio(parent context.Context, input io.ReadCloser, output io.Writer, b
 	s := &stdioServer{bridge: b, ctx: ctx, cancel: cancel, output: json.NewEncoder(output), pending: make(map[string]context.CancelFunc)}
 	scanner := bufio.NewScanner(input)
 	scanner.Buffer(make([]byte, 4096), maxHTTPBody)
-	for ctx.Err() == nil && scanner.Scan() {
-		s.receive(scanner.Bytes())
+	// A blocked read on a process's stdin is not interrupted by closing it, so the
+	// reader runs on its own goroutine and cancellation does not wait for it.
+	scanned := make(chan bool, 1)
+	go func() {
+		for ctx.Err() == nil && scanner.Scan() {
+			s.receive(scanner.Bytes())
+		}
+		scanned <- scanner.Err() != nil && ctx.Err() == nil
+	}()
+	var readFailed bool
+	select {
+	case readFailed = <-scanned:
+	case <-ctx.Done():
 	}
-	readFailed := scanner.Err() != nil && ctx.Err() == nil
 	cancel()
 	s.running.Wait()
 	if readFailed || s.writeFailed {

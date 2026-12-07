@@ -276,3 +276,27 @@ func TestSupersededSessionStopsClaimingWithoutReopening(t *testing.T) {
 		t.Fatal("claimed after being superseded")
 	}
 }
+
+func TestStdioProcessEndsWhenSuperseded(t *testing.T) {
+	f := &fixture{t: t, queued: true}
+	g, cfg := newSessionGateway(t, f)
+	cfg.StateDir = shortDir(t)
+	inReader, inWriter := io.Pipe()
+	defer inWriter.Close()
+	done := make(chan fault, 1)
+	go func() { done <- runStdio(context.Background(), cfg, inReader, io.Discard) }()
+	send := func(line string) { _, _ = io.WriteString(inWriter, line+"\n") }
+	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`)
+	send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	send(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"corgi_worker_check_in","arguments":{}}}`)
+	g.wait(t, "the stream", func() bool { return g.frames > 0 })
+	g.change(func() { g.closeCode = 4009 })
+	select {
+	case code := <-done:
+		if code != "session_superseded" {
+			t.Fatalf("exit reason %q", code)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("stdio process kept running after being superseded")
+	}
+}

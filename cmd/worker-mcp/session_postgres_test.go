@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -364,7 +365,18 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		second.call(checkInName, `{}`).wantValue(t, "status", "ready")
 		time.Sleep(2 * time.Second)
 		g.submit("twin")
-		first.call(claimName, `{}`).wantCode(t, invalidState)
+		// The superseded process stops claiming and ends instead of staying half alive.
+		exited := make(chan error, 1)
+		go func() { exited <- first.cmd.Wait() }()
+		select {
+		case err := <-exited:
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+				t.Fatalf("superseded process exit = %v, want status 1", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("superseded process kept running")
+		}
 		second.call(claimName, `{}`).wantValue(t, "status", "assigned")
 		if g.count("GET stream") != streams+2 {
 			t.Fatalf("superseded process reconnected: %d streams", g.count("GET stream")-streams)

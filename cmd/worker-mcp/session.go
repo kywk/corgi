@@ -64,7 +64,8 @@ type sessionBeat struct {
 type sessionState struct {
 	Type string `json:"type"`
 	nodeBeat
-	LeaseTTL int64 `json:"lease_ttl_seconds"`
+	LeaseTTL      int64 `json:"lease_ttl_seconds"`
+	WorkAvailable bool  `json:"work_available"`
 }
 
 // sessionEnd is why a link stopped for good.

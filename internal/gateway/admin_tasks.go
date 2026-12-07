@@ -183,7 +183,7 @@ const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
-	a.agent_resource_load_receipt` + taskOperationsColumns + `
+	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_model,t.agent_snapshot->'external_models'` + taskOperationsColumns + `
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins
@@ -197,11 +197,13 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var attemptID, nodeID *string
 	var version *int64
 	var expiry, dispatchedAt *time.Time
-	var resources, policy, loadReceipt []byte
+	var resources, policy, loadReceipt, externalModels []byte
+	var worker AttemptWorker
 	var workbenchProject, workbenchWorkspace, targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
 		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
+		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerModel, &externalModels,
 		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)
 	if err != nil {
@@ -216,13 +218,18 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}
 	}
 	if attemptID != nil {
-		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC()}
+		t.Attempt = &AttemptLease{ID: *attemptID, NodeID: *nodeID, LeaseVersion: *version, ExpiresAt: expiry.UTC(), AttemptWorker: &worker}
 		if dispatchedAt != nil {
 			delivery, err := agentResourceDeliveryView(*attemptID, *nodeID, *dispatchedAt, loadReceipt)
 			if err != nil {
 				return t, err
 			}
 			t.AgentResourceDelivery = &delivery
+		}
+	}
+	if externalModels != nil {
+		if err := json.Unmarshal(externalModels, &t.externalModels); err != nil {
+			return t, err
 		}
 	}
 	if resources != nil {

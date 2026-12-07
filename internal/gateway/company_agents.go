@@ -42,6 +42,8 @@ type companyAgentConfig struct {
 	Skills        []string                `json:"skills"`
 	Pricing       AgentPricing            `json:"pricing"`
 	Resources     *agentresources.Catalog `json:"agent_resources,omitempty"`
+	// Models an external agent accepts; empty means any worker pool.
+	ExternalModels []string `json:"external_models,omitempty"`
 }
 
 type CompanyAgentSummary struct {
@@ -63,6 +65,7 @@ type CompanyAgentSnapshot struct {
 	DomainInstructions    string                         `json:"domain_instructions"`
 	Skills                []string                       `json:"skills"`
 	Pricing               AgentPricing                   `json:"pricing"`
+	ExternalModels        []string                       `json:"external_models,omitempty"`
 	Resources             *agentresources.Manifest       `json:"agent_resources,omitempty"`
 	ResourcePolicy        *agentresources.PolicySnapshot `json:"agent_resource_policy,omitempty"`
 	WorkbenchResourcePins []agentresources.Ref           `json:"workbench_resource_pins,omitempty"`
@@ -238,7 +241,16 @@ func (a *CompanyAgent) normalize() error {
 	if !a.Pricing.valid() {
 		return invalid("Invalid company agent pricing")
 	}
+	if len(a.ExternalModels) > maxAgentExternalModels || len(a.ExternalModels) != 0 && a.ModelRoute != routeExternal {
+		return invalid("external_models requires the external route and at most 16 identifiers")
+	}
 	var err error
+	if a.ExternalModels, err = ids(a.ExternalModels); err != nil {
+		return err
+	}
+	if len(a.ExternalModels) == 0 {
+		a.ExternalModels = nil
+	}
 	if a.Tools, err = ids(a.Tools); err != nil {
 		return err
 	}
@@ -247,20 +259,38 @@ func (a *CompanyAgent) normalize() error {
 }
 
 const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.model_id,a.model_route,a.model_requests,
-	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,
+	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,a.external_models,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.project_id='' AND r.workspace_id='' AND r.agent_id=a.id),0)`
 
 func (a *CompanyAgent) scanFields() []any {
 	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
 		pq.Array(&a.Tools), &a.Harness, pq.Array(&a.Skills), &a.Pricing.Kind, &a.Pricing.AmountMinor, &a.Pricing.Currency,
-		agentResourceColumn[agentresources.Catalog]{&a.Resources}, &a.Revision}
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}, pq.Array(&a.ExternalModels), &a.Revision}
 }
 
 func (a CompanyAgent) values() []any {
 	return []any{a.ID, a.Name, a.Enabled, a.Capability, a.ModelID, a.ModelRoute, a.ModelRequests,
 		pq.Array(a.Tools), a.Harness, pq.Array(a.Skills), a.Pricing.Kind, a.Pricing.AmountMinor, a.Pricing.Currency,
-		agentResourceColumn[agentresources.Catalog]{&a.Resources}}
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}, pq.Array(a.ExternalModels)}
+}
+
+// inheritExternalModels keeps the current value when a replacement omits the
+// field, so a client that does not know it cannot lift the restriction. A route
+// that is no longer external drops it; null or [] clears it.
+func (a *CompanyAgent) inheritExternalModels(raw json.RawMessage, current []string) error {
+	if raw == nil {
+		a.ExternalModels = nil
+		if a.ModelRoute == routeExternal {
+			a.ExternalModels = slices.Clone(current)
+		}
+		return nil
+	}
+	a.ExternalModels = nil
+	if err := json.Unmarshal(raw, &a.ExternalModels); err != nil {
+		return invalid("external_models must be an array of identifiers")
+	}
+	return nil
 }
 
 func scanCompanyAgent(row scanner) (CompanyAgent, error) {
@@ -339,8 +369,8 @@ func createCompanyAgent(op *operation) (reply, error) {
 
 func (op *operation) insertCompanyAgent(a CompanyAgent) error {
 	result, err := op.exec(`INSERT INTO gateway_company_agents
-		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency,agent_resources)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (id) DO NOTHING`, a.values()...)
+		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency,agent_resources,external_models)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::text[],'{}')) ON CONFLICT (id) DO NOTHING`, a.values()...)
 	if err != nil {
 		return err
 	}
@@ -379,12 +409,17 @@ func updateCompanyAgent(op *operation) (reply, error) {
 		companyAgentConfig
 		Pricing   *AgentPricing   `json:"pricing"`
 		Resources json.RawMessage `json:"agent_resources"`
+
+		ExternalModels json.RawMessage `json:"external_models"`
 	}{companyAgentConfig: before.companyAgentConfig}
 	body.Tools, body.Skills = slices.Clone(before.Tools), slices.Clone(before.Skills)
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	a.companyAgentConfig = body.companyAgentConfig
+	if err := a.inheritExternalModels(body.ExternalModels, before.ExternalModels); err != nil {
+		return reply{}, err
+	}
 	a.Resources, err = decodeCatalogResources(body.Resources, before.Resources, "/agent_resources")
 	if err != nil {
 		return reply{}, err
@@ -422,7 +457,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	}
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
 		name=$2,enabled=$3,capability=$4,model_id=$5,model_route=$6,model_requests=$7,tools=$8,harness=$9,
-		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
+		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,external_models=COALESCE($15::text[],'{}'),deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
 		return err
 	}
 	if !subset(previousSkills, a.Skills) {

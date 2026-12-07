@@ -166,6 +166,7 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 	g.metrics.writeProcessMetrics(&out)
 	g.sessions.metrics.write(&out)
+	g.writeWorkerPoolMetrics(ctx, &out)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(out.Bytes())

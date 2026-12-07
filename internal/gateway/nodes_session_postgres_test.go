@@ -656,7 +656,7 @@ func TestPostgresNodeSessionMigrationRerun(t *testing.T) {
 func TestSessionHeartbeatBody(t *testing.T) {
 	clean, leases, err := sessionHeartbeatBody(json.RawMessage(
 		`{"type":"heartbeat","seq":3,"wait_seconds":5,"worker_pools":[{"pool_id":"a"}],"draining":true,"leases":[{"attempt_id":"a1","lease_version":2}]}`))
-	if err != nil || bytes.Contains(clean, []byte("seq")) || bytes.Contains(clean, []byte("worker_pools")) || !bytes.Contains(clean, []byte("draining")) ||
+	if err != nil || bytes.Contains(clean, []byte("seq")) || !bytes.Contains(clean, []byte("worker_pools")) || !bytes.Contains(clean, []byte("draining")) ||
 		len(leases) != 1 || leases[0] != (leaseReference{AttemptID: "a1", LeaseVersion: 2}) {
 		t.Fatalf("clean = %s %v %v", clean, leases, err)
 	}
