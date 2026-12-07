@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/runtime"
+
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -298,5 +300,40 @@ func TestStdioProcessEndsWhenSuperseded(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("stdio process kept running after being superseded")
+	}
+}
+
+func TestBackoffCapDependsOnHeldLease(t *testing.T) {
+	var held bool
+	link := newSessionLink(gatewayClient{}, sessionTuning{backoffUnit: time.Second}, time.Second, func() (sessionBeat, bool) {
+		if held {
+			return sessionBeat{Leases: []runtime.Lease{{AttemptID: "a", LeaseVersion: 1}}}, true
+		}
+		return sessionBeat{}, true
+	}, nil)
+	link.failures = 10 // far past 2^n reaching either cap
+	for i := 0; i < 200; i++ {
+		held = true
+		if d := link.backoffDelay(0); d > 2*time.Second {
+			t.Fatalf("held backoff %s exceeds 2s", d)
+		}
+		if d := link.backoffDelay(30 * time.Second); d != 2*time.Second {
+			t.Fatalf("held Retry-After %s, want capped to 2s", d)
+		}
+	}
+	held = false
+	longest := time.Duration(0)
+	for i := 0; i < 400; i++ {
+		d := link.backoffDelay(0)
+		if d > 30*time.Second {
+			t.Fatalf("idle backoff %s exceeds 30s", d)
+		}
+		longest = max(longest, d)
+	}
+	if longest <= 2*time.Second {
+		t.Fatalf("idle backoff never exceeded 2s (%s)", longest)
+	}
+	if d := link.backoffDelay(10 * time.Second); d < 10*time.Second || d > 30*time.Second {
+		t.Fatalf("idle Retry-After %s, want within [10s, 30s]", d)
 	}
 }
