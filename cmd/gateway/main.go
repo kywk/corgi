@@ -58,6 +58,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	sessions, err := sessionSettings(os.Getenv)
+	if err != nil {
+		return err
+	}
 	openGateway := gateway.OpenWithAdmin
 	if monitor != nil {
 		openGateway = gateway.OpenWithMetrics
@@ -65,6 +69,7 @@ func run() error {
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
+		Sessions: sessions,
 	}, admin)
 	if err != nil {
 		return err

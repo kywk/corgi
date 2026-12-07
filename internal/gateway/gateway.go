@@ -50,6 +50,8 @@ type Config struct {
 	A2A               *A2AConfig
 	HeartbeatInterval time.Duration
 	LeaseTTL          time.Duration
+	// Sessions tunes the outbound session transport; zero values use defaults.
+	Sessions SessionConfig
 }
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
@@ -85,6 +87,7 @@ type Gateway struct {
 	stop             context.CancelFunc
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
+	sessions         *sessionTransport
 
 	workbenchDispatch workbenchDispatchSource
 
@@ -188,6 +191,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
 		workbenchDispatch:                     workbenchDispatchOwners{},
 	}
+	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}
@@ -210,6 +214,9 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	go g.sweep(runCtx)
 	go g.runEvaluations(runCtx)
 	go g.refreshWorkbenchManagers(runCtx)
+	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
+		return notifyTx(ctx, g.db, n, g.sessions.origin())
+	})
 	return g, nil
 }
 
@@ -219,6 +226,7 @@ func (g *Gateway) Handler() http.Handler { return g }
 func (g *Gateway) AdminBasePath() string { return g.adminBasePath }
 
 func (g *Gateway) Close() error {
+	g.sessions.Close()
 	g.stop()
 	g.background.Wait()
 	return g.db.Close()
