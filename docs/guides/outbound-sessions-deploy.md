@@ -71,8 +71,8 @@
 
 1. 先停新版 Gateway，在同一位址以前一版二進位啟動（資料庫不需回復；新增資料表與欄位舊版不讀取）。確認 `/healthz` 正常。
 2. 客戶端對舊版開 session 回 `404 not_found`，**新啟動**的客戶端會自動退回 `/heartbeat` 舊協定：`cmd/node` 持續在線，`worker-mcp` 照常 check_in、claim、finish。
-3. **已在執行的 `cmd/node` 不會自行退回**：重連遇 `404` 會持續重試（已回報 PM，見 HANDOFF-os12 缺陷 2），退回後須**重啟 `cmd/node`**，否則約 90 秒後在舊版顯示 offline。`worker-mcp` 的單件 stdio 工作階段每件重新啟動，不受影響。
-4. 切回新版時，舊協定的 `cmd/node` 不會自行升級，須重啟才會恢復 session（epoch 遞增）；新啟動的 `worker-mcp` 直接使用 session。
+3. 已在執行的 `cmd/node` 重連遇 `404` 也會退回舊協定（整合分支 dac0867 修正；實測約 31 秒內改用 `/heartbeat`，不需重啟）。早於 dac0867 的客戶端須重啟才會退回。
+4. 切回新版後，客戶端自動恢復 session（實測 0.3 秒，epoch 遞增）；新啟動的 `worker-mcp` 直接使用 session。
 5. 以 `integration/outbound-sessions/rollback.sh` 重跑演練（建置前一版、同一隔離資料庫來回切換）。
 
 ## 五、驗收與觀測
