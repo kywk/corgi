@@ -18,6 +18,7 @@ BASE = Path(__file__).resolve().parent
 STATE = Path(os.environ.get("STEM_STATE_DIR", Path.home() / ".local/share/corgi-stem-demo"))
 KEY = (STATE / "project.key").read_text().strip()
 GATEWAY = os.environ["GATEWAY_URL"].rstrip("/")
+AGENT_ID = os.environ.get("STEM_AGENT_ID", "stem-demo-tutor")
 TLS = ssl.create_default_context(cafile=os.environ.get("GATEWAY_CA_FILE"))
 PORT = int(os.environ.get("PORT", "8787"))
 ORIGIN = os.environ.get("STEM_ORIGIN", f"http://127.0.0.1:{PORT}")
@@ -86,7 +87,8 @@ class Classroom(BaseHTTPRequestHandler):
 
     def do_POST(self):
         result = re.fullmatch(r"/worker-results/(attempt-[A-Za-z0-9_-]+)", self.path)
-        if result:
+        external = self.path == "/worker-results"
+        if result or external:
             if not RESULT_TOKEN or not hmac.compare_digest(self.headers.get("Authorization", ""), "Bearer " + RESULT_TOKEN):
                 return self.reply(403, {})
             try:
@@ -95,11 +97,20 @@ class Classroom(BaseHTTPRequestHandler):
                     raise ValueError()
                 body = self.rfile.read(size)
                 value = json.loads(body)
+                if external:
+                    attempt = value.get("attempt_id")
+                    if (value.get("project_id") != "stem-demo" or value.get("workspace_id") != "classroom"
+                            or not isinstance(attempt, str) or not re.fullmatch(r"attempt-[A-Za-z0-9_-]+", attempt)):
+                        return self.reply(400, {})
+                    value = {"answer": value.get("output")}
+                    body = json.dumps(value, ensure_ascii=False).encode()
+                else:
+                    attempt = result[1]
                 if not isinstance(value.get("answer"), str):
                     raise ValueError()
             except (ValueError, AttributeError):
                 return self.reply(400, {})
-            dest = STATE / "results" / (result[1] + ".json")
+            dest = STATE / "results" / (attempt + ".json")
             with tempfile.NamedTemporaryFile(dir=dest.parent) as tmp:
                 tmp.write(body)
                 tmp.flush()
@@ -108,7 +119,7 @@ class Classroom(BaseHTTPRequestHandler):
                 except FileExistsError:
                     if dest.read_bytes() != body:
                         return self.reply(409, {})
-            return self.reply(200, {})
+            return self.reply(200, {"result_ref": "stem-results/" + dest.name} if external else {})
         if self.path != "/api/tasks":
             return self.reply(404, {})
         if self.headers.get("Origin") != ORIGIN or self.headers.get_content_type() != "application/json":
@@ -124,7 +135,7 @@ class Classroom(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self.reply(400, {"error": "請輸入 1 到 300 字的題目"})
         try:
-            task = self.gateway("/tasks", {"workspace_id": "classroom", "agent_id": "stem-demo-tutor",
+            task = self.gateway("/tasks", {"workspace_id": "classroom", "agent_id": AGENT_ID,
                                   "input": {"question": q.strip()}, "idempotency_key": key})
             self.reply(202, {"task_id": task["task_id"]})
         except (OSError, URLError):

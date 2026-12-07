@@ -15,6 +15,12 @@ python3 examples/stem-demo/site/server.py
 
 開啟 http://127.0.0.1:8787 。後端讀取 STEM_STATE_DIR/project.key 與 results 子目錄。網站重啟後會產生新的訪客 Cookie 簽章金鑰。模型推論需要工作站可連到供應商；Gateway 可以部署於內網。
 
+## 使用外部 Worker 作答
+
+將外部 Agent 分配給 `stem-demo/classroom`，並設定教室服務的 `STEM_AGENT_ID` 為該 Agent ID。預設值為 `stem-demo-tutor`。
+
+將 Worker 的 `result_url` 指向教室的 `/worker-results`，並在 `STEM_STATE_DIR/result.key` 與 Worker 回呼設定使用同一組權杖。回呼的 `output` 使用字串，教室保存答案並傳回 `result_ref`。原訪客可於任務成功後讀回答案。
+
 ## 建立新環境
 
 1. 平台建立 stem-demo Project 與 classroom Workspace。Project limits 和 policy 都允許 classroom、能力 stem.demo.qa、資源池 stem-demo-pool、模型 stem-tutor；併行上限 1，模型請求預算依部署者配置。

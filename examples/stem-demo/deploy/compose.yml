@@ -6,6 +6,7 @@ services:
     environment:
       STEM_STATE_DIR: /state
       STEM_BIND: 0.0.0.0
+      STEM_AGENT_ID: ${STEM_AGENT_ID:-stem-demo-tutor}
       STEM_ORIGIN: ${STEM_ORIGIN:?set STEM_ORIGIN}
       STEM_COOKIE_PATH: /classroom/
       GATEWAY_URL: ${GATEWAY_URL:?set GATEWAY_URL}
