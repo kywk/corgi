@@ -28,6 +28,7 @@ const (
 	sessionDialTimeout  = 10 * time.Second
 	sessionWriteTimeout = 10 * time.Second
 	sessionCloseTimeout = 2 * time.Second
+	holdingBackoffCap   = 2 // seconds, while the node holds an unfinished attempt
 	wsBreakLimit        = 3
 	wsBreakWindow       = 5 * time.Minute
 	defaultPollWait     = 25
@@ -201,15 +202,25 @@ func (l *sessionLink) serve(ctx context.Context, opened sessionOpened) stepKind 
 	return stepStopped
 }
 
-// backoff waits random(0, min(30, 2^n)) seconds, or longer when asked to.
+// backoff waits random(0, min(30, 2^n)) seconds. While an attempt is held the
+// cap is 2 seconds, Retry-After included, so a lease outlives a short outage.
 func (l *sessionLink) backoff(ctx context.Context, atLeast time.Duration) {
-	limit := min(30, 1<<min(l.failures, 5))
+	delay := l.backoffDelay(atLeast)
 	l.failures++
-	delay := max(time.Duration(rand.Float64()*float64(limit)*float64(l.tuning.backoffUnit)), atLeast)
 	select {
 	case <-ctx.Done():
 	case <-time.After(delay):
 	}
+}
+
+func (l *sessionLink) backoffDelay(atLeast time.Duration) time.Duration {
+	ceiling := 30
+	if beat, ok := l.beat(); ok && len(beat.Leases) > 0 {
+		ceiling = holdingBackoffCap
+		atLeast = min(atLeast, holdingBackoffCap*l.tuning.backoffUnit)
+	}
+	limit := min(ceiling, 1<<min(l.failures, 5))
+	return max(time.Duration(rand.Float64()*float64(limit)*float64(l.tuning.backoffUnit)), atLeast)
 }
 
 func retryAfter(status int, headers http.Header, unit time.Duration) time.Duration {

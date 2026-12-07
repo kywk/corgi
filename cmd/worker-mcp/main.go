@@ -52,8 +52,8 @@ func runServeFile(ctx context.Context, path string) fault {
 
 func run(ctx context.Context, path string) fault {
 	cfg, ok := loadConfig(path, os.Getenv)
-	if !ok {
-		return "invalid_configuration"
+	if !ok || cfg.Kind != "worker" {
+		return "invalid_configuration" // the single-attempt stdio mode is Worker mode only
 	}
 	return runStdio(ctx, cfg, os.Stdin, os.Stdout)
 }

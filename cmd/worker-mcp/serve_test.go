@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -301,3 +303,85 @@ func TestAttachForwardsStdio(t *testing.T) {
 type echoHost struct{}
 
 func (echoHost) invoke(context.Context, string, json.RawMessage) (any, fault) { return nil, "" }
+
+func TestManagerConfigShapeAndSeatCounts(t *testing.T) {
+	f := &fixture{t: t}
+	good := func() config {
+		cfg := testConfig(t, f, false)
+		cfg.Kind, cfg.Capacity = "manager", 5
+		host := hostConfig{Type: "claude_code", Command: []string{"x"}, WorkingDir: "/tmp", EnvAllowlist: []string{"PATH"}}
+		cfg.WorkerPools = []poolConfig{{PoolID: "claude", Model: "m1", Capacity: 3, Host: host}, {PoolID: "codex", Model: "m2", Capacity: 2, Host: host}}
+		return cfg
+	}
+	cfg := good()
+	if !cfg.validShape() || !cfg.preparePools() {
+		t.Fatal("valid Manager configuration rejected")
+	}
+	for name, edit := range map[string]func(*config){
+		"seats above node capacity": func(c *config) { c.WorkerPools[0].Capacity = 4 },
+		"duplicate group":           func(c *config) { c.WorkerPools[1].PoolID = "claude" },
+		"no groups":                 func(c *config) { c.WorkerPools = nil },
+		"capacity above 64":         func(c *config) { c.Capacity = 65 },
+		"zero seats":                func(c *config) { c.WorkerPools[1].Capacity = 0 },
+		"seventeen groups": func(c *config) {
+			c.Capacity = 64
+			c.WorkerPools = nil
+			for i := 0; i < 17; i++ {
+				c.WorkerPools = append(c.WorkerPools, poolConfig{PoolID: "g" + strconv.Itoa(i), Capacity: 1, Host: hostConfig{Command: []string{"x"}, WorkingDir: "/tmp"}})
+			}
+		},
+	} {
+		cfg := good()
+		edit(&cfg)
+		if cfg.validShape() && cfg.preparePools() {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	worker := testConfig(t, f, false)
+	worker.WorkerPools = []poolConfig{{PoolID: "a", Capacity: 1, Host: hostConfig{Command: []string{"x"}, WorkingDir: "/tmp"}}}
+	worker.WorkerPools = append(worker.WorkerPools, poolConfig{PoolID: "b", Capacity: 1, Host: hostConfig{Command: []string{"x"}, WorkingDir: "/tmp"}})
+	if worker.preparePools() {
+		t.Error("Worker mode accepted two groups")
+	}
+}
+
+func TestClaimNamesSeatAndRegisterDeclaresGroups(t *testing.T) {
+	var claim, register map[string]any
+	server := &captureGateway{handle: func(path string, body map[string]any) (int, any) {
+		switch {
+		case strings.HasSuffix(path, "/claim"):
+			claim = body
+			return 409, map[string]any{"error": map[string]string{"code": "capacity_exhausted", "message": "x"}}
+		default:
+			register = body
+			return 200, map[string]any{}
+		}
+	}}
+	g := gatewayClient{client: &http.Client{Transport: server}, baseURL: "http://gateway.test/v1", nodePath: "/nodes/n", token: "t"}
+	if _, code := g.claim(context.Background(), "claim-1", "claude", 2); code != capacityExhausted {
+		t.Fatalf("claim fault = %q", code)
+	}
+	if claim["worker_pool"] != "claude" || claim["worker_slot"] != float64(2) || claim["request_id"] != "claim-1" {
+		t.Fatalf("claim body %v", claim)
+	}
+	_, _ = g.claim(context.Background(), "claim-2", "", 0)
+	if _, ok := claim["worker_pool"]; ok || claim["worker_slot"] != nil {
+		t.Fatalf("legacy claim named a seat: %v", claim)
+	}
+	_, _ = g.register(context.Background(), "manager", []string{"c"}, []wirePool{{PoolID: "claude", HostType: "claude_code", Model: "m", Capacity: 3}})
+	pools, _ := register["worker_pools"].([]any)
+	if register["kind"] != "manager" || len(pools) != 1 || pools[0].(map[string]any)["capacity"] != float64(3) {
+		t.Fatalf("register body %v", register)
+	}
+}
+
+type captureGateway struct {
+	handle func(path string, body map[string]any) (int, any)
+}
+
+func (c *captureGateway) RoundTrip(r *http.Request) (*http.Response, error) {
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	status, value := c.handle(r.URL.Path, body)
+	return response(status, value), nil
+}

@@ -104,7 +104,7 @@ func newLiveGateway(t *testing.T) *liveGateway {
 	}
 
 	policy := map[string]any{"workspace_ids": []string{"qa"}, "capabilities": []string{"notes.summarize"},
-		"resource_pools": []string{"local"}, "model_ids": []string{"m"}, "max_concurrency": 4, "model_request_budget": 20}
+		"resource_pools": []string{"local"}, "model_ids": []string{"m"}, "max_concurrency": 10, "model_request_budget": 20}
 	g.api(201, "POST", "/v1/admin/projects", g.admin, map[string]any{"id": "alpha", "name": "alpha", "limits": policy, "policy": policy})
 	g.api(200, "PUT", "/v1/admin/projects/alpha/workspaces/qa", g.admin, map[string]any{"name": "qa", "enabled": true})
 	g.api(201, "POST", "/v1/admin/company-agents", g.admin, map[string]any{"id": "summary", "name": "summary", "enabled": true,
