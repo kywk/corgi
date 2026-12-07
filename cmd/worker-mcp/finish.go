@@ -74,7 +74,7 @@ func (b *bridge) settlePrevious(ctx context.Context, remoteHeld bool) fault {
 		}
 		return ""
 	}
-	if b.state.Offered && f == nil || b.state.toolUnconfirmed() {
+	if b.state.Offered && f == nil && !b.state.Stopped || b.state.toolUnconfirmed() {
 		return reclaimPending
 	}
 	if f != nil && (f.Status == "cancelled" || !f.Rejected && b.active() || b.canReplayFinish()) {
@@ -116,6 +116,10 @@ func (b *bridge) finish(ctx context.Context, id, status, output string) (any, fa
 	defer b.mu.Unlock()
 	if code := b.ownedAttempt(id); code != "" {
 		return nil, code
+	}
+	if b.softStop != "" && status == "cancelled" && b.state.Finish == nil {
+		// A daemon-side limit ended the work: report it as a failure, not a user cancellation.
+		status = "failed"
 	}
 	wanted := finishRecord{Status: status, Output: output}
 	if status == "succeeded" {

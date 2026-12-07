@@ -1,0 +1,18 @@
+# 使用者層級：~/.config/systemd/user/corgi-worker.service
+# 啟用：systemctl --user enable --now corgi-worker
+# 停止：systemctl --user disable --now corgi-worker
+# 憑證放在 node.env（權限 0600），不寫進本檔。
+[Unit]
+Description=Corgi worker daemon
+After=network-online.target
+
+[Service]
+ExecStart=/bin/sh /absolute/path/to/corgi/plugins/worker/templates/run-serve.sh
+Restart=always
+RestartSec=10
+# 只終止 serve；宿主程序群組由 serve 自己回收，重啟時再對帳。
+KillMode=process
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

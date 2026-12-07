@@ -1,0 +1,43 @@
+{
+  "gateway_url": "https://gateway.example.internal/corgi",
+  "node_id": "notes-agent",
+  "kind": "worker",
+  "model_route": "external",
+  "capacity": 1,
+  "capabilities": ["notes.summarize"],
+  "state_dir": "/absolute/path/to/worker-state",
+  "worker_pools": [
+    {
+      "pool_id": "claude",
+      "capacity": 1,
+      "host": {
+        "type": "claude_code",
+        "command": ["claude", "-p", "--model", "sonnet", "--plugin-dir", "/absolute/path/to/corgi/plugins/worker", "使用 corgi-worker Skill 處理一件 Corgi 任務"],
+        "working_dir": "/absolute/path/to/worker-work",
+        "env_allowlist": ["PATH", "HOME", "ANTHROPIC_API_KEY"],
+        "max_runtime_seconds": 3600,
+        "stop_grace_seconds": 30
+      }
+    }
+  ],
+  "tools": [
+    {
+      "id": "notes.read",
+      "name": "read_note",
+      "description": "讀取一則筆記",
+      "parameters": {
+        "type": "object",
+        "properties": {"note_id": {"type": "string"}},
+        "required": ["note_id"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "projects": {
+    "notes-project": {
+      "result_url": "https://notes.example.internal/results",
+      "tool_urls": {"notes.read": "https://notes.example.internal/tools/read"},
+      "token_env": "NOTES_CALLBACK_TOKEN"
+    }
+  }
+}

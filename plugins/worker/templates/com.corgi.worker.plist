@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- 使用者層級 LaunchAgent：~/Library/LaunchAgents/com.corgi.worker.plist
+     載入：launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.corgi.worker.plist
+     停止：launchctl bootout gui/$(id -u)/com.corgi.worker
+     憑證放在 node.env（權限 0600），由 run-serve.sh 載入，不寫進本檔。 -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.corgi.worker</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/absolute/path/to/corgi/plugins/worker/templates/run-serve.sh</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardErrorPath</key><string>/absolute/path/to/worker-state/serve.log</string>
+  <key>StandardOutPath</key><string>/dev/null</string>
+</dict>
+</plist>

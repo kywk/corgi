@@ -4,8 +4,7 @@
       "command": "/bin/sh",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/skills/corgi-worker/scripts/worker.sh",
-        "-config",
-        "${CORGI_WORKER_CONFIG}"
+        "attach"
       ]
     }
   }
