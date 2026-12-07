@@ -36,11 +36,13 @@ type AttemptLease struct {
 	NodeID       string    `json:"node_id"`
 	LeaseVersion int64     `json:"lease_version"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	*AttemptWorker
 }
 
 type taskState struct {
 	Task
 	keyID                         string
+	externalModels                []string
 	workbench                     bool
 	Tools                         []string
 	ResourcePools                 []string
@@ -101,6 +103,7 @@ func scanTask(row scanner) (taskState, error) {
 func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 	t.AgentSnapshot = snapshot
 	t.ModelRoute, t.agentResources, t.resourcePolicy = snapshot.ModelRoute, snapshot.Resources, snapshot.ResourcePolicy
+	t.externalModels = snapshot.ExternalModels
 }
 
 func (g *Gateway) taskRoutes() {

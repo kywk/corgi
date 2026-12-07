@@ -257,13 +257,14 @@ func seedPW02Scope(t *testing.T, db *sql.DB, fixtureJSON []byte) {
 func pw02SourceHistory(t *testing.T, db *sql.DB) []byte {
 	t.Helper()
 	var out []byte
-	err := db.QueryRow(`SELECT jsonb_build_array(
+	// Later additive migrations add NULL columns, so null members are stripped.
+	err := db.QueryRow(`SELECT jsonb_strip_nulls(jsonb_build_array(
 		(SELECT jsonb_agg(t ORDER BY id) FROM gateway_tasks t),
 		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_attempts a),
 		(SELECT jsonb_agg(r ORDER BY project_id,workspace_id,agent_id,revision) FROM gateway_release_revisions r),
 		(SELECT jsonb_agg(l ORDER BY attempt_id,request_id,route_attempt) FROM gateway_model_ledger l),
 		(SELECT jsonb_agg(c ORDER BY task_id) FROM gateway_task_charges c),
-		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_audit a))`).Scan(&out)
+		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_audit a)))`).Scan(&out)
 	if err != nil {
 		t.Fatal(err)
 	}
