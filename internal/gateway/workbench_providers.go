@@ -38,6 +38,11 @@ type workbenchProvider struct {
 	LastSyncSuccessAt    *time.Time `json:"last_sync_success_at"`
 	ManagerRevision      *int64     `json:"manager_revision,omitempty"`
 	AvailableUntil       *time.Time `json:"available_until,omitempty"`
+	ConnectionMode       string     `json:"connection_mode"`
+	ConnectionState      string     `json:"connection_state"`
+	Transport            *string    `json:"transport"`
+	LastSeenAt           *time.Time `json:"last_seen_at"`
+	SessionEpoch         *int64     `json:"session_epoch"`
 }
 
 // ProviderModelRef identifies an upstream without interpreting a model name as a Provider.
@@ -83,16 +88,23 @@ func (op *operation) authorizeProviderAction(action, workspaceID string) error {
 	return err
 }
 
-const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,p.credential IS NOT NULL,p.version,
+const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,
+	(p.credential IS NOT NULL OR EXISTS (SELECT 1 FROM gateway_provider_credentials c WHERE c.provider_id=p.id
+		AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>$1))),p.version,
 	p.sync_status,p.sync_error_code,p.last_sync_attempt_at,p.last_sync_success_at,p.manager_revision,p.available_until,p.max_workers,p.busy_workers,
 	EXISTS (SELECT 1 FROM gateway_workbench_provider_availability a
-		WHERE a.provider_id=p.id AND (a.available_until IS NULL OR a.available_until>$1))`
+		WHERE a.provider_id=p.id AND (a.available_until IS NULL OR a.available_until>$1)),
+	p.connection_mode,
+	CASE WHEN p.connection_mode='outbound' AND p.available_until>$1 AND EXISTS (SELECT 1 FROM gateway_model_provider_sessions s
+		WHERE s.provider_id=p.id AND s.closed_at IS NULL) THEN 'connected' ELSE 'disconnected' END,
+	p.session_transport,p.last_seen_at,p.session_epoch`
 
 func scanWorkbenchProvider(row scanner) (workbenchProvider, error) {
 	var p workbenchProvider
 	err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.Endpoint, &p.Enabled, &p.CredentialConfigured, &p.Version,
-		&p.SyncStatus, &p.SyncErrorCode, &p.LastSyncAttemptAt, &p.LastSyncSuccessAt, &p.ManagerRevision, &p.AvailableUntil, &p.MaxWorkers, &p.BusyWorkers, &p.Available)
-	for _, timestamp := range []*time.Time{p.LastSyncAttemptAt, p.LastSyncSuccessAt, p.AvailableUntil} {
+		&p.SyncStatus, &p.SyncErrorCode, &p.LastSyncAttemptAt, &p.LastSyncSuccessAt, &p.ManagerRevision, &p.AvailableUntil, &p.MaxWorkers, &p.BusyWorkers, &p.Available,
+		&p.ConnectionMode, &p.ConnectionState, &p.Transport, &p.LastSeenAt, &p.SessionEpoch)
+	for _, timestamp := range []*time.Time{p.LastSyncAttemptAt, p.LastSyncSuccessAt, p.AvailableUntil, p.LastSeenAt} {
 		if timestamp != nil {
 			asUTC(timestamp)
 		}
@@ -131,25 +143,37 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 		Enabled         *bool   `json:"enabled"`
 		Credential      *string `json:"credential"`
 		ExpectedVersion *int64  `json:"expected_version"`
+		ConnectionMode  *string `json:"connection_mode"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(id) || !validLabel(body.Name, 256) || !fallbackEndpoint(body.Endpoint) ||
+	// Omitting connection_mode means inbound. The mode is fixed at creation.
+	mode := providerInbound
+	if body.ConnectionMode != nil {
+		mode = *body.ConnectionMode
+	}
+	outbound := mode == providerOutbound
+	endpointOK := fallbackEndpoint(body.Endpoint)
+	if outbound {
+		// An outbound Provider is never dialed, and its credentials come from the credentials endpoints.
+		endpointOK = body.Endpoint == "" && body.Credential == nil && body.Kind == providerManager
+	}
+	if !validID(id) || !validLabel(body.Name, 256) || !endpointOK || mode != providerInbound && !outbound ||
 		body.Kind != providerOpenAI && body.Kind != providerManager || body.Enabled == nil ||
 		body.ExpectedVersion == nil || *body.ExpectedVersion < 0 {
 		return reply{}, invalid("Invalid Provider configuration or expected_version")
 	}
 
-	var priorKind, priorEndpoint string
+	var priorKind, priorEndpoint, priorMode string
 	var encrypted []byte
 	var version int64
-	err := op.row(`SELECT kind,endpoint,credential,version FROM gateway_workbench_providers WHERE id=$1`, id).
-		Scan(&priorKind, &priorEndpoint, &encrypted, &version)
+	err := op.row(`SELECT kind,endpoint,credential,version,connection_mode FROM gateway_workbench_providers WHERE id=$1`, id).
+		Scan(&priorKind, &priorEndpoint, &encrypted, &version, &priorMode)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
 	}
-	if version != *body.ExpectedVersion || version != 0 && priorKind != body.Kind {
+	if version != *body.ExpectedVersion || version != 0 && (priorKind != body.Kind || priorMode != mode) {
 		return reply{}, errVersion
 	}
 	endpoint := body.Endpoint
@@ -178,8 +202,8 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 		storedCredential = encrypted
 	}
 	if version == 0 {
-		_, err = op.exec(`INSERT INTO gateway_workbench_providers (id,kind,name,endpoint,enabled,credential)
-			VALUES ($1,$2,$3,$4,$5,$6)`, id, body.Kind, body.Name, endpoint, *body.Enabled, storedCredential)
+		_, err = op.exec(`INSERT INTO gateway_workbench_providers (id,kind,name,endpoint,enabled,credential,connection_mode)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)`, id, body.Kind, body.Name, endpoint, *body.Enabled, storedCredential, mode)
 	} else {
 		_, err = op.exec(`UPDATE gateway_workbench_providers SET name=$2,endpoint=$3,enabled=$4,credential=$5,version=version+1,
 			max_workers=CASE WHEN $6 THEN NULL ELSE max_workers END,busy_workers=CASE WHEN $6 THEN NULL ELSE busy_workers END,
@@ -200,6 +224,12 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 		}
 	}
 	op.event.ResourceID, op.event.Revision = id, version+1
+	if outbound && version != 0 {
+		// A disabled Provider stops taking offers; connected sessions look again.
+		if err := op.notifyProvider(id, WakePolicy); err != nil {
+			return reply{}, err
+		}
+	}
 	p, err := op.workbenchProvider(id)
 	if err != nil {
 		return reply{}, err
@@ -248,6 +278,9 @@ func putWorkbenchProviderModel(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.ResourceID = id + "/" + modelID
+	if err := op.notifyProvider(id, WakePolicy); err != nil {
+		return reply{}, err
+	}
 	return respond(http.StatusOK, m), op.expire()
 }
 

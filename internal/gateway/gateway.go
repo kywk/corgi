@@ -52,7 +52,16 @@ type Config struct {
 	LeaseTTL          time.Duration
 	// Sessions tunes the outbound session transport; zero values use defaults.
 	Sessions SessionConfig
+	// ModelCallTimeout is GATEWAY_MODEL_CALL_TIMEOUT: the deadline of every model
+	// call, whatever the Provider kind. Zero means 300 seconds; the range is 10 to 3600 seconds.
+	ModelCallTimeout time.Duration
 }
+
+const (
+	defaultModelCallTimeout = 300 * time.Second
+	minModelCallTimeout     = 10 * time.Second
+	maxModelCallTimeout     = 3600 * time.Second
+)
 
 // AdminConfig enables enterprise authentication alongside the v1 Config.
 type AdminConfig struct {
@@ -88,6 +97,8 @@ type Gateway struct {
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
 	sessions         *sessionTransport
+	modelCallTimeout time.Duration
+	runCtx           context.Context
 
 	workbenchDispatch workbenchDispatchSource
 
@@ -160,6 +171,13 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		cfg.HeartbeatInterval%time.Second != 0 || cfg.LeaseTTL%time.Second != 0 {
 		return nil, fmt.Errorf("configure whole-second intervals with a lease longer than the heartbeat")
 	}
+	if cfg.ModelCallTimeout == 0 {
+		cfg.ModelCallTimeout = defaultModelCallTimeout
+	}
+	if cfg.ModelCallTimeout < minModelCallTimeout || cfg.ModelCallTimeout > maxModelCallTimeout ||
+		cfg.ModelCallTimeout%time.Second != 0 {
+		return nil, fmt.Errorf("configure a model call timeout of 10 to 3600 whole seconds")
+	}
 	a2a, err := newA2AAgent(cfg.A2A, cfg.EncryptionKey)
 	if err != nil {
 		return nil, err
@@ -185,7 +203,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,
-		modelHTTP: &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		modelCallTimeout:    cfg.ModelCallTimeout,
+		modelHTTP: &http.Client{Timeout: cfg.ModelCallTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
 		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
@@ -209,11 +228,12 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	}
 	g.routes()
 	runCtx, stop := context.WithCancel(context.Background())
-	g.stop = stop
-	g.background.Add(3)
+	g.stop, g.runCtx = stop, runCtx
+	g.background.Add(4)
 	go g.sweep(runCtx)
 	go g.runEvaluations(runCtx)
 	go g.refreshWorkbenchManagers(runCtx)
+	go g.sweepProviderCalls(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())
 	})
