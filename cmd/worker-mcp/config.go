@@ -265,6 +265,26 @@ func (p projectConfig) prepareTools(static map[string]toolSpec, getenv func(stri
 	return true
 }
 
+// resultClient reuses the Gateway CA only for a callback on its HTTPS origin.
+func (cfg config) resultClient(endpoint string) *http.Client {
+	if cfg.GatewayCA == "" {
+		return cfg.domainHTTP
+	}
+	gateway, gatewayErr := url.Parse(cfg.GatewayURL)
+	target, targetErr := url.Parse(endpoint)
+	if gatewayErr != nil || targetErr != nil || gateway.Scheme != "https" || target.Scheme != "https" {
+		return cfg.domainHTTP
+	}
+	gatewayHost := strings.TrimSuffix(gateway.Host, ":443")
+	targetHost := strings.TrimSuffix(target.Host, ":443")
+	if !strings.EqualFold(targetHost, gatewayHost) {
+		return cfg.domainHTTP
+	}
+	client := *cfg.domainHTTP
+	client.Transport = cfg.gatewayHTTP.Transport
+	return &client
+}
+
 func (cfg config) journalScope() string {
 	for id, project := range cfg.Projects {
 		// Bind in-flight result writes to their original deployment, without storing credentials.

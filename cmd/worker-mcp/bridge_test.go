@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -787,4 +788,32 @@ func response(status int, value any) *http.Response {
 
 func backendError(status int, code fault) *http.Response {
 	return response(status, map[string]any{"error": map[string]any{"code": code, "message": "backend diagnostic containing internal information"}})
+}
+
+func TestResultClientUsesPrivateCAOnlyOnGatewayOrigin(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	cfg := config{GatewayURL: server.URL + "/corgi", GatewayCA: "gateway-ca.pem",
+		gatewayHTTP: server.Client(), domainHTTP: httpClient(30 * time.Second)}
+	callback := server.URL + "/classroom/results"
+	client := cfg.resultClient(callback)
+	if client.Timeout != cfg.domainHTTP.Timeout {
+		t.Fatal("callback timeout changed")
+	}
+	resp, err := client.Get(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	cfg.GatewayURL = "https://gateway.example/corgi"
+	if cfg.resultClient("https://GATEWAY.example:443/results").Transport != cfg.gatewayHTTP.Transport {
+		t.Fatal("explicit default port should use the configured CA")
+	}
+	for _, other := range []string{"https://other.example/results", "https://gateway.example:8443/results", "http://gateway.example/results"} {
+		if cfg.resultClient(other) != cfg.domainHTTP {
+			t.Fatalf("unexpected private CA for %s", other)
+		}
+	}
 }

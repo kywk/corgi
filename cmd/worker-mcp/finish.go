@@ -307,7 +307,7 @@ func (b *bridge) saveResult(ctx context.Context, f *finishRecord) fault {
 	output := f.Output
 	work, release := b.guard.bind(ctx)
 	b.mu.Unlock()
-	ref, code := storeResult(work, b.cfg.domainHTTP, project, lease, output)
+	ref, code := storeResult(work, b.cfg.resultClient(project.ResultURL), project, lease, output)
 	release()
 	b.mu.Lock()
 	b.storing = false
