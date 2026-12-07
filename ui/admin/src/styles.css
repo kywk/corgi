@@ -458,3 +458,15 @@ select.ag-input:not([multiple], [size]) {
 }
 .workbench-compare > * { min-width: 0; }
 .workbench-compare .resource-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* 對外常駐連線：節點／Provider 連線摘要與 Worker 群組 */
+.admin-connection { display: grid; gap: 4px; justify-items: start; }
+.admin-connection-facts { display: grid; gap: 2px; margin: 0; font-size: .875rem; }
+.admin-connection-facts > div { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.admin-connection-facts dt { color: var(--muted); }
+.admin-connection-facts dd { margin: 0; overflow-wrap: anywhere; }
+.admin-pools { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: .875rem; }
+.admin-pools li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+@media (max-width: 500px) {
+  .admin-connection-facts > div { display: grid; gap: 0; }
+}

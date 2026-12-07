@@ -1,6 +1,7 @@
 import type { AgentTaskStatus } from '@agent-gateway/ui';
 import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
 import type { WorkbenchSession } from './workbench-auth';
+import type { AttemptTrace, WorkerPool } from './outbound-sessions';
 import type { ProviderModelRef } from './workbench-api';
 
 export interface Policy {
@@ -101,6 +102,7 @@ export interface CompanyAgentSettings {
   model_id: string;
   model_route: AgentModelRoute;
   model_requests: string;
+  external_models?: string[];
   tools: string[];
   harness: string;
   skills: string[];
@@ -156,6 +158,12 @@ export interface GatewayNode {
   capacity: number;
   project_ids: string[];
   enabled: boolean;
+  // node-sessions-v1：舊 Gateway 不回傳以下欄位
+  connection_state?: string | null;
+  transport?: string | null;
+  last_seen_at?: string | null;
+  session_epoch?: number | null;
+  worker_pools?: WorkerPool[] | null;
 }
 export type NodeSettings = Pick<GatewayNode, 'name' | 'kind' | 'mode' | 'pool_id' | 'capacity' | 'project_ids'>;
 
@@ -180,7 +188,7 @@ export interface GatewayTask {
   created_at: string;
   updated_at: string;
   reason_code?: string;
-  attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string };
+  attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string } & AttemptTrace;
   workbench_scope?: AdminScope | null;
   target?: { type: 'agent' | 'group'; id: string } | null;
   effective_agent_id?: string | null;
