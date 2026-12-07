@@ -520,6 +520,8 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		f.cancelReason = "lease_expired"
 	}
 	switch r.URL.Path {
+	case nodePath + "/sessions": // a Gateway without node sessions
+		return response(404, nil), nil
 	case nodePath + "/register":
 		var body struct {
 			Kind      string          `json:"kind"`
