@@ -156,10 +156,11 @@ class Backoff:
         self.n = 0
         self.rng = rng
 
-    def next(self, retry_after=None):
+    def next(self, retry_after=None, holding=False):
+        """holding：持有已接受的呼叫時上限 2 秒（含 Retry-After），否則上限 30 秒（契約 1.0.3）。"""
         if retry_after is not None:
-            return float(retry_after)
-        delay = self.rng() * min(30, 2 ** self.n)
+            return min(float(retry_after), 2.0) if holding else float(retry_after)
+        delay = self.rng() * min(2 if holding else 30, 2 ** self.n)
         self.n += 1
         return delay
 
@@ -306,7 +307,7 @@ class OutboundClient:
                     return data
                 return None
             except Retry:
-                if self.stop.wait(self.backoff.next() if attempt else 0.2):
+                if self.stop.wait(self.backoff.next(None, True) if attempt else 0.2):
                     return None
             except Reopen:
                 return None
@@ -357,13 +358,17 @@ class OutboundClient:
                 if time.time() >= parse_time(deadline):
                     self.log("result for %s not delivered before deadline" % call_id)
                     return
-                self.stop.wait(backoff.next(error.retry_after))
+                self.stop.wait(backoff.next(error.retry_after, True))
             except Reopen:
                 self.log("result for %s dropped: session no longer valid" % call_id)
                 return
             except Fatal as error:
                 self.fail(error)
                 return
+
+    def holding(self):
+        with self.lock:
+            return bool(self.inflight)
 
     def fail(self, error):
         self.log("fatal: %s" % error)
@@ -383,9 +388,9 @@ class OutboundClient:
                 self.fail(error)
             except Reopen as reason:
                 self.log("session invalid (%s)，重開" % reason)
-                self.stop.wait(self.backoff.next())
+                self.stop.wait(self.backoff.next(None, self.holding()))
             except Retry as error:
-                delay = self.backoff.next(error.retry_after)
+                delay = self.backoff.next(error.retry_after, self.holding())
                 self.log("連線失敗 (%s)，%.1f 秒後重試" % (error, delay))
                 self.stop.wait(delay)
         return self.exit_code
@@ -397,7 +402,7 @@ class OutboundClient:
                 try:
                     self.run_websocket(session, drops)
                 except Retry as error:
-                    self.stop.wait(self.backoff.next(error.retry_after))
+                    self.stop.wait(self.backoff.next(error.retry_after, self.holding()))
                 now = time.time()
                 drops = [t for t in drops if now - t < 300]
                 if len(drops) >= 3 or self.ws_unavailable:
@@ -411,6 +416,26 @@ class OutboundClient:
 
     ws_unavailable = False
 
+    def interruptible(self, call):
+        """在背景執行緒做阻塞的 HTTP 請求；收到停止訊號就放棄等待（回傳 None），否則 SIGTERM 要等長輪詢（最長 25 秒）。"""
+        box = {}
+
+        def run():
+            try:
+                box["value"] = call()
+            except BaseException as error:  # 交回呼叫端依原本的分類處理
+                box["error"] = error
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        while thread.is_alive():
+            thread.join(0.25)
+            if self.stop.is_set():
+                return None
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
     def run_poll(self, session, next_ws):
         """長輪詢直到該重試 WebSocket（回傳 True）或停止。"""
         wait = int(max(1, min(25, session["poll_wait_max_seconds"])))
@@ -419,10 +444,13 @@ class OutboundClient:
             if self.use_websocket and time.time() >= next_ws:
                 return True
             try:
-                state = self.check(*self.http("POST", path, {**self.heartbeat_body(), "wait_seconds": wait},
-                                              timeout=wait + 15))
+                reply = self.interruptible(lambda: self.http(
+                    "POST", path, {**self.heartbeat_body(), "wait_seconds": wait}, timeout=wait + 15))
+                if reply is None:
+                    break  # 停止中：不必等長輪詢回來
+                state = self.check(*reply)
             except Retry as error:
-                self.stop.wait(self.backoff.next(error.retry_after))
+                self.stop.wait(self.backoff.next(error.retry_after, self.holding()))
                 continue
             self.wake.clear()
             if isinstance(state, dict):
