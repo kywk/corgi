@@ -57,7 +57,7 @@
 | 停止 | 送 `SIGTERM`；超過 `stop_grace_seconds` 才強制結束程序群組。 |
 | 資源 | 每個 Worker 同時只處理一件；Manager 模式的群組容量加總不得超過管理端設定的節點容量。 |
 
-## 資料庫連線池與心跳負載
+### 資料庫連線池與心跳負載
 
 | 設定 | 預設 | 範圍 | 說明 |
 | --- | --- | --- | --- |
@@ -92,19 +92,16 @@
 
 測試骨架見[`integration/outbound-sessions/`](../../integration/outbound-sessions/README.md)。日常觀測的指標：`gateway_sessions_active`、`gateway_poll_waiters`、`gateway_session_wake_total`、`gateway_wake_latency_seconds`、`gateway_transport_fallback_total`、`gateway_notify_listener_up`（為 0 時功能正確但延遲退化到輪詢等級，需處理 LISTEN 連線）。
 
-## 六、負載結果摘要（本機隔離環境，一次）
+## 六、負載結果摘要（本機隔離環境）
 
-環境：macOS（本機迴路）、單一 Gateway 實例、隔離 PostgreSQL、`ulimit -n` 放寬至 12,096（`load.sh` 自行提高）；基準流量每秒 2 件送件，送出 2 秒後取消。Gateway 的 DB 連線池上限為 12。
+環境：macOS（本機迴路）、單一 Gateway 實例、隔離 PostgreSQL 17、`ulimit -n` 由 `load.sh` 放寬；基準流量每秒 2 件送件，送出 2 秒後取消。`GATEWAY_DB_MAX_OPEN_CONNS` 為預設 40。
 
-| 規模 | 結果 | RSS 峰值 | DB 連線峰值 | p95 通知延遲（WS／長輪詢） | 備註 |
+| 規模 | 結果 | RSS 峰值 | DB 連線峰值 | p95 通知延遲（WS／長輪詢） | 送件 |
 | --- | --- | --- | --- | --- | --- |
-| `-n 2000 -d 30m`（4,000 session） | **未通過**：只建立 3,666／4,000 個 session | 276 MB | 13 | 68.7 秒／70.1 秒 | 30 分鐘僅送出 57 件（32 件 `POST /v1/tasks` 失敗）；Gateway 日誌 21,000 多行 `session replacement could not be announced`。已交 OS02 修正，修正後重跑。 |
-| `-n 500 -d 10m`（1,000 session） | 通過（全部建立） | 115 MB | 13 | 10.6 秒／10.1 秒 | 通知延遲仍遠高於 SA2 的 1 秒（WS）與 2 秒（跨實例）門檻；10 分鐘僅送出 72 件，送件速度偏低。 |
+| `-n 2000 -d 30m`（4,000 session，`3dcde14`） | 通過，4,000／4,000 建立 | 373 MB | 41 | 0.47 秒／0.10 秒 | 3,597 件，錯誤 0 |
 
-與[容量基準](enterprise-capacity-baseline.md)比較：基準以 8 個 Worker 輪詢，每秒 40＋2 件送件，未含常駐 session；本次 2,000 規模在 12 條連線池下，session 開啟與基準流量的資料庫操作相互排擠，不能同時滿足。Gateway 目前未輸出 `go_goroutines`，goroutine 數無法量測；`gateway_sessions_active` 在 `load.sh` 取樣中為 0（指標格式待核對）。
+修正前（連線池 12、每個 session 交易都取全域鎖）同規模只建立 3,666 個 session、p95 約 70 秒、送件大量失敗；修正內容見「資料庫連線池與心跳負載」。與[容量基準](enterprise-capacity-baseline.md)相比，基準以 8 個 Worker 輪詢、未含常駐 session；多實例部署時各實例連線池總和須低於 PostgreSQL `max_connections`。
 
 ## 待驗項目
 
-- `-n 2000` 修正後重跑；p95 通知延遲須回到 SA2 門檻內。
 - 試行環境的試行（72 小時）：待環境，標示「待驗」。
-- Manager 模式（OS08）的 serve 旗標與範本：待 OS08 合併後補充。
