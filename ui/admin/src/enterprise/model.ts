@@ -6,6 +6,7 @@ import type {
 import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
 import type { AgentResourceManifestMetadata } from '../agent-resource-metadata';
+import type { AttemptTrace } from '../outbound-sessions';
 import type { PublicationCheck } from '../workbench-api';
 import { workbenchAction } from '../workbench-auth';
 
@@ -91,7 +92,7 @@ export interface TaskReadiness {
   last_heartbeat_at?: string;
 }
 
-export interface DiagnosticAttempt {
+export interface DiagnosticAttempt extends AttemptTrace {
   attempt_id: string;
   node_id: string;
   lease_version: number;
