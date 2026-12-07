@@ -106,6 +106,9 @@ type Gateway struct {
 	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
 }
 
+// defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
+const defaultLeaseTTL = 60 * time.Second
+
 //go:embed migrations/*.sql
 var migrations embed.FS
 
@@ -165,7 +168,12 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		cfg.HeartbeatInterval = 10 * time.Second
 	}
 	if cfg.LeaseTTL == 0 {
-		cfg.LeaseTTL = 3 * cfg.HeartbeatInterval
+		// D5: 60 seconds, so a 25 second long poll stays below LeaseTTL/2 - 5.
+		cfg.LeaseTTL = max(defaultLeaseTTL, 3*cfg.HeartbeatInterval)
+	}
+	// The long poll wait never exceeds 25 seconds.
+	if cfg.Sessions.PollWaitMax <= 0 || cfg.Sessions.PollWaitMax > defaultPollWaitMax {
+		cfg.Sessions.PollWaitMax = defaultPollWaitMax
 	}
 	if cfg.HeartbeatInterval < time.Second || cfg.LeaseTTL <= cfg.HeartbeatInterval ||
 		cfg.HeartbeatInterval%time.Second != 0 || cfg.LeaseTTL%time.Second != 0 {

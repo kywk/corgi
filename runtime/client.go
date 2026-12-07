@@ -121,6 +121,7 @@ type nodeReadiness struct {
 
 type NodeClient struct {
 	baseURL  string
+	rootURL  string // Gateway deployment root, without /v1
 	nodeID   string
 	nodePath string
 	token    string
@@ -137,7 +138,7 @@ func NewNodeClient(baseURL, nodeID, token string, client *http.Client) (*NodeCli
 		return nil, errors.New("invalid Gateway URL or node credential")
 	}
 	return &NodeClient{
-		baseURL: u.String() + "/v1", nodeID: nodeID, nodePath: "/nodes/" + url.PathEscape(nodeID),
+		baseURL: u.String() + "/v1", rootURL: u.String(), nodeID: nodeID, nodePath: "/nodes/" + url.PathEscape(nodeID),
 		token: token, client: noRedirectClient(client),
 	}, nil
 }

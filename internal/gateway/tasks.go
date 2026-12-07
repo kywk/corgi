@@ -255,7 +255,10 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	if err != nil {
 		return err
 	}
-	return op.checkTaskResourcePolicyByID(id)
+	if err := op.checkTaskResourcePolicyByID(id); err != nil {
+		return err
+	}
+	return op.notifyQueuedTask(p.ID, body.WorkspaceID, snapshot.Capability, snapshot.ModelRoute)
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -339,6 +342,9 @@ func (op *operation) cancel(t Task) (Task, error) {
 		t.ID, t.Status, t.ReasonCode, t.UpdatedAt)
 	if err == nil && t.Status == "cancelling" && t.Attempt != nil {
 		err = op.interruptManagedModels(t.Attempt.ID)
+		if err == nil {
+			err = op.notifyNode(t.Attempt.NodeID, WakeLease)
+		}
 	}
 	return t, err
 }
@@ -407,7 +413,14 @@ func (op *operation) requeue(t taskState, input json.RawMessage, key string) err
 		result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3,
 		queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`,
 		t.ID, []byte(input), op.now)
-	return err
+	if err != nil {
+		return err
+	}
+	route := ""
+	if t.AgentSnapshot != nil {
+		route = t.AgentSnapshot.ModelRoute
+	}
+	return op.notifyQueuedTask(t.ProjectID, t.WorkspaceID, t.Capability, route)
 }
 
 func (op *operation) chargeTask(t taskState) error {
@@ -464,6 +477,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 	}
 	incompatible = append(incompatible, incompatibleResourceAttempts...)
 	var expired uint64
+	var stoppedNodes []string
 	err = op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
 			WHEN t.reason_code<>'resource_policy_emergency_disabled' AND `+taskResourcePolicyEmergency+`
@@ -525,12 +539,17 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 			coalesce(lease_version,0),decision_version,agent_revision,assignment_revision
 		FROM changed
 	)
-	SELECT count(*) FROM changed WHERE reason_code='lease_expired'`, op.now, op.now.Add(-op.gateway.leaseTTL),
-		pq.Array(incompatible)).Scan(&expired)
+	SELECT count(*) FILTER (WHERE reason_code='lease_expired'),
+		COALESCE(array_agg(DISTINCT node_id) FILTER (WHERE node_id IS NOT NULL),'{}')::text[] FROM changed`,
+		op.now, op.now.Add(-op.gateway.leaseTTL), pq.Array(incompatible)).Scan(&expired, pq.Array(&stoppedNodes))
 	if err != nil {
 		return err
 	}
 	op.metrics.taskExpired += expired
+	// Nodes holding a stopped attempt learn it from their session at once.
+	if err := op.notifyNodes(stoppedNodes, WakeLease); err != nil {
+		return err
+	}
 	if err := op.expireResources(); err != nil {
 		return err
 	}

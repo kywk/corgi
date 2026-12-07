@@ -16263,6 +16263,282 @@
           }
         }
       }
+    },
+    "/v1/nodes/{node_id}/sessions": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "開啟節點的常駐 session",
+        "operationId": "openNodeSession",
+        "description": "node-sessions-v1.md。讓同一身分較舊的 session 失效。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionOpenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session 與傳輸路徑。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOpened"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}/stream": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "節點 session 的 WebSocket 傳輸",
+        "operationId": "streamNodeSession",
+        "description": "WebSocket 升級，子協定 corgi.session.v1。訊息為 JSON 文字框：客戶端 heartbeat，Gateway state。關閉碼 4001、4009、4010、4011、4400 見契約。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "Switching Protocols。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}/poll": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "節點 session 的長輪詢傳輸",
+        "operationId": "pollNodeSession",
+        "description": "先處理心跳，再立即回應或掛住至 min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds ÷ 2 − 5)。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodePollRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "最新狀態。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSessionState"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "description": "超過連線容量保護。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                },
+                "description": "固定 5 秒。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/sessions/{session_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "session_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "關閉節點 session",
+        "operationId": "closeNodeSession",
+        "description": "不改變租約。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已關閉。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -21602,7 +21878,10 @@
           "cursor_expired",
           "already_exists",
           "internal_error",
-          "model_provider_failed"
+          "model_provider_failed",
+          "session_superseded",
+          "session_expired",
+          "manager_revision_conflict"
         ]
       },
       "Error": {
@@ -31060,282 +31339,6 @@
     }
   },
   "x-corgi-planned-paths": {
-    "/v1/nodes/{node_id}/sessions": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/NodeId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "執行節點"
-        ],
-        "summary": "開啟節點的常駐 session",
-        "operationId": "openNodeSession",
-        "description": "規劃中（node-sessions-v1.md）。讓同一身分較舊的 session 失效。",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SessionOpenRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Session 與傳輸路徑。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionOpened"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "description": "超過連線容量保護。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                },
-                "description": "固定 5 秒。"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/nodes/{node_id}/sessions/{session_id}/stream": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/NodeId"
-        },
-        {
-          "name": "session_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      ],
-      "get": {
-        "tags": [
-          "執行節點"
-        ],
-        "summary": "節點 session 的 WebSocket 傳輸",
-        "operationId": "streamNodeSession",
-        "description": "規劃中。WebSocket 升級，子協定 corgi.session.v1。訊息為 JSON 文字框：客戶端 heartbeat，Gateway state。關閉碼 4001、4009、4010、4011、4400 見契約。",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "responses": {
-          "101": {
-            "description": "Switching Protocols。"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "description": "超過連線容量保護。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                },
-                "description": "固定 5 秒。"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/nodes/{node_id}/sessions/{session_id}/poll": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/NodeId"
-        },
-        {
-          "name": "session_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      ],
-      "post": {
-        "tags": [
-          "執行節點"
-        ],
-        "summary": "節點 session 的長輪詢傳輸",
-        "operationId": "pollNodeSession",
-        "description": "規劃中。先處理心跳，再立即回應或掛住至 min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds ÷ 2 − 5)。",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NodePollRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "最新狀態。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeSessionState"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "503": {
-            "description": "超過連線容量保護。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              },
-              "Retry-After": {
-                "schema": {
-                  "type": "integer"
-                },
-                "description": "固定 5 秒。"
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/nodes/{node_id}/sessions/{session_id}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/NodeId"
-        },
-        {
-          "name": "session_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      ],
-      "delete": {
-        "tags": [
-          "執行節點"
-        ],
-        "summary": "關閉節點 session",
-        "operationId": "closeNodeSession",
-        "description": "規劃中。不改變租約。",
-        "security": [
-          {
-            "NodeBearer": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "已關閉。"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/model-providers/{provider_id}/sessions": {
       "parameters": [
         {
