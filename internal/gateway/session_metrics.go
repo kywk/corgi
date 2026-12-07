@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 	"sync"
 	"time"
@@ -125,6 +126,8 @@ func (m *sessionMetrics) write(out *metricText) {
 	up := m.listenerUp
 	m.mu.Unlock()
 
+	out.family("goroutines", "gauge", "Goroutines in this Gateway process.")
+	out.sample("goroutines", "", runtime.NumGoroutine())
 	out.family("sessions_active", "gauge", "Sessions with an open WebSocket or a hanging long poll on this instance.")
 	for _, kind := range sessionKinds {
 		for _, transport := range []string{"websocket", "long_poll"} {

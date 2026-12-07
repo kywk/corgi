@@ -141,13 +141,15 @@ func runLoad(ctx context.Context, admin api, run string, c loadConfig, out func(
 	sample := func() {
 		s := loadSample{T: time.Since(started).Seconds(), RSSMB: rssMB(c.pid)}
 		m := scrape(ctx, c.metricsURL, c.metricsToken)
-		if v, ok := m["go_goroutines"]; ok {
+		if v, ok := m["corgi_gateway_goroutines"]; ok {
+			s.Goroutines = &v
+		} else if v, ok := m["go_goroutines"]; ok {
 			s.Goroutines = &v
 		}
-		// Gateway 不輸出 go_goroutines（只輸出 gateway_* 指標）；有則記錄，無則留空並於摘要標示。
 		var active, waiters float64
 		var haveActive, haveWaiters bool
 		for k, v := range m {
+			k = strings.TrimPrefix(k, "corgi_")
 			switch {
 			case strings.HasPrefix(k, "gateway_sessions_active"):
 				active, haveActive = active+v, true
