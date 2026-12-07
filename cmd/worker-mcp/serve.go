@@ -54,7 +54,8 @@ func (s *slot) name() string { return s.pool.PoolID + "-" + strconv.Itoa(s.index
 
 func logf(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
 
-// runServe holds the node session and one journal per slot until it is stopped.
+// runServe holds the node session and one journal per seat until it is stopped.
+// Every seat of every group claims on its own; they share one node session.
 func runServe(ctx context.Context, cfg config, opt serveOptions) fault {
 	opt = opt.withDefaults()
 	if len(cfg.WorkerPools) == 0 {
@@ -68,9 +69,14 @@ func runServe(ctx context.Context, cfg config, opt serveOptions) fault {
 		return "state_unavailable"
 	}
 	sweepSockets(attach) // no host of a previous daemon can reach an attempt any more
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	var slots []*slot
 	defer func() {
 		for _, s := range slots {
+			if s.bridge != nil {
+				s.bridge.close()
+			}
 			s.store.close()
 		}
 	}()
@@ -87,20 +93,43 @@ func runServe(ctx context.Context, cfg config, opt serveOptions) fault {
 				return "state_unavailable"
 			}
 			s.store, s.state = store, state
+			s.bridge = newBridge(ctx, cfg, store, state)
+			s.bridge.persistent, s.bridge.tuning = true, opt.tuning
+			s.bridge.pool, s.bridge.slot = pool.PoolID, i
 			slots = append(slots, s)
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	members := make([]*bridge, len(slots))
+	for i, s := range slots {
+		members[i] = s.bridge
+	}
+	node := newNodeLink(ctx, cfg, opt.tuning, opt.retry, members)
+	defer node.close()
+
+	// Every old host group must be gone before the node accounts for its leases.
+	if code := fanOut(slots, cancel, func(s *slot) fault { return s.prepare(ctx) }); code != "" {
+		return code
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	if code := node.start(ctx); code != "" {
+		return code
+	}
+	return fanOut(slots, cancel, func(s *slot) fault { return s.run(ctx) })
+}
+
+// fanOut runs one step per seat concurrently. The first failure stops the others.
+func fanOut(slots []*slot, stop context.CancelFunc, step func(*slot) fault) fault {
 	results := make(chan fault, len(slots))
 	var running sync.WaitGroup
 	for _, s := range slots {
 		running.Add(1)
 		go func() {
 			defer running.Done()
-			code := s.run(ctx)
+			code := step(s)
 			if code != "" {
-				cancel()
+				stop()
 			}
 			results <- code
 		}()
@@ -140,14 +169,9 @@ func (s *slot) grace() time.Duration {
 	return time.Duration(s.pool.Host.StopGraceSeconds) * time.Second
 }
 
+// run claims for this seat until the daemon stops.
 func (s *slot) run(ctx context.Context) fault {
-	b := newBridge(ctx, s.cfg, s.store, s.state)
-	b.persistent, b.tuning = true, s.opt.tuning
-	s.bridge = b
-	defer b.close()
-	if code := s.reconcile(ctx, b); code != "" {
-		return code
-	}
+	b := s.bridge
 	for ctx.Err() == nil {
 		select {
 		case <-b.lostSignal:
@@ -171,6 +195,7 @@ func (s *slot) run(ctx context.Context) fault {
 		if !ok {
 			return "invalid_state"
 		}
+		logf("claimed: pool=%s slot=%d attempt=%s task=%s", s.pool.PoolID, s.index, assigned.AttemptID, assigned.TaskID)
 		if code := s.attempt(ctx, b, assigned.AttemptID); code != "" {
 			return code
 		}
@@ -178,9 +203,10 @@ func (s *slot) run(ctx context.Context) fault {
 	return ""
 }
 
-// reconcile stops any host the previous daemon left behind, then registers the
-// node. The old lease is accounted for by check-in only once nothing runs for it.
-func (s *slot) reconcile(ctx context.Context, b *bridge) fault {
+// prepare stops any host the previous daemon left behind and marks an old lease
+// as stopped. The node then accounts for the lease once nothing runs for it.
+func (s *slot) prepare(ctx context.Context) fault {
+	b := s.bridge
 	for ctx.Err() == nil {
 		if reapOrphan(ctx, s.dir, s.grace()) {
 			break
@@ -191,28 +217,12 @@ func (s *slot) reconcile(ctx context.Context, b *bridge) fault {
 		}
 	}
 	b.mu.Lock()
+	defer b.mu.Unlock()
 	if lease := b.state.Lease; lease != nil && !b.done() {
 		s.store.snapshot(lease.AttemptID)
 		b.state.Stopped = true
 		if !b.store.write(b.state) {
-			b.mu.Unlock()
 			return "state_unavailable"
-		}
-	}
-	b.mu.Unlock()
-	for ctx.Err() == nil {
-		_, code := b.checkIn(ctx, s.pool.Host.offer)
-		switch {
-		case code == "":
-			return ""
-		case b.stateFailed:
-			return "state_unavailable"
-		case code == unauthenticated || code == invalidState || code == invalidRequest:
-			return code
-		}
-		logf("check_in_pending: %s %s", s.name(), code)
-		if !sleep(ctx, s.opt.retry) {
-			break
 		}
 	}
 	return ""
