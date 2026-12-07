@@ -1,6 +1,21 @@
 # 對外常駐連線介面設計
 
-本文件是 S0 凍結前的介面草案。凍結後，session、傳輸與 Manager 模式寫入 `contracts/node-sessions-v1.md`；推論供應服務寫入 [Provider 契約](../../../contracts/workbench-providers-v1.md)的新章節；推論期限寫入 [節點契約](../../../contracts/agent-nodes-v1.md#受管模型呼叫)，並同步更新 [OpenAPI](../../../contracts/openapi-v1.json)。需求與決策編號見[規格](spec.md)。
+**狀態：已凍結（契約版本 1，2026-12-07）。** 本文件是設計說明；可實作的正式契約為 [節點 session v1](../../../contracts/node-sessions-v1.md)（session、傳輸、Manager 模式、推論供應反向呼叫與推論期限），範例資料見 [fixtures](../../../contracts/fixtures/node-sessions/README.md)，OpenAPI 的新端點記於 [`openapi-v1.json`](../../../contracts/openapi-v1.json) 的 `x-corgi-planned-paths`。兩者不一致時以契約與 fixture 為準；凍結時補定義的項目（關閉碼 `4400`／`1013`、`/claim` 群組錯誤對應、憑證端點請求與回應、`202` 標頭規則）只寫在契約中。
+
+| 項目 | 內容 |
+| --- | --- |
+| 版本 | 1.0（2026-12-07）。版本紀錄在契約的「變更流程」。 |
+| 相依 | Go 端 `github.com/coder/websocket` v1.8.13（ISC 授權），已寫入 `go.mod`／`go.sum`。 |
+| 遷移號碼 | 035（OS03）、036（OS07）、037（OS09）已保留。 |
+
+### 變更流程
+
+1. 實作任務發現需要變更時，先以 `hc send` 向 PM 提出原因、影響的任務與相容性，不得自行修改本文件、契約、fixture 或 OpenAPI。
+2. PM 核可後只由 OS01 修改，並重跑 `go test -race -count=1 ./contracts/...`。
+3. 相容的新增（選用欄位、`wake_reason`、錯誤碼）遞增次版號；不相容的變更須新版本 `v2` 與雙軌期。
+4. 已決議的 D1–D9 不在此流程內調整，須由 PM 重新決議。
+
+本文件下列章節為原設計草案，保留作為設計理由。凍結後，session、傳輸與 Manager 模式寫入 `contracts/node-sessions-v1.md`；推論供應服務寫入 [Provider 契約](../../../contracts/workbench-providers-v1.md)的新章節；推論期限寫入 [節點契約](../../../contracts/agent-nodes-v1.md#受管模型呼叫)。需求與決策編號見[規格](spec.md)。
 
 ## 共通規則
 

@@ -1,0 +1,468 @@
+{
+  "contract": "node-sessions-v1",
+  "provider_config": {
+    "route": "PUT /v1/admin/workbench/providers/boreal",
+    "request": {
+      "kind": "mcp_manager",
+      "name": "Boreal",
+      "connection_mode": "outbound",
+      "enabled": true,
+      "expected_version": 0
+    },
+    "status": 200,
+    "response_fields": {
+      "connection_mode": "outbound",
+      "connection_state": "connected",
+      "transport": "websocket",
+      "last_seen_at": "2026-12-08T03:00:30Z",
+      "session_epoch": 7
+    },
+    "inbound_defaults": {
+      "connection_mode": "inbound",
+      "connection_state": "disconnected",
+      "transport": null,
+      "last_seen_at": null,
+      "session_epoch": null
+    },
+    "errors": [
+      {
+        "name": "outbound_with_endpoint",
+        "request": {
+          "kind": "mcp_manager",
+          "connection_mode": "outbound",
+          "endpoint": "https://boreal.example.internal/mcp",
+          "expected_version": 0
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "name": "mode_change",
+        "request": {
+          "kind": "mcp_manager",
+          "connection_mode": "inbound",
+          "expected_version": 3
+        },
+        "status": 409,
+        "code": "version_conflict"
+      }
+    ]
+  },
+  "credentials": {
+    "issue": {
+      "route": "POST /v1/admin/workbench/providers/boreal/credentials",
+      "request": {
+        "credential_type": "bearer"
+      },
+      "status": 201,
+      "response": {
+        "credential_id": "cred-1",
+        "credential_type": "bearer",
+        "token": "<issued-once>",
+        "created_at": "2026-12-08T03:00:00Z",
+        "expires_at": null
+      }
+    },
+    "rotate": {
+      "route": "POST /v1/admin/workbench/providers/boreal/credentials/cred-1/rotate",
+      "request": {
+        "overlap_seconds": 3600
+      },
+      "status": 201,
+      "response": {
+        "credential_id": "cred-2",
+        "credential_type": "bearer",
+        "token": "<issued-once>",
+        "created_at": "2026-12-08T03:00:00Z",
+        "expires_at": null,
+        "previous_expires_at": "2026-12-08T04:00:00Z"
+      }
+    },
+    "revoke": {
+      "route": "DELETE /v1/admin/workbench/providers/boreal/credentials/cred-1",
+      "status": 204,
+      "active_session": {
+        "websocket_close_code": 4001,
+        "http_status": 401
+      }
+    },
+    "errors": [
+      {
+        "name": "mtls_reserved",
+        "request": {
+          "credential_type": "mtls"
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "name": "inbound_provider",
+        "status": 409,
+        "code": "invalid_state"
+      },
+      {
+        "name": "overlap_out_of_range",
+        "request": {
+          "overlap_seconds": 604801
+        },
+        "status": 400,
+        "code": "invalid_request"
+      }
+    ]
+  },
+  "offer": {
+    "state": {
+      "available_until": "2026-12-08T03:01:00Z",
+      "offers": [
+        {
+          "call_id": "call-Q8f1",
+          "deadline": "2026-12-08T03:05:00Z"
+        }
+      ],
+      "session": {
+        "session_id": "msess-2",
+        "epoch": 7,
+        "transport": "websocket",
+        "wake_reason": "call"
+      }
+    }
+  },
+  "accept": {
+    "route": "POST /v1/model-providers/boreal/calls/call-Q8f1/accept",
+    "request": {
+      "session_id": "msess-2"
+    },
+    "status": 200,
+    "response": {
+      "call_id": "call-Q8f1",
+      "method": "corgi/models/chat",
+      "params": {
+        "manager_id": "boreal",
+        "revision": 2,
+        "request": {
+          "model": "summary-v1",
+          "messages": [
+            {
+              "role": "user",
+              "content": "<redacted>"
+            }
+          ],
+          "stream": false
+        }
+      },
+      "deadline": "2026-12-08T03:05:00Z"
+    },
+    "replay_same_session": "same_response",
+    "errors": [
+      {
+        "name": "other_session",
+        "request": {
+          "session_id": "msess-1"
+        },
+        "status": 409,
+        "code": "invalid_state"
+      },
+      {
+        "name": "requeued_after_5s",
+        "request": {
+          "session_id": "msess-2"
+        },
+        "status": 409,
+        "code": "invalid_state"
+      },
+      {
+        "name": "other_provider_call",
+        "status": 404,
+        "code": "not_found"
+      }
+    ]
+  },
+  "results": [
+    {
+      "name": "succeeded",
+      "request": {
+        "session_id": "msess-2",
+        "result": {
+          "manager_id": "boreal",
+          "revision": 2,
+          "response": {
+            "id": "chatcmpl-1",
+            "object": "chat.completion",
+            "choices": [
+              {
+                "index": 0,
+                "message": {
+                  "role": "assistant",
+                  "content": "<redacted>"
+                },
+                "finish_reason": "stop"
+              }
+            ],
+            "usage": {
+              "prompt_tokens": 10,
+              "completion_tokens": 5,
+              "total_tokens": 15
+            }
+          }
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call-Q8f1",
+        "status": "succeeded"
+      },
+      "receipt": "succeeded",
+      "fallback_route": false
+    },
+    {
+      "name": "upstream_failed",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "upstream_failed"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call-Q8f1",
+        "status": "failed"
+      },
+      "receipt": "failed",
+      "fallback_route": false
+    },
+    {
+      "name": "unknown",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "unknown"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call-Q8f1",
+        "status": "unknown"
+      },
+      "receipt": "unknown",
+      "fallback_route": false,
+      "resend_upstream": false
+    },
+    {
+      "name": "not_sent",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "not_sent"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call-Q8f1",
+        "status": "not_sent"
+      },
+      "receipt": "not_sent",
+      "fallback_route": true
+    },
+    {
+      "name": "resend_same_content",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "unknown"
+        }
+      },
+      "status": 200,
+      "response": {
+        "call_id": "call-Q8f1",
+        "status": "unknown"
+      },
+      "idempotent": true
+    },
+    {
+      "name": "resend_different_content",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "not_sent"
+        }
+      },
+      "status": 409,
+      "code": "idempotency_conflict"
+    },
+    {
+      "name": "invalid_error_code",
+      "request": {
+        "session_id": "msess-2",
+        "error": {
+          "code": "timeout"
+        }
+      },
+      "status": 400,
+      "code": "invalid_request"
+    }
+  ],
+  "lifecycles": [
+    {
+      "name": "success",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "succeeded"
+      ]
+    },
+    {
+      "name": "upstream_error",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "failed"
+      ]
+    },
+    {
+      "name": "service_unknown",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "unknown"
+      ]
+    },
+    {
+      "name": "service_not_sent",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "not_sent"
+      ]
+    },
+    {
+      "name": "offer_not_accepted_requeued",
+      "path": [
+        "queued",
+        "offered",
+        "queued",
+        "offered",
+        "accepted",
+        "succeeded"
+      ]
+    },
+    {
+      "name": "no_slot_within_2s",
+      "path": [
+        "queued",
+        "not_sent"
+      ],
+      "reason": "no_free_slot"
+    },
+    {
+      "name": "deadline_before_offer",
+      "path": [
+        "queued",
+        "not_sent"
+      ],
+      "reason": "deadline"
+    },
+    {
+      "name": "session_superseded_after_accept",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "unknown"
+      ],
+      "reason": "session_superseded"
+    },
+    {
+      "name": "session_expired_after_accept",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "unknown"
+      ],
+      "reason": "session_expired"
+    },
+    {
+      "name": "deadline_after_accept",
+      "path": [
+        "queued",
+        "offered",
+        "accepted",
+        "unknown"
+      ],
+      "reason": "deadline"
+    },
+    {
+      "name": "provider_unavailable",
+      "path": [
+        "not_sent"
+      ],
+      "reason": "available_until_passed"
+    }
+  ],
+  "capacity": {
+    "max_workers": 2,
+    "scenario": [
+      {
+        "call_id": "call-1",
+        "in_flight_before": 0,
+        "outcome": "offered"
+      },
+      {
+        "call_id": "call-2",
+        "in_flight_before": 1,
+        "outcome": "offered"
+      },
+      {
+        "call_id": "call-3",
+        "in_flight_before": 2,
+        "outcome": "not_sent"
+      }
+    ]
+  },
+  "offer_limit_cases": [
+    {
+      "free_slots": 3,
+      "max_workers": 4,
+      "gateway_in_flight": 1,
+      "offers": 3
+    },
+    {
+      "free_slots": 4,
+      "max_workers": 4,
+      "gateway_in_flight": 3,
+      "offers": 1
+    },
+    {
+      "free_slots": 0,
+      "max_workers": 4,
+      "gateway_in_flight": 0,
+      "offers": 0
+    },
+    {
+      "free_slots": 2,
+      "max_workers": 2,
+      "gateway_in_flight": 2,
+      "offers": 0
+    }
+  ],
+  "timing": {
+    "offer_accept_seconds": 5,
+    "slot_wait_seconds": 2,
+    "available_for_seconds": 60,
+    "upstream_margin_seconds": 5,
+    "retention_days": 7,
+    "call_created_at": "2026-12-08T03:00:00Z",
+    "call_timeout_seconds": 300,
+    "deadline": "2026-12-08T03:05:00Z",
+    "upstream_timeout_seconds_at_accept": 290,
+    "accepted_at": "2026-12-08T03:00:05Z"
+  },
+  "payload_rules": {
+    "offers_include_payload": false,
+    "payload_cleared_on_terminal": true
+  }
+}

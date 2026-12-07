@@ -1,0 +1,441 @@
+{
+  "contract": "node-sessions-v1",
+  "admin_node": {
+    "route": "POST /v1/admin/nodes",
+    "request": {
+      "id": "notes-team",
+      "name": "Notes team",
+      "kind": "manager",
+      "mode": "self_managed",
+      "model_route": "external",
+      "pool_id": "default",
+      "capacity": 5,
+      "project_ids": [
+        "notes-project"
+      ],
+      "workspace_ids": [
+        "notes-ws"
+      ]
+    },
+    "status": 201,
+    "invalid": [
+      {
+        "name": "worker_capacity_above_one",
+        "request": {
+          "id": "notes-w",
+          "kind": "worker",
+          "mode": "self_managed",
+          "model_route": "external",
+          "capacity": 2,
+          "project_ids": [
+            "notes-project"
+          ],
+          "workspace_ids": [
+            "notes-ws"
+          ]
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "name": "manager_capacity_above_64",
+        "request": {
+          "id": "notes-big",
+          "kind": "manager",
+          "mode": "self_managed",
+          "model_route": "external",
+          "capacity": 65,
+          "project_ids": [
+            "notes-project"
+          ],
+          "workspace_ids": [
+            "notes-ws"
+          ]
+        },
+        "status": 400,
+        "code": "invalid_request"
+      }
+    ]
+  },
+  "company_agent": {
+    "external_models": [
+      "gpt-6.2-sol"
+    ],
+    "empty_means": "any_model"
+  },
+  "node_capacity": 5,
+  "register": {
+    "route": "POST /v1/nodes/notes-team/register",
+    "request": {
+      "kind": "manager",
+      "model_route": "external",
+      "capabilities": [
+        "notes.summarize"
+      ],
+      "worker_pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ]
+    },
+    "status": 200
+  },
+  "heartbeat_pools": {
+    "before": [
+      {
+        "pool_id": "claude",
+        "host_type": "claude_code",
+        "model": "claude-opus-5-5",
+        "capacity": 3
+      },
+      {
+        "pool_id": "codex",
+        "host_type": "codex",
+        "model": "gpt-6.2-sol",
+        "capacity": 2
+      }
+    ],
+    "after": [
+      {
+        "pool_id": "claude",
+        "host_type": "claude_code",
+        "model": "claude-opus-5-5",
+        "capacity": 1
+      },
+      {
+        "pool_id": "codex",
+        "host_type": "codex",
+        "model": "gpt-6.2-sol",
+        "capacity": 2
+      }
+    ],
+    "running_attempts_continue": true,
+    "new_claims_follow_new_capacity": true
+  },
+  "pool_errors": [
+    {
+      "name": "capacity_sum_exceeds_node",
+      "node_capacity": 5,
+      "worker_pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 4
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "status": 400,
+      "code": "invalid_request"
+    },
+    {
+      "name": "duplicate_pool_id",
+      "node_capacity": 5,
+      "worker_pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "claude",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "status": 400,
+      "code": "invalid_request"
+    },
+    {
+      "name": "zero_capacity",
+      "node_capacity": 5,
+      "worker_pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 0
+        }
+      ],
+      "status": 400,
+      "code": "invalid_request"
+    }
+  ],
+  "worker_mode": {
+    "node_capacity": 1,
+    "worker_pools": [
+      {
+        "pool_id": "main",
+        "model": "claude-opus-5-5",
+        "capacity": 1
+      }
+    ]
+  },
+  "claim": {
+    "route": "POST /v1/nodes/notes-team/claim",
+    "cases": [
+      {
+        "name": "assigned",
+        "request": {
+          "request_id": "claim-claude-0-118",
+          "worker_pool": "claude",
+          "worker_slot": 0
+        },
+        "status": 200,
+        "response": {
+          "assignment": {
+            "task_id": "task-1",
+            "attempt_id": "attempt-1",
+            "lease_version": 3,
+            "expires_at": "2026-12-08T03:01:00Z",
+            "project_id": "notes-project",
+            "workspace_id": "notes-ws",
+            "user_id": "user-1",
+            "capability": "notes.summarize",
+            "input": {
+              "text": "範例"
+            },
+            "background": "",
+            "tools": [],
+            "policy_version": 1,
+            "cancel_requested": false,
+            "model_route": "external",
+            "worker_pool": "claude",
+            "worker_slot": 0,
+            "worker_model": "claude-opus-5-5"
+          }
+        }
+      },
+      {
+        "name": "no_matching_task",
+        "request": {
+          "request_id": "claim-claude-1-119",
+          "worker_pool": "claude",
+          "worker_slot": 1
+        },
+        "status": 204
+      },
+      {
+        "name": "slot_busy",
+        "request": {
+          "request_id": "claim-claude-0-120",
+          "worker_pool": "claude",
+          "worker_slot": 0
+        },
+        "status": 409,
+        "code": "capacity_exhausted"
+      },
+      {
+        "name": "pool_full",
+        "request": {
+          "request_id": "claim-codex-0-121",
+          "worker_pool": "codex",
+          "worker_slot": 0
+        },
+        "status": 409,
+        "code": "capacity_exhausted"
+      },
+      {
+        "name": "unknown_pool",
+        "request": {
+          "request_id": "claim-x-0-122",
+          "worker_pool": "missing",
+          "worker_slot": 0
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "name": "slot_out_of_range",
+        "request": {
+          "request_id": "claim-claude-3-123",
+          "worker_pool": "claude",
+          "worker_slot": 3
+        },
+        "status": 400,
+        "code": "invalid_request"
+      },
+      {
+        "name": "slot_without_pool",
+        "request": {
+          "request_id": "claim-124",
+          "worker_slot": 0
+        },
+        "status": 400,
+        "code": "invalid_request"
+      }
+    ],
+    "replay": {
+      "request": {
+        "request_id": "claim-claude-0-118",
+        "worker_pool": "claude",
+        "worker_slot": 0
+      },
+      "returns": "original_assignment"
+    }
+  },
+  "placement": [
+    {
+      "name": "six_any_model_tasks",
+      "pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "tasks": [
+        {
+          "task_id": "task-1",
+          "external_models": []
+        },
+        {
+          "task_id": "task-2",
+          "external_models": []
+        },
+        {
+          "task_id": "task-3",
+          "external_models": []
+        },
+        {
+          "task_id": "task-4",
+          "external_models": []
+        },
+        {
+          "task_id": "task-5",
+          "external_models": []
+        },
+        {
+          "task_id": "task-6",
+          "external_models": []
+        }
+      ],
+      "expected": {
+        "running": 5,
+        "queued": 1,
+        "by_pool": {
+          "claude": 3,
+          "codex": 2
+        }
+      }
+    },
+    {
+      "name": "codex_only_tasks",
+      "pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "tasks": [
+        {
+          "task_id": "task-a",
+          "external_models": [
+            "gpt-6.2-sol"
+          ]
+        },
+        {
+          "task_id": "task-b",
+          "external_models": [
+            "gpt-6.2-sol"
+          ]
+        },
+        {
+          "task_id": "task-c",
+          "external_models": [
+            "gpt-6.2-sol"
+          ]
+        }
+      ],
+      "expected": {
+        "running": 2,
+        "queued": 1,
+        "by_pool": {
+          "claude": 0,
+          "codex": 2
+        }
+      }
+    },
+    {
+      "name": "mixed",
+      "pools": [
+        {
+          "pool_id": "claude",
+          "host_type": "claude_code",
+          "model": "claude-opus-5-5",
+          "capacity": 3
+        },
+        {
+          "pool_id": "codex",
+          "host_type": "codex",
+          "model": "gpt-6.2-sol",
+          "capacity": 2
+        }
+      ],
+      "tasks": [
+        {
+          "task_id": "task-m1",
+          "external_models": [
+            "gpt-6.2-sol"
+          ]
+        },
+        {
+          "task_id": "task-m2",
+          "external_models": []
+        },
+        {
+          "task_id": "task-m3",
+          "external_models": [
+            "claude-opus-5-5"
+          ]
+        }
+      ],
+      "expected": {
+        "running": 3,
+        "queued": 0,
+        "by_pool": {
+          "claude": 2,
+          "codex": 1
+        }
+      }
+    }
+  ],
+  "attempt_trace": {
+    "attempt_id": "attempt-1",
+    "node_id": "notes-team",
+    "worker_pool": "claude",
+    "worker_slot": 0,
+    "worker_model": "claude-opus-5-5"
+  }
+}

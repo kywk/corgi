@@ -122,6 +122,10 @@ Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。
 | 取消與過期 | Gateway 取消時 `status` 回 `cancelling`。晚到且從未被接受的 `finish(succeeded)` 回 `stale_lease`，已有更新的 attempt 時也不得覆寫其結果。確認工作及資源停止後才可用原 attempt 送出 `finish(cancelled)`。 |
 | 斷線與重送 | 領件回應遺失時重送原 claim，仍只有一個 attempt。結果 callback 或 finish 回應遺失時沿用同一份內容及 `result_ref`。若斷線後無法證明外部工具已停止，席位維持占用，即使租約已到期。 |
 
+## 常駐服務與 attach 模式
+
+`worker-mcp serve` 常駐持有節點 session 與 journal，替每個空名額領件並啟動 Agent 宿主；`worker-mcp attach` 以環境變數 `CORGI_WORKER_ATTACH` 指向的本機 socket 轉送 stdio，不持有憑證。工具名稱、參數與輸出與本契約相同：`check_in` 立即回 `ready`，`claim` 回常駐服務已領到、綁定此 socket 的 assignment（重複呼叫回原 assignment），其餘工具由常駐服務以同一租約處理。子程序結束但沒有 `finish` 時由常駐服務依證據提交 `failed` 或保留 `tool_outcome_unknown` 收據；取消時由常駐服務終止整個程序群組，確認結束後才以 `cancelled`、`reclaimed: true` 回覆，符合上節回收條件。舊的無子命令單件模式保留。session 與傳輸見 [節點 session v1](node-sessions-v1.md)。
+
 ## 資源政策 manifest v2
 
 stdio 傳輸及 `contract_version:1` 沿用原值，支援的執行格式由 `agent_resource_capabilities.manifest_versions` 決定。舊版 `check_in {}` 及 v1 宣告照舊。支援 v2 的客戶端以現有 `corgi_worker_check_in` 傳入以下參數。
