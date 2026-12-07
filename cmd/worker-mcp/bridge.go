@@ -48,6 +48,13 @@ type bridge struct {
 	packageEntrypoints          []packageEntrypoint
 	superseded                  bool
 
+	// serve mode: the bridge outlives one attempt and the daemon owns the host.
+	persistent bool
+	softStop   string        // a daemon-side stop (runtime limit) the host must observe as cancelling
+	lostSignal chan struct{} // closed once another process holds the node
+	hint       chan struct{} // the Gateway reported claimable work
+	noSessions bool
+
 	tuning sessionTuning
 	wake   chan struct{} // the journal changed
 	reset  chan struct{} // an HTTP heartbeat failed
@@ -56,7 +63,28 @@ type bridge struct {
 func newBridge(parent context.Context, cfg config, store *journalStore, state journal) *bridge {
 	ctx, cancel := context.WithCancel(parent)
 	return &bridge{ctx: ctx, cancel: cancel, cfg: cfg, gateway: newGatewayClient(cfg), store: store,
-		state: state, activeCalls: make(map[string]bool), wake: make(chan struct{}, 1), reset: make(chan struct{}, 1)}
+		state: state, activeCalls: make(map[string]bool), wake: make(chan struct{}, 1), reset: make(chan struct{}, 1),
+		lostSignal: make(chan struct{}), hint: make(chan struct{}, 1)}
+}
+
+// rearm clears everything that belongs to one attempt so the node can claim
+// again. Registration, readiness and the node session stay as they are.
+func (b *bridge) rearm() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.guard != nil {
+		b.guard.stop()
+		b.guard = nil
+	}
+	if b.tools != nil && b.tools.mcp != nil {
+		b.tools.mcp.close(b.ctx)
+	}
+	b.state = journal{Scope: b.state.Scope}
+	b.assignment, b.tools, b.packageEntrypoints = nil, nil, nil
+	b.preparing, b.storing, b.remoteRunning = false, false, false
+	b.activeCalls = make(map[string]bool)
+	b.resourceReceipt, b.resourceFailure, b.resourceReportAttempts = nil, "", 0
+	b.softStop = ""
 }
 
 func (b *bridge) close() {
@@ -184,6 +212,9 @@ func (b *bridge) keepAlive(interval time.Duration) {
 			switch how {
 			case sessionUnsupported:
 				fmt.Fprintln(os.Stderr, "sessions_unsupported: using timed heartbeats")
+				b.mu.Lock()
+				b.noSessions = true
+				b.mu.Unlock()
 				b.heartbeatLoop(interval)
 			case sessionSuperseded:
 				b.supersede()
@@ -201,6 +232,9 @@ func (b *bridge) keepAlive(interval time.Duration) {
 			b.applyState(state.nodeBeat)
 			interval = b.interval
 			b.mu.Unlock()
+			if state.WorkAvailable {
+				poke(b.hint)
+			}
 			// The session is alive: step in only if it stays silent for half a lease.
 			timer.Reset(max(2*interval, time.Duration(min(state.LeaseTTL, 3600))*time.Second/2))
 		case <-b.wake:
@@ -249,6 +283,9 @@ func (b *bridge) heartbeatLoop(interval time.Duration) {
 }
 
 func (b *bridge) finished() bool {
+	if b.persistent {
+		return b.stateFailed || b.ctx.Err() != nil
+	}
 	return b.done() || b.stateFailed || b.ctx.Err() != nil
 }
 
@@ -301,7 +338,10 @@ func (b *bridge) applyState(beat nodeBeat) {
 func (b *bridge) supersede() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.superseded = true
+	if !b.superseded {
+		b.superseded = true
+		close(b.lostSignal)
+	}
 	if b.state.Lease != nil && !b.done() {
 		_ = b.stopWork("stale_lease")
 	}
@@ -714,6 +754,9 @@ func (b *bridge) status(ctx context.Context, id string) (any, fault) {
 	}
 	if reason := b.state.StopReason; reason != "" {
 		return map[string]any{"attempt_id": id, "status": "cancelling", "reason_code": reason, "expires_at": b.state.Lease.ExpiresAt}, ""
+	}
+	if b.softStop != "" {
+		return map[string]any{"attempt_id": id, "status": "cancelling", "reason_code": b.softStop, "expires_at": b.state.Lease.ExpiresAt}, ""
 	}
 	if code != "" {
 		return nil, code

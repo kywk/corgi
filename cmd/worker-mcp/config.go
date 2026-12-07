@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/runtime"
 )
 
@@ -40,11 +42,32 @@ type config struct {
 	Tools                []runtime.ToolDefinition `json:"tools"`
 	Projects             map[string]projectConfig `json:"projects"`
 	PackageInstallations []packageInstallation    `json:"package_installations"`
+	WorkerPools          []poolConfig             `json:"worker_pools"`
 
 	nodeToken   string
 	gatewayHTTP *http.Client
 	domainHTTP  *http.Client
 	staticTools map[string]toolSpec
+}
+
+// poolConfig is one group of identical worker slots. Worker mode runs a single
+// group with one slot; the Manager mode builds on the same structure.
+type poolConfig struct {
+	PoolID   string     `json:"pool_id"`
+	Model    string     `json:"model"`
+	Capacity int        `json:"capacity"`
+	Host     hostConfig `json:"host"`
+}
+
+type hostConfig struct {
+	Type              string          `json:"type"`
+	Command           []string        `json:"command"`
+	WorkingDir        string          `json:"working_dir"`
+	EnvAllowlist      []string        `json:"env_allowlist"`
+	MaxRuntimeSeconds int             `json:"max_runtime_seconds"`
+	StopGraceSeconds  int             `json:"stop_grace_seconds"`
+	ResourceOffer     json.RawMessage `json:"agent_resource_capabilities"`
+	offer             *agentresources.Capabilities
 }
 
 type projectConfig struct {
@@ -124,6 +147,69 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 		cfg.gatewayHTTP.Transport = transport
 	}
 	cfg.domainHTTP = httpClient(30 * time.Second)
+	return cfg.preparePools()
+}
+
+var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+const (
+	defaultMaxRuntime = 3600
+	defaultStopGrace  = 30
+)
+
+// preparePools validates the host groups. They are optional for the legacy
+// stdio mode and required by serve. Worker mode is one group of one slot.
+func (cfg *config) preparePools() bool {
+	if len(cfg.WorkerPools) == 0 {
+		return true
+	}
+	if len(cfg.WorkerPools) != 1 || cfg.WorkerPools[0].Capacity != cfg.Capacity {
+		return false
+	}
+	secret := map[string]bool{"GATEWAY_NODE_TOKEN": true, attachEnv: true}
+	for _, project := range cfg.Projects {
+		secret[project.TokenEnv] = true
+		if project.MCP != nil {
+			secret[project.MCP.TokenEnv], secret[project.MCP.ProjectKeyEnv] = true, true
+		}
+	}
+	seen := make(map[string]bool)
+	for i := range cfg.WorkerPools {
+		pool := &cfg.WorkerPools[i]
+		host := &pool.Host
+		if !identifier.MatchString(pool.PoolID) || seen[pool.PoolID] || pool.Capacity < 1 || pool.Capacity > 64 ||
+			pool.Model != "" && !identifier.MatchString(pool.Model) || host.Type != "" && !identifier.MatchString(host.Type) ||
+			len(host.Command) == 0 || host.Command[0] == "" || !filepath.IsAbs(host.WorkingDir) {
+			return false
+		}
+		seen[pool.PoolID] = true
+		for _, arg := range host.Command {
+			if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) {
+				return false
+			}
+		}
+		for _, name := range host.EnvAllowlist {
+			if !envName.MatchString(name) || secret[name] {
+				return false
+			}
+		}
+		if host.MaxRuntimeSeconds == 0 {
+			host.MaxRuntimeSeconds = defaultMaxRuntime
+		}
+		if host.StopGraceSeconds == 0 {
+			host.StopGraceSeconds = defaultStopGrace
+		}
+		if host.MaxRuntimeSeconds < 1 || host.MaxRuntimeSeconds > 86400 || host.StopGraceSeconds < 1 || host.StopGraceSeconds > 600 {
+			return false
+		}
+		if len(host.ResourceOffer) != 0 {
+			offer, ok := parseResourceOffer(host.ResourceOffer)
+			if !ok {
+				return false
+			}
+			host.offer = offer
+		}
+	}
 	return true
 }
 
