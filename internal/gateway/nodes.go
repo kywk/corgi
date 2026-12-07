@@ -567,6 +567,9 @@ func (op *operation) heartbeatReply() (reply, error) {
 		if t.workbench && t.Status == "running" {
 			err := op.checkWorkbenchLease(t, t.attemptModelVersion)
 			if workbenchCandidateDenied(err) {
+				if op.lockFree {
+					return reply{}, errNeedsLock
+				}
 				if err := op.stopWorkbenchLease(t); err != nil {
 					return reply{}, err
 				}

@@ -164,13 +164,13 @@ func (t *sessionTransport) start(ctx context.Context, wg *sync.WaitGroup, dsn st
 	t.notifier, t.listener = pg, pg
 	t.metrics.listenerUp = pg.ListenerUp
 	if publish != nil {
-		t.publishReplaced = func(n Notification) {
-			pubCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			if err := publish(pubCtx, n); err != nil {
-				log.Print("gateway: session replacement could not be announced")
-			}
-		}
+		pub := newReplacementPublisher(publish)
+		t.publishReplaced = pub.enqueue
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pub.run(ctx)
+		}()
 	}
 	wg.Add(1)
 	go func() {
@@ -659,4 +659,57 @@ func offersSubprotocol(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// replacementPublisher announces WebSocket replacements to other instances off
+// the request path. Announcements coalesce per session and go out one at a time
+// over a single pooled connection, so a burst of registrations never competes
+// with request transactions for the connection pool.
+type replacementPublisher struct {
+	publish func(context.Context, Notification) error
+	mu      sync.Mutex
+	pending map[sessionSlot]Notification
+	wake    chan struct{}
+}
+
+func newReplacementPublisher(publish func(context.Context, Notification) error) *replacementPublisher {
+	return &replacementPublisher{publish: publish, pending: map[sessionSlot]Notification{}, wake: make(chan struct{}, 1)}
+}
+
+func (p *replacementPublisher) enqueue(n Notification) {
+	p.mu.Lock()
+	p.pending[sessionSlot{key: n.Key, sessionID: n.SessionID}] = n
+	p.mu.Unlock()
+	select {
+	case p.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (p *replacementPublisher) run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-p.wake:
+		}
+		p.mu.Lock()
+		batch := p.pending
+		p.pending = map[sessionSlot]Notification{}
+		p.mu.Unlock()
+		failed := 0
+		for _, n := range batch {
+			if ctx.Err() != nil {
+				return
+			}
+			pubCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			if err := p.publish(pubCtx, n); err != nil {
+				failed++
+			}
+			cancel()
+		}
+		if failed > 0 {
+			log.Printf("gateway: session replacement could not be announced (%d of %d)", failed, len(batch))
+		}
+	}
 }

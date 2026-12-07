@@ -71,6 +71,19 @@ ReadWritePaths=/var/lib/corgi
 WantedBy=multi-user.target
 ```
 
+## 資料庫連線池與心跳負載
+
+| 設定 | 預設 | 範圍 | 說明 |
+| --- | --- | --- | --- |
+| `GATEWAY_DB_MAX_OPEN_CONNS` | 40 | 4–500 | 單一 Gateway 實例的 PostgreSQL 連線池上限（原固定 12）。部署多個實例時，各實例總和需低於 PostgreSQL `max_connections` 並保留管理連線。 |
+
+負載實測（單一 Gateway、N 條 WebSocket 與 N 條長輪詢）顯示瓶頸是全域 advisory lock 序列化，而非連線池本身：每個 session 交易原本都取鎖並跑完整的租約到期查詢。現行行為：
+
+- 閒置心跳（未回報 `leases`、未回報 `agent_resource_capabilities`）、長輪詢 Authorize 與狀態讀取不取全域鎖。需要時（租約續期、資源能力回報、每秒一次的到期掃描、要停止 Workbench 租約）改取鎖，租約、epoch 與取代語意不變。
+- Session 路徑的租約到期掃描每實例最多每秒一次；背景 sweep 仍每個心跳間隔掃描一次。回報 `leases` 的心跳一律先掃描再續期。
+- WebSocket 取代公告改為非同步合併發送，不占用請求的連線池。公告逾時或失敗只記錄 `session replacement could not be announced`。
+- 判讀：`corgi_gateway_db_pool_wait_seconds_total` 與 `corgi_gateway_db_advisory_lock_acquire_duration_seconds` 持續上升代表仍有序列化壓力，先看這兩項再考慮加大連線池。
+
 ## 四、退回
 
 | 層級 | 退回方式 | 保留項目 |

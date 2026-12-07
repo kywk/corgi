@@ -236,6 +236,12 @@ func (nodeSessionHandler) Kind() SessionKind { return SessionKindNode }
 // Authorize checks the Bearer token, the node in the path and the session.
 func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 	var ref SessionRef
+	// The sweep expires leases every heartbeat interval and Authorize renews
+	// nothing, so it takes part in the throttled expiry pass: when the pass is
+	// not due it runs without the global lock and without expiring.
+	if !h.g.sessionExpireDue() {
+		r = r.WithContext(context.WithValue(r.Context(), lockFreeKey{}, true))
+	}
 	_, err := h.g.execute(r, roleNode, "", func(op *operation) (reply, error) {
 		sessionID := r.PathValue("session_id")
 		s, found, err := op.nodeSession(op.actor.nodeID)
@@ -266,7 +272,7 @@ func (h nodeSessionHandler) Heartbeat(ctx context.Context, ref SessionRef, raw j
 	if err != nil {
 		return SessionOutcome{}, err
 	}
-	return h.run(ctx, ref, body, true, func(op *operation) (SessionOutcome, error) {
+	return h.run(ctx, ref, body, true, len(leases) > 0 || bytes.Contains(body, []byte("agent_resource_capabilities")), func(op *operation) (SessionOutcome, error) {
 		out, err := heartbeatNode(op)
 		if err != nil {
 			return SessionOutcome{}, err
@@ -282,7 +288,7 @@ func (h nodeSessionHandler) Heartbeat(ctx context.Context, ref SessionRef, raw j
 
 // State reads the current state after a notification, a timeout or a replacement.
 func (h nodeSessionHandler) State(ctx context.Context, ref SessionRef, reason WakeReason) (SessionOutcome, error) {
-	return h.run(ctx, ref, nil, false, func(op *operation) (SessionOutcome, error) {
+	return h.run(ctx, ref, nil, false, false, func(op *operation) (SessionOutcome, error) {
 		out, err := op.heartbeatReply()
 		if err != nil {
 			return SessionOutcome{}, err
@@ -301,9 +307,24 @@ func (h nodeSessionHandler) State(ctx context.Context, ref SessionRef, reason Wa
 // run opens a transaction for a session that already passed Authorize. The
 // session, its epoch and its credential are checked again inside the
 // transaction, so a heartbeat of a superseded session never renews a lease.
-func (h nodeSessionHandler) run(ctx context.Context, ref SessionRef, body []byte, touch bool, handle func(*operation) (SessionOutcome, error)) (SessionOutcome, error) {
+func (h nodeSessionHandler) run(ctx context.Context, ref SessionRef, body []byte, touch, needsLock bool, handle func(*operation) (SessionOutcome, error)) (SessionOutcome, error) {
+	// An idle heartbeat or a state read touches only this node's rows, so it
+	// skips the global lock. It takes it when it renews leases, reports resource
+	// capabilities or is the one request per interval that runs the expiry pass,
+	// and it retries with it when code that needs it asks (errNeedsLock).
+	expireDue := touch && h.g.sessionExpireDue()
+	lock := needsLock || expireDue
+	out, err := h.runTx(ctx, ref, body, touch, lock, expireDue, handle)
+	if errors.Is(err, errNeedsLock) && !lock {
+		out, err = h.runTx(ctx, ref, body, touch, true, expireDue, handle)
+	}
+	return out, err
+}
+
+func (h nodeSessionHandler) runTx(ctx context.Context, ref SessionRef, body []byte, touch, lock, expireDue bool, handle func(*operation) (SessionOutcome, error)) (SessionOutcome, error) {
 	g := h.g
-	tx, now, err := g.transaction(ctx)
+	needsLock := lock // expire runs only under the lock
+	tx, now, err := g.beginTransaction(ctx, lock)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
@@ -315,7 +336,7 @@ func (h nodeSessionHandler) run(ctx context.Context, ref SessionRef, body []byte
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("node_id", ref.Key.ID)
 	op := operation{ctx: ctx, tx: tx, now: now, request: request, gateway: g, gate: roleNode,
-		actor: principal{Identity: Identity{Role: roleNode}, nodeID: ref.Key.ID}}
+		actor: principal{Identity: Identity{Role: roleNode}, nodeID: ref.Key.ID}, lockFree: !lock}
 	s, found, err := op.nodeSession(ref.Key.ID)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -343,8 +364,12 @@ func (h nodeSessionHandler) run(ctx context.Context, ref SessionRef, body []byte
 		if _, err := op.exec(`UPDATE gateway_node_sessions SET last_seen_at=$2 WHERE node_id=$1`, ref.Key.ID, now); err != nil {
 			return SessionOutcome{}, err
 		}
-		if err := op.expire(); err != nil {
-			return SessionOutcome{}, err
+		// A heartbeat that renews leases must see expired ones first. An idle
+		// one shares the throttled pass; the sweep covers the rest.
+		if needsLock {
+			if err := op.expire(); err != nil {
+				return SessionOutcome{}, err
+			}
 		}
 	}
 	out, err := handle(&op)
@@ -517,3 +542,20 @@ func projectSession(now time.Time, ttl time.Duration, transport *string, lastSee
 	}
 	return p
 }
+
+// lockFreeKey marks a session request that runs without the global advisory
+// lock and without the lease expiry pass, because another session request ran
+// the pass within sessionExpireEvery.
+type lockFreeKey struct{}
+
+const sessionExpireEvery = time.Second
+
+// sessionExpireDue reports whether the caller should run the expiry pass. At
+// most one session request per interval and instance does.
+func (g *Gateway) sessionExpireDue() bool {
+	now := time.Now().UnixNano()
+	last := g.sessionExpireAt.Load()
+	return now-last >= int64(sessionExpireEvery) && g.sessionExpireAt.CompareAndSwap(last, now)
+}
+
+var errNeedsLock = errors.New("gateway: session request needs the global lock")
