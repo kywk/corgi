@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/runtime"
+
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -25,6 +27,8 @@ type sessionGateway struct {
 	opens, closes int
 	frames, polls int
 	leased        int // heartbeats that carried the lease
+	rolledBack    bool // answer every session request with 404, as an older Gateway
+	legacyBeats   int  // timed /heartbeat requests forwarded to the fixture
 }
 
 func newSessionGateway(t *testing.T, f *fixture) (*sessionGateway, config) {
@@ -75,6 +79,9 @@ func (g *sessionGateway) state(beat sessionBeat) map[string]any {
 func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const root = "/corgi/v1/nodes/node-test/sessions"
 	if !strings.HasPrefix(r.URL.Path, root) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			g.change(func() { g.legacyBeats++ })
+		}
 		forward := r.Clone(r.Context())
 		forward.URL.Scheme, forward.URL.Host = "https", "gateway.test"
 		resp, err := g.f.RoundTrip(forward)
@@ -90,6 +97,16 @@ func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Authorization") != "Bearer GATEWAY_NODE_TOKEN" {
 		g.f.t.Error("session request without the node credential")
+	}
+	g.mu.Lock()
+	gone := g.rolledBack
+	g.mu.Unlock()
+	if gone {
+		if r.URL.Path == root {
+			g.change(func() { g.opens++ })
+		}
+		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found"}})
+		return
 	}
 	switch {
 	case r.URL.Path == root:
@@ -249,6 +266,23 @@ func TestSessionFallsBackToLongPollAndReopensExpiredSession(t *testing.T) {
 	})
 }
 
+func TestSessionFallsBackToHeartbeatsAfterGatewayRollback(t *testing.T) {
+	f := &fixture{t: t}
+	g, cfg := newSessionGateway(t, f)
+	g.upgradeStatus = http.StatusForbidden
+	c := newTestSession(t, cfg)
+	c.bridge.tuning = sessionTuning{backoffUnit: time.Millisecond}
+	c.call(checkInName, `{}`).wantValue(t, "status", "ready")
+	g.wait(t, "a long poll", func() bool { return g.polls > 0 })
+	g.change(func() { g.rolledBack, g.legacyBeats = true, 0 })
+	g.wait(t, "timed heartbeats after the rollback", func() bool { return g.legacyBeats > 0 })
+	g.change(func() {
+		if g.opens != 2 {
+			t.Errorf("opens=%d: the reopen 404 must switch to the legacy protocol at once", g.opens)
+		}
+	})
+}
+
 func TestSupersededSessionStopsClaimingWithoutReopening(t *testing.T) {
 	f := &fixture{t: t, queued: true}
 	g, cfg := newSessionGateway(t, f)
@@ -298,5 +332,40 @@ func TestStdioProcessEndsWhenSuperseded(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("stdio process kept running after being superseded")
+	}
+}
+
+func TestBackoffCapDependsOnHeldLease(t *testing.T) {
+	var held bool
+	link := newSessionLink(gatewayClient{}, sessionTuning{backoffUnit: time.Second}, time.Second, func() (sessionBeat, bool) {
+		if held {
+			return sessionBeat{Leases: []runtime.Lease{{AttemptID: "a", LeaseVersion: 1}}}, true
+		}
+		return sessionBeat{}, true
+	}, nil)
+	link.failures = 10 // far past 2^n reaching either cap
+	for i := 0; i < 200; i++ {
+		held = true
+		if d := link.backoffDelay(0); d > 2*time.Second {
+			t.Fatalf("held backoff %s exceeds 2s", d)
+		}
+		if d := link.backoffDelay(30 * time.Second); d != 2*time.Second {
+			t.Fatalf("held Retry-After %s, want capped to 2s", d)
+		}
+	}
+	held = false
+	longest := time.Duration(0)
+	for i := 0; i < 400; i++ {
+		d := link.backoffDelay(0)
+		if d > 30*time.Second {
+			t.Fatalf("idle backoff %s exceeds 30s", d)
+		}
+		longest = max(longest, d)
+	}
+	if longest <= 2*time.Second {
+		t.Fatalf("idle backoff never exceeded 2s (%s)", longest)
+	}
+	if d := link.backoffDelay(10 * time.Second); d < 10*time.Second || d > 30*time.Second {
+		t.Fatalf("idle Retry-After %s, want within [10s, 30s]", d)
 	}
 }

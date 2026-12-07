@@ -6,6 +6,7 @@ import type { GatewayTask, ReportScope } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
 import { taskReasons, taskStatusLabels } from '../operations';
+import { AttemptWorker } from '../outbound-sessions-view';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import { lifecycleFieldLabels } from './agent-lifecycle';
@@ -396,6 +397,7 @@ function AttemptSummary({ attempt, current, costHref }: {
       ['結果', attempt?.outcome ? <Outcome value={attempt.outcome} /> : null], ['原因', reasonLabel(attempt?.reason_code)],
       ['對帳', attempt?.pending_reconciliation ? <StatusBadge tone="active">待對帳</StatusBadge> : null],
     ]} />
+    <AttemptWorker attempt={attempt ?? current} />
     {attempt?.snapshot ? <details className="admin-details">
       <summary>查看當次執行快照</summary>
       <KeyValues fields={[

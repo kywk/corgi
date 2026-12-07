@@ -105,7 +105,7 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 	cfg.GatewayURL = strings.TrimRight(cfg.GatewayURL, "/")
 	cfg.nodeToken = getenv("GATEWAY_NODE_TOKEN")
 	if !endpointOK(cfg.GatewayURL, false) || !validToken(cfg.nodeToken) || !identifier.MatchString(cfg.NodeID) ||
-		cfg.Kind != "worker" || cfg.ModelRoute != "external" || cfg.Capacity != 1 || cfg.StateDir == "" ||
+		!cfg.validShape() || cfg.ModelRoute != "external" || cfg.StateDir == "" ||
 		len(cfg.Projects) != 1 || !cfg.validPackageInstallations() {
 		return false
 	}
@@ -150,6 +150,19 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 	return cfg.preparePools()
 }
 
+// validShape: a Worker node is one seat, a Manager node up to 64 seats in host groups.
+func (cfg config) validShape() bool {
+	switch cfg.Kind {
+	case "worker":
+		return cfg.Capacity == 1
+	case "manager":
+		return cfg.Capacity >= 1 && cfg.Capacity <= 64 && len(cfg.WorkerPools) > 0
+	}
+	return false
+}
+
+const maxWorkerPools = 16
+
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 const (
@@ -163,7 +176,15 @@ func (cfg *config) preparePools() bool {
 	if len(cfg.WorkerPools) == 0 {
 		return true
 	}
-	if len(cfg.WorkerPools) != 1 || cfg.WorkerPools[0].Capacity != cfg.Capacity {
+	if cfg.Kind == "worker" && (len(cfg.WorkerPools) != 1 || cfg.WorkerPools[0].Capacity != 1) ||
+		len(cfg.WorkerPools) > maxWorkerPools {
+		return false
+	}
+	seats := 0
+	for _, pool := range cfg.WorkerPools {
+		seats += pool.Capacity
+	}
+	if seats > cfg.Capacity {
 		return false
 	}
 	secret := map[string]bool{"GATEWAY_NODE_TOKEN": true, attachEnv: true}

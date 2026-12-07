@@ -23606,6 +23606,13 @@
             "format": "int64",
             "minimum": 2,
             "description": "租約存續秒數，大於心跳間隔。"
+          },
+          "model_call_timeout_seconds": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 10,
+            "maximum": 3600,
+            "description": "GATEWAY_MODEL_CALL_TIMEOUT 秒數（node-sessions-v1）。"
           }
         }
       },
@@ -32222,16 +32229,5 @@
       }
     }
   },
-  "x-corgi-planned-paths": {},
-  "x-corgi-planned-changes": {
-    "contract": "node-sessions-v1.md",
-    "status": "planned",
-    "note": "尚未實作。實作任務註冊路由時，把 x-corgi-planned-paths 的項目移入 paths，並把下列變更併入既有結構。",
-    "changes": [
-      {
-        "target": "POST /v1/nodes/{node_id}/register 回應與 NodeHeartbeat",
-        "change": "新增 model_call_timeout_seconds"
-      }
-    ]
-  }
+  "x-corgi-planned-paths": {}
 }

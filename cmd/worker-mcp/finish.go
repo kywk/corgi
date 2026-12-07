@@ -12,7 +12,7 @@ import (
 // accounted for. Replaying an unanswered claim in this state cannot take a new task.
 func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 	if b.state.Lease == nil && b.state.ClaimID != "" && !b.state.Empty {
-		old, code := b.gateway.claim(ctx, b.state.ClaimID)
+		old, code := b.gateway.claim(ctx, b.state.ClaimID, b.pool, b.slot)
 		if code != "" && code != staleLease {
 			return code
 		}
@@ -39,6 +39,7 @@ func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 	if b.state.Lease != nil && !b.done() {
 		if b.guard == nil {
 			b.guard = newLeaseGuard(b.ctx, b.state.Lease.ExpiresAt)
+			b.publishHeld()
 		}
 		if code := b.expire(); code != "" {
 			return code
@@ -57,9 +58,11 @@ func (b *bridge) recover(ctx context.Context, remote *assignment) fault {
 		b.guard = nil
 	}
 	if b.state.ClaimID == "" && b.state.Lease == nil {
+		b.publishHeld()
 		return ""
 	}
 	b.state = journal{Scope: b.state.Scope}
+	b.publishHeld()
 	return b.save()
 }
 

@@ -1,6 +1,6 @@
 ---
 name: corgi-worker
-description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gateway 任務。使用者要求接單或處理一件 Corgi 任務時使用。
+description: Worker 模式：以外部 Worker MCP 常駐接單（或單件模式），報到、領取並完成一件 Corgi Gateway 任務；宿主在 Manager 模式下也用本 Skill 處理單件任務。使用者要求接單或處理一件 Corgi 任務時使用。要設定多名額的工頭用 corgi-manager-mode，推論供應服務用 corgi-manager。
 ---
 
 # 處理一件 Corgi 任務
@@ -16,7 +16,7 @@ description: 使用外部 Worker MCP 報到、領取並完成一件 Corgi Gatewa
 - 權限：服務以安裝者身分執行，持有節點 token（`node.env`，權限 0600）。宿主只繼承 `env_allowlist` 列出的環境變數，拿不到節點 token 或 callback 憑證；宿主能做的本機動作取決於宿主自己的權限設定，請限制其工具與目錄。
 - 停止方式：macOS `launchctl bootout gui/$(id -u)/com.corgi.worker`；Linux `systemctl --user disable --now corgi-worker`。停止時進行中的任務會被取消回收，再次啟動會對帳舊租約，不會重做舊工作。
 
-範本在 `templates/`，設定範例為 `assets/node.serve.example.json`。常駐模式下 `corgi_worker_check_in` 可不帶參數；若帶 `agent_resource_capabilities`，須涵蓋設定檔 `host.agent_resource_capabilities` 所宣告的能力，否則回 `invalid_state`。`corgi_worker_claim` 回常駐服務已領到的任務；收到 `empty` 以外的結果才會有宿主，宿主不需要自行輪詢。
+launchd／systemd 範本在 `plugins/worker/templates/`，設定範例為 `assets/node.serve.example.json`。常駐模式下 `corgi_worker_check_in` 可不帶參數；若帶 `agent_resource_capabilities`，須涵蓋設定檔 `host.agent_resource_capabilities` 所宣告的能力，否則回 `invalid_state`。`corgi_worker_claim` 回常駐服務已領到的任務；收到 `empty` 以外的結果才會有宿主，宿主不需要自行輪詢。
 
 ## 單件模式
 

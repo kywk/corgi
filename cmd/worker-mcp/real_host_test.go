@@ -120,3 +120,65 @@ func asString(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+// TestRealHostManagerCrossGroup runs a Manager with two groups (2+1 seats) whose
+// hosts are the local Claude Code CLI, and completes three tasks at once. Opt-in
+// like TestRealHostThreeTasks: set CORGI_REAL_HOST=1.
+func TestRealHostManagerCrossGroup(t *testing.T) {
+	if os.Getenv("CORGI_REAL_HOST") != "1" {
+		t.Skip("set CORGI_REAL_HOST=1 to run the Claude Code host")
+	}
+	g := newLiveGateway(t)
+	plugin, _ := filepath.Abs("../../plugins/worker")
+	host := func(name string) map[string]any {
+		return map[string]any{
+			"type": "claude_code",
+			"command": []string{"claude", "-p", "--model", "sonnet", "--plugin-dir", plugin,
+				"--allowedTools", "mcp__plugin_corgi-worker_corgi-worker__*", "--",
+				"使用 corgi-worker Skill 處理一件 Corgi 任務。任務沒有領域工具：領到件後直接以 corgi_worker_finish 提交 succeeded，output 寫 " + name + "。"},
+			"working_dir":         shortDir(t),
+			"env_allowlist":       []string{"PATH", "HOME", "USER", "TMPDIR", "LANG", "ANTHROPIC_API_KEY", "GOPATH", "GOCACHE", "GOFLAGS"},
+			"max_runtime_seconds": 300, "stop_grace_seconds": 20,
+		}
+	}
+	token, raw := g.managerNode("real-manager", 3, []map[string]any{
+		{"pool_id": "alpha", "model": "sonnet-a", "capacity": 2, "host": host("alpha")},
+		{"pool_id": "beta", "model": "sonnet-b", "capacity": 1, "host": host("beta")}})
+	raw["state_dir"] = filepath.Join(shortDir(t), "s")
+	data, _ := json.Marshal(raw)
+	path := filepath.Join(shortDir(t), "node.json")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_NODE_TOKEN", token)
+	cfg, ok := loadConfig(path, os.Getenv)
+	if !ok {
+		t.Fatal("invalid configuration")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan fault, 1)
+	go func() { done <- runServe(ctx, cfg, serveOptions{}) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	time.Sleep(5 * time.Second)
+	var tasks []string
+	for i := 0; i < 3; i++ {
+		tasks = append(tasks, g.submit("real-manager-"+string(rune('0'+i))))
+	}
+	deadline := time.Now().Add(8 * time.Minute)
+	for _, id := range tasks {
+		status := ""
+		for time.Now().Before(deadline) {
+			if status = g.taskStatus(id); status == "succeeded" || status == "failed" || status == "cancelled" {
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
+		t.Logf("task=%s status=%s %s", id, status, g.taskSeat(id))
+		if status != "succeeded" {
+			t.Fatalf("task %s ended as %s", id, status)
+		}
+	}
+}

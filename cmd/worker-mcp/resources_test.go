@@ -192,17 +192,29 @@ type fixtureResources struct {
 func (f *fixture) assignmentResponse() *http.Response {
 	a := f.work()
 	if a.AgentResources == nil {
-		return response(200, map[string]any{"assignment": a})
+		return response(200, map[string]any{"assignment": f.seated(a)})
 	}
 	m := deliveredManifest{Manifest: *a.AgentResources}
 	for _, entry := range a.AgentResources.Entries {
 		m.Entries = append(m.Entries, deliveredEntry{Entry: entry, Name: "規則"})
 	}
 	type assignmentFields runtime.Assignment
-	return response(200, map[string]any{"assignment": struct {
+	return response(200, map[string]any{"assignment": f.seated(struct {
 		assignmentFields
 		AgentResources deliveredManifest `json:"agent_resources"`
-	}{assignmentFields(a.Assignment), m}})
+	}{assignmentFields(a.Assignment), m})})
+}
+
+// seated adds the placement fields the Gateway returns for a claim that named a seat.
+func (f *fixture) seated(a any) any {
+	if f.seatPool == "" {
+		return a
+	}
+	data, _ := json.Marshal(a)
+	var out map[string]any
+	_ = json.Unmarshal(data, &out)
+	out["worker_pool"], out["worker_slot"] = f.seatPool, f.seatSlot
+	return out
 }
 
 func (f *fixture) loaded(r *http.Request) (*http.Response, error) {
