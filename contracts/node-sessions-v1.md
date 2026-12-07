@@ -235,7 +235,7 @@ Provider 的 `state`：
 
 | 欄位 | 說明 |
 | --- | --- |
-| `available_until` | 最後一次心跳時間 + 60 秒。session 關閉或過期但仍在此時間內，新推論立即得到 `not_sent`；超過此時間模型自清冊下架，`/model` 回 `403 policy_denied`，未結束的工作走既有取消流程，與 `inbound` 清冊失效相同。撤銷憑證立即下架。 |
+| `available_until` | 最後一次心跳時間 + 60 秒。session 關閉或過期但仍在此時間內，新推論立即得到 `not_sent`；超過此時間模型自清冊下架，`/model` 回 `403 policy_denied`，未結束的工作走既有取消流程，與 `inbound` 清冊失效相同。撤銷憑證立即下架。下架後以同一 `request_id` 重送或長推論輪詢，政策檢查先於收據回放，回 `403 policy_denied`；收據維持原終態（例如 `unknown`），不重送上游。 |
 | `offers` | 待接受的呼叫陣列，每筆只含 `call_id` 與 `deadline`。**不含推論正文。** |
 | `session` | 同節點，`wake_reason` 為下表之一。 |
 
