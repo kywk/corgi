@@ -51,7 +51,7 @@
 
 | 項目 | 行為 |
 | --- | --- |
-| 群組與名額 | `worker_pools` 每組有 `pool_id`、`capacity` 與 `host`。程式以「群組 × 名額」為單位，每個名額有自己的 journal（`state_dir/slots/<pool>-<slot>/`）與工作目錄（`working_dir/<pool>-<slot>`）。Worker 模式只接受一組一個名額；Manager 模式（OS08）在同一結構上擴充。 |
+| 群組與名額 | `worker_pools` 每組有 `pool_id`、`capacity` 與 `host`。程式以「群組 × 名額」為單位，每個名額有自己的 journal（`state_dir/slots/<pool>-<slot>/`）與工作目錄（`working_dir/<pool>-<slot>`）。Worker 模式只接受一組一個名額；Manager 模式（`kind: manager`）在同一結構上宣告多組多名額，設定見 `corgi-manager-mode` Skill。 |
 | 宿主指令 | `command` 為 argv 陣列，不經 shell。子程序在獨立程序群組，只繼承 `env_allowlist` 與 `CORGI_WORKER_ATTACH`；allowlist 不得列入節點 token 或任何 callback 憑證名稱。 |
 | attach socket | `state_dir/attach/<attempt_id>.sock`，`0600`，一個 socket 只服務一個 attempt，子程序結束後刪除。路徑超過 unix socket 上限時改用 attempt 的雜湊。 |
 | journal | 每件 attempt 結束後從 `session.json` 移到 `slots/<pool>-<slot>/attempts/<attempt_id>.json`（保留最近 100 件）；結果未明的工具呼叫另存 `<attempt_id>.tool_outcome_unknown.json`。 |
@@ -61,7 +61,7 @@
 | 重啟 | 依 `child.json` 找出舊程序群組並終止，再用 journal 對帳舊租約，不重做舊工作；無法確認群組已停止時席位保持占用並重試。啟動時刪除所有舊 socket。 |
 | session_superseded | 另一個程序接手節點時，停止領件、終止宿主並結束程序（stderr 輸出 `session_superseded`，結束碼 1）。單件 stdio 模式同樣結束程序。 |
 
-`serve` 不傳 `worker_pool`／`worker_slot` 給 `/claim`（Worker 模式使用節點預設群組）；Manager 模式由 OS08 改為依名額帶入。
+`/claim` 的群組參數依模式而定：Worker 模式不傳 `worker_pool`／`worker_slot`（使用節點預設群組）；Manager 模式替每個空名額帶入成對的 `worker_pool`、`worker_slot`。
 
 ## 取消、斷線與重啟
 

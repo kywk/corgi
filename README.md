@@ -103,8 +103,8 @@ Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.
 
 平台管理者可以按 Project 開放、預設套用或強制套用 Harness 與 Skill。Project 保有自有資源，任務會保存生效的固定版本及執行限制。 [平台政策操作指南](docs/guides/agent-resource-policy.md) · [分批驗收](docs/requirements/agent-resource-policy/acceptance.md)
 
-### AI Worker 與 AI Manager 外掛
+### AI Worker 與 Manager 外掛
 
-Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker Skill 隨附 Go 轉接器原始碼與離線啟動器。備妥 Go 1.23 以上、節點設定、憑證與 `CORGI_WORKER_CONFIG` 後即可領件。Manager 使用 corgi-manager Skill 確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務。[Manager 配置流程](plugins/manager/skills/corgi-manager/SKILL.md)
+Claude Code 可從本機 checkout 以 `claude --plugin-dir ./plugins/worker` 或 `claude --plugin-dir ./plugins/manager` 載入。Worker Skill 隨附 Go 轉接器原始碼與離線啟動器。備妥 Go 1.23 以上、節點設定、憑證與 `CORGI_WORKER_CONFIG` 後即可領件。Manager 外掛含兩個 Skill：`corgi-manager-mode`（Manager 模式／工頭：由常駐的 `worker-mcp serve` 依群組、模型與數量替每個名額領件並啟動宿主）；`corgi-manager`（推論供應服務：確認連線、開放模型、Workspace 與同時推論數，再啟動隨附的 Python 3 服務，支援 inbound 與 outbound）。Worker 外掛的 `corgi-worker` 為 Worker 模式（預設常駐）。連線架構見[對外常駐連線](docs/architecture/execution.md#對外常駐連線)。[Manager 模式](plugins/manager/skills/corgi-manager-mode/SKILL.md) · [推論供應服務](plugins/manager/skills/corgi-manager/SKILL.md)
 
-從 GitHub 安裝可在 Claude Code 執行 `/plugin marketplace add kywk/corgi`，再執行 `/plugin install corgi-worker@corgi` 或 `/plugin install corgi-manager@corgi`。有既有模型端點的部署也可以只複製 Manager Skill 目錄，以 Python 3 直接執行其中的 scripts/manager.py；設定與 Gateway 授權步驟見該目錄的 SKILL.md。
+從 GitHub 安裝可在 Claude Code 執行 `/plugin marketplace add kywk/corgi`，再執行 `/plugin install corgi-worker@corgi` 或 `/plugin install corgi-manager@corgi`（後者含 `corgi-manager-mode` 與 `corgi-manager`）。有既有模型端點的部署也可以只複製 Manager Skill 目錄，以 Python 3 直接執行其中的 scripts/manager.py；設定與 Gateway 授權步驟見該目錄的 SKILL.md。

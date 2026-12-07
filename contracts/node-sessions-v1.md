@@ -2,7 +2,7 @@
 
 狀態：**已凍結**（契約版本 `1`，凍結日 2026-12-07）。本契約定義節點與 `outbound` 推論供應服務主動連向 Gateway 的 session、傳輸、通知、Manager 模式群組與推論反向呼叫。需求與決策（D1–D9）見[規格](../docs/requirements/outbound-sessions/spec.md)，設計理由見[介面設計](../docs/requirements/outbound-sessions/interfaces.md)。既有端點的欄位維持 [HTTP v1](http-v1.md)、[節點契約](agent-nodes-v1.md)、[Provider 契約](workbench-providers-v1.md)與 [Worker MCP v1](worker-mcp-v1.md)，本契約只新增、不改寫。
 
-範例資料位於 [`fixtures/node-sessions/`](fixtures/node-sessions/README.md)，由 `node_sessions_test.go` 解析並檢查。OpenAPI 的新端點見 [`openapi-v1.json`](openapi-v1.json) 的 `x-corgi-planned-paths`（尚未實作，見[相容規則](#相容與變更流程)）。
+範例資料位於 [`fixtures/node-sessions/`](fixtures/node-sessions/README.md)，由 `node_sessions_test.go` 解析並檢查。OpenAPI 的新端點已全部實作並收在 [`openapi-v1.json`](openapi-v1.json) 的 `paths`（`x-corgi-planned-paths` 已清空，見[OpenAPI 狀態](#openapi-狀態)）。
 
 ## 通則
 
@@ -311,7 +311,7 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 
 ### OpenAPI 狀態
 
-`TestOpenAPIV1MatchesRoutes` 要求 `paths` 與已註冊路由一致，新端點尚未實作，所以記於 `openapi-v1.json` 的頂層 `x-corgi-planned-paths`（結構同 `paths`）與 `x-corgi-planned-changes`（既有端點的欄位變更）。實作任務註冊路由時，須同時把對應項目從 `x-corgi-planned-paths` 移入 `paths`；`node_sessions_test.go` 確保每個端點只存在其中一處。
+`TestOpenAPIV1MatchesRoutes` 要求 `paths` 與已註冊路由一致。本契約的端點都已實作並收在 `paths`；`openapi-v1.json` 頂層的 `x-corgi-planned-paths` 目前為空。若日後新增端點先於實作，可暫記於 `x-corgi-planned-paths`（結構同 `paths`）與 `x-corgi-planned-changes`（既有端點的欄位變更）；實作任務註冊路由時，須同時把對應項目從 `x-corgi-planned-paths` 移入 `paths`，`node_sessions_test.go` 確保每個端點只存在其中一處。
 
 ### 變更流程
 
@@ -324,4 +324,5 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 | --- | --- | --- |
 | 1.0.3 | 2026-12-07 | 持有租約時重連退避上限 2 秒（OS12 outage_45s 實測：30 秒上限超過租約餘量 5–15 秒）。 |
 | 1.0.2 | 2026-12-07 | 釐清 `available_until` 到期後的行為（OS09 判斷 3）；outbound `result` 本文上限 2 MiB，與 inbound 相同。 |
+| 1.0.1 | 2026-12-07 | 管理端節點投影新增 `connection_state`、`transport`、`last_seen_at`、`session_epoch`、`worker_pools`，attempt 帶 `worker_pool`、`worker_slot`、`worker_model`（純新增）。 |
 | 1.0 | 2026-12-07 | S0 契約凍結。凍結時補定義：關閉碼 `4400`／`1013`、`/claim` 的群組錯誤對應、Provider 憑證端點的請求與回應、`overlap_seconds`、`202` 的標頭規則。 |

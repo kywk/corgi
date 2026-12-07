@@ -5,7 +5,7 @@ description: 設定並啟動 Corgi Manager 模式（工頭）：一個常駐服�
 
 # Manager 模式（工頭）
 
-Manager 模式讓一個節點宣告多個 Worker 群組（模型與數量），由常駐服務 `worker-mcp serve` 持有**一個**節點 session，替每個空名額各自領件（帶 `worker_pool`、`worker_slot`），領到後才啟動該群組的宿主，處理完回收名額。宿主不持有任何憑證，仍使用 `corgi-worker` Skill 處理單件任務。
+Manager 模式讓一個節點宣告多個 Worker 群組（模型與數量），由常駐服務 `worker-mcp serve` 持有**一個**節點 session，替每個空名額各自領件（帶 `worker_pool`、`worker_slot`），領到後才啟動該群組的宿主，處理完回收名額。宿主不持有任何憑證，仍使用 `corgi-worker` Skill 處理單件任務（單一名額的 Worker 模式也由 `corgi-worker` 負責）。
 
 這**不是**推論供應服務。推論供應服務（`corgi-manager`，`manager.py`）把模型清冊提供給 Gateway 轉送推論；兩者的憑證、設定與路徑（`/v1/nodes/…` 對 `/v1/model-providers/…`）互不相通。
 
@@ -20,7 +20,7 @@ Manager 模式讓一個節點宣告多個 Worker 群組（模型與數量），�
 
 ## 安裝常駐服務前必須取得同意
 
-向使用者說明並確認後才載入 launchd／systemd（範本見 `plugins/worker/skills/corgi-worker/templates/`）：
+向使用者說明並確認後才載入 launchd／systemd（範本見 `plugins/worker/templates/`）：
 
 - 運作：服務開機後持續連 Gateway（WebSocket，被擋時改長輪詢）。空閒時只有心跳；有任務才為該名額啟動一個宿主，結束即回收。同時最多執行「各群組數量加總」件，其餘在 Gateway 排隊。
 - 資源：空閒是一個小型 Go 程序。同時執行時資源 ≈ 名額數 × 單一宿主與模型的用量；請依機器能力設定數量與 `max_runtime_seconds`。
