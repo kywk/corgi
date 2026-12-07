@@ -17,7 +17,7 @@
 | OS09 Gateway 推論供應連出與推論期限 | S4 | `internal/gateway/workbench_provider*.go`、`internal/gateway/models.go`、遷移 `037.sql`、`cmd/gateway` 設定 | OS02 | `connection_mode`、token 核發／輪替／撤銷（預留 `mtls`）、推論 session、提供／接受／結果、呼叫狀態機與加密保存、名額共同管理、`outbound` 不做背景同步。`GATEWAY_MODEL_CALL_TIMEOUT` 套用所有 Provider；`/model` 長推論。`inbound` 回歸與收據對帳測試通過。 |
 | OS10 推論供應服務用戶端 | S4 | `plugins/manager/skills/corgi-manager/`（`manager.py`、測試、SKILL.md、範例設定）、`plugins/manager/test_manager.py` | OS01；整合時依 OS09 | 新增連出模式：開 session、WebSocket（`websockets` 套件，未安裝時自動長輪詢）、接受與結果重送、依名額平行處理、依截止時間計算上游逾時、退避。保留 `inbound` 模式。Skill 改稱「推論供應服務」，和 Manager 模式區分。 |
 | OS11 管理台 | S3–S5 | `ui/admin`、`ui/packages/design-system` | OS01（fixture）；整合時依 OS03、OS07、OS09 | 節點與 Provider 頁顯示連線狀態、傳輸、最後連線時間與 epoch；Manager 節點顯示各群組使用中／上限；attempt 詳情顯示群組與 Worker 編號；Agent 表單支援 `external_models`；Provider 表單支援 `connection_mode` 與憑證核發／輪替／撤銷，憑證只顯示一次。鍵盤與 390px 驗收。 |
-| OS12 QA／SRE | S1–S5 | `integration/`、`deploy/`、`docs/guides/`（Proxy 與常駐服務部署） | OS01 起準備；放行依各批 | 多實例、網路故障、Proxy 拒絕升級、負載、滾動重啟、切換與退回演練；試行環境 試行。回填[驗收紀錄](acceptance.md)。 |
+| OS12 QA／SRE | S1–S5 | `integration/`、`deploy/`、`docs/guides/`（Proxy 與常駐服務部署） | OS01 起準備；放行依各批 | 多實例、網路故障、Proxy 拒絕升級、負載、滾動重啟、切換與退回演練；測試環境 試行。回填[驗收紀錄](acceptance.md)。 |
 
 ## 共用介面主責
 

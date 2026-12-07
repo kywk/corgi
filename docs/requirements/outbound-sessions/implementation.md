@@ -11,7 +11,7 @@
 | S2 Worker 模式常駐 | OS05、OS06 | S1 | `worker-mcp` 改用 session（含傳輸備援）；`serve`／`attach`；子程序監看與回收；以 attempt 為單位的 journal；launchd 與 systemd 範本；`corgi-worker` Skill 改為預設常駐並完整說明；`worker.sh` 依原始碼摘要快取編譯結果。 | SA6、SA7 通過；A4 Worker MCP 回歸通過；真實 Claude Code 或 Codex 宿主連續處理三件任務，期間節點一直在線。 |
 | S3 Manager 模式 | OS07、OS08 | S1；OS08 另需 S2 | Gateway：外部 `manager` 節點、Worker 群組宣告與核對、群組名額派工、`external_models`、attempt 記錄群組與 Worker 編號、遷移 036。常駐服務：多群組、每個名額各自領件與啟動宿主。新增 Manager 模式 Skill。 | SA8 通過。Worker 模式與既有外部 Worker 回歸通過。 |
 | S4 推論供應連出與推論期限 | OS09、OS10 | S1 | Gateway：遷移 037、`connection_mode`、核發 token（預留 mTLS）、推論 session、提供／接受／結果、呼叫狀態機與加密保存、`GATEWAY_MODEL_CALL_TIMEOUT`、`/model` 長推論。推論供應服務：連出模式、WebSocket（`websockets` 套件）與長輪詢、依截止時間計算上游逾時。 | SA9、SA10、SA11 通過；`inbound` Provider 回歸通過；Gateway 封鎖對外連線時能完成推論。 |
-| S5 管理台、整合與試行 | OS11、OS12、OS01 | S1–S4 | 管理台連線狀態、Worker 群組、Agent `external_models`、Provider 連線模式與憑證。負載與故障演練、Proxy 設定指南、架構與部署文件、試行環境 試行、切換與退回演練。 | SA1–SA13 全數通過，或明確標示待環境驗證；試行環境穩定運行 72 小時，期間沒有非預期的租約回收。 |
+| S5 管理台、整合與試行 | OS11、OS12、OS01 | S1–S4 | 管理台連線狀態、Worker 群組、Agent `external_models`、Provider 連線模式與憑證。負載與故障演練、Proxy 設定指南、架構與部署文件、測試環境 試行、切換與退回演練。 | SA1–SA13 全數通過，或明確標示待環境驗證；試行環境穩定運行 72 小時，期間沒有非預期的租約回收。 |
 
 OS11（管理台）與 OS12（QA／SRE）在 S0 之後就以 fixture 先行開發；OS10 也可以先以 fixture 開發。
 
@@ -50,4 +50,4 @@ S0 ──▶ S1 ──┬──▶ S2 ──▶ S3（常駐服務端）──┐
 | 跨程序 | 依[隔離整合測試](../../../integration/README.md)新增 session、Manager 模式與推論供應案例 | 任務 ID、attempt、群組與 Worker 編號、租約版本、收據對照。 |
 | 網路故障 | 以 toxiproxy 或防火牆規則模擬中斷 45 秒與 70 秒、Proxy 拒絕升級、Proxy 60 秒逾時、Gateway 滾動重啟 | 每個情境的租約狀態、傳輸切換、重連時間與重複執行檢查。 |
 | 負載 | 單一 Gateway 實例維持 2,000 個閒置 WebSocket session 與 2,000 個長輪詢 session 各 30 分鐘，同時以基準流量送件 | 記憶體、goroutine 數、資料庫連線數、p95 通知延遲；與[容量基準](../../guides/enterprise-capacity-baseline.md)比較。 |
-| 試行 | 試行環境 各部署一個 Manager 模式、一個 Worker 模式常駐服務與一個 `outbound` 推論供應服務 | 72 小時內的連線狀態、傳輸切換與重連次數、租約回收紀錄。尚未取得環境的項目標示「待驗」。 |
+| 試行 | 測試環境 各部署一個 Manager 模式、一個 Worker 模式常駐服務與一個 `outbound` 推論供應服務 | 72 小時內的連線狀態、傳輸切換與重連次數、租約回收紀錄。尚未取得環境的項目標示「待驗」。 |

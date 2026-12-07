@@ -2,6 +2,7 @@
 
 交接基準為 develop 的 `8f9fb9d`。各列記錄交接後驗證，舊環境的結果見 [implementation.md](implementation.md)。
 
+
 | 設計來源 | 驗收項目 | 負責範圍 | 身分、頁面及 Gateway 查核入口 | 實作或檢查入口 | 本輪結果與證據 |
 |---|---|---|---|---|---|
 | WB-01／AC-01 | 全域平台首頁 | 部署 | 各角色及 V1；角色首頁、`/v1/admin/session` | console.tsx、main.tsx、enterprise_ea8.py | 具名平台管理者進入 A 公司概況。[部署驗收](deployment-verification.md)／[快照授權](wb-02-acceptance.md) |
