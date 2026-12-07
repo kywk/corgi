@@ -188,6 +188,20 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 `request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 沿用舊行為，只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_model`，管理台任務 attempt 以相同欄位顯示。
 
+### 管理端節點投影
+
+`GET /v1/admin/nodes` 與 `GET /v1/admin/nodes/{node_id}` 的節點物件新增下列欄位，命名與 Provider 一致（1.0.1 補充，純新增）：
+
+| 欄位 | 內容 |
+| --- | --- |
+| `connection_state` | `connected`（有未關閉且未過期的 session）或 `disconnected`。只用舊 `/heartbeat` 的節點為 `disconnected`，在線與否仍看既有 `status`。 |
+| `transport` | `websocket`、`long_poll` 或 `null`。 |
+| `last_seen_at` | session 最後活動時間（RFC 3339）或 `null`。 |
+| `session_epoch` | 目前 session 的 epoch 或 `null`。 |
+| `worker_pools` | 宣告的群組，每筆 `pool_id`、`host_type`、`model`、`capacity`、`busy`（未結束的 attempt 數）。未宣告時為 Gateway 推定的單一群組。 |
+
+任務明細的每個 attempt 帶 `worker_pool`、`worker_slot`、`worker_model`，未記錄時為 `null`。
+
 ## 推論供應反向呼叫
 
 ### Provider 設定與憑證
