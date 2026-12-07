@@ -165,6 +165,7 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		out.gauge("export_backlog_events", "Events awaiting delivery from the durable checkpoint.", backlog)
 	}
 	g.metrics.writeProcessMetrics(&out)
+	g.sessions.metrics.write(&out)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = w.Write(out.Bytes())
