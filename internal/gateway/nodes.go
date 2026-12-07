@@ -102,6 +102,7 @@ type nodeHeartbeat struct {
 	Assignments              []assignment `json:"assignments"`
 	HeartbeatIntervalSeconds int64        `json:"heartbeat_interval_seconds"`
 	LeaseTTLSeconds          int64        `json:"lease_ttl_seconds"`
+	ModelCallTimeoutSeconds  int64        `json:"model_call_timeout_seconds"`
 }
 
 type leaseReference struct {
@@ -584,6 +585,7 @@ func (op *operation) heartbeatReply() (reply, error) {
 		Agent: n.Agent, Assignments: assignments,
 		HeartbeatIntervalSeconds: int64(op.gateway.heartbeat / time.Second),
 		LeaseTTLSeconds:          int64(op.gateway.leaseTTL / time.Second),
+		ModelCallTimeoutSeconds:  int64(op.gateway.callTimeout() / time.Second),
 	})
 	out.headers = map[string]string{
 		agentresources.ProtocolHeader:       strconv.Itoa(agentresources.Version),
