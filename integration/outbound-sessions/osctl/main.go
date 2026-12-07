@@ -22,12 +22,13 @@ func emit(v any) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `osctl <schema|notify|fault|load|proxy> [flags]
+	fmt.Fprintln(os.Stderr, `osctl <schema|notify|fault|load|proxy|refclient> [flags]
   schema create|drop  -dsn …            建立／刪除隔離 schema（環境變數 OS_SCHEMA）
   notify              -gateway-a … -gateway-b …
   fault               -gateway … [-scenario all|outage_45s|outage_70s|reject_upgrade|proxy_read_timeout_60s|gateway_rolling_restart]
   load                -gateway … -n 2000
   proxy               -listen 127.0.0.1:18480 -upstream 127.0.0.1:18480,…   單獨執行故障 proxy
+  refclient           -gateway … -node-bin … -dir …   以 cmd/node 驗證 SA5 與 /heartbeat 回歸
 管理 token 由環境變數 OS_ADMIN_TOKEN 提供，不接受命令列參數。`)
 }
 
@@ -50,6 +51,8 @@ func main() {
 		code = cmdLoad(ctx, os.Args[2:])
 	case "proxy":
 		code = cmdProxy(ctx, os.Args[2:])
+	case "refclient":
+		code = cmdRefClient(ctx, os.Args[2:])
 	default:
 		usage()
 		code = 2

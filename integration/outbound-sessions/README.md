@@ -16,6 +16,7 @@
 | --- | --- | --- |
 | `multi-instance.sh [-n 20] [-d 5]` | 兩個 Gateway 共用一個 PostgreSQL。階段：單實例 WebSocket（p95 ≤ 1 秒）、跨實例 WebSocket 與長輪詢（≤ 2 秒）、終止 LISTEN 連線後的退化（≤ 25 秒，並讀取 `gateway_notify_listener_up`）。 | SA2 |
 | `netfault.sh [-s 情境]` | 中斷 45／70 秒、Proxy 拒絕升級、Proxy 60 秒讀取逾時、Gateway 滾動重啟。每個情境一行 JSON：租約狀態、傳輸切換序列、重連秒數、重複執行檢查。 | SA3、SA4、SA12 |
+| `refclient.sh` | 以 `cmd/node` 為參考客戶端：同一身分兩個程序（舊者收到 `session_superseded` 並停止）、他人 token 開 session 回 `404`、`disable_session` 舊協定與直接 `/heartbeat` 回歸。節點用 `gateway` 路由（`cmd/node` 不支援 `external`，external 由 `worker-mcp` 負責）。 | SA5 |
 | `load.sh [-n 2000] [-d 30m] [-r 2]` | 單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session，同時以基準流量送件；取樣 RSS、goroutine、資料庫連線數與 session 數，輸出 p95 通知延遲。結果與[容量基準](../../docs/guides/enterprise-capacity-baseline.md)比較。 | 負載列 |
 
 ```sh
@@ -54,4 +55,5 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 - 關閉 LISTEN 以 `pg_terminate_backend` 持續終止 `LISTEN` 連線模擬；若 OS02 提供關閉 LISTEN 的設定，可改用該設定。
 - 領件、提交使用既有 `/claim`、`/finish` 端點；Assignment 欄位名稱依 [HTTP v1](../../contracts/http-v1.md#節點與租約)。
 - 通知延遲以送件回應後起算；`wake_reason` 與 `work_available` 依契約解析。
-- 所有情境尚未對實際 session 端點執行，待 OS03 合併後由 PM 執行並記錄於[驗收紀錄](../../docs/requirements/outbound-sessions/acceptance.md)（寫入範圍之外，故未在此更新）。
+- 測試節點須在 `register` 宣告任務的 `capabilities`：Gateway 只通知同 Project、範圍、能力與路由相符且啟用未停派的已連線節點；external 路由的 `ready_model_ids` 必須省略。
+- 結果記錄於 `HANDOFF-os12.md`，驗收紀錄（[acceptance.md](../../docs/requirements/outbound-sessions/acceptance.md)）在寫入範圍之外，由 PM 更新。
