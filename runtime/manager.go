@@ -53,6 +53,11 @@ type ManagerConfig struct {
 	ShutdownTimeout     time.Duration
 	OnRegistered        func()
 	OnControlError      func(error)
+	// UseSession opens a node session (WebSocket, long-poll fallback) instead of
+	// polling. A Gateway without sessions (404) returns the Manager to the
+	// legacy PollInterval protocol.
+	UseSession    bool
+	sessionTuning sessionTuning
 }
 
 type Manager struct {
@@ -130,6 +135,15 @@ type nodeSession struct {
 	policyProtocol          bool
 	reportedResourceVersion int
 	resourceCapabilities    *agentresources.Capabilities
+
+	link         *sessionLink
+	wake         chan struct{}
+	workHint     bool
+	lastClaim    time.Time
+	claimRetryAt time.Time
+	offerLevel   int
+	offerGen     uint64
+	offerVersion int
 }
 
 type localAttempt struct {
@@ -158,7 +172,7 @@ func (m *Manager) Run(ctx context.Context) error {
 		return errors.New("node runtime is already running")
 	}
 	workCtx, stopWork := context.WithCancel(ctx)
-	session := nodeSession{manager: m, attempts: make(map[Lease]*localAttempt)}
+	session := nodeSession{manager: m, attempts: make(map[Lease]*localAttempt), wake: make(chan struct{}, 1)}
 	defer func() {
 		stopWork()
 		session.collect()
@@ -177,6 +191,17 @@ func (m *Manager) Run(ctx context.Context) error {
 		}
 		if err == nil {
 			m.registered()
+			if m.config.UseSession {
+				session.link = newSessionLink(m.client, m.config.sessionTuning, func(ctx context.Context) (heartbeat, error) {
+					return m.client.register(ctx, m.config, m.ready)
+				})
+				session.link.start(context.WithoutCancel(ctx))
+				defer func() {
+					if session.link != nil {
+						session.link.stop()
+					}
+				}()
+			}
 			return session.run(workCtx, stopWork)
 		}
 		if registrationRejected(err) {
@@ -190,6 +215,24 @@ func (m *Manager) Run(ctx context.Context) error {
 
 func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) error {
 	var rejected error
+	if s.link != nil {
+		var legacy bool
+		if rejected, legacy = s.runSession(ctx); legacy {
+			rejected = s.runPolling(ctx)
+		}
+	} else {
+		rejected = s.runPolling(ctx)
+	}
+	stopWork()
+	if rejected != nil {
+		// An unauthenticated or disabled node can no longer confirm reclamation.
+		// Wait for workers to stop before allowing this Manager to be restarted.
+		return errors.Join(rejected, s.waitForWorkers(ctx))
+	}
+	return s.drain(ctx)
+}
+
+func (s *nodeSession) runPolling(ctx context.Context) (rejected error) {
 	for ctx.Err() == nil {
 		if !time.Now().Before(s.heartbeatDue) {
 			if rejected = s.pulse(ctx, false); rejected != nil {
@@ -207,13 +250,7 @@ func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) erro
 		}
 		pause(ctx, min(s.manager.config.PollInterval, time.Until(s.heartbeatDue)))
 	}
-	stopWork()
-	if rejected != nil {
-		// An unauthenticated or disabled node can no longer confirm reclamation.
-		// Wait for workers to stop before allowing this Manager to be restarted.
-		return errors.Join(rejected, s.waitForWorkers(ctx))
-	}
-	return s.drain(ctx)
+	return rejected
 }
 
 func (s *nodeSession) hasOrphans() bool {
@@ -265,6 +302,7 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	}
 	capabilities := s.resourceCapabilities
 	go func() {
+		defer s.notify()
 		if guard.ctx.Err() != nil {
 			done <- workerCompletion{outcome: Outcome{Status: Cancelled}}
 			return
@@ -326,6 +364,16 @@ func validOutcome(outcome Outcome, gatewayVerified bool) bool {
 }
 
 func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
+	if s.link != nil {
+		return s.pulseSession(ctx, draining)
+	}
+	leases, readiness := s.heartbeatInputs(draining)
+	return s.pulseLegacy(ctx, draining, leases, readiness)
+}
+
+// heartbeatInputs gathers the heartbeat content shared by /heartbeat and the
+// session transports.
+func (s *nodeSession) heartbeatInputs(draining bool) ([]Lease, nodeReadiness) {
 	leases := make([]Lease, 0, len(s.attempts))
 	for lease, attempt := range s.attempts {
 		if attempt.missing || attempt.outcome.Status == Cancelled || attempt.done != nil && attempt.guard.ctx.Err() != nil ||
@@ -340,6 +388,10 @@ func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
 		(s.resourceCapabilities == nil || offer.ManifestVersions[len(offer.ManifestVersions)-1] != s.reportedResourceVersion) {
 		readiness.AgentResourceCapabilities = offer
 	}
+	return leases, readiness
+}
+
+func (s *nodeSession) pulseLegacy(ctx context.Context, draining bool, leases []Lease, readiness nodeReadiness) error {
 	h, err := s.manager.client.heartbeat(ctx, draining, readiness, leases)
 	if readiness.AgentResourceCapabilities != nil && len(readiness.AgentResourceCapabilities.RuntimeCapabilities) != 0 && hasCode(err, "invalid_request") {
 		readiness.AgentResourceCapabilities = textResourceCapabilities()
