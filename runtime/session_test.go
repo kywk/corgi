@@ -604,3 +604,15 @@ func TestSessionBackoffStaysWithinContractBounds(t *testing.T) {
 		t.Fatal("backoff did not advance")
 	}
 }
+
+func TestSessionBackoffCapsAtTwoUnitsWhileHoldingLeases(t *testing.T) {
+	l := newSessionLink(nil, sessionTuning{backoffUnit: 50 * time.Millisecond}, nil)
+	l.beat.Leases = []Lease{{AttemptID: "attempt-1", LeaseVersion: 1}}
+	for i := 0; i < 12; i++ {
+		start := time.Now()
+		l.sleepBackoff(context.Background(), &retryAfterError{after: 30 * 50 * time.Millisecond})
+		if got := time.Since(start); got > 2*50*time.Millisecond+80*time.Millisecond {
+			t.Fatalf("backoff %d took %s while holding a lease; cap is 2 units", i, got)
+		}
+	}
+}

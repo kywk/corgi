@@ -271,12 +271,22 @@ func (l *sessionLink) sleepBackoff(ctx context.Context, err error) {
 	if l.failures < 8 {
 		l.failures++
 	}
+	// Holding unfinished attempts: cap the pause at 2 seconds so the lease survives
+	// a 45-second outage (contract 1.0.3).
+	holding := len(l.beat.Leases) > 0
 	l.mu.Unlock()
-	limit := min(30.0, float64(uint(1)<<uint(n)))
+	ceiling := 30.0
+	if holding {
+		ceiling = 2
+	}
+	limit := min(ceiling, float64(uint(1)<<uint(n)))
 	d := time.Duration(rand.Float64() * limit * float64(l.tuning.backoffUnit))
 	var retry *retryAfterError
 	if errors.As(err, &retry) && retry.after > d {
 		d = retry.after
+		if holding {
+			d = min(d, 2*l.tuning.backoffUnit)
+		}
 	}
 	pause(ctx, d)
 }
