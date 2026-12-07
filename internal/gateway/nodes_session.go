@@ -30,12 +30,9 @@ import (
 const (
 	// nodeSessionRetention is how long a silent session still answers
 	// session_expired before it becomes not_found.
-	nodeSessionRetention = 10 * time.Minute
-	// defaultModelCallTimeoutSeconds is model_call_timeout_seconds until the
-	// GATEWAY_MODEL_CALL_TIMEOUT setting (OS04) exists.
-	defaultModelCallTimeoutSeconds = 300
-	nodeSessionLabelLimit          = 64
-	notifyWorkNodeLimit            = 500
+	nodeSessionRetention  = 10 * time.Minute
+	nodeSessionLabelLimit = 64
+	notifyWorkNodeLimit   = 500
 )
 
 var (
@@ -208,7 +205,7 @@ func openNodeSession(op *operation) (reply, error) {
 		"heartbeat_interval_seconds": int64(op.gateway.heartbeat / time.Second),
 		"lease_ttl_seconds":          int64(op.gateway.leaseTTL / time.Second),
 		"poll_wait_max_seconds":      int64(op.gateway.sessions.pollWait(time.Hour) / time.Second),
-		"model_call_timeout_seconds": defaultModelCallTimeoutSeconds,
+		"model_call_timeout_seconds": int64(op.gateway.callTimeout() / time.Second),
 	}), nil
 }
 

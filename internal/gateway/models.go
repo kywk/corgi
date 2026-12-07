@@ -45,7 +45,7 @@ type Model struct {
 const modelFields = `id,project_id,name,endpoint,model,enabled,` + modelCredentialConfigured + `,version,routes,` +
 	currentModelFallback + `,provider_id,provider_model_id`
 
-const modelCredentialConfigured = `COALESCE((SELECT p.credential IS NOT NULL FROM gateway_workbench_providers p
+const modelCredentialConfigured = `COALESCE((SELECT p.credential IS NOT NULL OR p.connection_mode='outbound' FROM gateway_workbench_providers p
 	WHERE p.id=gateway_models.provider_id),credential IS NOT NULL)`
 
 func scanModel(row scanner) (Model, error) {
@@ -261,15 +261,41 @@ type modelDispatch struct {
 	providerID      string
 	providerKind    string
 	managerRevision int64
+	// providerOutbound routes the call through the provider's own session
+	// instead of an endpoint; attemptID names the call's owner in that table.
+	providerOutbound bool
+	attemptID        string
 }
+
+// modelWaitHold is how long a waiting /model request holds its connection
+// (D9), under the 60 second proxy read timeout the contract assumes.
+var modelWaitHold = 25 * time.Second
+
+const (
+	modelWaitHeader = "X-Gateway-Model-Wait"
+	// The detached dispatch may outlive the model deadline by this much to settle the receipt.
+	modelSettleSlack = 30 * time.Second
+	// A request without X-Gateway-Model-Wait waits synchronously, at most this long.
+	modelLegacyWait = 60 * time.Second
+)
+
+// modelPollInterval is how often a held retry re-reads the receipt when no notification arrives.
+var modelPollInterval = time.Second
 
 func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 	var call modelCall
 	var dispatch *modelDispatch
 	var actor principal
+	var hold bool
 	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
 		if err := decode(r, &call, false); err != nil {
 			return reply{}, err
+		}
+		if values := r.Header.Values(modelWaitHeader); len(values) != 0 {
+			if len(values) != 1 || values[0] != "1" {
+				return reply{}, invalid(modelWaitHeader + " accepts only 1")
+			}
+			hold = true
 		}
 		var out reply
 		var err error
@@ -277,10 +303,20 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		actor = op.actor
 		return out, err
 	})
-	if err == nil && dispatch != nil {
-		out, err = g.dispatchManagedModel(r, call, dispatch, actor)
+	switch {
+	case err == nil && dispatch != nil && hold:
+		out, err = g.dispatchHeld(r, call, dispatch, actor)
+	case err == nil && dispatch != nil:
+		legacy, cancel := context.WithTimeout(r.Context(), min(g.callTimeout(), modelLegacyWait))
+		defer cancel()
+		out, err = g.dispatchManagedModel(r.WithContext(legacy), call, dispatch, actor)
+	case hold && errors.Is(err, errModelPending):
+		out, err = g.holdPendingModel(r, call)
 	}
 	if err != nil {
+		if canceledRequest(r.Context(), err) {
+			return
+		}
 		var fault *apiError
 		if !errors.As(err, &fault) {
 			log.Printf("gateway: model operation failed (%T)", err)
@@ -290,6 +326,98 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeReply(w, out)
+}
+
+func pendingModelReply(requestID string) reply {
+	return respond(http.StatusAccepted, map[string]any{"request_id": requestID, "status": "pending", "retry_after_seconds": 1})
+}
+
+// callTimeout is GATEWAY_MODEL_CALL_TIMEOUT (D6).
+func (g *Gateway) callTimeout() time.Duration {
+	if g.modelCallTimeout <= 0 {
+		return defaultModelCallTimeout
+	}
+	return g.modelCallTimeout
+}
+
+// dispatchHeld runs the dispatch detached from this request, so it survives the
+// 202 and the retries that follow, and holds the response for up to 25 seconds.
+func (g *Gateway) dispatchHeld(r *http.Request, call modelCall, dispatch *modelDispatch, actor principal) (reply, error) {
+	base := g.runCtx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, g.callTimeout()+modelSettleSlack)
+	type result struct {
+		out reply
+		err error
+	}
+	done := make(chan result, 1)
+	detached := r.Clone(ctx)
+	go func() {
+		defer cancel()
+		out, err := g.dispatchManagedModel(detached, call, dispatch, actor)
+		done <- result{out, err}
+	}()
+	timer := time.NewTimer(modelWaitHold)
+	defer timer.Stop()
+	select {
+	case res := <-done:
+		return res.out, res.err
+	case <-timer.C:
+		return pendingModelReply(call.RequestID), nil
+	case <-r.Context().Done():
+		return reply{}, r.Context().Err()
+	}
+}
+
+// holdPendingModel serves a retry of a request that is still running, here or
+// on another instance. It waits for the receipt to leave pending, then answers
+// from the receipt like any retry; it never starts another dispatch.
+func (g *Gateway) holdPendingModel(r *http.Request, call modelCall) (reply, error) {
+	attemptID := r.PathValue("attempt_id")
+	sub := g.sessions.Notifier().Subscribe(modelKey(attemptID, call.RequestID), "")
+	defer sub.Close()
+	timer := time.NewTimer(modelWaitHold)
+	defer timer.Stop()
+	tick := time.NewTicker(modelPollInterval)
+	defer tick.Stop()
+	for {
+		var status string
+		err := g.db.QueryRowContext(r.Context(), `SELECT status FROM gateway_model_calls WHERE attempt_id=$1 AND request_id=$2`,
+			attemptID, call.RequestID).Scan(&status)
+		if err == nil && status != modelPending && status != modelReserved {
+			return g.replayModel(r, call)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return reply{}, err
+		}
+		select {
+		case <-sub.Ready():
+			sub.Take()
+		case <-tick.C:
+		case <-timer.C:
+			return pendingModelReply(call.RequestID), nil
+		case <-r.Context().Done():
+			return reply{}, r.Context().Err()
+		}
+	}
+}
+
+// replayModel answers a retry from the stored receipt.
+func (g *Gateway) replayModel(r *http.Request, call modelCall) (reply, error) {
+	var dispatch *modelDispatch
+	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+		var out reply
+		var err error
+		out, dispatch, err = op.prepareModel(call)
+		return out, err
+	})
+	if err == nil && dispatch != nil {
+		// The receipt vanished; do not dispatch from a replay.
+		return reply{}, errModelPending
+	}
+	return out, err
 }
 
 func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch *modelDispatch, actor principal) (reply, error) {
@@ -396,6 +524,10 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 		if err != nil {
 			return reply{}, err
 		}
+		if err := op.gateway.sessions.Notifier().Notify(op.ctx, op.tx,
+			Notification{Key: modelKey(a.ID, call.RequestID), Reason: WakeWork}); err != nil {
+			return reply{}, err
+		}
 		op.event.Outcome, retry = entry.Outcome, entry.State == ledgerReleased && fallbackReason(entry.Reason) && policyErr == nil
 		op.taskEvent.durationMS = &elapsed
 		if policyErr == nil && fallbackReason(entry.Reason) {
@@ -499,23 +631,24 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return nil, err
 	}
-	dispatch := modelDispatch{key: key, fallback: fallback, deadline: deadline, payload: payload, hash: hash}
+	dispatch := modelDispatch{key: key, fallback: fallback, deadline: deadline, payload: payload, hash: hash, attemptID: a.ID}
 	var model string
 	var encrypted []byte
 	credentialID := t.ModelID
 	credentialScope := t.ProjectID
 	if key.RouteKey == primaryModelRoute {
-		var providerID, kind string
+		var providerID, kind, mode string
 		if err := op.row(`SELECT COALESCE(p.endpoint,m.endpoint),m.model,COALESCE(p.credential,m.credential),
-			COALESCE(p.id,''),COALESCE(p.kind,'') FROM gateway_models m
+			COALESCE(p.id,''),COALESCE(p.kind,''),COALESCE(p.connection_mode,'') FROM gateway_models m
 			LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
 			WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND m.version=$3`,
-			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind); err != nil {
+			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind, &mode); err != nil {
 			return nil, missing(err)
 		}
 		if providerID != "" {
 			credentialID, credentialScope = providerID, providerCredentialScope
 			dispatch.providerID, dispatch.providerKind = providerID, kind
+			dispatch.providerOutbound = mode == providerOutbound
 			if kind == providerOpenAI {
 				dispatch.endpoint += "/chat/completions"
 			}
@@ -529,9 +662,11 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 		credentialID = fallbackCredentialID(t.ModelID, key.RouteKey)
 	}
 	var err error
-	dispatch.credential, err = op.gateway.openCredential(credentialScope, credentialID, encrypted)
-	if err != nil {
-		return nil, err
+	if !dispatch.providerOutbound {
+		dispatch.credential, err = op.gateway.openCredential(credentialScope, credentialID, encrypted)
+		if err != nil {
+			return nil, err
+		}
 	}
 	maxOutput, bounded := modelmeter.BoundedChat(payload)
 	entry, created, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
@@ -586,6 +721,12 @@ func validateChatRequest(payload map[string]json.RawMessage) error {
 }
 
 func (g *Gateway) invokeModel(ctx context.Context, dispatch *modelDispatch) (json.RawMessage, modelObservation) {
+	// One deadline for every route (D6); the HTTP client's own timeout equals it.
+	ctx, cancel := context.WithTimeout(ctx, g.callTimeout())
+	defer cancel()
+	if dispatch.providerOutbound {
+		return g.invokeOutboundModel(ctx, dispatch)
+	}
 	if dispatch.providerKind == providerManager {
 		manager := runtime.NewMCPModelProvider(dispatch.endpoint, dispatch.credential, g.modelHTTP)
 		body, err := manager.Chat(ctx, dispatch.providerID, dispatch.managerRevision, dispatch.body)
@@ -625,7 +766,7 @@ func observeModelResponse(body []byte, credential string, status int) (json.RawM
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var value any
-	if err := decoder.Decode(&value); err != nil || echoesCredential(value, credential) {
+	if err := decoder.Decode(&value); err != nil || credential != "" && echoesCredential(value, credential) {
 		return nil, modelObservation{Status: modelFailed}
 	}
 	usage := modelmeter.ChatUsage(body)
