@@ -332,7 +332,7 @@ def main():
             moved = v2.get("last_heartbeat_at") != first
         emit("rb_b_live_node_falls_back", ok and moved and node_proc.poll() is None, fell_back_after_seconds=round(time.time() - t0, 1),
              heartbeat_advanced=moved, client_alive=node_proc.poll() is None,
-             known_defect="執行中的 session 客戶端重連遇 404 會無限重試而不退回舊協定（runtime/session_client.go：unsupported 只在 l.opened == nil 時成立）", node=brief(v2), client="cmd/node")
+             node=brief(v2), client="cmd/node")
         worker.stop()
         worker = Worker(result_url)  # stdio 模式一個工作階段處理一件：每階段開新程序（沿用同一 state_dir）
         # B2：重新啟動 cmd/node（對前一版 Gateway 開 session 即回 404）→ 退回舊協定。
