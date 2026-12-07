@@ -390,6 +390,7 @@ func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnap
 		AgentID: a.ID, Capability: a.Capability, ModelID: a.ModelID, ModelRoute: a.ModelRoute,
 		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: policyVersion,
 		ModelRequests: a.ModelRequests, Tools: a.Tools, Harness: a.Harness, Skills: a.Skills, Pricing: a.Pricing,
+		ExternalModels: a.ExternalModels,
 	}
 	if s.AllowProjectCustomization {
 		snapshot.DomainInstructions = s.Customization.DomainInstructions

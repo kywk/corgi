@@ -105,12 +105,21 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 			Enabled   *bool           `json:"enabled"`
 			Lifecycle json.RawMessage `json:"lifecycle"`
 			Resources json.RawMessage `json:"agent_resources"`
+
+			ExternalModels json.RawMessage `json:"external_models"`
 		}
 		if decoder.Decode(&body) != nil || body.Enabled == nil {
 			return settings, invalid("Invalid company agent settings or missing enabled")
 		}
 		a := CompanyAgent{ID: target.AgentID, companyAgentConfig: body.companyAgentConfig}
 		a.Enabled = *body.Enabled
+		var externalModels []string
+		if inherited.agent != nil {
+			externalModels = inherited.agent.ExternalModels
+		}
+		if err := a.inheritExternalModels(body.ExternalModels, externalModels); err != nil {
+			return settings, err
+		}
 		if err := a.normalize(); err != nil {
 			return settings, err
 		}
