@@ -190,7 +190,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 ### 管理端節點投影
 
-`GET /v1/admin/nodes` 與 `GET /v1/admin/nodes/{node_id}` 的節點物件新增下列欄位，命名與 Provider 一致（1.0.1 補充，純新增）：
+`GET /v1/admin/nodes` 的節點物件（單一節點沒有 GET 路由）新增下列欄位，命名與 Provider 一致（1.0.1 補充，純新增）：
 
 | 欄位 | 內容 |
 | --- | --- |
@@ -235,7 +235,7 @@ Provider 的 `state`：
 
 | 欄位 | 說明 |
 | --- | --- |
-| `available_until` | 最後一次心跳時間 + 60 秒。過期後模型不可用，新推論立即得到 `not_sent`。 |
+| `available_until` | 最後一次心跳時間 + 60 秒。session 關閉或過期但仍在此時間內，新推論立即得到 `not_sent`；超過此時間模型自清冊下架，`/model` 回 `403 policy_denied`，未結束的工作走既有取消流程，與 `inbound` 清冊失效相同。撤銷憑證立即下架。 |
 | `offers` | 待接受的呼叫陣列，每筆只含 `call_id` 與 `deadline`。**不含推論正文。** |
 | `session` | 同節點，`wake_reason` 為下表之一。 |
 
@@ -322,4 +322,5 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 
 | 版本 | 日期 | 內容 |
 | --- | --- | --- |
+| 1.0.2 | 2026-12-07 | 釐清 `available_until` 到期後的行為（OS09 判斷 3）；outbound `result` 本文上限 2 MiB，與 inbound 相同。 |
 | 1.0 | 2026-12-07 | S0 契約凍結。凍結時補定義：關閉碼 `4400`／`1013`、`/claim` 的群組錯誤對應、Provider 憑證端點的請求與回應、`overlap_seconds`、`202` 的標頭規則。 |

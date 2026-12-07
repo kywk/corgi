@@ -8,7 +8,8 @@ D1–D9 已於 2026-12-07 由使用者決議，內容見[規格的決策表](spe
 
 | 日期 | 決策 | 變更 | 受影響任務 |
 | --- | --- | --- | --- |
-| | | | |
+| 2026-12-07 | 契約補充（非 D1–D9 變更） | 凍結時補定義關閉碼 `4400`／`4011`／`1013`／`1001`、`/claim` 群組錯誤對應、憑證端點、`X-Gateway-Model-Wait` 只接受 `1`；1.0.1 補「管理端節點投影」欄位（`connection_state`、`transport`、`last_seen_at`、`session_epoch`、`worker_pools.busy`）。 | OS03、OS07、OS11 |
+| 2026-12-07 | 分支命名（流程） | git 不允許 `feature/outbound-sessions` 與 `feature/outbound-sessions/osXX` 並存，任務分支改為 `feature/outbound-sessions-osXX`。 | 全部 |
 
 ## 驗收案例
 
@@ -32,7 +33,7 @@ D1–D9 已於 2026-12-07 由使用者決議，內容見[規格的決策表](spe
 
 | 批次 | 提交 | 環境 | 通過案例 | 待驗項目 | 狀態 |
 | --- | --- | --- | --- | --- | --- |
-| S0 契約凍結 | | | | | 未開始 |
+| S0 契約凍結 | `14c1c5d`、`4676df0`（合併 `14c6117`） | macOS arm64／Go 1.23.12 | `go test -race -count=1 ./contracts/...` 通過；fixture 7 組均可解析；OpenAPI 新端點以 `x-corgi-planned-paths` 列管 | OpenAPI schema 未經獨立驗證工具；`coder/websocket` v1.8.13（ISC）未經法務審查 | 完成 |
 | S1 Session 基礎 | | | | | 未開始 |
 | S2 Worker 模式常駐 | | | | | 未開始 |
 | S3 Manager 模式 | | | | | 未開始 |
