@@ -150,7 +150,9 @@ func (f *fixture) issueNode(ctx context.Context, id string) (string, error) {
 	var out struct{ Token string }
 	_ = json.Unmarshal(body, &out)
 	node := api{base: f.admin.base, token: out.Token, hc: f.admin.hc}
-	status, body, err = node.do(ctx, "POST", "/v1/nodes/"+id+"/register", object{"kind": "worker", "model_route": "external"})
+	status, body, err = node.do(ctx, "POST", "/v1/nodes/"+id+"/register", object{
+		"kind": "worker", "model_route": "external", "capabilities": []string{capability},
+	})
 	if err != nil || status != 200 {
 		return "", fmt.Errorf("節點報到失敗：HTTP %d %s", status, errCode(body))
 	}
