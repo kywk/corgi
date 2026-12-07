@@ -211,6 +211,7 @@ func (l *sessionLink) run(ctx context.Context) {
 	registered := false
 	for ctx.Err() == nil {
 		opened, headers, err := l.open(ctx)
+		openFailed := err != nil
 		if err == nil {
 			registered = false
 			l.mu.Lock()
@@ -228,7 +229,9 @@ func (l *sessionLink) run(ctx context.Context) {
 		switch {
 		case errors.Is(err, errSessionReopen):
 			err = nil
-		case errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && l.opened == nil:
+		case openFailed && errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
+			// Opening a session answers 404 only when the Gateway has no node
+			// sessions, including after a rollback to an older release.
 			l.send(ctx, sessionEvent{unsupported: true})
 			return
 		case errors.As(err, &apiErr) && apiErr.Code == "invalid_state" && !registered:

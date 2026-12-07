@@ -124,7 +124,6 @@ func newSessionLink(gateway gatewayClient, tuning sessionTuning, interval time.D
 
 func (l *sessionLink) run(ctx context.Context) sessionEnd {
 	defer l.close()
-	supported := false
 	for ctx.Err() == nil {
 		openCtx, cancel := context.WithTimeout(ctx, sessionDialTimeout)
 		opened, status, headers, code := l.gateway.openSession(openCtx, l.fallbacks)
@@ -134,13 +133,15 @@ func (l *sessionLink) run(ctx context.Context) sessionEnd {
 			return sessionStopped
 		case status == http.StatusUnauthorized:
 			return sessionRejected
-		case status == http.StatusNotFound && !supported:
+		case status == http.StatusNotFound:
+			// Opening answers 404 only when the Gateway has no node sessions,
+			// including after a rollback to an older release.
 			return sessionUnsupported
 		case code != "" || !l.gateway.validSession(opened):
 			l.backoff(ctx, retryAfter(status, headers, l.tuning.backoffUnit))
 			continue
 		}
-		supported, l.fallbacks = true, 0
+		l.fallbacks = 0
 		l.sessionID = opened.SessionID
 		l.interval = time.Duration(opened.Interval) * time.Second
 		switch l.serve(ctx, opened) {

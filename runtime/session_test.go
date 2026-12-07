@@ -531,6 +531,31 @@ func TestSessionNotFoundFallsBackToLegacyProtocol(t *testing.T) {
 	}
 }
 
+func TestSessionReopenNotFoundFallsBackAfterRollback(t *testing.T) {
+	g := newFakeGateway(t)
+	g.openHandler = func(n int, w http.ResponseWriter) bool {
+		if n == 1 {
+			return false
+		}
+		// The Gateway was rolled back to a release without node sessions.
+		g.errorJSON(w, 404, "not_found")
+		return true
+	}
+	gone := func(_ int, w http.ResponseWriter, _ *http.Request) bool {
+		g.errorJSON(w, 404, "not_found")
+		return true
+	}
+	g.streamHandler, g.pollHandler = gone, gone
+	run := startSessionManager(t, g, fastTuning(), true)
+	waitFor(t, "legacy heartbeats after the rollback", func() bool { return g.count(func() int { return g.heartbeats }) > 0 })
+	if err := run.stop(t); err != nil {
+		t.Fatal(err)
+	}
+	if opens := g.count(func() int { return g.opens }); opens != 2 {
+		t.Fatalf("opens=%d: the reopen 404 must switch to the legacy protocol at once", opens)
+	}
+}
+
 func TestSessionDisabledUsesLegacyProtocol(t *testing.T) {
 	g := newFakeGateway(t)
 	run := startSessionManager(t, g, fastTuning(), false)

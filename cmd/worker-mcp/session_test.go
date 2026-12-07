@@ -27,6 +27,8 @@ type sessionGateway struct {
 	opens, closes int
 	frames, polls int
 	leased        int // heartbeats that carried the lease
+	rolledBack    bool // answer every session request with 404, as an older Gateway
+	legacyBeats   int  // timed /heartbeat requests forwarded to the fixture
 }
 
 func newSessionGateway(t *testing.T, f *fixture) (*sessionGateway, config) {
@@ -77,6 +79,9 @@ func (g *sessionGateway) state(beat sessionBeat) map[string]any {
 func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const root = "/corgi/v1/nodes/node-test/sessions"
 	if !strings.HasPrefix(r.URL.Path, root) {
+		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
+			g.change(func() { g.legacyBeats++ })
+		}
 		forward := r.Clone(r.Context())
 		forward.URL.Scheme, forward.URL.Host = "https", "gateway.test"
 		resp, err := g.f.RoundTrip(forward)
@@ -92,6 +97,16 @@ func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Authorization") != "Bearer GATEWAY_NODE_TOKEN" {
 		g.f.t.Error("session request without the node credential")
+	}
+	g.mu.Lock()
+	gone := g.rolledBack
+	g.mu.Unlock()
+	if gone {
+		if r.URL.Path == root {
+			g.change(func() { g.opens++ })
+		}
+		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found"}})
+		return
 	}
 	switch {
 	case r.URL.Path == root:
@@ -247,6 +262,23 @@ func TestSessionFallsBackToLongPollAndReopensExpiredSession(t *testing.T) {
 	g.change(func() {
 		if g.frames != 0 {
 			t.Error("used a WebSocket after the upgrade was refused")
+		}
+	})
+}
+
+func TestSessionFallsBackToHeartbeatsAfterGatewayRollback(t *testing.T) {
+	f := &fixture{t: t}
+	g, cfg := newSessionGateway(t, f)
+	g.upgradeStatus = http.StatusForbidden
+	c := newTestSession(t, cfg)
+	c.bridge.tuning = sessionTuning{backoffUnit: time.Millisecond}
+	c.call(checkInName, `{}`).wantValue(t, "status", "ready")
+	g.wait(t, "a long poll", func() bool { return g.polls > 0 })
+	g.change(func() { g.rolledBack, g.legacyBeats = true, 0 })
+	g.wait(t, "timed heartbeats after the rollback", func() bool { return g.legacyBeats > 0 })
+	g.change(func() {
+		if g.opens != 2 {
+			t.Errorf("opens=%d: the reopen 404 must switch to the legacy protocol at once", g.opens)
 		}
 	})
 }
