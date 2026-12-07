@@ -1,6 +1,6 @@
 # 國高中數學與理化教室
 
-學生網站把問題交給同源 Python 後端。後端以 Project key、訪客身分及固定的 Workspace 和 Agent ID 呼叫 Gateway。Corgi 授權、派工並逐次放行模型請求，本機 Go Worker 呼叫模型並保存答案。瀏覽器以任務狀態向後端查詢結果。公司 Agent 的 Harness 決定教學範圍，網站無模型設定。
+學生網站把問題交給同源 Python 後端。後端以 Project key、訪客身分、教室 Workspace 和設定的 Agent ID 呼叫 Gateway。Corgi 負責授權與派工，Worker 作答並保存結果。瀏覽器透過後端查詢任務狀態與答案。公司 Agent 的 Harness 決定教學範圍，模型由 Worker 的執行環境配置。
 
 ## 在本機啟動教室
 
@@ -20,6 +20,26 @@ python3 examples/stem-demo/site/server.py
 將外部 Agent 分配給 `stem-demo/classroom`，並設定教室服務的 `STEM_AGENT_ID` 為該 Agent ID。預設值為 `stem-demo-tutor`。
 
 將 Worker 的 `result_url` 指向教室的 `/worker-results`，並在 `STEM_STATE_DIR/result.key` 與 Worker 回呼設定使用同一組權杖。回呼的 `output` 使用字串，教室保存答案並傳回 `result_ref`。原訪客可於任務成功後讀回答案。
+
+### 使用 OpenCode 宿主
+
+先讓工作站上的 OpenCode 登入可用的模型供應商，再依 [常駐服務指南](../../docs/guides/outbound-sessions-deploy.md) 設定 `worker-mcp serve`。宿主從當前席位領件，先用規劃模型整理教學步驟，再用該席位的模型作答。將外部 Agent 設為純文字作答，工具及 Agent 資源由其他支援的宿主處理。
+
+在每個 `worker_pools[].host.command` 填入下列 argv，換上實際的模型與允許的 Project、Workspace 和 Agent。可以重複 `--agent-id`。每個池宣告的 `model` 與實際使用的作答模型要對應。
+
+~~~json
+[
+  "python3",
+  "/path/to/corgi/examples/stem-demo/opencode/host.py",
+  "provider/classroom-worker",
+  "--manager-model", "provider/lesson-planner",
+  "--project-id", "stem-demo",
+  "--workspace-id", "classroom",
+  "--agent-id", "example-classroom-agent"
+]
+~~~
+
+讓 Host 的 `env_allowlist` 包含 `HOME`、`PATH`，並將 `working_dir` 指定在私人工作目錄，供各席位保存 `activity.jsonl`。OpenCode 預設由 `PATH` 解析，也可加上 `--opencode` 及執行檔的絕對路徑。
 
 ## 建立新環境
 
