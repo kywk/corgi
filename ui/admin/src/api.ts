@@ -162,7 +162,6 @@ export interface GatewayNode {
   connection_state?: string | null;
   transport?: string | null;
   last_seen_at?: string | null;
-  epoch?: number | null;
   session_epoch?: number | null;
   worker_pools?: WorkerPool[] | null;
 }

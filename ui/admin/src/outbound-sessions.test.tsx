@@ -37,10 +37,11 @@ test('inbound Provider 為未連線且其餘欄位為 null，不顯示假資料'
   assert.doesNotMatch(html, /WebSocket/);
 });
 
-test('節點回應：長輪詢與巢狀 session 欄位皆可讀', () => {
-  const view = readConnection({ connection_state: 'connected', session: { epoch: 4, transport: 'long_poll', last_seen_at: '2026-12-08T03:01:00Z' } });
-  assert.equal(view.epoch, 4);
-  assert.match(renderToStaticMarkup(<ConnectionSummary source={{ connection_state: 'connected', epoch: 4, transport: 'long_poll' }} />), /長輪詢/);
+test('節點回應（管理端節點投影）：長輪詢與 session_epoch 可讀', () => {
+  const node = { connection_state: 'connected', transport: 'long_poll', last_seen_at: '2026-12-08T03:01:00Z', session_epoch: 4 };
+  assert.equal(readConnection(node).epoch, 4);
+  assert.match(renderToStaticMarkup(<ConnectionSummary source={node} />), /長輪詢/);
+  assert.equal(readConnection({ connection_state: 'disconnected', transport: null, last_seen_at: null, session_epoch: null }).epoch, undefined);
 });
 
 test('舊 Gateway 缺席欄位時優雅降級', () => {

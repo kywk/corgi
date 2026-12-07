@@ -16,9 +16,7 @@ export interface ConnectionFields {
   connection_state?: string | null;
   transport?: string | null;
   last_seen_at?: string | null;
-  epoch?: number | null;
   session_epoch?: number | null;
-  session?: { epoch?: number | null; transport?: string | null; last_seen_at?: string | null } | null;
 }
 
 export interface AttemptTrace {
@@ -45,9 +43,9 @@ const count = (value: unknown) => typeof value === 'number' && Number.isFinite(v
 export function readConnection(source: ConnectionFields): ConnectionView {
   const state = source.connection_state === 'connected' || source.connection_state === 'disconnected'
     ? source.connection_state : undefined;
-  const transport = text(source.transport) ?? text(source.session?.transport);
-  const lastSeenAt = text(source.last_seen_at) ?? text(source.session?.last_seen_at);
-  const epoch = count(source.epoch) ?? count(source.session_epoch) ?? count(source.session?.epoch);
+  const transport = text(source.transport);
+  const lastSeenAt = text(source.last_seen_at);
+  const epoch = count(source.session_epoch);
   return { supported: Boolean(state || transport || lastSeenAt || epoch !== undefined), state, transport, lastSeenAt, epoch };
 }
 
