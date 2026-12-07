@@ -100,6 +100,9 @@ func (op *operation) stopWorkbenchLease(t taskState) error {
 		WHERE id=$1 AND status='running'`, t.ID, op.now); err != nil {
 		return err
 	}
+	if err := op.notifyNode(t.Attempt.NodeID, WakeLease); err != nil {
+		return err
+	}
 	return op.interruptManagedModels(t.Attempt.ID)
 }
 
