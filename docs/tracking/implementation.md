@@ -235,3 +235,16 @@ PW06 調度（t1c2）、PW08 營運投影（t1c4）、PW09 前端接線（t1c3�
 [分批實作與上線驗收](../requirements/agent-resources/implementation.md)
 
 [平台資源政策規格](../requirements/agent-resource-policy/spec.md) · [交付與驗收紀錄](../requirements/agent-resource-policy/acceptance.md) · [部署與操作](../guides/agent-resource-policy.md)
+
+## 對外常駐連線
+
+外部 Agent 以 Manager 模式（工頭，管理 N 個 Worker）或 Worker 模式長時間在線，由客戶端主動建立 WebSocket／長輪詢 session，Gateway 不需對外連線。推論供應服務改為主動連出。[規格](../requirements/outbound-sessions/spec.md) · [介面設計](../requirements/outbound-sessions/interfaces.md) · [分批計畫](../requirements/outbound-sessions/implementation.md) · [分工任務](../requirements/outbound-sessions/delegation.md) · [開工說明](../requirements/outbound-sessions/kickoff.md) · [驗收紀錄](../requirements/outbound-sessions/acceptance.md)
+
+| 批次 | 任務 | 狀態 |
+| --- | --- | --- |
+| S0 契約凍結 | OS01 | D1–D9 已決議（2026-12-07），待凍結契約 |
+| S1 Session 基礎 | OS02、OS03、OS04 | 未開始 |
+| S2 Worker 模式常駐 | OS05、OS06 | 未開始 |
+| S3 Manager 模式 | OS07、OS08 | 未開始 |
+| S4 推論供應連出與推論期限 | OS09、OS10 | 未開始 |
+| S5 管理台、整合與試行 | OS11、OS12、OS01 | 未開始 |
