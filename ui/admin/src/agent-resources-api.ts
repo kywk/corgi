@@ -52,6 +52,7 @@ interface ResourcePreflight {
   at: string;
   review_required: boolean;
   blockers: ResourceProblem[];
+  rudy_evidence?: import('./rudy-sandbox-api').ResourceEvidence;
 }
 
 export interface ResourceReview extends ResourceEvent {
@@ -74,6 +75,7 @@ export interface ResourceDraft {
   change_reason_code: string;
   state: 'draft' | ResourceReview['decision'];
   review_required: boolean;
+  rudy_evidence_required?: boolean;
   preflight?: ResourcePreflight;
   review?: ResourceReview;
 }
@@ -92,6 +94,7 @@ export interface ResourceVersion extends Pick<ResourceSettings, 'slug' | 'name' 
   change_reason_code: string;
   settings?: ResourceSettings;
   review?: ResourceReview;
+  rudy_evidence?: import('./rudy-sandbox-api').ResourceEvidence;
   revocation?: ResourceEvent;
   content_purged?: boolean;
 }
@@ -142,6 +145,8 @@ const resourceErrors: Record<string, string> = {
   resource_content_too_large: '內容超出位元組上限。',
   resource_digest_mismatch: 'SHA-256 或位元組數與清單不符。請核對套件清單及原始檔案。',
   resource_attachment_missing: '附件尚未驗證。請上傳這版草稿所宣告的原始檔案。',
+  rudy_evidence_required: '請在隔離試跑取得目前設定的通過證據。',
+  rudy_plan_required: '請先在隔離試跑儲存發布必要案例。',
 };
 
 export function resourceProblemText({ code, field, limit_bytes, actual_bytes }: ResourceProblem) {
@@ -181,9 +186,9 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
       return request<{ resources: AgentResource[]; next_cursor?: string }>(`${collection}${query.size ? `?${query}` : ''}`, { signal });
     },
     get: (id: string, signal: AbortSignal) => request<AgentResource>(resource(id), { signal }),
-    async create(kind: ResourceKind, edit: ResourceEdit, idempotency_key: string) {
+    async create(kind: ResourceKind, edit: ResourceEdit, idempotency_key: string, rudy_evidence_required?: true) {
       const result = await request<{ resource: AgentResource; draft: ResourceDraft }>(
-        collection, json('POST', { kind, ...edit, idempotency_key }));
+        collection, json('POST', { kind, ...edit, idempotency_key, rudy_evidence_required }));
       packages.keepFiles(result.draft.resource_id, result.draft.settings.package, edit[selectedPackageFiles]);
       return result;
     },
@@ -204,8 +209,8 @@ export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
       request<ResourcePreflight>(`${draft(id)}/preflight`, json('POST', { expected_draft_version })),
     review: (id: string, decision: 'approve' | 'reject', expected_draft_version: number, preflight_id: string) =>
       request<ResourceReview>(`${draft(id)}/${decision}`, json('POST', { expected_draft_version, preflight_id })),
-    publish: (id: string, expected_draft_version: number, idempotency_key: string) =>
-      request<ResourceVersion>(`${resource(id)}/publish`, json('POST', { expected_draft_version, idempotency_key })),
+    publish: (id: string, expected_draft_version: number, idempotency_key: string, preflight_id?: string) =>
+      request<ResourceVersion>(`${resource(id)}/publish`, json('POST', { expected_draft_version, idempotency_key, preflight_id })),
     versions: (id: string, before: number | undefined, signal: AbortSignal) =>
       request<{ versions: ResourceVersion[]; next_before_revision?: number }>(
         `${resource(id)}/versions${before ? `?before_revision=${before}` : ''}`, { signal }),

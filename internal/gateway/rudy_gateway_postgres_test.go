@@ -97,7 +97,7 @@ func rudyFixture(t *testing.T) (fixture, *Gateway, *rudyTestUpstream, string) {
 	app := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-Fixture-Rudy-Actor")
 		switch actor {
-		case "rudy-owner":
+		case "rudy-owner", "rudy-peer":
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RolePlatformAdmin}}}, nil
 		case "rudy-reader":
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleAuditor}}}, nil

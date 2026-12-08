@@ -103,12 +103,14 @@ func (op *operation) rudyGatewayState() (rudyGatewayState, error) {
 		return state, err
 	}
 	state.Draft = draft
-	// Keep recent history and the last receipt for each model still in the catalog.
+	// Keep recent history and both sides of a connection comparison for current models.
 	rows, err := op.rows(`WITH recent AS (SELECT ordinal FROM gateway_rudy_gateway_verifications ORDER BY ordinal DESC LIMIT 20),
 		latest AS (SELECT DISTINCT ON (model_id) ordinal FROM gateway_rudy_gateway_verifications
-			WHERE connection_version=$1 AND model_id=ANY($2::text[]) ORDER BY model_id,ordinal DESC)
+			WHERE connection_version=$1 AND model_id=ANY($2::text[]) ORDER BY model_id,ordinal DESC),
+		previous AS (SELECT DISTINCT ON (model_id) ordinal FROM gateway_rudy_gateway_verifications
+			WHERE connection_version<$1 AND model_id=ANY($2::text[]) ORDER BY model_id,connection_version DESC,ordinal DESC)
 		SELECT `+rudyVerificationFields+` FROM gateway_rudy_gateway_verifications
-		WHERE ordinal IN (SELECT ordinal FROM recent UNION ALL SELECT ordinal FROM latest) ORDER BY ordinal DESC`,
+		WHERE ordinal IN (SELECT ordinal FROM recent UNION SELECT ordinal FROM latest UNION SELECT ordinal FROM previous) ORDER BY ordinal DESC`,
 		draft.ConnectionVersion, pq.Array(draft.Models))
 	if err != nil {
 		return state, err

@@ -19,6 +19,7 @@ import { DetailHeader } from './workbench-shell';
 import { SectionNav } from './section-nav';
 import { useRoute } from './routes';
 import { RudySandbox } from './rudy-sandbox';
+import { RudyReleaseEvidence } from './rudy-resource-evidence';
 import './agent-resource-operations.css';
 
 const noGrants: AdminGrant[] = [];
@@ -103,7 +104,8 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
     {item && revision && !policyView ? <>
       <ResourceReadFeedback read={version} label="版本詳情" />
       {version.data ? <>
-        <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'} />
+        <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'}
+          sandboxHref={projectId ? sandboxHref : undefined} />
         {canReadUsage ? <VersionOperations key={`operations-${revision}`} library={api} request={request} resource={item} version={version.data}
           projectId={projectId} grants={grants} namedManager={namedManager}
           fresh={!resource.loading && !resource.failure && !version.loading && !version.failure} reload={version.reload}
@@ -123,7 +125,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
       {selectedRun && !isIdentifier(selectedRun) ? <p className="ag-hint">試跑編號格式有誤。</p> : null}
       <RudySandbox request={request} project={projectId} resource={id} actorId={namedManager ? actor?.id : undefined}
         draft={item.status === 'active' && !draft.failure ? draft.data ?? undefined : undefined}
-        runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} />
+        runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} releaseHref={href()} reloadDraft={draft.reload} />
     </> : null}
     {item && !revision && !policyView && !sandboxView ? <>
       <dl className="resource-facts">
@@ -134,6 +136,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
       {item.archive ? <p className="ag-hint">封存於 <DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
         {' · '}<code>{item.archive.change_reason_code}</code></p> : null}
       {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
+        sandboxHref={projectId ? sandboxHref : undefined}
         reviewExclusions={reviewExclusions}
         fresh={!resource.loading && !resource.failure}
         reload={() => { resource.reload(); draft.reload(); versions.reload(); }}
@@ -209,8 +212,9 @@ function VersionOperations({ library, request, resource, version, projectId, gra
   </>;
 }
 
-function VersionDetail({ api, version, canReadSettings }: {
+function VersionDetail({ api, version, canReadSettings, sandboxHref }: {
   api: AgentResourcesAPI; version: ResourceVersionWithRetention; canReadSettings: boolean;
+  sandboxHref?: (run?: string) => string;
 }) {
   const [comparing, setComparing] = useState(false);
   const { resource_id: id, previous_revision: previous } = version;
@@ -243,6 +247,7 @@ function VersionDetail({ api, version, canReadSettings }: {
           </dd></div>
         </dl>
       </>}
+      {version.rudy_evidence ? <RudyReleaseEvidence evidence={version.rudy_evidence} href={sandboxHref} /> : null}
       <details className="admin-details"><summary>版本與技術資料</summary>
       <dl className="resource-facts">
         <div><dt>資源 ID</dt><dd><code>{id}</code></dd></div>

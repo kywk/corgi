@@ -37,19 +37,20 @@ type AgentResourceSettings struct {
 }
 
 type AgentResourceDraft struct {
-	ResourceID       string                  `json:"resource_id"`
-	BaseRevision     int64                   `json:"base_revision"`
-	DraftVersion     int64                   `json:"draft_version"`
-	Settings         AgentResourceSettings   `json:"settings"`
-	TextSHA256       string                  `json:"text_sha256"`
-	TextSizeBytes    int                     `json:"text_size_bytes"`
-	Author           Actor                   `json:"author"`
-	UpdatedAt        time.Time               `json:"updated_at"`
-	ChangeReasonCode string                  `json:"change_reason_code"`
-	State            string                  `json:"state"`
-	ReviewRequired   bool                    `json:"review_required"`
-	Preflight        *AgentResourcePreflight `json:"preflight,omitempty"`
-	Review           *AgentResourceReview    `json:"review,omitempty"`
+	ResourceID           string                  `json:"resource_id"`
+	BaseRevision         int64                   `json:"base_revision"`
+	DraftVersion         int64                   `json:"draft_version"`
+	Settings             AgentResourceSettings   `json:"settings"`
+	TextSHA256           string                  `json:"text_sha256"`
+	TextSizeBytes        int                     `json:"text_size_bytes"`
+	Author               Actor                   `json:"author"`
+	UpdatedAt            time.Time               `json:"updated_at"`
+	ChangeReasonCode     string                  `json:"change_reason_code"`
+	State                string                  `json:"state"`
+	ReviewRequired       bool                    `json:"review_required"`
+	RudyEvidenceRequired bool                    `json:"rudy_evidence_required,omitempty"`
+	Preflight            *AgentResourcePreflight `json:"preflight,omitempty"`
+	Review               *AgentResourceReview    `json:"review,omitempty"`
 }
 
 type AgentResourceProblem struct {
@@ -219,6 +220,7 @@ type storedAgentResourceDraft struct {
 func (op *operation) openAgentResourceDraft(r storedAgentResource, reviewRequired bool) (storedAgentResourceDraft, error) {
 	d := storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{
 		ResourceID: r.ResourceID, DraftVersion: r.draftVersion, State: "draft", ReviewRequired: reviewRequired,
+		RudyEvidenceRequired: r.rudyEvidence,
 	}}
 	var settings, author, preflight, review []byte
 	if err := op.row(`SELECT COALESCE(base_revision,0),settings,text_sha256,text_size_bytes,author,editor_ids,
@@ -244,6 +246,11 @@ func (op *operation) openAgentResourceDraft(r storedAgentResource, reviewRequire
 		d.State = d.Review.Decision
 	}
 	d.ReviewRequired = d.ReviewRequired || d.Settings.Package != nil
+	if !d.ReviewRequired {
+		var err error
+		d.ReviewRequired, err = op.rudyResourceExpandsTools(r, d.Settings)
+		return d, err
+	}
 	return d, nil
 }
 
@@ -311,11 +318,12 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 		Settings         *agentResourceInputSettings `json:"settings"`
 		ChangeReasonCode string                      `json:"change_reason_code"`
 		Key              string                      `json:"idempotency_key"`
+		RudyEvidence     bool                        `json:"rudy_evidence_required,omitempty"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if body.Settings.hasPackage() && !op.namedReleaseActor() {
+	if (body.Settings.hasPackage() || body.RudyEvidence) && !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
 	return op.idempotentAgentResourceMutation(body.Key, body, func() (reply, error) {
@@ -329,6 +337,9 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
+		if body.RudyEvidence && (projectID == "" || settings.Package != nil) {
+			return reply{}, invalidAgentResourceField("/rudy_evidence_required", "Rudy evidence requires a Project-owned text resource")
+		}
 		id, err := randomID("agent-resource-")
 		if err != nil {
 			return reply{}, err
@@ -337,14 +348,16 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 			ResourceID: id, ProjectID: projectID, Scope: agentResourceScope(projectID), Kind: body.Kind,
 			Slug: settings.Slug, Name: settings.Name, Description: settings.Description, Status: "active", CreatedAt: op.now,
 		}
-		if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,project_id,kind,created_at) VALUES ($1,$2,$3,$4)`,
-			id, nilID(projectID), body.Kind, op.now); err != nil {
+		if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,project_id,kind,created_at,rudy_evidence_required)
+			VALUES ($1,$2,$3,$4,$5)`, id, nilID(projectID), body.Kind, op.now, body.RudyEvidence); err != nil {
 			return reply{}, err
 		}
 		d := storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{
 			ResourceID: id, DraftVersion: 1, Author: op.actor.Actor, ReviewRequired: governance.Enabled || settings.Package != nil,
+			RudyEvidenceRequired: body.RudyEvidence,
 		}, editorIDs: []string{}}
 		d.replaceSettings(settings, body.ChangeReasonCode, op.now)
+		d.ReviewRequired = d.ReviewRequired || body.RudyEvidence && len(settings.RequiredTools) > 0
 		if err := op.saveAgentResourceDraft(d); err != nil {
 			return reply{}, err
 		}
@@ -382,7 +395,7 @@ func putAgentResourceDraft(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	named := op.namedReleaseActor()
-	if body.Settings.hasPackage() && !named {
+	if (r.rudyEvidence || body.Settings.hasPackage()) && !named {
 		return reply{}, errForbidden
 	}
 	if body.BaseRevision == nil || *body.BaseRevision < 0 {
@@ -426,6 +439,12 @@ func putAgentResourceDraft(op *operation, projectID string) (reply, error) {
 	wasPackage := d.Settings.Package != nil
 	d.replaceSettings(settings, body.ChangeReasonCode, op.now)
 	d.ReviewRequired = governance.Enabled || settings.Package != nil
+	if !d.ReviewRequired {
+		d.ReviewRequired, err = op.rudyResourceExpandsTools(r, settings)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	if err := op.saveAgentResourceDraft(d); err != nil {
 		return reply{}, err
 	}

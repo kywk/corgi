@@ -64,7 +64,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       case 'workbench': return current && route.id === 'rehearsal'
         ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
       case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
-      case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write')) &&
+      case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
+        !route.id && workbenchAction(session, 'project.write')) &&
         (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id && !route.detail);
       case 'overview': return report('statistics.read');
       case 'costs': return report('cost.read');
@@ -231,7 +232,10 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
     case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
       canReadTasks={canReadTasks} canReadStatistics={workbenchGlobalAdmin(session) || workbenchAction(session, 'statistics.read', scope)} />;
     case 'rudy': return <RudyGatewayPage request={request} workID={route.id}
-      actorID={session.actor?.kind === 'human' ? session.actor.id : undefined} />;
+      actorID={session.actor?.kind === 'human' ? session.actor.id : undefined}
+      canConfigureGateway={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write')}
+      canCreateWorkspace={workbenchGlobalAdmin(session) || workbenchAction(session, 'project.write')}
+      workspaces={session.workbench.workspaces} />;
     case 'providers': return <ProvidersPage request={request} id={route.id} detail={route.detail} scope={scope}
       creating={route.query.has('create')}
       canReadCatalog={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.read')}

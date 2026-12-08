@@ -79,6 +79,47 @@ go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandboxBrows
 
 瀏覽器核對未發布草稿進入試跑、預檢與確認、原網址重新整理、實際執行者、費用與替身證據，以及 390px 的結果頁。部署環境的 Worker 網路隔離、實際供應商用量與真實測試站證據由站點驗證。
 
+## RUDY-04 依證據套用草稿
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL。從儲存庫根目錄執行下列票內測試。Fixture 使用具名管理身分、合成案例、已定價的本機模型及指定 Worker，並在測試 schema 套用 migration 043。 [契約](../contracts/rudy-apply-v1.md) · [可重播案例](../examples/rudy-apply/required-cases.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresRudyApply(Workspace|ModelVersions|ResourceEvidence)$'
+go test ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIReferences)$'
+```
+
+API 核對空 Workspace、跨人員讀取拒絕、重送與套用時配額重驗。模型案例核對改名沿用、舊連線結果無法啟用，以及只重跑指定模型。資源案例核對目前發布與候選版、逐案重驗、替身無法證明外部結果、憑證輪替使舊證據失效、具名覆核與發布紀錄。
+
+瀏覽器使用 `npm run build --prefix ui` 產生的正式工作台。設定 `GATEWAY_RUDY_SANDBOX_PLAYWRIGHT` 指向有 Playwright 的 Python，必要時以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向相容的 Chromium。以 `GATEWAY_RUDY_APPLY_SCREENSHOTS` 指定既有目錄可保存畫面。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresRudyApplyBrowser$'
+```
+
+瀏覽器使用兩個管理身分確認預檢、比較、重驗與覆核，在 390px 檢查試跑比較頁。正式 IdP、實際供應商及站點隔離由部署環境驗證。
+
+## Rudy 外部測試站與工單
+
+沿用上節 PostgreSQL、工作台建置及 Playwright 設定。驗收使用同一 Sandbox 路徑、真實 Worker runtime、合成模型及本機 HTTPS 工單站。Fixture 自動套用 `042.sql`。 [工單契約](../contracts/rudy-sandbox-v1.md#測試站轉接服務) · [站點配置與送件範例](../examples/rudy-sandbox/README.md#在核准測試站建立工單)
+
+```sh
+go test -count=1 ./contracts -run '^TestOpenAPIV1MatchesRoutes$'
+go test -race -count=1 -v ./internal/gateway -run '^Test(PostgresRudySandbox(TestSite(ToolPolicy)?|TicketBrowser)|RudySandboxTestSite(Configuration|RedirectAndReceipt))$'
+```
+
+驗收確認目的地揭露、具名確認、未配置站點與越界請求拒絕、舊 Worker 能力限制，以及省略工具或傳入額外參數時的零外部寫入。站點可在已建單後延遲回應及查詢可見性。核對並行或遺失回應時只建立一張工單，原工作逾時回收後仍可補齊工單編號。瀏覽器使用原網址重開、查詢原工單並明示清理，檢查 390px 下的狀態與工單編號。清理失敗和成功各留稽核，成功重送沿用原狀態。部署環境仍須驗證對指定測試站的限縮外連、專用憑證權限及站點冪等與清理行為。
+
+## Rudy 工單與發布證據交會
+
+使用本次驗收專用的 PostgreSQL。案例同時套用 migration `042.sql` 與 `043.sql`，透過真實 Worker 和本機 HTTPS 工單站重播。核對同一必要方案內的替身與真實工單、原寫入確認、同鍵重送、待確認阻擋、原工作對帳，以及單一工單案例因標題異動須重驗。發布版本保留站點工單編號與具名覆核，原試跑保留清理結果。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresRudy(Apply(TicketEvidence|ResourceEvidence|Browser)|Sandbox(TestSite(ToolPolicy)?|TicketBrowser))$'
+go test ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIReferences)$'
+```
+
+瀏覽器沿用前兩節的建置及 Playwright 設定。實際站點仍須驗證隔離、冪等與清理能力。
+
 ## PW10 升級回歸準備
 
 從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。`upgrade` 在隔離 PostgreSQL 重播舊版升級、回填及回切，需要 Docker 和可取得舊提交的 Git 歷史。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)

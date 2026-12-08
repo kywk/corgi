@@ -225,14 +225,15 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 	if call.Round != int64(len(history)) {
 		return reply{}, nil, errSandboxRound
 	}
+	ticket, err := op.replaySandboxTicket(run.ID, c)
+	if err != nil {
+		return reply{}, nil, err
+	}
+	replay := op.gateway.replaySandboxModel(run.ID, c.ID, history)
 	var wire []byte
-	_, _, err = a.Run(op.ctx, c, func(_ context.Context, index int64, request agentchat.Request, decode agentchat.Decode) (agentchat.Choice, error) {
+	_, _, err = a.Run(op.ctx, c, ticket, func(ctx context.Context, index int64, request agentchat.Request, decode agentchat.Decode) (agentchat.Choice, error) {
 		if index < call.Round {
-			answer, err := op.gateway.sandboxRoundAnswer(run.ID, c.ID, history[index])
-			if err != nil {
-				return agentchat.Choice{}, err
-			}
-			return decode(answer)
+			return replay(ctx, index, request, decode)
 		}
 		digest, err := rudysandbox.RequestDigest(request)
 		if err != nil || digest != call.SHA256 {
@@ -265,6 +266,19 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 	return reply{}, &rudySandboxDispatch{run: run, modelDispatch: dispatch, call: call, price: *binding.price}, nil
 }
 
+func (g *Gateway) replaySandboxModel(runID, caseID string, history []rudySandboxRound) agentchat.Complete {
+	return func(_ context.Context, round int64, _ agentchat.Request, decode agentchat.Decode) (agentchat.Choice, error) {
+		if round >= int64(len(history)) || history[round].Status != modelSucceeded {
+			return agentchat.Choice{}, errSandboxPrior
+		}
+		answer, err := g.sandboxRoundAnswer(runID, caseID, history[round])
+		if err != nil {
+			return agentchat.Choice{}, err
+		}
+		return decode(answer)
+	}
+}
+
 func (g *Gateway) dispatchRudySandboxRound(ctx context.Context, work rudySandboxDispatch) (reply, error) {
 	deadline := time.Now().Add(sandboxModelTimeout)
 	if work.run.Deadline.Before(deadline) {
@@ -282,9 +296,15 @@ func (g *Gateway) dispatchRudySandboxRound(ctx context.Context, work rudySandbox
 		var normalized struct {
 			Choices []agentchat.Choice `json:"choices"`
 		}
-		if len(answer) > 32<<10 || json.Unmarshal(answer, &normalized) != nil || len(normalized.Choices) != 1 {
+		var wire struct {
+			Model   string             `json:"model"`
+			Choices []agentchat.Choice `json:"choices"`
+		}
+		if len(answer) > 32<<10 || json.Unmarshal(answer, &wire) != nil || len(wire.Choices) != 1 ||
+			(work.run.EvidencePlanVersion != 0 || wire.Model != "") && wire.Model != work.run.Model.Name {
 			observation.Status = modelFailed
 		} else {
+			normalized.Choices = wire.Choices
 			answer, err = json.Marshal(normalized)
 			if err != nil {
 				return reply{}, err
@@ -388,16 +408,11 @@ func finishRudySandbox(op *operation) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		output, used, check := a.Run(op.ctx, c, func(_ context.Context, round int64, _ agentchat.Request, decode agentchat.Decode) (agentchat.Choice, error) {
-			if round >= int64(len(history)) || history[round].Status != modelSucceeded {
-				return agentchat.Choice{}, errSandboxPrior
-			}
-			answer, err := op.gateway.sandboxRoundAnswer(run.ID, c.ID, history[round])
-			if err != nil {
-				return agentchat.Choice{}, err
-			}
-			return decode(answer)
-		})
+		ticket, err := op.replaySandboxTicket(run.ID, c)
+		if err != nil {
+			return reply{}, err
+		}
+		output, used, check := a.Run(op.ctx, c, ticket, op.gateway.replaySandboxModel(run.ID, c.ID, history))
 		run.Cases[i] = c.Check(output, used, check)
 	}
 	op.event.Outcome = "completed"

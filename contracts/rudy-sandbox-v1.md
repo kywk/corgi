@@ -8,19 +8,25 @@
 
 | 方法與子路徑 | 輸入 | 回應 |
 | --- | --- | --- |
-| `GET /options` | | `200`。啟用的 Workspace、該範圍已核准的 Worker 及可用計價模型。Worker 選項可附即時阻擋原因。 |
+| `GET /options` | | `200`。啟用的 Workspace、該範圍已核准的 Worker、可用計價模型及選填的 `test_sites`。Worker 選項可附即時阻擋原因。 |
 | `POST /runs` | 草稿版本、目標、費用上限與案例 | `201`。先預檢並建立紀錄。`prepared` 表示可確認費用，`not_verified` 帶阻擋原因。 |
-| `POST /runs/{run_id}/start` | 空本文 | `202`。重新核對當時條件並據以預留，回傳同一筆試跑。 |
+| `POST /runs/{run_id}/start` | 替身模式用空本文。首次啟動真實測試站須送 `{"confirm_external_write":true}`。 | `202`。重新核對當時條件並據以預留，回傳同一筆試跑。外部操作缺少確認時回 `409 sandbox_external_confirmation_required`。 |
 | `GET /runs` | | `200`。最近 30 筆試跑摘要，依建立時間由新到舊排列。 |
-| `GET /runs/{run_id}` | | `200`。原草稿、指定與實際 Worker、模型繫結、案例斷言、費用及回收紀錄。 |
+| `GET /runs/{run_id}` | | `200`。原草稿、指定與實際 Worker、模型繫結、案例斷言、費用、外部工單與回收紀錄。 |
+| `POST /runs/{run_id}/tickets/{case_id}/reconcile` | 空本文 | `200`。試跑結束後，以原工作識別查詢待確認的工單。已確認的結果直接回原收據。 |
+| `POST /runs/{run_id}/tickets/{case_id}/cleanup` | `{"confirm_cleanup":true}` | `200`。試跑結束後，在允許清理的站點刪除已確認的工單。回應含原工單編號和目前清理狀態。 |
 
-預檢輸入採 `input_kind: synthetic`。每筆試跑包含 1–10 個案例，每案可用 1–4 次模型請求。案例可設定 1–16 個斷言與最多 16 個工具替身。草稿要求的工具須逐案提供替身。每個替身宣告 `id`、函式 `name`、`parameters`、選填 `description` 與固定 JSON `response`。案例輸入為 JSON 物件。`output_equals` 與 `output_contains` 比對模型輸出文字，`fixture_called` 依工具 ID 核對替身呼叫。`external_result` 一律保留 `not_verified`，即使同案的文字或工具替身斷言通過。 [可重播的預檢本文](../examples/rudy-sandbox/case.json)
+預檢輸入採 `input_kind: synthetic`。每筆試跑包含 1–10 個案例，每案可用 1–4 次模型請求。案例可設定 1–16 個斷言與最多 16 個工具替身。每個替身宣告 `id`、函式 `name`、`parameters`、選填 `description` 與固定 JSON `response`。草稿要求的工具須逐案在預檢中設定。案例輸入為 JSON 物件。`output_equals` 與 `output_contains` 比對模型輸出文字，`fixture_called` 依工具 ID 核對替身呼叫。替身模式的 `external_result` 維持 `not_verified`。 [替身預檢本文](../examples/rudy-sandbox/case.json)
+
+選用真實測試站時，`test_site_id` 須屬於路徑 Project 與本文 Workspace，`idempotency_key` 必填，且 `model_requests_per_case` 至少為 2。至少一個案例須明示 `create_test_ticket: true`，並含 `{"kind":"external_result","expected":"tickets.create"}`。同案的 `tickets.create` 由測試站工具提供，其他資料維持案例聲明的工具替身。預檢回應揭露目的地和逐案的外部寫入計畫。相同 Project、資源、具名操作者與鍵重送相同內容會取得原試跑，內容不同回 `409 idempotency_conflict`。 [測試站預檢本文](../examples/rudy-sandbox/ticket-case.json)
+
+發布必要案例可針對目前發布版或草稿選擇性重驗。方案試跑回傳 `evidence_plan_version`，試跑發布版時附 `baseline_revision`，此時 `draft` 與 `mounted_draft` 記錄該發布版由哪份草稿產生。選案含真實工單時，沿用目的地預覽、確認寫入、對帳與清理。方案變更後，舊費用預檢在確認時回報 `evidence_plan_changed`。 [必要案例及發布門檻](rudy-apply-v1.md#harnessskill-必要案例)
 
 預檢有效五分鐘。重新送出 `/start` 可依同一 `run_id` 取得原工作和目前狀態。初次確認會核對草稿版本、Workspace 與模型授權、節點可用性、Project 並行額度、模型請求數及費用預算。若條件已變，回應保留原工作編號並標為 `not_verified`。`worker_offline`、`worker_busy`、`worker_draining`、`worker_capability_missing` 與 `worker_isolation_unapproved` 指向原指定節點，由操作者決定下一次的目標。只有 B 可用時，A 的案例維持 `not_verified`。試跑期限為三分鐘與當期預算截止時間兩者較早者。目標遲未領件時以 `worker_did_not_claim` 回收。
 
 ## Worker
 
-部署使用單一 Project、容量 1、`kind: worker`、`mode: managed`、`model_route: gateway` 的專用節點。部署方先驗證該 Worker 的外連限於 Gateway，再於 `agent_resource_policy_host_approvals` 核准精確的 `(node_id, project_id, workspace_id, model_route)`，包含 `layered_load`、`gateway_tools_only` 及 `egress_isolation`。Worker 以原 `/register` 和 `/heartbeat` 申報相同能力與 `rudy.sandbox` 專用能力。Gateway 逐次核對核准、當前申報與有效範圍，既有 `/claim` 的新工作候選略過專用節點。 [節點與註冊契約](agent-nodes-v1.md)
+部署使用單一 Project、容量 1、`kind: worker`、`mode: managed`、`model_route: gateway` 的專用節點。部署方先驗證該 Worker 的外連限於 Gateway，再於 `agent_resource_policy_host_approvals` 核准精確的 `(node_id, project_id, workspace_id, model_route)`，包含 `layered_load`、`gateway_tools_only` 及 `egress_isolation`。Worker 以原 `/register` 和 `/heartbeat` 申報相同隔離能力。支援測試站的 Worker 註冊 `rudy.sandbox` 與 `rudy.sandbox.test-site`，只申報 `rudy.sandbox` 的 Worker 支援替身模式。Gateway 逐次核對核准、當前申報與有效範圍，既有 `/claim` 的新工作候選略過專用節點。 [節點與註冊契約](agent-nodes-v1.md)
 
 下列端點接在 `/v1/nodes/{node_id}/rudy-sandbox`，使用原節點 Bearer。試跑的 claim 綁定實際領件的 Worker 與原節點憑證，其他節點直接呼叫結果回報端點會被拒絕。
 
@@ -28,13 +34,29 @@
 | --- | --- | --- |
 | `POST /claim` | `claim_id` | `200` 回原工作、草稿文字與摘要、案例及期限。`204` 表示該節點沒有可領取的工作。重送原 `claim_id` 可取回仍有效的同一工作。 |
 | `POST /runs/{run_id}/model` | `claim_id`、`case_id`、從 0 起算的 `round`、`request_sha256` | `200` 回正規化的 Chat Completions `choices`。Gateway 核對逐輪摘要、使用固定模型及費率並保管模型憑證。 |
+| `POST /runs/{run_id}/ticket` | `claim_id`、`case_id` | `200` 回 `status` 及已查證時的 `ticket_id`。Gateway 重播模型收據確認原案例已呼叫核准的工具。操作進行中回 `409 sandbox_ticket_busy`，缺少有效工具呼叫回 `409 sandbox_ticket_not_called`。 |
 | `POST /runs/{run_id}/finish` | `claim_id`、已驗證掛載時附 `loaded_text_sha256` | `200` 回 `run_id`。Worker 釋放記憶體中的暫時執行資料後送出；Gateway 依實際寫入的模型收據獨立計算斷言。 |
 
-逐輪摘要以共用 `rudysandbox.RequestDigest` 計算。Gateway 重播先前模型回應和固定替身回覆，核對當輪摘要後才送出模型請求。相同工作、案例與回合的相同摘要會沿用收據，處理中回 `409 model_request_pending`，摘要不同回 `409 idempotency_conflict`。未知結果保留預留，重新讀取原收據仍無法確認時由具名管理者另開試跑。Worker 在程序記憶體中處理文字、合成輸入及固定替身資料。此版模型入口支援 Project 的直接 HTTP 綁定與已獲 Workspace 授權的 inbound OpenAI 相容 Provider。
+逐輪摘要以共用 `rudysandbox.RequestDigest` 計算。Gateway 重播先前模型回應、固定替身回覆與已保存的工單工具收據，核對當輪摘要後才送出模型請求。相同工作、案例與回合的相同摘要會沿用收據，處理中回 `409 model_request_pending`，摘要不同回 `409 idempotency_conflict`。未知的模型結果保留費用預留。Worker 在程序記憶體中處理文字、合成輸入與工具收據。此版模型入口支援 Project 的直接 HTTP 綁定與已獲 Workspace 授權的 inbound OpenAI 相容 Provider。
+
+## 測試站轉接服務
+
+部署管理者以 `GATEWAY_ADMIN_CONFIG.rudy_sandbox_test_sites` 配置精確的 `project_id`、`workspace_id`、`id`、`name`、HTTPS `endpoint` 和專用 `credential_env`，可選填 `allow_cleanup`。憑證環境變數名稱以 `CORGI_SANDBOX_SITE_` 開頭。設定須由服務該範圍的所有 Gateway 實例載入。目的地限已隔離的工單測試站。URL 使用已核准的完整路徑，且無帳密、查詢參數或片段。Gateway 直接呼叫配置的端點並驗證 TLS，所有重新導向維持原 HTTP 回應。 [測試站設定範例](../examples/rudy-sandbox/test-site-admin-config.json)
+
+模型的 `create_test_ticket` 函式只接受 `{}`。Gateway 固定使用預檢的案例名稱，加上 `[Sandbox] ` 前綴作為工單標題。每案以 `<run_id>/<case_id>` 作為 `work_id`，外部寫入前先保存同一識別。轉接服務須依 `Idempotency-Key` 及 `work_id` 確保每案最多一張工單。以下操作使用同一 HTTPS 端點及專用 Bearer。
+
+| 操作 | Gateway 送出 | 轉接服務回應 |
+| --- | --- | --- |
+| 建立 | `POST`，本文含 `work_id`、`title`，`Idempotency-Key` 為 `work_id` | `201` 或 `200` 且 JSON 含相同 `work_id` 與站點實際 `ticket_id`。`422` 表示建單已拒絕且無寫入。 |
+| 對帳 | `GET`，查詢參數為 `work_id` | 找到時回 `200` 及與建單相同格式的收據。查無資料或未取得有效收據時保留待確認。 |
+| 清理 | `DELETE`，查詢參數為 `work_id` 和 `ticket_id`，`Idempotency-Key` 為 `work_id` 加 `/cleanup` | 核對工單確實屬於原工作後清理。清理成功或同鍵已清理回 `204`，可用相同鍵重送。 |
+
+建單逾時或回應不明時 Gateway 先查詢同一 `work_id`，後續重送 Worker 請求回原工具收據。處理中斷或查無有效收據時，工作紀錄會保留 `pending_confirmation`，管理者可按原識別再對帳。另開試跑須重新預檢、確認費用與寫入，可能產生重複工單或額外計費。管理端對帳及清理沿用原工作作用範圍及站點設定。變更目的地、憑證或清理許可會阻擋原工作再次呼叫站點，管理者仍可從原紀錄查到對帳識別與已確認的工單。操作進行中回 `409 sandbox_ticket_busy`，無有效原站點時回 `409 sandbox_test_site_changed`。
 
 ## 費用與證據
 
 - 付款方為路徑中的 Project。金額以幣別的百萬分之一為單位，JSON 編碼為十進位字串。`budget` 提供 Project 當期硬上限、操作者本次上限、估算用量、預留金額及費率版本。全程使用相同費率與模型繫結，Project 上限與正式工作共用。金額足夠且當期為 `hard` 模式才可確認預留。Gateway 以每次輸入、輸出 Token 上限乘以最大請求數計算最壞費用，並在每輪送出前重新驗證。
 - `usage` 提供已受理模型請求數、上游回報的輸入及輸出 Token、已核計金額與未釋放金額。Token 尚待確認時為 `null`。每筆未知或缺少可靠用量的請求保留該輪上限，無法送出的請求釋放費用。試跑費用在原紀錄查閱，已核計和未釋放金額也會計入 Project 預算警示。
-- `mounted_draft` 與 `actual_worker_id` 分別對應驗證過的請求摘要及節點領件。`evidence` 為 `passed`、`failed` 或 `not_verified`。讀取單筆結果時，`evidence_current` 表示執行內容與模型繫結仍對應目前草稿，適用性與各項斷言結果分別查核。顯示名稱可變更，替換執行內容、工具清單、模型端點、憑證或有效費率後須重驗。
-- `cleanup.gateway` 表示試跑租約與暫存執行內容已回收。`cleanup.worker` 追蹤 `not_allocated`、`pending`、`released` 或 `unconfirmed`。逾時後可用同一 claim 補報回收，試跑結果與原費用證據仍可重開。工具替身的 `cleanup.external` 為 `not_applicable`。稽核事件以 `request_id` 關聯試跑編號，記錄具名送出者、草稿與 Worker。
+- `mounted_draft` 與 `actual_worker_id` 分別對應驗證過的請求摘要及節點領件。`evidence` 為 `passed`、`failed` 或 `not_verified`。`external_result` 只有在取得原工作對應的站點工單編號後才通過。逾時試跑維持尚未驗證，仍可補齊外部操作證據。單筆結果的 `evidence_current` 同時核對草稿內容、模型繫結及原測試站配置。顯示名稱可變更，替換執行內容、工具清單、端點、憑證或有效費率後須重驗。
+- `cleanup.gateway` 表示試跑租約與暫存執行內容已回收。`cleanup.worker` 追蹤 `not_allocated`、`pending`、`released` 或 `unconfirmed`。逾時後可用同一 claim 補報回收，試跑結果與原費用證據仍可重開。
+- `external_tickets` 保有逐案 `work_id`、`status`、已確認的 `ticket_id`、`reconciled_at` 和 `cleanup_status`。外部清理須明示執行，試跑逾時及程序釋放租約後仍保留待處理資料。清理狀態可為 `not_applicable`、`pending`、`retained`、`cleaning`、`unconfirmed`、`failed` 或 `deleted`。失敗或待確認時可用原識別明示重試。成功後保留工單編號作為歷史證據。`cleanup.external` 顯示需要處理的整體狀態。稽核事件以 `request_id` 關聯試跑編號，記錄具名送出者、草稿、Worker 及工單操作結果。

@@ -13,6 +13,24 @@ export interface SandboxWorkspace {
   name: string;
   workers: SandboxOption[];
   models: SandboxOption[];
+  test_sites?: SandboxTestSite[];
+}
+
+export interface SandboxTestSite {
+  id: string;
+  name: string;
+  destination: string;
+  allow_cleanup: boolean;
+}
+
+export interface SandboxTicket {
+  case_id: string;
+  work_id: string;
+  status: 'not_sent' | 'sending' | 'pending_confirmation' | 'created' | 'rejected';
+  ticket_id?: string;
+  cleanup_status: 'not_applicable' | 'pending' | 'retained' | 'cleaning' | 'unconfirmed' | 'failed' | 'deleted';
+  in_progress: boolean;
+  reconciled_at?: string;
 }
 
 export interface SandboxCase {
@@ -21,6 +39,7 @@ export interface SandboxCase {
   input: object;
   assertions: { kind: string; expected: string }[];
   tool_fixtures?: unknown[];
+  create_test_ticket?: boolean;
 }
 
 type Verdict = 'passed' | 'failed' | 'not_verified';
@@ -39,9 +58,14 @@ export interface SandboxRun {
   created_at: string;
   deadline: string;
   draft: { draft_version: number; text_sha256: string };
+  baseline_revision?: number;
+  evidence_plan_version?: number;
   mounted_draft?: SandboxRun['draft'];
   evidence: Verdict;
   evidence_current: boolean;
+  tool_mode: 'stub' | 'test_site';
+  test_site?: SandboxTestSite;
+  external_tickets?: SandboxTicket[];
   budget: {
     currency?: string;
     project_limit_micros: string;
@@ -61,7 +85,7 @@ export interface SandboxRun {
     known_cost_micros: string;
     held_cost_micros: string;
   };
-  cleanup: { gateway: string; worker: string; external: string };
+  cleanup: { gateway: string; worker: string; external: SandboxTicket['cleanup_status'] };
   cases: {
     case_id: string;
     title: string;
@@ -72,7 +96,7 @@ export interface SandboxRun {
   }[];
 }
 
-interface SandboxPreparation {
+export interface SandboxPreparation {
   workspace_id: string;
   worker_id: string;
   model_id: string;
@@ -80,6 +104,47 @@ interface SandboxPreparation {
   cost_cap_micros: string;
   model_requests_per_case: number;
   cases: SandboxCase[];
+  test_site_id?: string;
+}
+
+export interface EvidenceResult {
+  status: Verdict | 'pending';
+  run_id?: string;
+  reason_code?: string;
+  external_ticket?: Pick<SandboxTicket, 'work_id' | 'ticket_id' | 'status'>;
+}
+
+export interface EvidenceCase {
+  case_id: string;
+  title: string;
+  candidate: EvidenceResult;
+  baseline?: EvidenceResult;
+}
+
+export interface ResourceEvidence {
+  plan_version: number;
+  workspace_id: string;
+  worker_id: string;
+  model_id: string;
+  test_site_id?: string;
+  preflight_id?: string;
+  cases: EvidenceCase[];
+}
+
+export interface ResourceComparison {
+  plan: { version: number; settings: SandboxPreparation } | null;
+  draft_version: number;
+  baseline_revision: number;
+  draft_sha256?: string;
+  baseline_sha256?: string;
+  cases: EvidenceCase[];
+}
+
+export interface EvidencePreparation {
+  expected_plan_version: number;
+  expected_draft_version: number;
+  baseline_revision?: number;
+  case_ids: string[];
 }
 
 export function rudySandboxAPI(request: AdminRequest, project: string, resource: string) {
@@ -88,9 +153,21 @@ export function rudySandboxAPI(request: AdminRequest, project: string, resource:
   return {
     options: (signal: AbortSignal) => request<{ workspaces: SandboxWorkspace[] }>(`${path}/options`, { signal }),
     runs: (signal: AbortSignal) => request<{ runs: Pick<SandboxRun,
-      'run_id' | 'workspace_id' | 'target_worker_id' | 'status' | 'draft' | 'created_at'>[] }>(`${path}/runs`, { signal }),
+      'run_id' | 'workspace_id' | 'target_worker_id' | 'status' | 'draft' | 'baseline_revision' | 'created_at'>[] }>(`${path}/runs`, { signal }),
     run: (id: string, signal: AbortSignal) => request<SandboxRun>(runPath(id), { signal }),
-    prepare: (body: SandboxPreparation) => request<SandboxRun>(`${path}/runs`, json('POST', { ...body, input_kind: 'synthetic' })),
-    start: (id: string) => request<SandboxRun>(`${runPath(id)}/start`, { method: 'POST' }),
+    prepare: (body: SandboxPreparation, key: string) =>
+      request<SandboxRun>(`${path}/runs`, json('POST', { ...body, input_kind: 'synthetic', idempotency_key: key })),
+    evidence: (signal: AbortSignal) => request<ResourceComparison>(`${path}/evidence`, { signal }),
+    savePlan: (version: number, settings: SandboxPreparation) => request<ResourceComparison>(`${path}/evidence`, json('PUT', {
+      expected_plan_version: version, settings: { ...settings, input_kind: 'synthetic' },
+    })),
+    prepareEvidence: (body: EvidencePreparation, key: string) =>
+      request<SandboxRun>(`${path}/evidence/runs`, json('POST', { ...body, idempotency_key: key })),
+    start: (id: string, confirmExternalWrite: boolean) => request<SandboxRun>(`${runPath(id)}/start`,
+      confirmExternalWrite ? json('POST', { confirm_external_write: true }) : { method: 'POST' }),
+    reconcile: (id: string, caseId: string) => request<SandboxTicket>(`${runPath(id)}/tickets/${encodeURIComponent(caseId)}/reconcile`,
+      { method: 'POST' }),
+    cleanup: (id: string, caseId: string) => request<SandboxTicket>(`${runPath(id)}/tickets/${encodeURIComponent(caseId)}/cleanup`,
+      json('POST', { confirm_cleanup: true })),
   };
 }

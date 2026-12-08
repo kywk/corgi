@@ -114,7 +114,8 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
         }}
         onSave={async (edit, selectedKind) => {
           const origin = window.location.hash;
-          const { resource } = await api.create(selectedKind, edit, creationKey({ kind: selectedKind, ...edit }));
+          const evidence = projectId && actor?.kind === 'human' && !edit.settings.package ? true : undefined;
+          const { resource } = await api.create(selectedKind, edit, creationKey({ kind: selectedKind, ...edit, evidence }), evidence);
           setCreating(false);
           setMessage({ resourceId: resource.resource_id, text: '已建立資源「' + resource.name + '」及初始草稿。' });
           read.reload();

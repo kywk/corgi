@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -20,23 +21,34 @@ const (
 )
 
 type rudySandboxRequest struct {
-	WorkspaceID string             `json:"workspace_id"`
-	WorkerID    string             `json:"worker_id"`
-	ModelID     string             `json:"model_id"`
-	Version     int64              `json:"draft_version"`
-	Cap         *int64             `json:"cost_cap_micros,string"`
-	Rounds      int64              `json:"model_requests_per_case"`
-	InputKind   string             `json:"input_kind"`
-	Cases       []rudysandbox.Case `json:"cases"`
+	WorkspaceID  string             `json:"workspace_id"`
+	WorkerID     string             `json:"worker_id"`
+	ModelID      string             `json:"model_id"`
+	Version      int64              `json:"draft_version"`
+	Cap          *int64             `json:"cost_cap_micros,string"`
+	Rounds       int64              `json:"model_requests_per_case"`
+	InputKind    string             `json:"input_kind"`
+	Cases        []rudysandbox.Case `json:"cases"`
+	TestSiteID   string             `json:"test_site_id,omitempty"`
+	PreflightKey string             `json:"idempotency_key,omitempty"`
 }
 
 type rudySandboxDefinition struct {
-	Draft         rudysandbox.Draft `json:"draft"`
-	DraftDigest   string            `json:"draft_digest"`
-	Model         rudySandboxModel  `json:"model"`
-	BindingDigest string            `json:"model_binding_digest,omitempty"`
-	ToolMode      string            `json:"tool_mode"`
-	Budget        rudySandboxBudget `json:"budget"`
+	Draft               rudysandbox.Draft    `json:"draft"`
+	DraftDigest         string               `json:"draft_digest"`
+	Model               rudySandboxModel     `json:"model"`
+	BindingDigest       string               `json:"model_binding_digest,omitempty"`
+	ToolMode            string               `json:"tool_mode"`
+	Budget              rudySandboxBudget    `json:"budget"`
+	TestSite            *sandboxTestSiteView `json:"test_site,omitempty"`
+	BaselineRevision    int64                `json:"baseline_revision,omitempty"`
+	EvidencePlanVersion int64                `json:"evidence_plan_version,omitempty"`
+	CaseDigests         map[string]string    `json:"-"`
+}
+
+type storedRudySandboxDefinition struct {
+	rudySandboxDefinition
+	CaseDigests map[string]string `json:"case_digests,omitempty"`
 }
 
 type rudySandboxRun struct {
@@ -59,9 +71,10 @@ type rudySandboxRun struct {
 	Cases           []rudysandbox.Result `json:"cases"`
 	Cleanup         rudySandboxCleanup   `json:"cleanup"`
 	Usage           rudySandboxUsage     `json:"usage"`
+	Tickets         []sandboxTicketView  `json:"external_tickets,omitempty"`
 
-	claimID, credentialID string
-	packed                []byte
+	claimID, credentialID, testSiteBinding string
+	packed                                 []byte
 }
 
 type rudySandboxCleanup struct {
@@ -88,10 +101,11 @@ func (g *Gateway) rudySandboxRoutes() {
 	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", roleNode, "sandbox.claim", claimRudySandbox)
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/model", routeHandler(g.handleRudySandboxModel))
 	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", roleNode, "sandbox.finish", finishRudySandbox)
+	g.rudySandboxTicketRoutes()
 }
 
 const rudySandboxRunFields = `id,project_id,workspace_id,worker_id,model_id,requested_by,status,reason_code,definition,
-	results,created_at,deadline,claimed_at,finished_at,worker_released_at,loaded,known_micros,exposure_micros`
+	results,created_at,deadline,claimed_at,finished_at,worker_released_at,loaded,known_micros,exposure_micros,test_site_binding`
 
 func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 	var r rudySandboxRun
@@ -100,16 +114,19 @@ func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 	var loaded bool
 	var exposure int64
 	fields := []any{&r.ID, &r.ProjectID, &r.WorkspaceID, &r.WorkerID, &r.ModelID, &r.RequestedBy, &r.Status, &r.Reason,
-		&definition, &results, &r.CreatedAt, &r.Deadline, &r.ClaimedAt, &r.FinishedAt, &released, &loaded, &r.Usage.Known, &exposure}
+		&definition, &results, &r.CreatedAt, &r.Deadline, &r.ClaimedAt, &r.FinishedAt, &released, &loaded, &r.Usage.Known, &exposure, &r.testSiteBinding}
 	if private {
 		fields = append(fields, &r.claimID, &r.credentialID, &r.packed)
 	}
 	if err := row.Scan(fields...); err != nil {
 		return r, missing(err)
 	}
-	if err := json.Unmarshal(definition, &r.rudySandboxDefinition); err != nil {
+	var stored storedRudySandboxDefinition
+	if err := json.Unmarshal(definition, &stored); err != nil {
 		return r, err
 	}
+	r.rudySandboxDefinition = stored.rudySandboxDefinition
+	r.CaseDigests = stored.CaseDigests
 	if err := json.Unmarshal(results, &r.Cases); err != nil {
 		return r, err
 	}
@@ -133,8 +150,13 @@ func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 	if loaded {
 		r.MountedDraft = &r.Draft
 	}
+	r.updateSandboxEvidence()
+	return r, nil
+}
+
+func (r *rudySandboxRun) updateSandboxEvidence() {
 	r.Evidence = "not_verified"
-	if r.Status == "completed" && loaded {
+	if r.Status == "completed" && r.MountedDraft != nil {
 		r.Evidence = "passed"
 		for _, result := range r.Cases {
 			if result.Outcome == "failed" {
@@ -146,7 +168,6 @@ func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 			}
 		}
 	}
-	return r, nil
 }
 
 func (op *operation) rudySandboxByID(id string) (rudySandboxRun, error) {
@@ -173,15 +194,30 @@ func (op *operation) rudySandboxAudit(run rudySandboxRun) {
 	op.event.ProjectID, op.event.WorkspaceID = run.ProjectID, run.WorkspaceID
 	op.event.ResourceID, op.event.DraftVersion = run.Draft.ID, run.Draft.Version
 	op.event.RequestID, op.event.NodeID, op.event.ReasonCode = run.ID, run.WorkerID, run.Reason
+	op.event.Revision = run.BaselineRevision
 }
 
 func validateRudySandboxRequest(req rudySandboxRequest) error {
+	if req.PreflightKey != "" && !validID(req.PreflightKey) {
+		return invalid("Invalid idempotency_key")
+	}
+	if req.TestSiteID != "" && req.PreflightKey == "" {
+		return invalid("A test site preflight requires an idempotency key")
+	}
+	return validateRudySandboxSettings(req)
+}
+
+func validateRudySandboxSettings(req rudySandboxRequest) error {
 	if !validID(req.WorkspaceID) || !validID(req.WorkerID) || !validID(req.ModelID) || req.Version <= 0 ||
 		req.Cap == nil || *req.Cap < 0 || req.InputKind != "synthetic" || req.Rounds < 1 || req.Rounds > rudysandbox.MaxRounds ||
 		len(req.Cases) == 0 || len(req.Cases) > rudysandbox.MaxCases {
 		return invalid("Expected scope, Worker, model, draft version, synthetic cases, request allowance and cost cap")
 	}
+	if req.TestSiteID != "" && (!validID(req.TestSiteID) || req.Rounds < 2) {
+		return invalid("A test site requires a site ID and at least two model requests per case")
+	}
 	caseIDs := make(map[string]bool, len(req.Cases))
+	var hasTicket bool
 	for _, c := range req.Cases {
 		if !validID(c.ID) || caseIDs[c.ID] || !validLabel(c.Title, 256) || len(c.Input) > 16<<10 ||
 			!agentchat.JSONObject(c.Input) || len(c.Fixtures) > 16 || len(c.Assertions) == 0 || len(c.Assertions) > 16 {
@@ -192,17 +228,26 @@ func validateRudySandboxRequest(req rudySandboxRequest) error {
 		for _, f := range c.Fixtures {
 			if !validID(f.ID) || ids[f.ID] || names[f.Name] || !agentchat.FunctionName.MatchString(f.Name) ||
 				len(f.Description) > 1024 || len(f.Parameters) > 4<<10 || !agentchat.JSONObject(f.Parameters) ||
-				len(f.Response) > 4<<10 || !json.Valid(f.Response) {
+				len(f.Response) > 4<<10 || !json.Valid(f.Response) || c.CreateTicket && rudysandbox.ConflictsWithTicketTool(f.ToolDefinition) {
 				return invalid("Invalid or duplicate sandbox fixture")
 			}
 			ids[f.ID], names[f.Name] = true, true
 		}
+		var checksTicket bool
 		for _, a := range c.Assertions {
 			if !validLabel(a.Expected, 2048) || !slices.Contains([]string{"output_contains", "output_equals", "fixture_called", "external_result"}, a.Kind) ||
 				a.Kind == "fixture_called" && !ids[a.Expected] {
 				return invalid("Invalid sandbox assertion")
 			}
+			checksTicket = checksTicket || a.Kind == "external_result" && a.Expected == rudysandbox.TicketToolID
 		}
+		if c.CreateTicket && !checksTicket {
+			return invalid("A test ticket case requires the tickets.create external_result assertion")
+		}
+		hasTicket = hasTicket || c.CreateTicket
+	}
+	if hasTicket != (req.TestSiteID != "") {
+		return invalid("Select an approved test site and explicitly allow ticket creation in at least one case")
 	}
 	return nil
 }
@@ -238,6 +283,29 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	var digest []byte
+	if req.PreflightKey != "" {
+		digest = jsonHash(req)
+		var priorID string
+		var priorDigest []byte
+		err := op.row(`SELECT id,preflight_digest FROM gateway_rudy_sandbox_runs
+			WHERE project_id=$1 AND resource_id=$2 AND requested_by=$3 AND preflight_key=$4`,
+			projectID, resource.ResourceID, op.actor.Actor.ID, req.PreflightKey).Scan(&priorID, &priorDigest)
+		if err == nil {
+			if !bytes.Equal(priorDigest, digest) {
+				return reply{}, errConflict
+			}
+			op.event.Action = ""
+			return op.rudySandboxReply(http.StatusCreated, priorID)
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return reply{}, err
+		}
+	}
+	site, err := op.requestedSandboxTestSite(scope, req.TestSiteID)
+	if err != nil {
+		return reply{}, err
+	}
 	draft, err := op.openAgentResourceDraft(resource, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return reply{}, errAgentResourceDraftVersion
@@ -248,18 +316,25 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if draft.DraftVersion != req.Version {
 		return reply{}, errAgentResourceDraftVersion
 	}
+	return op.prepareRudySandboxRun(resource, draft, req, rudySandboxDefinition{}, site, digest)
+}
+
+func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft storedAgentResourceDraft,
+	req rudySandboxRequest, definition rudySandboxDefinition, site *sandboxTestSite, preflightDigest []byte) (reply, error) {
 	id, err := randomID("sandbox-")
 	if err != nil {
 		return reply{}, err
 	}
 	run := rudySandboxRun{
-		Scope: scope, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
+		Scope: Scope{resource.ProjectID, req.WorkspaceID}, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
 		Status: "prepared", CreatedAt: op.now, Deadline: op.now.Add(rudySandboxQuoteTTL),
-		rudySandboxDefinition: rudySandboxDefinition{
-			Draft:       rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256},
-			DraftDigest: rudySandboxDraftDigest(resource, draft), ToolMode: "stub", Budget: rudySandboxBudget{UserCap: *req.Cap},
-		},
-		Cases: make([]rudysandbox.Result, 0, len(req.Cases)),
+		rudySandboxDefinition: definition,
+		Cases:                 make([]rudysandbox.Result, 0, len(req.Cases)),
+	}
+	run.Draft = rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256}
+	run.DraftDigest, run.ToolMode, run.Budget.UserCap = rudySandboxDraftDigest(resource, draft), "stub", *req.Cap
+	if site != nil {
+		run.ToolMode, run.TestSite, run.testSiteBinding = "test_site", &site.sandboxTestSiteView, site.binding
 	}
 	assignment := rudysandbox.Assignment{RunID: id, WorkerID: req.WorkerID, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
 	for _, c := range req.Cases {
@@ -281,7 +356,7 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	definition, err := json.Marshal(run.rudySandboxDefinition)
+	data, err := json.Marshal(storedRudySandboxDefinition{run.rudySandboxDefinition, run.CaseDigests})
 	if err != nil {
 		return reply{}, err
 	}
@@ -291,10 +366,11 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	}
 	_, err = op.exec(`INSERT INTO gateway_rudy_sandbox_runs
 		(id,project_id,workspace_id,resource_id,worker_id,model_id,model_version,requested_by,status,reason_code,
-		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''))`,
-		id, projectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
-		run.Status, run.Reason, definition, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency)
+		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency,test_site_binding,preflight_key,preflight_digest)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''),$18,NULLIF($19,''),$20)`,
+		id, resource.ProjectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
+		run.Status, run.Reason, data, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency,
+		run.testSiteBinding, req.PreflightKey, preflightDigest)
 	if err != nil {
 		return reply{}, err
 	}
@@ -312,6 +388,9 @@ func sandboxDraftBlocker(r storedAgentResource, d storedAgentResourceDraft, case
 	}
 	for _, c := range cases {
 		for _, id := range d.Settings.RequiredTools {
+			if c.CreateTicket && id == rudysandbox.TicketToolID {
+				continue
+			}
 			if !slices.ContainsFunc(c.Fixtures, func(f rudysandbox.Fixture) bool { return f.ID == id }) {
 				return "required_fixture_missing"
 			}
@@ -323,7 +402,7 @@ func sandboxDraftBlocker(r storedAgentResource, d storedAgentResourceDraft, case
 func (op *operation) rudySandboxReply(status int, id string) (reply, error) {
 	run, err := op.rudySandboxByID(id)
 	if err == nil {
-		err = op.readRudySandboxUsage(&run)
+		err = op.readRudySandboxDetail(&run)
 	}
 	return respond(status, run), err
 }
@@ -335,23 +414,25 @@ func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
 	}
 	args := []any{projectID, resource.ResourceID}
 	allowed := op.scopeFilter("project_id", "workspace_id", &args)
-	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',created_at FROM gateway_rudy_sandbox_runs
+	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',
+		COALESCE((definition->>'baseline_revision')::bigint,0),created_at FROM gateway_rudy_sandbox_runs
 		WHERE project_id=$1 AND resource_id=$2 AND `+allowed+` ORDER BY created_at DESC,id DESC LIMIT 30`, args...)
 	if err != nil {
 		return reply{}, err
 	}
 	type summary struct {
-		ID          string            `json:"run_id"`
-		WorkspaceID string            `json:"workspace_id"`
-		WorkerID    string            `json:"target_worker_id"`
-		Status      string            `json:"status"`
-		Draft       rudysandbox.Draft `json:"draft"`
-		CreatedAt   time.Time         `json:"created_at"`
+		ID               string            `json:"run_id"`
+		WorkspaceID      string            `json:"workspace_id"`
+		WorkerID         string            `json:"target_worker_id"`
+		Status           string            `json:"status"`
+		Draft            rudysandbox.Draft `json:"draft"`
+		BaselineRevision int64             `json:"baseline_revision,omitempty"`
+		CreatedAt        time.Time         `json:"created_at"`
 	}
 	runs, err := collect(rows, func(row scanner) (summary, error) {
 		var record summary
 		var draft []byte
-		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.CreatedAt); err != nil {
+		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.BaselineRevision, &record.CreatedAt); err != nil {
 			return record, err
 		}
 		asUTC(&record.CreatedAt)
@@ -371,7 +452,7 @@ func getRudySandboxRun(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	if run.Status == "completed" && run.MountedDraft != nil && resource.Archive == nil {
-		draft, err := op.openAgentResourceDraft(resource, false)
+		draft, err := op.rudySandboxVersion(resource, run.BaselineRevision)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return reply{}, err
 		}
@@ -380,8 +461,25 @@ func getRudySandboxRun(op *operation, projectID string) (reply, error) {
 			if err != nil {
 				return reply{}, err
 			}
+			if run.EvidenceCurrent {
+				run.EvidenceCurrent, err = op.rudySandboxCasesCurrent(run)
+				if err != nil {
+					return reply{}, err
+				}
+			}
+			if run.TestSite != nil {
+				_, err := op.gateway.sandboxRunTestSite(run)
+				run.EvidenceCurrent = run.EvidenceCurrent && err == nil
+			}
 		}
 	}
-	err = op.readRudySandboxUsage(&run)
+	err = op.readRudySandboxDetail(&run)
 	return respond(http.StatusOK, run), err
+}
+
+func (op *operation) readRudySandboxDetail(run *rudySandboxRun) error {
+	if err := op.readRudySandboxUsage(run); err != nil {
+		return err
+	}
+	return op.readRudySandboxTickets(run)
 }

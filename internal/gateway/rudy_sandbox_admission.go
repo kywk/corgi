@@ -102,7 +102,8 @@ func rudySandboxIsolation(caps []string) bool {
 }
 
 func dedicatedRudySandboxWorker(n Node) bool {
-	return slices.Equal(n.Capabilities, []string{rudysandbox.Capability})
+	return slices.Equal(n.Capabilities, []string{rudysandbox.Capability}) ||
+		len(n.Capabilities) == 2 && slices.Contains(n.Capabilities, rudysandbox.Capability) && slices.Contains(n.Capabilities, rudysandbox.TicketCapability)
 }
 
 func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (string, error) {
@@ -158,6 +159,13 @@ func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, 
 		return n, p, "", err
 	}
 	reason, err := op.rudySandboxWorker(n, run.Scope, run.ID)
+	if err == nil && reason == "" && run.TestSite != nil {
+		if !slices.Contains(n.Capabilities, rudysandbox.TicketCapability) {
+			reason = "worker_test_site_unsupported"
+		} else if _, err := op.gateway.sandboxRunTestSite(run); err != nil {
+			reason = errSandboxTestSite.Code
+		}
+	}
 	return n, p, reason, err
 }
 
@@ -240,6 +248,17 @@ func startRudySandbox(op *operation, projectID string) (reply, error) {
 		op.event.Action = ""
 		return op.rudySandboxReply(http.StatusAccepted, run.ID)
 	}
+	var confirmation struct {
+		ConfirmExternalWrite bool `json:"confirm_external_write"`
+	}
+	if run.TestSite != nil {
+		if err := decode(op.request, &confirmation, true); err != nil {
+			return reply{}, err
+		}
+		if !confirmation.ConfirmExternalWrite {
+			return reply{}, errSandboxWriteConfirmation
+		}
+	}
 	op.rudySandboxAudit(run)
 	op.event.Outcome = "queued"
 	reason, err := op.recheckRudySandboxQuote(run, resource)
@@ -271,13 +290,22 @@ func (op *operation) recheckRudySandboxQuote(run rudySandboxRun, resource stored
 	if !run.Deadline.After(op.now) {
 		return "preflight_expired", nil
 	}
-	draft, err := op.openAgentResourceDraft(resource, false)
+	draft, err := op.rudySandboxVersion(resource, run.BaselineRevision)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (draft.DraftVersion != run.Draft.Version || resource.Archive != nil ||
 		draft.State == "rejected" || rudySandboxDraftDigest(resource, draft) != run.DraftDigest) {
 		return "draft_changed", nil
 	}
 	if err != nil {
 		return "", err
+	}
+	if run.EvidencePlanVersion > 0 {
+		var current int64
+		if err := op.row(`SELECT version FROM gateway_rudy_resource_plans WHERE resource_id=$1`, resource.ResourceID).Scan(&current); err != nil {
+			return "", err
+		}
+		if current != run.EvidencePlanVersion {
+			return "evidence_plan_changed", nil
+		}
 	}
 	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
 	if err != nil || reason != "" {

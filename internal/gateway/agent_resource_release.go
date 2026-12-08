@@ -13,13 +13,14 @@ import (
 )
 
 type AgentResourcePreflight struct {
-	PreflightID    string                 `json:"preflight_id"`
-	ResourceID     string                 `json:"resource_id"`
-	BaseRevision   int64                  `json:"base_revision"`
-	DraftVersion   int64                  `json:"draft_version"`
-	At             time.Time              `json:"at"`
-	ReviewRequired bool                   `json:"review_required"`
-	Blockers       []AgentResourceProblem `json:"blockers"`
+	PreflightID    string                       `json:"preflight_id"`
+	ResourceID     string                       `json:"resource_id"`
+	BaseRevision   int64                        `json:"base_revision"`
+	DraftVersion   int64                        `json:"draft_version"`
+	At             time.Time                    `json:"at"`
+	ReviewRequired bool                         `json:"review_required"`
+	Blockers       []AgentResourceProblem       `json:"blockers"`
+	RudyEvidence   *rudyResourceReleaseEvidence `json:"rudy_evidence,omitempty"`
 }
 
 type AgentResourceReview struct {
@@ -68,7 +69,7 @@ func (op *operation) expectedAgentResourceDraft(r storedAgentResource, expected 
 		return d, errAgentResourceDraftVersion
 	case err != nil:
 		return d, err
-	case d.ReviewRequired && !op.namedReleaseActor():
+	case (d.ReviewRequired || r.rudyEvidence) && !op.namedReleaseActor():
 		return d, errForbidden
 	case d.DraftVersion != expected:
 		return d, errAgentResourceDraftVersion
@@ -76,7 +77,7 @@ func (op *operation) expectedAgentResourceDraft(r storedAgentResource, expected 
 		return d, errAgentResourceBase
 	}
 	op.auditAgentResourceDraft(d.AgentResourceDraft)
-	if d.ReviewRequired && d.Author.Kind != "human" {
+	if (d.ReviewRequired || r.rudyEvidence) && d.Author.Kind != "human" {
 		return d, errAgentResourceNamedAuthor
 	}
 	return d, nil
@@ -89,12 +90,12 @@ func positiveAgentResourceDraftVersion(version int64) error {
 	return nil
 }
 
-func (op *operation) computeAgentResourcePreflight(kind string, d storedAgentResourceDraft, g agentResourceGovernance) (AgentResourcePreflight, []byte, error) {
+func (op *operation) computeAgentResourcePreflight(r storedAgentResource, d storedAgentResourceDraft, g agentResourceGovernance) (AgentResourcePreflight, []byte, error) {
 	p := AgentResourcePreflight{
 		ResourceID: d.ResourceID, BaseRevision: d.BaseRevision, DraftVersion: d.DraftVersion,
 		At: op.now, ReviewRequired: d.ReviewRequired, Blockers: []AgentResourceProblem{},
 	}
-	if err := d.Settings.validate(kind); err != nil {
+	if err := d.Settings.validate(r.Kind); err != nil {
 		var fault *agentResourceError
 		if !errors.As(err, &fault) {
 			return p, nil, err
@@ -107,13 +108,21 @@ func (op *operation) computeAgentResourcePreflight(kind string, d storedAgentRes
 		}
 		p.Blockers = problems
 	}
+	var evidenceBlockers []AgentResourceProblem
+	var err error
+	p.RudyEvidence, evidenceBlockers, err = op.rudyReleaseEvidence(r, d)
+	if err != nil {
+		return p, nil, err
+	}
+	p.Blockers = append(p.Blockers, evidenceBlockers...)
 	deps := struct {
 		ResourceID                 string
 		BaseRevision, DraftVersion int64
 		Governance                 agentResourceGovernance
 		Settings                   AgentResourceSettings
-		PackageBlockers            []AgentResourceProblem `json:",omitempty"`
-	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings, p.Blockers}
+		PackageBlockers            []AgentResourceProblem       `json:",omitempty"`
+		RudyEvidence               *rudyResourceReleaseEvidence `json:",omitempty"`
+	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings, p.Blockers, p.RudyEvidence}
 	return p, jsonHash(deps), nil
 }
 
@@ -145,7 +154,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 	if d.State == "rejected" {
 		return reply{}, errReleaseRejected
 	}
-	p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
+	p, hash, err := op.computeAgentResourcePreflight(r, d, g)
 	if err != nil {
 		return reply{}, err
 	}
@@ -167,7 +176,7 @@ func preflightAgentResourceDraft(op *operation, projectID string) (reply, error)
 		if err != nil {
 			return reply{}, err
 		}
-		p, hash, err = op.computeAgentResourcePreflight(r.Kind, d, g)
+		p, hash, err = op.computeAgentResourcePreflight(r, d, g)
 		if err != nil {
 			return reply{}, err
 		}
@@ -234,7 +243,7 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 	if d.Preflight.PreflightID != body.PreflightID {
 		return reply{}, errReleaseDependencies
 	}
-	p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
+	p, hash, err := op.computeAgentResourcePreflight(r, d, g)
 	if err != nil {
 		return reply{}, err
 	}
@@ -277,6 +286,9 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 		return reply{}, err
 	}
 	op.event.ReasonCode = decision
+	if p.RudyEvidence != nil {
+		op.event.RequestID = body.PreflightID
+	}
 	return respond(http.StatusOK, review), nil
 }
 
@@ -343,8 +355,9 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Expected int64  `json:"expected_draft_version"`
-		Key      string `json:"idempotency_key"`
+		Expected    int64  `json:"expected_draft_version"`
+		Key         string `json:"idempotency_key"`
+		PreflightID string `json:"preflight_id,omitempty"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -363,12 +376,15 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		if d.State == "rejected" {
 			return reply{}, errReleaseRejected
 		}
-		p, hash, err := op.computeAgentResourcePreflight(r.Kind, d, g)
+		p, hash, err := op.computeAgentResourcePreflight(r, d, g)
 		if err != nil {
 			return reply{}, err
 		}
-		if d.ReviewRequired && d.Preflight == nil {
+		if (d.ReviewRequired || r.rudyEvidence) && d.Preflight == nil {
 			return reply{}, errReleasePreflight
+		}
+		if r.rudyEvidence && body.PreflightID != d.Preflight.PreflightID {
+			return reply{}, errReleaseDependencies
 		}
 		if d.Preflight != nil && !bytes.Equal(hash, d.dependencyHash) {
 			return reply{}, errReleaseDependencies
@@ -388,11 +404,15 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		if d.ReviewRequired && op.actor.Actor.ID != d.Author.ID && op.actor.Actor.ID != d.Review.Actor.ID {
 			return reply{}, errForbidden
 		}
-		return op.commitAgentResourceVersion(r, d)
+		if p.RudyEvidence != nil {
+			p.RudyEvidence.PreflightID = d.Preflight.PreflightID
+			op.event.RequestID = p.RudyEvidence.PreflightID
+		}
+		return op.commitAgentResourceVersion(r, d, p.RudyEvidence)
 	})
 }
 
-func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedAgentResourceDraft) (reply, error) {
+func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedAgentResourceDraft, evidence *rudyResourceReleaseEvidence) (reply, error) {
 	settings, err := json.Marshal(d.Settings)
 	if err != nil {
 		return reply{}, err
@@ -413,12 +433,19 @@ func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedA
 		}
 	}
 	revision := r.LatestRevision + 1
+	var evidenceJSON []byte
+	if evidence != nil {
+		evidenceJSON, err = json.Marshal(evidence)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	if _, err := op.exec(`INSERT INTO gateway_agent_resource_versions
 		(resource_id,revision,previous_revision,draft_version,settings,text_sha256,text_size_bytes,
-		author,published_by,published_at,change_reason_code,review)
-		VALUES ($1,$2,NULLIF($3::bigint,0),$4,$5,$6,$7,$8,$9,$10,$11,$12)`, r.ResourceID, revision,
+		author,published_by,published_at,change_reason_code,review,rudy_evidence)
+		VALUES ($1,$2,NULLIF($3::bigint,0),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, r.ResourceID, revision,
 		r.LatestRevision, d.DraftVersion, settings, d.TextSHA256, d.TextSizeBytes, author, publisher, op.now,
-		d.ChangeReasonCode, nullableReleaseJSON(review)); err != nil {
+		d.ChangeReasonCode, nullableReleaseJSON(review), nullableReleaseJSON(evidenceJSON)); err != nil {
 		return reply{}, err
 	}
 	if d.Settings.Package != nil {

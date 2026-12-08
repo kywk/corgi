@@ -1,0 +1,23 @@
+{
+  "workspace_id": "qa",
+  "worker_id": "sandbox-a",
+  "model_id": "assist",
+  "draft_version": 1,
+  "cost_cap_micros": "200000",
+  "model_requests_per_case": 2,
+  "input_kind": "synthetic",
+  "test_site_id": "ticket-test",
+  "idempotency_key": "sample-test-ticket-1",
+  "cases": [
+    {
+      "case_id": "ticket-case",
+      "title": "合成資料工單",
+      "input": {"sample": "synthetic"},
+      "create_test_ticket": true,
+      "assertions": [
+        {"kind": "output_contains", "expected": "verified"},
+        {"kind": "external_result", "expected": "tickets.create"}
+      ]
+    }
+  ]
+}

@@ -11,12 +11,14 @@ Rudy 的首個客服 Gateway 草稿、探索、平台驗證配額與具名啟用
 私人會話、診斷摘要預覽與接手者重讀證據見 [Rudy 私人歷程與診斷交接 v1](rudy-history-v1.md)。
 工作台問答、客服配額、模型備援及私人對話接線見 [Rudy 線上客服 v1](rudy-chat-v1.md)。
 
+空 Workspace、模型與資源比較、選擇性重驗及依證據發布見 [Rudy 草稿套用](rudy-apply-v1.md)。
+
 Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報見 [Agent 資源 v1](agent-resources-v1.md)。所有路徑見[正式 OpenAPI](openapi-v1.json)。
 
 Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 [Workbench 發布契約](project-workbench-publication.md)。
 管理端的故障情境、逐次選路與隔離紀錄見 [Workbench 調度演練](workbench-rehearsal-v1.md)。
 
-單一 Harness／Skill 草稿、指定 Worker、工具替身及 Project 預算驗證見 [Rudy 隔離試跑](rudy-sandbox-v1.md)。
+單一 Harness／Skill 草稿、指定 Worker、工具替身、已核准測試站的工單對帳與清理，以及 Project 預算驗證見 [Rudy 隔離試跑](rudy-sandbox-v1.md)。
 
 平台資源的 Project 適用政策、選擇、遷移與緊急封鎖見 [Agent 資源政策](agent-resource-policy.md)。需要新增執行保證的任務沿原 v1 路徑協商 [runtime manifest v2](agent-resource-runtime-v2.md)。
 
