@@ -21,14 +21,14 @@ func rudyPath(workspace, query string) string {
 	return "/admin/workbench/workspaces/" + workspace + "/rudy/model-diagnosis?" + query
 }
 
-type rudyFixture struct {
+type rudyDiagnosisFixture struct {
 	fixture
 	idp      *enterpriseOIDCProvider
 	upstream *providerTestSource
 	attempt  string
 }
 
-func newRudyFixture(t *testing.T, adminUI http.Handler) rudyFixture {
+func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	t.Helper()
 	f := newPostgresFixture(t)
 	mux := http.NewServeMux()
@@ -86,7 +86,7 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyFixture {
 	f.want(200, "PUT", "/admin/projects/notes/models/preview", testAdmin, "", map[string]any{
 		"name": "Preview", "enabled": false, "provider_model": ProviderModelRef{ProviderID: "atlas", ModelID: "summary-preview"},
 	})
-	return rudyFixture{fixture: f, idp: idp, upstream: upstream, attempt: seedRudyTask(t, f, app)}
+	return rudyDiagnosisFixture{fixture: f, idp: idp, upstream: upstream, attempt: seedRudyTask(t, f, app)}
 }
 
 func seedRudyTask(t *testing.T, f fixture, app *Gateway) string {
@@ -112,7 +112,7 @@ func seedRudyTask(t *testing.T, f fixture, app *Gateway) string {
 	return attempt
 }
 
-func (f rudyFixture) login(t *testing.T, subject string) *http.Client {
+func (f rudyDiagnosisFixture) login(t *testing.T, subject string) *http.Client {
 	t.Helper()
 	f.idp.workbenchIdentity(subject, nil)
 	client := enterpriseBrowserClient(t)
