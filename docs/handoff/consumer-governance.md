@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-規格、介面、實作計畫與 17 張 ticket 都已定案並提交；**還沒有任何 ticket 開工**，也還沒有建立整合分支。
+整合分支 `feature/consumer-governance` 已建立；ticket 01 已合併，02 與 08 並行開發中。
 
 ## 為什麼做
 
@@ -52,7 +52,10 @@
 
 | Ticket | 狀態 | 分支／提交 | 備註 |
 | --- | --- | --- | --- |
-| 01–17 | ready-for-agent | — | 尚未開工 |
+| 01 | done | 27c45c1 | 契約凍結；無遷移、無相容性變更 |
+| 02 | in-progress | feature/consumer-governance-t02 | 遷移 045；報表與過渡旗標於部署前由使用者在 local/ 確認 |
+| 08 | in-progress | feature/consumer-governance-t08 | 遷移 046 |
+| 03–07、09–17 | ready-for-agent | — | 尚未開工 |
 
 ## 風險與注意事項
 
