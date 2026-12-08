@@ -15,4 +15,6 @@ Provider 已就緒但該 Workspace 尚未獲授權時，回應為 `200`、`statu
 
 查詢既有工作時，保留 Workspace 及已知的 `project_id`，改以 `task_id` 查詢。要定位特定派送時可加上該任務的 `attempt_id`。
 
+以具名帳號登入工作台後，可把結果儲存到 Rudy 私人歷程，預覽摘要再把連結交給同事。 [診斷交接範例](../rudy-history/README.md)
+
 [診斷契約](../../contracts/rudy-model-diagnosis-v1.md) · [驗收入口](../../integration/README.md#rudy-01-模型排錯)

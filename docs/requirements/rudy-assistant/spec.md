@@ -4,6 +4,8 @@
 
 RUDY-01 的模型排錯已提供工作台入口與 Gateway 唯讀診斷。[模型排錯契約](../../../contracts/rudy-model-diagnosis-v1.md) · [驗收入口](../../../integration/README.md#rudy-01-模型排錯)
 
+RUDY-06 由 Rudy 面板開啟 Workspace 私人歷程，預覽並確認交接後可分享工作連結。接手者以自己的工作權限取回即時證據。[私人歷程契約](../../../contracts/rudy-history-v1.md) · [RUDY-06 驗收](../../../integration/README.md#rudy-06-私人歷程與交接)
+
 ## 問題陳述
 
 管理者看到模型無法使用時，必須自行對照平台啟停、Workspace 授權、Project 設定及實際派送紀錄。新增上游或執行資源時，看到模型清單或通過路由演練，也不足以判斷指定模型是否會回應、指定 Worker 能否執行草稿，或工具是否真的在測試站完成動作。

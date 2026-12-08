@@ -78,34 +78,40 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 	} else if q.Has("attempt_id") || !ref.valid() {
 		return reply{}, invalid("Provide one Provider and model pair")
 	}
+	result, err := op.readRudyModelDiagnosis(scope, ref, taskID, attemptID)
+	return respond(http.StatusOK, result), err
+}
+
+func (op *operation) readRudyModelDiagnosis(scope workbenchScope, ref ProviderModelRef, taskID, attemptID string) (result rudyModelDiagnosis, err error) {
 	if _, err := op.authorizeWorkbench(rudyDiagnoseModel, scope); err != nil {
-		return reply{}, err
+		return result, err
 	}
-	result := rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
+	result = rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
 	var alias string
 	if taskID != "" {
 		if _, err := op.authorizeWorkbench(workbenchSettingsRead, scope); err != nil {
-			return reply{}, err
+			return result, err
 		}
 		result.Task, ref, err = op.rudyTaskDiagnosis(&result.Scope, taskID, attemptID)
 		if err != nil {
-			return reply{}, err
+			result.Task = nil
+			return result, err
 		}
 		if !ref.valid() {
 			result.Status = "unverified"
-			return respond(http.StatusOK, result), nil
+			return result, nil
 		}
 		alias = result.Task.ModelAlias
 	}
 	result.Model, result.Blockers, err = op.rudyModelEvidence(scope.WorkspaceID, ref)
 	if err != nil {
-		return reply{}, err
+		return result, err
 	}
 	if result.Scope.ProjectID != "" {
 		var blockers []string
 		result.Project, blockers, err = op.rudyProjectEvidence(result.Scope, ref, alias)
 		if err != nil {
-			return reply{}, err
+			return result, err
 		}
 		result.Blockers = append(result.Blockers, blockers...)
 	}
@@ -116,17 +122,17 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 		if err := op.authorizeProviderAction(providerGrantWrite, scope.WorkspaceID); err == nil {
 			result.Actions = append(result.Actions, "workspace_provider_grants")
 		} else if !errors.Is(err, errForbidden) && !errors.Is(err, errNotFound) {
-			return reply{}, err
+			return result, err
 		}
 	}
 	if !result.Model.ProviderAvailable || !result.Model.ModelEnabled || !result.Model.ModelPresent {
 		if err := op.authorizeProviderAction(providerSettingsWrite, ""); err == nil {
 			result.Actions = append(result.Actions, "provider_settings")
 		} else if !errors.Is(err, errForbidden) && !errors.Is(err, errNotFound) {
-			return reply{}, err
+			return result, err
 		}
 	}
-	return respond(http.StatusOK, result), nil
+	return result, nil
 }
 
 func (op *operation) rudyModelEvidence(workspace string, ref ProviderModelRef) (*rudyModelEvidence, []string, error) {

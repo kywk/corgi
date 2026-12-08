@@ -56,6 +56,10 @@
       "description": "全域上游模型清冊、同步與正規 Workspace 授權。"
     },
     {
+      "name": "Rudy 歷程與交接",
+      "description": "依 Workspace 管理私人對話並預覽、確認與重讀診斷交接。"
+    },
+    {
       "name": "Rudy Gateway",
       "description": "首個客服 Gateway 的草稿、探索、平台驗證配額與具名啟用。"
     }
@@ -15056,6 +15060,615 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "列出私人對話",
+        "description": "具名管理者只可列出自己在此 Workspace 的會話，每頁最多 30 筆。",
+        "operationId": "listRudyConversations",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "description": "上頁的 next_before。",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "私人會話清單。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "建立私人對話",
+        "description": "從目前具名登入取得擁有者。附工作引用時，Gateway 會讀取原始工作並核對目前權限。",
+        "operationId": "createRudyConversation",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "evidence": {
+                    "$ref": "#/components/schemas/RudyHistoryEvidenceRef"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "私人對話資料。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryConversation"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "conversation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "讀取私人對話",
+        "description": "限會話擁有者，回傳實際保存的問答。工作證據由 evidence 路徑重讀。",
+        "operationId": "getRudyConversation",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "私人對話及問答。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "刪除私人對話",
+        "description": "限會話擁有者。刪除問答與當前會話，保留獨立的正式工作、稽核及已確認的交接引用。",
+        "operationId": "deleteRudyConversation",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已刪除。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/evidence": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "conversation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "重讀會話的工作證據",
+        "description": "核對會話擁有者與原始工作當下的讀權。",
+        "operationId": "getRudyConversationEvidence",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "當下可查閱的工作摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryEvidenceSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoff-preview": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "conversation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "預覽交接摘要",
+        "description": "依擁有者的當前權限組成工作摘要。預覽憑據綁定會話、身分、範圍與證據狀態，有效 10 分鐘。",
+        "operationId": "previewRudyHandoff",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "摘要與確認時使用的預覽憑據。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryHandoffPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoffs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "conversation_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "確認建立診斷交接",
+        "description": "重讀工作並核對預覽憑據。相同憑據重送沿用同一交接識別。",
+        "operationId": "confirmRudyHandoff",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "preview_token": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "preview_token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已確認的同筆交接。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryHandoff"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "已建立交接。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryHandoff"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "缺少有效預覽、預覽已過期，或工作證據已更新。錯誤代碼為 rudy_handoff_preview_required。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "const": "rudy_handoff_preview_required"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/handoffs/{handoff_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "handoff_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Rudy 歷程與交接"
+        ],
+        "summary": "由接手者查閱交接證據",
+        "description": "每次依接手者當下的 Workspace 與原始工作讀權重查證據。無工作讀權時回 404。",
+        "operationId": "getRudyHandoff",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依接手者權限重讀的工作摘要。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyHistoryHandoff"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -31537,6 +32150,299 @@
             }
           }
         }
+      },
+      "RudyHistoryConversation": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "has_evidence": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "workspace_id",
+          "has_evidence",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "RudyHistoryPage": {
+        "type": "object",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyHistoryConversation"
+            }
+          },
+          "next_before": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        "required": [
+          "conversations"
+        ]
+      },
+      "RudyHistoryExchange": {
+        "type": "object",
+        "properties": {
+          "work_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "question": {
+            "type": "string"
+          },
+          "answer": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "work_id",
+          "question",
+          "answer",
+          "created_at"
+        ]
+      },
+      "RudyHistoryDetail": {
+        "type": "object",
+        "properties": {
+          "conversation_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "has_evidence": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "exchanges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyHistoryExchange"
+            }
+          }
+        },
+        "required": [
+          "conversation_id",
+          "workspace_id",
+          "has_evidence",
+          "created_at",
+          "updated_at",
+          "exchanges"
+        ]
+      },
+      "RudyHistoryEvidenceRef": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "model"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "provider_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "model_id": {
+                "$ref": "#/components/schemas/ProviderModelID"
+              }
+            },
+            "required": [
+              "kind",
+              "provider_id",
+              "model_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "task"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "work_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "attempt_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            },
+            "required": [
+              "kind",
+              "work_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "sandbox"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "work_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            },
+            "required": [
+              "kind",
+              "project_id",
+              "work_id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "const": "gateway"
+              },
+              "work_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            },
+            "required": [
+              "kind",
+              "work_id"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "RudyHistoryEvidenceFact": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "RudyHistoryEvidenceSummary": {
+        "type": "object",
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/RudyHistoryEvidenceRef"
+          },
+          "checked": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyHistoryEvidenceFact"
+            }
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyHistoryEvidenceFact"
+            }
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sandbox_source": {
+            "type": "object",
+            "properties": {
+              "legacy_project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "resource_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            },
+            "required": [
+              "legacy_project_id",
+              "resource_id"
+            ]
+          }
+        },
+        "required": [
+          "evidence",
+          "checked",
+          "results",
+          "pending"
+        ]
+      },
+      "RudyHistoryHandoffPreview": {
+        "type": "object",
+        "properties": {
+          "preview_token": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RudyHistoryEvidenceSummary"
+          }
+        },
+        "required": [
+          "preview_token",
+          "expires_at",
+          "summary"
+        ]
+      },
+      "RudyHistoryHandoff": {
+        "type": "object",
+        "properties": {
+          "handoff_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/RudyHistoryEvidenceSummary"
+          }
+        },
+        "required": [
+          "handoff_id",
+          "created_at",
+          "summary"
+        ]
       },
       "RudyModelDiagnosis": {
         "type": "object",

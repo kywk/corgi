@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect } from 'react';
 import { Button } from '@agent-gateway/ui';
+import type { AdminScope } from './api';
 import type { WorkbenchScope } from './workbench-auth';
 
 export interface RudyPageContext {
@@ -9,6 +10,9 @@ export interface RudyPageContext {
   taskId?: string;
   attemptId?: string;
   reasonCode?: string;
+  verificationWorkId?: string;
+  sandboxRunId?: string;
+  legacyScope?: AdminScope;
 }
 
 interface RudyAccess {
@@ -28,10 +32,10 @@ export function useRudyPageContext(source: RudyPageContext | undefined) {
   useLayoutEffect(() => source && register?.(source), [register, source]);
 }
 
-export function RudyEntry({ source, global = false }: { source?: RudyPageContext; global?: boolean }) {
+export function RudyEntry({ source, global = false, label }: { source?: RudyPageContext; global?: boolean; label?: string }) {
   const access = useContext(Rudy);
   return access ? <Button compact={!global} variant={global ? 'secondary' : 'quiet'}
     className={global ? 'rudy-entry' : undefined} aria-haspopup="dialog" onClick={() => access.open(source)}>
-    {global ? 'Rudy' : '請 Rudy 排錯'}
+    {label ?? (global ? 'Rudy' : '請 Rudy 排錯')}
   </Button> : null;
 }

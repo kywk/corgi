@@ -23,6 +23,7 @@ func rudyPath(workspace, query string) string {
 
 type rudyDiagnosisFixture struct {
 	fixture
+	app      *Gateway
 	idp      *enterpriseOIDCProvider
 	upstream *providerTestSource
 	attempt  string
@@ -86,7 +87,7 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	f.want(200, "PUT", "/admin/projects/notes/models/preview", testAdmin, "", map[string]any{
 		"name": "Preview", "enabled": false, "provider_model": ProviderModelRef{ProviderID: "atlas", ModelID: "summary-preview"},
 	})
-	return rudyDiagnosisFixture{fixture: f, idp: idp, upstream: upstream, attempt: seedRudyTask(t, f, app)}
+	return rudyDiagnosisFixture{fixture: f, app: app, idp: idp, upstream: upstream, attempt: seedRudyTask(t, f, app)}
 }
 
 func seedRudyTask(t *testing.T, f fixture, app *Gateway) string {

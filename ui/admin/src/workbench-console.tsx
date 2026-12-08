@@ -17,6 +17,7 @@ import { RudyGatewayPage } from './rudy-gateway';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry } from './rudy-context';
+import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
 import { v1PageAllowed } from './workbench-access';
 import type { WorkbenchScope, WorkbenchSession } from './workbench-auth';
@@ -154,6 +155,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       <WorkbenchContent key={scopeKey} connection={connection} session={session} route={route} scope={scope}
         canonical={scoped} globalAdministrator={globalAdministrator} legacyContent={legacyContent}
         canReadTasks={allowed('tasks', scope)} canReadCosts={allowed('costs', scope)} />}
+    <RudyHandoffRoute request={connection.request} query={route.query} />
   </WorkbenchShell>;
 
   const legacyAdmin = workbenchGlobalAdmin(session);
@@ -169,6 +171,11 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={contextScope}
     address={window.location.hash} page={pageName ?? '授權範圍'} source={source}
+    scopeForLegacy={legacy => {
+      const scopes = workbenchScopesForLegacy(session, legacy);
+      return scopes.length === 1 ? scopes[0] : undefined;
+    }}
+    canUseHistory={session.actor?.kind === 'human'}
     canReadTasks={target => legacyAdmin || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
 }
 

@@ -113,6 +113,26 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" RUDY_BROWSER_PYTHON="$PWD/ui/.
 
 缺少資料庫或指定的瀏覽器 Python 時，對應測試會標為略過。企業環境可依相同步驟改用已指派 Workspace 的真實帳號，核對 IdP 群組與撤權傳播。[模型排錯契約](../contracts/rudy-model-diagnosis-v1.md)
 
+## RUDY-06 私人歷程與交接
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。測試套用 `044.sql`，透過正式 API 驗證 Workspace 與擁有者隔離、問答密文及冪等、證據更新時重新預覽、接手者的權限與撤權、刪除後仍可查到具名確認及正式稽核。Sandbox 案例用指定 Worker 領件後逾時，核對未確認的清理與晚到的回收回報。 [歷程契約](../contracts/rudy-history-v1.md) · [操作範例](../examples/rudy-history/README.md)
+
+```sh
+go test ./contracts -run '^TestOpenAPIV1MatchesRoutes$' -count=1
+go test -race ./internal/gateway -run '^TestPostgresRudyHistory(Handoff|GatewayAudit|Sandbox)$' -count=1 -v
+```
+
+瀏覽器驗收在建置正式管理台後執行。設定 `GATEWAY_RUDY_HISTORY_PLAYWRIGHT` 指向已安裝 Playwright 的 Python。可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium，並用 `GATEWAY_RUDY_HISTORY_SCREENSHOTS` 指定暫存截圖目錄。測試使用 OIDC fixture 登入、讀取保存的問答、預覽、產生連結、以兩種讀權重開，並核對手機版與鍵盤刪除操作。
+
+```sh
+npm ci --prefix ui
+npm run build:ui --prefix ui
+npm run build --prefix ui -w @agent-gateway/admin
+go test ./internal/gateway -run '^TestPostgresRudyHistoryBrowser$' -count=1 -v
+```
+
+客服接線由 #5 送出實際問答。#8 的隔離案例以同一個服務接點寫入合成問答，驗證結算、重播及刪除的儲存契約。企業 IdP 撤權傳播及客服實際模型回應由合併後的環境驗收。 [客服問答接線](../contracts/rudy-history-v1.md#客服問答接線)
+
 ## 驗收內容
 
 Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 透過 `gateway.OpenWithAdmin` 套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。PT 的兩個具名管理者由隔離 fixture 的身分提供器識別，以便驗證發布與回復。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。A2、A4 以部署用的執行檔啟動 Worker 與 MCP 轉接器。A4 的費率斷言透過 PostgreSQL socket 讀取測試資料庫的入帳紀錄。驗收環境使用一秒心跳、五秒租約。

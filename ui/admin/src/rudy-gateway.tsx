@@ -5,6 +5,7 @@ import type { AdminRequest } from './api';
 import { field, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { adminHref } from './routes';
 import { rudyGatewayAPI } from './rudy-gateway-api';
+import { RudyEntry } from './rudy-context';
 import type { RudyGatewayDraft, RudyGatewayState, RudyVerification } from './rudy-gateway-api';
 import './rudy-gateway.css';
 
@@ -219,7 +220,10 @@ function RudyWork({ api, id }: { api: GatewayAPI; id: string }) {
   return <Panel title="指定模型實測結果">
     <p><a href={adminHref('rudy')}>返回 Gateway 接入</a></p>
     <ReadFeedback resource={resource} label="實測結果" />
-    {resource.data ? <VerificationReceipt work={resource.data} /> : null}
+    {resource.data ? <>
+      <VerificationReceipt work={resource.data} />
+      <RudyEntry label="用 Rudy 交接實測" source={{ verificationWorkId: resource.data.id }} />
+    </> : null}
   </Panel>;
 }
 
