@@ -99,6 +99,7 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 		t.Fatal("newly issued keys must begin their own lineages")
 	}
 	rotate := "/admin/projects/alpha/keys/" + root.Key.ID + "/rotate"
+	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + root.Key.ID)
 	request := taskInput("shared-request")
 	id := f.submit(root.Token, request)
 	worker := f.node("lineage-worker", "self_managed", "alpha")
@@ -342,6 +343,7 @@ func TestPostgresConsumerLineageMigration045(t *testing.T) {
 	if f.submit(later, taskInput("original-request")) != "original-task" {
 		t.Fatal("a legacy submission lost its original receipt")
 	}
+	f.backfillKeyForRotation("/admin/projects/alpha/keys/late-key")
 	rotated := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/late-key/rotate", testAdmin, "", nil))
 	if rotated.Key.LineageID != "late-key" {
 		t.Fatal("key created by an old writer did not start its own lineage")

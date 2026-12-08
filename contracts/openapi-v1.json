@@ -11371,6 +11371,122 @@
         }
       }
     },
+    "/v1/admin/governance-settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "getConsumerGovernanceSettings",
+        "summary": "取得治理設定",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "settings.read",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取得治理設定",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerGovernanceSettings",
+        "summary": "更新治理設定",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "governance.settings.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新治理設定",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/keys": {
       "parameters": [
         {
@@ -11393,7 +11509,7 @@
         ],
         "responses": {
           "200": {
-            "description": "金鑰中繼資料，包含已撤銷項目。",
+            "description": "含治理欄位的 Key 清單。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -11405,7 +11521,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ProjectKeys"
+                  "$ref": "#/components/schemas/GovernedProjectKeys"
                 }
               }
             }
@@ -11440,26 +11556,38 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IssueProjectKeyRequest"
+                "$ref": "#/components/schemas/GovernanceIssueKeyRequest"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "新金鑰的中繼資料與 Bearer 憑證。",
+            "description": "核發 Key。相容期間缺少中繼資料時帶警示標頭。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
               },
               "X-Content-Type-Options": {
                 "$ref": "#/components/headers/NoSniff"
+              },
+              "Deprecation": {
+                "schema": {
+                  "type": "string",
+                  "const": "true"
+                }
+              },
+              "Warning": {
+                "schema": {
+                  "type": "string",
+                  "const": "299 - \"metadata_required\""
+                }
               }
             },
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssuedProjectKey"
+                  "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
                 }
               }
             }
@@ -11471,7 +11599,72 @@
             "$ref": "#/components/responses/Unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
+            "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。正式環境 Key 需由申請單核發。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Error"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "enum": [
+                                    "forbidden",
+                                    "policy_denied"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "approval_required"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "examples": {
+                  "approval_required": {
+                    "value": {
+                      "error": {
+                        "code": "approval_required",
+                        "message": "Approval is required"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -11508,18 +11701,17 @@
         ],
         "requestBody": {
           "required": false,
-          "description": "可省略或在 JSON 物件中指定 expires_at。",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CredentialLifetime"
+                "$ref": "#/components/schemas/GovernanceRotateKeyRequest"
               }
             }
           }
         },
         "responses": {
           "201": {
-            "description": "新金鑰的中繼資料與 Bearer 憑證。",
+            "description": "核發同譜系的新 Key 並保留重疊期。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -11531,7 +11723,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/IssuedProjectKey"
+                  "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
                 }
               }
             }
@@ -11549,7 +11741,69 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/InvalidState"
+            "description": "資源目前的狀態不允許此操作。輪替前須補齊中繼資料。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Error"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "invalid_state"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "metadata_required"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "examples": {
+                  "metadata_required": {
+                    "value": {
+                      "error": {
+                        "code": "metadata_required",
+                        "message": "Credential metadata is required"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11601,6 +11855,76 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "updateGovernedProjectKey",
+        "summary": "修改 Key 中繼資料及已啟用的限額",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceUpdateKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "修改 Key 中繼資料及已啟用的限額",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -44666,6 +44990,14 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "non_prod"
+            ],
+            "description": "僅可為環境尚未指定的 Key 補登一次。已有環境再帶本欄位回 409 invalid_state。補登 prod 沿用 key.issue，補登 non_prod 另需涵蓋該 Key 範圍的 key.approve。"
+          },
           "owner_actor_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -45873,86 +46205,6 @@
     }
   },
   "x-corgi-planned-paths": {
-    "/v1/admin/projects/{project_id}/keys/{key_id}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
-        }
-      ],
-      "patch": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "updateGovernedProjectKey",
-        "summary": "修改 Key 中繼資料及已啟用的限額",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "05",
-        "x-corgi-action": "key.issue",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          },
-          {
-            "ProjectAdminBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceUpdateKeyRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "修改 Key 中繼資料及已啟用的限額",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernedProjectKey"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/admin/projects/{project_id}/keys/{key_id}/suspend": {
       "parameters": [
         {
@@ -46900,122 +47152,6 @@
           }
         }
       }
-    },
-    "/v1/admin/governance-settings": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        }
-      ],
-      "get": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "getConsumerGovernanceSettings",
-        "summary": "取得治理設定",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "05",
-        "x-corgi-action": "settings.read",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "取得治理設定",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceSettings"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "putConsumerGovernanceSettings",
-        "summary": "更新治理設定",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "05",
-        "x-corgi-action": "governance.settings.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceSettings"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "更新治理設定",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceSettings"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
     }
   },
   "x-corgi-planned-changes": {
@@ -47023,114 +47159,6 @@
     "status": "planned",
     "note": "僅列新增或調整的內容。各 ticket 啟用時將新查詢參數、回應變體與 schema 欄位併入現行操作，保留現行狀態碼與語意。需分批新增欄位時依 HTTP v1 的批次表。",
     "paths": {
-      "/v1/admin/projects/{project_id}/keys": {
-        "get": {
-          "responses": {
-            "200": {
-              "description": "含治理欄位的 Key 清單。",
-              "headers": {
-                "Cache-Control": {
-                  "$ref": "#/components/headers/CacheControl"
-                },
-                "X-Content-Type-Options": {
-                  "$ref": "#/components/headers/NoSniff"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/GovernedProjectKeys"
-                  }
-                }
-              }
-            }
-          }
-        },
-        "post": {
-          "requestBody": {
-            "required": true,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceIssueKeyRequest"
-                }
-              }
-            }
-          },
-          "responses": {
-            "201": {
-              "description": "核發 Key。相容期間缺少中繼資料時帶警示標頭。",
-              "headers": {
-                "Cache-Control": {
-                  "$ref": "#/components/headers/CacheControl"
-                },
-                "X-Content-Type-Options": {
-                  "$ref": "#/components/headers/NoSniff"
-                },
-                "Deprecation": {
-                  "schema": {
-                    "type": "string",
-                    "const": "true"
-                  }
-                },
-                "Warning": {
-                  "schema": {
-                    "type": "string",
-                    "const": "299 - \"metadata_required\""
-                  }
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
-                  }
-                }
-              }
-            },
-            "403": {
-              "$ref": "#/components/responses/GovernanceApprovalRequired"
-            }
-          }
-        }
-      },
-      "/v1/admin/projects/{project_id}/keys/{key_id}/rotate": {
-        "post": {
-          "requestBody": {
-            "required": false,
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceRotateKeyRequest"
-                }
-              }
-            }
-          },
-          "responses": {
-            "201": {
-              "description": "核發同譜系的新 Key 並保留重疊期。",
-              "headers": {
-                "Cache-Control": {
-                  "$ref": "#/components/headers/CacheControl"
-                },
-                "X-Content-Type-Options": {
-                  "$ref": "#/components/headers/NoSniff"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
-                  }
-                }
-              }
-            },
-            "409": {
-              "$ref": "#/components/responses/GovernanceMetadataRequired"
-            }
-          }
-        }
-      },
       "/v1/admin/projects/{project_id}": {
         "get": {
           "responses": {

@@ -25,6 +25,7 @@ const paths = {
   audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
   costs: 'M3 20h18 M6 17v-5 M12 17V8 M18 17V4',
   'event-subscriptions': 'M3 10h4l3-5 4 14 3-5h4',
+  'governance-settings': 'M4 7h16 M4 17h16 M9 4v6 M15 14v6',
 };
 
 export type NavIconName = keyof typeof paths;

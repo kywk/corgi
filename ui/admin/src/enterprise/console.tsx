@@ -11,6 +11,7 @@ import { CompanyAgentsPage } from '../company-agents';
 import { AuditExportPage, AuditExportStart } from '../audit-export';
 import { EventDeliveriesPage, EventSubscriptionsPage } from '../event-subscriptions';
 import { KeyLeakReportPage } from '../key-leak-report';
+import { canWriteGovernanceSettings, GovernanceSettingsPage } from '../governance-settings';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
@@ -254,6 +255,9 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
   if (route.page === 'key-leak-report' && client) return <KeyLeakReportPage client={client} />;
+  if (route.page === 'governance-settings' && client) {
+    return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
+  }
   if (route.page === 'event-subscriptions' && client) {
     return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
       : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
@@ -365,7 +369,7 @@ function WorkbenchLegacyProject({ client, request, resources, session, route, on
   if (route.detail === 'keys' && canKeys && selectedWorkspace) return <>
     <ProjectPageHeader title="消費端 API Keys" id={projectId} backHref={projectHref(projectId)} />
     <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace}
-      canWriteBudget={can('budget.write')} />
+      canWriteBudget={can('budget.write')} canApproveKey={() => can('key.approve')} />
   </>;
   if (route.detail === 'models' && canSettings) return <>
     <ProjectPageHeader title="Project 模型" id={projectId} backHref={projectHref(projectId)} />

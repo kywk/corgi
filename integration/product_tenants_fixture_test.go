@@ -139,6 +139,10 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 
 func (p ptTenant) rotateKey(t *testing.T, admin api) ptTenant {
 	t.Helper()
+	admin.want(t, 200, "PATCH", p.projectPath()+"/keys/"+p.keyID, object{
+		"environment": "prod", "owner_actor_id": "oidc:fixture-operator",
+		"owning_team": p.Project, "description": "Consumer lineage acceptance",
+	})
 	rotated := readJSON[struct {
 		Key   gateway.ProjectKey `json:"key"`
 		Token string             `json:"token"`

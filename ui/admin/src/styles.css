@@ -264,6 +264,8 @@ select.ag-input:not([multiple], [size]) {
 .admin-key-dates > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .admin-key-dates dt { color: var(--muted); font-size: var(--admin-caption); }
 .admin-key-dates dd { margin: 0; }
+.admin-key-metadata { overflow-wrap: anywhere; }
+.admin-key-metadata:not(:first-child) { margin-block-start: 4px; }
 .admin-key-dialog {
   box-sizing: border-box;
   inline-size: min(32rem, calc(100% - 32px));

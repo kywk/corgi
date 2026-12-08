@@ -138,6 +138,22 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 瀏覽器案例沿用上方 GA10 的 Playwright Chromium 設定。
 
+### Key 中繼資料與治理設定（GA6）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Gateway 案例使用消費端治理 HTTP fixture，核對 v1 警示、強制日期、補登作用域與稽核、輪替繼承、非正式環境期限、治理設定授權及遷移 051 重跑。管理台案例用鍵盤在 390px 完成必填核發、未指定篩選與補登、治理設定儲存。 [核發與補登範例](../examples/embedded/README.md#輪替-project-key)
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_KEY_METADATA_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA6ConsumerKeyAdminBrowser$'
+```
+
+PT 譜系案例沿用舊版核發請求，並在輪替前補齊中繼資料。
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)

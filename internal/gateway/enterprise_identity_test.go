@@ -357,6 +357,7 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	f.project("beta", p, p)
 	oldKey := f.key("alpha", RoleProject, "qa")
 	keyPath := "/admin/projects/alpha/keys/" + oldKey.Key.ID
+	f.backfillKeyForRotation(keyPath)
 	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
 		map[string]any{"expires_at": time.Now().Add(time.Hour)}))
 	for _, key := range []issuedKey{oldKey, newKey} {

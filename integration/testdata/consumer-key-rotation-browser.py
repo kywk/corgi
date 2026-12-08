@@ -1,6 +1,6 @@
 """Exercise the deployed Key rotation form with keyboard input at 390px."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import os
 import sys
 from traceback import extract_tb
@@ -49,7 +49,7 @@ try:
             tab_to(page, trigger)
             page.keyboard.press("Enter")
             expect(overlap).to_be_focused()
-            expect(overlap).to_have_value("14")
+            expect(overlap).to_have_value("")
             box = dialog.bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= 390
             for control in (overlap, cancel, confirm):
@@ -62,18 +62,19 @@ try:
             page.keyboard.press("Enter")
             expect(overlap).to_be_focused()
             estimate = dialog.locator("output time")
-            default_date = parse_utc(estimate.get_attribute("datetime"))
             set_days(page, 91)
             expect(overlap).to_have_value("91")
-            assert overlap.evaluate("node => node.validity.rangeOverflow")
-            page.keyboard.press("Enter")
+            with page.expect_response(lambda res: res.request.method == "POST" and
+                                      res.url.endswith(f"{keys_path}/{key_id}/rotate")) as response:
+                page.keyboard.press("Enter")
+            assert response.value.status == 400
             expect(dialog).to_be_visible()
 
             step = "edit the overlap and check the preview"
             set_days(page, days)
             expect(overlap).to_have_value(days)
-            expected_date = default_date + timedelta(days=int(days) - 14)
-            expect(estimate).to_have_attribute("datetime", expected_date.isoformat(timespec="milliseconds").replace("+00:00", "Z"))
+            expected_date = datetime.now(timezone.utc) + timedelta(days=int(days))
+            assert abs(parse_utc(estimate.get_attribute("datetime")) - expected_date) < timedelta(seconds=30)
 
             step = "submit the rotation with the keyboard"
             page.keyboard.press("Tab")

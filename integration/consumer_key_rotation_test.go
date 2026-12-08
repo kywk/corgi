@@ -29,6 +29,7 @@ func TestGA3KeyRotationBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	key := issueConsumerEventKey(t, ctx, base).Key.ID
+	ga10API(t, ctx, base, "PATCH", "/v1/admin/projects/"+ga10Project+"/keys/"+key, keyBackfillExample(t), 200, nil)
 	command := exec.CommandContext(ctx, python, "testdata/consumer-key-rotation-browser.py", base, ga10Project, key,
 		strconv.Itoa(example.OverlapDays))
 	output, err := command.CombinedOutput()
