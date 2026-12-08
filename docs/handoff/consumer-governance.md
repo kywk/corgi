@@ -54,7 +54,7 @@
 | --- | --- | --- | --- |
 | 01 | done | 27c45c1 | 契約凍結；無遷移、無相容性變更 |
 | 02 | done | cfbacc1、8e85659 | 遷移 045；退回 1 次（補過渡旗標正式路由）。唯讀報表 `cmd/consumer-key-report`，部署前由使用者在 local/ 執行並決定過渡旗標 |
-| 03 | in-progress | feature/consumer-governance-t03 | 遷移 047 |
+| 03 | done | bc2aa09 | 遷移 047；重疊期預設 14、上限 90 天，自動撤銷發 key.revoked 與 key.rotation_completed |
 | 04 | in-progress | feature/consumer-governance-t04 | 遷移 048；受影響 Key 清單部署前交付 custodian |
 | 10 | in-progress | feature/consumer-governance-t10 | 遷移 050 |
 | 14 | in-progress | feature/consumer-governance-t14 | 遷移 049 |
