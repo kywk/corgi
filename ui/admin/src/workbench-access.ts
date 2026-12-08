@@ -7,6 +7,11 @@ import type { AdminPage } from './routes';
 
 export const v1Roles = Object.keys(roleLabels) as AdminRole[];
 
+export function canManageEventSubscriptions(session: AdminSession) {
+  return session.grants?.some(grant => grant.role === 'platform_admin' && !grant.scope.workspace_id) ||
+    session.workbench?.assignments.some(assignment => assignment.role === 'superadmin' && !assignment.revoked_at) || false;
+}
+
 export function legacyConsoleRole({ role, actor, grants }: AdminSession): LoginRole | undefined {
   if (role !== 'platform_admin' && role !== 'project_admin') return;
   if (grants === undefined) return role;
@@ -28,6 +33,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
     case 'rudy':
     case 'access': return false;
     case 'scope': return true;
+    case 'event-subscriptions': return connected && canManageEventSubscriptions(session);
     case 'overview':
     case 'release-inbox':
     case 'costs': return canList(session.grants, managementRoles, scope);
@@ -44,7 +50,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
 }
 
 export function v1EntryHref(page: AdminPage, scope: AdminScope, session: ScopedSession, connected: boolean) {
-  if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes') return adminHref(page);
+  if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes' || page === 'event-subscriptions') return adminHref(page);
   if (page === 'projects' && scope.project_id) {
     if (connected && !canList(session.grants, managementRoles, scope) && resourceLibraryAccess(session.grants, scope.project_id)) {
       return agentResourcesHref(scope.project_id);

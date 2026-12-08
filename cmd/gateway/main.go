@@ -12,11 +12,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/whippet/corgi"
+	"github.com/whippet/corgi/internal/gateway"
 )
 
 func main() {
@@ -73,6 +74,15 @@ func run() error {
 	openGateway := gateway.OpenWithAdmin
 	if monitor != nil {
 		openGateway = gateway.OpenWithMetrics
+	}
+	if raw := os.Getenv("GATEWAY_EVENT_ALLOW_HTTP_LOOPBACK"); raw != "" {
+		allowLoopback, err := strconv.ParseBool(raw)
+		if err != nil {
+			return errors.New("GATEWAY_EVENT_ALLOW_HTTP_LOOPBACK must be a boolean")
+		}
+		if allowLoopback {
+			ctx = gateway.WithEventLoopbackHTTP(ctx)
+		}
 	}
 	app, err := openGateway(ctx, gateway.Config{
 		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken,

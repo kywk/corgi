@@ -20726,6 +20726,263 @@
           }
         }
       }
+    },
+    "/v1/admin/event-subscriptions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerEventSubscription",
+        "summary": "建立或更新事件訂閱",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutConsumerEventSubscription"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "建立或更新事件訂閱",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventSubscription"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-subscriptions/{id}/rotate-secret": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "rotateConsumerEventSecret",
+        "summary": "輪替事件訂閱的簽章金鑰",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "輪替事件訂閱的簽章金鑰",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedConsumerEventSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-subscriptions/{id}/deliveries": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "listConsumerEventDeliveries",
+        "summary": "列出事件投遞紀錄",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出事件投遞紀錄",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventDeliveries"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-deliveries/{id}/redeliver": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "redeliverConsumerEvent",
+        "summary": "將事件重新排入投遞",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "將事件重新排入投遞",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventDelivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -46601,263 +46858,6 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/event-subscriptions/{id}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerEventID"
-        }
-      ],
-      "put": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "putConsumerEventSubscription",
-        "summary": "建立或更新事件訂閱",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "08",
-        "x-corgi-action": "event.subscription.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PutConsumerEventSubscription"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "建立或更新事件訂閱",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsumerEventSubscription"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/event-subscriptions/{id}/rotate-secret": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerEventID"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "rotateConsumerEventSecret",
-        "summary": "輪替事件訂閱的簽章金鑰",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "08",
-        "x-corgi-action": "event.subscription.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "輪替事件訂閱的簽章金鑰",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RotatedConsumerEventSecret"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/event-subscriptions/{id}/deliveries": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerEventID"
-        }
-      ],
-      "get": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "listConsumerEventDeliveries",
-        "summary": "列出事件投遞紀錄",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "08",
-        "x-corgi-action": "event.subscription.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "列出事件投遞紀錄",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsumerEventDeliveries"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/event-deliveries/{id}/redeliver": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerEventID"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "redeliverConsumerEvent",
-        "summary": "將事件重新排入投遞",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "08",
-        "x-corgi-action": "event.subscription.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "將事件重新排入投遞",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ConsumerEventDelivery"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

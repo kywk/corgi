@@ -25,6 +25,30 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## 消費端治理事件（GA10）
+
+```sh
+./integration/consumer-events.sh
+```
+
+此案例在隔離 Compose 中讓兩個 Gateway 實例共用 PostgreSQL，撤銷合成 Project 的 Key，再由 [Go 驗章範例](../examples/event-receiver/README.md)接收。以第二個 Gateway 重送，核對事件 ID 沿用且收端只保留一筆已處理紀錄。兩個 Gateway 與收端都由驗收程序啟動，連線限同一網路命名空間的 loopback 與 PostgreSQL socket。
+
+事件類型篩選在事件寫入時決定匹配的訂閱。調整類型會作用於新的事件，停用訂閱會暫停投遞，縮小到單一 Project 後只顯示與投遞該 Project 的紀錄。
+
+退避、輪替邊界、交易回滾和持鎖期間第二實例取件，由 `./internal/gateway` 的 `TestPostgresEventOutlet` 與 `TestPostgresEventDeliveryBackoff` 以可注入時鐘驗證。需先設定 `GATEWAY_TEST_DATABASE_URL` 指向專用測試資料庫。
+
+重跑管理台鍵盤與 390px 驗收時，先建置管理台並準備 Playwright Chromium。利用下列指令開啟真實 Gateway 與本機收端，沿用同一份合成 Project fixture。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_EVENT_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA10EventOutletBrowser$'
+```
+
+已安裝相容 Chromium 時可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`；否則使用 Playwright 安裝的瀏覽器。可用 `GATEWAY_TEST_EVENT_SCREENSHOTS` 指定既有的本機目錄，保存投遞紀錄的 390px 和 1440px 畫面。
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

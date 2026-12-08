@@ -549,8 +549,16 @@ func revokeKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL`, key.ID, op.now); err != nil {
-		return reply{}, err
+	if key.RevokedAt == nil {
+		var lineageID string
+		if err := op.row(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL
+			RETURNING COALESCE(to_jsonb(gateway_keys)->>'lineage_id', id)`, key.ID, op.now).Scan(&lineageID); err != nil {
+			return reply{}, err
+		}
+		if err := op.emit(governanceEvent{Type: "key.revoked", ProjectID: key.ProjectID, WorkspaceIDs: key.WorkspaceIDs,
+			Subject: eventSubject{Kind: "key", ID: key.ID, LineageID: lineageID}, Data: map[string]string{"reason_code": "revoked"}}); err != nil {
+			return reply{}, err
+		}
 	}
 	op.event.CredentialID, op.event.ReasonCode = key.ID, "revoked"
 	return respond(204, nil), op.expire()
