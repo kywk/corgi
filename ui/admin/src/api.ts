@@ -321,6 +321,27 @@ export async function readAgentConfig<T>(response: Response): Promise<T> {
 
 export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
+export interface EventSubscriptionSettings {
+  url: string;
+  event_types: string[];
+  project_id: string | null;
+  enabled: boolean;
+}
+
+export interface EventSubscription extends EventSubscriptionSettings {
+  id: string;
+  secret?: string;
+}
+
+export interface EventDelivery {
+  id: string;
+  event_id: string;
+  status: 'pending' | 'delivered' | 'dead';
+  attempts: number;
+  last_status: number | null;
+  next_attempt_at: string | null;
+}
+
 export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: () => void) {
   let sessionGeneration = 0;
   let projectAdminKey: string | undefined;
@@ -390,6 +411,14 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
 
 export function adminResources(request: AdminRequest) {
   return {
+    saveEventSubscription: (id: string, settings: EventSubscriptionSettings) =>
+      request<EventSubscription>(`/event-subscriptions/${pathPart(id)}`, json('PUT', settings)),
+    rotateEventSecret: (id: string) =>
+      request<{ secret: string }>(`/event-subscriptions/${pathPart(id)}/rotate-secret`, { method: 'POST' }),
+    eventDeliveries: async (id: string, signal: AbortSignal) =>
+      (await request<{ deliveries: EventDelivery[] }>(`/event-subscriptions/${pathPart(id)}/deliveries`, { signal })).deliveries,
+    redeliverEvent: (id: string) =>
+      request<EventDelivery>(`/event-deliveries/${pathPart(id)}/redeliver`, { method: 'POST' }),
     request,
     projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),

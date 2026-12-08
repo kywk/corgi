@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope, ReportScope } from './api';
 
-const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
+const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'event-subscriptions', 'scope'] as const;
 export type AdminPage = typeof adminPages[number];
 export interface AdminRoute {
   page: AdminPage;
@@ -43,13 +43,14 @@ export function useRoute(): AdminRoute {
   const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
   let id = '';
   try { id = decodeURIComponent(encodedId ?? ''); } catch { /* Malformed URL fragments have no selection. */ }
+  const invalidEventDetail = page === 'event-subscriptions' && detail && (detail !== 'deliveries' || !id);
   const workspace = query.get('workspace_id') || undefined;
   const selectingAgent = (page === 'company-agents' && !id) ||
     (page === 'projects' && id && detail === 'agents' && workspace);
   return {
     page: knownPage ?? 'scope',
     isEntry: hash === '', id, detail, query,
-    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id))),
+    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id) || invalidEventDetail)),
     scope: { project_id: query.get('project_id') || undefined, workspace_id: workspace },
     agentId: selectingAgent && query.get('agent_id') || undefined,
   };

@@ -17,11 +17,12 @@ type transactionMetrics struct {
 }
 
 type gatewayMetrics struct {
-	mu          sync.Mutex
-	routes      map[string]*routeMetrics
-	leases      transactionMetrics
-	lockLatency latencyDistribution
-	lockErrors  uint64
+	mu              sync.Mutex
+	routes          map[string]*routeMetrics
+	leases          transactionMetrics
+	lockLatency     latencyDistribution
+	lockErrors      uint64
+	eventDeliveries map[string]uint64
 }
 
 type routeMetrics struct {
@@ -42,7 +43,7 @@ func (d *latencyDistribution) observe(seconds float64) {
 }
 
 func newGatewayMetrics() *gatewayMetrics {
-	return &gatewayMetrics{routes: make(map[string]*routeMetrics)}
+	return &gatewayMetrics{routes: make(map[string]*routeMetrics), eventDeliveries: make(map[string]uint64)}
 }
 
 func (op *operation) commit() error {
@@ -68,6 +69,12 @@ func (m *gatewayMetrics) observeLock(elapsed time.Duration, err error) {
 		return
 	}
 	m.lockLatency.observe(elapsed.Seconds())
+}
+
+func (m *gatewayMetrics) observeEventDelivery(result string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.eventDeliveries[result]++
 }
 
 type metricResponse struct {
@@ -147,6 +154,9 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		FROM gateway_tasks WHERE status='queued' ORDER BY queue_order LIMIT 1
 	), 0)`).Scan(&oldest)
 	backlog, exportErr := g.exportBacklog(ctx)
+	var pendingEvents int64
+	eventErr := g.db.QueryRowContext(ctx, `SELECT COUNT(DISTINCT event_id)
+		FROM gateway_event_deliveries WHERE status='pending'`).Scan(&pendingEvents)
 	pool := g.db.Stats()
 	var out metricText
 	out.gauge("queue_sample_available", "Whether the shared queue snapshot was read.", available(queueErr == nil))
@@ -164,6 +174,11 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	if exportErr == nil {
 		out.gauge("export_backlog_events", "Events awaiting delivery from the durable checkpoint.", backlog)
 	}
+	if eventErr == nil {
+		fmt.Fprintln(&out, "# HELP gateway_event_outbox_pending Outbox events with one or more pending deliveries.")
+		fmt.Fprintln(&out, "# TYPE gateway_event_outbox_pending gauge")
+		fmt.Fprintf(&out, "gateway_event_outbox_pending %d\n", pendingEvents)
+	}
 	g.metrics.writeProcessMetrics(&out)
 	g.sessions.metrics.write(&out)
 	g.writeWorkerPoolMetrics(ctx, &out)
@@ -179,6 +194,7 @@ func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
 		routes[route] = *values
 	}
 	leases, lock, lockErrors := m.leases, m.lockLatency, m.lockErrors
+	delivered, retry, dead := m.eventDeliveries[eventDelivered], m.eventDeliveries[eventRetry], m.eventDeliveries[eventDead]
 	m.mu.Unlock()
 	out.family("http_requests_total", "counter", "Gateway HTTP requests by route template and status class.")
 	for route, values := range routes {
@@ -199,6 +215,11 @@ func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
 	out.family("db_advisory_lock_acquire_duration_seconds", "histogram", "Time to acquire the transaction advisory lock, including the SQL round trip.")
 	out.histogram("db_advisory_lock_acquire_duration_seconds", "", lock)
 	out.counter("db_advisory_lock_errors_total", "Failed advisory lock acquisition calls.", lockErrors)
+	fmt.Fprintln(out, "# HELP gateway_event_deliveries_total Committed event delivery results in this instance.")
+	fmt.Fprintln(out, "# TYPE gateway_event_deliveries_total counter")
+	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventDelivered, delivered)
+	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventRetry, retry)
+	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventDead, dead)
 }
 
 type metricText struct{ bytes.Buffer }

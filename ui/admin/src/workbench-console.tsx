@@ -11,6 +11,7 @@ import type { EnterpriseResources, ScopedSession } from './enterprise/model';
 import { OverviewPage } from './enterprise/overview';
 import { gatewayEnterprise, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
+import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
 import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
 import { RudyGatewayPage } from './rudy-gateway';
@@ -19,7 +20,7 @@ import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry } from './rudy-context';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
-import { v1PageAllowed } from './workbench-access';
+import { canManageEventSubscriptions, v1PageAllowed } from './workbench-access';
 import type { WorkbenchScope, WorkbenchSession } from './workbench-auth';
 import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchRoles,
   workbenchScopeQuery, workbenchScopesForLegacy } from './workbench-auth';
@@ -64,6 +65,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       case 'workbench': return current && route.id === 'rehearsal'
         ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
       case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
+      case 'event-subscriptions':
+        return canManageEventSubscriptions(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
         !route.id && workbenchAction(session, 'project.write')) &&
         (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id && !route.detail);
@@ -88,7 +91,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   }
 
   function href(page: AdminPage, target: WorkbenchScope = scope) {
-    if (page === 'rudy') return adminHref('rudy');
+    if (page === 'rudy' || page === 'event-subscriptions') return adminHref(page);
     if (page === 'projects') {
       const legacy = legacyScopeForProject(session, target);
       return legacy ? projectHref(legacy.project_id) : adminHref(page);
@@ -141,7 +144,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
     </select>}</Field> : null}
   </div>;
 
-  const location = canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
+  const location = canOpen && route.page === 'event-subscriptions' && route.detail === 'deliveries' ? '投遞紀錄'
+    : canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
   const shell = <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry} location={location}
     canNavigate={page => allowed(page, canOpen ? scope : {})} href={page => href(page, canOpen ? scope : {})}
     workspace={canOpen ? scope.workspace_id ?? route.scope.workspace_id : undefined}
@@ -229,6 +233,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
   const canCompare = canonical ? globalAdministrator || workbenchAction(session, 'settings.read', scope)
     : globalAdministrator || hasGrant(session.grants, ['platform_admin', 'project_admin'], legacy);
   switch (route.page) {
+    case 'event-subscriptions':
+      return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
+        : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
     case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
       canReadTasks={canReadTasks} canReadStatistics={workbenchGlobalAdmin(session) || workbenchAction(session, 'statistics.read', scope)} />;
     case 'rudy': return <RudyGatewayPage request={request} workID={route.id}
