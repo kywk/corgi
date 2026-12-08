@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；ticket 01 已合併，02 與 08 並行開發中。
+整合分支 `feature/consumer-governance` 已建立；01、02、08 已合併，03、04、10、14 並行開發中。
 
 ## 為什麼做
 
@@ -53,9 +53,13 @@
 | Ticket | 狀態 | 分支／提交 | 備註 |
 | --- | --- | --- | --- |
 | 01 | done | 27c45c1 | 契約凍結；無遷移、無相容性變更 |
-| 02 | in-progress | feature/consumer-governance-t02 | 遷移 045；報表與過渡旗標於部署前由使用者在 local/ 確認 |
+| 02 | done | cfbacc1、8e85659 | 遷移 045；退回 1 次（補過渡旗標正式路由）。唯讀報表 `cmd/consumer-key-report`，部署前由使用者在 local/ 執行並決定過渡旗標 |
+| 03 | in-progress | feature/consumer-governance-t03 | 遷移 047 |
+| 04 | in-progress | feature/consumer-governance-t04 | 遷移 048；受影響 Key 清單部署前交付 custodian |
+| 10 | in-progress | feature/consumer-governance-t10 | 遷移 050 |
+| 14 | in-progress | feature/consumer-governance-t14 | 遷移 049 |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
-| 03–07、09–17 | ready-for-agent | — | 尚未開工 |
+| 05–07、09、11–13、15–17 | ready-for-agent | — | 尚未開工 |
 
 ## 風險與注意事項
 
@@ -65,7 +69,8 @@
 | 04 會讓原本永久有效的舊 Key 在 90 天後失效。 | 部署前把受影響 Key 清單交給 credential custodian。 |
 | 02→03→05→06 會改相同的檔案。 | 已用 Blocked by 串成鏈，不要拆開並行。 |
 | 退回 G2 時，舊版不認得暫停狀態，暫停中的 Key 會恢復可用。 | 退回前列出暫停中的 Key，必要時改為撤銷。 |
-| 輪替歷史無法可靠回推譜系。 | 既有 Key 各自視為獨立譜系；若 02 發現稽核資料足以回填，記入驗收紀錄。 |
+| 輪替歷史無法可靠回推譜系。 | 02 確認稽核只有新 Key ID，既有 Key 各自視為獨立譜系。 |
+| PW09 演練測試在全套執行時偶發失敗。 | 02 查證為 045 前即存在的時序競態（背景掃描在兩次快照間撤銷任務），非本計畫造成；17 整合驗收時留意。 |
 | 介面文件中的程式入口與現行行為只做過抽查。 | 01 凍結契約時逐項核對，差異記入驗收紀錄。 |
 
 ## 交付紀律
