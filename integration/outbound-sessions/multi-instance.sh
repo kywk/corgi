@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # 多實例：兩個 Gateway 程序共用同一個隔離 PostgreSQL，送件打實例 A、session 掛實例 B，
 # 量測跨實例通知延遲，以及終止 LISTEN 連線後的退化延遲。
-# 端點尚未實作時回報 skipped（退出碼 0）。
 set -euo pipefail
 usage() { echo 'Usage: integration/outbound-sessions/multi-instance.sh [-n SAMPLES] [-d DEGRADED_SAMPLES]'; }
 samples=20 degraded=5

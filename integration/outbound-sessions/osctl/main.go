@@ -1,5 +1,5 @@
 // osctl：對外常駐連線（outbound sessions）的多實例、網路故障與負載測試骨架。
-// 以契約端點撰寫；端點尚未實作（404）時情境回報 skipped。不連 18081，不輸出 token。
+// 以契約端點撰寫；候選版本必須提供 session 端點。不連 18081，不輸出 token。
 package main
 
 import (

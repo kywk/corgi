@@ -157,9 +157,6 @@ func (c *nodeClient) open(ctx context.Context) (sessionInfo, int, error) {
 	if err != nil {
 		return sessionInfo{}, 0, err
 	}
-	if status == 404 || status == 405 {
-		return sessionInfo{}, status, skipError{"端點尚未實作（POST /sessions 回 " + fmt.Sprint(status) + "）"}
-	}
 	if status != 200 {
 		return sessionInfo{}, status, fmt.Errorf("開 session 失敗：HTTP %d %s", status, errCode(body))
 	}
@@ -368,10 +365,9 @@ func (c *nodeClient) run(ctx context.Context) error {
 	pollOnly := c.forcePoll
 	var lastWSRetry time.Time
 	for ctx.Err() == nil {
-		s, _, err := c.open(ctx)
+		s, status, err := c.open(ctx)
 		if err != nil {
-			var skip skipError
-			if errors.As(err, &skip) {
+			if status == 404 || status == 405 {
 				return err
 			}
 			c.rec.add("open_failed", "")

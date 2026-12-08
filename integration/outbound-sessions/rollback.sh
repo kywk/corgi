@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SA12 退回演練與 SA13 外洩掃描：
-#   新版 Gateway → 前一版 Gateway（預設 develop，建置到暫存目錄）→ 新版 Gateway，同一隔離資料庫與位址。
+#   新版 Gateway → 前一版 Gateway（預設 8c171bb，建置到暫存目錄）→ 新版 Gateway，同一隔離資料庫與位址。
 #   客戶端：新版 cmd/node 與 worker-mcp。確認舊版回 404 後自動退回舊協定並完成一件任務；切回新版後恢復 session。
 #   結束前掃描隔離資料庫、Gateway／客戶端日誌與 HTTP 回應中沒有 token 與合成提示詞；credential_type "mtls" 回 400。
 #   退出碼：0 全部 pass（或資料庫不可用而 skipped）；1 有 fail；2 參數或安全檢查不符。
 set -euo pipefail
-usage() { echo 'Usage: integration/outbound-sessions/rollback.sh [-r 前一版 git ref（預設 develop）]'; }
-ref=develop
+usage() { echo 'Usage: integration/outbound-sessions/rollback.sh [-r 前一版 git ref（預設 8c171bb）]'; }
+ref=8c171bb
 while getopts 'r:h' opt; do
   case $opt in r) ref=$OPTARG ;; h) usage; exit 0 ;; *) usage >&2; exit 2 ;; esac
 done

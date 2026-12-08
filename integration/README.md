@@ -27,11 +27,12 @@ bash -n integration/run.sh
 
 ## PW10 升級回歸準備
 
-從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。新版驗收與最終放行待 PW02–09。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)
+從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。`upgrade` 在隔離 PostgreSQL 重播舊版升級、回填及回切，需要 Docker 和可取得舊提交的 Git 歷史。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)
 
 ```sh
 ./integration/pw10.sh offline
 ./integration/pw10.sh gateway
+./integration/pw10.sh upgrade
 ```
 
 ### 離線預期

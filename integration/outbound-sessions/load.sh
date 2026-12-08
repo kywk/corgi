@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # 負載：單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session（預設 N=2000、30 分鐘），
 # 同時以基準流量送件；量測記憶體、goroutine、資料庫連線數與 p95 通知延遲。
-# 端點尚未實作時回報 skipped（退出碼 0）。與容量基準的比較見 docs/guides/enterprise-capacity-baseline.md。
 set -euo pipefail
 usage() { echo 'Usage: integration/outbound-sessions/load.sh [-n 2000] [-d 30m] [-r 2] [-u RAMP=2m]'; }
 n=${LOAD_N:-2000} dur=30m rate=2 ramp=2m

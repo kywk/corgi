@@ -1,6 +1,6 @@
-# 對外常駐連線測試骨架（OS12）
+# 對外常駐連線驗收工具（OS12）
 
-多實例、網路故障與負載三套腳本，依[節點 session 契約](../../contracts/node-sessions-v1.md)撰寫。Gateway 端點尚未實作時（`POST /sessions` 回 `404`），情境輸出 `skipped` 並以退出碼 `0` 結束；有實作後同一指令即產生實測結果。
+多實例、網路故障、負載、參考客戶端、推論供應服務與回切腳本，依[節點 session 契約](../../contracts/node-sessions-v1.md)撰寫。已授權節點在候選版本開啟 session 應回 200。回切演練另驗舊版 Gateway 回 404 後客戶端能退回心跳協定。
 
 ## 安全規則
 
@@ -17,7 +17,7 @@
 | `multi-instance.sh [-n 20] [-d 5]` | 兩個 Gateway 共用一個 PostgreSQL。階段：單實例 WebSocket（p95 ≤ 1 秒）、跨實例 WebSocket 與長輪詢（≤ 2 秒）、終止 LISTEN 連線後的退化（≤ 25 秒，並讀取 `gateway_notify_listener_up`）。 | SA2 |
 | `netfault.sh [-s 情境]` | 中斷 45／70 秒、Proxy 拒絕升級、Proxy 60 秒讀取逾時、Gateway 滾動重啟。每個情境一行 JSON：租約狀態、傳輸切換序列、重連秒數、重複執行檢查。 | SA3、SA4、SA12 |
 | `refclient.sh` | 以 `cmd/node` 為參考客戶端：同一身分兩個程序（舊者收到 `session_superseded` 並停止）、他人 token 開 session 回 `404`、`disable_session` 舊協定與直接 `/heartbeat` 回歸。節點用 `gateway` 路由（`cmd/node` 不支援 `external`，external 由 `worker-mcp` 負責）。 | SA5 |
-| `rollback.sh [-r develop]` | 新版 → 前一版（git ref 建置到暫存目錄）→ 新版 Gateway，同一隔離資料庫。新版 `cmd/node` 與 `worker-mcp`：舊版 `POST /sessions` 回 404、客戶端（重啟後）退回舊協定並完成一件任務、切回新版恢復 session。結束後 SA13 掃描（資料庫所有文字欄位、Gateway／客戶端日誌、HTTP 回應無 token 與合成提示詞）；`credential_type: "mtls"` 回 400。 | SA12、SA13 |
+| `rollback.sh [-r 8c171bb]` | 新版 → 前一版（git ref 建置到暫存目錄）→ 新版 Gateway，同一隔離資料庫。新版 `cmd/node` 與 `worker-mcp`：舊版 `POST /sessions` 回 404、客戶端（重啟後）退回舊協定並完成一件任務、切回新版恢復 session。結束後 SA13 掃描（資料庫所有文字欄位、Gateway／客戶端日誌、HTTP 回應無 token 與合成提示詞）；`credential_type: "mtls"` 回 400。 | SA12、SA13 |
 | `load.sh [-n 2000] [-d 30m] [-r 2]` | 單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session，同時以基準流量送件；取樣 RSS、goroutine、資料庫連線數與 session 數，輸出 p95 通知延遲。結束後自動執行 SA13 掃描。結果與[容量基準](../../docs/guides/enterprise-capacity-baseline.md)比較。 | 負載列 |
 
 ```sh

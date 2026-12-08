@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -99,5 +100,21 @@ func TestFaultProxyFailover(t *testing.T) {
 		if s, err := get(t, "http://"+p.Addr(), false); err != nil || s != 200 {
 			t.Fatalf("上游失敗時應改試其他上游：%d %v", s, err)
 		}
+	}
+}
+
+func TestMissingCandidateSessionEndpointFails(t *testing.T) {
+	for _, status := range []int{http.StatusNotFound, http.StatusMethodNotAllowed} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			client := newNodeClient(clientConfig{base: server.URL, nodeID: "test-node", token: "fixture"})
+			err := client.run(ctx)
+			if err == nil || failOrSkip("candidate", err).Status != "fail" {
+				t.Fatalf("session endpoint status %d: %v", status, err)
+			}
+		})
 	}
 }

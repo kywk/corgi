@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # 網路故障：中斷 45／70 秒、Proxy 拒絕 WebSocket 升級、Proxy 60 秒讀取逾時、Gateway 滾動重啟。
 # 每個情境輸出一行 JSON：租約狀態、傳輸切換、重連時間、重複執行檢查。
-# 端點尚未實作時情境回報 skipped（退出碼 0）。
 #
 #   PROXY_BACKEND=auto|toxiproxy|go   auto：能取得 toxiproxy 映像就用它做中斷情境，其餘情境（需檢視 HTTP）
 #                                     與無法取得映像時用內建 Go TCP proxy。

@@ -76,7 +76,7 @@ func errCode(body []byte) string {
 	return e.Error.Code
 }
 
-// 契約端點尚未實作時（路由不存在）回報 skipped。
+// 測試後端缺少情境所需能力時回報 skipped。
 type skipError struct{ reason string }
 
 func (e skipError) Error() string { return e.reason }
