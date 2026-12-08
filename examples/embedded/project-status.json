@@ -1,0 +1,5 @@
+{
+  "suspend": {"status": "suspended", "reason": "維護派工設定"},
+  "resume": {"status": "active", "reason": "維護完成"},
+  "archive": {"status": "archived", "reason": "範例專案結案"}
+}

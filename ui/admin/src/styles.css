@@ -266,7 +266,7 @@ select.ag-input:not([multiple], [size]) {
 .admin-key-dates dd { margin: 0; }
 .admin-key-metadata { overflow-wrap: anywhere; }
 .admin-key-metadata:not(:first-child) { margin-block-start: 4px; }
-.admin-key-dialog {
+:is(.admin-key-dialog, .project-status-dialog) {
   box-sizing: border-box;
   inline-size: min(32rem, calc(100% - 32px));
   max-block-size: calc(100% - 32px);
@@ -278,9 +278,9 @@ select.ag-input:not([multiple], [size]) {
   background: var(--surface);
   color: var(--ink);
 }
-.admin-key-dialog::backdrop { background: rgb(20 40 64 / .55); overflow: hidden; overscroll-behavior: contain; }
-.ag-console .admin-key-dialog h1 { font-size: 1.25rem; line-height: 1.4; }
-.admin-key-dialog :is(.ag-input, .button, select) { min-block-size: 44px; }
+:is(.admin-key-dialog, .project-status-dialog)::backdrop { background: rgb(20 40 64 / .55); overflow: hidden; overscroll-behavior: contain; }
+.ag-console :is(.admin-key-dialog, .project-status-dialog) h1 { font-size: 1.25rem; line-height: 1.4; }
+:is(.admin-key-dialog, .project-status-dialog) :is(.ag-input, .button, select), .project-status-actions .button { min-block-size: 44px; }
 @container (max-width: 38rem) {
   .ag-ui .admin-keys-table .ag-table { min-width: 0; table-layout: fixed; }
   .admin-keys-table thead {

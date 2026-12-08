@@ -154,6 +154,22 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 PT 譜系案例沿用舊版核發請求，並在輪替前補齊中繼資料。
 
+### Project 狀態（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Project 案例用兩個 Gateway 核對平台管理者權限、暫停期間的任務與租約、封存後的 Key 撤銷、任務取消及狀態不可回復。遷移案例驗證既有 Project 的 `active` 預設值與 054 重跑。瀏覽器以[內嵌範例的請求](../examples/embedded/project-status.json)操作正式管理台，在 390px 用鍵盤完成暫停、恢復、取消封存與二次確認封存。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresGA7ProjectStatus|TestPostgresProjectStatusMigration054)$'
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA7ProjectStatusBrowser$'
+```
+
+瀏覽器案例沿用 GA10 的 Playwright Chromium 設定。
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)

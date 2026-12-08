@@ -112,6 +112,9 @@ func reserveResource(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := p.checkCreation(); err != nil {
+		return reply{}, err
+	}
 	hash := jsonHash(struct {
 		WorkspaceID, NodeID, UserID string
 	}{body.WorkspaceID, body.NodeID, op.actor.UserID})

@@ -11,10 +11,11 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
 export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWriteBudget = true, canApproveKey }: {
-  client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
+  client: AdminClient; project: Pick<Project, 'id' | 'status'> & Partial<Pick<Project, 'limits'>>;
   platformAdmin: boolean; workspaceId?: string; canWriteBudget?: boolean; canApproveKey?: (key: KeyEntry) => boolean;
 }) {
   const projectId = project.id;
+  const archived = project.status === 'archived';
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
   const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
   const [issuing, setIssuing] = useState(false);
@@ -45,7 +46,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
     else heading.current?.focus();
   }, [locked]);
 
-  return <Panel title="API Keys" headingRef={heading} flush actions={<Button compact variant="primary" disabled={locked}
+  return <Panel title="API Keys" headingRef={heading} flush actions={archived ? undefined : <Button compact variant="primary" disabled={locked}
     onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
     <div className="ag-panel-body ag-stack">
       <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
@@ -113,8 +114,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{filtered.map(key => {
         const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
-        const canManage = !key.revoked_at && (platformAdmin || key.role === 'project');
-        const canSetAlert = canWriteBudget && key.role === 'project';
+        const canManage = !archived && !key.revoked_at && (platformAdmin || key.role === 'project');
+        const canSetAlert = !archived && canWriteBudget && key.role === 'project';
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}

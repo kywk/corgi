@@ -1,4 +1,5 @@
 import { ProjectListLink } from './project-list-link';
+import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
 import { ListSearch } from './list-search';
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
@@ -13,6 +14,7 @@ import { ProjectModels } from './models';
 import { ProjectAgents } from './project-agents';
 import { agentResourcesHref, projectHref } from './routes';
 import type { EnterpriseResources, ScopedSession } from './enterprise/model';
+import { hasGrant, platformRoles } from './enterprise/model';
 import { useAccessRecovery } from './enterprise/scoped-client';
 
 const number = new Intl.NumberFormat('zh-TW');
@@ -66,9 +68,10 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
           <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
             matches={visible.length} total={projects.length} />
           {visible.length ? <DataTable caption="Project 清單" className="project-table">
-            <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
+            <thead><tr><th scope="col">Project</th><th scope="col">狀態</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
             <tbody>{visible.map(project => <tr key={project.id}>
               <td><ProjectListLink {...project} href={projectHref(project.id)} /></td>
+              <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
               <td>v{project.policy_version}</td>
               <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
               <td><ProjectQuota project={project} /></td>
@@ -103,30 +106,34 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
 }) {
   const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
   const denied = useAccessRecovery(resource.failure, onAccessLost);
-  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
-    (!readOnly || tab === 'policy' || tab === 'workspaces'));
-  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly ? 'agents' : 'workspaces');
   const project = resource.data;
+  const archived = project?.status === 'archived';
+  const canChangeStatus = !readOnly && (session ? hasGrant(session.grants, platformRoles, { project_id: id }) : platformAdmin);
+  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
+    (!readOnly || tab === 'policy' || tab === 'workspaces') && (!archived || tab !== 'agents' && tab !== 'agent-resources'));
+  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly && !archived ? 'agents' : 'workspaces');
   if (denied && onAccessLost) return null;
   return <>
     <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
     <ReadFeedback resource={resource} label="Project" />
+    {project?.status ? <ProjectStatusPanel project={project} status={project.status} client={client} editable={canChangeStatus}
+      onSaved={resource.replace} onReload={resource.reload} /> : null}
     {project || active === 'agent-resources' ? <>
       <SectionNav label="Project 設定分頁" items={tabs.map(([tab, label, icon]) => ({
         label, icon, href: projectHref(id, tab, tab === 'agents' ? workspaceId : undefined), current: active === tab,
       }))} />
       {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
-      {active === 'workspaces' && project ? readOnly ? <Panel title="Project 資訊">
+      {active === 'workspaces' && project ? readOnly || archived ? <Panel title="Project 資訊">
         <dl className="workbench-facts"><div><dt>名稱</dt><dd>{project.name}</dd></div>
           <div><dt>背景</dt><dd className="resource-preserve">{project.background}</dd></div></dl>
       </Panel> : <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
         workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
       {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
-        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly} /> : null}
-      {active === 'keys' && project ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
+        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly || archived} /> : null}
+      {active === 'keys' && project ? <ProjectKeys key={archived ? 'archived' : 'editable'} client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
         workspaceId={workspaceId} /> : null}
-      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} /> : null}
+      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} readOnly={archived} /> : null}
     </> : null}
   </>;
 }

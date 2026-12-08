@@ -29,6 +29,7 @@ type Project struct {
 	ModelRequestsUsed     int64      `json:"model_requests_used"`
 	ModelRequestsReserved int64      `json:"model_requests_reserved"`
 	LegacyVisibilityUntil *time.Time `json:"legacy_visibility_until"`
+	projectStatusFields
 }
 
 func (p Project) legacyVisibilityActive(now time.Time) bool {
@@ -66,6 +67,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
 	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
+	g.route("PUT /v1/admin/projects/{project_id}/status", RolePlatformAdmin, "project.status.update", setProjectStatus)
 	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
 	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
 	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
@@ -104,16 +106,17 @@ func (p Policy) within(ceiling Policy) bool {
 		p.ModelRequestBudget <= ceiling.ModelRequestBudget
 }
 
-const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved,legacy_visibility_until`
+const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved,legacy_visibility_until,status,status_reason,status_changed_at`
 
 func scanProject(row scanner) (Project, error) {
 	var p Project
 	var limits, policy []byte
 	if err := row.Scan(&p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.LegacyVisibilityUntil); err != nil {
+		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.LegacyVisibilityUntil, &p.Status, &p.StatusReason, &p.StatusChangedAt); err != nil {
 		return p, missing(err)
 	}
 	asUTC(p.LegacyVisibilityUntil)
+	asUTC(p.StatusChangedAt)
 	if err := json.Unmarshal(limits, &p.Limits); err != nil {
 		return p, err
 	}
@@ -129,6 +132,7 @@ func (op *operation) managedProject() (Project, error) {
 	p, err := op.project(id)
 	if err == nil {
 		op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
+		err = op.checkProjectManagement(p)
 	}
 	return p, err
 }
@@ -189,7 +193,7 @@ func createProject(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	p := Project{ID: body.ID, Name: body.Name, Background: body.Background,
-		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1}
+		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
 	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
 		return reply{}, invalid("Invalid project id, name or background")
 	}
@@ -227,6 +231,9 @@ func getProject(op *operation) (reply, error) {
 const maxLegacyVisibility = 180 * 24 * time.Hour
 
 func setLegacyVisibility(op *operation) (reply, error) {
+	if _, err := op.managedProject(); err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		Until json.RawMessage `json:"until"`
 	}
@@ -536,10 +543,16 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 	if err == nil && key.Role == RoleProjectAdmin && op.authorize(Scope{ProjectID: p.ID}, RolePlatformAdmin) != nil {
 		err = errForbidden
 	}
+	if err == nil {
+		err = p.checkWritable()
+	}
 	return p, key, err
 }
 
 func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (reply, error) {
+	if err := p.checkWritable(); err != nil {
+		return reply{}, err
+	}
 	if key.SupersedesKeyID != nil && !key.keyMetadata.complete() {
 		return reply{}, &apiError{409, "metadata_required", "Credential metadata is required"}
 	}

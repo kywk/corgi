@@ -35,6 +35,12 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 收到 `201` 後將一次性憑證存入宿主的機密設定，在 `revoke_after` 前切換部署，並保留原使用者 ID。新舊 Key 在各自有效且尚未撤銷時可並行送件。兩支 Key 共用譜系，新 Key 可重送原請求或查詢原任務與結果。背景工作到期會撤銷舊 Key，後續請求回 `401`，由舊 Key 送出的執行中任務進入取消流程。重複輪替同一支前任 Key 會回 `409 invalid_state`。
 
+## 變更 Project 狀態
+
+使用平台管理者身分，將[狀態範例](project-status.json)中的單筆物件送至 `PUT /v1/admin/projects/{project_id}/status`。依序選用 `suspend` 與 `resume`，可先停止接收新任務與租約，再恢復接收。暫停期間，新建請求回 `403 project_suspended`，原呼叫者仍可查閱既有任務。
+
+請在可捨棄的範例 Project 試用 `archive`。封存會撤銷全部 Key 並取消未完成的任務。Project 封存後僅供查閱，後續狀態變更回 `409 invalid_state`。管理台會在送出封存前再次要求確認。
+
 ## 透過 MCP 讀取筆記
 
 加上 `-mcp` 後，宿主會在 loopback 啟動 `2026-07-28` 的無狀態 Streamable HTTP MCP 伺服器，以專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先送出 `server/discover` 及 `tools/list` 探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器驗證每次請求的協定標頭、使用者範圍與 `note_id` 後回傳筆記。
