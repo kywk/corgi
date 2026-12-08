@@ -21,6 +21,8 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 每個獨立應用使用自己的 Project Key。本範例重用專用狀態目錄內的 Key，以同一使用者重送時會沿用原任務。獨立核發的另一支 Key 有自己的冪等範圍，讀取原譜系的新任務會回 404。遷移前的任務仍可依原 Project、使用者與 Workspace 查詢。
 
+升級前可用[唯讀清單](../../docs/requirements/consumer-governance/implementation.md#部署順序)確認哪些舊 Key 會補上期限，並安排到期前輪替。Key 過期後，宿主送件或查詢會收到 401 `unauthenticated`。換用同譜系的有效 Key 後，以原使用者及 `task_id` 查詢既有任務，或用原冪等鍵重送相同請求。持有有效租約的 Worker 可在 Key 過期後提交結果。Key 撤銷時，執行中的任務進入取消流程，原因為 `policy_revoked`。
+
 使用自己的 Chat Completions 端點時，設定 `GATEWAY_MODEL_ENDPOINT`、`GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY`，並省略 `-demo`。宿主會在管理流程更新模型與憑證，消費端沿用同一個 Agent ID。`-input` 可替換任務內容。
 
 ## 輪替 Project Key

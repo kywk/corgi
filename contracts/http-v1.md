@@ -346,6 +346,8 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 G1 將仍有效且沒有期限的舊 Key 補上 `expires_at`，預設為遷移時間加 90 天，每筆寫入 `expiry_backfilled` 稽核。執行中的任務在 Key 過期或暫停後可完成。在 Key 撤銷時啟動取消流程，原因碼 `policy_revoked`，在途任務依既有取消及租約回收流程結束。
 
+到達 `expires_at` 時，使用該 Key 送件或查詢任務回 401 `unauthenticated`。已持有有效租約的節點仍可提交結果。撤銷也會讓後續請求回 401，並將執行中的任務標記為 `cancelling`，待節點確認回收後轉為 `cancelled`。
+
 #### 中繼資料與核發審核
 
 `POST /projects/{project_id}/keys` 新增 `environment`、`owner_actor_id`、`owning_team`、`description`。`environment:non_prod` 省略期限時採 `non_prod_max_days`，且不能超過該設定，預設 30 天。明確要求 `prod` 時回 403 `approval_required`。舊請求缺少中繼資料時，在強制日期前仍可核發，並帶 `Deprecation: true` 與 `Warning: 299 - "metadata_required"`，日期生效後回 400 `invalid_request`。`project_admin` Key 同樣適用中繼資料規則。
