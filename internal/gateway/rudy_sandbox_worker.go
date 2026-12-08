@@ -282,9 +282,15 @@ func (g *Gateway) dispatchRudySandboxRound(ctx context.Context, work rudySandbox
 		var normalized struct {
 			Choices []agentchat.Choice `json:"choices"`
 		}
-		if len(answer) > 32<<10 || json.Unmarshal(answer, &normalized) != nil || len(normalized.Choices) != 1 {
+		var wire struct {
+			Model   string             `json:"model"`
+			Choices []agentchat.Choice `json:"choices"`
+		}
+		if len(answer) > 32<<10 || json.Unmarshal(answer, &wire) != nil || len(wire.Choices) != 1 ||
+			(work.run.EvidencePlanVersion != 0 || wire.Model != "") && wire.Model != work.run.Model.Name {
 			observation.Status = modelFailed
 		} else {
+			normalized.Choices = wire.Choices
 			answer, err = json.Marshal(normalized)
 			if err != nil {
 				return reply{}, err

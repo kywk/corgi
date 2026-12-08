@@ -55,6 +55,7 @@ type AgentResourceVersion struct {
 	BodyPurgedAt     *time.Time                    `json:"body_purged_at,omitempty"`
 	Settings         *AgentResourceSettings        `json:"settings,omitempty"`
 	Review           *AgentResourceReview          `json:"review,omitempty"`
+	RudyEvidence     *rudyResourceReleaseEvidence  `json:"rudy_evidence,omitempty"`
 	Revocation       *AgentResourceLifecycleRecord `json:"revocation,omitempty"`
 }
 
@@ -180,13 +181,15 @@ func agentResourceScope(projectID string) string {
 type storedAgentResource struct {
 	AgentResource
 	draftVersion int64
+	rudyEvidence bool
 }
 
 const agentResourceOwner = `COALESCE(r.project_id,'')`
 const agentResourceSlug = `COALESCE(v.settings->>'slug',d.settings->>'slug')`
 const agentResourceName = `COALESCE(v.settings->>'name',d.settings->>'name')`
 const agentResourceFields = `r.id,` + agentResourceOwner + `,r.kind,` + agentResourceSlug + `,` + agentResourceName + `,
-	COALESCE(v.settings->>'description',d.settings->>'description'),COALESCE(r.latest_revision,0),r.created_at,r.archive,r.draft_version`
+	COALESCE(v.settings->>'description',d.settings->>'description'),COALESCE(r.latest_revision,0),r.created_at,r.archive,r.draft_version,
+	r.rudy_evidence_required`
 const agentResourceData = ` FROM gateway_agent_resources r
 	LEFT JOIN gateway_agent_resource_versions v ON v.resource_id=r.id AND v.revision=r.latest_revision
 	LEFT JOIN gateway_agent_resource_drafts d ON d.resource_id=r.id AND r.latest_revision IS NULL`
@@ -195,7 +198,7 @@ func scanAgentResource(row scanner) (storedAgentResource, error) {
 	var r storedAgentResource
 	var archive []byte
 	if err := row.Scan(&r.ResourceID, &r.ProjectID, &r.Kind, &r.Slug, &r.Name, &r.Description,
-		&r.LatestRevision, &r.CreatedAt, &archive, &r.draftVersion); err != nil {
+		&r.LatestRevision, &r.CreatedAt, &archive, &r.draftVersion, &r.rudyEvidence); err != nil {
 		return r, missing(err)
 	}
 	asUTC(&r.CreatedAt)
@@ -304,17 +307,17 @@ func listAgentResources(op *operation, projectID string) (reply, error) {
 const agentResourceVersionFields = agentResourceOwner + `,r.kind,r.archive,v.resource_id,v.revision,
 	COALESCE(v.previous_revision,0),v.draft_version,v.settings->>'slug',v.settings->>'name',v.settings->>'description',
 	v.settings->>'content_format',v.text_sha256,v.text_size_bytes,v.author,v.published_by,v.published_at,
-	v.change_reason_code,v.review,x.revocation,v.body_purged_at,`
+	v.change_reason_code,v.review,x.revocation,v.body_purged_at,v.rudy_evidence,`
 const agentResourceVersionData = ` FROM gateway_agent_resource_versions v
 	JOIN gateway_agent_resources r ON r.id=v.resource_id
 	LEFT JOIN gateway_agent_resource_revocations x ON x.resource_id=v.resource_id AND x.revision=v.revision`
 
 func scanAgentResourceVersion(row scanner) (AgentResourceVersionLookup, error) {
 	var v AgentResourceVersionLookup
-	var archive, author, publisher, settings, review, revocation []byte
+	var archive, author, publisher, settings, review, revocation, evidence []byte
 	if err := row.Scan(&v.ProjectID, &v.Kind, &archive, &v.ResourceID, &v.Revision, &v.PreviousRevision,
 		&v.DraftVersion, &v.Slug, &v.Name, &v.Description, &v.ContentFormat, &v.TextSHA256, &v.TextSizeBytes,
-		&author, &publisher, &v.PublishedAt, &v.ChangeReasonCode, &review, &revocation, &v.BodyPurgedAt, &settings); err != nil {
+		&author, &publisher, &v.PublishedAt, &v.ChangeReasonCode, &review, &revocation, &v.BodyPurgedAt, &evidence, &settings); err != nil {
 		return v, missing(err)
 	}
 	v.Scope, v.Status = agentResourceScope(v.ProjectID), "published"
@@ -325,7 +328,7 @@ func scanAgentResourceVersion(row scanner) (AgentResourceVersionLookup, error) {
 		target any
 	}{
 		{author, &v.Author}, {publisher, &v.PublishedBy}, {settings, &v.Settings},
-		{review, &v.Review}, {archive, &v.Archive}, {revocation, &v.Revocation},
+		{review, &v.Review}, {archive, &v.Archive}, {revocation, &v.Revocation}, {evidence, &v.RudyEvidence},
 	} {
 		if len(column.data) != 0 {
 			if err := json.Unmarshal(column.data, column.target); err != nil {

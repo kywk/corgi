@@ -271,13 +271,22 @@ func (op *operation) recheckRudySandboxQuote(run rudySandboxRun, resource stored
 	if !run.Deadline.After(op.now) {
 		return "preflight_expired", nil
 	}
-	draft, err := op.openAgentResourceDraft(resource, false)
+	draft, err := op.rudySandboxVersion(resource, run.BaselineRevision)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (draft.DraftVersion != run.Draft.Version || resource.Archive != nil ||
 		draft.State == "rejected" || rudySandboxDraftDigest(resource, draft) != run.DraftDigest) {
 		return "draft_changed", nil
 	}
 	if err != nil {
 		return "", err
+	}
+	if run.EvidencePlanVersion > 0 {
+		var current int64
+		if err := op.row(`SELECT version FROM gateway_rudy_resource_plans WHERE resource_id=$1`, resource.ResourceID).Scan(&current); err != nil {
+			return "", err
+		}
+		if current != run.EvidencePlanVersion {
+			return "evidence_plan_changed", nil
+		}
 	}
 	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
 	if err != nil || reason != "" {

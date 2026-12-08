@@ -6,6 +6,8 @@ import { field, Panel, ReadFeedback, useAdminAction, useAdminRead } from './comp
 import { adminHref } from './routes';
 import { rudyGatewayAPI } from './rudy-gateway-api';
 import type { RudyGatewayDraft, RudyGatewayState, RudyVerification } from './rudy-gateway-api';
+import { RudyModelComparison } from './rudy-model-comparison';
+import { RudyWorkspace } from './rudy-workspace';
 import './rudy-gateway.css';
 
 const problems: Record<string, string> = {
@@ -37,11 +39,16 @@ const formatTime = (value: string) => new Date(value).toLocaleString('zh-TW');
 
 type GatewayAPI = ReturnType<typeof rudyGatewayAPI>;
 
-export function RudyGatewayPage({ request, workID, actorID }: { request: AdminRequest; workID: string; actorID?: string }) {
+export function RudyGatewayPage({ request, workID, actorID, canConfigureGateway, canCreateWorkspace, workspaces }: {
+  request: AdminRequest; workID: string; actorID?: string; canConfigureGateway: boolean;
+  canCreateWorkspace: boolean; workspaces: readonly { id: string }[];
+}) {
   const api = useMemo(() => rudyGatewayAPI(request), [request]);
   return <div className="rudy-gateway ag-stack">
-    <PageHeader title={workID ? 'Rudy 實測紀錄' : 'Rudy · 首個 Gateway 接入'} description="作用範圍為全平台" />
-    {workID ? <RudyWork api={api} id={workID} /> : <RudySetup api={api} actorID={actorID} />}
+    <PageHeader title={workID ? 'Rudy 實測紀錄' : canConfigureGateway ? 'Rudy · 首個 Gateway 接入' : 'Rudy'}
+      description="作用範圍為全平台" />
+    {!workID && canCreateWorkspace && actorID ? <RudyWorkspace request={request} visible={workspaces} /> : null}
+    {canConfigureGateway ? workID ? <RudyWork api={api} id={workID} /> : <RudySetup api={api} actorID={actorID} /> : null}
   </div>;
 }
 
@@ -95,6 +102,8 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
             activate={id => change(() => api.activate(draft.version, id))} /> : null}
       </> : null}
     </> : null}
+    {draft && (state?.activation || draft.discovery_status !== 'succeeded') ?
+      <RudyModelComparison draft={draft} records={state?.verifications ?? []} selectedModel={state?.activation?.model_id} /> : null}
     {state?.verifications.length ? <Panel title="近期實測紀錄">
       <ul className="rudy-history">{state.verifications.slice(0, 20).map(work => <li key={work.id}>
         <a href={workHref(work.id)}>{work.id}</a> <code>{work.model_id}</code> · {workStatus[work.status]}
@@ -183,6 +192,7 @@ function RudyCheck({ state, draft, actorID, busy, verify, activate }: {
         </Button></div>
       </form>
     </Panel>
+    <RudyModelComparison draft={draft} records={state.verifications} selectedModel={currentModel} />
     <Panel title="具名確認啟用">
       {current?.status === 'succeeded' ? <ActivationReview key={`${draft.version}/${current.id}`} draft={draft} work={current}
         actorID={actorID} disabled={busy} activate={activate} /> : <p>取得指定模型的通過紀錄後，即可確認啟用。</p>}

@@ -1,0 +1,16 @@
+.rudy-evidence { overflow-wrap: anywhere; min-inline-size: 0; }
+.ag-ui .rudy-evidence-table .ag-table { inline-size: 100%; min-inline-size: 0; table-layout: fixed; }
+.rudy-evidence-table td, .rudy-evidence-table th { vertical-align: top; white-space: normal; }
+.rudy-evidence-cell { display: grid; justify-items: start; gap: 4px; }
+.rudy-evidence-cell .status-badge { white-space: normal; }
+.rudy-evidence-select {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-block-size: 44px;
+}
+.rudy-evidence-select input { flex: none; inline-size: 20px; block-size: 20px; margin: 0; }
+
+@media (max-width: 560px) {
+  .rudy-evidence-table :is(th, td) { padding-inline: 8px; }
+}

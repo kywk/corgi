@@ -31,12 +31,20 @@ type rudySandboxRequest struct {
 }
 
 type rudySandboxDefinition struct {
-	Draft         rudysandbox.Draft `json:"draft"`
-	DraftDigest   string            `json:"draft_digest"`
-	Model         rudySandboxModel  `json:"model"`
-	BindingDigest string            `json:"model_binding_digest,omitempty"`
-	ToolMode      string            `json:"tool_mode"`
-	Budget        rudySandboxBudget `json:"budget"`
+	Draft               rudysandbox.Draft `json:"draft"`
+	DraftDigest         string            `json:"draft_digest"`
+	Model               rudySandboxModel  `json:"model"`
+	BindingDigest       string            `json:"model_binding_digest,omitempty"`
+	ToolMode            string            `json:"tool_mode"`
+	Budget              rudySandboxBudget `json:"budget"`
+	BaselineRevision    int64             `json:"baseline_revision,omitempty"`
+	EvidencePlanVersion int64             `json:"evidence_plan_version,omitempty"`
+	CaseDigests         map[string]string `json:"-"`
+}
+
+type storedRudySandboxDefinition struct {
+	rudySandboxDefinition
+	CaseDigests map[string]string `json:"case_digests,omitempty"`
 }
 
 type rudySandboxRun struct {
@@ -107,9 +115,12 @@ func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 	if err := row.Scan(fields...); err != nil {
 		return r, missing(err)
 	}
-	if err := json.Unmarshal(definition, &r.rudySandboxDefinition); err != nil {
+	var stored storedRudySandboxDefinition
+	if err := json.Unmarshal(definition, &stored); err != nil {
 		return r, err
 	}
+	r.rudySandboxDefinition = stored.rudySandboxDefinition
+	r.CaseDigests = stored.CaseDigests
 	if err := json.Unmarshal(results, &r.Cases); err != nil {
 		return r, err
 	}
@@ -173,6 +184,7 @@ func (op *operation) rudySandboxAudit(run rudySandboxRun) {
 	op.event.ProjectID, op.event.WorkspaceID = run.ProjectID, run.WorkspaceID
 	op.event.ResourceID, op.event.DraftVersion = run.Draft.ID, run.Draft.Version
 	op.event.RequestID, op.event.NodeID, op.event.ReasonCode = run.ID, run.WorkerID, run.Reason
+	op.event.Revision = run.BaselineRevision
 }
 
 func validateRudySandboxRequest(req rudySandboxRequest) error {
@@ -248,19 +260,23 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if draft.DraftVersion != req.Version {
 		return reply{}, errAgentResourceDraftVersion
 	}
+	return op.prepareRudySandboxRun(resource, draft, req, rudySandboxDefinition{})
+}
+
+func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft storedAgentResourceDraft,
+	req rudySandboxRequest, definition rudySandboxDefinition) (reply, error) {
 	id, err := randomID("sandbox-")
 	if err != nil {
 		return reply{}, err
 	}
 	run := rudySandboxRun{
-		Scope: scope, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
+		Scope: Scope{resource.ProjectID, req.WorkspaceID}, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
 		Status: "prepared", CreatedAt: op.now, Deadline: op.now.Add(rudySandboxQuoteTTL),
-		rudySandboxDefinition: rudySandboxDefinition{
-			Draft:       rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256},
-			DraftDigest: rudySandboxDraftDigest(resource, draft), ToolMode: "stub", Budget: rudySandboxBudget{UserCap: *req.Cap},
-		},
-		Cases: make([]rudysandbox.Result, 0, len(req.Cases)),
+		rudySandboxDefinition: definition,
+		Cases:                 make([]rudysandbox.Result, 0, len(req.Cases)),
 	}
+	run.Draft = rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256}
+	run.DraftDigest, run.ToolMode, run.Budget.UserCap = rudySandboxDraftDigest(resource, draft), "stub", *req.Cap
 	assignment := rudysandbox.Assignment{RunID: id, WorkerID: req.WorkerID, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
 	for _, c := range req.Cases {
 		run.Cases = append(run.Cases, c.Pending())
@@ -281,7 +297,7 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	definition, err := json.Marshal(run.rudySandboxDefinition)
+	data, err := json.Marshal(storedRudySandboxDefinition{run.rudySandboxDefinition, run.CaseDigests})
 	if err != nil {
 		return reply{}, err
 	}
@@ -293,8 +309,8 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 		(id,project_id,workspace_id,resource_id,worker_id,model_id,model_version,requested_by,status,reason_code,
 		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''))`,
-		id, projectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
-		run.Status, run.Reason, definition, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency)
+		id, resource.ProjectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
+		run.Status, run.Reason, data, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency)
 	if err != nil {
 		return reply{}, err
 	}
@@ -335,23 +351,25 @@ func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
 	}
 	args := []any{projectID, resource.ResourceID}
 	allowed := op.scopeFilter("project_id", "workspace_id", &args)
-	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',created_at FROM gateway_rudy_sandbox_runs
+	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',
+		COALESCE((definition->>'baseline_revision')::bigint,0),created_at FROM gateway_rudy_sandbox_runs
 		WHERE project_id=$1 AND resource_id=$2 AND `+allowed+` ORDER BY created_at DESC,id DESC LIMIT 30`, args...)
 	if err != nil {
 		return reply{}, err
 	}
 	type summary struct {
-		ID          string            `json:"run_id"`
-		WorkspaceID string            `json:"workspace_id"`
-		WorkerID    string            `json:"target_worker_id"`
-		Status      string            `json:"status"`
-		Draft       rudysandbox.Draft `json:"draft"`
-		CreatedAt   time.Time         `json:"created_at"`
+		ID               string            `json:"run_id"`
+		WorkspaceID      string            `json:"workspace_id"`
+		WorkerID         string            `json:"target_worker_id"`
+		Status           string            `json:"status"`
+		Draft            rudysandbox.Draft `json:"draft"`
+		BaselineRevision int64             `json:"baseline_revision,omitempty"`
+		CreatedAt        time.Time         `json:"created_at"`
 	}
 	runs, err := collect(rows, func(row scanner) (summary, error) {
 		var record summary
 		var draft []byte
-		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.CreatedAt); err != nil {
+		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.BaselineRevision, &record.CreatedAt); err != nil {
 			return record, err
 		}
 		asUTC(&record.CreatedAt)
@@ -371,7 +389,7 @@ func getRudySandboxRun(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	if run.Status == "completed" && run.MountedDraft != nil && resource.Archive == nil {
-		draft, err := op.openAgentResourceDraft(resource, false)
+		draft, err := op.rudySandboxVersion(resource, run.BaselineRevision)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return reply{}, err
 		}
@@ -379,6 +397,12 @@ func getRudySandboxRun(op *operation, projectID string) (reply, error) {
 			run.EvidenceCurrent, err = op.currentRudySandboxBinding(run)
 			if err != nil {
 				return reply{}, err
+			}
+			if run.EvidenceCurrent {
+				run.EvidenceCurrent, err = op.rudySandboxCasesCurrent(run)
+				if err != nil {
+					return reply{}, err
+				}
 			}
 		}
 	}

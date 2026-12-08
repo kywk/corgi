@@ -9,6 +9,7 @@ import { ResourceEditor, ResourceReasonField, useResourceOperationKey } from './
 import { ResourceDraftAttachments } from './agent-resource-package-attachments';
 import { resourceFieldLabel, resourceNeedsReload, resourceProblemText, resourceSettingField } from './agent-resources-api';
 import type { AgentResource, AgentResourcesAPI, ResourceDraft, ResourceSettings, ResourceVersion } from './agent-resources-api';
+import { RudyReleaseEvidence } from './rudy-resource-evidence';
 
 interface DraftEditor {
   settings: ResourceSettings;
@@ -19,7 +20,7 @@ interface DraftEditor {
 
 const draftState = { draft: '草稿', approved: '已核准', rejected: '已駁回' } as const;
 
-export function ResourceLifecycle({ api, resource, draftRead, governance, actor, reviewExclusions, fresh, reload, updated, archived, published, announce }: {
+export function ResourceLifecycle({ api, resource, draftRead, governance, actor, reviewExclusions, fresh, reload, updated, archived, published, announce, sandboxHref }: {
   api: AgentResourcesAPI;
   resource: AgentResource;
   draftRead: ResourceRead<ResourceDraft | null>;
@@ -32,6 +33,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   archived: (resource: AgentResource) => void;
   published: (version: ResourceVersion, origin: string) => void;
   announce: (message: string) => void;
+  sandboxHref?: (run?: string) => string;
 }) {
   const id = resource.resource_id;
   const draft = draftRead.data ?? undefined;
@@ -50,15 +52,18 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   const named = actor?.kind === 'human' && Boolean(actor.id);
   const ready = fresh && !draftRead.loading && !draftRead.failure;
   const manifest = draft?.settings.package;
-  const reviewRequired = manifest ? true : governance;
+  const reviewRequired = Boolean(draft?.review_required || manifest || governance);
+  const evidenceRequired = draft?.rudy_evidence_required;
   const editsPackage = draft ? Boolean(manifest) : Boolean(base.data?.settings?.package);
-  const canEdit = active && ready && (editsPackage ? named : governance !== undefined && (!governance || named));
+  const canEdit = active && ready && (editsPackage || evidenceRequired ? named : governance !== undefined && (!governance || named));
   const authorNamed = draft?.author.kind === 'human' && Boolean(draft.author.id);
   const author = named && authorNamed && draft?.author.id === actor?.id;
   const preflight = draft?.preflight;
   const currentPreflight = draft && preflight && preflight.draft_version === draft.draft_version &&
-    preflight.base_revision === draft.base_revision && preflight.review_required === reviewRequired ? preflight : undefined;
+    preflight.base_revision === draft.base_revision && preflight.review_required === reviewRequired &&
+    (!evidenceRequired || preflight.rudy_evidence || preflight.blockers.some(problem => problem.code === 'rudy_plan_required')) ? preflight : undefined;
   const blockers = currentPreflight?.blockers ?? [];
+  const otherBlockers = blockers.filter(problem => problem.code !== 'rudy_evidence_required' || !currentPreflight?.rudy_evidence);
   const review = draft?.review;
   const approved = Boolean(draft?.state === 'approved' && currentPreflight && review?.decision === 'approved' &&
     review.draft_version === draft.draft_version && review.preflight_id === currentPreflight.preflight_id);
@@ -66,7 +71,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   const pendingReview = Boolean(reviewRequired && currentPreflight && !blockers.length && draft?.state === 'draft');
   const canReview = canCheck && pendingReview && !author && reviewExclusions.get(id) !== baseRevision;
   const publisher = author || named && actor?.id === review?.actor.id;
-  const canPublish = canCheck && !blockers.length && (!preflight || currentPreflight) &&
+  const canPublish = canCheck && !blockers.length && (!(preflight || evidenceRequired) || currentPreflight) &&
     (!reviewRequired || approved && publisher);
   const mustReload = resourceNeedsReload(failure);
   const showAttachments = canCheck && Boolean(manifest) && currentPreflight?.blockers.length !== 0;
@@ -127,7 +132,8 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   function publish(candidate: ResourceDraft) {
     const origin = window.location.hash;
     void run(async () => {
-      const version = await api.publish(id, candidate.draft_version, publishKey(candidate.draft_version));
+      const preflightID = candidate.rudy_evidence_required ? candidate.preflight?.preflight_id : undefined;
+      const version = await api.publish(id, candidate.draft_version, publishKey([candidate.draft_version, preflightID]), preflightID);
       api.packages.clearFiles(id);
       draftRead.replace(null);
       published(version, origin);
@@ -161,7 +167,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
             <div><dt>草稿作者</dt><dd><ResourceActor actor={draft.author} /></dd></div>
             <div><dt>更新時間</dt><dd><DateTime value={draft.updated_at} /></dd></div>
             <div><dt>變更原因</dt><dd><code>{draft.change_reason_code}</code></dd></div>
-            {manifest ? <div><dt>發布覆核</dt><dd>須由另一位具名管理者核准</dd></div> : null}
+            {reviewRequired ? <div><dt>發布覆核</dt><dd>須由另一位具名管理者核准</dd></div> : null}
             {review ? <ReviewRecord review={review} /> : null}
           </dl>
           {!editor ? <>
@@ -191,10 +197,11 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
           {reviewRequired && named && draft && !authorNamed ? <p className="ag-hint">請先以具名身分儲存草稿，再執行預檢。</p> : null}
           {draft?.state === 'rejected' ? <p className="ag-hint">請修改並儲存草稿，再重新預檢。</p> : null}
           {preflight && !currentPreflight ? <p className="ag-hint">預檢已過期，請重新預檢目前草稿。</p> : null}
+          {evidenceRequired && sandboxHref ? <p><a href={sandboxHref()}>查看必要案例與版本比較</a></p> : null}
           {currentPreflight ? <div className="resource-preflight ag-stack">
             <p><strong>{blockers.length ? '預檢有阻擋項目' : '預檢已通過'}</strong> · <DateTime value={currentPreflight.at} /></p>
-            {blockers.length ? <ul>
-              {blockers.map((problem, index) => {
+            {otherBlockers.length ? <ul>
+              {otherBlockers.map((problem, index) => {
                 const name = resourceSettingField(problem.field);
                 const needsUpload = problem.code === 'resource_attachment_missing';
                 const attachmentIndex = needsUpload ? problem.field?.match(/^\/settings\/package\/attachments\/(\d+)(?:\/|$)/)?.[1] : undefined;
@@ -206,6 +213,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
                 </li>;
               })}
             </ul> : null}
+            {currentPreflight.rudy_evidence ? <RudyReleaseEvidence evidence={currentPreflight.rudy_evidence} href={sandboxHref} /> : null}
             {showAttachments && blockers.some(problem => problem.code === 'resource_attachment_missing') ? <div className="ag-actions">
               <Button compact variant="quiet" onClick={() => attachmentHeading.current?.focus()}>前往草稿附件</Button>
             </div> : null}
@@ -215,7 +223,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
           <ResourceFailure failure={failure} retry={mustReload ? () => { reset(); reload(); } : undefined} retryLabel="重新載入資源" />
           {draft && (canCheck || canReview || canPublish) && !archiving ? <div className="ag-actions">
             {canPublish ? <Button variant="primary" disabled={busy || mustReload} onClick={() => publish(draft)}>
-              發布 v{resource.latest_revision + 1}
+              {evidenceRequired ? '確認發布' : '發布'} v{resource.latest_revision + 1}
             </Button> : null}
             {canReview && currentPreflight ? <>
               <Button variant="primary" disabled={busy || mustReload} onClick={() => decide(draft, currentPreflight.preflight_id, 'approve')}>核准草稿</Button>

@@ -2154,6 +2154,76 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/AgentResourceId"}
+      ],
+      "get": {
+        "operationId": "getRudyResourceEvidence",
+        "tags": ["Agent 資源"],
+        "summary": "比較草稿與目前發布版的必要案例及證據",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyResourceComparisonResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "operationId": "putRudyResourcePlan",
+        "tags": ["Agent 資源"],
+        "summary": "儲存純文字資源的必要案例及指定目標",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyResourcePlanRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyResourceComparisonResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/AgentResourceError409"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"$ref": "#/components/parameters/ProjectId"},
+        {"$ref": "#/components/parameters/AgentResourceId"}
+      ],
+      "post": {
+        "operationId": "prepareRudyResourceEvidence",
+        "tags": ["Agent 資源"],
+        "summary": "預檢指定版本與所選必要案例",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyResourceEvidencePreparation"}}}
+        },
+        "responses": {
+          "201": {
+            "description": "試跑費用預檢或同冪等鍵的原預檢",
+            "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudySandboxRun"}}}
+          },
+          "400": {"$ref": "#/components/responses/AgentResourceError400"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/AgentResourceError409"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options": {
       "parameters": [
         {
@@ -14358,6 +14428,79 @@
         }
       }
     },
+    "/v1/admin/workbench/rudy/workspaces/preflights": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "operationId": "preflightRudyWorkspace",
+        "tags": ["Rudy"],
+        "summary": "預檢空 Workspace 的範圍與平台驗證配額",
+        "x-corgi-action": "project.write",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyWorkspaceRequest"}}}
+        },
+        "responses": {
+          "201": {"$ref": "#/components/responses/RudyWorkspacePreflightResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name": "preflight_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "operationId": "getRudyWorkspacePreflight",
+        "tags": ["Rudy"],
+        "summary": "依具名提案人讀取 Workspace 預檢",
+        "x-corgi-action": "project.write",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyWorkspacePreflightResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}/apply": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name": "preflight_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "post": {
+        "operationId": "applyRudyWorkspace",
+        "tags": ["Rudy"],
+        "summary": "由預檢人員確認建立空 Workspace",
+        "x-corgi-action": "project.write",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": false, "required": ["confirmed"],
+            "properties": {"confirmed": {"const": true}}
+          }}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyWorkspacePreflightResponse"},
+          "201": {"$ref": "#/components/responses/RudyWorkspacePreflightResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyWorkspaceConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/workbench/rudy/gateway": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
       "get": {
@@ -18993,6 +19136,33 @@
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
         }
       },
+      "RudyWorkspacePreflightResponse": {
+        "description": "具名 Workspace 預檢、範圍與費用檢查及套用時間。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyWorkspacePreflight"}}}
+      },
+      "RudyWorkspaceConflict": {
+        "description": "預檢未通過或已過期、Workspace ID 已使用，或目前配額不足。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"allOf": [
+          {"$ref": "#/components/schemas/Error"},
+          {"properties": {"error": {"properties": {"code": {"enum": ["version_conflict", "invalid_state", "rudy_quota_exhausted"]}}}}}
+        ]}}}
+      },
+      "RudyResourceComparisonResponse": {
+        "description": "必要案例方案、候選與目前發布版的逐案證據。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyResourceComparison"}}}
+      },
       "RudyGatewayStateResponse": {
         "description": "草稿、啟用狀態、平台驗證配額及實測紀錄。",
         "headers": {
@@ -20444,6 +20614,109 @@
       }
     },
     "schemas": {
+      "RudyWorkspaceRequest": {
+        "type": "object", "additionalProperties": false, "required": ["workspace_id", "validation_limit_tokens"],
+        "properties": {
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "validation_limit_tokens": {"type": "integer", "minimum": 0, "maximum": 1024}
+        }
+      },
+      "RudyWorkspacePreflight": {
+        "type": "object", "additionalProperties": false,
+        "required": ["preflight_id", "workspace_id", "requested_by", "checked_at", "expires_at", "checks"],
+        "properties": {
+          "preflight_id": {"$ref": "#/components/schemas/Identifier"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "requested_by": {"type": "string"},
+          "checked_at": {"$ref": "#/components/schemas/Timestamp"},
+          "expires_at": {"$ref": "#/components/schemas/Timestamp"},
+          "applied_at": {"$ref": "#/components/schemas/Timestamp"},
+          "checks": {
+            "type": "object", "additionalProperties": false,
+            "required": ["scope_available", "budget_ready", "validation_limit_tokens", "quota"],
+            "properties": {
+              "scope_available": {"type": "boolean"},
+              "budget_ready": {"type": "boolean"},
+              "validation_limit_tokens": {"type": "integer", "minimum": 0, "maximum": 1024},
+              "quota": {"$ref": "#/components/schemas/RudyValidationQuota"}
+            }
+          }
+        }
+      },
+      "RudyValidationQuota": {
+        "type": "object", "additionalProperties": false,
+        "required": ["pool", "limit_tokens", "remaining_tokens", "resets_at"],
+        "properties": {
+          "pool": {"const": "platform_validation"},
+          "limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+          "remaining_tokens": {"type": "integer", "minimum": 0},
+          "resets_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "RudyResourcePlanRequest": {
+        "type": "object", "additionalProperties": false, "required": ["expected_plan_version", "settings"],
+        "properties": {
+          "expected_plan_version": {"type": "integer", "minimum": 0},
+          "settings": {"$ref": "#/components/schemas/RudySandboxPrepare"}
+        }
+      },
+      "RudyResourceEvidencePreparation": {
+        "type": "object", "additionalProperties": false,
+        "required": ["expected_plan_version", "expected_draft_version", "case_ids", "idempotency_key"],
+        "properties": {
+          "expected_plan_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "expected_draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "baseline_revision": {"type": "integer", "minimum": 0, "description": "省略或傳 0 驗證候選草稿。正值應等於目前發布版。"},
+          "case_ids": {"type": "array", "items": {"$ref": "#/components/schemas/Identifier"}, "minItems": 1, "maxItems": 10, "uniqueItems": true},
+          "idempotency_key": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RudyResourceComparison": {
+        "type": "object", "additionalProperties": false, "required": ["plan", "draft_version", "baseline_revision", "cases"],
+        "properties": {
+          "plan": {"oneOf": [
+            {"type": "null"},
+            {"type": "object", "additionalProperties": false, "required": ["version", "settings"], "properties": {
+              "version": {"$ref": "#/components/schemas/PositiveInteger"},
+              "settings": {"$ref": "#/components/schemas/RudySandboxPrepare"}
+            }}
+          ]},
+          "draft_version": {"type": "integer", "minimum": 0},
+          "baseline_revision": {"type": "integer", "minimum": 0},
+          "draft_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "baseline_sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+          "cases": {"type": "array", "maxItems": 10, "items": {"$ref": "#/components/schemas/RudyRequiredCase"}}
+        }
+      },
+      "RudyRequiredCase": {
+        "type": "object", "additionalProperties": false, "required": ["case_id", "title", "candidate"],
+        "properties": {
+          "case_id": {"$ref": "#/components/schemas/Identifier"},
+          "title": {"type": "string"},
+          "candidate": {"$ref": "#/components/schemas/RudyCaseEvidence"},
+          "baseline": {"$ref": "#/components/schemas/RudyCaseEvidence"}
+        }
+      },
+      "RudyCaseEvidence": {
+        "type": "object", "additionalProperties": false, "required": ["status"],
+        "properties": {
+          "status": {"enum": ["passed", "failed", "pending", "not_verified"]},
+          "reason_code": {"type": "string"},
+          "run_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RudyResourceReleaseEvidence": {
+        "type": "object", "additionalProperties": false,
+        "required": ["plan_version", "workspace_id", "worker_id", "model_id", "cases"],
+        "properties": {
+          "plan_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "workspace_id": {"$ref": "#/components/schemas/Identifier"},
+          "worker_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "preflight_id": {"$ref": "#/components/schemas/Identifier"},
+          "cases": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"$ref": "#/components/schemas/RudyRequiredCase"}}
+        }
+      },
       "RudySandboxOptions": {
         "type": "object",
         "additionalProperties": false,
@@ -20733,6 +21006,7 @@
                 "draft": {
                   "$ref": "#/components/schemas/RudySandboxDraft"
                 },
+                "baseline_revision": {"$ref": "#/components/schemas/PositiveInteger"},
                 "created_at": {
                   "type": "string",
                   "format": "date-time"
@@ -20792,6 +21066,8 @@
           "draft": {
             "$ref": "#/components/schemas/RudySandboxDraft"
           },
+          "baseline_revision": {"$ref": "#/components/schemas/PositiveInteger"},
+          "evidence_plan_version": {"$ref": "#/components/schemas/PositiveInteger"},
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -23281,6 +23557,7 @@
           "preflight": {
             "$ref": "#/components/schemas/AgentResourcePreflight"
           },
+          "rudy_evidence_required": {"type": "boolean"},
           "review": {
             "$ref": "#/components/schemas/AgentResourceReview"
           }
@@ -23503,7 +23780,8 @@
             "items": {
               "$ref": "#/components/schemas/AgentResourceProblem"
             }
-          }
+          },
+          "rudy_evidence": {"$ref": "#/components/schemas/RudyResourceReleaseEvidence"}
         }
       },
       "AgentResourceProblem": {
@@ -23531,6 +23809,8 @@
               "resource_digest_mismatch",
               "resource_attachment_missing",
               "resource_content_too_large",
+              "rudy_evidence_required",
+              "rudy_plan_required",
               "internal_error"
             ]
           },
@@ -23752,6 +24032,7 @@
           "review": {
             "$ref": "#/components/schemas/AgentResourceReview"
           },
+          "rudy_evidence": {"$ref": "#/components/schemas/RudyResourceReleaseEvidence"},
           "revocation": {
             "$ref": "#/components/schemas/AgentResourceLifecycleRecord"
           },
@@ -23858,6 +24139,10 @@
           },
           "idempotency_key": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "rudy_evidence_required": {
+            "type": "boolean",
+            "description": "具名管理者建立純文字 Project 自有資源時可啟用 Rudy 發布門檻。"
           }
         },
         "if": {
@@ -23910,7 +24195,8 @@
           },
           "idempotency_key": {
             "$ref": "#/components/schemas/Identifier"
-          }
+          },
+          "preflight_id": {"$ref": "#/components/schemas/Identifier", "description": "採用 Rudy 必要案例的資源必填。"}
         }
       },
       "PutAgentResourceDraftRequest": {
@@ -31252,15 +31538,7 @@
         "properties": {
           "draft": {"oneOf": [{"$ref": "#/components/schemas/RudyGatewayDraft"}, {"type": "null"}]},
           "activation": {"oneOf": [{"$ref": "#/components/schemas/RudyGatewayActivation"}, {"type": "null"}]},
-          "quota": {
-            "type": "object", "additionalProperties": false, "required": ["pool", "limit_tokens", "remaining_tokens", "resets_at"],
-            "properties": {
-              "pool": {"const": "platform_validation"},
-              "limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
-              "remaining_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
-              "resets_at": {"$ref": "#/components/schemas/Timestamp"}
-            }
-          },
+          "quota": {"$ref": "#/components/schemas/RudyValidationQuota"},
           "verification_plan": {
             "type": "object", "additionalProperties": false,
             "required": ["estimated_input_tokens", "input_limit_tokens", "output_limit_tokens", "hard_limit_tokens"],
@@ -31273,7 +31551,7 @@
           },
           "verifications": {
             "type": "array",
-            "description": "由新到舊，包含最近 20 筆及目前清冊各模型的最新實測。",
+            "description": "由新到舊，包含最近 20 筆、目前清冊各模型在現行連線的最新實測，以及較早連線的最新實測。",
             "items": {"$ref": "#/components/schemas/RudyGatewayVerification"}
           }
         }

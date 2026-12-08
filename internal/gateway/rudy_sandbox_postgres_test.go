@@ -120,7 +120,7 @@ func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(body.Messages) == 2 {
-		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"stub-call","type":"function","function":{"name":"read_record","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":11,"completion_tokens":3}}`)
+		io.WriteString(w, `{"model":"fixture-model","choices":[{"message":{"role":"assistant","tool_calls":[{"id":"stub-call","type":"function","function":{"name":"read_record","arguments":"{}"}}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":11,"completion_tokens":3}}`)
 		return
 	}
 	if len(body.Messages) != 4 || body.Messages[3].Role != "tool" || body.Messages[3].Content != `{"value":"fixture-only"}` {
@@ -128,7 +128,7 @@ func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid fixture", 400)
 		return
 	}
-	io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"verified synthetic result"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":2}}`)
+	io.WriteString(w, `{"model":"fixture-model","choices":[{"message":{"role":"assistant","content":"verified synthetic result"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":2}}`)
 }
 
 func (s *sandboxFixture) provision(id string) string {

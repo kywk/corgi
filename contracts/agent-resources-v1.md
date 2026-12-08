@@ -51,10 +51,10 @@
 | 物件 | 欄位 |
 | --- | --- |
 | `AgentResource` | `resource_id,scope,project_id?,kind,slug,name,description,status,latest_revision,created_at,archive?`。`status` 為 `active` 或 `archived`。顯示欄位取最新發布版，首次發布前取目前草稿。封存後附 `archive`。 |
-| `AgentResourceDraft` | `resource_id,base_revision,draft_version,settings,text_sha256,text_size_bytes,author,updated_at,change_reason_code,state,review_required,preflight?,review?`。`state` 為 `draft`、`approved` 或 `rejected`。 |
-| `AgentResourcePreflight` | `preflight_id,resource_id,base_revision,draft_version,at,review_required,blockers`。`blockers` 是 `[{code,field?,limit_bytes?,actual_bytes?}]`，空陣列表示可以送審。 |
+| `AgentResourceDraft` | `resource_id,base_revision,draft_version,settings,text_sha256,text_size_bytes,author,updated_at,change_reason_code,state,review_required,rudy_evidence_required?,preflight?,review?`。`state` 為 `draft`、`approved` 或 `rejected`。 |
+| `AgentResourcePreflight` | `preflight_id,resource_id,base_revision,draft_version,at,review_required,blockers,rudy_evidence?`。`blockers` 是 `[{code,field?,limit_bytes?,actual_bytes?}]`，空陣列表示可以送審。 |
 | `AgentResourceReview` | `resource_id,draft_version,preflight_id,actor,scope,at,decision,change_reason_code`。`decision` 為 `approved` 或 `rejected`，此處 `scope` 為既有 `AdminScope`（實際管理 grant）。 |
-| `AgentResourceVersion` | `resource_id,revision,previous_revision,draft_version,slug,name,description,status,content_format,text_sha256,text_size_bytes,author,published_by,published_at,change_reason_code,settings?,review?,revocation?,content_purged?`。第一版的 `previous_revision` 為 `0`。`status` 為 `published` 或 `revoked`。B5 已清理的版本帶 `content_purged:true`。 |
+| `AgentResourceVersion` | `resource_id,revision,previous_revision,draft_version,slug,name,description,status,content_format,text_sha256,text_size_bytes,author,published_by,published_at,change_reason_code,settings?,review?,rudy_evidence?,revocation?,content_purged?`。第一版的 `previous_revision` 為 `0`。`status` 為 `published` 或 `revoked`。B5 已清理的版本帶 `content_purged:true`。 |
 | `AgentResourceLifecycleRecord` | `actor,at,change_reason_code`。封存與撤銷保存第一次成功操作。 |
 
 `author`、`published_by` 與 `actor` 使用 v1 `AdminActor`。`GET R/versions` 只回版本中繼資料。單版詳情與發布回應對可讀正文的身分附 `settings`，供比較版本。`POST C` 原子建立資源與 `base_revision:0` 的初始草稿。`PUT` 每次成功遞增草稿版號、清除舊預檢與覆核並恢復 `draft`。發布原子保存不可變設定、摘要、作者、發布者、適用的覆核及變更原因，並關閉草稿。
@@ -75,7 +75,7 @@
 
 沿用既有 [發布治理](http-v1.md#配置治理與版本) 的有效開關及具名管理者判定。平台資源採全域 `enabled`，Project 資源採全域或該 Project 任一 `enabled`。治理生效的草稿建立、更新、預檢、覆核及發布需要具名管理者。所有套件草稿與發布也適用具名雙人覆核。舊草稿若在治理啟用前由非具名憑證建立，具名管理者須以 `PUT` 建立新的草稿版本並成為該受治理候選的作者。既有具名作者及該開啟草稿的所有具名編輯者均不可覆核。審查者須為具有該資源管理權的不同具名人員，Gateway 記錄實際使用的 grant，發布時重驗其有效性。發布者可為作者或有效審查者。
 
-預檢綁定 `resource_id`、`base_revision`、`draft_version` 與有效治理和資產依賴。第一次預檢維持草稿版號。同一預檢重送可取回原結果。依賴或既有核准的有效性改變時，重跑預檢產生新的 `preflight_id`、遞增 `draft_version` 並清除舊覆核。覆核以目前的 `draft_version` 和 `preflight_id` 送出，僅接受一個決定，同一審查者重送相同決定回原結果。遭駁回須更新草稿。治理或套件發布需要當版無阻擋預檢與有效核准。其他文字版可直接發布，Gateway 仍於發布交易中驗證候選與依賴。已有核准的草稿也須重驗該核准。
+預檢綁定 `resource_id`、`base_revision`、`draft_version` 與有效治理和資產依賴。第一次預檢維持草稿版號。同一預檢重送可取回原結果。依賴或既有核准的有效性改變時，重跑預檢產生新的 `preflight_id`、遞增 `draft_version` 並清除舊覆核。覆核以目前的 `draft_version` 和 `preflight_id` 送出，僅接受一個決定，同一審查者重送相同決定回原結果。遭駁回須更新草稿。治理或套件發布需要當版無阻擋預檢與有效核准。適用 Rudy 門檻的純文字資源發布須附 `preflight_id` 且重驗必要案例，增加必要工具時也須有效核准。採原發布方式的其他純文字資源可直接發布，Gateway 仍驗證候選、依賴與既有核准。 [Rudy 發布必要案例](rudy-apply-v1.md#預檢覆核與發布)
 
 `POST C`、發布、封存與撤銷的冪等鍵綁定已驗證呼叫者、HTTP 操作與路徑。比較解碼後的欄位值，JSON 屬性順序與空白無關，陣列順序有意義。成功結果及鍵在同一交易保存。相同內容重送時，Gateway 先重驗當下讀寫及具名身分，再回原狀態碼與本文。相同鍵改變內容回 `409 idempotency_conflict`。新鍵操作已封存資源或已撤銷版本，分別回 `409 resource_archived` 或 `409 resource_revoked`。封存、撤銷與發布以同一資源序列化，確保草稿鎖與治理檢查一致。
 

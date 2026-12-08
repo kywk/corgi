@@ -8,7 +8,7 @@
 
 | 方法 | 請求 | 回應 |
 | --- | --- | --- |
-| `GET` | 空本文 | `200`，含 `draft`、`activation`、`quota`、`verification_plan` 及 `verifications`。初始草稿與啟用均為 `null`。紀錄依新到舊排列，包含最近 20 筆及目前清冊各模型的最新實測。 |
+| `GET` | 空本文 | `200`，含 `draft`、`activation`、`quota`、`verification_plan` 及 `verifications`。初始草稿與啟用均為 `null`。紀錄依新到舊排列，包含最近 20 筆及目前清冊各模型在現行、較早連線的各一筆最新實測。 |
 | `PUT` | `provider_id`、`name`、`endpoint`、`expected_version`，選填 `credential` | `200`，同 GET。建立傳版本 `0`，更新傳目前 `draft.version`。 |
 | `POST /discover` | `{"expected_version":2}` | `200`，同 GET。從 `draft.discovery_status`、`discovery_error_code` 和 `models[]` 判斷結果。 |
 | `POST /verifications` | `Idempotency-Key` 標頭及 `model_id`、`connection_version`、`hard_limit_tokens`。另可傳 `previous_work_id`、`accept_unknown_usage`。 | `201` 單筆實測紀錄。用同鍵與相同本文查詢原工作時，進行中回 `202`，已有結果回 `200`。 |
@@ -31,6 +31,8 @@
 ## 證據與啟用
 
 啟用使用目前草稿版本、目前清冊與該模型的最新通過實測。端點、Provider ID 或憑證變更會遞增 `connection_version` 並清空清冊。歷史紀錄可查閱。只更改顯示名稱會遞增草稿版本，有效證據可沿用。
+
+版本比較以同一模型及原實測工作呈現連線改動前後的結果。可單獨重新實測候選模型。 [版本比較及套用](rudy-apply-v1.md#客服模型版本比較)
 
 成功啟用會在同一交易建立已啟用的 `openai_compatible` Provider、儲存清冊和 Rudy 首個客服模型綁定，並留下 `rudy.gateway.activate` 稽核事件。新清冊僅啟用本次選定的模型。事件連結確認者、草稿版本及實測工作。相同具名確認者重送相同確認會取得原結果。Workspace 使用權沿用 [Provider grant](workbench-providers-v1.md) 管理。
 

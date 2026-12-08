@@ -1,0 +1,466 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/rudysandbox"
+)
+
+type rudyResourcePlan struct {
+	Version int64              `json:"version"`
+	Request rudySandboxRequest `json:"settings"`
+}
+
+type rudyCaseEvidence struct {
+	Status string `json:"status"`
+	Reason string `json:"reason_code,omitempty"`
+	RunID  string `json:"run_id,omitempty"`
+}
+
+type rudyRequiredCase struct {
+	ID        string            `json:"case_id"`
+	Title     string            `json:"title"`
+	Candidate rudyCaseEvidence  `json:"candidate"`
+	Baseline  *rudyCaseEvidence `json:"baseline,omitempty"`
+}
+
+type rudyResourceComparison struct {
+	Plan             *rudyResourcePlan  `json:"plan"`
+	DraftVersion     int64              `json:"draft_version"`
+	BaselineRevision int64              `json:"baseline_revision"`
+	DraftSHA256      string             `json:"draft_sha256,omitempty"`
+	BaselineSHA256   string             `json:"baseline_sha256,omitempty"`
+	Cases            []rudyRequiredCase `json:"cases"`
+}
+
+// The release retains this summary even after the draft or test plan changes.
+type rudyResourceReleaseEvidence struct {
+	PlanVersion int64              `json:"plan_version"`
+	WorkspaceID string             `json:"workspace_id"`
+	WorkerID    string             `json:"worker_id"`
+	ModelID     string             `json:"model_id"`
+	PreflightID string             `json:"preflight_id,omitempty"`
+	Cases       []rudyRequiredCase `json:"cases"`
+}
+
+func (g *Gateway) rudyResourceEvidenceRoutes() {
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerRoles, "", getRudyResourceEvidence)
+	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerRoles, "rudy.resource.plan.save", putRudyResourcePlan)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs", agentResourceManagerRoles, "sandbox.preflight", prepareRudyResourceEvidence)
+}
+
+func (op *operation) rudyResourcePlan(r storedAgentResource) (*rudyResourcePlan, error) {
+	if !r.rudyEvidence {
+		return nil, nil
+	}
+	plan, err := op.loadRudyResourcePlan(r.ResourceID)
+	if err != nil || plan == nil {
+		return plan, err
+	}
+	return plan, op.authorize(Scope{r.ProjectID, plan.Request.WorkspaceID}, agentResourceManagerRoles...)
+}
+
+func (op *operation) loadRudyResourcePlan(resourceID string) (*rudyResourcePlan, error) {
+	var plan rudyResourcePlan
+	var packed []byte
+	err := op.row(`SELECT version,cases_ciphertext FROM gateway_rudy_resource_plans WHERE resource_id=$1`, resourceID).
+		Scan(&plan.Version, &packed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := op.gateway.openEvaluation("rudy-resource-plan", resourceID, packed, &plan.Request); err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+func getRudyResourceEvidence(op *operation, projectID string) (reply, error) {
+	r, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	result, err := op.rudyResourceComparison(r)
+	return respond(http.StatusOK, result), err
+}
+
+func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	var body struct {
+		Expected *int64             `json:"expected_plan_version"`
+		Settings rudySandboxRequest `json:"settings"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if body.Expected == nil || *body.Expected < 0 {
+		return reply{}, invalid("Expected a non-negative plan version")
+	}
+	if err := validateRudySandboxRequest(body.Settings); err != nil {
+		return reply{}, err
+	}
+	scope := Scope{projectID, body.Settings.WorkspaceID}
+	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
+		return reply{}, err
+	}
+	if err := op.requireExistingScope(scope); err != nil {
+		return reply{}, err
+	}
+	r, err := op.requestedAgentResource(projectID, true)
+	if err != nil {
+		return reply{}, err
+	}
+	g, err := op.agentResourceDraftAccess(projectID, true)
+	if err != nil {
+		return reply{}, err
+	}
+	d, err := op.expectedAgentResourceDraft(r, body.Settings.Version, g)
+	if err != nil {
+		return reply{}, err
+	}
+	if r.Archive != nil || d.Settings.Package != nil || d.State == "rejected" {
+		return reply{}, errState
+	}
+	if d.Author.Kind != "human" {
+		return reply{}, errAgentResourceNamedAuthor
+	}
+	prior, err := op.rudyResourcePlan(r)
+	if err != nil {
+		return reply{}, err
+	}
+	var current int64
+	if prior != nil {
+		current = prior.Version
+	}
+	if current != *body.Expected {
+		return reply{}, errVersion
+	}
+	packed, err := op.gateway.sealEvaluation("rudy-resource-plan", r.ResourceID, body.Settings)
+	if err != nil {
+		return reply{}, err
+	}
+	if _, err := op.exec(`INSERT INTO gateway_rudy_resource_plans (resource_id,version,cases_ciphertext)
+		VALUES ($1,$2,$3) ON CONFLICT (resource_id) DO UPDATE
+		SET version=excluded.version,cases_ciphertext=excluded.cases_ciphertext`, r.ResourceID, current+1, packed); err != nil {
+		return reply{}, err
+	}
+	if !d.editedBy(op.actor.Actor.ID) {
+		d.editorIDs = append(d.editorIDs, op.actor.Actor.ID)
+	}
+	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET editor_ids=$2,updated_at=$3,
+		preflight=NULL,dependency_hash=NULL,review=NULL,review_credential_id='',review_oidc_client_id='',
+		review_oidc_groups=NULL,review_workbench_grant=false WHERE resource_id=$1`,
+		r.ResourceID, pq.Array(d.editorIDs), op.now); err != nil {
+		return reply{}, err
+	}
+	if !r.rudyEvidence {
+		if _, err := op.exec(`UPDATE gateway_agent_resources SET rudy_evidence_required=true WHERE id=$1`, r.ResourceID); err != nil {
+			return reply{}, err
+		}
+		r.rudyEvidence = true
+	}
+	op.event.WorkspaceID = scope.WorkspaceID
+	result, err := op.rudyResourceComparison(r)
+	return respond(http.StatusOK, result), err
+}
+
+func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	var body struct {
+		PlanVersion      int64    `json:"expected_plan_version"`
+		DraftVersion     int64    `json:"expected_draft_version"`
+		BaselineRevision int64    `json:"baseline_revision,omitempty"`
+		CaseIDs          []string `json:"case_ids"`
+		Key              string   `json:"idempotency_key"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	selected, err := ids(body.CaseIDs)
+	if err != nil || len(selected) != len(body.CaseIDs) || len(selected) < 1 || len(selected) > rudysandbox.MaxCases ||
+		body.DraftVersion < 1 || body.PlanVersion < 1 || body.BaselineRevision < 0 {
+		return reply{}, invalid("Expected the plan, draft and selected cases")
+	}
+	r, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	plan, err := op.rudyResourcePlan(r)
+	if err != nil {
+		return reply{}, err
+	}
+	return op.idempotentAgentResourceMutation(body.Key, body, func() (reply, error) {
+		if plan == nil || plan.Version != body.PlanVersion {
+			return reply{}, errVersion
+		}
+		if r.Archive != nil {
+			return reply{}, errAgentResourceArchived
+		}
+		draft, err := op.openAgentResourceDraft(r, false)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && draft.DraftVersion != body.DraftVersion {
+			return reply{}, errAgentResourceDraftVersion
+		}
+		if err != nil {
+			return reply{}, err
+		}
+		if body.BaselineRevision > 0 {
+			draft, err = op.rudySandboxVersion(r, body.BaselineRevision)
+			if errors.Is(err, sql.ErrNoRows) {
+				return reply{}, errVersion
+			}
+			if err != nil {
+				return reply{}, err
+			}
+		}
+		req := plan.Request
+		req.Version = draft.DraftVersion
+		req.Cases = make([]rudysandbox.Case, 0, len(selected))
+		digests := make(map[string]string, len(selected))
+		for _, c := range plan.Request.Cases {
+			if slices.Contains(selected, c.ID) {
+				req.Cases = append(req.Cases, c)
+				digests[c.ID] = rudyCaseDigest(c, req.Rounds)
+			}
+		}
+		if len(req.Cases) != len(selected) {
+			return reply{}, invalid("Selected cases must belong to this plan")
+		}
+		return op.prepareRudySandboxRun(r, draft, req, rudySandboxDefinition{
+			BaselineRevision: body.BaselineRevision, EvidencePlanVersion: plan.Version, CaseDigests: digests,
+		})
+	})
+}
+
+func rudyCaseDigest(c rudysandbox.Case, rounds int64) string {
+	c.Title = "" // Titles are labels. Case inputs, fixtures and assertions are executed.
+	return hex.EncodeToString(jsonHash(struct {
+		Case   rudysandbox.Case
+		Rounds int64
+	}{c, rounds}))
+}
+
+func (op *operation) rudySandboxVersion(r storedAgentResource, baseline int64) (storedAgentResourceDraft, error) {
+	if baseline == 0 {
+		return op.openAgentResourceDraft(r, false)
+	}
+	if baseline != r.LatestRevision {
+		return storedAgentResourceDraft{}, sql.ErrNoRows
+	}
+	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, baseline}, false, true)
+	if err != nil {
+		return storedAgentResourceDraft{}, err
+	}
+	if v.Status != "published" || v.Settings == nil {
+		return storedAgentResourceDraft{}, sql.ErrNoRows
+	}
+	return storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{
+		ResourceID: r.ResourceID, DraftVersion: v.DraftVersion, BaseRevision: v.Revision, Settings: *v.Settings, TextSHA256: v.TextSHA256,
+	}}, nil
+}
+
+func (op *operation) rudyResourceComparison(r storedAgentResource) (rudyResourceComparison, error) {
+	result := rudyResourceComparison{BaselineRevision: r.LatestRevision, Cases: []rudyRequiredCase{}}
+	plan, err := op.rudyResourcePlan(r)
+	if err != nil || plan == nil {
+		return result, err
+	}
+	result.Plan = plan
+	d, err := op.openAgentResourceDraft(r, false)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return result, err
+	}
+	if err == nil {
+		result.DraftVersion, result.DraftSHA256 = d.DraftVersion, d.TextSHA256
+	}
+	var baseline storedAgentResourceDraft
+	if r.LatestRevision > 0 {
+		baseline, err = op.rudySandboxVersion(r, r.LatestRevision)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return result, err
+		}
+		result.BaselineSHA256 = baseline.TextSHA256
+	}
+	result.Cases, err = op.rudyRequiredCases(r, d, baseline, *plan, true)
+	return result, err
+}
+
+type rudyCaseReceipt struct {
+	CaseID, RunID, WorkerID, ModelID, Status, RunReason                   string
+	Outcome, CaseReason, CaseDigest, DraftDigest, BindingDigest, ToolMode string
+	BaselineRevision, PriceVersion                                        int64
+	Claimed, Loaded                                                       bool
+}
+
+func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline storedAgentResourceDraft, plan rudyResourcePlan,
+	compare bool) ([]rudyRequiredCase, error) {
+	req := plan.Request
+	target := rudySandboxRun{Scope: Scope{r.ProjectID, req.WorkspaceID}, WorkerID: req.WorkerID, ModelID: req.ModelID}
+	binding, reason, err := op.rudySandboxBinding(target.Scope, req.ModelID)
+	if err != nil {
+		return nil, err
+	}
+	if reason == "" {
+		_, _, reason, err = op.rudySandboxEnvironment(target)
+		if err != nil {
+			return nil, err
+		}
+		// These conditions affect a new run. They do not revoke a completed receipt.
+		if slices.Contains([]string{"worker_offline", "worker_busy", "worker_draining"}, reason) {
+			reason = ""
+		}
+	}
+	caseIDs := make([]string, 0, len(req.Cases))
+	for _, c := range req.Cases {
+		caseIDs = append(caseIDs, c.ID)
+	}
+	var revision int64
+	if compare {
+		revision = r.LatestRevision
+	}
+	rows, err := op.rows(`SELECT DISTINCT ON (c->>'case_id', side.revision)
+		c->>'case_id',side.revision,r.id,r.worker_id,r.model_id,r.status,r.reason_code,
+		c->>'outcome',COALESCE(c->>'reason_code',''),r.definition->'case_digests'->>(c->>'case_id'),
+		r.definition->>'draft_digest',COALESCE(r.definition->>'model_binding_digest',''),
+		COALESCE((r.definition->'budget'->>'price_version')::bigint,0),r.definition->>'tool_mode',r.claimed_at IS NOT NULL,r.loaded
+		FROM gateway_rudy_sandbox_runs r
+		CROSS JOIN LATERAL jsonb_array_elements(r.results) c
+		CROSS JOIN LATERAL (SELECT COALESCE((r.definition->>'baseline_revision')::bigint,0) AS revision) side
+		WHERE project_id=$1 AND resource_id=$2 AND workspace_id=$3 AND r.definition ? 'case_digests'
+		AND c->>'case_id'=ANY($4::text[]) AND side.revision IN (0,$5)
+		ORDER BY c->>'case_id',side.revision,r.reserved_at DESC NULLS LAST,r.created_at DESC,r.id DESC`,
+		r.ProjectID, r.ResourceID, req.WorkspaceID, pq.Array(caseIDs), revision)
+	if err != nil {
+		return nil, err
+	}
+	receipts, err := collect(rows, func(row scanner) (rudyCaseReceipt, error) {
+		var e rudyCaseReceipt
+		err := row.Scan(&e.CaseID, &e.BaselineRevision, &e.RunID, &e.WorkerID, &e.ModelID, &e.Status, &e.RunReason,
+			&e.Outcome, &e.CaseReason, &e.CaseDigest, &e.DraftDigest, &e.BindingDigest, &e.PriceVersion, &e.ToolMode, &e.Claimed, &e.Loaded)
+		return e, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	cases := make([]rudyRequiredCase, 0, len(req.Cases))
+	for _, c := range req.Cases {
+		check := func(revision int64, version storedAgentResourceDraft) rudyCaseEvidence {
+			i := slices.IndexFunc(receipts, func(e rudyCaseReceipt) bool { return e.CaseID == c.ID && e.BaselineRevision == revision })
+			var receipt rudyCaseReceipt
+			if i >= 0 {
+				receipt = receipts[i]
+			}
+			return receipt.check(r, version, c, req, binding, reason)
+		}
+		item := rudyRequiredCase{ID: c.ID, Title: c.Title, Candidate: check(0, d)}
+		if revision > 0 {
+			value := check(revision, baseline)
+			item.Baseline = &value
+		}
+		cases = append(cases, item)
+	}
+	return cases, nil
+}
+
+func (e rudyCaseReceipt) check(r storedAgentResource, d storedAgentResourceDraft, c rudysandbox.Case,
+	req rudySandboxRequest, binding rudySandboxBinding, targetReason string) rudyCaseEvidence {
+	out := rudyCaseEvidence{Status: "not_verified", RunID: e.RunID}
+	blocker := sandboxDraftBlocker(r, d, []rudysandbox.Case{c})
+	switch {
+	case d.DraftVersion == 0:
+		out.Reason = "version_unavailable"
+	case blocker != "":
+		out.Reason = blocker
+	case targetReason != "":
+		out.Reason = targetReason
+	case e.RunID == "":
+		out.Reason = "evidence_missing"
+	case e.WorkerID != req.WorkerID || e.ModelID != req.ModelID:
+		out.Reason = "target_changed"
+	case e.CaseDigest != rudyCaseDigest(c, req.Rounds):
+		out.Reason = "case_changed"
+	case e.DraftDigest != rudySandboxDraftDigest(r, d):
+		out.Reason = "draft_changed"
+	case e.BindingDigest != "" && (e.BindingDigest != binding.digest() || e.PriceVersion != binding.price.Version):
+		out.Reason = "model_binding_changed"
+	case e.Status == "queued" || e.Status == "running" || e.Status == "prepared":
+		out.Status = "pending"
+	case e.Status == "completed" && e.Claimed && e.Loaded && e.ToolMode == "stub" && e.BindingDigest != "":
+		out.Status, out.Reason = e.Outcome, e.CaseReason
+	default:
+		out.Reason = e.RunReason
+	}
+	return out
+}
+
+func (op *operation) rudyReleaseEvidence(r storedAgentResource, d storedAgentResourceDraft) (*rudyResourceReleaseEvidence, []AgentResourceProblem, error) {
+	plan, err := op.rudyResourcePlan(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	if plan == nil {
+		if r.rudyEvidence {
+			return nil, []AgentResourceProblem{{Code: "rudy_plan_required"}}, nil
+		}
+		return nil, nil, nil
+	}
+	cases, err := op.rudyRequiredCases(r, d, storedAgentResourceDraft{}, *plan, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	e := &rudyResourceReleaseEvidence{PlanVersion: plan.Version, WorkspaceID: plan.Request.WorkspaceID,
+		WorkerID: plan.Request.WorkerID, ModelID: plan.Request.ModelID, Cases: cases}
+	var blockers []AgentResourceProblem
+	for _, c := range cases {
+		if c.Candidate.Status != "passed" {
+			blockers = append(blockers, AgentResourceProblem{Code: "rudy_evidence_required",
+				Field: "/rudy_evidence/cases/" + c.ID})
+		}
+	}
+	return e, blockers, nil
+}
+
+func (op *operation) rudySandboxCasesCurrent(run rudySandboxRun) (bool, error) {
+	if run.EvidencePlanVersion == 0 {
+		return true, nil
+	}
+	plan, err := op.loadRudyResourcePlan(run.Draft.ID)
+	if err != nil || plan == nil {
+		return false, err
+	}
+	req := plan.Request
+	if req.WorkspaceID != run.WorkspaceID || req.WorkerID != run.WorkerID || req.ModelID != run.ModelID {
+		return false, nil
+	}
+	matched := 0
+	for _, c := range req.Cases {
+		if digest, ok := run.CaseDigests[c.ID]; ok && digest == rudyCaseDigest(c, req.Rounds) {
+			matched++
+		}
+	}
+	return matched > 0 && matched == len(run.Cases), nil
+}
+
+func (op *operation) rudyResourceExpandsTools(r storedAgentResource, settings AgentResourceSettings) (bool, error) {
+	if !r.rudyEvidence || len(settings.RequiredTools) == 0 {
+		return false, nil
+	}
+	if r.LatestRevision == 0 {
+		return true, nil
+	}
+	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, r.LatestRevision}, false, true)
+	if err != nil {
+		return false, err
+	}
+	return v.Settings == nil || !subset(settings.RequiredTools, v.Settings.RequiredTools), nil
+}

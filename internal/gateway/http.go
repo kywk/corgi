@@ -146,6 +146,7 @@ func (g *Gateway) routes() {
 	g.workbenchProviderRoutes()
 	g.rudyRoutes()
 	g.rudyGatewayRoutes()
+	g.rudyWorkspaceRoutes()
 	// OS09 provider sessions: credentials, sessions, accept and result routes.
 	g.outboundProviderRoutes()
 	g.projectResourcePolicyRoutes()
@@ -155,6 +156,7 @@ func (g *Gateway) routes() {
 	g.evaluationRoutes()
 	g.workbenchRehearsalRoutes()
 	g.rudySandboxRoutes()
+	g.rudyResourceEvidenceRoutes()
 	g.taskRoutes()
 	g.route("GET /v1/tasks/{id}/result", RoleProject, "", getVerifiedTaskResult)
 	g.workflowRoutes()

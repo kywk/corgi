@@ -16,6 +16,8 @@
 
 預檢輸入採 `input_kind: synthetic`。每筆試跑包含 1–10 個案例，每案可用 1–4 次模型請求。案例可設定 1–16 個斷言與最多 16 個工具替身。草稿要求的工具須逐案提供替身。每個替身宣告 `id`、函式 `name`、`parameters`、選填 `description` 與固定 JSON `response`。案例輸入為 JSON 物件。`output_equals` 與 `output_contains` 比對模型輸出文字，`fixture_called` 依工具 ID 核對替身呼叫。`external_result` 一律保留 `not_verified`，即使同案的文字或工具替身斷言通過。 [可重播的預檢本文](../examples/rudy-sandbox/case.json)
 
+發布必要案例可針對目前發布版或草稿選擇性重驗。方案試跑回傳 `evidence_plan_version`，試跑發布版時附 `baseline_revision`，此時 `draft` 與 `mounted_draft` 記錄該發布版由哪份草稿產生。方案變更後，舊費用預檢在確認時回報 `evidence_plan_changed`。 [必要案例及發布門檻](rudy-apply-v1.md#harnessskill-必要案例)
+
 預檢有效五分鐘。重新送出 `/start` 可依同一 `run_id` 取得原工作和目前狀態。初次確認會核對草稿版本、Workspace 與模型授權、節點可用性、Project 並行額度、模型請求數及費用預算。若條件已變，回應保留原工作編號並標為 `not_verified`。`worker_offline`、`worker_busy`、`worker_draining`、`worker_capability_missing` 與 `worker_isolation_unapproved` 指向原指定節點，由操作者決定下一次的目標。只有 B 可用時，A 的案例維持 `not_verified`。試跑期限為三分鐘與當期預算截止時間兩者較早者。目標遲未領件時以 `worker_did_not_claim` 回收。
 
 ## Worker

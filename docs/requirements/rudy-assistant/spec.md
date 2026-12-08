@@ -4,6 +4,8 @@
 
 RUDY-01 的模型排錯已提供工作台入口與 Gateway 唯讀診斷。[模型排錯契約](../../../contracts/rudy-model-diagnosis-v1.md) · [驗收入口](../../../integration/README.md#rudy-01-模型排錯)
 
+RUDY-04 提供空 Workspace 預檢、模型與資源證據比較、選擇性重驗及具名發布覆核。 [套用契約](../../../contracts/rudy-apply-v1.md) · [驗收入口](../../../integration/README.md#rudy-04-依證據套用草稿)
+
 ## 問題陳述
 
 管理者看到模型無法使用時，必須自行對照平台啟停、Workspace 授權、Project 設定及實際派送紀錄。新增上游或執行資源時，看到模型清單或通過路由演練，也不足以判斷指定模型是否會回應、指定 Worker 能否執行草稿，或工具是否真的在測試站完成動作。

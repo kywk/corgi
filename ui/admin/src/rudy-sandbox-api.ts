@@ -39,6 +39,8 @@ export interface SandboxRun {
   created_at: string;
   deadline: string;
   draft: { draft_version: number; text_sha256: string };
+  baseline_revision?: number;
+  evidence_plan_version?: number;
   mounted_draft?: SandboxRun['draft'];
   evidence: Verdict;
   evidence_current: boolean;
@@ -72,7 +74,7 @@ export interface SandboxRun {
   }[];
 }
 
-interface SandboxPreparation {
+export interface SandboxPreparation {
   workspace_id: string;
   worker_id: string;
   model_id: string;
@@ -82,15 +84,59 @@ interface SandboxPreparation {
   cases: SandboxCase[];
 }
 
+export interface EvidenceResult {
+  status: Verdict | 'pending';
+  run_id?: string;
+  reason_code?: string;
+}
+
+export interface EvidenceCase {
+  case_id: string;
+  title: string;
+  candidate: EvidenceResult;
+  baseline?: EvidenceResult;
+}
+
+export interface ResourceEvidence {
+  plan_version: number;
+  workspace_id: string;
+  worker_id: string;
+  model_id: string;
+  preflight_id?: string;
+  cases: EvidenceCase[];
+}
+
+export interface ResourceComparison {
+  plan: { version: number; settings: SandboxPreparation } | null;
+  draft_version: number;
+  baseline_revision: number;
+  draft_sha256?: string;
+  baseline_sha256?: string;
+  cases: EvidenceCase[];
+}
+
+export interface EvidencePreparation {
+  expected_plan_version: number;
+  expected_draft_version: number;
+  baseline_revision?: number;
+  case_ids: string[];
+}
+
 export function rudySandboxAPI(request: AdminRequest, project: string, resource: string) {
   const path = `/projects/${encodeURIComponent(project)}/agent-resources/${encodeURIComponent(resource)}/sandbox`;
   const runPath = (id: string) => `${path}/runs/${encodeURIComponent(id)}`;
   return {
     options: (signal: AbortSignal) => request<{ workspaces: SandboxWorkspace[] }>(`${path}/options`, { signal }),
     runs: (signal: AbortSignal) => request<{ runs: Pick<SandboxRun,
-      'run_id' | 'workspace_id' | 'target_worker_id' | 'status' | 'draft' | 'created_at'>[] }>(`${path}/runs`, { signal }),
+      'run_id' | 'workspace_id' | 'target_worker_id' | 'status' | 'draft' | 'baseline_revision' | 'created_at'>[] }>(`${path}/runs`, { signal }),
     run: (id: string, signal: AbortSignal) => request<SandboxRun>(runPath(id), { signal }),
     prepare: (body: SandboxPreparation) => request<SandboxRun>(`${path}/runs`, json('POST', { ...body, input_kind: 'synthetic' })),
     start: (id: string) => request<SandboxRun>(`${runPath(id)}/start`, { method: 'POST' }),
+    evidence: (signal: AbortSignal) => request<ResourceComparison>(`${path}/evidence`, { signal }),
+    savePlan: (version: number, settings: SandboxPreparation) => request<ResourceComparison>(`${path}/evidence`, json('PUT', {
+      expected_plan_version: version, settings: { ...settings, input_kind: 'synthetic' },
+    })),
+    prepareEvidence: (body: EvidencePreparation, key: string) =>
+      request<SandboxRun>(`${path}/evidence/runs`, json('POST', { ...body, idempotency_key: key })),
   };
 }
