@@ -16,9 +16,43 @@ D1–D10 已於 2026-12-08 由使用者決議，內容見[規格的決策表](sp
 
 PM 派工時依合併順序填入，執行 Agent 不得自行取號。
 
-| 號碼 | Ticket | 內容 | 狀態 |
-| --- | --- | --- | --- |
-| 045 | | | 未分配 |
+| 號碼 | Ticket | 內容 | 預計是否需要遷移 | 狀態 |
+| --- | --- | --- | --- | --- |
+| 045 | | | | 未分配 |
+| | 02 | 譜系與可見範圍，含 Key 回填、任務／租約及冪等索引 | 是 | |
+| | 03 | 輪替前任關聯與預定撤銷時間 | 是 | |
+| | 04 | 舊 Key 期限及稽核資料回填 | 是，資料遷移 | |
+| | 05 | Key 中繼資料與治理設定 | 是 | |
+| | 06 | Key 暫停時間與原因 | 是 | |
+| | 07 | Project 狀態與變更資訊 | 是 | |
+| | 08 | 事件 outbox、訂閱及投遞紀錄 | 是 | |
+| | 09 | 正式環境 Key 申請單 | 是 | |
+| | 10 | Key 格式版本 | 是 | |
+| | 11 | Key 交接狀態與期限 | 是 | |
+| | 12 | 譜系複核項目與確認紀錄 | 是 | |
+| | 13 | 閒置與到期通知的持久化去重 | 預計需要，待確認能否沿用 08 的事件儲存 | |
+| | 14 | 成本帳本與任務費用的 Key、譜系欄位 | 是 | |
+| | 15 | 譜系成本警示設定與週期去重 | 是 | |
+| | 16 | Key 每秒請求數與並行上限 | 是 | |
+
+## Ticket 01 入口核對
+
+核對基準為 `64e6c3a`。凍結後的契約見 [HTTP v1](../../../contracts/http-v1.md#消費端治理的身分與錯誤)及[消費端事件 v1](../../../contracts/consumer-events-v1.md)。新版操作在後續 ticket 啟用。
+
+| 規格 | 現行入口與行為 | 與凍結介面的差異 |
+| --- | --- | --- |
+| CG-01、CG-02 可見範圍 | `auth.go` 的 `bearer` 已將資料庫 Key ID 放入 `principal.keyID`。任務和租約寫入會帶入 Key ID，內嵌宿主則沒有 Key ID。`tasks.go` 的 `ownedTask`、`resources.go` 的 `resource` 以 Project、使用者與 Workspace 授權讀取，`taskSubmission` 用 Project 查冪等鍵。 | 待加譜系與過渡設定。既有租約建立也以 Project 查冪等鍵。介面只指定新建任務改用譜系冪等範圍。 |
+| CG-03–CG-05 輪替與期限 | `projects.go` 的 `rotateKey`、`saveKey` 核發同範圍 Key，`node_credentials.go` 的 `credentialExpiry` 預設 365 天。`revokeKey` 在同一操作呼叫 `op.expire`，執行中任務進入 `cancelling` 並記 `policy_revoked`。過期只影響後續認證。 | 待加前任關聯、定時撤銷、補期限及相應稽核。既有撤銷流程可作為自動撤銷的基線。 |
+| CG-06、CG-09、CG-10 核發與審核 | `projects.go` 的 `issueKey`、`listKeys` 搭配 `workbench_authorization.go` 的 `workbenchKeyIssue`。現行讀取只有 Key 清單，輪替與撤銷按 Key ID 操作。 | 待加中繼資料、PATCH、警示標頭與申請單。介面的單筆 Key 形狀適用於異動回應。環境變更依申請單重開譜系，PATCH 欄位沿用介面設計。 |
+| CG-07、CG-08 暫停與 Project 狀態 | `auth.go` 的 `bearer` 檢查 Key 的期限與撤銷。`projects.go` 的 `updateProject` 僅更新名稱與背景。 | 待加暫停狀態、Project 狀態路由、建立任務與租約的狀態檢查。 |
+| CG-11 離職 | `setGrantRevocation` 與 `revokeActorSessions` 定義在 `auth.go`，由 `http.go` 註冊。工作台角色撤銷另由 `workbench_assignments.go` 處理，涵蓋個人及群組指派。 | 開工說明的 `http.go` 是註冊位置。既有入口分別處理撤權與會話，待新增統一的離職、交接與接手流程。 |
+| CG-12、CG-13 複核與閒置 | `gateway.go` 的 `sweep` 既有工作為租約與試跑清理及佇列採樣。 `auth.go` 在認證時更新 `last_used_at`。 | 待加複核、閒置與到期排程。Ticket 01 從交易時間提供內部時鐘接縫，既有 heartbeat 節奏沿用。 |
+| CG-14、CG-15 通報與格式 | `saveKey` 核發舊格式，`bearer` 以雜湊查找 Key。 | 待加通報、格式版本及檢查碼。檢查碼定義及離線向量已凍結在契約附錄。 |
+| CG-16、CG-17、CG-20 成本與預算 | `costs.go` 的 `listCosts` 先限制 Project／Workspace 範圍，再彙總。`model_prices.go`、`model_receipts.go` 處理 Project 預算及模型預留與結算。 | 待加譜系篩選與分組、Key 門檻及週期事件。現行成本 API 可作為作用域基線。 |
+| CG-18、CG-22 流量與觀測 | `scheduling_eligibility.go` 以 Project 並行上限評估派工，`metrics.go` 維護既有派工和租約指標。`projects.go` 的 Project 限制沒有每秒請求數欄位。 | 待加 Key 流量及並行上限、429 與治理指標。Ticket 16 須核對 Project 每秒請求上限的設定來源。 |
+| CG-19 事件出口 | `audit.go` 的 `op.audit` 以操作交易寫入稽核，`gateway.go` 有既有背景工作生命週期。 | 待加 `op.emit`、outbox、訂閱、簽章及投遞器。HTTP 訂閱與投遞形狀和簽章輪替用法在事件契約定義。 |
+| CG-21、CG08 管理台與舊版基線 | `ui/admin/src/keys.tsx` 與 `api.ts` 使用既有 Key 回應。`integration/README.md` 定義 PT、PW10 等基線及隔離驗收入口。 | 管理台、examples、integration 沿用現行 API。治理操作與新版顯示由後續切片接上，完整跨版重播於 ticket 17 驗收。 |
+| CG-23 治理設定 | `workbench_authorization.go` 已有 `settings.read`，設定變更可沿用 `op.audit`。 | 待加治理專用設定路由、`governance.settings.write` 及可由排程讀取的設定。 |
 
 ## 驗收案例
 

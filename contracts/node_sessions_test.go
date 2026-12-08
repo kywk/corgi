@@ -189,26 +189,21 @@ func TestNodeSessionsEndpointsAreDocumented(t *testing.T) {
 			}
 		}
 	}
-	// 規劃中的路徑不得多於契約列出的端點，也不得與既有 operationId 衝突。
-	existing := make(map[string]bool)
-	for _, item := range spec.Paths {
-		for method := range item {
-			if id, ok := operationID(item, method); ok {
-				existing[id] = true
-			}
-		}
-	}
+	// 沿用節點連線契約 fixture 驗證所屬端點，operationId 唯一性由共用測試驗證。
 	for path, item := range spec.Planned {
-		for method := range item {
+		for method, raw := range item {
 			if method == "parameters" {
 				continue
 			}
-			route := strings.ToUpper(method) + " " + path
-			if !seen[route] {
-				t.Errorf("x-corgi-planned-paths has %s not listed in endpoints.json", route)
+			var op struct {
+				Contract string `json:"x-corgi-contract"`
 			}
-			if id, _ := operationID(item, method); existing[id] {
-				t.Errorf("planned operationId %q collides with an existing operation", id)
+			if err := json.Unmarshal(raw, &op); err != nil {
+				t.Fatal(err)
+			}
+			route := strings.ToUpper(method) + " " + path
+			if (op.Contract == "" || op.Contract == "node-sessions-v1") && !seen[route] {
+				t.Errorf("node-sessions planned route %s is missing from endpoints.json", route)
 			}
 		}
 	}

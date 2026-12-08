@@ -38,6 +38,30 @@ Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 
 
 失效、撤銷或缺少憑證回 401 `unauthenticated`。有效身分使用其他角色的入口回 403 `forbidden`。已驗證身分查詢其他使用者、Workspace、Project 或節點的資源回 404 `not_found`。啟用政策不允許的能力、工具或模型回 403 `policy_denied`。無效欄位回 400 `invalid_request`。冪等內容不符回 409 `idempotency_conflict`。狀態不符回 409 `invalid_state`。過期或版本錯誤回 409 `stale_lease`。
 
+### 消費端治理的身分與錯誤
+
+本段及下列治理章節凍結 G1–G3 的契約。以 [OpenAPI](openapi-v1.json) 的 `paths` 判定已發布的操作，`x-corgi-planned-paths` 與 `x-corgi-planned-changes` 記錄各 ticket 待啟用的操作與欄位。
+
+G1 起，使用 Project Key 建立的任務及外部資源租約記錄 Key 譜系。讀取任務及結果、續行、取消、讀取或操作既有租約時，必須同時符合 Project、`X-Gateway-User-ID` 指定的原使用者、既有 Workspace 授權與 Key 譜系。輪替後同譜系的 Key 可沿用原任務與租約。跨範圍一律回 404 `not_found`。歷史資料的譜系為空時沿用 Project、使用者與 Workspace 條件。受信任的內嵌宿主身分無 Key 譜系，沿用同一組既有條件。
+
+建立任務的冪等範圍改為 Project 與譜系。續行仍以任務為範圍。啟用 Project 的可見範圍過渡設定時，建立任務採用 Project 冪等範圍，且允許同 Project、同使用者及符合 Workspace 授權的跨譜系讀取，並寫入原因碼 `legacy_visibility`。過渡設定到期即失效。
+
+| HTTP | `error.code` | 條件 |
+| --- | --- | --- |
+| 400 | `invalid_request` | 超出治理設定上限、送出無效欄位，或強制日期後缺少核發中繼資料 |
+| 401 | `unauthenticated` | Key 缺少、無效、過期或撤銷，含 Project 封存所造成的撤銷 |
+| 401 | `credential_suspended` | Key 暫停 |
+| 403 | `forbidden` | 缺少必要動作或角色 |
+| 403 | `project_suspended` | 暫停中的 Project 收到新任務或外部資源租約請求 |
+| 403 | `approval_required` | 請求直接核發 `prod` Key |
+| 403 | `self_approval_forbidden` | 申請人審核自己的申請 |
+| 404 | `not_found` | 物件不存在、超出作用域，或申請單由非申請人領取 |
+| 409 | `invalid_state` | 物件狀態不允許操作，如重複領取、重複輪替或恢復已封存的 Project |
+| 409 | `metadata_required` | Key 中繼資料未齊全即要求輪替 |
+| 429 | `rate_limited` | 超過 Key 每秒請求數上限。回傳整數秒的 `Retry-After` |
+
+客戶端遇到未知錯誤碼時，依 HTTP 狀態處理。
+
 ## 消費端
 
 具型別的發布目標、送件與調度軌跡見 [專案工作台消費端調度 v1](workbench-dispatch-v1.md)。
@@ -283,6 +307,93 @@ Project Key 包含 `id`、`project_id`、`name`、`role`、`purpose`、`workspac
 
 部署設定的額外平台 Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和原 `GATEWAY_ADMIN_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依舊憑證建立的 cookie 也會在該憑證失效後被拒絕。
 
+### 消費端治理管理路由
+
+以下路徑以 `/v1/admin` 開頭。角色不足回 403，角色允許但資源超出有效作用域回 404。平台管理者及工作台 `superadmin` 擁有各治理動作。`workspace_admin` 在授予的範圍內取得 `key.approve`、`key.suspend`、`key.review`。`audit` 以既有 `audit.read` 讀取複核。資安人員可由角色指派的 `permissions` 獲得 `key.leak.report`。
+
+| 方法與後綴 | Body／參數 | 成功回應 | 權限 |
+| --- | --- | --- | --- |
+| PUT `/projects/{project_id}/legacy-visibility` | `until` 為 UTC 時間，最多未來 180 天。傳入 `null` 關閉 | 200 Project | 平台管理者 |
+| PATCH `/projects/{project_id}/keys/{key_id}` | 選用 `owner_actor_id`、`owning_team`、`description`，G3 新增 `rate_limit_rps`、`max_concurrency` | 200 Key | `key.issue` |
+| POST `/projects/{project_id}/keys/{key_id}/suspend` | `reason` | 200 Key | `key.suspend` |
+| POST `/projects/{project_id}/keys/{key_id}/resume` | `reason` | 200 Key | `key.suspend` |
+| PUT `/projects/{project_id}/status` | `status`、`reason` | 200 Project | 平台管理者 |
+| POST `/actors/{actor_id}/offboard` | `reason` | 200 `{revoked_sessions,revoked_assignments,handover_keys}`，值為筆數 | 平台管理者 |
+| POST `/projects/{project_id}/keys/{key_id}/claim` | 選用 `owning_team`，省略時沿用現值 | 200 Key | `key.issue` 且涵蓋該 Key 的範圍 |
+| GET `/key-reviews` | 選用 `project_id`、`workspace_id`、`status` | 200 `{reviews:[KeyReview]}` | `key.review` 或 `audit.read` |
+| POST `/projects/{project_id}/key-reviews/{review_id}/attest` | `outcome`（`keep`、`revoke`）、`note` | 200 KeyReview | `key.review` 且涵蓋所屬範圍 |
+| POST `/security/leaked-tokens` | 待比對的憑證欄位 `token`、`source` | 200 `{matched:true,key_id,project_id}` 或 `{matched:false}` | `key.leak.report` |
+| GET `/governance-settings` | | 200 GovernanceSettings | `settings.read` |
+| PUT `/governance-settings` | GovernanceSettings | 200 GovernanceSettings | `governance.settings.write` |
+
+事件訂閱、投遞與重送使用[消費端事件 v1](consumer-events-v1.md)。
+
+#### Project Key 欄位與輪替
+
+在[既有 Key 欄位](#機器憑證期限與輪替)之外，治理版清單與單筆操作回應增加下表欄位。生效批次依[升級與回復](#消費端治理升級與回復)。
+
+| 批次 | 欄位 | 型別與語意 |
+| --- | --- | --- |
+| G1 | `lineage_id`、`supersedes_key_id` | 譜系 ID、被取代的 Key ID。既有 Key 的譜系回填為自己的 ID，沒有前任時為 `null` |
+| G1 | `revoke_after` | 輪替排定的撤銷時間，未排定為 `null` |
+| G2 | `environment`、`owner_actor_id`、`owning_team`、`description` | 環境為 `prod` 或 `non_prod`，其他為字串。未指定的欄位為 `null` |
+| G2 | `metadata_complete` | 布林值，負責人、所屬團隊與環境都有值時為 `true` |
+| G2 | `status`、`suspended_reason` | 狀態依 `revoked`、`expired`、`suspended`、`active` 順序判定。沒有暫停原因時為 `null` |
+| G2 | `handover_state` | `none`、`pending`、`suspended_pending` |
+| G3 | `rate_limit_rps`、`max_concurrency` | 非負整數，`0` 表示未設定 Key 上限 |
+
+`POST /projects/{project_id}/keys/{key_id}/rotate` 新增選用的 `overlap_days`。省略時採治理預設，初值 14 天，上限初值 90 天。新 Key 繼承舊 Key 的譜系、作用域及已設定的中繼資料和流量上限，並以 `supersedes_key_id` 指向舊 Key。舊 Key 設定 `revoke_after`，到期自動撤銷並稽核 `rotation_completed`，事件出口啟用後發出 `key.rotation_completed`。對已有後繼者的 Key 再輪替回 409 `invalid_state`。G2 起，`metadata_complete:false` 的 Key 回 409 `metadata_required`。
+
+G1 將仍有效且沒有期限的舊 Key 補上 `expires_at`，預設為遷移時間加 90 天，每筆寫入 `expiry_backfilled` 稽核。執行中的任務在 Key 過期或暫停後可完成。在 Key 撤銷時啟動取消流程，原因碼 `policy_revoked`，在途任務依既有取消及租約回收流程結束。
+
+#### 中繼資料與核發審核
+
+`POST /projects/{project_id}/keys` 新增 `environment`、`owner_actor_id`、`owning_team`、`description`。`environment:non_prod` 省略期限時採 `non_prod_max_days`，且不能超過該設定，預設 30 天。明確要求 `prod` 時回 403 `approval_required`。舊請求缺少中繼資料時，在強制日期前仍可核發，並帶 `Deprecation: true` 與 `Warning: 299 - "metadata_required"`，日期生效後回 400 `invalid_request`。`project_admin` Key 同樣適用中繼資料規則。
+
+| 方法與後綴 | Body／參數 | 成功回應 | 權限 |
+| --- | --- | --- | --- |
+| POST `/projects/{project_id}/key-requests` | `name`、`workspace_ids`、`owner_actor_id`、`owning_team`、`description`，選用 `expires_at`、`replaces_lineage_id` | 201 KeyRequest | `key.issue` |
+| GET `/key-requests` | 選用 `project_id`、`workspace_id`、`status` | 200 `{requests:[KeyRequest]}` | `key.issue` 或 `key.approve` |
+| POST `/projects/{project_id}/key-requests/{request_id}/approve` | 選用 `note` | 200 KeyRequest | 同範圍的 `key.approve`，且非申請人 |
+| POST `/projects/{project_id}/key-requests/{request_id}/reject` | `reason` | 200 KeyRequest | 同範圍的 `key.approve`，且非申請人 |
+| POST `/projects/{project_id}/key-requests/{request_id}/issue` | | 201 核發的 Key 及一次性憑證 | 僅申請人 |
+
+KeyRequest 含 `id`、`project_id`、`workspace_ids`、`name`、固定 `environment:prod`、`owner_actor_id`、`owning_team`、`description`、`expires_at`、`replaces_lineage_id`、`status`、`requested_by`、`decided_by`、`decided_at`、`reason`、`request_expires_at`、`key_id`。`expires_at` 是所申請 Key 的期限，`request_expires_at` 是申請單的期限。尚未指定的期限、替代譜系、審核資訊及核發 Key ID 以 `null` 表示。
+
+申請建立為 `pending`，核准後為 `approved`，駁回為 `rejected`。等待審核與核准後等待領取各有 `request_ttl_days` 的時限，預設 7 天，逾時轉為 `expired`。領取成功轉為 `issued`。自行核准或駁回回 403 `self_approval_forbidden`，非申請人領取回 404，重複領取回 409 `invalid_state`。
+
+同範圍輪替沿用原譜系且免審。擴大 Workspace 範圍或由測試環境改為正式環境時，建立帶 `replaces_lineage_id` 的新申請，核發的新 Key 屬於新譜系，原譜系使用到管理者撤銷。
+
+#### 暫停、Project 狀態、交接與複核
+
+暫停與恢復需要原因並寫入稽核。恢復只適用暫停中的 Key，交接逾期所致的暫停須先接手，否則回 409 `invalid_state`。Project 新增 `status`、`status_reason`、`status_changed_at`，以及 G1 的 `legacy_visibility_until`。初始狀態為 `active`，未變更狀態或未設定過渡期時，相應欄位為 `null`。Project 可在 `active` 與 `suspended` 之間切換，也可從兩者轉為 `archived`。暫停期間可讀既有任務，建立新任務或租約回 403 `project_suspended`。封存後 Project 唯讀，所有 Key 以 `project_archived` 撤銷，再嘗試改變狀態回 409 `invalid_state`。
+
+離職依序撤銷會話、撤銷角色指派，再將該負責人的有效 Key 置為 `pending` 並發出 `key.handover_pending`。重送取得相同結果。接手時將負責人改為呼叫者。待交接逾期先暫停，原因 `handover_overdue`，狀態改為 `suspended_pending`，再於撤銷寬限期結束時以 `handover_abandoned` 撤銷。
+
+每個有效譜系有一筆待複核項目，`KeyReview` 包含 `id`、`project_id`、`lineage_id`、`due_at`、`status`（`due`、`overdue`、`done`）、`attested_by`、`attested_at`、`outcome`、`note`。確認前，確認資訊為 `null`。未指定環境的譜系按 `prod` 週期處理。到期前 14 天發出 `review.due`，寬限期滿仍未確認則以 `review_overdue` 暫停並發出 `review.overdue`。確認 `keep` 重算下次到期，確認 `revoke` 以 `review_revoked` 撤銷該譜系所有有效 Key。稽核匯出增加 `key_review` 類別。
+
+閒置按 `last_used_at` 計算，從未使用時採 `created_at`。達通知門檻發出 `key.idle`，達暫停門檻時以 `idle` 暫停。每支 Key 的各門檻在再次使用後重置。期限前 30、7、1 天各發出一次 `key.expiring`。試跑只列出將受影響的 Key。
+
+#### 外洩通報
+
+通報命中時，撤銷該 Project Key 並啟動其任務的取消流程，稽核原因為 `leaked`，發出 `key.leaked`。其他格式、未命中及節點憑證均回 `{matched:false}`。稽核只保存憑證雜湊前 8 碼、來源與結果。憑證只供當次比對，日誌、稽核或事件均省略原值。新格式見[檢查碼附錄](#project-key-檢查碼)。
+
+#### 治理設定
+
+治理設定變更寫入稽核。天數為正整數，強制日期用 UTC RFC 3339。完整設定的預設值如下。
+
+| 欄位 | 預設值 |
+| --- | --- |
+| `non_prod_max_days` | 30 |
+| `rotation_overlap_default_days`、`rotation_overlap_max_days` | 14、90 |
+| `legacy_expiry_backfill_days` | 90 |
+| `request_ttl_days` | 7 |
+| `handover_suspend_days`、`handover_revoke_days` | 14、30 |
+| `review_prod_days`、`review_non_prod_days`、`review_grace_days` | 90、180、14 |
+| `idle_prod_notify_days`、`idle_prod_suspend_days` | 90、120 |
+| `idle_non_prod_notify_days`、`idle_non_prod_suspend_days` | 30、45 |
+| `metadata_required_from` | `null`，未啟用 |
+
 ### 公司 Agent 目錄與 Workspace 分配
 
 以下路徑皆以 `/v1/admin` 開頭。平台管理者維護 `/company-agents` 目錄。平台與所屬 Project 管理者可查詢 `/projects/{project_id}/workspaces/{workspace_id}/agents` 的分配。查詢回應中的 CompanyAgent 與 Assignment 各自帶有遞增的 `revision`。公司 Agent 的傳統建立與修改入口沿用原成功回應格式。遷移 `010` 把既有目錄與分配初始化為各自的 revision 1。
@@ -513,6 +624,21 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 
 正式啟用硬上限前由宿主簽認價目、幣別、週期、門檻及每個 provider／model binding 的計費行為，確認供應商的計費上界涵蓋完整輸入（含工具宣告及訊息封裝），超界拒絕也符合該上界。核准的輸出欄位須限制所有會計價的輸出 token。硬上限計入帶價目快照的預留與結算，歷史未定價及外部收據保持未知。宿主先比對影子帳本和供應商用量並核對當期未決，再於舊版 Gateway 排空後切換硬上限。
 
+#### Key 譜系成本與流量
+
+G3 起，`GET /v1/admin/costs` 的 `entries` 增加 `key_id`、`key_lineage_id`，遷移前明細為 `null`。選用 `key_lineage_id` 精確篩選明細與彙總。指定 `group_by=key_lineage` 時，`totals` 按譜系與幣別分組，每組帶 `key_lineage_id`。無譜系明細以 `null` 分組。預設維持按幣別彙總，所有篩選、分組與分頁沿用成本讀取的作用域。
+
+| 方法與後綴（`/v1/admin`） | Body | 成功回應 | 權限 |
+| --- | --- | --- | --- |
+| PUT `/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}` | `period`（`day` 或 `month`）、`warning_micros`（十進位非負整數字串） | 200 `{period,warning_micros}` | `budget.write` |
+| DELETE `/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}` | | 204 | `budget.write` |
+
+費用警示以譜系、幣別及週期保存，使用 UTC 日或曆月。Key 輪替後沿用門檻與週期累計。超過門檻每週期發出一次 `key.cost_warning`，請求可繼續處理。硬上限設於 Project。Project 預算進入警示或硬上限時，每個週期每種狀態各發出一次 `budget.warning` 或 `budget.exhausted`。
+
+每秒請求數以各 Gateway 實例的權杖桶近似限制，容量為 `ceil(rate_limit_rps / GATEWAY_INSTANCE_COUNT)`，實例數預設 1。超出回 429 `rate_limited`，並帶整數秒的 `Retry-After`。並行嘗試數由共用資料庫按譜系精確計算，達上限時新任務維持排隊並顯示 `key_concurrency_exhausted`。Key 上限高於適用的 Project 上限時回 400 `invalid_request`。內嵌宿主身分不套用 Key 層級限制。
+
+治理指標為 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。指標標籤省略 Key ID 與譜系 ID。
+
 ### 公司營運統計
 
 `GET /v1/admin/statistics` 使用管理 cookie、平台／Project 管理 Bearer 或可信內嵌管理身分。資料取有效管理 grant 的聯集，再與 `project_id`、`workspace_id` 篩選交集。Workspace 需同時指定 Project。只有 Workspace grant 的管理者可指定其 Project，結果涵蓋該 Project 內已授權的 Workspace。憑證無效回 401 `unauthenticated`，缺管理 grant 回 403 `forbidden`，查無或逾越範圍回 404 `not_found`，不合法的查詢參數回 400 `invalid_request`。
@@ -572,3 +698,26 @@ ResourcePool 為 `{pool_id,capacity,occupied_slots,available_slots}`。未設定
 使用同一資料庫的 Gateway 一起升級。完成 `007` 與 `008` 遷移後檢查 `/healthz`，以原使用者及 `task_id` 抽驗既有任務。平台完成各 Workspace 的 Agent 分配後，再切換產品送件。A2A 部署需更新 Agent ID 設定，宿主查詢 Agent Card 時需帶 Workspace 的 Project key 與原使用者身分。[切換、回復及宿主交接步驟](../docs/company-agent-cutover.md) · [A2A 設定](a2a.md#設定)
 
 完成 `014.sql` 遷移並將共用資料庫的 Gateway 實例升級到支援工作流的版本後，再開啟宿主試點流量。HTTP 任務、A2A 與 Worker 仍使用原 v1 契約。
+
+### 消費端治理升級與回復
+
+1. 先套用向後相容的資料擴充，再升級共用資料庫的所有 Gateway。舊實例排空後才啟用寫入新狀態的功能。
+2. G1 啟用譜系可見範圍與建立任務的冪等範圍。預先確認依賴舊範圍的 Project，必要時設定最長 180 天的過渡期。部署前通知受舊 Key 補期限影響的憑證管理者。
+3. G2 先啟用事件出口與訂閱，再啟用交接、複核、閒置和到期排程。先以試跑清單確認影響範圍。公告中繼資料強制日期後設定 `metadata_required_from`，相容期間用回應標頭通知舊呼叫端。
+4. G3 按需設定成本警示與流量上限。宿主依 HTTP 狀態處理新增的錯誤碼，收到 429 時以 `Retry-After` 退避。
+
+回復舊版 Gateway 時，資料庫保留治理欄位與已補上的期限。G1 的譜系與冪等檢查回復原有的 Project 範圍及使用者隔離。回復 G2 前，先評估暫停 Key 是否須改為撤銷，因舊版會把暫停中的 Key 視為可用。停用 G3 的 Key 流量限制可將兩項上限設回 `0`。
+
+## Project Key 檢查碼
+
+G2 的 v2 格式由前綴 `gw_project_`、43 字元的無填補 base64url 本體、一個底線、6 字元 base62 檢查碼組成，共 61 個 ASCII 字元。本體編碼 32 個隨機位元組。舊格式持續有效，格式版本記為 `v1` 或 `v2`。Gateway 的授權以既有雜湊查找與比對為準。
+
+掃描器先用下列正規表示式取出本體與檢查碼，再驗證檢查碼。掃描較長文字時，先界定候選字串的邊界。
+
+```text
+^gw_project_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$
+```
+
+1. 對第 1 組的 43 個 ASCII 位元組計算 CRC-32/IEEE，將結果視為無號整數。
+2. 用 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz` 轉為 base62，由左側補 `0` 至 6 字元。
+3. 比對第 2 組。格式示意為 `gw_project_<本體>_<檢查碼>`。[離線 fixture](fixtures/consumer-governance/README.md) 提供拆開的測試向量。

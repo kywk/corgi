@@ -5,9 +5,58 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestPostgresSweepUsesInjectedClock(t *testing.T) {
+	f := newPostgresFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Date(2026, time.December, 8, 0, 0, 0, 0, time.UTC)
+	var elapsed atomic.Int64
+	g, err := open(ctx, f.config, AdminConfig{}, true, func() time.Time {
+		return start.Add(time.Duration(elapsed.Load()))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	server := httptest.NewServer(g.Handler())
+	defer server.Close()
+	f.base = server.URL
+
+	policy := basicPolicy("qa")
+	f.project("alpha", policy, policy)
+	f.node("resource-fixture", "self_managed", "alpha")
+	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", "", "", map[string]string{
+		"workspace_id": "qa", "node_id": "resource-fixture", "idempotency_key": "clock-fixture",
+	}))
+	if want := start.Add(f.config.LeaseTTL); !lease.ExpiresAt.Equal(want) {
+		t.Fatalf("lease expires at %s, want %s", lease.ExpiresAt, want)
+	}
+
+	elapsed.Store(int64(f.config.LeaseTTL))
+	// The metrics endpoint does not run the request-time sweep.
+	readMetrics := func() bool {
+		recorder := httptest.NewRecorder()
+		g.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		return strings.Contains(recorder.Body.String(), "\ncorgi_gateway_lease_expired_total{kind=\"resource\"} 1\n")
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(5 * time.Second)
+	defer timeout.Stop()
+	for !readMetrics() {
+		select {
+		case <-ticker.C:
+		case <-timeout.C:
+			t.Fatal("background sweep did not expire the resource lease after advancing the clock")
+		}
+	}
+}
 
 func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
 	f := newPostgresFixture(t)

@@ -101,8 +101,11 @@ type policyWireSchema struct {
 	AdditionalProperties json.RawMessage             `json:"additionalProperties"`
 	Enum                 []json.RawMessage           `json:"enum"`
 	Const                json.RawMessage             `json:"const"`
+	Default              json.RawMessage             `json:"default"`
+	Pattern              string                      `json:"pattern"`
 	AllOf                []policyWireSchema          `json:"allOf"`
 	AnyOf                []policyWireSchema          `json:"anyOf"`
+	OneOf                []policyWireSchema          `json:"oneOf"`
 }
 
 type policyWireResponse struct {

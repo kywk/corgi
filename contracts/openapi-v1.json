@@ -62,6 +62,10 @@
     {
       "name": "Rudy Gateway",
       "description": "首個客服 Gateway 的草稿、探索、平台驗證配額與具名啟用。"
+    },
+    {
+      "name": "消費端治理",
+      "description": "G0 凍結的 G1–G3 契約。透過 x-corgi-planned-paths 與 x-corgi-planned-changes 記錄未啟用操作。"
     }
   ],
   "paths": {
@@ -21351,6 +21355,38 @@
         "schema": {
           "$ref": "#/components/schemas/Identifier"
         }
+      },
+      "ConsumerKeyRequestID": {
+        "name": "request_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "ConsumerKeyReviewID": {
+        "name": "review_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "ConsumerEventID": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/Identifier"
+        }
+      },
+      "ConsumerCostCurrency": {
+        "name": "currency",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "$ref": "#/components/schemas/CostCurrency"
+        }
       }
     },
     "headers": {
@@ -23893,6 +23929,334 @@
           "application/json": {
             "schema": {
               "$ref": "#/components/schemas/RudyResourceComparison"
+            }
+          }
+        }
+      },
+      "GovernanceConsumerUnauthorized": {
+        "description": "憑證或消費端使用者身分缺漏、無效或失效。 Key 暫停。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          },
+          "WWW-Authenticate": {
+            "$ref": "#/components/headers/BearerChallenge"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "unauthenticated"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsumerGovernanceError"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "credential_suspended"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "examples": {
+              "unauthenticated": {
+                "value": {
+                  "error": {
+                    "code": "unauthenticated",
+                    "message": "Authentication required"
+                  }
+                }
+              },
+              "credential_suspended": {
+                "value": {
+                  "error": {
+                    "code": "credential_suspended",
+                    "message": "Credential is suspended"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GovernanceProjectSuspended": {
+        "description": "Project 暫停建立任務或租約。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ConsumerGovernanceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "project_suspended"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "project_suspended": {
+                "value": {
+                  "error": {
+                    "code": "project_suspended",
+                    "message": "Project is suspended"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GovernanceApprovalRequired": {
+        "description": "正式環境 Key 需由申請單核發。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ConsumerGovernanceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "approval_required"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "approval_required": {
+                "value": {
+                  "error": {
+                    "code": "approval_required",
+                    "message": "Approval is required"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GovernanceSelfApprovalForbidden": {
+        "description": "角色或管理請求的 Origin 不符合授權。 申請人不能審核自己的申請。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "forbidden"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsumerGovernanceError"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "self_approval_forbidden"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            "examples": {
+              "forbidden": {
+                "value": {
+                  "error": {
+                    "code": "forbidden",
+                    "message": "Operation is forbidden"
+                  }
+                }
+              },
+              "self_approval_forbidden": {
+                "value": {
+                  "error": {
+                    "code": "self_approval_forbidden",
+                    "message": "A requester cannot decide their own request"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GovernanceMetadataRequired": {
+        "description": "輪替前須補齊中繼資料。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ConsumerGovernanceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "metadata_required"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "metadata_required": {
+                "value": {
+                  "error": {
+                    "code": "metadata_required",
+                    "message": "Credential metadata is required"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "GovernanceRateLimited": {
+        "description": "超過 Key 每秒請求上限。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          },
+          "Retry-After": {
+            "required": true,
+            "description": "重試前等待的整數秒數。",
+            "schema": {
+              "$ref": "#/components/schemas/NonNegativeInteger"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ConsumerGovernanceError"
+                },
+                {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "rate_limited"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "examples": {
+              "rate_limited": {
+                "value": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Request rate limit exceeded"
+                  }
+                }
+              }
             }
           }
         }
@@ -43368,6 +43732,1532 @@
             "$ref": "#/components/schemas/Identifier"
           }
         }
+      },
+      "GovernedProject": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "background",
+          "policy_version",
+          "limits",
+          "policy",
+          "model_requests_used",
+          "model_requests_reserved",
+          "legacy_visibility_until",
+          "status",
+          "status_reason",
+          "status_changed_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "background": {
+            "$ref": "#/components/schemas/Background"
+          },
+          "policy_version": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "model_requests_used": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "model_requests_reserved": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "legacy_visibility_until": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_changed_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          }
+        }
+      },
+      "GovernedProjectKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "name",
+          "role",
+          "purpose",
+          "workspace_ids",
+          "created_at",
+          "expires_at",
+          "revoked_at",
+          "last_used_at",
+          "lineage_id",
+          "supersedes_key_id",
+          "revoke_after",
+          "environment",
+          "owner_actor_id",
+          "owning_team",
+          "description",
+          "metadata_complete",
+          "status",
+          "suspended_reason",
+          "handover_state",
+          "rate_limit_rps",
+          "max_concurrency"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectKeyRole"
+          },
+          "workspace_ids": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "consumer",
+              "project_admin"
+            ]
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "revoked_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "last_used_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "lineage_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "supersedes_key_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revoke_after": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "prod",
+                  "non_prod"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owner_actor_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "owning_team": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "metadata_complete": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "expired",
+              "revoked"
+            ]
+          },
+          "suspended_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "handover_state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pending",
+              "suspended_pending"
+            ]
+          },
+          "rate_limit_rps": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定 Key 每秒請求數上限。"
+          },
+          "max_concurrency": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定譜系並行上限。"
+          }
+        }
+      },
+      "GovernedProjectKeys": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernedProjectKey"
+            }
+          }
+        }
+      },
+      "GovernanceIssueKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "project",
+              "project_admin",
+              "",
+              null
+            ],
+            "default": "project",
+            "description": "只有平台管理者可核發 project_admin key。省略、空字串或 null 會使用 project。"
+          },
+          "workspace_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList",
+            "description": "消費端 key 須包含至少一個既有 Workspace。Project 管理 key 的範圍為整個 Project，清單為空。"
+          },
+          "environment": {
+            "type": "string",
+            "enum": [
+              "prod",
+              "non_prod"
+            ]
+          },
+          "owner_actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "owning_team": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "if": {
+          "required": [
+            "role"
+          ],
+          "properties": {
+            "role": {
+              "const": "project_admin"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "workspace_ids": {
+              "maxItems": 0
+            }
+          }
+        },
+        "else": {
+          "required": [
+            "workspace_ids"
+          ],
+          "properties": {
+            "workspace_ids": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        }
+      },
+      "GovernanceRotateKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "expires_at": {
+            "$ref": "#/components/schemas/NullableTimestamp",
+            "description": "指定未來時間。省略或 null 時由核發起算 365 天。"
+          },
+          "overlap_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "預設 14 天、上限 90 天，取自治理設定。"
+          }
+        }
+      },
+      "ProjectKeyV2Format": {
+        "type": "string",
+        "minLength": 61,
+        "maxLength": 61,
+        "pattern": "^gw_project_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$",
+        "description": "v2 格式。以 CRC-32/IEEE 驗證 base64url 本體，使用固定 6 字元的 base62 檢查碼。見 HTTP v1 的檢查碼附錄。"
+      },
+      "GovernanceIssuedProjectKey": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "token"
+        ],
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/GovernedProjectKey"
+          },
+          "token": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^gw_project_[A-Za-z0-9_-]{43}$"
+              },
+              {
+                "$ref": "#/components/schemas/ProjectKeyV2Format"
+              }
+            ],
+            "description": "一次性核發回應。CG-15 啟用後僅核發 v2，既有 v1 仍可認證。"
+          }
+        }
+      },
+      "GovernanceUpdateKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner_actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "owning_team": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "rate_limit_rps": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定 Key 每秒請求數上限。"
+          },
+          "max_concurrency": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "default": 0,
+            "description": "0 表示未設定譜系並行上限。"
+          }
+        }
+      },
+      "GovernanceLegacyVisibilityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "until"
+        ],
+        "properties": {
+          "until": {
+            "$ref": "#/components/schemas/NullableTimestamp",
+            "description": "最多未來 180 天。傳入 null 關閉。"
+          }
+        }
+      },
+      "GovernanceReasonRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason"
+        ],
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "GovernanceProjectStatusRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "reason"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "GovernanceOffboardResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revoked_sessions",
+          "revoked_assignments",
+          "handover_keys"
+        ],
+        "properties": {
+          "revoked_sessions": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "revoked_assignments": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "handover_keys": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          }
+        }
+      },
+      "GovernanceClaimKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owning_team": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "GovernanceCreateKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "workspace_ids",
+          "owner_actor_id",
+          "owning_team",
+          "description"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "workspace_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "minItems": 1
+          },
+          "owner_actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "owning_team": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "replaces_lineage_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "GovernanceKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "workspace_ids",
+          "name",
+          "environment",
+          "owner_actor_id",
+          "owning_team",
+          "description",
+          "expires_at",
+          "replaces_lineage_id",
+          "status",
+          "requested_by",
+          "decided_by",
+          "decided_at",
+          "reason",
+          "request_expires_at",
+          "key_id"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "minItems": 1
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "environment": {
+            "const": "prod"
+          },
+          "owner_actor_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "owning_team": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "description": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "expires_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "replaces_lineage_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "expired",
+              "issued"
+            ]
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decided_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "request_expires_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GovernanceKeyRequests": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "requests"
+        ],
+        "properties": {
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernanceKeyRequest"
+            }
+          }
+        }
+      },
+      "GovernanceApproveKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "GovernanceAttestKeyReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "outcome",
+          "note"
+        ],
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "keep",
+              "revoke"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "GovernanceKeyReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "project_id",
+          "lineage_id",
+          "due_at",
+          "status",
+          "attested_by",
+          "attested_at",
+          "outcome",
+          "note"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "lineage_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "due_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "due",
+              "overdue",
+              "done"
+            ]
+          },
+          "attested_by": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attested_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "revoke"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "GovernanceKeyReviews": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reviews"
+        ],
+        "properties": {
+          "reviews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GovernanceKeyReview"
+            }
+          }
+        }
+      },
+      "GovernanceLeakReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "source"
+        ],
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true,
+            "description": "當次比對用憑證。"
+          },
+          "source": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "GovernanceLeakResult": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "matched"
+            ],
+            "properties": {
+              "matched": {
+                "const": false
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "matched",
+              "key_id",
+              "project_id"
+            ],
+            "properties": {
+              "matched": {
+                "const": true
+              },
+              "key_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            }
+          }
+        ]
+      },
+      "GovernanceSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "non_prod_max_days",
+          "rotation_overlap_default_days",
+          "rotation_overlap_max_days",
+          "legacy_expiry_backfill_days",
+          "request_ttl_days",
+          "handover_suspend_days",
+          "handover_revoke_days",
+          "review_prod_days",
+          "review_non_prod_days",
+          "review_grace_days",
+          "idle_prod_notify_days",
+          "idle_prod_suspend_days",
+          "idle_non_prod_notify_days",
+          "idle_non_prod_suspend_days",
+          "metadata_required_from"
+        ],
+        "properties": {
+          "non_prod_max_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 30
+          },
+          "rotation_overlap_default_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 14
+          },
+          "rotation_overlap_max_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 90
+          },
+          "legacy_expiry_backfill_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 90
+          },
+          "request_ttl_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 7
+          },
+          "handover_suspend_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 14
+          },
+          "handover_revoke_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 30
+          },
+          "review_prod_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 90
+          },
+          "review_non_prod_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 180
+          },
+          "review_grace_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 14
+          },
+          "idle_prod_notify_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 90
+          },
+          "idle_prod_suspend_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 120
+          },
+          "idle_non_prod_notify_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 30
+          },
+          "idle_non_prod_suspend_days": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "default": 45
+          },
+          "metadata_required_from": {
+            "$ref": "#/components/schemas/NullableTimestamp",
+            "default": null
+          }
+        }
+      },
+      "GovernanceCostAlert": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "period",
+          "warning_micros"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "day",
+              "month"
+            ]
+          },
+          "warning_micros": {
+            "$ref": "#/components/schemas/CostUnsigned"
+          }
+        }
+      },
+      "ConsumerEventType": {
+        "type": "string",
+        "enum": [
+          "budget.warning",
+          "budget.exhausted",
+          "key.cost_warning",
+          "key.expiring",
+          "key.idle",
+          "key.suspended",
+          "key.resumed",
+          "key.revoked",
+          "key.rotation_completed",
+          "key.leaked",
+          "key.pending_approval",
+          "key.request_decided",
+          "key.handover_pending",
+          "review.due",
+          "review.overdue",
+          "project.status_changed"
+        ]
+      },
+      "ConsumerEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "version",
+          "occurred_at",
+          "project_id",
+          "workspace_ids",
+          "subject",
+          "data"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ConsumerEventType"
+          },
+          "version": {
+            "const": 1
+          },
+          "occurred_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          "subject": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "id"
+            ],
+            "properties": {
+              "kind": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "lineage_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            }
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "budget.warning",
+                  "budget.exhausted"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "period_start",
+                  "estimated_micros",
+                  "limit_micros"
+                ],
+                "properties": {
+                  "currency": {
+                    "$ref": "#/components/schemas/CostCurrency"
+                  },
+                  "period_start": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  "estimated_micros": {
+                    "$ref": "#/components/schemas/CostUnsigned"
+                  },
+                  "limit_micros": {
+                    "$ref": "#/components/schemas/CostUnsigned"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.cost_warning"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "currency",
+                  "period_start",
+                  "estimated_micros",
+                  "warning_micros"
+                ],
+                "properties": {
+                  "currency": {
+                    "$ref": "#/components/schemas/CostCurrency"
+                  },
+                  "period_start": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  "estimated_micros": {
+                    "$ref": "#/components/schemas/CostUnsigned"
+                  },
+                  "warning_micros": {
+                    "$ref": "#/components/schemas/CostUnsigned"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.expiring"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expires_at"
+                ],
+                "properties": {
+                  "expires_at": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.idle"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "last_used_at",
+                  "suspend_at"
+                ],
+                "properties": {
+                  "last_used_at": {
+                    "$ref": "#/components/schemas/NullableTimestamp"
+                  },
+                  "suspend_at": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.suspended",
+                  "key.resumed",
+                  "key.revoked"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reason_code"
+                ],
+                "properties": {
+                  "reason_code": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.rotation_completed"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "successor_key_id"
+                ],
+                "properties": {
+                  "successor_key_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.leaked"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.pending_approval"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "request_id",
+                  "status"
+                ],
+                "properties": {
+                  "request_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "status": {
+                    "const": "pending"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.request_decided"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "request_id",
+                  "status"
+                ],
+                "properties": {
+                  "request_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "approved",
+                      "rejected",
+                      "expired"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "key.handover_pending"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "previous_owner_actor_id",
+                  "due_at"
+                ],
+                "properties": {
+                  "previous_owner_actor_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "due_at": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "review.due",
+                  "review.overdue"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "review_id",
+                  "due_at"
+                ],
+                "properties": {
+                  "review_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "due_at": {
+                    "$ref": "#/components/schemas/Timestamp"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "project.status_changed"
+                ]
+              },
+              "data": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "status",
+                  "reason"
+                ],
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "active",
+                      "suspended",
+                      "archived"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "PutConsumerEventSubscription": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "event_types",
+          "enabled"
+        ],
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "HTTPS。隔離測試可依設定使用 HTTP loopback。"
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumerEventType"
+            },
+            "uniqueItems": true
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConsumerEventSubscription": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "url",
+          "event_types",
+          "project_id",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "HTTPS。隔離測試可依設定使用 HTTP loopback。"
+          },
+          "event_types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumerEventType"
+            },
+            "uniqueItems": true
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "description": "僅在建立或輪替時回傳一次。"
+          }
+        }
+      },
+      "RotatedConsumerEventSecret": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "secret"
+        ],
+        "properties": {
+          "secret": {
+            "type": "string",
+            "minLength": 1,
+            "description": "僅在建立或輪替時回傳一次。"
+          }
+        }
+      },
+      "ConsumerEventDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "event_id",
+          "status",
+          "attempts",
+          "last_status",
+          "next_attempt_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "event_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "delivered",
+              "dead"
+            ]
+          },
+          "attempts": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "last_status": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 100,
+            "maximum": 599
+          },
+          "next_attempt_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          }
+        }
+      },
+      "ConsumerEventDeliveries": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "deliveries"
+        ],
+        "properties": {
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumerEventDelivery"
+            }
+          }
+        }
+      },
+      "ConsumerGovernanceErrorCode": {
+        "type": "string",
+        "enum": [
+          "credential_suspended",
+          "project_suspended",
+          "approval_required",
+          "self_approval_forbidden",
+          "metadata_required",
+          "rate_limited"
+        ]
+      },
+      "ConsumerGovernanceError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "$ref": "#/components/schemas/ConsumerGovernanceErrorCode"
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -43428,5 +45318,2262 @@
       }
     }
   },
-  "x-corgi-planned-paths": {}
+  "x-corgi-planned-paths": {
+    "/v1/admin/projects/{project_id}/legacy-visibility": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerLegacyVisibility",
+        "summary": "設定 Project 可見範圍過渡期",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G1",
+        "x-corgi-ticket": "02",
+        "x-corgi-action": "platform_admin",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceLegacyVisibilityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "設定 Project 可見範圍過渡期",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "patch": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "updateGovernedProjectKey",
+        "summary": "修改 Key 中繼資料及已啟用的限額",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceUpdateKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "修改 Key 中繼資料及已啟用的限額",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/suspend": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "suspendProjectKey",
+        "summary": "暫停 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "06",
+        "x-corgi-action": "key.suspend",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "暫停 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "resumeProjectKey",
+        "summary": "恢復 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "06",
+        "x-corgi-action": "key.suspend",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "恢復 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerProjectStatus",
+        "summary": "變更 Project 狀態",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "07",
+        "x-corgi-action": "platform_admin",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceProjectStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "變更 Project 狀態",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/actors/{actor_id}/offboard": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ActorId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "offboardConsumerKeyOwner",
+        "summary": "撤銷操作者權限並開始 Key 交接",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "11",
+        "x-corgi-action": "platform_admin",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "撤銷操作者權限並開始 Key 交接",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceOffboardResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/claim": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "claimProjectKeyOwnership",
+        "summary": "接手待交接的 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "11",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceClaimKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "接手待交接的 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "submitProjectKeyRequest",
+        "summary": "建立正式環境 Key 申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceCreateKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "建立正式環境 Key 申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/key-requests": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "listProjectKeyRequests",
+        "summary": "列出授權範圍內的申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.issue or key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "expired",
+                "issued"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出授權範圍內的申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequests"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "approveProjectKeyRequest",
+        "summary": "核准申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceApproveKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "核准申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "rejectProjectKeyRequest",
+        "summary": "駁回申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "駁回申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/issue": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "issueApprovedProjectKey",
+        "summary": "由申請人領取核准的 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "requester",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "由申請人領取核准的 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/key-reviews": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "listConsumerKeyReviews",
+        "summary": "列出授權範圍內的複核",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "12",
+        "x-corgi-action": "key.review or audit.read",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "due",
+                "overdue",
+                "done"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出授權範圍內的複核",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyReviews"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-reviews/{review_id}/attest": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyReviewID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "attestConsumerKeyReview",
+        "summary": "確認複核結果",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "12",
+        "x-corgi-action": "key.review",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceAttestKeyReview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "確認複核結果",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyReview"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/security/leaked-tokens": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "reportLeakedProjectKey",
+        "summary": "通報可能外洩的 Project Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "10",
+        "x-corgi-action": "key.leak.report",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceLeakReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "通報可能外洩的 Project Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceLeakResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/governance-settings": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "getConsumerGovernanceSettings",
+        "summary": "取得治理設定",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "settings.read",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "取得治理設定",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerGovernanceSettings",
+        "summary": "更新治理設定",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "05",
+        "x-corgi-action": "governance.settings.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新治理設定",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-subscriptions/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerEventSubscription",
+        "summary": "建立或更新事件訂閱",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutConsumerEventSubscription"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "建立或更新事件訂閱",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventSubscription"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-subscriptions/{id}/rotate-secret": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "rotateConsumerEventSecret",
+        "summary": "輪替事件訂閱的簽章金鑰",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "輪替事件訂閱的簽章金鑰",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedConsumerEventSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-subscriptions/{id}/deliveries": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "listConsumerEventDeliveries",
+        "summary": "列出事件投遞紀錄",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出事件投遞紀錄",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventDeliveries"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/event-deliveries/{id}/redeliver": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerEventID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "redeliverConsumerEvent",
+        "summary": "將事件重新排入投遞",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "x-corgi-action": "event.subscription.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "將事件重新排入投遞",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerEventDelivery"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerCostCurrency"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerKeyCostAlert",
+        "summary": "設定譜系的成本警示門檻",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G3",
+        "x-corgi-ticket": "15",
+        "x-corgi-action": "budget.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceCostAlert"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "設定譜系的成本警示門檻",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceCostAlert"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "deleteConsumerKeyCostAlert",
+        "summary": "移除譜系的成本警示門檻",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G3",
+        "x-corgi-ticket": "15",
+        "x-corgi-action": "budget.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "移除譜系的成本警示門檻",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "x-corgi-planned-changes": {
+    "contract": "http-v1.md#消費端治理的身分與錯誤",
+    "status": "planned",
+    "note": "僅列新增或調整的內容。各 ticket 啟用時將新查詢參數、回應變體與 schema 欄位併入現行操作，保留現行狀態碼與語意。需分批新增欄位時依 HTTP v1 的批次表。",
+    "paths": {
+      "/v1/admin/projects/{project_id}/keys": {
+        "get": {
+          "responses": {
+            "200": {
+              "description": "含治理欄位的 Key 清單。",
+              "headers": {
+                "Cache-Control": {
+                  "$ref": "#/components/headers/CacheControl"
+                },
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GovernedProjectKeys"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "post": {
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceIssueKeyRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "核發 Key。相容期間缺少中繼資料時帶警示標頭。",
+              "headers": {
+                "Cache-Control": {
+                  "$ref": "#/components/headers/CacheControl"
+                },
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                },
+                "Deprecation": {
+                  "schema": {
+                    "type": "string",
+                    "const": "true"
+                  }
+                },
+                "Warning": {
+                  "schema": {
+                    "type": "string",
+                    "const": "299 - \"metadata_required\""
+                  }
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
+                  }
+                }
+              }
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceApprovalRequired"
+            }
+          }
+        }
+      },
+      "/v1/admin/projects/{project_id}/keys/{key_id}/rotate": {
+        "post": {
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceRotateKeyRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "核發同譜系的新 Key 並保留重疊期。",
+              "headers": {
+                "Cache-Control": {
+                  "$ref": "#/components/headers/CacheControl"
+                },
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
+                  }
+                }
+              }
+            },
+            "409": {
+              "$ref": "#/components/responses/GovernanceMetadataRequired"
+            }
+          }
+        }
+      },
+      "/v1/admin/projects/{project_id}": {
+        "get": {
+          "responses": {
+            "200": {
+              "description": "含過渡設定與狀態的 Project。",
+              "headers": {
+                "Cache-Control": {
+                  "$ref": "#/components/headers/CacheControl"
+                },
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/GovernedProject"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/v1/admin/costs": {
+        "get": {
+          "parameters": [
+            {
+              "name": "key_lineage_id",
+              "in": "query",
+              "schema": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "description": "精確篩選明細與彙總。"
+            },
+            {
+              "name": "group_by",
+              "in": "query",
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "key_lineage"
+                ]
+              },
+              "description": "totals 按 Key 譜系與幣別彙總。"
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "包含 Key 歸屬及選用的譜系分組。",
+              "headers": {
+                "Cache-Control": {
+                  "$ref": "#/components/headers/CacheControl"
+                },
+                "X-Content-Type-Options": {
+                  "$ref": "#/components/headers/NoSniff"
+                }
+              },
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/AdminCostPage"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/v1/agents": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      },
+      "/v1/tasks": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceProjectSuspended"
+            }
+          },
+          "description": "建立任務的冪等範圍為 Project 與 Key 譜系。過渡期內採 Project 範圍。"
+        }
+      },
+      "/v1/tasks/{id}": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/tasks/{id}/result": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/tasks/{id}/cancel": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/tasks/{id}/resume": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/tool-grants/{id}/consume": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      },
+      "/v1/resources/leases": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceProjectSuspended"
+            }
+          }
+        }
+      },
+      "/v1/resources/leases/{id}": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/resources/leases/{id}/renew": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/resources/leases/{id}/release": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          },
+          "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
+        }
+      },
+      "/v1/workbench/targets": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      },
+      "/v1/workbench/tasks": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceProjectSuspended"
+            }
+          }
+        }
+      },
+      "/v1/workbench/tasks/{id}": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      },
+      "/v1/workflow-runs": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceProjectSuspended"
+            }
+          }
+        }
+      },
+      "/v1/workflow-runs/{run_id}": {
+        "get": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      },
+      "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            },
+            "403": {
+              "$ref": "#/components/responses/GovernanceProjectSuspended"
+            }
+          }
+        }
+      },
+      "/v1/workflow-runs/{run_id}/reports": {
+        "post": {
+          "responses": {
+            "401": {
+              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
+            },
+            "429": {
+              "$ref": "#/components/responses/GovernanceRateLimited"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Project": {
+        "properties": {
+          "legacy_visibility_until": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_changed_at": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          }
+        },
+        "required": [
+          "legacy_visibility_until",
+          "status",
+          "status_reason",
+          "status_changed_at"
+        ]
+      },
+      "ErrorCode": {
+        "enum": [
+          "credential_suspended",
+          "project_suspended",
+          "approval_required",
+          "self_approval_forbidden",
+          "metadata_required",
+          "rate_limited"
+        ]
+      },
+      "TaskReason": {
+        "enum": [
+          "key_concurrency_exhausted"
+        ]
+      },
+      "AdminCostEntry": {
+        "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "key_lineage_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "key_id",
+          "key_lineage_id"
+        ]
+      },
+      "AdminCostTotal": {
+        "properties": {
+          "key_lineage_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "只在 group_by=key_lineage 時提供。"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "consumerGovernanceEvent": {
+      "post": {
+        "operationId": "receiveConsumerGovernanceEvent",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "08",
+        "summary": "接收經簽章的消費端治理事件",
+        "description": "同一事件重送沿用 id。以原始 body 驗章，時間戳容許偏差 300 秒。遇到非 2xx 或逾時會重試。",
+        "parameters": [
+          {
+            "name": "X-Gateway-Event-ID",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "X-Gateway-Event-Timestamp",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NonNegativeInteger"
+            }
+          },
+          {
+            "name": "X-Gateway-Signature",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^v1=[0-9a-f]{64}$"
+              },
+              "minItems": 1,
+              "maxItems": 2
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsumerEvent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "2XX": {
+            "description": "已投遞，停止重試。"
+          },
+          "default": {
+            "description": "其他狀態或 10 秒逾時會重試。30 秒起倍增，最長間隔一小時，首次投遞後最多重試 24 小時。"
+          }
+        }
+      }
+    }
+  }
 }
