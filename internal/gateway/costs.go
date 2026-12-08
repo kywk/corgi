@@ -11,8 +11,9 @@ import (
 func (g *Gateway) costRoutes() {
 	g.route("GET /v1/admin/costs", adminCostRead, "", listCosts, workbenchWorkspaceRoute(workbenchCostRead, RoleProjectAdmin))
 	g.route("POST /v1/admin/projects/{project_id}/models/{model_id}/prices", RolePlatformAdmin, "model.price", createModelPrice)
-	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", RolePlatformAdmin, "cost.budget", putCostBudget, workbenchProjectRoute(workbenchBudgetWrite, RoleProjectAdmin))
+	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", RolePlatformAdmin, "cost.budget", putCostBudgetWithEvents, workbenchProjectRoute(workbenchBudgetWrite, RoleProjectAdmin))
 	g.route("POST /v1/admin/projects/{project_id}/cost-reconciliations", RolePlatformAdmin, "model.reconcile", reconcileProjectModel)
+	g.keyCostAlertRoutes()
 }
 
 type costEntry struct {

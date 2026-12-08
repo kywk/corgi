@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, KeyEntry, Project, Workspace } from './api';
 import { AdminForm, DateTime, field, IdentifierList, OneTimeToken, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
+import { KeyCostAlertDialog } from './key-cost-alerts';
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
 const defaultOverlapDays = 14;
@@ -9,9 +10,9 @@ const maxOverlapDays = 90;
 const millisecondsPerDay = 24 * 60 * 60 * 1000;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
-export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
+export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWriteBudget = true }: {
   client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
-  platformAdmin: boolean; workspaceId?: string;
+  platformAdmin: boolean; workspaceId?: string; canWriteBudget?: boolean;
 }) {
   const projectId = project.id;
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
@@ -19,10 +20,11 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
   const [issuing, setIssuing] = useState(false);
   const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
   const [revokeTarget, setRevokeTarget] = useState<KeyEntry>();
+  const [alertTarget, setAlertTarget] = useState<KeyEntry>();
   const [issued, setIssued] = useState<IssuedKey>();
   const [message, setMessage] = useState('');
   const { busy, error, reset, run } = useAdminAction();
-  const locked = Boolean(issued || revokeTarget || issuing || resource.loading || resource.error);
+  const locked = Boolean(issued || revokeTarget || alertTarget || issuing || resource.loading || resource.error);
   const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
   const heading = useRef<HTMLHeadingElement>(null);
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
@@ -68,6 +70,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
           returnFocus.current = null;
           setRotationTarget(undefined);
         }} /> : null}
+      {alertTarget ? <KeyCostAlertDialog key={alertTarget.id} target={alertTarget} request={client.request}
+        onDismiss={() => setAlertTarget(undefined)} /> : null}
       {revokeTarget ? <div className="admin-confirm ag-stack">
         <div>
           <h3 ref={confirmationHeading} tabIndex={-1}>撤銷 Key</h3>
@@ -90,6 +94,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{keys.map(key => {
         const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
+        const canManage = !key.revoked_at && (platformAdmin || key.role === 'project');
+        const canSetAlert = canWriteBudget && key.role === 'project';
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}
@@ -108,19 +114,24 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
             {key.revoked_at ? '已撤銷' : expired ? '已過期' : '有效'}
           </StatusBadge>
             {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
-          <td role="cell">{key.revoked_at || (!platformAdmin && key.role === 'project_admin') ? <span className="ag-hint">—</span> : <div className="ag-actions">
-            {!key.revoke_after ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
+          <td role="cell">{canManage || canSetAlert ? <div className="ag-actions">
+            {canSetAlert ? <Button compact disabled={locked} aria-label={`設定 ${key.name} 的成本警示`} onClick={event => {
+              returnFocus.current = event.currentTarget;
+              setAlertTarget(key);
+              setMessage('');
+            }}>成本警示</Button> : null}
+            {canManage && !key.revoke_after ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               setRotationTarget(key);
               setMessage('');
             }}>輪替</Button> : null}
-            <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
+            {canManage ? <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               reset();
               setRevokeTarget(key);
               setMessage('');
-            }}>撤銷</Button>
-          </div>}</td>
+            }}>撤銷</Button> : null}
+          </div> : <span className="ag-hint">—</span>}</td>
         </tr>;
       })}</tbody>
     </DataTable> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
@@ -151,7 +162,7 @@ function KeyRotationDialog({ target, onRotate, onRotated, onDismiss }: {
     onDismiss();
   }
 
-  return <dialog className="admin-key-rotation-dialog" ref={dialog} aria-labelledby={title}
+  return <dialog className="admin-key-dialog" ref={dialog} aria-labelledby={title}
     onCancel={event => {
       event.preventDefault();
       if (!busy) dismiss();

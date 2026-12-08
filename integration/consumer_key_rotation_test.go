@@ -25,7 +25,7 @@ func TestGA3KeyRotationBrowser(t *testing.T) {
 	if json.Unmarshal(raw, &example) != nil || example.OverlapDays < 1 || example.OverlapDays > 90 {
 		t.Fatal("invalid embedded Key rotation example")
 	}
-	base := ga10Gateway(t, ga10Config(t), adminDir)
+	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga3-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	key := ga10IssueKey(t, ctx, base)

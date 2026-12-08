@@ -15,3 +15,18 @@ GET /v1/admin/costs?project_id=sample-project&currency=TWD&key_lineage_id=key-sa
 每個 `totals` 項目代表一組譜系與幣別。以同幣別加總，未歸屬的 `key_lineage_id: null` 組也計入 Project 總額。遷移前明細及由內嵌宿主身分送出的費用會出現在未歸屬組。成功任務費以最小貨幣單位計，模型估計成本與預留額以該單位的百萬分之一計。分頁時保留 `from`、`before`、原篩選及分組條件，將 `next_offset` 傳成下一頁的 `offset`。
 
 管理台「成本與預算」可在「彙總方式」選擇「依 Key 譜系與幣別」。送出後選取彙總中的譜系，或把該 ID 填入「Key 譜系 ID」再查詢。 [HTTP v1](../../contracts/http-v1.md#key-譜系成本與流量) · [GA14 驗收](../../integration/README.md#消費端成本歸屬ga14)
+
+## 設定 Key 成本警示
+
+在 Project 的「API Keys」開啟該 Key 的「成本警示」，選擇幣別、UTC 日或曆月，再輸入微單位門檻。具 `budget.write` 且涵蓋該 Key 範圍的管理者也可用同源 HTTP 客戶端設定，請求主體見 [key-cost-alert.json](key-cost-alert.json)。
+
+```http
+PUT /v1/admin/projects/sample-project/keys/key-sample/cost-alerts/TWD
+Content-Type: application/json
+
+{"period":"day","warning_micros":"1000300"}
+```
+
+用相同路徑送出 `DELETE` 可移除該幣別的門檻。路徑填 Key ID。輪替前後任一支同譜系 Key 都會更新同一筆設定。金額包含已入帳的任務費與可估算的模型費用，同幣別累計超過門檻時，每週期發出一次 `key.cost_warning`，請求仍可繼續。
+
+訂閱 `budget.warning` 和 `budget.exhausted` 可收到 Project 預算事件。事件的 `estimated_micros` 是門檻判斷採用的估算成本加未結算預留。達警示門檻時發出 `budget.warning`，達硬上限時發出 `budget.exhausted`。 [事件契約](../../contracts/consumer-events-v1.md#事件目錄) · [驗章範例](../event-receiver/README.md) · [GA15 驗收](../../integration/README.md#消費端成本警示ga15)

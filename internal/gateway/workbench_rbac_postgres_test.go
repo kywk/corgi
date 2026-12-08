@@ -115,10 +115,26 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	request(owner, 200, "GET", "/workbench/role-assignments", nil)
 	request(reader, 403, "GET", "/workbench/role-assignments", nil)
 	keys := map[string]any{"name": "fixture", "workspace_ids": []string{"qa"}}
-	request(workspaceAdminClient, 201, "POST", "/projects/notes-project/keys", keys)
+	issued := unpack[issuedKey](t, request(workspaceAdminClient, 201, "POST", "/projects/notes-project/keys", keys))
 	request(workspaceAdminClient, 404, "POST", "/projects/records-project/keys", keys)
 	request(workspaceAdminClient, 404, "POST", "/projects/notes-project/keys", map[string]any{"name": "cross", "workspace_ids": []string{"qa", "unconfirmed"}})
 	request(workspaceAdminClient, 403, "POST", "/projects/notes-project/keys", map[string]any{"name": "admin", "role": RoleProjectAdmin})
+	alert := keyCostAlert{Period: "month", WarningMicros: "1000"}
+	alertPath := func(key ProjectKey) string {
+		return "/projects/" + key.ProjectID + "/keys/" + key.ID + "/cost-alerts/TWD"
+	}
+	request(workspaceAdminClient, 200, "PUT", alertPath(issued.Key), alert)
+	request(workspaceAdminClient, 204, "DELETE", alertPath(issued.Key), nil)
+	request(business, 403, "PUT", alertPath(issued.Key), alert)
+	request(reader, 403, "DELETE", alertPath(issued.Key), nil)
+	for _, outside := range []ProjectKey{
+		f.key("records-project", RoleProject, "qa").Key,
+		f.key("notes-project", RoleProject, "unconfirmed").Key,
+		f.key("notes-project", RoleProject, "qa", "unconfirmed").Key,
+	} {
+		request(workspaceAdminClient, 404, "PUT", alertPath(outside), alert)
+		request(workspaceAdminClient, 404, "DELETE", alertPath(outside), nil)
+	}
 	request(workspaceAdminClient, 200, "PATCH", "/projects/intake-project", map[string]string{"name": "Intake"})
 	request(workspaceAdminClient, 404, "PATCH", "/projects/notes-project", map[string]string{"name": "Ambiguous"})
 	request(business, 403, "PATCH", "/projects/intake-project", map[string]string{"name": "Denied"})
