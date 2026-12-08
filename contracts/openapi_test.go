@@ -18,44 +18,59 @@ func TestOpenAPIV1MatchesRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	var spec struct {
-		Paths map[string]map[string]json.RawMessage `json:"paths"`
+		Paths   map[string]map[string]json.RawMessage `json:"paths"`
+		Planned map[string]map[string]json.RawMessage `json:"x-corgi-planned-paths"`
 	}
 	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
 	}
 
 	routes := registeredV1Routes(t)
+	live := make(map[string]bool)
 	operationIDs := make(map[string]string)
-	for path, item := range spec.Paths {
-		for _, method := range []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"} {
-			raw, exists := item[method]
-			if !exists {
-				continue
+	for _, section := range []struct {
+		paths    map[string]map[string]json.RawMessage
+		released bool
+	}{{spec.Paths, true}, {spec.Planned, false}} {
+		for path, item := range section.paths {
+			for _, method := range []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"} {
+				raw, exists := item[method]
+				if !exists {
+					continue
+				}
+				route := strings.ToUpper(method) + " " + path
+				_, registered := routes[route]
+				if section.released {
+					live[route] = true
+				}
+				if section.released && !registered {
+					t.Errorf("OpenAPI documents an unregistered route: %s", route)
+				}
+				if !section.released && (registered || live[route]) {
+					t.Errorf("OpenAPI must publish the implemented operation in paths only: %s", route)
+				}
+				var operation struct {
+					ID string `json:"operationId"`
+				}
+				if err := json.Unmarshal(raw, &operation); err != nil {
+					t.Errorf("%s: %v", route, err)
+					continue
+				}
+				if operation.ID == "" {
+					t.Errorf("%s: missing operationId", route)
+					continue
+				}
+				if other, exists := operationIDs[operation.ID]; exists {
+					t.Errorf("%s and %s share operationId %q", other, route, operation.ID)
+				}
+				operationIDs[operation.ID] = route
 			}
-			route := strings.ToUpper(method) + " " + path
-			if _, exists := routes[route]; !exists {
-				t.Errorf("OpenAPI documents an unregistered route: %s", route)
-			}
-			delete(routes, route)
-			var operation struct {
-				ID string `json:"operationId"`
-			}
-			if err := json.Unmarshal(raw, &operation); err != nil {
-				t.Errorf("%s: %v", route, err)
-				continue
-			}
-			if operation.ID == "" {
-				t.Errorf("%s: missing operationId", route)
-				continue
-			}
-			if other, exists := operationIDs[operation.ID]; exists {
-				t.Errorf("%s and %s share operationId %q", other, route, operation.ID)
-			}
-			operationIDs[operation.ID] = route
 		}
 	}
 	for route := range routes {
-		t.Errorf("OpenAPI is missing a registered route: %s", route)
+		if !live[route] {
+			t.Errorf("OpenAPI is missing a registered route: %s", route)
+		}
 	}
 }
 

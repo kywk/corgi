@@ -1,0 +1,695 @@
+{
+  "contract": "consumer-governance-v1",
+  "endpoints": [
+    {
+      "route": "PUT /v1/admin/projects/{project_id}/legacy-visibility",
+      "operation_id": "putConsumerLegacyVisibility",
+      "ticket": "02",
+      "action": "platform_admin",
+      "success_status": 200
+    },
+    {
+      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "operation_id": "updateGovernedProjectKey",
+      "ticket": "05",
+      "action": "key.issue",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend",
+      "operation_id": "suspendProjectKey",
+      "ticket": "06",
+      "action": "key.suspend",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/resume",
+      "operation_id": "resumeProjectKey",
+      "ticket": "06",
+      "action": "key.suspend",
+      "success_status": 200
+    },
+    {
+      "route": "PUT /v1/admin/projects/{project_id}/status",
+      "operation_id": "putConsumerProjectStatus",
+      "ticket": "07",
+      "action": "platform_admin",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/actors/{actor_id}/offboard",
+      "operation_id": "offboardConsumerKeyOwner",
+      "ticket": "11",
+      "action": "platform_admin",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/claim",
+      "operation_id": "claimProjectKeyOwnership",
+      "ticket": "11",
+      "action": "key.issue",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/key-requests",
+      "operation_id": "submitProjectKeyRequest",
+      "ticket": "09",
+      "action": "key.issue",
+      "success_status": 201
+    },
+    {
+      "route": "GET /v1/admin/key-requests",
+      "operation_id": "listProjectKeyRequests",
+      "ticket": "09",
+      "action": "key.issue or key.approve",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve",
+      "operation_id": "approveProjectKeyRequest",
+      "ticket": "09",
+      "action": "key.approve",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject",
+      "operation_id": "rejectProjectKeyRequest",
+      "ticket": "09",
+      "action": "key.approve",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "operation_id": "issueApprovedProjectKey",
+      "ticket": "09",
+      "action": "requester",
+      "success_status": 201
+    },
+    {
+      "route": "GET /v1/admin/key-reviews",
+      "operation_id": "listConsumerKeyReviews",
+      "ticket": "12",
+      "action": "key.review or audit.read",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest",
+      "operation_id": "attestConsumerKeyReview",
+      "ticket": "12",
+      "action": "key.review",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/security/leaked-tokens",
+      "operation_id": "reportLeakedProjectKey",
+      "ticket": "10",
+      "action": "key.leak.report",
+      "success_status": 200
+    },
+    {
+      "route": "GET /v1/admin/governance-settings",
+      "operation_id": "getConsumerGovernanceSettings",
+      "ticket": "05",
+      "action": "settings.read",
+      "success_status": 200
+    },
+    {
+      "route": "PUT /v1/admin/governance-settings",
+      "operation_id": "putConsumerGovernanceSettings",
+      "ticket": "05",
+      "action": "governance.settings.write",
+      "success_status": 200
+    },
+    {
+      "route": "PUT /v1/admin/event-subscriptions/{id}",
+      "operation_id": "putConsumerEventSubscription",
+      "ticket": "08",
+      "action": "event.subscription.write",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/event-subscriptions/{id}/rotate-secret",
+      "operation_id": "rotateConsumerEventSecret",
+      "ticket": "08",
+      "action": "event.subscription.write",
+      "success_status": 200
+    },
+    {
+      "route": "GET /v1/admin/event-subscriptions/{id}/deliveries",
+      "operation_id": "listConsumerEventDeliveries",
+      "ticket": "08",
+      "action": "event.subscription.write",
+      "success_status": 200
+    },
+    {
+      "route": "POST /v1/admin/event-deliveries/{id}/redeliver",
+      "operation_id": "redeliverConsumerEvent",
+      "ticket": "08",
+      "action": "event.subscription.write",
+      "success_status": 202
+    },
+    {
+      "route": "PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
+      "operation_id": "putConsumerKeyCostAlert",
+      "ticket": "15",
+      "action": "budget.write",
+      "success_status": 200
+    },
+    {
+      "route": "DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
+      "operation_id": "deleteConsumerKeyCostAlert",
+      "ticket": "15",
+      "action": "budget.write",
+      "success_status": 204
+    }
+  ],
+  "errors": [
+    {
+      "case": "overlap-exceeds-limit",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
+      "status": 400,
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid request"
+      }
+    },
+    {
+      "case": "metadata-required-date",
+      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "status": 400,
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid request"
+      }
+    },
+    {
+      "case": "non-prod-expiry-exceeds-limit",
+      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "status": 400,
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid request"
+      }
+    },
+    {
+      "case": "limits-exceed-project",
+      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "status": 400,
+      "error": {
+        "code": "invalid_request",
+        "message": "Invalid request"
+      }
+    },
+    {
+      "case": "archived-project-key-revoked",
+      "route": "POST /v1/tasks",
+      "status": 401,
+      "error": {
+        "code": "unauthenticated",
+        "message": "Authentication required"
+      }
+    },
+    {
+      "case": "key-suspended",
+      "route": "POST /v1/tasks",
+      "status": 401,
+      "error": {
+        "code": "credential_suspended",
+        "message": "Credential is suspended"
+      }
+    },
+    {
+      "case": "project-suspended-task",
+      "route": "POST /v1/tasks",
+      "status": 403,
+      "error": {
+        "code": "project_suspended",
+        "message": "Project is suspended"
+      }
+    },
+    {
+      "case": "project-suspended-lease",
+      "route": "POST /v1/resources/leases",
+      "status": 403,
+      "error": {
+        "code": "project_suspended",
+        "message": "Project is suspended"
+      }
+    },
+    {
+      "case": "leak-report-without-grant",
+      "route": "POST /v1/admin/security/leaked-tokens",
+      "status": 403,
+      "error": {
+        "code": "forbidden",
+        "message": "Operation is forbidden"
+      }
+    },
+    {
+      "case": "prod-requires-approval",
+      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "status": 403,
+      "error": {
+        "code": "approval_required",
+        "message": "Approval is required"
+      }
+    },
+    {
+      "case": "self-approval",
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve",
+      "status": 403,
+      "error": {
+        "code": "self_approval_forbidden",
+        "message": "A requester cannot decide their own request"
+      }
+    },
+    {
+      "case": "self-rejection",
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject",
+      "status": 403,
+      "error": {
+        "code": "self_approval_forbidden",
+        "message": "A requester cannot decide their own request"
+      }
+    },
+    {
+      "case": "same-user-other-lineage",
+      "route": "GET /v1/tasks/{id}",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "other-user",
+      "route": "GET /v1/tasks/{id}",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "suspend-outside-workspace",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "claim-outside-project",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/claim",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "attest-outside-project",
+      "route": "POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "costs-outside-project",
+      "route": "GET /v1/admin/costs",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "not-requester",
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "duplicate-issue",
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "status": 409,
+      "error": {
+        "code": "invalid_state",
+        "message": "Operation is invalid in the current state"
+      }
+    },
+    {
+      "case": "duplicate-rotation",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
+      "status": 409,
+      "error": {
+        "code": "invalid_state",
+        "message": "Operation is invalid in the current state"
+      }
+    },
+    {
+      "case": "resume-handover-overdue",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/resume",
+      "status": 409,
+      "error": {
+        "code": "invalid_state",
+        "message": "Operation is invalid in the current state"
+      }
+    },
+    {
+      "case": "restore-archived-project",
+      "route": "PUT /v1/admin/projects/{project_id}/status",
+      "status": 409,
+      "error": {
+        "code": "invalid_state",
+        "message": "Operation is invalid in the current state"
+      }
+    },
+    {
+      "case": "rotate-incomplete-metadata",
+      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
+      "status": 409,
+      "error": {
+        "code": "metadata_required",
+        "message": "Credential metadata is required"
+      }
+    },
+    {
+      "case": "rps-exhausted",
+      "route": "POST /v1/tasks",
+      "status": 429,
+      "error": {
+        "code": "rate_limited",
+        "message": "Request rate limit exceeded"
+      },
+      "headers": {
+        "Retry-After": "2"
+      }
+    }
+  ],
+  "keys": [
+    {
+      "id": "key-sample",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-sample-root",
+      "supersedes_key_id": "key-sample-root",
+      "revoke_after": null,
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "metadata_complete": true,
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 8,
+      "max_concurrency": 2
+    },
+    {
+      "id": "key-sample",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-sample-root",
+      "supersedes_key_id": "key-sample-root",
+      "revoke_after": null,
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "metadata_complete": true,
+      "status": "suspended",
+      "suspended_reason": "idle",
+      "handover_state": "suspended_pending",
+      "rate_limit_rps": 8,
+      "max_concurrency": 2
+    },
+    {
+      "id": "key-sample",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2026-12-09T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-sample-root",
+      "supersedes_key_id": "key-sample-root",
+      "revoke_after": null,
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "metadata_complete": true,
+      "status": "expired",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 8,
+      "max_concurrency": 2
+    },
+    {
+      "id": "key-sample",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": "2026-12-09T00:00:00Z",
+      "last_used_at": null,
+      "lineage_id": "key-sample-root",
+      "supersedes_key_id": "key-sample-root",
+      "revoke_after": null,
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "metadata_complete": true,
+      "status": "revoked",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 8,
+      "max_concurrency": 2
+    },
+    {
+      "id": "key-legacy",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-legacy",
+      "supersedes_key_id": null,
+      "revoke_after": null,
+      "environment": null,
+      "owner_actor_id": null,
+      "owning_team": null,
+      "description": null,
+      "metadata_complete": false,
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 0,
+      "max_concurrency": 0
+    }
+  ],
+  "key_requests": [
+    {
+      "id": "request-sample",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "name": "Reports",
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "expires_at": null,
+      "replaces_lineage_id": null,
+      "status": "pending",
+      "requested_by": "oidc:reporter",
+      "decided_by": null,
+      "decided_at": null,
+      "reason": null,
+      "request_expires_at": "2026-12-15T00:00:00Z",
+      "key_id": null
+    },
+    {
+      "id": "request-sample",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "name": "Reports",
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "expires_at": null,
+      "replaces_lineage_id": null,
+      "status": "approved",
+      "requested_by": "oidc:reporter",
+      "decided_by": "oidc:approver",
+      "decided_at": "2026-12-10T00:00:00Z",
+      "reason": null,
+      "request_expires_at": "2026-12-17T00:00:00Z",
+      "key_id": null
+    },
+    {
+      "id": "request-sample",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "name": "Reports",
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "expires_at": null,
+      "replaces_lineage_id": null,
+      "status": "rejected",
+      "requested_by": "oidc:reporter",
+      "decided_by": "oidc:approver",
+      "decided_at": "2026-12-10T00:00:00Z",
+      "reason": "Purpose requires clarification",
+      "request_expires_at": "2026-12-15T00:00:00Z",
+      "key_id": null
+    },
+    {
+      "id": "request-sample",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "name": "Reports",
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "expires_at": null,
+      "replaces_lineage_id": null,
+      "status": "expired",
+      "requested_by": "oidc:reporter",
+      "decided_by": null,
+      "decided_at": null,
+      "reason": null,
+      "request_expires_at": "2026-12-15T00:00:00Z",
+      "key_id": null
+    },
+    {
+      "id": "request-sample",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "name": "Reports",
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary",
+      "expires_at": null,
+      "replaces_lineage_id": null,
+      "status": "issued",
+      "requested_by": "oidc:reporter",
+      "decided_by": "oidc:approver",
+      "decided_at": "2026-12-10T00:00:00Z",
+      "reason": null,
+      "request_expires_at": "2026-12-17T00:00:00Z",
+      "key_id": "key-sample"
+    }
+  ],
+  "project_statuses": [
+    {
+      "status": "active",
+      "status_reason": null,
+      "status_changed_at": null
+    },
+    {
+      "status": "suspended",
+      "status_reason": "Maintenance",
+      "status_changed_at": "2026-12-08T00:00:00Z"
+    },
+    {
+      "status": "archived",
+      "status_reason": "Project ended",
+      "status_changed_at": "2026-12-08T00:00:00Z"
+    }
+  ],
+  "leak_reports": [
+    {
+      "matched": false
+    },
+    {
+      "matched": true,
+      "key_id": "key-sample",
+      "project_id": "sample-project"
+    }
+  ],
+  "cost_entries": [
+    {
+      "key_id": "key-sample",
+      "key_lineage_id": "key-sample-root"
+    },
+    {
+      "key_id": null,
+      "key_lineage_id": null
+    }
+  ],
+  "queue_reason": "key_concurrency_exhausted",
+  "settings": {
+    "non_prod_max_days": 30,
+    "rotation_overlap_default_days": 14,
+    "rotation_overlap_max_days": 90,
+    "legacy_expiry_backfill_days": 90,
+    "request_ttl_days": 7,
+    "handover_suspend_days": 14,
+    "handover_revoke_days": 30,
+    "review_prod_days": 90,
+    "review_non_prod_days": 180,
+    "review_grace_days": 14,
+    "idle_prod_notify_days": 90,
+    "idle_prod_suspend_days": 120,
+    "idle_non_prod_notify_days": 30,
+    "idle_non_prod_suspend_days": 45,
+    "metadata_required_from": null
+  }
+}

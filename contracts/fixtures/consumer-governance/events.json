@@ -1,0 +1,310 @@
+{
+  "contract": "consumer-events-v1",
+  "events": [
+    {
+      "id": "evt-budget-warning",
+      "type": "budget.warning",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [],
+      "subject": {
+        "kind": "project",
+        "id": "sample-project"
+      },
+      "data": {
+        "currency": "TWD",
+        "period_start": "2026-12-08T00:00:00Z",
+        "estimated_micros": "1200",
+        "limit_micros": "1500"
+      }
+    },
+    {
+      "id": "evt-budget-exhausted",
+      "type": "budget.exhausted",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [],
+      "subject": {
+        "kind": "project",
+        "id": "sample-project"
+      },
+      "data": {
+        "currency": "TWD",
+        "period_start": "2026-12-08T00:00:00Z",
+        "estimated_micros": "1200",
+        "limit_micros": "1200"
+      }
+    },
+    {
+      "id": "evt-key-cost_warning",
+      "type": "key.cost_warning",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "currency": "TWD",
+        "period_start": "2026-12-08T00:00:00Z",
+        "estimated_micros": "1200",
+        "warning_micros": "1000"
+      }
+    },
+    {
+      "id": "evt-key-expiring",
+      "type": "key.expiring",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "expires_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "evt-key-idle",
+      "type": "key.idle",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "last_used_at": null,
+        "suspend_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "evt-suspension",
+      "type": "key.suspended",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "reason_code": "idle"
+      }
+    },
+    {
+      "id": "evt-key-resumed",
+      "type": "key.resumed",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "reason_code": "operator_resumed"
+      }
+    },
+    {
+      "id": "evt-key-revoked",
+      "type": "key.revoked",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "reason_code": "revoked"
+      }
+    },
+    {
+      "id": "evt-key-rotation_completed",
+      "type": "key.rotation_completed",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "successor_key_id": "key-sample-next"
+      }
+    },
+    {
+      "id": "evt-key-leaked",
+      "type": "key.leaked",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "source": "synthetic-scan"
+      }
+    },
+    {
+      "id": "evt-key-pending_approval",
+      "type": "key.pending_approval",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key_request",
+        "id": "request-sample"
+      },
+      "data": {
+        "request_id": "request-sample",
+        "status": "pending"
+      }
+    },
+    {
+      "id": "evt-key-request_decided",
+      "type": "key.request_decided",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key_request",
+        "id": "request-sample"
+      },
+      "data": {
+        "request_id": "request-sample",
+        "status": "approved"
+      }
+    },
+    {
+      "id": "evt-key-handover_pending",
+      "type": "key.handover_pending",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key",
+        "id": "key-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "previous_owner_actor_id": "oidc:reporter",
+        "due_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "evt-review-due",
+      "type": "review.due",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key_review",
+        "id": "review-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "review_id": "review-sample",
+        "due_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "evt-review-overdue",
+      "type": "review.overdue",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [
+        "reports"
+      ],
+      "subject": {
+        "kind": "key_review",
+        "id": "review-sample",
+        "lineage_id": "key-sample-root"
+      },
+      "data": {
+        "review_id": "review-sample",
+        "due_at": "2027-01-01T00:00:00Z"
+      }
+    },
+    {
+      "id": "evt-project-status_changed",
+      "type": "project.status_changed",
+      "version": 1,
+      "occurred_at": "2026-12-08T00:00:00Z",
+      "project_id": "sample-project",
+      "workspace_ids": [],
+      "subject": {
+        "kind": "project",
+        "id": "sample-project"
+      },
+      "data": {
+        "status": "suspended",
+        "reason": "Maintenance"
+      }
+    }
+  ],
+  "verification": {
+    "event_id": "evt-suspension",
+    "timestamp": 1796688000,
+    "signing_key_labels": [
+      "consumer-event-fixture-current",
+      "consumer-event-fixture-previous"
+    ],
+    "signatures": [
+      "v1=ee88ce3c8170e717b8b05d2e25a856484635cfa9a053789a057183116fdedbc1",
+      "v1=3e38b79ff0b3b77d024781c9230922fa89d9bcfe02e9ffc660d7a2d09453a82b"
+    ]
+  }
+}

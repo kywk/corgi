@@ -22,7 +22,7 @@ type principal struct {
 	Identity
 	AdminIdentity
 	workbenchAssignments []workbenchAssignment
-	keyID                string
+	keyID                string // Gateway-authenticated Project key ID, empty for host identities.
 	nodeID               string
 	credentialID         string
 	sessionHash          []byte
