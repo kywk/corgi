@@ -16,7 +16,7 @@ const (
 	rudyChatWorkspace    = "workspace_grant"
 )
 
-var errRudyChatConnection = &apiError{409, "rudy_chat_connection_unavailable", "Select an available OpenAI-compatible Provider and model"}
+var errRudyChatConnection = &apiError{409, "rudy_chat_connection_unavailable", "Select an available inference Provider and model"}
 
 type rudyChatRoute struct {
 	ProviderModelRef
@@ -37,9 +37,9 @@ type rudyChatSettings struct {
 }
 
 type rudyChatConnection struct {
-	endpoint, credential string
-	version              int64
-	digest               []byte
+	dispatch modelDispatch
+	version  int64
+	digest   []byte
 }
 
 func (op *operation) rudyChatRouting() (rudyChatRouting, error) {
@@ -54,16 +54,38 @@ func (op *operation) rudyChatRouting() (rudyChatRouting, error) {
 func (op *operation) rudyChatConnection(ref ProviderModelRef) (rudyChatConnection, error) {
 	var conn rudyChatConnection
 	var secret []byte
-	err := op.row(`SELECT p.endpoint,p.credential,p.version,sha256(convert_to(p.endpoint,'UTF8') || sha256(p.credential))
+	var mode string
+	dispatch := &conn.dispatch
+	err := op.row(`SELECT p.endpoint,p.credential,p.version,sha256(convert_to(p.endpoint,'UTF8') || sha256(p.credential)),
+		p.kind,p.connection_mode,COALESCE(p.manager_revision,0)
 		FROM gateway_workbench_providers p JOIN gateway_workbench_provider_models m ON p.id=m.provider_id
 		JOIN gateway_workbench_provider_availability a ON p.id=a.provider_id
-		WHERE p.id=$1 AND m.model_id=$2 AND m.enabled AND m.present AND p.kind=$3 AND p.connection_mode=$4
-		AND (a.available_until IS NULL OR a.available_until>$5)`, ref.ProviderID, ref.ModelID, providerOpenAI, providerInbound, op.now).
-		Scan(&conn.endpoint, &secret, &conn.version, &conn.digest)
+		WHERE p.id=$1 AND m.model_id=$2 AND m.enabled AND m.present
+		AND (a.available_until IS NULL OR a.available_until>$3)`, ref.ProviderID, ref.ModelID, op.now).
+		Scan(&dispatch.endpoint, &secret, &conn.version, &conn.digest, &dispatch.providerKind, &mode, &dispatch.managerRevision)
 	if err != nil {
 		return conn, missing(err)
 	}
-	conn.credential, err = op.gateway.openCredential(providerCredentialScope, ref.ProviderID, secret)
+	dispatch.providerID = ref.ProviderID
+	switch {
+	case dispatch.providerKind == providerOpenAI && mode == providerInbound:
+		dispatch.endpoint += "/chat/completions"
+	case dispatch.providerKind == providerManager && dispatch.managerRevision > 0:
+		dispatch.providerOutbound = mode == providerOutbound
+		// Keep the existing OpenAI digest (including first-Gateway evidence).
+		// Manager evidence also identifies the catalog revision and transport.
+		conn.digest = jsonHash(struct {
+			Mode       string
+			Revision   int64
+			Connection []byte
+		}{mode, dispatch.managerRevision, conn.digest})
+	default:
+		return conn, errNotFound
+	}
+	if dispatch.providerOutbound {
+		return conn, nil
+	}
+	dispatch.credential, err = op.gateway.openCredential(providerCredentialScope, ref.ProviderID, secret)
 	if err != nil {
 		return conn, errRudyChatConnection
 	}
@@ -353,6 +375,7 @@ func (op *operation) prepareRudyChatCheck(dispatch *rudyVerificationDispatch) (r
 		return reply{}, err
 	}
 	op.event.RequestID, op.event.ResourceID, op.event.Revision = id, body.ProviderID+"/"+body.ModelID, conn.version
-	*dispatch = rudyVerificationDispatch{id: id, endpoint: conn.endpoint, credential: conn.credential, model: body.ModelID}
+	conn.dispatch.attemptID, conn.dispatch.key.RequestID = id, "verify"
+	*dispatch = rudyVerificationDispatch{id: id, model: body.ModelID, modelDispatch: conn.dispatch}
 	return reply{}, nil
 }

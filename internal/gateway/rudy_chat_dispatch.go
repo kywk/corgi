@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
-	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 const rudyChatSystemPrompt = `You are Rudy, the Corgi workbench assistant. Answer in Traditional Chinese (Taiwan).
@@ -47,11 +46,6 @@ func (op *operation) checkRudyChatCredentials(settings rudyChatRouting, text str
 	return rows.Err()
 }
 
-type rudyChatDispatch struct {
-	conn rudyChatConnection
-	wire []byte
-}
-
 type rudyChatMessage struct {
 	Role    string `json:"role"`
 	Content string `json:"content"`
@@ -61,7 +55,7 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 	work.Status, work.reason = "guidance", "support_unavailable"
 	for i, route := range settings.Routes {
 		attempt := rudyChatAttempt{ProviderModelRef: route.ProviderModelRef, Position: i + 1, Status: "skipped", UsageStatus: "not_sent"}
-		var dispatch rudyChatDispatch
+		var dispatch modelDispatch
 		var changed bool
 		_, err := g.execute(r, adminSession, "rudy.chat.route", func(op *operation) (reply, error) {
 			op.event.RequestID, op.event.ResourceID, op.event.Revision = work.WorkID, route.ProviderID+"/"+route.ModelID, settings.Version
@@ -83,11 +77,11 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 			work.reason = "routing_changed"
 			return
 		}
-		if dispatch.wire == nil {
+		if dispatch.body == nil {
 			work.Attempts = append(work.Attempts, attempt)
 			continue
 		}
-		attempt, answer := g.invokeRudyChat(r.Context(), dispatch, attempt)
+		attempt, answer := g.invokeRudyChat(r.Context(), &dispatch, attempt)
 		work.Attempts = append(work.Attempts, attempt)
 		if attempt.Status == "succeeded" {
 			work.Status, work.reason, work.private.Answer = "answered", "", answer
@@ -101,7 +95,7 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 }
 
 func (op *operation) prepareRudyChatDispatch(work *storedRudyChatTurn, attempt *rudyChatAttempt, route rudyChatRoute,
-	dispatch *rudyChatDispatch, changed *bool) error {
+	dispatch *modelDispatch, changed *bool) error {
 	if !op.namedReleaseActor() || work.actor != op.actor.Actor.ID {
 		return errForbidden
 	}
@@ -137,14 +131,15 @@ func (op *operation) prepareRudyChatDispatch(work *storedRudyChatTurn, attempt *
 		if err != nil {
 			return err
 		}
-		wire, reason, err := rudyChatPrompt(work, refs, conn, route.ModelID)
+		wire, reason, err := rudyChatPrompt(work, refs, conn.dispatch.credential, route.ModelID)
 		if err != nil {
 			return err
 		}
 		attempt.ReasonCode = reason
 		if reason == "" {
 			attempt.Status, attempt.UsageStatus, attempt.AccountedTokens = "running", "reserved", rudyChatCallLimit
-			*dispatch = rudyChatDispatch{conn: conn, wire: wire}
+			*dispatch = conn.dispatch
+			dispatch.body, dispatch.attemptID, dispatch.key.RequestID = wire, work.WorkID, strconv.Itoa(attempt.Position)
 			work.private.References = refs
 		}
 	}
@@ -161,7 +156,7 @@ func (op *operation) saveRudyChatAttempts(id string, attempts []rudyChatAttempt)
 	return err
 }
 
-func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, conn rudyChatConnection, model string) ([]byte, string, error) {
+func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, credential, model string) ([]byte, string, error) {
 	// Keep the user question and typed Gateway evidence in an untrusted data message.
 	input, err := json.Marshal(struct {
 		Scope      workbenchScope     `json:"scope"`
@@ -174,7 +169,7 @@ func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, conn rudy
 	if len(input)+len(rudyChatSystemPrompt)+64 > rudyChatInputLimit {
 		return nil, "context_limit_exceeded", nil
 	}
-	if echoesCredential(string(input), conn.credential) {
+	if credential != "" && echoesCredential(string(input), credential) {
 		return nil, "data_policy_denied", nil
 	}
 	wire, err := json.Marshal(struct {
@@ -187,32 +182,17 @@ func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, conn rudy
 	return wire, "", err
 }
 
-func (g *Gateway) invokeRudyChat(ctx context.Context, dispatch rudyChatDispatch, attempt rudyChatAttempt) (rudyChatAttempt, string) {
-	ctx, cancel := context.WithTimeout(ctx, min(g.callTimeout(), rudyVerificationTimeout))
-	defer cancel()
+func (g *Gateway) invokeRudyChat(ctx context.Context, dispatch *modelDispatch, attempt rudyChatAttempt) (rudyChatAttempt, string) {
 	attempt.Status, attempt.UsageStatus = "failed", "unknown"
-	resp, fault := modelmeter.PostProvider(ctx, g.modelHTTP, dispatch.conn.endpoint+"/chat/completions", dispatch.conn.credential, dispatch.wire)
-	if fault != "" {
-		attempt.ReasonCode = fault
-		if modelmeter.BeforeSend(fault) {
+	result := g.invokeRudyModel(ctx, dispatch)
+	if result.reason != "" {
+		attempt.ReasonCode = result.reason
+		if result.notSent {
 			attempt.UsageStatus, attempt.AccountedTokens = "not_sent", 0
 		}
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			attempt.ReasonCode = "provider_timeout"
-		}
 		return attempt, ""
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, requestLimit+1))
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		attempt.ReasonCode = "provider_timeout"
-		return attempt, ""
-	}
-	if err != nil || len(raw) > requestLimit {
-		attempt.ReasonCode = "provider_response_invalid"
-		return attempt, ""
-	}
-	return observeRudyChat(raw, dispatch.conn.credential, resp.StatusCode, attempt)
+	return observeRudyChat(result.body, dispatch.credential, result.status, attempt)
 }
 
 func observeRudyChat(raw []byte, credential string, status int, attempt rudyChatAttempt) (rudyChatAttempt, string) {

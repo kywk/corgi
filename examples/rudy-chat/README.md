@@ -1,6 +1,8 @@
 # 範例：Rudy 線上客服與模型備援
 
-以具名平台管理者登入工作台。從「Rudy」頁接入首個 Gateway，或在「客服模型與備援」實測已同步的 OpenAI 相容 Provider 與模型。將通過實測的模型依序加入客服選路，選擇允許的資料範圍後具名儲存。Workspace 要使用受核准的客服模型，還須設定當前 Provider grant。[首個 Gateway 接入](../rudy-gateway/README.md) · [Provider 契約](../../contracts/workbench-providers-v1.md)
+以具名平台管理者登入工作台。從「Rudy」頁接入首個 OpenAI 相容 Gateway，或在「客服模型與備援」輸入已接入的 Provider ID 與模型 ID 來實測。將通過實測的模型依序加入客服選路，選擇允許的資料範圍後具名儲存。Workspace 要使用受核准的客服模型，還須設定當前 Provider grant。 [首個 Gateway 接入](../rudy-gateway/README.md) · [Provider 契約](../../contracts/workbench-providers-v1.md)
+
+使用 `mcp_manager` 時，inbound Provider 設定 MCP URL 與專用憑證後同步清冊。outbound Provider 先核發憑證，待推論供應服務開啟 session 並回報清冊，再到客服設定實測。清冊 revision 更新後，從同一客服設定重新實測並套用新證據。 [MCP Manager 與 outbound session](../../contracts/workbench-providers-v1.md#mcp-manager-協定)
 
 1. 在試跑結果、模型或任務頁開啟 Rudy，確認來源頁及作用範圍。
 2. 核對平台客服配額、預估用量與硬上限，輸入問題後送出。

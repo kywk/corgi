@@ -423,10 +423,13 @@ func (g *Gateway) startProviderCall(ctx context.Context, d *modelDispatch) (stri
 		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_provider_sessions s
 			JOIN gateway_workbench_providers p ON p.id=s.provider_id
 			WHERE s.provider_id=$1 AND s.closed_at IS NULL AND p.enabled AND p.connection_mode='outbound'
-			AND p.catalog_verified AND p.available_until>$2)`, d.providerID, op.now).Scan(&available); err != nil {
+			AND p.catalog_verified AND p.available_until>$2 AND s.revision=$3)`, d.providerID, op.now, d.managerRevision).Scan(&available); err != nil {
 			return err
 		}
-		deadline := op.now.Add(op.gateway.modelCallTimeout)
+		deadline := op.now.Add(op.gateway.callTimeout())
+		if callerDeadline, ok := ctx.Deadline(); ok && callerDeadline.Before(deadline) {
+			deadline = callerDeadline
+		}
 		state, finished, request := callQueued, any(nil), any(sealed)
 		reason := ""
 		if !available {
@@ -460,7 +463,7 @@ func (g *Gateway) waitProviderCall(ctx context.Context, callID string) providerC
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	for {
-		call, err := g.readCall(context.WithoutCancel(ctx), callID)
+		call, err := g.readCall(ctx, callID)
 		if err == nil && call.terminal() {
 			return g.collectCall(call)
 		}

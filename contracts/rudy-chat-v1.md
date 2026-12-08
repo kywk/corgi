@@ -26,7 +26,7 @@
 
 ## 客服模型設定
 
-全域 `provider.settings.write` 可讀設定，實測和確認套用需要具名管理者。在已同步且啟用的傳入型 OpenAI 相容連線選擇模型。首個 Gateway 通過實測並具名啟用時，可建立初始主要模型。已存在的選路按其具名確認版本生效。
+全域 `provider.settings.write` 可讀設定，實測和確認套用需要具名管理者。客服可選擇已啟用且清冊已確認的 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider。首個 Gateway 的接入流程使用 OpenAI 相容端點，通過實測並具名啟用時可建立初始主要模型。已存在的選路按其具名確認版本生效。 [Provider 契約](workbench-providers-v1.md)
 
 | 方法 | 請求與結果 |
 | --- | --- |
@@ -34,7 +34,9 @@
 | `POST /settings/verifications` | `Idempotency-Key`、`provider_id`、`model_id`、`hard_limit_tokens`，選填 `accept_unknown_usage`。沿用 128 Token 平台驗證方案，向指定模型送出固定測試文字。`201` 回新紀錄，同鍵重送時依狀態回 `200`／`202`。 |
 | `PUT /settings` | `expected_version`、`confirmed:true`、由主要到備援排序的 `routes`。每筆帶 `provider_id`、`model_id`、`verification_work_id`、`data_policy`。回傳生效的 `version` 和 `routes`。 |
 
-最多三個不同的模型配對，空陣列會啟用固定導引。實測證據綁定精確的模型配對、端點及憑證；變更端點或憑證後要重新同步並實測。正式選路版本保留確認者及時間。每次主要或備援派送都重新檢查設定版本、實測證據、Provider 可用性及 Workspace grant。`platform_only` 限全平台提問。`workspace_grant` 另允許當前已獲該 Provider 使用權的 Workspace。客服使用平台配額，Project 的模型別名由既有任務調度判定。指定模型實測始終針對該目標送出一次請求。[首個 Gateway 契約](rudy-gateway-v1.md) · [Provider 授權](workbench-providers-v1.md)
+最多三個不同的模型配對，空陣列會啟用固定導引。實測證據綁定精確的模型配對與連線。傳入型連線變更端點或憑證後須重新同步與實測。MCP Manager 的證據另綁定連線模式與清冊 revision，revision 變更後須重驗。outbound Provider 以經驗證的 session 聯絡 Gateway，同一 Provider 以相同 revision 重連時可繼續使用原證據。正式選路版本保留確認者及時間。每次主要或備援派送都重新檢查設定版本、實測證據、Provider 可用性及 Workspace grant。`platform_only` 限全平台提問。`workspace_grant` 另允許當前已獲該 Provider 使用權的 Workspace。客服使用平台配額，Project 的模型別名由既有任務調度判定。指定模型實測始終針對該模型。 [首個 Gateway 契約](rudy-gateway-v1.md) · [Provider 授權](workbench-providers-v1.md)
+
+inbound MCP Manager 使用 `corgi/models/chat`。outbound Provider 透過既有 session 接受 offer 並提交結果，適用客服的單次期限。確認未送達時用量為 `not_sent`，接受後逾時或失聯但沒有結果時保留 `unknown` 及該次 Token 上限。同一實測或問答的重送沿用原收據。外部 Worker／Manager 節點的 `worker_pools` 供任務派工使用，節點契約沒有可供客服直接調用的模型推論入口。 [節點 session 契約](node-sessions-v1.md#推論供應反向呼叫)
 
 ## 私人對話接線
 

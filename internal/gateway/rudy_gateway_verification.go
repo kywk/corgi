@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -136,10 +135,8 @@ func getRudyVerification(op *operation) (reply, error) {
 }
 
 type rudyVerificationDispatch struct {
-	id         string
-	endpoint   string
-	credential string
-	model      string
+	id, model string
+	modelDispatch
 }
 
 func (g *Gateway) verifyRudyGateway(r *http.Request) (reply, error) {
@@ -248,7 +245,8 @@ func prepareRudyVerification(op *operation, dispatch *rudyVerificationDispatch) 
 		op.now, op.now.Add(rudyVerificationTimeout+rudyFinishTimeout)); err != nil {
 		return reply{}, err
 	}
-	*dispatch = rudyVerificationDispatch{id: id, endpoint: draft.Endpoint, credential: credential, model: body.ModelID}
+	*dispatch = rudyVerificationDispatch{id: id, model: body.ModelID,
+		modelDispatch: modelDispatch{endpoint: draft.Endpoint + "/chat/completions", credential: credential}}
 	op.event.ResourceID, op.event.RequestID, op.event.DraftID, op.event.DraftVersion = draft.ProviderID, id, draft.ID, draft.Version
 	return reply{}, nil
 }
@@ -260,35 +258,20 @@ type rudyVerificationResult struct {
 }
 
 func (g *Gateway) invokeRudyVerification(ctx context.Context, dispatch rudyVerificationDispatch) rudyVerificationResult {
-	ctx, cancel := context.WithTimeout(ctx, min(g.callTimeout(), rudyVerificationTimeout))
-	defer cancel()
-	wire, _ := json.Marshal(map[string]any{
+	dispatch.body, _ = json.Marshal(map[string]any{
 		"model": dispatch.model, "max_tokens": rudyVerificationOutput, "n": 1, "stream": false,
 		"messages": []map[string]string{{"role": "user", "content": rudyVerificationPrompt}},
 	})
 	result := rudyVerificationResult{status: "failed", usageStatus: "unknown", accounted: rudyVerificationLimit}
-	resp, fault := modelmeter.PostProvider(ctx, g.modelHTTP, dispatch.endpoint+"/chat/completions", dispatch.credential, wire)
-	if fault != "" {
-		result.reason = fault
-		if ctx.Err() == context.DeadlineExceeded {
-			result.reason = "provider_timeout"
-		}
-		if modelmeter.BeforeSend(fault) {
+	response := g.invokeRudyModel(ctx, &dispatch.modelDispatch)
+	if response.reason != "" {
+		result.reason = response.reason
+		if response.notSent {
 			result.usageStatus, result.accounted = "not_sent", 0
 		}
 		return result
 	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, requestLimit+1))
-	if ctx.Err() == context.DeadlineExceeded {
-		result.reason = "provider_timeout"
-		return result
-	}
-	if err != nil || len(raw) > requestLimit {
-		result.reason = "provider_response_invalid"
-		return result
-	}
-	return observeRudyVerification(raw, dispatch, resp.StatusCode, result)
+	return observeRudyVerification(response.body, dispatch, response.status, result)
 }
 
 func observeRudyVerification(raw []byte, dispatch rudyVerificationDispatch, status int, result rudyVerificationResult) rudyVerificationResult {

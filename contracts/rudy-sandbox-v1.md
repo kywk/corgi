@@ -43,7 +43,13 @@
 | `POST /runs/{run_id}/ticket` | `claim_id`、`case_id` | `200` 回 `status` 及已查證時的 `ticket_id`。Gateway 重播模型收據確認原案例已呼叫核准的工具。操作進行中回 `409 sandbox_ticket_busy`，缺少有效工具呼叫回 `409 sandbox_ticket_not_called`。 |
 | `POST /runs/{run_id}/finish` | `claim_id`、已驗證掛載時附 `loaded_text_sha256` | `200` 回 `run_id`。Worker 釋放記憶體中的暫時執行資料後送出；Gateway 依實際寫入的模型收據獨立計算斷言。 |
 
-逐輪摘要以共用 `rudysandbox.RequestDigest` 計算。Gateway 重播先前模型回應、固定替身回覆與已保存的工單工具收據，核對當輪摘要後才送出模型請求。相同工作、案例與回合的相同摘要會沿用收據，處理中回 `409 model_request_pending`，摘要不同回 `409 idempotency_conflict`。未知的模型結果保留費用預留。Worker 在程序記憶體中處理文字、合成輸入與工具收據。此版模型入口支援 Project 的直接 HTTP 綁定與已獲 Workspace 授權的 inbound OpenAI 相容 Provider。
+逐輪摘要以共用 `rudysandbox.RequestDigest` 計算。Gateway 重播先前模型回應、固定替身回覆與已保存的工單工具收據，核對當輪摘要後才送出模型請求。相同工作、案例與回合的相同摘要會沿用收據，處理中回 `409 model_request_pending`，摘要不同回 `409 idempotency_conflict`。未知的模型結果保留費用預留。Worker 在程序記憶體中處理文字、合成輸入與工具收據。
+
+## 模型上游
+
+Sandbox 可使用 Project 的直接 HTTP 模型綁定，或使用指向 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的 Project 模型別名。使用別名時，Gateway 逐次核對 Project 模型政策、Workspace 範圍對應及現行 Provider grant。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型別名](workbench-providers-v1.md)
+
+Gateway 使用既有 `corgi/models/chat` 或 outbound session 送出每輪請求。每輪最多 20 秒，並受試跑剩餘期限與 Gateway 模型呼叫期限限制。outbound 請求將該輪的截止時間交給供應服務。確認未送達的回合釋放該輪費用，接受後逾時或失聯且結果不明的回合保留該輪預留。外部 Worker／Manager 節點申報的 `worker_pools` 僅供任務派工，現有節點契約沒有供 Sandbox 直接調用的模型推論入口。 [節點 session 契約](node-sessions-v1.md#推論供應反向呼叫)
 
 ## 測試站轉接服務
 
