@@ -73,6 +73,7 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 	peer, other := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
 	old := f.key("alpha", RoleProject, "qa")
 	path := rotationKeysPath + "/" + old.Key.ID
+	f.backfillKeyForRotation(path)
 	next := unpack[issuedKey](t, rotationRequest(f, 201, "POST", path+"/rotate", testAdmin, map[string]int{"overlap_days": 1}))
 	if next.Key.ID == old.Key.ID || next.Key.SupersedesKeyID == nil || *next.Key.SupersedesKeyID != old.Key.ID ||
 		next.Key.LineageID != old.Key.LineageID || next.Key.Role != old.Key.Role || next.Key.RevokeAfter != nil ||
@@ -179,6 +180,7 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 	}
 	old := f.key("alpha", RoleProject, "qa")
 	path := rotationKeysPath + "/" + old.Key.ID + "/rotate"
+	f.backfillKeyForRotation(rotationKeysPath + "/" + old.Key.ID)
 	assertFrozenError := func(name string, body any) {
 		t.Helper()
 		for _, want := range frozen.Errors {
@@ -227,6 +229,7 @@ func TestPostgresKeyRotationMigration047(t *testing.T) {
 		VALUES ('legacy','alpha','Legacy','project','{qa}',$1,$2)`, tokenHash(t.Name()), start); err != nil {
 		t.Fatal(err)
 	}
+	f.backfillKeyForRotation(rotationKeysPath + "/legacy")
 	next := unpack[issuedKey](t, rotationRequest(f, 201, "POST", rotationKeysPath+"/legacy/rotate", testAdmin, nil))
 	statement, err := migrations.ReadFile("migrations/047.sql")
 	if err != nil {

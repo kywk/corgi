@@ -391,6 +391,24 @@
       "headers": {
         "Retry-After": "2"
       }
+    },
+    {
+      "case": "environment_backfill_already_set",
+      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "status": 409,
+      "error": {
+        "code": "invalid_state",
+        "message": "Resource is in an incompatible state"
+      }
+    },
+    {
+      "case": "non_prod_backfill_requires_approval_permission",
+      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "status": 403,
+      "error": {
+        "code": "forbidden",
+        "message": "Access denied"
+      }
     }
   ],
   "keys": [
@@ -501,6 +519,33 @@
       "handover_state": "none",
       "rate_limit_rps": 8,
       "max_concurrency": 2
+    },
+    {
+      "id": "key-legacy",
+      "project_id": "sample-project",
+      "name": "Reports",
+      "role": "project",
+      "purpose": "consumer",
+      "workspace_ids": [
+        "reports"
+      ],
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-legacy",
+      "supersedes_key_id": null,
+      "revoke_after": null,
+      "environment": null,
+      "owner_actor_id": null,
+      "owning_team": null,
+      "description": null,
+      "metadata_complete": false,
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 0,
+      "max_concurrency": 0
     },
     {
       "id": "key-legacy",
@@ -691,5 +736,20 @@
     "idle_non_prod_notify_days": 30,
     "idle_non_prod_suspend_days": 45,
     "metadata_required_from": null
+  },
+  "metadata_backfill": {
+    "prod": {
+      "environment": "prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Report summary"
+    },
+    "non_prod": {
+      "environment": "non_prod",
+      "owner_actor_id": "oidc:reporter",
+      "owning_team": "reporting",
+      "description": "Test reports"
+    },
+    "audit_reason_code": "environment_backfilled"
   }
 }

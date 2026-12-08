@@ -116,6 +116,14 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	request(reader, 403, "GET", "/workbench/role-assignments", nil)
 	keys := map[string]any{"name": "fixture", "workspace_ids": []string{"qa"}}
 	issued := unpack[issuedKey](t, request(workspaceAdminClient, 201, "POST", "/projects/notes-project/keys", keys))
+	metadata := loadKeyGovernanceFixture(t).Backfill.NonProd
+	updated := unpack[ProjectKey](t, request(workspaceAdminClient, 200, "PATCH", "/projects/notes-project/keys/"+issued.Key.ID, metadata))
+	if !updated.MetadataComplete {
+		t.Fatal("Workspace approver could not backfill non-production metadata")
+	}
+	globalSettings := unpack[GovernanceSettings](t, request(owner, 200, "GET", "/governance-settings", nil))
+	request(owner, 200, "PUT", "/governance-settings", globalSettings)
+	request(workspaceAdminClient, 403, "PUT", "/governance-settings", globalSettings)
 	request(workspaceAdminClient, 404, "POST", "/projects/records-project/keys", keys)
 	request(workspaceAdminClient, 404, "POST", "/projects/notes-project/keys", map[string]any{"name": "cross", "workspace_ids": []string{"qa", "unconfirmed"}})
 	request(workspaceAdminClient, 403, "POST", "/projects/notes-project/keys", map[string]any{"name": "admin", "role": RoleProjectAdmin})

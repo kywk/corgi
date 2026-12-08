@@ -57,6 +57,8 @@ type ProjectKey struct {
 
 	SupersedesKeyID *string    `json:"supersedes_key_id"`
 	RevokeAfter     *time.Time `json:"revoke_after"`
+	keyMetadata
+	keyGovernanceProjection
 }
 
 func (g *Gateway) projectRoutes() {
@@ -71,12 +73,14 @@ func (g *Gateway) projectRoutes() {
 	keyAccess := workbenchWorkspaceRoute(workbenchKeyIssue, RoleProjectAdmin)
 	g.route("GET /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "", listKeys, keyAccess)
 	g.route("POST /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "key.issue", issueKey, keyAccess)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateKey, keyAccess)
+	g.route("PATCH /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.metadata.update", updateKeyMetadata, keyAccess)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateGovernedKey, keyAccess)
 	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey, keyAccess)
 	g.keyLeakRoutes()
 	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels, workbenchProjectRoute(workbenchProviderRead, RoleProjectAdmin, workbenchSettingsRead))
 	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)
 	g.route("GET /v1/admin/audit", adminAuditRead, "", listAudit, workbenchWorkspaceRoute(workbenchAuditRead, RoleAuditor))
+	g.governanceSettingsRoutes()
 }
 
 func normalizePolicy(p *Policy) error {
@@ -437,12 +441,13 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
 	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
-		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter)
+		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
+		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)
@@ -460,7 +465,7 @@ func listKeys(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	keys, err := collect(rows, scanKey)
+	keys, err := collect(rows, op.scanKey)
 	if err == nil && op.authorize(Scope{ProjectID: p.ID}) != nil {
 		keys = slices.DeleteFunc(keys, func(key ProjectKey) bool { return op.authorizeKeyWorkspaces(key) != nil })
 	}
@@ -477,6 +482,7 @@ func issueKey(op *operation) (reply, error) {
 		Role         Role       `json:"role"`
 		WorkspaceIDs []string   `json:"workspace_ids"`
 		ExpiresAt    *time.Time `json:"expires_at"`
+		keyMetadataInput
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -498,7 +504,7 @@ func issueKey(op *operation) (reply, error) {
 	if err := op.authorizeKeyWorkspaces(key); err != nil {
 		return reply{}, err
 	}
-	return op.saveKey(p, key, body.ExpiresAt)
+	return op.issueKeyWithMetadata(p, key, body.keyMetadataInput, body.ExpiresAt)
 }
 
 func (op *operation) authorizeKeyWorkspaces(key ProjectKey) error {
@@ -522,7 +528,7 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 	if err != nil {
 		return p, ProjectKey{}, err
 	}
-	key, err := scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
+	key, err := op.scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
 		p.ID, op.request.PathValue("key_id")))
 	if err == nil {
 		err = op.authorizeKeyWorkspaces(key)
@@ -534,6 +540,9 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 }
 
 func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (reply, error) {
+	if key.SupersedesKeyID != nil && !key.keyMetadata.complete() {
+		return reply{}, &apiError{409, "metadata_required", "Credential metadata is required"}
+	}
 	if !subset(key.WorkspaceIDs, p.Limits.WorkspaceIDs) {
 		return reply{}, errPolicy
 	}
@@ -564,9 +573,11 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if err != nil {
 		return reply{}, err
 	}
-	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
-		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID, projectKeyFormatV2))
+	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format,
+		environment,owner_actor_id,owning_team,description)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID, projectKeyFormatV2,
+		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description))
 	if err != nil {
 		return reply{}, err
 	}

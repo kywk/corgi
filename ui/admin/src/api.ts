@@ -3,6 +3,7 @@ import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentRes
 import type { WorkbenchSession } from './workbench-auth';
 import type { AttemptTrace, WorkerPool } from './outbound-sessions';
 import type { ProviderModelRef } from './workbench-api';
+import type { GovernanceSettings } from './governance-settings';
 
 export interface Policy {
   workspace_ids: string[];
@@ -45,7 +46,16 @@ export interface KeyEntry {
   expires_at: string | null;
   revoked_at: string | null;
   last_used_at: string | null;
+  environment?: KeyEnvironment | null;
+  owner_actor_id?: string | null;
+  owning_team?: string | null;
+  description?: string | null;
+  metadata_complete?: boolean;
+  status?: 'active' | 'suspended' | 'expired' | 'revoked';
 }
+export type KeyEnvironment = 'prod' | 'non_prod';
+export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };
+export type KeyIssue = Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'> & KeyMetadataEdit & { environment: KeyEnvironment };
 export type AdminRole = 'platform_admin' | 'project_admin' | 'operator' | 'auditor';
 export type LoginRole = Extract<AdminRole, 'platform_admin' | 'project_admin'>;
 
@@ -458,13 +468,17 @@ export function adminResources(request: AdminRequest) {
       request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
     keys: async (id: string, signal: AbortSignal) =>
       (await request<{ keys: KeyEntry[] }>(`${projectPath(id)}/keys`, { signal })).keys,
-    issueKey: (id: string, body: Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'>) =>
+    issueKey: (id: string, body: KeyIssue) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(id)}/keys`, json('POST', body)),
+    updateKeyMetadata: (project: string, key: string, body: KeyMetadataEdit) =>
+      request<KeyEntry>(`${projectPath(project)}/keys/${pathPart(key)}`, json('PATCH', body)),
     rotateKey: (project: string, key: string, overlapDays?: number) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`,
         json('POST', { overlap_days: overlapDays })),
     revokeKey: (project: string, key: string) =>
       request<void>(`${projectPath(project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
+    governanceSettings: (signal: AbortSignal) => request<GovernanceSettings>('/governance-settings', { signal }),
+    saveGovernanceSettings: (body: GovernanceSettings) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
     models: async (id: string, signal: AbortSignal) =>
       (await request<{ models: Model[] }>(`${projectPath(id)}/models`, { signal })).models,
     saveModel: (project: string, model: string, body: ModelSettings, createOnly = false) =>

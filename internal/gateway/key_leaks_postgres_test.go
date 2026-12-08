@@ -53,6 +53,7 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	if !validProjectKeyV2(issued.Token) || !validProjectKeyV2(projectAdmin.Token) {
 		t.Fatal("issued Keys do not pass v2 validation")
 	}
+	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + issued.Key.ID)
 	rotated := unpack[issuedKey](t, ga9Exchange(f, 201, "POST", "/admin/projects/alpha/keys/"+issued.Key.ID+"/rotate", testAdmin, "", nil))
 	if !validProjectKeyV2(rotated.Token) || rotated.Key.LineageID != issued.Key.LineageID {
 		t.Fatal("rotation changed the lineage or issued an invalid v2 Key")

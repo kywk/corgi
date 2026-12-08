@@ -1,0 +1,6 @@
+{
+  "environment": "prod",
+  "owner_actor_id": "oidc:reporter",
+  "owning_team": "reporting",
+  "description": "報表服務呼叫摘要 Agent"
+}

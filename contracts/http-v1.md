@@ -352,6 +352,8 @@ G1 將仍有效且沒有期限的舊 Key 補上 `expires_at`，預設為遷移�
 
 #### 中繼資料與核發審核
 
+`PATCH /projects/{project_id}/keys/{key_id}` 可為 `environment:null` 的 Key 補登一次 `environment`。補登 `prod` 沿用 `key.issue` 與既有 Key 作用域。補登 `non_prod` 另需涵蓋該 Key 的 `key.approve`，權限不足回 403 `forbidden`。已有環境的 Key 再帶 `environment` 回 409 `invalid_state`。補登成功寫入 `environment_backfilled` 稽核。已指定的環境如需變更，依申請單流程開立新譜系。
+
 `POST /projects/{project_id}/keys` 新增 `environment`、`owner_actor_id`、`owning_team`、`description`。`environment:non_prod` 省略期限時採 `non_prod_max_days`，且不能超過該設定，預設 30 天。明確要求 `prod` 時回 403 `approval_required`。舊請求缺少中繼資料時，在強制日期前仍可核發，並帶 `Deprecation: true` 與 `Warning: 299 - "metadata_required"`，日期生效後回 400 `invalid_request`。`project_admin` Key 同樣適用中繼資料規則。
 
 | 方法與後綴 | Body／參數 | 成功回應 | 權限 |
