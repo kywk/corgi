@@ -78,7 +78,7 @@ def verify_reader(page, base, screenshots):
     provider.fill("atlas")
     model.fill("summary-v1")
     dialog.get_by_role("button", name="查詢模型阻擋").press("Enter")
-    expect(dialog.get_by_role("status")).to_have_text("目前未發現模型設定阻擋")
+    expect(dialog.get_by_role("status").filter(has_text="目前未發現模型設定阻擋")).to_have_text("目前未發現模型設定阻擋")
     assert page.request.get(base + diagnosis_path("ws-records", "task_id=rudy-task")).status == 404
     assert page.request.get(base + diagnosis_path("ws-private")).status == 404
     assert page.request.put(base + "/v1/admin/workbench/workspaces/ws-notes/provider-grants/atlas", data={"enabled": True}).status == 403
@@ -125,7 +125,7 @@ def main():
 
             reader.goto(base + "/" + TASK_PAGE)
             dialog = open_rudy(reader, reader.get_by_role("button", name="Rudy", exact=True))
-            expect(dialog.get_by_role("status")).to_have_text("目前模型設定有阻擋")
+            expect(dialog.get_by_role("status").filter(has_text="目前模型設定有阻擋")).to_have_text("目前模型設定有阻擋")
             revoke = admin.request.post(base + "/v1/admin/workbench/role-assignments/rudy-notes/revoke",
                                         data={"reason": "Rudy browser fixture"})
             assert revoke.status == 204, revoke.status

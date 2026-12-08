@@ -26,7 +26,7 @@ with sync_playwright() as playwright:
         page.get_by_role("link", name="使用企業帳號登入").click()
         expect(page.get_by_role("heading", name="Rudy · 首個 Gateway 接入")).to_be_visible()
         expect(page.get_by_text("目前沒有客服模型。", exact=False)).to_be_visible()
-        page.get_by_label("Provider ID").fill("fixture-gateway")
+        page.get_by_role("textbox", name="Provider ID", exact=True).fill("fixture-gateway")
         page.get_by_label("顯示名稱").fill("Fixture Gateway")
         page.get_by_label("Gateway API 基底 URL").fill(endpoint)
         page.get_by_role("button", name="儲存 Gateway 草稿").click()
