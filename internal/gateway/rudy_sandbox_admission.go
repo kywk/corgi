@@ -102,7 +102,8 @@ func rudySandboxIsolation(caps []string) bool {
 }
 
 func dedicatedRudySandboxWorker(n Node) bool {
-	return slices.Equal(n.Capabilities, []string{rudysandbox.Capability})
+	return slices.Equal(n.Capabilities, []string{rudysandbox.Capability}) ||
+		len(n.Capabilities) == 2 && slices.Contains(n.Capabilities, rudysandbox.Capability) && slices.Contains(n.Capabilities, rudysandbox.TicketCapability)
 }
 
 func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (string, error) {
@@ -158,6 +159,13 @@ func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, 
 		return n, p, "", err
 	}
 	reason, err := op.rudySandboxWorker(n, run.Scope, run.ID)
+	if err == nil && reason == "" && run.TestSite != nil {
+		if !slices.Contains(n.Capabilities, rudysandbox.TicketCapability) {
+			reason = "worker_test_site_unsupported"
+		} else if _, err := op.gateway.sandboxRunTestSite(run); err != nil {
+			reason = errSandboxTestSite.Code
+		}
+	}
 	return n, p, reason, err
 }
 
@@ -239,6 +247,17 @@ func startRudySandbox(op *operation, projectID string) (reply, error) {
 	if run.Status != "prepared" {
 		op.event.Action = ""
 		return op.rudySandboxReply(http.StatusAccepted, run.ID)
+	}
+	var confirmation struct {
+		ConfirmExternalWrite bool `json:"confirm_external_write"`
+	}
+	if run.TestSite != nil {
+		if err := decode(op.request, &confirmation, true); err != nil {
+			return reply{}, err
+		}
+		if !confirmation.ConfirmExternalWrite {
+			return reply{}, errSandboxWriteConfirmation
+		}
 	}
 	op.rudySandboxAudit(run)
 	op.event.Outcome = "queued"

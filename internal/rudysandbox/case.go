@@ -1,5 +1,5 @@
-// Package rudysandbox defines the deterministic text and fixture protocol shared
-// by the dedicated Worker and Gateway. It has no tool, filesystem or network adapters.
+// Package rudysandbox defines the transcript protocol shared by the dedicated
+// Worker and Gateway. Tool adapters are supplied by the caller.
 package rudysandbox
 
 import (
@@ -31,11 +31,12 @@ type Assertion struct {
 }
 
 type Case struct {
-	ID         string          `json:"case_id"`
-	Title      string          `json:"title"`
-	Input      json.RawMessage `json:"input"`
-	Fixtures   []Fixture       `json:"tool_fixtures,omitempty"`
-	Assertions []Assertion     `json:"assertions"`
+	ID           string          `json:"case_id"`
+	Title        string          `json:"title"`
+	Input        json.RawMessage `json:"input"`
+	Fixtures     []Fixture       `json:"tool_fixtures,omitempty"`
+	Assertions   []Assertion     `json:"assertions"`
+	CreateTicket bool            `json:"create_test_ticket,omitempty"`
 }
 
 type Draft struct {
@@ -77,12 +78,13 @@ type AssertionResult struct {
 }
 
 type Result struct {
-	ID         string            `json:"case_id"`
-	Title      string            `json:"title"`
-	Outcome    string            `json:"outcome"`
-	Reason     string            `json:"reason_code,omitempty"`
-	Assertions []AssertionResult `json:"assertions"`
-	UsedTools  []string          `json:"used_fixture_ids,omitempty"`
+	ID           string            `json:"case_id"`
+	Title        string            `json:"title"`
+	Outcome      string            `json:"outcome"`
+	Reason       string            `json:"reason_code,omitempty"`
+	Assertions   []AssertionResult `json:"assertions"`
+	UsedTools    []string          `json:"used_fixture_ids,omitempty"`
+	CreateTicket bool              `json:"create_test_ticket,omitempty"`
 }
 
 func (a Assignment) VerifyDraft() bool {
@@ -97,10 +99,13 @@ func (a Assignment) Chat(c Case) (agentchat.Request, error) {
 	for _, fixture := range c.Fixtures {
 		request.AddTool(fixture.ToolDefinition)
 	}
+	if c.CreateTicket {
+		request.AddTool(ticketTool())
+	}
 	return request, err
 }
 
-func (a Assignment) Run(ctx context.Context, c Case, complete agentchat.Complete) (string, []string, error) {
+func (a Assignment) Run(ctx context.Context, c Case, ticket agentchat.ToolHandler, complete agentchat.Complete) (string, []string, error) {
 	request, err := a.Chat(c)
 	if err != nil {
 		return "", nil, err
@@ -115,6 +120,15 @@ func (a Assignment) Run(ctx context.Context, c Case, complete agentchat.Complete
 			return string(fixture.Response), ctx.Err()
 		}
 	}
+	if c.CreateTicket {
+		tools[ticketFunction] = func(ctx context.Context, round int64, index int, args json.RawMessage) (string, error) {
+			var fields map[string]json.RawMessage
+			if ticket == nil || json.Unmarshal(args, &fields) != nil || fields == nil || len(fields) != 0 {
+				return "", errors.New("the test ticket tool only accepts an empty object")
+			}
+			return ticket(ctx, round, index, args)
+		}
+	}
 	output, err := agentchat.Run(ctx, request, a.Rounds, tools, complete)
 	return output, used, err
 }
@@ -125,7 +139,7 @@ func RequestDigest(request agentchat.Request) (string, error) {
 }
 
 func (c Case) Pending() Result {
-	out := Result{ID: c.ID, Title: c.Title, Outcome: "not_verified", Assertions: make([]AssertionResult, len(c.Assertions))}
+	out := Result{ID: c.ID, Title: c.Title, Outcome: "not_verified", Assertions: make([]AssertionResult, len(c.Assertions)), CreateTicket: c.CreateTicket}
 	for i, assertion := range c.Assertions {
 		out.Assertions[i] = AssertionResult{Assertion: assertion, Outcome: "not_verified"}
 	}

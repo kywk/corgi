@@ -3,6 +3,7 @@ package gateway
 import (
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -17,9 +18,17 @@ type rudyResourcePlan struct {
 }
 
 type rudyCaseEvidence struct {
-	Status string `json:"status"`
-	Reason string `json:"reason_code,omitempty"`
-	RunID  string `json:"run_id,omitempty"`
+	Status string              `json:"status"`
+	Reason string              `json:"reason_code,omitempty"`
+	RunID  string              `json:"run_id,omitempty"`
+	Ticket *rudyEvidenceTicket `json:"external_ticket,omitempty"`
+}
+
+// Cleanup is recorded on the run. It does not change the confirmed ticket ID.
+type rudyEvidenceTicket struct {
+	WorkID   string `json:"work_id"`
+	TicketID string `json:"ticket_id,omitempty"`
+	Status   string `json:"status"`
 }
 
 type rudyRequiredCase struct {
@@ -44,6 +53,7 @@ type rudyResourceReleaseEvidence struct {
 	WorkspaceID string             `json:"workspace_id"`
 	WorkerID    string             `json:"worker_id"`
 	ModelID     string             `json:"model_id"`
+	TestSiteID  string             `json:"test_site_id,omitempty"`
 	PreflightID string             `json:"preflight_id,omitempty"`
 	Cases       []rudyRequiredCase `json:"cases"`
 }
@@ -105,7 +115,7 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 	if body.Expected == nil || *body.Expected < 0 {
 		return reply{}, invalid("Expected a non-negative plan version")
 	}
-	if err := validateRudySandboxRequest(body.Settings); err != nil {
+	if err := validateRudySandboxSettings(body.Settings); err != nil {
 		return reply{}, err
 	}
 	scope := Scope{projectID, body.Settings.WorkspaceID}
@@ -113,6 +123,9 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	if err := op.requireExistingScope(scope); err != nil {
+		return reply{}, err
+	}
+	if _, err := op.requestedSandboxTestSite(scope, body.Settings.TestSiteID); err != nil {
 		return reply{}, err
 	}
 	r, err := op.requestedAgentResource(projectID, true)
@@ -144,6 +157,7 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 	if current != *body.Expected {
 		return reply{}, errVersion
 	}
+	body.Settings.PreflightKey = "" // Selected runs carry their own idempotency keys.
 	packed, err := op.gateway.sealEvaluation("rudy-resource-plan", r.ResourceID, body.Settings)
 	if err != nil {
 		return reply{}, err
@@ -236,14 +250,24 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		if len(req.Cases) != len(selected) {
 			return reply{}, invalid("Selected cases must belong to this plan")
 		}
+		var site *sandboxTestSite
+		if slices.ContainsFunc(req.Cases, func(c rudysandbox.Case) bool { return c.CreateTicket }) {
+			site, err = op.requestedSandboxTestSite(Scope{projectID, req.WorkspaceID}, req.TestSiteID)
+			if err != nil {
+				return reply{}, err
+			}
+		}
 		return op.prepareRudySandboxRun(r, draft, req, rudySandboxDefinition{
 			BaselineRevision: body.BaselineRevision, EvidencePlanVersion: plan.Version, CaseDigests: digests,
-		})
+		}, site, nil)
 	})
 }
 
 func rudyCaseDigest(c rudysandbox.Case, rounds int64) string {
-	c.Title = "" // Titles are labels. Case inputs, fixtures and assertions are executed.
+	// A ticket case sends its title to the test site.
+	if !c.CreateTicket {
+		c.Title = ""
+	}
 	return hex.EncodeToString(jsonHash(struct {
 		Case   rudysandbox.Case
 		Rounds int64
@@ -296,10 +320,12 @@ func (op *operation) rudyResourceComparison(r storedAgentResource) (rudyResource
 }
 
 type rudyCaseReceipt struct {
-	CaseID, RunID, WorkerID, ModelID, Status, RunReason                   string
-	Outcome, CaseReason, CaseDigest, DraftDigest, BindingDigest, ToolMode string
-	BaselineRevision, PriceVersion                                        int64
-	Claimed, Loaded                                                       bool
+	CaseID, RunID, WorkerID, ModelID, Status, RunReason string
+	CaseDigest, DraftDigest, BindingDigest, ToolMode    string
+	TestSiteID, TestSiteBinding, TicketState, TicketID  string
+	BaselineRevision, PriceVersion                      int64
+	Claimed, Loaded                                     bool
+	Result                                              rudysandbox.Result
 }
 
 func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline storedAgentResourceDraft, plan rudyResourcePlan,
@@ -310,8 +336,9 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 	if err != nil {
 		return nil, err
 	}
+	var worker Node
 	if reason == "" {
-		_, _, reason, err = op.rudySandboxEnvironment(target)
+		worker, _, reason, err = op.rudySandboxEnvironment(target)
 		if err != nil {
 			return nil, err
 		}
@@ -320,6 +347,7 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 			reason = ""
 		}
 	}
+	site := op.gateway.sandboxTestSites[sandboxTestSiteKey{target.Scope, req.TestSiteID}]
 	caseIDs := make([]string, 0, len(req.Cases))
 	for _, c := range req.Cases {
 		caseIDs = append(caseIDs, c.ID)
@@ -330,13 +358,15 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 	}
 	rows, err := op.rows(`SELECT DISTINCT ON (c->>'case_id', side.revision)
 		c->>'case_id',side.revision,r.id,r.worker_id,r.model_id,r.status,r.reason_code,
-		c->>'outcome',COALESCE(c->>'reason_code',''),r.definition->'case_digests'->>(c->>'case_id'),
+		c,r.definition->'case_digests'->>(c->>'case_id'),
 		r.definition->>'draft_digest',COALESCE(r.definition->>'model_binding_digest',''),
-		COALESCE((r.definition->'budget'->>'price_version')::bigint,0),r.definition->>'tool_mode',r.claimed_at IS NOT NULL,r.loaded
+		COALESCE((r.definition->'budget'->>'price_version')::bigint,0),r.definition->>'tool_mode',r.claimed_at IS NOT NULL,r.loaded,
+		COALESCE(r.definition->'test_site'->>'id',''),r.test_site_binding,COALESCE(t.state,''),COALESCE(t.ticket_id,'')
 		FROM gateway_rudy_sandbox_runs r
 		CROSS JOIN LATERAL jsonb_array_elements(r.results) c
 		CROSS JOIN LATERAL (SELECT COALESCE((r.definition->>'baseline_revision')::bigint,0) AS revision) side
-		WHERE project_id=$1 AND resource_id=$2 AND workspace_id=$3 AND r.definition ? 'case_digests'
+		LEFT JOIN gateway_rudy_sandbox_tickets t ON t.run_id=r.id AND t.case_id=c->>'case_id'
+		WHERE r.project_id=$1 AND r.resource_id=$2 AND r.workspace_id=$3 AND r.definition ? 'case_digests'
 		AND c->>'case_id'=ANY($4::text[]) AND side.revision IN (0,$5)
 		ORDER BY c->>'case_id',side.revision,r.reserved_at DESC NULLS LAST,r.created_at DESC,r.id DESC`,
 		r.ProjectID, r.ResourceID, req.WorkspaceID, pq.Array(caseIDs), revision)
@@ -345,22 +375,35 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 	}
 	receipts, err := collect(rows, func(row scanner) (rudyCaseReceipt, error) {
 		var e rudyCaseReceipt
-		err := row.Scan(&e.CaseID, &e.BaselineRevision, &e.RunID, &e.WorkerID, &e.ModelID, &e.Status, &e.RunReason,
-			&e.Outcome, &e.CaseReason, &e.CaseDigest, &e.DraftDigest, &e.BindingDigest, &e.PriceVersion, &e.ToolMode, &e.Claimed, &e.Loaded)
-		return e, err
+		var result []byte
+		if err := row.Scan(&e.CaseID, &e.BaselineRevision, &e.RunID, &e.WorkerID, &e.ModelID, &e.Status, &e.RunReason,
+			&result, &e.CaseDigest, &e.DraftDigest, &e.BindingDigest, &e.PriceVersion, &e.ToolMode, &e.Claimed, &e.Loaded,
+			&e.TestSiteID, &e.TestSiteBinding, &e.TicketState, &e.TicketID); err != nil {
+			return e, err
+		}
+		return e, json.Unmarshal(result, &e.Result)
 	})
 	if err != nil {
 		return nil, err
 	}
 	cases := make([]rudyRequiredCase, 0, len(req.Cases))
 	for _, c := range req.Cases {
+		targetReason := reason
+		if c.CreateTicket && targetReason == "" {
+			switch {
+			case site.binding == "":
+				targetReason = errSandboxTestSite.Code
+			case !slices.Contains(worker.Capabilities, rudysandbox.TicketCapability):
+				targetReason = "worker_test_site_unsupported"
+			}
+		}
 		check := func(revision int64, version storedAgentResourceDraft) rudyCaseEvidence {
 			i := slices.IndexFunc(receipts, func(e rudyCaseReceipt) bool { return e.CaseID == c.ID && e.BaselineRevision == revision })
 			var receipt rudyCaseReceipt
 			if i >= 0 {
 				receipt = receipts[i]
 			}
-			return receipt.check(r, version, c, req, binding, reason)
+			return receipt.check(r, version, c, req, binding, site.binding, targetReason)
 		}
 		item := rudyRequiredCase{ID: c.ID, Title: c.Title, Candidate: check(0, d)}
 		if revision > 0 {
@@ -373,8 +416,11 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 }
 
 func (e rudyCaseReceipt) check(r storedAgentResource, d storedAgentResourceDraft, c rudysandbox.Case,
-	req rudySandboxRequest, binding rudySandboxBinding, targetReason string) rudyCaseEvidence {
+	req rudySandboxRequest, binding rudySandboxBinding, siteBinding, targetReason string) rudyCaseEvidence {
 	out := rudyCaseEvidence{Status: "not_verified", RunID: e.RunID}
+	if e.TicketState != "" {
+		out.Ticket = &rudyEvidenceTicket{WorkID: e.RunID + "/" + c.ID, TicketID: e.TicketID, Status: e.TicketState}
+	}
 	blocker := sandboxDraftBlocker(r, d, []rudysandbox.Case{c})
 	switch {
 	case d.DraftVersion == 0:
@@ -391,12 +437,22 @@ func (e rudyCaseReceipt) check(r storedAgentResource, d storedAgentResourceDraft
 		out.Reason = "case_changed"
 	case e.DraftDigest != rudySandboxDraftDigest(r, d):
 		out.Reason = "draft_changed"
+	case c.CreateTicket && (e.TestSiteID != req.TestSiteID || e.TestSiteBinding != siteBinding || e.ToolMode != "test_site"):
+		out.Reason = errSandboxTestSite.Code
 	case e.BindingDigest != "" && (e.BindingDigest != binding.digest() || e.PriceVersion != binding.price.Version):
 		out.Reason = "model_binding_changed"
 	case e.Status == "queued" || e.Status == "running" || e.Status == "prepared":
 		out.Status = "pending"
-	case e.Status == "completed" && e.Claimed && e.Loaded && e.ToolMode == "stub" && e.BindingDigest != "":
-		out.Status, out.Reason = e.Outcome, e.CaseReason
+	case e.Status == "completed" && e.Claimed && e.Loaded && e.BindingDigest != "" &&
+		e.Result.CreateTicket == c.CreateTicket && (e.ToolMode == "stub" || e.ToolMode == "test_site"):
+		if c.CreateTicket && e.Result.CreateTicket {
+			applySandboxTicketEvidence(&e.Result, sandboxTicketView{State: e.TicketState, TicketID: e.TicketID})
+			if e.TicketState == "pending_confirmation" && e.Result.Outcome != "failed" {
+				out.Status, out.Reason = "pending", "external_ticket_pending"
+				break
+			}
+		}
+		out.Status, out.Reason = e.Result.Outcome, e.Result.Reason
 	default:
 		out.Reason = e.RunReason
 	}
@@ -419,7 +475,7 @@ func (op *operation) rudyReleaseEvidence(r storedAgentResource, d storedAgentRes
 		return nil, nil, err
 	}
 	e := &rudyResourceReleaseEvidence{PlanVersion: plan.Version, WorkspaceID: plan.Request.WorkspaceID,
-		WorkerID: plan.Request.WorkerID, ModelID: plan.Request.ModelID, Cases: cases}
+		WorkerID: plan.Request.WorkerID, ModelID: plan.Request.ModelID, TestSiteID: plan.Request.TestSiteID, Cases: cases}
 	var blockers []AgentResourceProblem
 	for _, c := range cases {
 		if c.Candidate.Status != "passed" {
@@ -445,6 +501,9 @@ func (op *operation) rudySandboxCasesCurrent(run rudySandboxRun) (bool, error) {
 	matched := 0
 	for _, c := range req.Cases {
 		if digest, ok := run.CaseDigests[c.ID]; ok && digest == rudyCaseDigest(c, req.Rounds) {
+			if c.CreateTicket && (run.TestSite == nil || run.TestSite.ID != req.TestSiteID) {
+				return false, nil
+			}
 			matched++
 		}
 	}

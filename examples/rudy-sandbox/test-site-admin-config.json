@@ -1,0 +1,13 @@
+{
+  "rudy_sandbox_test_sites": [
+    {
+      "project_id": "sample-project",
+      "workspace_id": "qa",
+      "id": "ticket-test",
+      "name": "工單測試站",
+      "endpoint": "https://tickets-test.example.invalid/api/sandbox/tickets",
+      "credential_env": "CORGI_SANDBOX_SITE_TICKET_TEST",
+      "allow_cleanup": true
+    }
+  ]
+}

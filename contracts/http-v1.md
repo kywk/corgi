@@ -15,7 +15,7 @@ Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報�
 Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 [Workbench 發布契約](project-workbench-publication.md)。
 管理端的故障情境、逐次選路與隔離紀錄見 [Workbench 調度演練](workbench-rehearsal-v1.md)。
 
-單一 Harness／Skill 草稿、指定 Worker、工具替身及 Project 預算驗證見 [Rudy 隔離試跑](rudy-sandbox-v1.md)。
+單一 Harness／Skill 草稿、指定 Worker、工具替身、已核准測試站的工單對帳與清理，以及 Project 預算驗證見 [Rudy 隔離試跑](rudy-sandbox-v1.md)。
 
 平台資源的 Project 適用政策、選擇、遷移與緊急封鎖見 [Agent 資源政策](agent-resource-policy.md)。需要新增執行保證的任務沿原 v1 路徑協商 [runtime manifest v2](agent-resource-runtime-v2.md)。
 

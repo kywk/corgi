@@ -17,6 +17,8 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 
 ## Gateway 配置與報到
 
+Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式須同時註冊 `rudy.sandbox` 與 `rudy.sandbox.test-site`。測試站工單的目的地與憑證由 Gateway 管理。 [隔離試跑與 Worker 契約](rudy-sandbox-v1.md#worker)
+
 - 平台管理者可在 `POST /v1/admin/nodes` 提供 `model_route`。省略時，`managed` 對應 `gateway`，`self_managed` 對應 `none`。`node_direct` 與 `external` 必須明確設定，並用新 node ID 與 token 啟用。`PUT /v1/admin/nodes/{node_id}` 對這兩種身分保留原路由，變更 `kind`、`mode` 或 `model_route` 回 `409 invalid_state`。舊路由的節點可沿用原有管理介面更新 `kind` 或 `mode`，由 `mode` 決定相容路由。
 - 外部節點的管理請求須設定 `capacity: 1`、單一 `project_ids` 項目及非空 `workspace_ids`，Workspace 須屬於該 Project。明確配置 `external` 即為平台管理者對該範圍的允許。`PUT` 省略 `workspace_ids` 時沿用原範圍。Gateway 在主動或指定接單、續租、授權及提交成果時核對該範圍與現行政策。縮小範圍使不再符合的 attempt 進入取消，由原節點確認回收。互動操作者受信任處理核發範圍內的任務，領件沿用任務原本的使用者身分。
 - `PUT /v1/admin/projects/{project_id}/models/{model_id}` 的 `routes` 為非空陣列，可包含 `gateway`、`node_direct` 或兩者。建立時省略代表 `["gateway"]`，更新時省略沿用原值。受管模型仍須 `enabled: true` 且列於 Project 的 `model_ids` 政策。含 `gateway` 時沿用原有 `endpoint`、`model`、`credential` 設定，並須具備 Gateway 憑證才可在該路由派工。僅含 `node_direct` 時，Gateway 的 `endpoint`、`model`、`credential` 欄位須省略或為空字串，伺服器清除原 Gateway 綁定。模型更新依現行版本規則取消舊版本的執行中 attempt，後續 attempt 使用新版。

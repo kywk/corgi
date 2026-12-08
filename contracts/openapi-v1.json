@@ -2333,7 +2333,7 @@
         ],
         "summary": "預檢單版本草稿試跑",
         "operationId": "prepareRudySandboxRun",
-        "description": "具名資源管理者預檢指定 Worker 與單一純文字草稿。預檢在模型請求之前執行。",
+        "description": "具名資源管理者預檢指定 Worker、純文字草稿與測試站。相同鍵與內容的重送回原工作。預檢只讀取配置及估算費用。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -2351,7 +2351,7 @@
         },
         "responses": {
           "201": {
-            "description": "工作編號、目標、預算與預檢結果",
+            "description": "原工作編號、目標、外部寫入預覽、預算與預檢結果",
             "content": {
               "application/json": {
                 "schema": {
@@ -2417,7 +2417,7 @@
         ],
         "responses": {
           "200": {
-            "description": "試跑狀態、用量、斷言與回收",
+            "description": "試跑狀態、用量、斷言、外部工單與回收",
             "content": {
               "application/json": {
                 "schema": {
@@ -2470,7 +2470,7 @@
         ],
         "summary": "確認費用並送出隔離試跑",
         "operationId": "startRudySandboxRun",
-        "description": "只接受原具名預檢者。重送沿用原工作。",
+        "description": "只接受原具名預檢者。首次送出測試站試跑須明示確認外部寫入。重送沿用原工作。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -2498,6 +2498,253 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "409": {
+            "description": "缺少明示確認、試跑或測試站狀態不符，或原操作仍在處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirm_external_write"
+                ],
+                "properties": {
+                  "confirm_external_write": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/reconcile": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "case_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "對帳原測試工單",
+        "operationId": "reconcileRudySandboxTestTicket",
+        "description": "具名資源管理者按原工作識別在已核准的站點查詢，限已結束試跑。未找到工單時保留待確認。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "原工作及目前外部結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxExternalTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "缺少明示確認、試跑或測試站狀態不符，或原操作仍在處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/cleanup": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        },
+        {
+          "name": "case_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "清理已確認的測試工單",
+        "operationId": "cleanupRudySandboxTestTicket",
+        "description": "具名資源管理者對已結束試跑明示清理。需有站點清理許可及已查證的工單識別。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "confirm_cleanup"
+                ],
+                "properties": {
+                  "confirm_cleanup": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "原工作、工單編號與清理結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxExternalTicket"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "缺少明示確認、試跑或測試站狀態不符，或原操作仍在處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -2684,6 +2931,94 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/ticket": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "執行已確認的測試工單工具",
+        "operationId": "createRudySandboxTestTicket",
+        "description": "Gateway 核對原 Worker、claim、有效租約與模型工具呼叫。每個工作與案例最多建立一張測試工單。",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudySandboxTicketCall"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "模型可讀取的原工作工具收據",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxTicketAnswer"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "缺少明示確認、試跑或測試站狀態不符，或原操作仍在處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
           }
         }
       }
@@ -20657,7 +20992,7 @@
         "type": "object", "additionalProperties": false, "required": ["expected_plan_version", "settings"],
         "properties": {
           "expected_plan_version": {"type": "integer", "minimum": 0},
-          "settings": {"$ref": "#/components/schemas/RudySandboxPrepare"}
+          "settings": {"$ref": "#/components/schemas/RudySandboxPrepare", "description": "方案可包含真實工單案例。預檢的冪等鍵由 /evidence/runs 請求提供。"}
         }
       },
       "RudyResourceEvidencePreparation": {
@@ -20702,7 +21037,15 @@
         "properties": {
           "status": {"enum": ["passed", "failed", "pending", "not_verified"]},
           "reason_code": {"type": "string"},
-          "run_id": {"$ref": "#/components/schemas/Identifier"}
+          "run_id": {"$ref": "#/components/schemas/Identifier"},
+          "external_ticket": {
+            "type": "object", "additionalProperties": false, "required": ["work_id", "status"],
+            "properties": {
+              "work_id": {"type": "string", "minLength": 1},
+              "ticket_id": {"type": "string", "minLength": 1},
+              "status": {"enum": ["pending_confirmation", "created", "rejected"]}
+            }
+          }
         }
       },
       "RudyResourceReleaseEvidence": {
@@ -20713,6 +21056,7 @@
           "workspace_id": {"$ref": "#/components/schemas/Identifier"},
           "worker_id": {"$ref": "#/components/schemas/Identifier"},
           "model_id": {"$ref": "#/components/schemas/Identifier"},
+          "test_site_id": {"$ref": "#/components/schemas/Identifier"},
           "preflight_id": {"$ref": "#/components/schemas/Identifier"},
           "cases": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"$ref": "#/components/schemas/RudyRequiredCase"}}
         }
@@ -20791,6 +21135,12 @@
                       }
                     }
                   }
+                },
+                "test_sites": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RudySandboxTestSite"
+                  }
                 }
               }
             }
@@ -20846,6 +21196,14 @@
             },
             "minItems": 1,
             "maxItems": 10
+          },
+          "test_site_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "此 Workspace 核准的測試站，須有至少一個明示建單的案例。試跑預檢須提供冪等鍵。"
+          },
+          "idempotency_key": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "直接在 /sandbox/runs 預檢真實測試站時必填。相同鍵與內容回原試跑。"
           }
         }
       },
@@ -20959,6 +21317,10 @@
             },
             "minItems": 1,
             "maxItems": 16
+          },
+          "create_test_ticket": {
+            "type": "boolean",
+            "description": "允許固定的 tickets.create 操作，並須有對應 external_result 斷言。"
           }
         }
       },
@@ -21133,7 +21495,8 @@
           "tool_mode": {
             "type": "string",
             "enum": [
-              "stub"
+              "stub",
+              "test_site"
             ]
           },
           "budget": {
@@ -21265,6 +21628,9 @@
                       }
                     }
                   }
+                },
+                "create_test_ticket": {
+                  "type": "boolean"
                 }
               }
             }
@@ -21306,10 +21672,7 @@
                 ]
               },
               "external": {
-                "type": "string",
-                "enum": [
-                  "not_applicable"
-                ]
+                "$ref": "#/components/schemas/RudySandboxExternalCleanup"
               }
             }
           },
@@ -21355,6 +21718,15 @@
                 "type": "string",
                 "pattern": "^[0-9]+$"
               }
+            }
+          },
+          "test_site": {
+            "$ref": "#/components/schemas/RudySandboxTestSite"
+          },
+          "external_tickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudySandboxExternalTicket"
             }
           }
         }
@@ -21457,6 +21829,122 @@
           "loaded_text_sha256": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "RudySandboxTestSite": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "destination",
+          "allow_cleanup"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "name": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "allow_cleanup": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RudySandboxExternalCleanup": {
+        "type": "string",
+        "enum": [
+          "not_applicable",
+          "pending",
+          "retained",
+          "cleaning",
+          "unconfirmed",
+          "failed",
+          "deleted"
+        ]
+      },
+      "RudySandboxExternalTicket": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "case_id",
+          "work_id",
+          "status",
+          "cleanup_status",
+          "in_progress"
+        ],
+        "properties": {
+          "case_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "work_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_sent",
+              "sending",
+              "pending_confirmation",
+              "created",
+              "rejected"
+            ]
+          },
+          "cleanup_status": {
+            "$ref": "#/components/schemas/RudySandboxExternalCleanup"
+          },
+          "in_progress": {
+            "type": "boolean"
+          },
+          "ticket_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "reconciled_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RudySandboxTicketCall": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id",
+          "case_id"
+        ],
+        "properties": {
+          "claim_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "case_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "RudySandboxTicketAnswer": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_confirmation",
+              "created",
+              "rejected"
+            ]
+          },
+          "ticket_id": {
+            "$ref": "#/components/schemas/Identifier"
           }
         }
       },

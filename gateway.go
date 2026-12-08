@@ -17,6 +17,7 @@ type (
 	IdentityProvider                = core.IdentityProvider
 	AdminConfig                     = core.AdminConfig
 	AgentResourcePolicyHostApproval = core.AgentResourcePolicyHostApproval
+	RudySandboxTestSite             = core.RudySandboxTestSite
 	AdminIdentity                   = core.AdminIdentity
 	AdminIdentityProvider           = core.AdminIdentityProvider
 	OIDCConfig                      = core.OIDCConfig

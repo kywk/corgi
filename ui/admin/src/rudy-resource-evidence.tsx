@@ -13,16 +13,21 @@ const why: Record<string, string> = {
   model_unavailable: '此範圍目前無法使用指定模型。', external_result_unverified: '真實測試站結果尚未驗證。',
   workspace_unavailable: 'Workspace 目前停用。', worker_isolation_unapproved: '指定 Worker 缺少隔離核准。',
   required_fixture_missing: '此版本需要其他工具替身。', draft_package_unsupported: '此試跑入口支援純文字資源。',
+  sandbox_test_site_changed: '指定測試站、憑證或清理許可已變更。', worker_test_site_unsupported: '指定 Worker 尚未支援真實測試站。',
+  external_ticket_pending: '請先查詢原工單。', external_ticket_rejected: '測試站拒絕建立工單。',
 };
 
 function EvidenceCell({ result, label, href }: { result?: EvidenceResult; label: string; href?: (id: string) => string }) {
   if (!result) return <span className="ag-hint">無基準版</span>;
+  const pendingTicket = result.external_ticket?.status === 'pending_confirmation';
   return <div className="rudy-evidence-cell">
     <StatusBadge tone={result.status === 'passed' ? 'success' : result.status === 'failed' ? 'danger' : 'neutral'}>
       {labels[result.status]}
     </StatusBadge>
     {result.reason_code ? <span className="ag-hint">{why[result.reason_code] ?? result.reason_code}</span> : null}
-    {result.run_id && href ? <a href={href(result.run_id)} aria-label={`查看${label}試跑`}>查看試跑</a> : null}
+    {result.external_ticket?.ticket_id ? <code>{result.external_ticket.ticket_id}</code> : null}
+    {result.run_id && href ? <a href={href(result.run_id)} aria-label={`查看${label}試跑`}>
+      {pendingTicket ? '查詢原工單' : '查看試跑'}</a> : null}
   </div>;
 }
 
@@ -37,9 +42,15 @@ export function RudyResourceComparison({ comparison, prepare, href, edit, releas
   const operationKey = useResourceOperationKey();
   const hasBaseline = Boolean(comparison.baseline_sha256);
   const selectedSide = side === 'baseline' && hasBaseline ? side : 'candidate';
-  const available = comparison.cases.filter(item => item[selectedSide]?.status !== 'pending');
-  const selected = available.filter(item => selection ? selection.includes(item.case_id) : item[selectedSide]?.status !== 'passed')
-    .map(item => item.case_id);
+  const available = comparison.cases.filter(item => {
+    const result = item[selectedSide];
+    return result?.status !== 'pending' || result.reason_code === 'external_ticket_pending';
+  });
+  const selected = available.filter(item => {
+    const result = item[selectedSide];
+    return selection ? selection.includes(item.case_id) :
+      result?.status !== 'passed' && result?.external_ticket?.status !== 'pending_confirmation';
+  }).map(item => item.case_id);
   const passed = comparison.cases.filter(item => item.candidate.status === 'passed').length;
 
   return <Panel heading="h3" title="必要案例與版本比較" actions={<Button compact onClick={edit}>編輯必要案例</Button>}>
@@ -59,6 +70,7 @@ export function RudyResourceComparison({ comparison, prepare, href, edit, releas
       });
     }}>
       <p><strong>{plan.settings.workspace_id}</strong> ／ Worker <code>{plan.settings.worker_id}</code> ／ 模型 <code>{plan.settings.model_id}</code></p>
+      {plan.settings.test_site_id ? <p>測試站 <code>{plan.settings.test_site_id}</code></p> : null}
       <Field label="重驗對象">{control => <select {...control} value={selectedSide} disabled={action.busy}
         onChange={event => {
           setSide(event.currentTarget.value === 'baseline' ? 'baseline' : 'candidate');
@@ -95,6 +107,7 @@ export function RudyReleaseEvidence({ evidence, href }: { evidence: ResourceEvid
   return <div className="ag-stack rudy-evidence">
     <h4>發布必要案例 · 方案 v{evidence.plan_version}</h4>
     <p>Workspace <code>{evidence.workspace_id}</code> ／ Worker <code>{evidence.worker_id}</code> ／ 模型 <code>{evidence.model_id}</code></p>
+    {evidence.test_site_id ? <p>測試站 <code>{evidence.test_site_id}</code></p> : null}
     {evidence.preflight_id ? <p>預檢編號 <code>{evidence.preflight_id}</code></p> : null}
     <DataTable caption="發布必要案例" className="rudy-evidence-table">
       <thead><tr><th scope="col">案例</th><th scope="col">草稿證據</th></tr></thead>

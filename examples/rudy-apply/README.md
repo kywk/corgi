@@ -27,4 +27,4 @@ Content-Type: application/json
 {"expected_plan_version":2,"expected_draft_version":3,"case_ids":["second-case"],"idempotency_key":"sample-selected-retest"}
 ```
 
-請求如需比較目前發布版，加上該版的 `baseline_revision`。驗收 fixture 使用合成模型、空 Workspace 和專用資料庫。 [HTTP 契約](../../contracts/rudy-apply-v1.md) · [整合驗收](../../integration/README.md#rudy-04-依證據套用草稿)
+請求如需比較目前發布版，加上該版的 `baseline_revision`。需要真實工單時，可將 [核准測試站案例](../rudy-sandbox/ticket-case.json) 的 `test_site_id` 和工單案例加入必要方案。只勾替身案例時依舊可獨立試跑。確認真實工單試跑後，若結果待確認，先開啟原紀錄並以「查詢原工單」取得站點編號。 [HTTP 契約](../../contracts/rudy-apply-v1.md) · [整合驗收](../../integration/README.md#rudy-工單與發布證據交會)

@@ -39,7 +39,7 @@ type sandboxFixture struct {
 	releaseProvider      chan struct{}
 }
 
-func newSandboxFixture(t *testing.T, kind string) *sandboxFixture {
+func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) *sandboxFixture {
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 10 * time.Second
@@ -49,6 +49,7 @@ func newSandboxFixture(t *testing.T, kind string) *sandboxFixture {
 		"sandbox-view":  {{Role: RoleOperator, Scope: Scope{ProjectID: "alpha"}}},
 		"sandbox-other": {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "beta"}}},
 	})
+	admin.RudySandboxTestSites = sites
 	for _, id := range []string{sandboxA, sandboxB} {
 		admin.AgentResourcePolicyHostApprovals = append(admin.AgentResourcePolicyHostApprovals, AgentResourcePolicyHostApproval{
 			NodeID: id, ProjectID: "alpha", WorkspaceID: "qa", ModelRoute: routeGateway,
@@ -83,6 +84,9 @@ func newSandboxFixture(t *testing.T, kind string) *sandboxFixture {
 	})
 	s.settings = AgentResourceSettings{Slug: "first-draft", Name: "首版隔離試跑", ContentFormat: "text/plain",
 		TextBody: "Apply the sandbox draft instruction.", RequiredTools: []string{"records.read"}}
+	if len(sites) != 0 {
+		s.settings.RequiredTools = []string{rudysandbox.TicketToolID}
+	}
 	created := unpack[createdAgentResource](t, f.releaseWant(201, "POST", "/admin/projects/alpha/agent-resources", sandboxWriter,
 		map[string]any{"kind": kind, "settings": s.settings, "change_reason_code": "sandbox_fixture", "idempotency_key": "sandbox-resource"}))
 	s.resource = created.Resource.ResourceID
@@ -107,8 +111,12 @@ func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "fixture-model" || body.Limit != 80 ||
 		body.Stream == nil || *body.Stream || body.Store == nil || *body.Store || len(body.Tools) != 1 || len(body.Messages) < 2 ||
 		!strings.Contains(body.Messages[1].Content, s.settings.TextBody) || strings.Contains(body.Messages[1].Content, "frozen context") {
-		s.t.Error("sandbox did not send the single text draft and bounded fixture-only request")
+		s.t.Error("sandbox did not send the single text draft and bounded model request")
 		http.Error(w, "invalid fixture", 400)
+		return
+	}
+	if strings.Contains(string(body.Tools[0]), `"name":"create_test_ticket"`) {
+		s.respondTicketModel(w, body.Messages[1].Content, len(body.Messages), body.Messages[len(body.Messages)-1].Content)
 		return
 	}
 	if strings.Contains(body.Messages[1].Content, "hold-provider") {
@@ -141,10 +149,10 @@ func (s *sandboxFixture) provision(id string) string {
 
 func sandboxNodePath(node string) string { return "/nodes/" + node + "/rudy-sandbox" }
 
-func (s *sandboxFixture) register(id, token string) {
+func (s *sandboxFixture) register(id, token string, extraCapabilities ...string) {
 	s.t.Helper()
 	s.want(200, "POST", "/nodes/"+id+"/register", token, "", map[string]any{
-		"kind": "worker", "model_route": "gateway", "capabilities": []string{rudysandbox.Capability},
+		"kind": "worker", "model_route": "gateway", "capabilities": append([]string{rudysandbox.Capability}, extraCapabilities...),
 		"agent_resource_capabilities": agentresources.Capabilities{
 			ManifestVersions: []int{1, 2}, ContentFormats: []string{agentresources.TextFormat}, MaxResolvedTextBytes: agentresources.MaxResolveBytes,
 			RuntimeCapabilities: []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly, "egress_isolation"},
