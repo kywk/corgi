@@ -6,10 +6,10 @@
 
 **Blocked by:** [14](14-cost-by-lineage.md)、[08](08-event-outlet.md)
 
-**Status:** ready-for-agent
+**Status:** done（92c3d91）
 
-- [ ] 依譜系與幣別設定或刪除週期警示門檻，權限 `budget.write`。
-- [ ] 超過門檻時每週期只發一次 `key.cost_warning`，請求照常成功。
-- [ ] Project 預算進入警示或硬上限時，各發一次 `budget.warning`、`budget.exhausted`。
-- [ ] 輪替後門檻與本週期累計延續（以譜系計）。
-- [ ] 管理台 Key 詳情可設定警示門檻。
+- [x] 依譜系與幣別設定或刪除週期警示門檻，權限 `budget.write`。
+- [x] 超過門檻時每週期只發一次 `key.cost_warning`，請求照常成功。
+- [x] Project 預算進入警示或硬上限時，各發一次 `budget.warning`、`budget.exhausted`。
+- [x] 輪替後門檻與本週期累計延續（以譜系計）。
+- [x] 管理台 Key 詳情可設定警示門檻。

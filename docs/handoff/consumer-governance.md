@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–04、08、10、14 已合併；05、15 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–04、08、10、14、15 已合併；05 開發中。
 
 ## 為什麼做
 
@@ -59,7 +59,7 @@
 | 10 | done | d0be6d7 | 遷移 050；v2 檢查碼格式；audit 角色指派可個別帶 key.leak.report，superadmin 預設擁有 |
 | 14 | done | 81c31b1 | 遷移 049；成本依譜系篩選與分組 |
 | 05 | in-progress | feature/consumer-governance-t05 | 遷移 051 |
-| 15 | in-progress | feature/consumer-governance-t15 | 遷移 052 |
+| 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
 | 06、07、09、11–13、16、17 | ready-for-agent | — | 尚未開工 |
 
