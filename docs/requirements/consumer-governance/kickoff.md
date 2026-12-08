@@ -1,17 +1,32 @@
 # 消費端治理開工說明
 
-給派工者與執行 Agent 的進場說明。每個任務只讀下列「先讀」文件，不要預先載入整個目錄或其他需求文件。PM 的接手指令見 [PM prompt](pm-prompt.md)。
+給派工者與執行 Agent 的進場說明。派工單位是 [ticket](tickets/README.md)；每張 ticket 只讀下列「先讀」文件，不要預先載入整個目錄或其他需求文件。PM 的接手指令見 [PM prompt](pm-prompt.md)，目前進度見[交接文件](../../handoff/consumer-governance.md)。
 
 ## 進場前檢查
 
-1. 以 `develop` 為基準，工作樹放在 `~/workspace/worktrees/corgi/<分支>`。整合分支為 `feature/consumer-governance`，任務分支為 `feature/consumer-governance-cgXX`（git 不允許整合分支與 `feature/consumer-governance/cgXX` 並存）。
-2. 確認依賴任務已合併到整合分支（見[分工任務](delegation.md#任務)）。
-3. 根目錄有 `.codegraph/` 就用 CodeGraph 查程式，否則用 `rg`。
-4. 準備隔離的 PostgreSQL，設定 `GATEWAY_TEST_DATABASE_URL`。不得連到任何共用或正式資料庫。
+1. 以 `develop` 為基準，工作樹放在 `~/workspace/worktrees/corgi/<分支>`。整合分支為 `feature/consumer-governance`，ticket 分支為 `feature/consumer-governance-tNN`，例如 `feature/consumer-governance-t02`（git 不允許整合分支與 `feature/consumer-governance/tNN` 並存）。
+2. 確認 ticket 的 **Blocked by** 都已合併到整合分支，狀態為 `done`。
+3. 若 ticket 需要遷移，向 PM 取得驗收紀錄「遷移分配表」中的號碼，不要自行取號。
+4. 根目錄有 `.codegraph/` 就用 CodeGraph 查程式，否則用 `rg`。
+5. 準備隔離的 PostgreSQL，設定 `GATEWAY_TEST_DATABASE_URL`。不得連到任何共用或正式資料庫。
 
-## 各任務先讀
+## 各 ticket 先讀
 
-| 任務 | 先讀 | 現有程式入口 |
+先找出 ticket 對應的工作範圍，再讀下表該範圍的列。
+
+| Ticket | 工作範圍 |
+| --- | --- |
+| 01 | CG01（另加 CG04 的背景工作入口，用於可注入時鐘） |
+| 02、03、04 | CG02、CG07 |
+| 05、06、07、09、10 | CG03、CG07 |
+| 08 | CG04、CG07 |
+| 11、12、13 | CG05、CG07 |
+| 14、15、16 | CG06、CG07 |
+| 17 | CG08 |
+
+每張 ticket 都包含管理台與 examples／integration 的對應變更，CG07、CG08 的先讀文件一併適用。
+
+| 工作範圍 | 先讀 | 現有程式入口 |
 | --- | --- | --- |
 | CG01 | [規格](spec.md)、[介面設計](interfaces.md)、[HTTP v1](../../../contracts/http-v1.md) 的「通用格式與身分」「作用域與管理路由」「機器憑證期限與輪替」「模型成本、預算與對帳」 | `contracts/openapi_test.go`、`contracts/project_workbench_rbac_test.go`、`contracts/fixtures/` |
 | CG02 | 介面設計的「Key 物件」「可見範圍」「輪替與期限」「資料與遷移」 | `internal/gateway/projects.go`（`rotateKey`、`saveKey`、`revokeKey`）、`auth.go`（`bearer`）、`tasks.go`（`ownedTask`、`expire`）、`resources.go`、`node_credentials.go`（`credentialExpiry`） |
@@ -27,24 +42,21 @@
 派工時把角括號換成實際值，交給執行 Agent。
 
 ```text
-你負責 Corgi 消費端治理的 <任務編號> <任務名稱>。
-先讀：<先讀清單>。
+你負責 Corgi 消費端治理的 ticket <NN> <標題>。
+先讀：docs/requirements/consumer-governance/tickets/<NN>-<slug>.md、<先讀清單>。
+遷移號碼：<分配的號碼或「不需要」>。
 寫入範圍限於：<寫入範圍>。超出範圍的變更先回報，不要自行修改。
-完成條件：<交付與退出條件>。
+完成條件：ticket 的所有勾選條件，加上管理台、examples 與 integration 的對應變更。
 驗證：
 - go test -race -count=1 ./internal/gateway/... ./contracts/...（設定 GATEWAY_TEST_DATABASE_URL）
 - <任務專屬驗證，例如 integration 案例、UI smoke>
-交付時回報：提交、異動檔案、相容性變更、使用的 fixture、重跑指令與結果、通過／略過／尚待環境驗證項目。
+交付時回報：勾選結果、提交、異動檔案、相容性變更、使用的 fixture、重跑指令與結果、通過／略過／尚待環境驗證項目。
 不得在程式、測試輸出或回報中包含 token、Authorization 標頭或 webhook secret。
 ```
 
 ## 派工順序
 
-1. **第一波：** CG01（G0）。CG07、CG08 以 fixture 先行準備。
-2. **第二波（G0 合併後）：** CG02；CG04 可同時開工（只依契約）。
-3. **第三波（CG02 合併後）：** CG03。
-4. **第四波（CG03、CG04 合併後）：** CG05 與 CG06 並行。
-5. **收尾：** CG07、CG08 整合驗收各批；CG01 回填契約變更與驗收紀錄。
+依 [ticket 派工前沿](tickets/README.md#派工前沿)派工：Blocked by 全部 `done` 的 ticket 即可開工，同一時點可並行。會改到相同檔案的 ticket 已用 Blocked by 串成鏈（02→03→05→06），不要為了加速而拆開。
 
 ## 已知前置事項
 

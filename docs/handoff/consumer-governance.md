@@ -1,0 +1,72 @@
+# 消費端治理｜PM 交接
+
+給接手派工的 PM agent。本文件只記錄目前狀態與下一步；需求、介面與驗收的內容以 `docs/requirements/consumer-governance/` 為準，不在此重複。
+
+## 一句話現況
+
+規格、介面、實作計畫與 17 張 ticket 都已定案並提交；**還沒有任何 ticket 開工**，也還沒有建立整合分支。
+
+## 為什麼做
+
+最近的開發集中在上游模型、Manager 與 Worker；下游消費端仍是最小的「Project 加 Key」模型。盤點後的主要缺口：
+
+- 同 Project 的不同應用可以互相讀到任務（只以 Project 加使用者 ID 過濾）。
+- Key 沒有負責人、團隊、環境；沒有審核、離職交接、定期複核或閒置處理。
+- 輪替後舊 Key 不會自動失效；遷移 `009` 前的 Key 沒有期限。
+- 成本只到 Project；預算警示不主動推送；沒有 Key 層級流量限制或 429。
+- 管理台看不到 Key 的期限與最後使用時間。
+
+## 已定案（不要重新討論）
+
+使用者於 2026-12-08 確認 D1–D10，完整內容見[規格的決策表](../requirements/consumer-governance/spec.md#決策)。最容易誤解的兩項：
+
+- **D10：** 可見範圍是「Project ∧ 使用者 ∧ 譜系」。譜系是**附加**條件，不取代使用者條件。
+- **D9：** 治理自動化（交接、複核、閒置）一律先暫停；只有外洩直接撤銷。
+
+流程決策（見[驗收紀錄](../requirements/consumer-governance/acceptance.md#決策紀錄)）：
+- 派工單位是垂直切片 ticket，`delegation.md` 的 CG01–CG08 只作為工作範圍參照。
+- 遷移號碼由 PM 依合併順序分配，從 045 起算。
+- 事件出口（ticket 08）提前，只依賴契約凍結。
+
+## 文件地圖
+
+| 要做的事 | 讀 |
+| --- | --- |
+| 了解需求與決策 | [規格](../requirements/consumer-governance/spec.md) |
+| 選下一張 ticket | [ticket 索引與派工前沿](../requirements/consumer-governance/tickets/README.md) |
+| 派工 | [開工說明](../requirements/consumer-governance/kickoff.md)（先讀對照、指令範本） |
+| 確認寫入範圍與檔案衝突 | [分工任務](../requirements/consumer-governance/delegation.md) |
+| 部署、退回、驗收環境 | [實作計畫](../requirements/consumer-governance/implementation.md) |
+| 回填結果、分配遷移號碼 | [驗收紀錄](../requirements/consumer-governance/acceptance.md) |
+
+[介面設計](../requirements/consumer-governance/interfaces.md)由 ticket 01 凍結；其他 ticket 只讀自己需要的章節。
+
+## 下一步
+
+1. 從 `develop` 建立整合分支 `feature/consumer-governance`。
+2. 派 ticket 01（契約凍結與事前重構）。
+3. 01 合併後，並行派 02 與 08。
+4. 之後依[派工前沿](../requirements/consumer-governance/tickets/README.md#派工前沿)推進，每次合併後更新 ticket 的 Status 與本文件的「進度」。
+
+## 進度
+
+| Ticket | 狀態 | 分支／提交 | 備註 |
+| --- | --- | --- | --- |
+| 01–17 | ready-for-agent | — | 尚未開工 |
+
+## 風險與注意事項
+
+| 風險 | 處理 |
+| --- | --- |
+| 02 上線後，同 Project 多支 Key 的宿主會看不到彼此的新任務。 | 派 02 前先產出「同 Project 有多支有效消費端 Key」的報表，與宿主確認是否需要過渡旗標。報表與宿主資料放在 `local/`，不入 git。 |
+| 04 會讓原本永久有效的舊 Key 在 90 天後失效。 | 部署前把受影響 Key 清單交給 credential custodian。 |
+| 02→03→05→06 會改相同的檔案。 | 已用 Blocked by 串成鏈，不要拆開並行。 |
+| 退回 G2 時，舊版不認得暫停狀態，暫停中的 Key 會恢復可用。 | 退回前列出暫停中的 Key，必要時改為撤銷。 |
+| 輪替歷史無法可靠回推譜系。 | 既有 Key 各自視為獨立譜系；若 02 發現稽核資料足以回填，記入驗收紀錄。 |
+| 介面文件中的程式入口與現行行為只做過抽查。 | 01 凍結契約時逐項核對，差異記入驗收紀錄。 |
+
+## 交付紀律
+
+- 每張 ticket 都要包含管理台、examples 與 integration 的對應變更（AGENTS.md 的範例維護規則）。
+- 回報時分開列出通過、略過與尚待環境驗證的項目。
+- 不得把 token、`Authorization` 標頭、webhook secret 或實際環境資料寫進 git、回報或驗收紀錄。
