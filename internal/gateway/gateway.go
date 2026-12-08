@@ -379,7 +379,7 @@ func (g *Gateway) sweep(ctx context.Context) {
 			tx, now, err := g.transaction(ctx)
 			if err == nil {
 				op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-				err = op.expire()
+				err = op.expireWithKeyRotations()
 				if err == nil {
 					err = op.expireRudySandbox()
 				}

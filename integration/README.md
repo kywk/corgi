@@ -59,6 +59,22 @@ GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` �
 go test -race -count=1 ./internal/gateway/... ./contracts/...
 ```
 
+### 消費端 Key 輪替（GA3）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL 後，上述指令也會執行 GA3、輪替輸入驗證與遷移 047 重跑。GA3 用兩個 Gateway 共用同一 schema，注入時鐘核對重疊期內新舊 Key 均可送件、到期舊 Key 回 `401`、執行中任務進入 `cancelling`／`policy_revoked`，以及單次撤銷、稽核與事件。輸入驗證使用消費端治理 HTTP fixture 核對預設、上限、`400 invalid_request`、`409 invalid_state` 與跨 Project 拒絕。
+
+瀏覽器以內嵌範例的重疊期設定操作正式管理台，在 390px 用鍵盤完成取消與輪替，並比對清單中的預定撤銷時間。 [內嵌範例請求](../examples/embedded/key-rotation.json)
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_ROTATION_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA3KeyRotationBrowser$'
+```
+
+準備 Playwright Chromium，或用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定已安裝的相容 Chromium。
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)
