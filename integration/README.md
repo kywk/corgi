@@ -59,6 +59,25 @@ GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` �
 go test -race -count=1 ./internal/gateway/... ./contracts/...
 ```
 
+### 舊 Key 補期限與取消（GA4、GA5）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。GA4 驗證[部署前唯讀清單](../docs/requirements/consumer-governance/implementation.md#部署順序)、048 的預設及自訂期限、每支 Key 的稽核，以及以不同天數重跑仍保留原期限與稽核。
+
+GA5 讓合成 Key 在 Worker 領件後到期，驗證新請求回 401 而原租約仍可提交結果。撤銷案例驗證 Worker 收到 `policy_revoked`、遲到結果回 409，確認回收後任務為 `cancelled`。管理台案例以鍵盤在 390px 寬度讀取 UTC 到期時間並確認撤銷。
+
+```sh
+go test -race -count=1 -v ./cmd/consumer-key-expiry-report ./integration \
+  -run '^(TestPostgresLegacyKeyExpiryGA4|TestGA5ConsumerKeyLifecycle)$'
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_EXPIRY_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA5ConsumerKeyAdminBrowser$'
+```
+
+瀏覽器案例沿用上方 GA10 的 Playwright Chromium 設定。
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

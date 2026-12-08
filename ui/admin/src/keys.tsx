@@ -38,7 +38,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
   return <Panel title="API Keys" headingRef={heading} flush actions={<Button compact variant="primary" disabled={locked}
     onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
     <div className="ag-panel-body ag-stack">
-      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 可在完成切換後撤銷。</p>
+      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。請在到期前輪替並完成切換。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
@@ -57,7 +57,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
         <div>
           <h3 ref={confirmationHeading} tabIndex={-1}>{confirmation.kind === 'rotate' ? '輪替 Key' : '撤銷 Key'}</h3>
           <p><strong>{confirmation.key.name}</strong> <code>{confirmation.key.id}</code></p>
-          <p>{confirmation.kind === 'rotate' ? '核發新 Key 後，這支 Key 仍有效。' : '撤銷後，使用這支 Key 的服務會立即失去存取權。'}</p>
+          <p>{confirmation.kind === 'rotate' ? '新 Key 會沿用這支 Key 的譜系與授權範圍。' : '撤銷會立即停止這支 Key 的存取權，並取消執行中的任務。'}</p>
         </div>
         {error ? <Notice message={error} /> : null}
         <div className="ag-actions">
@@ -88,7 +88,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
           <td role="cell">{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
           <td role="cell"><dl className="admin-key-dates">
             <div><dt>建立時間</dt><dd><DateTime value={key.created_at} /></dd></div>
-            <div><dt>有效期限</dt><dd>{key.expires_at ? <DateTime value={key.expires_at} /> : '未設定'}</dd></div>
+            <div><dt>有效期限</dt><dd>{key.expires_at ? <DateTime value={key.expires_at} utc /> : '未設定'}</dd></div>
             <div><dt>最後使用</dt><dd>{key.last_used_at ? <DateTime value={key.last_used_at} /> : '尚未使用'}</dd></div>
           </dl></td>
           <td role="cell"><StatusBadge tone={key.revoked_at || expired ? 'neutral' : 'success'}>
