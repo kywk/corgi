@@ -364,7 +364,8 @@ function WorkbenchLegacyProject({ client, request, resources, session, route, on
   </>;
   if (route.detail === 'keys' && canKeys && selectedWorkspace) return <>
     <ProjectPageHeader title="消費端 API Keys" id={projectId} backHref={projectHref(projectId)} />
-    <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace} />
+    <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace}
+      canWriteBudget={can('budget.write')} />
   </>;
   if (route.detail === 'models' && canSettings) return <>
     <ProjectPageHeader title="Project 模型" id={projectId} backHref={projectHref(projectId)} />

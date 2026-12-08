@@ -11608,6 +11608,136 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerCostCurrency"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerKeyCostAlert",
+        "summary": "設定譜系的成本警示門檻",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G3",
+        "x-corgi-ticket": "15",
+        "x-corgi-action": "budget.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceCostAlert"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "設定譜系的成本警示門檻",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceCostAlert"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "deleteConsumerKeyCostAlert",
+        "summary": "移除譜系的成本警示門檻",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G3",
+        "x-corgi-ticket": "15",
+        "x-corgi-action": "budget.write",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "移除譜系的成本警示門檻",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/models": {
       "parameters": [
         {
@@ -46880,136 +47010,6 @@
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerCostCurrency"
-        }
-      ],
-      "put": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "putConsumerKeyCostAlert",
-        "summary": "設定譜系的成本警示門檻",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G3",
-        "x-corgi-ticket": "15",
-        "x-corgi-action": "budget.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          },
-          {
-            "ProjectAdminBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceCostAlert"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "設定譜系的成本警示門檻",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceCostAlert"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "deleteConsumerKeyCostAlert",
-        "summary": "移除譜系的成本警示門檻",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G3",
-        "x-corgi-ticket": "15",
-        "x-corgi-action": "budget.write",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          },
-          {
-            "ProjectAdminBearer": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "移除譜系的成本警示門檻",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

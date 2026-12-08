@@ -138,6 +138,22 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 瀏覽器案例沿用上方 GA10 的 Playwright Chromium 設定。
 
+## 消費端成本警示（GA15）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)
+
+```sh
+go test -race -count=1 ./integration -run '^TestGA15CostAlerts$'
+```
+
+管理台以實際 Gateway 驗證 1440px 與 390px 的鍵盤操作、欄位驗證、儲存、移除及返回焦點。沿用 GA14 的管理台建置與 Chromium 環境設定，再執行同一案例。
+
+遷移 052 重跑、交易回滾、UTC 週期換日、幣別隔離、移除再建立與 Shadow 模式由 PostgreSQL 案例驗證。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresKeyCostAlertMigration052|TestPostgresBudgetAlertModeChange)$'
+```
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

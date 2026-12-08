@@ -19,7 +19,7 @@ func keyExpiryFixture(t *testing.T, adminDir string) (harness, *sql.DB) {
 	t.Helper()
 	cfg := governanceTestConfig(t)
 	cfg.LeaseTTL = time.Minute
-	base := governanceTestGateway(t, cfg, adminDir, "ga10-operator")
+	base := governanceTestGateway(t, cfg, adminDir, "ga5-operator")
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal("could not open the isolated Key expiry fixture")

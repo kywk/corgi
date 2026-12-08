@@ -264,7 +264,7 @@ select.ag-input:not([multiple], [size]) {
 .admin-key-dates > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .admin-key-dates dt { color: var(--muted); font-size: var(--admin-caption); }
 .admin-key-dates dd { margin: 0; }
-.admin-key-rotation-dialog {
+.admin-key-dialog {
   box-sizing: border-box;
   inline-size: min(32rem, calc(100% - 32px));
   max-block-size: calc(100% - 32px);
@@ -276,9 +276,9 @@ select.ag-input:not([multiple], [size]) {
   background: var(--surface);
   color: var(--ink);
 }
-.admin-key-rotation-dialog::backdrop { background: rgb(20 40 64 / .55); overflow: hidden; overscroll-behavior: contain; }
-.ag-console .admin-key-rotation-dialog h1 { font-size: 1.25rem; line-height: 1.4; }
-.admin-key-rotation-dialog :is(.ag-input, .button) { min-block-size: 44px; }
+.admin-key-dialog::backdrop { background: rgb(20 40 64 / .55); overflow: hidden; overscroll-behavior: contain; }
+.ag-console .admin-key-dialog h1 { font-size: 1.25rem; line-height: 1.4; }
+.admin-key-dialog :is(.ag-input, .button, select) { min-block-size: 44px; }
 @container (max-width: 38rem) {
   .ag-ui .admin-keys-table .ag-table { min-width: 0; table-layout: fixed; }
   .admin-keys-table thead {
