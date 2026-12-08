@@ -54,7 +54,7 @@
 | --- | --- | --- | --- |
 | 01 | done | 27c45c1 | 契約凍結；無遷移、無相容性變更 |
 | 02 | in-progress | feature/consumer-governance-t02 | 遷移 045；報表與過渡旗標於部署前由使用者在 local/ 確認 |
-| 08 | in-progress | feature/consumer-governance-t08 | 遷移 046 |
+| 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
 | 03–07、09–17 | ready-for-agent | — | 尚未開工 |
 
 ## 風險與注意事項
