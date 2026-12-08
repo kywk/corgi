@@ -116,6 +116,7 @@ function RoleAssignments({ api, workspaces }: { api: IdentityAPI; workspaces: Wo
         <td><AssignmentScope scope={assignment.scope} /><span className="admin-subline"><AssignmentSource assignment={assignment} /></span></td>
         <td><StatusBadge tone={assignment.revoked_at ? 'neutral' : 'success'}>{assignment.revoked_at ? '已撤銷' : '有效'}</StatusBadge>
           {assignment.permissions?.includes('audit.export') ? <small className="admin-subline">含稽核匯出</small> : null}
+          {assignment.permissions?.includes('key.leak.report') ? <small className="admin-subline">含外洩通報</small> : null}
           {assignment.revoked_at ? <span className="admin-subline"><DateTime value={assignment.revoked_at} /></span> : null}</td>
         <td><div className="ag-actions">
           <Button compact disabled={creating || assignments.loading || Boolean(assignments.error)} onClick={() =>
@@ -140,7 +141,7 @@ function CreateAssignment({ api, workspaces, onCancel, onSaved }: {
     await api.save(field(data, 'id'), {
       role, scope: { workspace_id: field(data, 'workspace') || undefined },
       [source]: field(data, 'assignee').trim(), reason: field(data, 'reason').trim(),
-      permissions: role === 'audit' && data.has('export') ? ['audit.export'] : undefined,
+      permissions: role === 'audit' ? data.getAll('permissions').map(String) : undefined,
     });
     onSaved();
   }}>
@@ -164,8 +165,12 @@ function CreateAssignment({ api, workspaces, onCancel, onSaved }: {
       <TextField key={source} name="assignee" label={source === 'actor_id' ? '人員 ID' : source === 'subject' ? 'OIDC subject' : '群組識別碼'}
         required {...(source === 'actor_id' ? identifier : { maxLength: source === 'subject' ? 255 : 512 })} />
     </div>
-    {role === 'audit' ? <label className="admin-check"><input type="checkbox" name="export" />
-      授予所選範圍的稽核匯出權限（audit.export）</label> : null}
+    {role === 'audit' ? <>
+      <label className="admin-check"><input type="checkbox" name="permissions" value="audit.export" />
+        授予所選範圍的稽核匯出權限（audit.export）</label>
+      <label className="admin-check"><input type="checkbox" name="permissions" value="key.leak.report" />
+        授予所選範圍的外洩通報權限（key.leak.report）</label>
+    </> : null}
     <TextField name="reason" label="指派理由" required maxLength={512} />
   </AdminForm>;
 }

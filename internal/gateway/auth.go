@@ -159,10 +159,11 @@ func (op *operation) bearer(token string) (principal, error) {
 	}
 	var actor principal
 	switch {
-	case strings.HasPrefix(token, "gw_project_"):
+	case strings.HasPrefix(token, projectKeyPrefix):
 		err := op.row(`UPDATE gateway_keys SET last_used_at=$2
 			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
-			RETURNING id,COALESCE(lineage_id,id),project_id,role,workspace_ids`, hash, op.now).
+			AND (token_format='v1' OR $3)
+			RETURNING id,COALESCE(lineage_id,id),project_id,role,workspace_ids`, hash, op.now, validProjectKeyV2(token)).
 			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs))
 		if err != nil {
 			return principal{}, authFailure(err)

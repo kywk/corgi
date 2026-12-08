@@ -25,6 +25,29 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## 消費端 Key 外洩通報（GA9）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離測試資料庫。Gateway 測試驗證權限、撤銷與執行中工作的取消流程，並掃描儲存資料及日誌。整合案例讓兩個 Gateway 實例共用資料庫，由本機收端驗證 `key.leaked` 簽章及 v1 信封。
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+go test -count=1 -v ./integration -run '^TestGA9KeyLeakDelivery$'
+python3 examples/key-scanner/verify.py --fixture contracts/fixtures/consumer-governance/key-format.json
+```
+
+管理台驗收沿用同一份合成 Project 設定，由 Playwright 以鍵盤開啟通報頁、完成命中與不符案例，並在 390px 檢查焦點、觸控目標與頁面寬度。建置管理台並準備 Playwright Chromium 後，從儲存庫根目錄執行下列指令。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_LEAK_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA9KeyLeakBrowser$'
+```
+
+若使用已安裝的相容 Chromium，可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`。格式規則與合成向量的使用方式見 [掃描器範例](../examples/key-scanner/README.md)。
+
 ## 消費端治理事件（GA10）
 
 ```sh

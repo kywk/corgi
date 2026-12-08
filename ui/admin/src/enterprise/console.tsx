@@ -10,6 +10,7 @@ import { NavIcon } from '../brand';
 import { CompanyAgentsPage } from '../company-agents';
 import { AuditExportPage, AuditExportStart } from '../audit-export';
 import { EventDeliveriesPage, EventSubscriptionsPage } from '../event-subscriptions';
+import { KeyLeakReportPage } from '../key-leak-report';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
@@ -80,7 +81,8 @@ export function EnterpriseConsole({ session, resources, connection, legacyRole, 
   const companyLibrary = route.page === 'agent-resources';
   const projectLibrary = route.page === 'projects' && route.detail === 'agent-resources';
   const inLibrary = companyLibrary || projectLibrary;
-  const companyOnly = companyLibrary || route.page === 'company-agents' || route.page === 'nodes' || route.page === 'event-subscriptions';
+  const companyOnly = companyLibrary || route.page === 'company-agents' || route.page === 'nodes' ||
+    route.page === 'event-subscriptions' || route.page === 'key-leak-report';
   const aggregatePage = route.page === 'overview' || route.page === 'release-inbox';
   const inferProject = !legacyRole && !route.query.has('all') && route.page !== 'projects' && !aggregatePage;
   const project = companyOnly ? undefined : requestedProject || (inferProject && projects.data?.length === 1 ? projects.data[0].id : undefined);
@@ -251,6 +253,7 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
     (!fullProject || route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
+  if (route.page === 'key-leak-report' && client) return <KeyLeakReportPage client={client} />;
   if (route.page === 'event-subscriptions' && client) {
     return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
       : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;

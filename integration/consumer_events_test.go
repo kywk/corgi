@@ -120,18 +120,24 @@ func ga10API(t *testing.T, ctx context.Context, base, method, path string, body 
 	}
 }
 
-func ga10IssueKey(t *testing.T, ctx context.Context, base string) string {
+type consumerEventKey struct {
+	Key struct {
+		ID        string
+		LineageID string `json:"lineage_id"`
+	}
+	Token string
+}
+
+func issueConsumerEventKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
 	t.Helper()
 	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects",
 		map[string]any{"id": ga10Project, "name": "事件驗收專案", "limits": map[string]any{"workspace_ids": []string{"reports"}}}, 201, nil)
 	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/projects/"+ga10Project+"/workspaces/reports",
 		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
-	var issued struct {
-		Key struct{ ID string }
-	}
+	var issued consumerEventKey
 	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects/"+ga10Project+"/keys",
 		map[string]any{"name": "fixture-key", "workspace_ids": []string{"reports"}}, 201, &issued)
-	return issued.Key.ID
+	return issued
 }
 
 type ga10Delivery struct {
@@ -141,19 +147,19 @@ type ga10Delivery struct {
 	Attempts int
 }
 
-func ga10WaitDelivered(t *testing.T, ctx context.Context, base string, attempts int) ga10Delivery {
+func waitConsumerEventDelivery(t *testing.T, ctx context.Context, base, subscription string, attempts int) ga10Delivery {
 	t.Helper()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var result struct{ Deliveries []ga10Delivery }
-		ga10API(t, ctx, base, http.MethodGet, ga10Subscription+"/deliveries", nil, 200, &result)
+		ga10API(t, ctx, base, http.MethodGet, subscription+"/deliveries", nil, 200, &result)
 		if len(result.Deliveries) == 1 && result.Deliveries[0].Status == "delivered" && result.Deliveries[0].Attempts == attempts {
 			return result.Deliveries[0]
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("GA10 delivery did not reach the expected state")
+			t.Fatal("consumer event delivery did not reach the expected state")
 		case <-ticker.C:
 		}
 	}
@@ -165,7 +171,7 @@ func TestGA10EventOutlet(t *testing.T) {
 	peer := governanceTestGateway(t, cfg, "", "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	keyID := ga10IssueKey(t, ctx, primary)
+	keyID := issueConsumerEventKey(t, ctx, primary).Key.ID
 
 	type receiverHandler struct{ http.Handler }
 	var verified atomic.Pointer[receiverHandler]
@@ -193,12 +199,12 @@ func TestGA10EventOutlet(t *testing.T) {
 	verified.Store(&receiverHandler{handler})
 	ga10API(t, ctx, primary, http.MethodDelete, "/v1/admin/projects/"+ga10Project+"/keys/"+keyID, nil, 204, nil)
 
-	first := ga10WaitDelivered(t, ctx, peer, 1)
+	first := waitConsumerEventDelivery(t, ctx, peer, ga10Subscription, 1)
 	if first.EventID == "" || calls.Load() != 1 {
 		t.Fatal("both Gateways did not agree on the single successful delivery")
 	}
 	ga10API(t, ctx, peer, http.MethodPost, "/v1/admin/event-deliveries/"+first.ID+"/redeliver", nil, 202, nil)
-	second := ga10WaitDelivered(t, ctx, primary, 2)
+	second := waitConsumerEventDelivery(t, ctx, primary, ga10Subscription, 2)
 	if second.EventID != first.EventID || calls.Load() != 2 {
 		t.Fatal("manual redelivery did not preserve the original event")
 	}
@@ -215,7 +221,7 @@ func TestGA10EventOutletBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := ga10IssueKey(t, ctx, base)
+	key := issueConsumerEventKey(t, ctx, base).Key.ID
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	defer server.Close()
 	command := exec.CommandContext(ctx, python, "testdata/consumer-events-browser.py", base, server.URL, key)

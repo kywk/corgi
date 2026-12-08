@@ -1,0 +1,26 @@
+.key-leak-report {
+  max-inline-size: 42rem;
+}
+
+.key-leak-identifiers {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: .25rem .75rem;
+  margin-block: .5rem 0;
+}
+
+.key-leak-identifiers dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  .key-leak-report .button,
+  .key-leak-report .ag-input {
+    min-block-size: 44px;
+  }
+
+  .key-leak-report .ag-input {
+    font-size: 1rem;
+  }
+}
