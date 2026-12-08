@@ -85,21 +85,29 @@ export function BudgetAlerts({ budgets }: { budgets: CostBudgetAlert[] }) {
   </Panel>;
 }
 
-function CostSummary({ totals }: { totals: CostTotals[] }) {
+function CostSummary({ totals, lineageHref }: { totals: CostTotals[]; lineageHref: (id: string) => string }) {
+  const grouped = totals.some(total => total.key_lineage_id !== undefined);
   return <Panel title="期間彙總" flush>
-    <DataTable caption="期間成本與用量彙總">
+    <DataTable caption="期間成本與用量彙總" className="enterprise-cost-summary">
       <thead><tr>
-        {['幣別', '成功任務費', '已回報輸入／輸出 token', '估計供應商成本', '待對帳／用量缺漏', '外部出口'].map(label =>
+        {[grouped ? 'Key 譜系／幣別' : '幣別', '成功任務費', '已回報輸入／輸出 token', '估計供應商成本', '待對帳／用量缺漏', '外部出口'].map(label =>
           <th key={label} scope="col">{label}</th>)}
       </tr></thead>
-      <tbody>{totals.map(total => <tr key={total.currency ?? ''}>
-        <th scope="row">{total.currency ?? '無幣別資料'}</th>
-        <td>{total.successful_task_fees_minor === null ? '—' : money(total.successful_task_fees_minor, total.currency)}</td>
-        <td>{count(total.input_tokens)}／{count(total.output_tokens)}</td>
-        <td>{money(total.estimated_cost_micros, total.currency, true)}</td>
-        <td>{numbers.format(total.unresolved_model_attempts)}／{numbers.format(total.incomplete_usage_attempts)} 筆</td>
-        <td>{numbers.format(total.external_attempts)} 筆{total.external_attempts > 0 ? ' · 用量未知' : ''}</td>
-      </tr>)}</tbody>
+      <tbody>{totals.map(total => {
+        const lineage = total.key_lineage_id;
+        const currency = total.currency ?? '無幣別資料';
+        return <tr key={JSON.stringify([lineage, total.currency])}>
+          <th scope="row">{grouped ? <>
+            {lineage ? <a href={lineageHref(lineage)} className="admin-row-link"><code>{lineage}</code></a> : '未歸屬譜系'}
+            <small className="admin-subline">{currency}</small>
+          </> : currency}</th>
+          <td>{total.successful_task_fees_minor === null ? '—' : money(total.successful_task_fees_minor, total.currency)}</td>
+          <td>{count(total.input_tokens)}／{count(total.output_tokens)}</td>
+          <td>{money(total.estimated_cost_micros, total.currency, true)}</td>
+          <td>{numbers.format(total.unresolved_model_attempts)}／{numbers.format(total.incomplete_usage_attempts)} 筆</td>
+          <td>{numbers.format(total.external_attempts)} 筆{total.external_attempts > 0 ? ' · 用量未知' : ''}</td>
+        </tr>;
+      })}</tbody>
     </DataTable>
   </Panel>;
 }
@@ -121,6 +129,9 @@ function CostDetails({ entries, scope, canOpenTask }: { entries: CostEntry[]; sc
           <small className="admin-subline">{row.workbench_scope?.project_id ?? row.project_id} / {row.workbench_scope?.workspace_id ?? row.workspace_id}
             {row.effective_agent_id ?? row.agent_id ? ` · ${row.effective_agent_id ?? row.agent_id}` : ''}</small>
           {row.target ? <small className="admin-subline">{row.target.type === 'group' ? 'Group' : 'Agent'} · {row.target.id}</small> : null}
+          {row.key_lineage_id ? <small className="admin-subline">譜系 <code>{row.key_lineage_id}</code></small>
+            : <small className="admin-subline">未歸屬譜系</small>}
+          {row.key_id ? <small className="admin-subline">Key ID <code>{row.key_id}</code></small> : null}
         </th>
         <td>
           <strong>{sourceLabels[row.source]}</strong>
@@ -194,6 +205,8 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
   const attemptId = id('attempt_id');
   const requestId = id('request_id');
   const providerId = id('provider_id');
+  const keyLineageId = id('key_lineage_id');
+  const groupBy = route.query.get('group_by') === 'key_lineage' ? 'key_lineage' : undefined;
   const execution = route.query.get('execution_kind');
   const executionKind = execution === 'rehearsal' || execution === 'evaluation' ? execution : undefined;
   const receipt = { task_id: taskId, attempt_id: attemptId, request_id: requestId, provider_id: providerId, execution_kind: executionKind };
@@ -201,18 +214,22 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
   const description = '金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。';
   const budgets = !workbench_workspace_id && route.query.get('view') === 'budgets';
   const shared = { ...scopeQuery(scope), ...receipt, all, view: budgets ? 'budgets' : undefined, ...agentFilterQuery(agentId), source: source ?? undefined,
-    at_basis: atBasis ?? undefined, return_to: returnTo };
+    at_basis: atBasis ?? undefined, key_lineage_id: keyLineageId, group_by: groupBy, return_to: returnTo };
   const readReport = useCallback((signal: AbortSignal) => read({
     project_id, workspace_id, workbench_workspace_id, workbench_project_id, agent_id: agentId, currency: currency || undefined, from: queryDate(from),
     task_id: taskId, attempt_id: attemptId, request_id: requestId, provider_id: providerId, execution_kind: executionKind,
     before: queryDate(windowEnd || before), source: source ?? undefined, at_basis: atBasis ?? undefined, offset: offset || undefined,
+    key_lineage_id: budgets ? undefined : keyLineageId, group_by: budgets ? undefined : groupBy,
   }, signal), [read, project_id, workspace_id, workbench_workspace_id, workbench_project_id, agentId, currency, from, before, source,
-    atBasis, offset, windowEnd, taskId, attemptId, requestId, providerId, executionKind]);
+    atBasis, offset, windowEnd, taskId, attemptId, requestId, providerId, executionKind, budgets, keyLineageId, groupBy]);
   const result = useAdminRead(readReport);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const report = result.data;
   const page = (position: number) => adminHref('costs', {
     query: { ...shared, currency, from, before, offset: String(position), window_end: report?.before },
+  });
+  const lineageHref = (lineageId: string) => adminHref('costs', {
+    query: { ...shared, currency, from, before, key_lineage_id: lineageId, window_end: report?.before },
   });
   if (denied) return null;
   return <>
@@ -225,7 +242,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
     ]} /> : null}
     <Panel title={budgets ? '預算查詢' : '查詢期間'} actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理</Button>}>
       {returnTo ? <p className="ag-hint">{description}</p> : null}
-      <form className="ag-stack" key={JSON.stringify([currency, from, before, providerId, executionKind])}
+      <form className="ag-stack" key={JSON.stringify([currency, from, before, providerId, executionKind, keyLineageId, groupBy])}
         onSubmit={event => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
@@ -233,6 +250,8 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
             ...shared, currency: currency === 'unknown' ? currency : field(values, 'currency').toUpperCase(),
             provider_id: workbench_workspace_id ? field(values, 'provider_id') : providerId, execution_kind: workbench_workspace_id
               ? field(values, 'execution_kind') : executionKind,
+            key_lineage_id: budgets ? keyLineageId : field(values, 'key_lineage_id'),
+            group_by: budgets ? groupBy : field(values, 'group_by'),
             from: budgets ? from : field(values, 'from'), before: budgets ? before : field(values, 'before'),
           } });
         }}>
@@ -242,6 +261,14 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
         </> : null}
         {currency === 'unknown' ? <p>幣別未記錄</p>
           : <TextField label="幣別" name="currency" placeholder="全部" pattern="[A-Za-z]{3}" maxLength={3} defaultValue={currency} />}
+        {!budgets ? <>
+          <TextField label="Key 譜系 ID" name="key_lineage_id" defaultValue={keyLineageId} placeholder="全部譜系"
+            autoComplete="off" {...identifier} />
+          <Field label="彙總方式">{control => <select {...control} name="group_by" defaultValue={groupBy ?? ''}>
+            <option value="">依幣別</option>
+            <option value="key_lineage">依 Key 譜系與幣別</option>
+          </select>}</Field>
+        </> : null}
         <Button type="submit">查詢</Button>
         </div>
         {workbench_workspace_id ? <details className="admin-details" open={providerId || executionKind ? true : undefined}>
@@ -271,7 +298,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
       : <Panel title="目前 Project 預算"><EmptyState heading="h3" title="此範圍沒有符合的預算" /></Panel>) : null}
     {budgets && budgetRequest && project_id && !workspace_id && report && !result.error
       ? <BudgetEditor request={budgetRequest} project={project_id} budgets={report.budgets} onSaved={result.reload} /> : null}
-    {!budgets && report?.totals.length ? <CostSummary totals={report.totals} /> : null}
+    {!budgets && report?.totals.length ? <CostSummary totals={report.totals} lineageHref={lineageHref} /> : null}
     {!budgets && report?.by_price_version?.length ? <PriceVersions versions={report.by_price_version} /> : null}
     {!budgets && report ? <Panel title="逐筆明細" flush={report.entries.length > 0}>
       {report.entries.length ? <CostDetails entries={report.entries} scope={scope} canOpenTask={canOpenTask} />

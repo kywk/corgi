@@ -354,6 +354,8 @@ export interface CostQuery extends ReportScope {
   request_id?: string;
   provider_id?: string;
   execution_kind?: string;
+  key_lineage_id?: string;
+  group_by?: 'key_lineage';
 }
 
 export interface CostEntry {
@@ -362,6 +364,8 @@ export interface CostEntry {
   at_basis: 'charged' | 'reserved' | 'attempt_claimed' | 'task_created';
   project_id: string;
   workspace_id: string;
+  key_id?: string | null;
+  key_lineage_id?: string | null;
   agent_id?: string;
   workbench_scope?: AdminScope | null;
   target?: GatewayTask['target'];
@@ -393,6 +397,7 @@ export interface CostEntry {
 }
 
 export interface CostTotals {
+  key_lineage_id?: string | null;
   currency: string | null;
   successful_task_fees_minor: string | null;
   input_tokens: string | null;

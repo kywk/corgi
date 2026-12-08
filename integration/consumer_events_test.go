@@ -24,7 +24,7 @@ import (
 const ga10Project = "sample-project"
 const ga10Subscription = "/v1/admin/event-subscriptions/ga10-receiver"
 
-func ga10Config(t *testing.T) gateway.Config {
+func governanceTestConfig(t *testing.T) gateway.Config {
 	t.Helper()
 	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
 	if raw == "" {
@@ -43,13 +43,13 @@ func ga10Config(t *testing.T) gateway.Config {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		t.Fatal("generate schema name failed")
 	}
-	schema := "corgi_event_" + hex.EncodeToString(nonce[:])
+	schema := "corgi_governance_" + hex.EncodeToString(nonce[:])
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal("create isolated event schema failed")
+		t.Fatal("create isolated governance schema failed")
 	}
 	t.Cleanup(func() {
 		if _, err := db.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error("remove isolated event schema failed")
+			t.Error("remove isolated governance schema failed")
 		}
 	})
 	params := dsn.Query()
@@ -62,12 +62,12 @@ func ga10Config(t *testing.T) gateway.Config {
 	return gateway.Config{DatabaseURL: dsn.String(), EncryptionKey: key}
 }
 
-func ga10Gateway(t *testing.T, cfg gateway.Config, adminDir string) string {
+func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	admin := gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
-		return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: "ga10-operator"},
+		return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: operator},
 			Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}}}, nil
 	}}
 	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(ctx), cfg, admin)
@@ -160,9 +160,9 @@ func ga10WaitDelivered(t *testing.T, ctx context.Context, base string, attempts 
 }
 
 func TestGA10EventOutlet(t *testing.T) {
-	cfg := ga10Config(t)
-	primary := ga10Gateway(t, cfg, "")
-	peer := ga10Gateway(t, cfg, "")
+	cfg := governanceTestConfig(t)
+	primary := governanceTestGateway(t, cfg, "", "ga10-operator")
+	peer := governanceTestGateway(t, cfg, "", "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	keyID := ga10IssueKey(t, ctx, primary)
@@ -212,7 +212,7 @@ func TestGA10EventOutletBrowser(t *testing.T) {
 	if adminDir == "" || python == "" {
 		t.Skip("set GATEWAY_TEST_EVENT_ADMIN_DIR and GATEWAY_TEST_BROWSER_PYTHON")
 	}
-	base := ga10Gateway(t, ga10Config(t), adminDir)
+	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	key := ga10IssueKey(t, ctx, base)
