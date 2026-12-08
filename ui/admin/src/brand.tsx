@@ -12,6 +12,7 @@ const paths = {
   projects: 'M3 7h6l2 2h10v10H3z M3 7V5h7l2 2h8v2',
   workbench: 'M3 5h18v14H3z M3 10h18 M9 10v9',
   providers: 'M3 4h18v6H3z M3 14h18v6H3z M7 7h.01 M7 17h.01 M11 7h6 M11 17h6',
+  rudy: 'M4 4h16v12H9l-5 4z M8 9h8 M8 12h5',
   access: 'M12 3l7 3v5c0 4-3 7-7 10-4-3-7-6-7-10V6z M9 12l2 2 4-4',
   'company-agents': 'M4 4h7v7H4z M15 5h5 M15 10h5 M4 15h7v5H4z M15 15h5 M15 20h5',
   'agent-resources': 'M4 4h4v16H4z M10 4h4v16h-4z M16 5l4-1 3 15-4 1z',

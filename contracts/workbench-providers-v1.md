@@ -17,6 +17,8 @@ Provider ID 為全域識別碼。模型以 `provider_id` 和 `model_id` 的組�
 
 Provider 路由透過 Gateway session 逐次核對動作與 Workspace 範圍。AI manager 可讀全域清冊並在獲准範圍變更 grant。Workspace 的 Agent 管理者可讀取該 Workspace 的可選模型。
 
+Rudy 首次接入由獨立草稿持有端點與憑證，具名啟用後才在本目錄建立 `openai_compatible` Provider。客服模型綁定與平台驗證配額見 [Rudy Gateway v1](rudy-gateway-v1.md)。
+
 ## 探索與同步
 
 - `openai_compatible` 接受 API 基底 URL，例如 `https://models.example.com/v1`。探索使用 `GET /models`，讀取 `data[].id`。相容端若回 `has_more:true`，Gateway 以 `last_id` 或當頁末項的 ID 作為同端點的 `after`，直到讀完。受管模型送到該基底的 `/chat/completions`。

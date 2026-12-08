@@ -13,6 +13,7 @@ import { gatewayEnterprise, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
 import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
+import { RudyGatewayPage } from './rudy-gateway';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry } from './rudy-context';
@@ -62,6 +63,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       case 'workbench': return current && route.id === 'rehearsal'
         ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
       case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
+      case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write')) &&
+        (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id && !route.detail);
       case 'overview': return report('statistics.read');
       case 'costs': return report('cost.read');
       case 'audit':
@@ -83,6 +86,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   }
 
   function href(page: AdminPage, target: WorkbenchScope = scope) {
+    if (page === 'rudy') return adminHref('rudy');
     if (page === 'projects') {
       const legacy = legacyScopeForProject(session, target);
       return legacy ? projectHref(legacy.project_id) : adminHref(page);
@@ -218,6 +222,8 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
   switch (route.page) {
     case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
       canReadTasks={canReadTasks} canReadStatistics={workbenchGlobalAdmin(session) || workbenchAction(session, 'statistics.read', scope)} />;
+    case 'rudy': return <RudyGatewayPage request={request} workID={route.id}
+      actorID={session.actor?.kind === 'human' ? session.actor.id : undefined} />;
     case 'providers': return <ProvidersPage request={request} id={route.id} detail={route.detail} scope={scope}
       creating={route.query.has('create')}
       canReadCatalog={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.read')}

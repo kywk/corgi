@@ -1,0 +1,40 @@
+.rudy-gateway {
+  max-inline-size: 54rem;
+  overflow-wrap: anywhere;
+}
+
+.rudy-fields, .rudy-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 12px 24px;
+}
+
+.rudy-facts {
+  margin-block: 8px;
+}
+
+.rudy-facts dt {
+  font-weight: 600;
+}
+
+.rudy-facts dd {
+  margin: 4px 0 0;
+}
+
+.rudy-receipt {
+  border-block-start: 1px solid #bccbd3;
+  padding-block-start: 12px;
+}
+
+.rudy-history {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 20px;
+}
+
+.rudy-confirm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+}

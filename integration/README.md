@@ -25,6 +25,26 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## Rudy 首次接入
+
+在專用 PostgreSQL 設定 `GATEWAY_TEST_DATABASE_URL` 後從儲存庫根目錄執行。測試對真實 Gateway 呼叫公開 API，以上游 fixture 回報的模型 ID 與用量核對 RUDY-02、證據失效及配額。
+
+```sh
+go test -race -count=1 ./internal/gateway -run 'TestPostgresRudyGateway(FirstConnection|QuotaAndReplay)$'
+go test ./contracts
+```
+
+先在 `ui` 執行 `npm ci`、`npm run build` 與 `npm run e2e:install`，再回到根目錄跑登入後瀏覽器驗收。也可使用已有 Playwright 的 Python 與相容的 Chromium。
+
+```sh
+GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+go test -count=1 ./internal/gateway -run '^TestPostgresRudyGatewayBrowser$'
+```
+
+瀏覽器測試以 390px 窄螢幕完成 OIDC 登入、空草稿、憑證設定、探索、逾時後重新載入原工作、確認重試與具名啟用。API 測試另覆蓋越權、以其他模型回應、硬上限、配額不足、並行重送、端點及憑證變更和稽核。各案例使用測試 schema、合成憑證與本機上游。正式 IdP、實際 Gateway 供應商及供應商帳單由部署環境驗收。
+
 ## PW10 升級回歸準備
 
 從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。`upgrade` 在隔離 PostgreSQL 重播舊版升級、回填及回切，需要 Docker 和可取得舊提交的 Git 歷史。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)
