@@ -110,6 +110,7 @@ type ptTenant struct {
 	consumer api
 	worker   api
 	keyID    string
+	lineage  string
 }
 
 func (p ptTenant) projectPath() string { return "/v1/admin/projects/" + p.Project }
@@ -127,11 +128,26 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 	}](t, admin.want(t, 201, "POST", p.projectPath()+"/keys", object{
 		"name": "pt-fixture-consumer", "workspace_ids": []string{f.Workspace},
 	}))
-	if issued.Token == "" || issued.Key.ID == "" || issued.Key.ProjectID != p.Project || issued.Key.Purpose != "consumer" ||
+	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID != issued.Key.ID ||
+		issued.Key.ProjectID != p.Project || issued.Key.Purpose != "consumer" ||
 		!slices.Equal(issued.Key.WorkspaceIDs, []string{f.Workspace}) {
 		t.Fatal("issued consumer key has the wrong Project or Workspace scope")
 	}
 	p.consumer, p.keyID = api{client: admin.client, base: admin.base, token: issued.Token, user: f.User}, issued.Key.ID
+	p.lineage = issued.Key.LineageID
+}
+
+func (p ptTenant) rotateKey(t *testing.T, admin api) ptTenant {
+	t.Helper()
+	rotated := readJSON[struct {
+		Key   gateway.ProjectKey `json:"key"`
+		Token string             `json:"token"`
+	}](t, admin.want(t, 201, "POST", p.projectPath()+"/keys/"+p.keyID+"/rotate", nil))
+	if rotated.Key.ID == p.keyID || rotated.Key.LineageID != p.lineage || rotated.Token == "" {
+		t.Fatal("rotation did not issue a successor in the original lineage")
+	}
+	p.consumer.token, p.keyID = rotated.Token, rotated.Key.ID
+	return p
 }
 
 func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig, pricing gateway.AgentPricing) ptTenant {

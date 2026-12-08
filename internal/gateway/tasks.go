@@ -42,6 +42,7 @@ type AttemptLease struct {
 type taskState struct {
 	Task
 	keyID                         string
+	keyLineageID                  string
 	externalModels                []string
 	workbench                     bool
 	Tools                         []string
@@ -66,7 +67,8 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id
 	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
-	EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0)
+	EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
+	COALESCE(t.key_lineage_id,'')
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
 
@@ -80,7 +82,7 @@ func scanTask(row scanner) (taskState, error) {
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &t.ResultRef,
 		pq.Array(&t.Tools), &input, &resumeInput, &t.Background, &t.PriorResultRef, &t.ModelID, &t.ModelRequests, &snapshot,
 		&attemptID, &nodeID, &version, &expiry, &t.AttemptModelRoute, &t.attemptResourceManifestSHA256, pq.Array(&t.ResourcePools),
-		&t.keyID, &t.workbench, &t.attemptModelVersion)
+		&t.keyID, &t.workbench, &t.attemptModelVersion, &t.keyLineageID)
 	if err != nil {
 		return t, missing(err)
 	}
@@ -149,11 +151,25 @@ func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []by
 }
 
 func (op *operation) taskSubmission(projectID, key string) (string, []byte, error) {
-	var id string
+	var id, lineageID string
 	var hash []byte
-	err := op.row(`SELECT id,request_hash FROM gateway_tasks WHERE project_id=$1 AND idempotency_key=$2`,
-		projectID, key).Scan(&id, &hash)
-	return id, hash, err
+	p := Project{ID: projectID}
+	// Keep a prior receipt from this lineage when enabling the transition after
+	// two lineages have already used the same key. Historical receipts are next.
+	err := op.row(`SELECT t.id,t.request_hash,COALESCE(t.key_lineage_id,''),p.legacy_visibility_until
+		FROM gateway_tasks t JOIN gateway_projects p ON p.id=t.project_id
+		WHERE t.project_id=$1 AND t.idempotency_key=$2
+			AND (t.key_lineage_id IS NULL OR t.key_lineage_id=$3 OR $3='' OR p.legacy_visibility_until>$4)
+		ORDER BY CASE WHEN t.key_lineage_id=$3 THEN 0 WHEN t.key_lineage_id IS NULL THEN 1 ELSE 2 END,
+			t.created_at,t.id LIMIT 1`, projectID, key, op.actor.keyLineageID, op.now).
+		Scan(&id, &hash, &lineageID, &p.LegacyVisibilityUntil)
+	if err != nil {
+		return "", nil, err
+	}
+	event := op.event
+	event.Action, event.ProjectID, event.TaskID = "task.read", projectID, id
+	// The caller checks the request hash and policy before committing this read.
+	return id, hash, op.authorizeConsumerLineage(p, lineageID, event)
 }
 
 func createTask(op *operation) (reply, error) {
@@ -250,8 +266,9 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	}
 	_, err = op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
 		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
-		a2a_context_id,agent_id,agent_snapshot)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18)`,
+		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,
+			(SELECT COALESCE(lineage_id,id) FROM gateway_keys WHERE id=$5))`,
 		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
 		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
@@ -278,9 +295,19 @@ func (op *operation) ownedTask() (taskState, Project, error) {
 	}
 	p, err := op.workspace(t.WorkspaceID, false)
 	if err == nil {
+		err = op.authorizeTaskLineage(t, p)
+	}
+	if err == nil {
 		op.setTaskScope(t)
 	}
 	return t, p, err
+}
+
+func (op *operation) authorizeTaskLineage(t taskState, p Project) error {
+	event := op.event
+	event.Action, event.TaskID, event.AgentID = "task.read", t.ID, t.AgentID
+	event.ProjectID, event.WorkspaceID, event.PolicyVersion = t.ProjectID, t.WorkspaceID, t.PolicyVersion
+	return op.authorizeConsumerLineage(p, t.keyLineageID, event)
 }
 
 func (op *operation) setTaskScope(t taskState) {
@@ -298,11 +325,18 @@ func getTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	view, err := op.consumerTaskView(t, p)
+	view, err := op.taskWithResult(t, p)
 	return respond(200, view), err
 }
 
 func (op *operation) consumerTaskView(t taskState, p Project) (Task, error) {
+	if err := op.authorizeTaskLineage(t, p); err != nil {
+		return Task{}, err
+	}
+	return op.taskWithResult(t, p)
+}
+
+func (op *operation) taskWithResult(t taskState, p Project) (Task, error) {
 	var err error
 	t.ResultRef, err = op.taskResultReference(t)
 	if err != nil {
@@ -482,6 +516,8 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 	incompatible = append(incompatible, incompatibleResourceAttempts...)
 	var expired uint64
 	var stoppedNodes []string
+	// Revoking the submitting Key stops its work. Credential expiry applies to
+	// later authentication, so in-flight attempts can still finish.
 	err = op.row(`WITH checked AS (
 		SELECT t.id,a.node_id,a.lease_version,a.model_version,a.model_route,p.policy_version AS decision_version,CASE
 			WHEN t.reason_code<>'resource_policy_emergency_disabled' AND `+taskResourcePolicyEmergency+`

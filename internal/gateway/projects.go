@@ -20,14 +20,19 @@ type Policy struct {
 }
 
 type Project struct {
-	ID                    string `json:"id"`
-	Name                  string `json:"name"`
-	Background            string `json:"background"`
-	PolicyVersion         int64  `json:"policy_version"`
-	Limits                Policy `json:"limits"`
-	Policy                Policy `json:"policy"`
-	ModelRequestsUsed     int64  `json:"model_requests_used"`
-	ModelRequestsReserved int64  `json:"model_requests_reserved"`
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Background            string     `json:"background"`
+	PolicyVersion         int64      `json:"policy_version"`
+	Limits                Policy     `json:"limits"`
+	Policy                Policy     `json:"policy"`
+	ModelRequestsUsed     int64      `json:"model_requests_used"`
+	ModelRequestsReserved int64      `json:"model_requests_reserved"`
+	LegacyVisibilityUntil *time.Time `json:"legacy_visibility_until"`
+}
+
+func (p Project) legacyVisibilityActive(now time.Time) bool {
+	return p.LegacyVisibilityUntil != nil && p.LegacyVisibilityUntil.After(now)
 }
 
 type Workspace struct {
@@ -39,6 +44,7 @@ type Workspace struct {
 
 type ProjectKey struct {
 	ID           string     `json:"id"`
+	LineageID    string     `json:"lineage_id"`
 	ProjectID    string     `json:"project_id"`
 	Name         string     `json:"name"`
 	Role         Role       `json:"role"`
@@ -55,6 +61,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
 	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
+	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
 	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
 	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace, workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin))
@@ -89,15 +96,16 @@ func (p Policy) within(ceiling Policy) bool {
 		p.ModelRequestBudget <= ceiling.ModelRequestBudget
 }
 
-const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved`
+const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved,legacy_visibility_until`
 
 func scanProject(row scanner) (Project, error) {
 	var p Project
 	var limits, policy []byte
 	if err := row.Scan(&p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved); err != nil {
+		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.LegacyVisibilityUntil); err != nil {
 		return p, missing(err)
 	}
+	asUTC(p.LegacyVisibilityUntil)
 	if err := json.Unmarshal(limits, &p.Limits); err != nil {
 		return p, err
 	}
@@ -206,6 +214,39 @@ func createProject(op *operation) (reply, error) {
 func getProject(op *operation) (reply, error) {
 	p, err := op.managedProject()
 	return respond(200, p), err
+}
+
+const maxLegacyVisibility = 180 * 24 * time.Hour
+
+func setLegacyVisibility(op *operation) (reply, error) {
+	var body struct {
+		Until json.RawMessage `json:"until"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	var until *time.Time
+	if len(body.Until) == 0 || json.Unmarshal(body.Until, &until) != nil {
+		return reply{}, invalid("until must be an RFC 3339 timestamp or null")
+	}
+	if until != nil {
+		value := until.UTC().Truncate(time.Microsecond)
+		if !value.After(op.now) || until.After(op.now.Add(maxLegacyVisibility)) {
+			return reply{}, invalid("until must be in the next 180 days")
+		}
+		until = &value
+	}
+	p, err := scanProject(op.row(`UPDATE gateway_projects SET legacy_visibility_until=$2 WHERE id=$1
+		RETURNING `+projectFields, op.request.PathValue("project_id"), until))
+	if err != nil {
+		return reply{}, err
+	}
+	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
+	op.event.ReasonCode = "legacy_visibility_disabled"
+	if until != nil {
+		op.event.ReasonCode = "legacy_visibility_enabled"
+	}
+	return respond(200, p), nil
 }
 
 func updateProject(op *operation) (reply, error) {
@@ -392,11 +433,11 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
-	err := row.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
+	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
 		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
@@ -527,13 +568,16 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if err != nil {
 		return reply{}, err
 	}
+	if key.LineageID == "" {
+		key.LineageID = id
+	}
 	token, err := randomID("gw_project_")
 	if err != nil {
 		return reply{}, err
 	}
-	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
-		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt))
+	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID))
 	if err != nil {
 		return reply{}, err
 	}

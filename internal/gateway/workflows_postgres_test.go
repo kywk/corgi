@@ -127,6 +127,37 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 	return unpack[map[string]assignment](f.t, out)["assignment"]
 }
 
+func TestPostgresConsumerLineageWorkflow(t *testing.T) {
+	f, _, original, _ := ea7Fixtures(t)
+	const path = "/workflow-runs"
+	body := ea7StartBody("lineage-workflow", "qa")
+	run := unpack[workflowRun](t, f.want(201, "POST", path, original, "alice", body))
+	runPath := path + "/" + run.ID
+	other := f.key("alpha", RoleProject, "qa", "ops")
+	f.want(404, "GET", runPath, other.Token, "alice", nil)
+	f.want(404, "POST", path, other.Token, "alice", body)
+	f.want(404, "POST", runPath+"/steps/1/dispatch", other.Token, "alice", ea7Dispatch("lineage-step", true))
+	f.want(200, "GET", runPath, "", "", nil)
+	var keyID string
+	for _, key := range unpack[map[string][]ProjectKey](t,
+		f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"] {
+		if key.ID != other.Key.ID && key.Role == RoleProject {
+			keyID = key.ID
+			break
+		}
+	}
+	if keyID == "" {
+		t.Fatal("workflow owner Key missing")
+	}
+	replacement := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+keyID+"/rotate", testAdmin, "", nil))
+	f.want(200, "GET", runPath, replacement.Token, "alice", nil)
+	f.want(404, "GET", runPath, replacement.Token, "bob", nil)
+	f.want(200, "POST", path, replacement.Token, "alice", body)
+	step := unpack[workflowRun](t, f.want(202, "POST", runPath+"/steps/1/dispatch", replacement.Token, "alice", ea7Dispatch("lineage-step", true)))
+	f.want(200, "GET", "/tasks/"+step.Steps[0].TaskID, replacement.Token, "alice", nil)
+	f.want(404, "GET", "/tasks/"+step.Steps[0].TaskID, other.Token, "alice", nil)
+}
+
 func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	f, shutdown, consumer, node := ea7Fixtures(t)
 	secondInstance := f

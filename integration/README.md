@@ -49,6 +49,16 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 已安裝相容 Chromium 時可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`；否則使用 Playwright 安裝的瀏覽器。可用 `GATEWAY_TEST_EVENT_SCREENSHOTS` 指定既有的本機目錄，保存投遞紀錄的 390px 和 1440px 畫面。
 
+### 消費端 Key 譜系
+
+`./integration/run.sh PT` 同次重播三產品租戶基線與 `TestPTConsumerKeyLineage`。譜系案例驗證同 Project、同使用者、不同譜系的 Key 讀取回 404，相同冪等鍵分別建立任務，輪替後重送仍取得原任務。
+
+GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` 的專用 PostgreSQL。測試透過正式過渡旗標路由核對權限與期限，並用注入的時鐘驗證到期。
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+```
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

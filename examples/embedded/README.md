@@ -19,6 +19,8 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 第二次使用 `first-note` 與相同輸入會回傳同一筆任務。使用新的冪等鍵可提交下一筆任務。從舊版範例升級時，可用 `status` 查詢原 `task_id`，並用新的冪等鍵提交公司 Agent 任務。
 
+每個獨立應用使用自己的 Project Key。本範例重用專用狀態目錄內的 Key，以同一使用者重送時會沿用原任務。部署端輪替 Key 時，請保留原使用者 ID，並把宿主的設定換成輪替取得的新憑證。新舊 Key 共用譜系，可重送原請求或查詢原任務與結果。獨立核發的另一支 Key 有自己的冪等範圍，讀取原譜系的新任務會回 404。遷移前的任務仍可依原 Project、使用者與 Workspace 查詢。
+
 使用自己的 Chat Completions 端點時，設定 `GATEWAY_MODEL_ENDPOINT`、`GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY`，並省略 `-demo`。宿主會在管理流程更新模型與憑證，消費端沿用同一個 Agent ID。`-input` 可替換任務內容。
 
 ## 透過 MCP 讀取筆記
