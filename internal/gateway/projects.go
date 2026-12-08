@@ -59,6 +59,7 @@ type ProjectKey struct {
 	RevokeAfter     *time.Time `json:"revoke_after"`
 	keyMetadata
 	keyGovernanceProjection
+	suspendedAt *time.Time
 }
 
 func (g *Gateway) projectRoutes() {
@@ -76,6 +77,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("PATCH /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.metadata.update", updateKeyMetadata, keyAccess)
 	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateGovernedKey, keyAccess)
 	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey, keyAccess)
+	g.keySuspensionRoutes()
 	g.keyLeakRoutes()
 	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels, workbenchProjectRoute(workbenchProviderRead, RoleProjectAdmin, workbenchSettingsRead))
 	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)
@@ -441,13 +443,13 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
 	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
 		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
-		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description)
+		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)

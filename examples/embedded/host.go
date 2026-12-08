@@ -194,13 +194,8 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 	if err != nil {
 		return err
 	}
-	var submitted struct {
-		TaskID string `json:"task_id"`
-	}
-	if err := h.call(ctx, http.MethodPost, "/v1/tasks", map[string]any{
-		"workspace_id": workspaceID, "agent_id": agentID, "input": map[string]string{"task": input},
-		"idempotency_key": idempotencyKey,
-	}, &submitted, h.local.ProjectToken); err != nil {
+	taskID, err := h.submit(ctx, idempotencyKey, input)
+	if err != nil {
 		return err
 	}
 	workerCtx, stop := context.WithCancel(ctx)
@@ -218,7 +213,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 	poll := time.NewTicker(250 * time.Millisecond)
 	defer poll.Stop()
 	for {
-		view, err := h.getTask(ctx, submitted.TaskID)
+		view, err := h.getTask(ctx, taskID)
 		if err != nil {
 			return err
 		}
@@ -240,6 +235,21 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		case <-poll.C:
 		}
 	}
+}
+
+func (h *host) submit(ctx context.Context, idempotencyKey, input string) (string, error) {
+	var submitted struct {
+		TaskID string `json:"task_id"`
+	}
+	err := h.call(ctx, http.MethodPost, "/v1/tasks", map[string]any{
+		"workspace_id": workspaceID, "agent_id": agentID, "input": map[string]string{"task": input},
+		"idempotency_key": idempotencyKey,
+	}, &submitted, h.local.ProjectToken)
+	var fault *runtime.APIError
+	if errors.As(err, &fault) && fault.Status == http.StatusUnauthorized && fault.Code == "credential_suspended" {
+		return "", fmt.Errorf("Project Key 已暫停。請聯絡管理者，恢復後沿用原冪等鍵重新送件（%w）", err)
+	}
+	return submitted.TaskID, err
 }
 
 func (h *host) readNote(ctx context.Context, grant runtime.ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/whippet/corgi"
+	"github.com/whippet/corgi/internal/gateway"
 	"github.com/whippet/corgi/runtime"
 )
 

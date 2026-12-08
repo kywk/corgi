@@ -46,6 +46,7 @@ const (
 
 	workbenchGovernanceSettingsWrite = "governance.settings.write"
 	workbenchKeyApprove              = "key.approve"
+	workbenchKeySuspend              = "key.suspend"
 )
 
 var workbenchRoleActions = map[string][]string{
@@ -54,13 +55,13 @@ var workbenchRoleActions = map[string][]string{
 		"provider.grant.write", workbenchProjectWrite, workbenchAgentWrite, "group.write", workbenchHarnessWrite,
 		workbenchSkillWrite, workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite,
 		"model.price.write", workbenchStatistics, workbenchCostRead, workbenchSettingsRead, workbenchAuditRead, PermissionAuditExport,
-		rudyDiagnoseModel, PermissionKeyLeakReport, workbenchGovernanceSettingsWrite, workbenchKeyApprove,
+		rudyDiagnoseModel, PermissionKeyLeakReport, workbenchGovernanceSettingsWrite, workbenchKeyApprove, workbenchKeySuspend,
 	},
 	workbenchAIManager: {workbenchProviderRead, "provider.grant.write", rudyDiagnoseModel},
 	workbenchWorkspaceAdmin: {
 		workbenchProjectWrite, workbenchAgentWrite, "group.write", workbenchHarnessWrite, workbenchSkillWrite,
 		workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite, workbenchStatistics, workbenchCostRead, workbenchSettingsRead,
-		rudyDiagnoseModel, workbenchKeyApprove,
+		rudyDiagnoseModel, workbenchKeyApprove, workbenchKeySuspend,
 	},
 	workbenchWorkspaceManager: {workbenchAgentWrite, "group.write", workbenchHarnessWrite, workbenchSkillWrite, workbenchPublish, workbenchEvaluate, rudyDiagnoseModel},
 	workbenchBusinessManager:  {workbenchStatistics, workbenchCostRead, workbenchSettingsRead, rudyDiagnoseModel},

@@ -154,6 +154,27 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 PT 譜系案例沿用舊版核發請求，並在輪替前補齊中繼資料。
 
+### Key 暫停與恢復（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例驗證暫停原因、恢復原因、稽核、跨 Workspace 拒絕、053 遷移重跑，以及持有租約的 Worker 在暫停後仍可提交結果。跨元件案例啟動共享資料庫的兩個 Gateway 與本機收端，確認暫停、恢復事件與重複暫停的處理。
+
+```sh
+go test -race -count=1 ./internal/gateway -run 'TestPostgres(KeySuspension|PW03WorkbenchRBAC)'
+go test ./examples/embedded -run TestHostSuspendedSubmission
+```
+
+先建置管理台並安裝 Chromium。設定 `GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR` 與 `GATEWAY_TEST_BROWSER_PYTHON` 後，整合測試會加跑 1280px 與 390px 的鍵盤操作，檢查原因必填、取消、焦點返回、暫停原因與恢復狀態。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 ./integration -run '^TestGA7ConsumerKeySuspension'
+```
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)
