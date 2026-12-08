@@ -59,6 +59,27 @@ GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` �
 go test -race -count=1 ./internal/gateway/... ./contracts/...
 ```
 
+## 消費端成本歸屬（GA14）
+
+在 `GATEWAY_TEST_DATABASE_URL` 指定的專用 PostgreSQL 上建立獨立 schema。此案例用兩支不同譜系的 Key 及內嵌宿主身分送件、領取與完成任務，再依譜系查詢及對帳。查詢用法見[成本範例](../examples/consumer-costs/README.md)。
+
+```sh
+go test -race -count=1 ./integration -run '^TestGA14CostLineage$'
+```
+
+主案例會回收 schema。若未提供瀏覽器與建置目錄設定，會略過瀏覽器子案例。以下指令在同一 Gateway 驗證管理台的鍵盤分組、篩選與 390px 版面。先安裝 UI 依賴與 Playwright Chromium。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_COST_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA14CostLineage$'
+```
+
+可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向已安裝的相容 Chromium。遷移 049 重跑、四種成本來源、分頁彙總與跨 Project／Workspace 的 404 由 `TestPostgresCostLineageMigration049` 使用凍結的 `http.json` 驗證。
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

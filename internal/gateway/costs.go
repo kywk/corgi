@@ -21,6 +21,8 @@ type costEntry struct {
 	AtBasis          string            `json:"at_basis"`
 	ProjectID        string            `json:"project_id"`
 	WorkspaceID      string            `json:"workspace_id"`
+	KeyID            *string           `json:"key_id"`
+	KeyLineageID     *string           `json:"key_lineage_id"`
 	AgentID          string            `json:"agent_id,omitempty"`
 	WorkbenchScope   *workbenchScope   `json:"workbench_scope"`
 	Target           *operationsTarget `json:"target"`
@@ -56,15 +58,17 @@ type costEntry struct {
 }
 
 type costTotal struct {
-	Currency        *string `json:"currency"`
-	TaskFees        *string `json:"successful_task_fees_minor"`
-	InputTokens     *string `json:"input_tokens"`
-	OutputTokens    *string `json:"output_tokens"`
-	EstimatedCost   *string `json:"estimated_cost_micros"`
-	Hold            *string `json:"held_micros"`
-	Unresolved      int64   `json:"unresolved_model_attempts"`
-	IncompleteUsage int64   `json:"incomplete_usage_attempts"`
-	External        int64   `json:"external_attempts"`
+	// The outer pointer is set only for grouped results, including the null group.
+	KeyLineageID    **string `json:"key_lineage_id,omitempty"`
+	Currency        *string  `json:"currency"`
+	TaskFees        *string  `json:"successful_task_fees_minor"`
+	InputTokens     *string  `json:"input_tokens"`
+	OutputTokens    *string  `json:"output_tokens"`
+	EstimatedCost   *string  `json:"estimated_cost_micros"`
+	Hold            *string  `json:"held_micros"`
+	Unresolved      int64    `json:"unresolved_model_attempts"`
+	IncompleteUsage int64    `json:"incomplete_usage_attempts"`
+	External        int64    `json:"external_attempts"`
 }
 
 const costTotalFields = `currency,sum(task_fee)::text,sum(input_tokens)::text,sum(output_tokens)::text,
@@ -132,7 +136,8 @@ const costEntries = `
 		NULL::text AS input_rate,NULL::text AS output_rate,
 		NULL::timestamptz AS period_start,NULL::timestamptz AS period_end,
 		'settled' AS state,'succeeded' AS outcome,'charged' AS reason_code,c.currency,c.amount_minor AS task_fee,
-		NULL::bigint AS input_tokens,NULL::bigint AS output_tokens,NULL::bigint AS estimate,NULL::bigint AS hold
+		NULL::bigint AS input_tokens,NULL::bigint AS output_tokens,NULL::bigint AS estimate,NULL::bigint AS hold,
+		c.key_id,c.key_lineage_id
 	FROM scoped_tasks t JOIN gateway_task_charges c ON c.task_id=t.id
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id AND t.status='succeeded'
 	UNION ALL
@@ -141,20 +146,20 @@ const costEntries = `
 		(l.price_snapshot->>'version')::bigint,(l.price_snapshot->>'effective_at')::timestamptz,
 		l.price_snapshot->>'input_micros_per_token',l.price_snapshot->>'output_micros_per_token',l.period_start,l.period_end,
 		l.state,COALESCE(l.outcome,''),l.reason_code,l.currency,NULL,l.input_tokens,l.output_tokens,l.estimated_cost_micros,
-		CASE WHEN l.state IN ('reserved','started','pending') THEN l.reserved_cost_micros END
+		CASE WHEN l.state IN ('reserved','started','pending') THEN l.reserved_cost_micros END,l.key_id,l.key_lineage_id
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id JOIN gateway_model_ledger l ON l.attempt_id=a.id
 	UNION ALL
 	SELECT 'legacy_model',COALESCE(a.claimed_at,t.created_at),CASE WHEN a.claimed_at IS NULL THEN 'task_created' ELSE 'attempt_claimed' END,
 		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,m.request_id,NULL,'',a.model_route,t.model_id,NULLIF(a.model_version,0),
 		NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
 		CASE WHEN m.status IN ('pending','reserved','unknown') THEN 'pending' ELSE 'settled' END,
-		m.status,'legacy_receipt',NULL,NULL,NULL,NULL,NULL,NULL
+		m.status,'legacy_receipt',NULL,NULL,NULL,NULL,NULL,NULL,m.key_id,m.key_lineage_id
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id JOIN gateway_model_calls m ON m.attempt_id=a.id
 	WHERE NOT EXISTS (SELECT 1 FROM gateway_model_ledger l WHERE l.attempt_id=a.id AND l.request_id=m.request_id)
 	UNION ALL
 	SELECT 'external',COALESCE(a.claimed_at,t.created_at),CASE WHEN a.claimed_at IS NULL THEN 'task_created' ELSE 'attempt_claimed' END,
 		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,'',NULL,'',a.model_route,'',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
-		'unknown','unknown','external_usage_unobservable',NULL,NULL,NULL,NULL,NULL,NULL
+		'unknown','unknown','external_usage_unobservable',NULL,NULL,NULL,NULL,NULL,NULL,a.key_id,a.key_lineage_id
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id WHERE a.model_route='external'
 )`
 
@@ -164,6 +169,7 @@ type costQuery struct {
 	operationsTaskFilter
 	taskID, currency, source, atBasis          string
 	attemptID, requestID, routeKey, providerID string
+	keyLineageID                               string
 	priceVersion                               *int64
 	routeAttempt                               *int
 	from, before                               time.Time
@@ -173,7 +179,8 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 	args := []any{filters.scope.ProjectID, filters.scope.WorkspaceID, filters.currency, filters.taskID,
 		filters.from, filters.before, filters.agentID, filters.source, filters.atBasis,
 		filters.attemptID, filters.requestID, filters.routeAttempt, filters.routeKey, filters.priceVersion,
-		filters.targetType, filters.targetID, filters.executionKind, filters.effectiveAgentID, filters.providerID}
+		filters.targetType, filters.targetID, filters.executionKind, filters.effectiveAgentID, filters.providerID,
+		filters.keyLineageID}
 	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status FROM gateway_tasks t
@@ -198,6 +205,7 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 			AND ($10='' OR e.attempt_id=$10) AND ($11='' OR e.request_id=$11)
 			AND ($12::integer IS NULL OR e.route_attempt=$12) AND ($13='' OR e.route_key=$13)
 			AND ($14::bigint IS NULL OR e.price_version=$14)
+			AND ($20='' OR e.key_lineage_id=$20)
 	), filtered AS (
 		SELECT * FROM attributed WHERE ($15='' OR target_type=$15) AND ($16='' OR target_id=$16)
 		AND ($17='' OR execution_kind=$17) AND ($18='' OR effective_agent_id=$18) AND ($19='' OR provider_id=$19)
@@ -212,7 +220,7 @@ func scanCostEntry(row scanner) (costEntry, error) {
 		&e.AgentRevision, &e.AssignmentRev, &e.PriceVersion, &e.PriceEffectiveAt, &e.PeriodStart, &e.PeriodEnd,
 		&e.State, &e.Outcome, &e.ReasonCode, &e.Currency, &e.TaskFee, &e.InputTokens, &e.OutputTokens, &e.EstimatedCost, &e.Hold,
 		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &e.EffectiveAgentID, &e.ProviderID,
-		&e.ProviderModelID, &e.ExecutionKind, &e.InputRate, &e.OutputRate)
+		&e.ProviderModelID, &e.ExecutionKind, &e.InputRate, &e.OutputRate, &e.KeyID, &e.KeyLineageID)
 	if workbenchProject != nil && workbenchWorkspace != nil {
 		e.WorkbenchScope = &workbenchScope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
 	}
@@ -253,6 +261,14 @@ func listCosts(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid currency or task_id")
 	}
 	filters := costQuery{scope: scope, agentID: agentID, taskID: taskID, currency: currency, operationsTaskFilter: dispatch}
+	filters.keyLineageID = query.Get("key_lineage_id")
+	if filters.keyLineageID != "" && !validID(filters.keyLineageID) {
+		return reply{}, invalid("Invalid key_lineage_id")
+	}
+	groupBy := query.Get("group_by")
+	if groupBy != "" && groupBy != "key_lineage" {
+		return reply{}, invalid("Invalid cost group_by")
+	}
 	filters.attemptID, filters.requestID, filters.routeKey = query.Get("attempt_id"), query.Get("request_id"), query.Get("route_key")
 	filters.providerID = query.Get("provider_id")
 	for _, id := range []string{filters.attemptID, filters.requestID, filters.routeKey, filters.providerID} {
@@ -326,7 +342,7 @@ func listCosts(op *operation) (reply, error) {
 		COALESCE(effective_assignment_revision,assignment_revision),price_version,price_effective_at,
 		period_start,period_end,state,outcome,reason_code,currency,task_fee::text,input_tokens::text,output_tokens::text,estimate::text,hold::text,
 		workbench_project_id,workbench_workspace_id,target_type,target_id,effective_agent_id,provider_id,provider_model_id,execution_kind,
-		input_rate,output_rate
+		input_rate,output_rate,key_id,key_lineage_id
 		FROM filtered ORDER BY at DESC,task_id,source,attempt_id,request_id,route_attempt`+
 		fmt.Sprintf(" LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2), pageArgs...)
 	if err != nil {
@@ -340,15 +356,7 @@ func listCosts(op *operation) (reply, error) {
 		next := offset + limit
 		out.NextOffset, out.Entries = &next, out.Entries[:limit]
 	}
-	rows, err = op.rows(cte+` SELECT `+costTotalFields+` FROM filtered GROUP BY currency ORDER BY currency NULLS LAST`, args...)
-	if err != nil {
-		return reply{}, err
-	}
-	out.Totals, err = collect(rows, func(row scanner) (costTotal, error) {
-		var v costTotal
-		err := row.Scan(v.scanTargets()...)
-		return v, err
-	})
+	out.Totals, err = op.costTotals(cte, args, groupBy == "key_lineage")
 	if err != nil {
 		return reply{}, err
 	}
@@ -358,6 +366,30 @@ func listCosts(op *operation) (reply, error) {
 	}
 	out.Budgets, err = op.costBudgetAlerts(scope, currency)
 	return respond(http.StatusOK, out), err
+}
+
+func (op *operation) costTotals(cte string, args []any, groupByLineage bool) ([]costTotal, error) {
+	fields, group, order := costTotalFields, "currency", "currency NULLS LAST"
+	if groupByLineage {
+		fields += ",key_lineage_id"
+		group += ",key_lineage_id"
+		order = "key_lineage_id NULLS LAST," + order
+	}
+	rows, err := op.rows(cte+" SELECT "+fields+" FROM filtered GROUP BY "+group+" ORDER BY "+order, args...)
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, func(row scanner) (costTotal, error) {
+		var total costTotal
+		targets := total.scanTargets()
+		if groupByLineage {
+			var lineageID *string
+			total.KeyLineageID = &lineageID
+			targets = append(targets, &lineageID)
+		}
+		err := row.Scan(targets...)
+		return total, err
+	})
 }
 
 func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, error) {

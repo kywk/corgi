@@ -445,6 +445,13 @@ select.ag-input:not([multiple], [size]) {
 .enterprise-cost-details .ag-table { min-width: 58rem; }
 .enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
 .enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }
+@media (max-width: 760px), (pointer: coarse) {
+  .enterprise-cost-summary .admin-row-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
 
 .workbench-facts {
   display: grid;
