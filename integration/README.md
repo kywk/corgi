@@ -29,7 +29,7 @@ bash -n integration/run.sh
 
 `./integration/run.sh PT` 同次重播三產品租戶基線與 `TestPTConsumerKeyLineage`。譜系案例驗證同 Project、同使用者、不同譜系的 Key 讀取回 404，相同冪等鍵分別建立任務，輪替後重送仍取得原任務。
 
-GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` 的專用 PostgreSQL。測試 fixture 掛載過渡旗標的管理路由，並用注入的時鐘驗證到期。
+GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` 的專用 PostgreSQL。測試透過正式過渡旗標路由核對權限與期限，並用注入的時鐘驗證到期。
 
 ```sh
 go test -race -count=1 ./internal/gateway/... ./contracts/...

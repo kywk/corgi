@@ -61,6 +61,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
 	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
+	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
 	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
 	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace, workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin))

@@ -11226,6 +11226,80 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/legacy-visibility": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerLegacyVisibility",
+        "summary": "設定 Project 可見範圍過渡期",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G1",
+        "x-corgi-ticket": "02",
+        "x-corgi-action": "platform_admin",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceLegacyVisibilityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "設定 Project 可見範圍過渡期",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/policy": {
       "parameters": [
         {
@@ -32631,7 +32705,8 @@
           "limits",
           "policy",
           "model_requests_used",
-          "model_requests_reserved"
+          "model_requests_reserved",
+          "legacy_visibility_until"
         ],
         "properties": {
           "id": {
@@ -32657,6 +32732,9 @@
           },
           "model_requests_reserved": {
             "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "legacy_visibility_until": {
+            "$ref": "#/components/schemas/NullableTimestamp"
           }
         }
       },
@@ -32866,7 +32944,8 @@
           "created_at",
           "expires_at",
           "revoked_at",
-          "last_used_at"
+          "last_used_at",
+          "lineage_id"
         ],
         "properties": {
           "id": {
@@ -32902,6 +32981,9 @@
           },
           "last_used_at": {
             "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "lineage_id": {
+            "$ref": "#/components/schemas/Identifier"
           }
         }
       },
@@ -45319,80 +45401,6 @@
     }
   },
   "x-corgi-planned-paths": {
-    "/v1/admin/projects/{project_id}/legacy-visibility": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        }
-      ],
-      "put": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "putConsumerLegacyVisibility",
-        "summary": "設定 Project 可見範圍過渡期",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G1",
-        "x-corgi-ticket": "02",
-        "x-corgi-action": "platform_admin",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceLegacyVisibilityRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "設定 Project 可見範圍過渡期",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernedProject"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/admin/projects/{project_id}/keys/{key_id}": {
       "parameters": [
         {
@@ -47421,9 +47429,6 @@
     "schemas": {
       "Project": {
         "properties": {
-          "legacy_visibility_until": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          },
           "status": {
             "type": "string",
             "enum": [
@@ -47449,7 +47454,6 @@
           }
         },
         "required": [
-          "legacy_visibility_until",
           "status",
           "status_reason",
           "status_changed_at"
