@@ -324,6 +324,8 @@ export async function readAgentConfig<T>(response: Response): Promise<T> {
 
 export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
+export type KeyLeakResult = { matched: false } | { matched: true; key_id: string; project_id: string };
+
 export interface EventSubscriptionSettings {
   url: string;
   event_types: string[];
@@ -414,6 +416,8 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
 
 export function adminResources(request: AdminRequest) {
   return {
+    reportKeyLeak: (token: string, source: string) =>
+      request<KeyLeakResult>('/security/leaked-tokens', json('POST', { token, source })),
     saveEventSubscription: (id: string, settings: EventSubscriptionSettings) =>
       request<EventSubscription>(`/event-subscriptions/${pathPart(id)}`, json('PUT', settings)),
     rotateEventSecret: (id: string) =>

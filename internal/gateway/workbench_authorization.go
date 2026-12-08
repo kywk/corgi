@@ -51,7 +51,7 @@ var workbenchRoleActions = map[string][]string{
 		"provider.grant.write", workbenchProjectWrite, workbenchAgentWrite, "group.write", workbenchHarnessWrite,
 		workbenchSkillWrite, workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite,
 		"model.price.write", workbenchStatistics, workbenchCostRead, workbenchSettingsRead, workbenchAuditRead, PermissionAuditExport,
-		rudyDiagnoseModel,
+		rudyDiagnoseModel, PermissionKeyLeakReport,
 	},
 	workbenchAIManager: {workbenchProviderRead, "provider.grant.write", rudyDiagnoseModel},
 	workbenchWorkspaceAdmin: {

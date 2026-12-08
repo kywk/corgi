@@ -20801,6 +20801,77 @@
         }
       }
     },
+    "/v1/admin/security/leaked-tokens": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "reportLeakedProjectKey",
+        "summary": "通報可能外洩的 Project Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "10",
+        "x-corgi-action": "key.leak.report",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceLeakReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "通報可能外洩的 Project Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceLeakResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/event-subscriptions/{id}": {
       "parameters": [
         {
@@ -32269,7 +32340,8 @@
                 "agent.lifecycle.read",
                 "agent.lifecycle.edit",
                 "agent.evaluation.read",
-                "agent.evaluation.run"
+                "agent.evaluation.run",
+                "key.leak.report"
               ]
             }
           }
@@ -32298,7 +32370,8 @@
               "agent.lifecycle.read",
               "agent.lifecycle.edit",
               "agent.evaluation.read",
-              "agent.evaluation.run"
+              "agent.evaluation.run",
+              "key.leak.report"
             ]
           },
           "revoked": {
@@ -32574,9 +32647,13 @@
           "permissions": {
             "type": "array",
             "items": {
-              "const": "audit.export"
+              "enum": [
+                "audit.export",
+                "key.leak.report"
+              ]
             },
-            "maxItems": 1
+            "uniqueItems": true,
+            "maxItems": 2
           },
           "revision": {
             "type": "integer",
@@ -32641,9 +32718,13 @@
           "permissions": {
             "type": "array",
             "items": {
-              "const": "audit.export"
+              "enum": [
+                "audit.export",
+                "key.leak.report"
+              ]
             },
-            "maxItems": 1
+            "uniqueItems": true,
+            "maxItems": 2
           },
           "reason": {
             "type": "string",
@@ -32783,9 +32864,13 @@
                 "permissions": {
                   "type": "array",
                   "items": {
-                    "const": "audit.export"
+                    "enum": [
+                      "audit.export",
+                      "key.leak.report"
+                    ]
                   },
-                  "maxItems": 1
+                  "uniqueItems": true,
+                  "maxItems": 2
                 },
                 "revision": {
                   "type": "integer",
@@ -46679,77 +46764,6 @@
           },
           "409": {
             "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/security/leaked-tokens": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "reportLeakedProjectKey",
-        "summary": "通報可能外洩的 Project Key",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "10",
-        "x-corgi-action": "key.leak.report",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceLeakReport"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "通報可能外洩的 Project Key",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceLeakResult"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"

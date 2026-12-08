@@ -18,7 +18,7 @@
     "pw01-audit-only": ["audit-readers"]
   },
   "role_actions": {
-    "superadmin": ["roles.assign", "session.revoke", "platform.policy.write", "provider.read", "provider.settings.write", "provider.grant.write", "project.write", "agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "key.issue", "budget.write", "model.price.write", "statistics.read", "cost.read", "settings.read", "audit.read", "audit.export", "rudy.model.diagnose"],
+    "superadmin": ["roles.assign", "session.revoke", "platform.policy.write", "provider.read", "provider.settings.write", "provider.grant.write", "project.write", "agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "key.issue", "budget.write", "model.price.write", "statistics.read", "cost.read", "settings.read", "audit.read", "audit.export", "rudy.model.diagnose", "key.leak.report"],
     "ai manager": ["provider.read", "provider.grant.write", "rudy.model.diagnose"],
     "workspace admin": ["project.write", "agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "key.issue", "budget.write", "statistics.read", "cost.read", "settings.read", "rudy.model.diagnose"],
     "workspace manager": ["agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "rudy.model.diagnose"],

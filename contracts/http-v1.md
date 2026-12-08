@@ -216,6 +216,8 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 
 工作流核准可用同一撤權入口和 `"permission":"workflow.approve"` 撤銷指定管理角色的核准權。
 
+稽核角色的外洩通報可用同一撤權入口和 `"permission":"key.leak.report"` 撤銷指定範圍的通報權。
+
 原有 `POST /v1/admin/session` 仍接受 `{"admin_token":"…"}`，建立 8 小時的 v1 平台會話。緊急登入使用同一路徑，帶入部署設定 `emergency_tokens` 中屬於該操作者的專用 token，並提供非空 `reason`。成功時建立 1 小時的具名會話，稽核記錄操作者、憑證 ID 與理由。v1 共享權杖和 Project 管理 Key 屬於機器身分。 `DELETE /v1/admin/session` 登出回 204 並清除管理 cookie。
 
 管理 cookie 使用 HttpOnly、SameSite=Strict，OIDC 交易 cookie 使用 SameSite=Lax 以支援跨站 callback。兩者的 Path 為部署前綴加 `/v1/admin`。請求使用 TLS 或管理 origin 為 HTTPS 時加上 Secure。若帶 `Origin` 標頭，須與管理 origin 相符。`GATEWAY_ADMIN_ORIGIN` 使用 `scheme://host[:port]`，啟用 OIDC 時須與 `redirect_url` 的 origin 相同。
@@ -231,7 +233,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | 方法與後綴 | 參數與回應 |
 | --- | --- |
 | GET `/role-assignments` | 回 200 `{assignments:[…]}`，含作用範圍、來源、修訂與適用的 `revoked_at`。 |
-| PUT `/role-assignments/{assignment_id}` | 傳 `role`、`scope`、`reason`，以及 `actor_id`、`subject`、`group_id` 三者之一。`audit` 可額外帶 `permissions:["audit.export"]`。新建回 201，等值重送或恢復回 200。 |
+| PUT `/role-assignments/{assignment_id}` | 傳 `role`、`scope`、`reason`，以及 `actor_id`、`subject`、`group_id` 三者之一。`audit` 可額外帶 `permissions:["audit.export"]`。外洩通報的 `key.leak.report` 可單獨授予或與 `audit.export` 並存。新建回 201，等值重送或恢復回 200。 |
 | POST `/role-assignments/{assignment_id}/revoke` | 傳 `reason`，撤銷整筆指派，回 204。 |
 | PUT `/actors/{actor_id}/role-assignments/{assignment_id}/revocation` | 傳 `revoked`、`reason`，只撤銷或恢復該 actor 從指定群組指派取得的權限，回 204。 |
 | GET `/effective-permissions` | 傳 `action`，可加 `workspace_id`、`project_id`。回 200 `{action,scope,assignment_ids,reason_code}`。可只帶 `project_id`，由 Gateway 查出父 Workspace；提供兩者時須吻合。缺少動作回 403，目標查無或超出範圍回 404。 |

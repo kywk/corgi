@@ -14,6 +14,7 @@ const (
 	RoleAuditor  Role = "auditor"
 
 	PermissionAuditExport        = "audit.export"
+	PermissionKeyLeakReport      = "key.leak.report"
 	PermissionWorkflowApprove    = "workflow.approve"
 	PermissionAgentLifecycleRead = "agent.lifecycle.read"
 	PermissionAgentLifecycleEdit = "agent.lifecycle.edit"
@@ -93,6 +94,11 @@ func validGrant(g Grant) bool {
 		switch permission {
 		case PermissionAuditExport:
 			gate = adminAuditRead
+		case PermissionKeyLeakReport:
+			if g.Role != RoleAuditor {
+				return false
+			}
+			continue
 		case PermissionWorkflowApprove:
 			gate = RoleProjectAdmin
 		case PermissionAgentLifecycleRead:
