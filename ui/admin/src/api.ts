@@ -35,6 +35,8 @@ export interface Workspace {
 export interface KeyEntry {
   id: string;
   lineage_id?: string;
+  supersedes_key_id?: string | null;
+  revoke_after?: string | null;
   project_id: string;
   name: string;
   role: 'project' | 'project_admin';
@@ -454,8 +456,9 @@ export function adminResources(request: AdminRequest) {
       (await request<{ keys: KeyEntry[] }>(`${projectPath(id)}/keys`, { signal })).keys,
     issueKey: (id: string, body: Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'>) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(id)}/keys`, json('POST', body)),
-    rotateKey: (project: string, key: string) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`, json('POST', {})),
+    rotateKey: (project: string, key: string, overlapDays?: number) =>
+      request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`,
+        json('POST', { overlap_days: overlapDays })),
     revokeKey: (project: string, key: string) =>
       request<void>(`${projectPath(project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
     models: async (id: string, signal: AbortSignal) =>

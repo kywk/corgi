@@ -19,9 +19,15 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 第二次使用 `first-note` 與相同輸入會回傳同一筆任務。使用新的冪等鍵可提交下一筆任務。從舊版範例升級時，可用 `status` 查詢原 `task_id`，並用新的冪等鍵提交公司 Agent 任務。
 
-每個獨立應用使用自己的 Project Key。本範例重用專用狀態目錄內的 Key，以同一使用者重送時會沿用原任務。部署端輪替 Key 時，請保留原使用者 ID，並把宿主的設定換成輪替取得的新憑證。新舊 Key 共用譜系，可重送原請求或查詢原任務與結果。獨立核發的另一支 Key 有自己的冪等範圍，讀取原譜系的新任務會回 404。遷移前的任務仍可依原 Project、使用者與 Workspace 查詢。
+每個獨立應用使用自己的 Project Key。本範例重用專用狀態目錄內的 Key，以同一使用者重送時會沿用原任務。獨立核發的另一支 Key 有自己的冪等範圍，讀取原譜系的新任務會回 404。遷移前的任務仍可依原 Project、使用者與 Workspace 查詢。
 
 使用自己的 Chat Completions 端點時，設定 `GATEWAY_MODEL_ENDPOINT`、`GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY`，並省略 `-demo`。宿主會在管理流程更新模型與憑證，消費端沿用同一個 Agent ID。`-input` 可替換任務內容。
+
+## 輪替 Project Key
+
+使用具核發權限的管理身分，將範例本文送到 `POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate`。`overlap_days` 可省略，預設 14 天，允許 1 至 90 的整數。管理台可預覽撤銷時間，Key 清單的 `revoke_after` 欄位會顯示舊 Key 實際排定的 UTC 時間。 [7 天重疊期範例](key-rotation.json)
+
+收到 `201` 後將一次性憑證存入宿主的機密設定，在 `revoke_after` 前切換部署，並保留原使用者 ID。新舊 Key 在各自有效且尚未撤銷時可並行送件。兩支 Key 共用譜系，新 Key 可重送原請求或查詢原任務與結果。背景工作到期會撤銷舊 Key，後續請求回 `401`，由舊 Key 送出的執行中任務進入取消流程。重複輪替同一支前任 Key 會回 `409 invalid_state`。
 
 ## 透過 MCP 讀取筆記
 

@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, KeyEntry, Project, Workspace } from './api';
 import { AdminForm, DateTime, field, IdentifierList, OneTimeToken, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
+const defaultOverlapDays = 14;
+const maxOverlapDays = 90;
+const millisecondsPerDay = 24 * 60 * 60 * 1000;
+type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
 export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
   client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
@@ -13,32 +17,33 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
   const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
   const [issuing, setIssuing] = useState(false);
-  const [confirmation, setConfirmation] = useState<{ key: KeyEntry; kind: 'rotate' | 'revoke' }>();
-  const [issued, setIssued] = useState<{ key: KeyEntry; token: string }>();
+  const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
+  const [revokeTarget, setRevokeTarget] = useState<KeyEntry>();
+  const [issued, setIssued] = useState<IssuedKey>();
   const [message, setMessage] = useState('');
-  const { busy, error, run } = useAdminAction();
-  const locked = Boolean(issued || confirmation || issuing || resource.loading || resource.error);
+  const { busy, error, reset, run } = useAdminAction();
+  const locked = Boolean(issued || revokeTarget || issuing || resource.loading || resource.error);
   const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
   const heading = useRef<HTMLHeadingElement>(null);
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (confirmation) confirmationHeading.current?.focus();
-  }, [confirmation]);
+    if (revokeTarget) confirmationHeading.current?.focus();
+  }, [revokeTarget]);
 
   useEffect(() => {
     if (locked || !returnFocus.current) return;
     const trigger = returnFocus.current;
     returnFocus.current = null;
-    if (trigger.isConnected) trigger.focus();
+    if (trigger.isConnected && !trigger.disabled) trigger.focus();
     else heading.current?.focus();
   }, [locked]);
 
   return <Panel title="API Keys" headingRef={heading} flush actions={<Button compact variant="primary" disabled={locked}
     onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
     <div className="ag-panel-body ag-stack">
-      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 可在完成切換後撤銷。</p>
+      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
@@ -53,25 +58,31 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
             resource.reload();
           }} /> : <div><Button compact onClick={() => setIssuing(false)}>取消核發</Button></div>}
       </> : null}
-      {confirmation ? <div className="admin-confirm ag-stack">
+      {rotationTarget ? <KeyRotationDialog key={rotationTarget.id} target={rotationTarget}
+        onRotate={days => client.rotateKey(projectId, rotationTarget.id, days)}
+        onRotated={result => {
+          setIssued(result);
+          setRotationTarget(undefined);
+          resource.reload();
+        }} onDismiss={() => {
+          returnFocus.current = null;
+          setRotationTarget(undefined);
+        }} /> : null}
+      {revokeTarget ? <div className="admin-confirm ag-stack">
         <div>
-          <h3 ref={confirmationHeading} tabIndex={-1}>{confirmation.kind === 'rotate' ? '輪替 Key' : '撤銷 Key'}</h3>
-          <p><strong>{confirmation.key.name}</strong> <code>{confirmation.key.id}</code></p>
-          <p>{confirmation.kind === 'rotate' ? '核發新 Key 後，這支 Key 仍有效。' : '撤銷後，使用這支 Key 的服務會立即失去存取權。'}</p>
+          <h3 ref={confirmationHeading} tabIndex={-1}>撤銷 Key</h3>
+          <p><strong>{revokeTarget.name}</strong> <code>{revokeTarget.id}</code></p>
+          <p>撤銷後，使用這支 Key 的服務會立即失去存取權。</p>
         </div>
         {error ? <Notice message={error} /> : null}
         <div className="ag-actions">
-          <Button variant={confirmation.kind === 'rotate' ? 'primary' : 'danger-outline'} disabled={busy} onClick={() => { void run(async () => {
-            const { key, kind } = confirmation;
-            if (kind === 'rotate') setIssued(await client.rotateKey(projectId, key.id));
-            else {
-              await client.revokeKey(projectId, key.id);
-              setMessage(`已撤銷「${key.name}」。`);
-            }
-            setConfirmation(undefined);
+          <Button variant="danger-outline" disabled={busy} onClick={() => { void run(async () => {
+            await client.revokeKey(projectId, revokeTarget.id);
+            setMessage(`已撤銷「${revokeTarget.name}」。`);
+            setRevokeTarget(undefined);
             resource.reload();
-          }); }}>{busy ? '處理中…' : confirmation.kind === 'rotate' ? '確認輪替' : '確認撤銷'}</Button>
-          <Button disabled={busy} onClick={() => setConfirmation(undefined)}>取消</Button>
+          }); }}>{busy ? '處理中…' : '確認撤銷'}</Button>
+          <Button disabled={busy} onClick={() => setRevokeTarget(undefined)}>取消</Button>
         </div>
       </div> : null}
     </div>
@@ -84,26 +95,29 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
             {key.name}
             <code className="admin-subline">{key.id}</code>
             <span className="admin-subline">譜系 ID {key.lineage_id ? <code>{key.lineage_id}</code> : '—'}</span>
+            {key.supersedes_key_id ? <span className="admin-subline">前任 Key <code>{key.supersedes_key_id}</code></span> : null}
           </th>
           <td role="cell">{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
           <td role="cell"><dl className="admin-key-dates">
             <div><dt>建立時間</dt><dd><DateTime value={key.created_at} /></dd></div>
             <div><dt>有效期限</dt><dd>{key.expires_at ? <DateTime value={key.expires_at} /> : '未設定'}</dd></div>
             <div><dt>最後使用</dt><dd>{key.last_used_at ? <DateTime value={key.last_used_at} /> : '尚未使用'}</dd></div>
+            {key.revoke_after && !key.revoked_at ? <div><dt>預定撤銷</dt><dd><DateTime value={key.revoke_after} utc /></dd></div> : null}
           </dl></td>
           <td role="cell"><StatusBadge tone={key.revoked_at || expired ? 'neutral' : 'success'}>
             {key.revoked_at ? '已撤銷' : expired ? '已過期' : '有效'}
           </StatusBadge>
             {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
           <td role="cell">{key.revoked_at || (!platformAdmin && key.role === 'project_admin') ? <span className="ag-hint">—</span> : <div className="ag-actions">
-            <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
+            {!key.revoke_after ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
-              setConfirmation({ key, kind: 'rotate' });
+              setRotationTarget(key);
               setMessage('');
-            }}>輪替</Button>
+            }}>輪替</Button> : null}
             <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
-              setConfirmation({ key, kind: 'revoke' });
+              reset();
+              setRevokeTarget(key);
               setMessage('');
             }}>撤銷</Button>
           </div>}</td>
@@ -111,6 +125,59 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
       })}</tbody>
     </DataTable> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
   </Panel>;
+}
+
+function KeyRotationDialog({ target, onRotate, onRotated, onDismiss }: {
+  target: KeyEntry;
+  onRotate: (days: number) => Promise<IssuedKey>;
+  onRotated: (result: IssuedKey) => void;
+  onDismiss: () => void;
+}) {
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [openedAt] = useState(Date.now);
+  const [overlap, setOverlap] = useState(String(defaultOverlapDays));
+  const { busy, error, run } = useAdminAction();
+  const days = Number(overlap);
+  const valid = Number.isInteger(days) && days >= 1 && days <= maxOverlapDays;
+  const estimate = valid ? new Date(openedAt + days * millisecondsPerDay).toISOString() : undefined;
+
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  function dismiss() {
+    dialog.current?.close();
+    onDismiss();
+  }
+
+  return <dialog className="admin-key-rotation-dialog" ref={dialog} aria-labelledby={title}
+    onCancel={event => {
+      event.preventDefault();
+      if (!busy) dismiss();
+    }}>
+    <form className="ag-stack" onSubmit={event => {
+      event.preventDefault();
+      if (!valid) return;
+      void run(async () => {
+        const result = await onRotate(days);
+        dialog.current?.close();
+        onRotated(result);
+      });
+    }}>
+      <h1 id={title}>輪替 Key</h1>
+      <p><strong>{target.name}</strong> <code>{target.id}</code></p>
+      <TextField label="重疊期（天）" type="number" min={1} max={maxOverlapDays} step={1} required
+        hint="請輸入 1 至 90 的整數。" value={overlap} readOnly={busy}
+        onChange={event => setOverlap(event.currentTarget.value)} />
+      <p>舊 Key 預估撤銷時間 <output><DateTime value={estimate} utc /></output></p>
+      {error ? <Notice message={error} /> : null}
+      <div className="ag-actions">
+        <Button disabled={busy} onClick={dismiss}>取消</Button>
+        <Button type="submit" variant="primary" disabled={busy}>{busy ? '處理中…' : '確認輪替'}</Button>
+      </div>
+    </form>
+  </dialog>;
 }
 
 function IssueKeyForm({ workspaces, platformAdmin, singleWorkspace, onCancel, onSave }: {

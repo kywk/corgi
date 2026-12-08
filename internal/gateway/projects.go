@@ -54,6 +54,9 @@ type ProjectKey struct {
 	ExpiresAt    *time.Time `json:"expires_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
 	LastUsedAt   *time.Time `json:"last_used_at"`
+
+	SupersedesKeyID *string    `json:"supersedes_key_id"`
+	RevokeAfter     *time.Time `json:"revoke_after"`
 }
 
 func (g *Gateway) projectRoutes() {
@@ -433,16 +436,17 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
 	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
-		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt)
+		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)
 	asUTC(k.LastUsedAt)
+	asUTC(k.RevokeAfter)
 	return k, missing(err)
 }
 
@@ -528,22 +532,6 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 	return p, key, err
 }
 
-func rotateKey(op *operation) (reply, error) {
-	p, key, err := op.manageKey()
-	if err != nil {
-		return reply{}, err
-	}
-	var body credentialLifetime
-	if err := decode(op.request, &body, true); err != nil {
-		return reply{}, err
-	}
-	if key.RevokedAt != nil {
-		return reply{}, errState
-	}
-	op.event.ReasonCode = "rotated"
-	return op.saveKey(p, key, body.ExpiresAt)
-}
-
 func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (reply, error) {
 	if !subset(key.WorkspaceIDs, p.Limits.WorkspaceIDs) {
 		return reply{}, errPolicy
@@ -575,9 +563,9 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if err != nil {
 		return reply{}, err
 	}
-	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
-		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID))
+	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID))
 	if err != nil {
 		return reply{}, err
 	}
@@ -593,16 +581,8 @@ func revokeKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if key.RevokedAt == nil {
-		var lineageID string
-		if err := op.row(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL
-			RETURNING COALESCE(to_jsonb(gateway_keys)->>'lineage_id', id)`, key.ID, op.now).Scan(&lineageID); err != nil {
-			return reply{}, err
-		}
-		if err := op.emit(governanceEvent{Type: "key.revoked", ProjectID: key.ProjectID, WorkspaceIDs: key.WorkspaceIDs,
-			Subject: eventSubject{Kind: "key", ID: key.ID, LineageID: lineageID}, Data: map[string]string{"reason_code": "revoked"}}); err != nil {
-			return reply{}, err
-		}
+	if _, err := op.revokeProjectKey(key, "revoked"); err != nil {
+		return reply{}, err
 	}
 	op.event.CredentialID, op.event.ReasonCode = key.ID, "revoked"
 	return respond(204, nil), op.expire()
