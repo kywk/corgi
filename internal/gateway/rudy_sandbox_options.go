@@ -14,10 +14,11 @@ type sandboxOption struct {
 }
 
 type sandboxWorkspaceOption struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Workers []sandboxOption `json:"workers"`
-	Models  []sandboxOption `json:"models"`
+	ID        string                `json:"id"`
+	Name      string                `json:"name"`
+	Workers   []sandboxOption       `json:"workers"`
+	Models    []sandboxOption       `json:"models"`
+	TestSites []sandboxTestSiteView `json:"test_sites,omitempty"`
 }
 
 func rudySandboxOptions(op *operation, projectID string) (reply, error) {
@@ -49,6 +50,7 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 		if !slices.Contains(p.Policy.WorkspaceIDs, w.ID) || op.authorize(scope, agentResourceManagerRoles...) != nil {
 			continue
 		}
+		w.TestSites = op.gateway.sandboxTestSiteOptions(scope)
 		for key, caps := range op.gateway.resourcePolicyHosts {
 			if key.projectID != projectID || key.workspaceID != w.ID || key.route != routeGateway || !rudySandboxIsolation(caps) {
 				continue

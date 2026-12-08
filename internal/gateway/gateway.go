@@ -83,6 +83,7 @@ type AdminConfig struct {
 	// Enable only after every entry point and worker gate can honor enforced Projects.
 	AgentResourcePolicyEnforcementEnabled bool                              `json:"agent_resource_policy_enforcement_enabled,omitempty"`
 	AgentResourcePolicyHostApprovals      []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
+	RudySandboxTestSites                  []RudySandboxTestSite             `json:"rudy_sandbox_test_sites,omitempty"`
 }
 
 type Gateway struct {
@@ -115,6 +116,8 @@ type Gateway struct {
 
 	agentResourcePolicyEnforcementEnabled bool
 	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
+	sandboxTestSites                      map[sandboxTestSiteKey]sandboxTestSite
+	sandboxTicketHTTP                     *http.Client
 }
 
 // defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
@@ -152,6 +155,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		}
 	}
 	policyHosts, err := configureResourcePolicyHosts(admin.AgentResourcePolicyHostApprovals)
+	if err != nil {
+		return nil, err
+	}
+	testSites, err := configureSandboxTestSites(admin.RudySandboxTestSites, cfg.EncryptionKey)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +234,8 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,
+		sandboxTestSites:    testSites,
+		sandboxTicketHTTP:   newSandboxTicketClient(),
 		modelCallTimeout:    cfg.ModelCallTimeout,
 		modelHTTP: &http.Client{Timeout: cfg.ModelCallTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -273,6 +282,7 @@ func (g *Gateway) Close() error {
 	g.sessions.Close()
 	g.stop()
 	g.background.Wait()
+	g.sandboxTicketHTTP.CloseIdleConnections()
 	return g.db.Close()
 }
 

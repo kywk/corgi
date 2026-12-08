@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Button, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminRequest } from './api';
 import type { ResourceDraft } from './agent-resources-api';
 import { DateTime, Panel, ReadFeedback, field, useAdminAction, useAdminRead } from './components';
 import { rudySandboxAPI } from './rudy-sandbox-api';
 import type { SandboxCase, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
+import { SandboxExternalTickets, SandboxExternalWriteConfirmation, SandboxTestSiteField, ticketCleanup } from './rudy-sandbox-tickets';
 import './rudy-sandbox.css';
 
 const statuses: Record<SandboxRun['status'], string> = {
@@ -26,11 +28,14 @@ const reasons: Record<string, string> = {
   model_unavailable: '目前範圍無法使用這個模型。', priced_model_required: '此模型需要有效的費率與使用量上限。',
   project_hard_budget_required: 'Project 需要設定此幣別的硬上限。', sandbox_model_unsupported: '此模型的連線方式無法用於隔離試跑。',
   model_binding_changed: '模型繫結或費率已變更。請重新預檢。', project_budget_changed: 'Project 預算已變更。請重新預檢。',
-  model_input_limit: '草稿、案例輸入或工具替身超過模型輸入上限。', required_fixture_missing: '每個案例都須提供草稿要求的工具替身。',
+  model_input_limit: '草稿、案例輸入或工具超過模型輸入上限。', required_fixture_missing: '每個案例都須設定草稿要求的工具。',
   draft_changed: '草稿有更新。請針對目前草稿重新預檢。', draft_unavailable: '這份草稿目前無法試跑。',
   draft_package_unsupported: '此試跑入口支援純文字草稿。', draft_load_unverified: '尚未取得 Worker 的掛載證據。',
   external_result_unverified: '真實測試站的結果尚未驗證。', request_allowance_exhausted: '此案例已用完模型請求數。',
   case_incomplete: '此案例缺少完整的模型回報。',
+  sandbox_test_site_changed: '測試站授權、目的地或憑證已變更。請重新預檢。',
+  worker_test_site_unsupported: '指定 Worker 尚未支援真實測試站。',
+  external_ticket_rejected: '測試站拒絕建立工單。',
 };
 const assertionKinds: Record<string, string> = {
   output_equals: '輸出等於', output_contains: '輸出包含', fixture_called: '呼叫工具替身', external_result: '真實測試站結果',
@@ -66,6 +71,22 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
   const start = useAdminAction();
   const run = selected.data;
   const canStart = run?.status === 'prepared' && Boolean(actorId && actorId === run.requested_by && draft?.draft_version === run.draft.draft_version);
+  const confirmation = run && runId && canStart ? <form className="ag-stack" onSubmit={event => {
+    event.preventDefault();
+    const confirmed = new FormData(event.currentTarget).has('external-write');
+    if (run.test_site && !confirmed) return;
+    void start.run(async () => {
+      const receipt = await api.start(runId, confirmed);
+      selected.replace(receipt);
+      selected.reload();
+      history.reload();
+    });
+  }}>
+    {start.error ? <Notice message={start.error} /> : null}
+    {run.test_site ? <SandboxExternalWriteConfirmation /> : null}
+    <div className="ag-actions"><Button type="submit" variant="primary" disabled={start.busy || Boolean(selected.failure)}>
+      {start.busy ? '正在送出…' : '確認費用並開始試跑'}</Button></div>
+  </form> : null;
 
   useEffect(() => { heading.current?.focus(); }, [runId]);
 
@@ -78,16 +99,11 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
             {statuses[run.status]}
           </StatusBadge>{run.reason_code ? ` ${reasons[run.reason_code] ?? run.reason_code}` : ''}</> : null}
         </p>
-        {run ? <SandboxRunDetail run={run} /> : null}
-        {start.error ? <Notice message={start.error} /> : null}
-        {canStart ? <div className="ag-actions"><Button variant="primary" disabled={start.busy || Boolean(selected.failure)} onClick={() => {
-          void start.run(async () => {
-            const receipt = await api.start(runId);
-            selected.replace(receipt);
+        {run ? <SandboxRunDetail run={run} confirmation={confirmation} external={<SandboxExternalTickets key={run.run_id} run={run}
+          operate={actorId && !selected.failure ? async (operation, caseId) => {
+            await api[operation](run.run_id, caseId);
             selected.reload();
-            history.reload();
-          });
-        }}>{start.busy ? '正在送出…' : '確認費用並開始試跑'}</Button></div> : null}
+          } : undefined} />} /> : null}
         <div><a className="resource-action-link" href={href()}>返回試跑與歷程</a></div>
       </div>
     </Panel> : <>
@@ -122,10 +138,13 @@ function SandboxForm({ scopes, draft, prepare }: {
 }) {
   const [workspace, setWorkspace] = useState('');
   const [model, setModel] = useState('');
+  const [siteId, setSiteId] = useState('');
   const [caseIDs, setCaseIDs] = useState([1]);
   const nextID = useRef(2);
+  const pending = useRef<{ intent: string; key: string }>(undefined);
   const { busy, error, run } = useAdminAction();
   const scope = scopes.find(option => option.id === workspace);
+  const site = scope?.test_sites?.find(option => option.id === siteId);
   const currency = scope?.models.find(option => option.id === model)?.currency;
   const requiredTools = draft.settings.required_tools.join('、');
 
@@ -143,22 +162,38 @@ function SandboxForm({ scopes, draft, prepare }: {
       if (!tools) return;
       const extra = readCaseJSON(form, data, `assertions-${id}`, true);
       if (!extra) return;
+      const createTicket = Boolean(site && data.has(`ticket-${id}`));
+      const assertions = [{ kind: field(data, `match-${id}`), expected: field(data, `expected-${id}`) }, ...(extra as SandboxCase['assertions'])];
+      if (createTicket && !assertions.some(item => item?.kind === 'external_result' && item.expected === 'tickets.create')) {
+        assertions.push({ kind: 'external_result', expected: 'tickets.create' });
+      }
       cases.push({ case_id: `case-${id}`, title: field(data, `title-${id}`), input,
-        assertions: [{ kind: field(data, `match-${id}`), expected: field(data, `expected-${id}`) }, ...(extra as SandboxCase['assertions'])],
-        tool_fixtures: tools as unknown[],
+        assertions, tool_fixtures: tools as unknown[], create_test_ticket: createTicket || undefined,
       });
     }
-    void run(() => prepare({ workspace_id: workspace, worker_id: field(data, 'worker'), model_id: model,
+    if (site && !cases.some(test => test.create_test_ticket)) {
+      const first = form.elements.namedItem(`ticket-${caseIDs[0]}`) as HTMLInputElement;
+      first.setCustomValidity('請選擇至少一個要建立測試工單的案例。');
+      first.reportValidity();
+      first.setCustomValidity('');
+      return;
+    }
+    const body = { workspace_id: workspace, worker_id: field(data, 'worker'), model_id: model,
       draft_version: draft.draft_version, cost_cap_micros: costCap(field(data, 'cap')),
-      model_requests_per_case: Number(field(data, 'rounds')), cases,
-    }));
+      model_requests_per_case: Number(field(data, 'rounds')), cases, test_site_id: site?.id,
+    };
+    const intent = JSON.stringify(body);
+    if (pending.current?.intent !== intent) pending.current = { intent, key: crypto.randomUUID() };
+    const key = pending.current.key;
+    void run(() => prepare({ ...body, idempotency_key: key }));
   }}>
-    <p className="ag-hint">請使用合成資料。試跑工具使用案例內的固定回覆，費用由目前 Project 支付。</p>
+    <p className="ag-hint">請使用合成資料。工具預設使用案例內的固定回覆，費用由目前 Project 支付。</p>
     <fieldset className="admin-fields ag-stack" disabled={busy}>
       <div className="rudy-sandbox-grid">
         <Field label="Workspace" required>{control => <select {...control} name="workspace" value={workspace} onChange={event => {
           setWorkspace(event.currentTarget.value);
           setModel('');
+          setSiteId('');
         }}>
           <option value="">選擇 Workspace</option>
           {scopes.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
@@ -176,11 +211,12 @@ function SandboxForm({ scopes, draft, prepare }: {
         </select>}</Field>
         <Field label={`本次費用上限${currency ? `（${currency}）` : ''}`} required>{control => <input {...control} name="cap"
           inputMode="decimal" pattern="[0-9]+([.][0-9]{1,6})?" maxLength={20} />}</Field>
-        <Field label="每個案例的模型請求上限" required>{control => <input {...control} type="number" name="rounds" min={1} max={4} defaultValue={2} />}</Field>
+        <Field label="每個案例的模型請求上限" required>{control => <input {...control} type="number" name="rounds" min={site ? 2 : 1} max={4} defaultValue={2} />}</Field>
+        {scope?.test_sites?.length ? <SandboxTestSiteField sites={scope.test_sites} value={siteId} onChange={setSiteId} /> : null}
       </div>
       {scopes.length === 0 || scope && (!scope.workers.length || !scope.models.length) ?
         <p className="ag-hint">可用範圍須具備已核准的隔離 Worker、已定價的模型與 Project 硬上限。</p> : null}
-      {caseIDs.map((id, i) => <SandboxCaseFields key={id} id={id} number={i + 1} requiredTools={requiredTools}
+      {caseIDs.map((id, i) => <SandboxCaseFields key={id} id={id} number={i + 1} requiredTools={requiredTools} siteId={site?.id}
         remove={caseIDs.length > 1 ? () => setCaseIDs(previous => previous.filter(item => item !== id)) : undefined} />)}
       <div className="ag-actions">
         <Button variant="secondary" disabled={caseIDs.length >= 10} onClick={() => {
@@ -207,7 +243,9 @@ function readCaseJSON(form: HTMLFormElement, data: FormData, name: string, array
   return undefined;
 }
 
-function SandboxCaseFields({ id, number, requiredTools, remove }: { id: number; number: number; requiredTools: string; remove?: () => void }) {
+function SandboxCaseFields({ id, number, requiredTools, siteId, remove }: {
+  id: number; number: number; requiredTools: string; siteId?: string; remove?: () => void;
+}) {
   return <fieldset className="rudy-sandbox-case ag-stack">
     <legend>案例 {number}</legend>
     <Field label="案例名稱" required>{control => <input {...control} name={`title-${id}`} maxLength={100} />}</Field>
@@ -219,7 +257,8 @@ function SandboxCaseFields({ id, number, requiredTools, remove }: { id: number; 
       </select>}</Field>
       <Field label="預期文字" required>{control => <input {...control} name={`expected-${id}`} maxLength={600} />}</Field>
     </div>
-    {requiredTools ? <p className="ag-hint">此案例須提供工具替身 {requiredTools}。</p> : null}
+    {siteId ? <label className="admin-check"><input key={siteId} type="checkbox" name={`ticket-${id}`} />允許此案例建立測試工單</label> : null}
+    {requiredTools ? <p className="ag-hint">此案例須設定工具 {requiredTools}。{siteId ? '啟用建單時，tickets.create 使用測試站。' : null}</p> : null}
     <details open={requiredTools ? true : undefined}>
       <summary>工具替身與其他斷言</summary>
       <div className="ag-stack rudy-sandbox-advanced">
@@ -233,7 +272,7 @@ function SandboxCaseFields({ id, number, requiredTools, remove }: { id: number; 
   </fieldset>;
 }
 
-function SandboxRunDetail({ run }: { run: SandboxRun }) {
+function SandboxRunDetail({ run, external, confirmation }: { run: SandboxRun; external: ReactNode; confirmation: ReactNode }) {
   const { budget, usage } = run;
   const currency = budget.currency;
   const cost = (micros: string) => money(currency!, micros);
@@ -242,15 +281,16 @@ function SandboxRunDetail({ run }: { run: SandboxRun }) {
     <dl className="resource-facts">
       <div><dt>Project ／ Workspace</dt><dd>{run.project_id} ／ {run.workspace_id}</dd></div>
       <div><dt>草稿</dt><dd>第 {run.draft.draft_version} 版</dd></div>
-      <div><dt>工具模式</dt><dd>工具替身</dd></div>
+      <div><dt>工具模式</dt><dd>{run.tool_mode === 'test_site' ? '真實測試站' : '工具替身'}</dd></div>
       <div><dt>指定 Worker</dt><dd>{run.target_worker_id}</dd></div>
       <div><dt>實際 Worker</dt><dd>{run.actual_worker_id ?? '尚未領件'}</dd></div>
       <div><dt>測試模型</dt><dd>{provider || run.target_model_id}</dd></div>
       <div><dt>送出者</dt><dd>{run.requested_by}</dd></div>
-      <div><dt>試跑編號</dt><dd><code>{run.run_id}</code></dd></div>
       {run.status === 'prepared' ? <div><dt>預檢有效期限</dt><dd><DateTime value={run.deadline} /></dd></div> : null}
+      <div className="resource-digest"><dt>試跑編號</dt><dd><code>{run.run_id}</code></dd></div>
       {run.mounted_draft ? <div className="resource-digest"><dt>已掛載草稿 SHA-256</dt><dd><code>{run.mounted_draft.text_sha256}</code></dd></div> : null}
     </dl>
+    {external}
     {currency ? <>
       <h4>Project 費用與用量</h4>
       <dl className="resource-facts">
@@ -269,8 +309,9 @@ function SandboxRunDetail({ run }: { run: SandboxRun }) {
         </> : null}
       </dl>
     </> : null}
+    {confirmation}
     <h4>案例與斷言</h4>
-    {run.status === 'completed' && !run.evidence_current ? <p className="ag-hint">本次證據保留於歷程，適用範圍以當時的草稿與模型設定為準。</p> : null}
+    {run.status === 'completed' && !run.evidence_current ? <p className="ag-hint">本次證據保留於歷程，適用範圍以當時的草稿、模型與工具環境為準。</p> : null}
     <ul className="rudy-sandbox-results">
       {run.cases.map(test => <li key={test.case_id}>
         <h5>{test.title}</h5>
@@ -286,7 +327,7 @@ function SandboxRunDetail({ run }: { run: SandboxRun }) {
     <dl className="resource-facts">
       <div><dt>Gateway 執行資料與租約</dt><dd>{cleanup[run.cleanup.gateway]}</dd></div>
       <div><dt>Worker 執行資源</dt><dd>{cleanup[run.cleanup.worker]}</dd></div>
-      <div><dt>外部資料</dt><dd>{cleanup[run.cleanup.external]}</dd></div>
+      <div><dt>外部資料</dt><dd>{ticketCleanup[run.cleanup.external]}</dd></div>
     </dl>
   </>;
 }

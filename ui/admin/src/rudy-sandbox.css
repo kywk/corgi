@@ -2,6 +2,7 @@
 .rudy-sandbox .ag-stack { min-inline-size: 0; }
 .rudy-sandbox :is(h4, h5, p, dl, ul) { margin-block: 0; }
 .rudy-sandbox .resource-facts dd { margin-inline: 0; }
+.rudy-sandbox .resource-facts code { overflow-wrap: anywhere; }
 .rudy-sandbox-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));

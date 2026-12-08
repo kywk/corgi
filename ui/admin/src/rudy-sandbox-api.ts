@@ -13,6 +13,24 @@ export interface SandboxWorkspace {
   name: string;
   workers: SandboxOption[];
   models: SandboxOption[];
+  test_sites?: SandboxTestSite[];
+}
+
+export interface SandboxTestSite {
+  id: string;
+  name: string;
+  destination: string;
+  allow_cleanup: boolean;
+}
+
+export interface SandboxTicket {
+  case_id: string;
+  work_id: string;
+  status: 'not_sent' | 'sending' | 'pending_confirmation' | 'created' | 'rejected';
+  ticket_id?: string;
+  cleanup_status: 'not_applicable' | 'pending' | 'retained' | 'cleaning' | 'unconfirmed' | 'failed' | 'deleted';
+  in_progress: boolean;
+  reconciled_at?: string;
 }
 
 export interface SandboxCase {
@@ -21,6 +39,7 @@ export interface SandboxCase {
   input: object;
   assertions: { kind: string; expected: string }[];
   tool_fixtures?: unknown[];
+  create_test_ticket?: boolean;
 }
 
 type Verdict = 'passed' | 'failed' | 'not_verified';
@@ -42,6 +61,9 @@ export interface SandboxRun {
   mounted_draft?: SandboxRun['draft'];
   evidence: Verdict;
   evidence_current: boolean;
+  tool_mode: 'stub' | 'test_site';
+  test_site?: SandboxTestSite;
+  external_tickets?: SandboxTicket[];
   budget: {
     currency?: string;
     project_limit_micros: string;
@@ -61,7 +83,7 @@ export interface SandboxRun {
     known_cost_micros: string;
     held_cost_micros: string;
   };
-  cleanup: { gateway: string; worker: string; external: string };
+  cleanup: { gateway: string; worker: string; external: SandboxTicket['cleanup_status'] };
   cases: {
     case_id: string;
     title: string;
@@ -80,6 +102,8 @@ interface SandboxPreparation {
   cost_cap_micros: string;
   model_requests_per_case: number;
   cases: SandboxCase[];
+  test_site_id?: string;
+  idempotency_key: string;
 }
 
 export function rudySandboxAPI(request: AdminRequest, project: string, resource: string) {
@@ -91,6 +115,11 @@ export function rudySandboxAPI(request: AdminRequest, project: string, resource:
       'run_id' | 'workspace_id' | 'target_worker_id' | 'status' | 'draft' | 'created_at'>[] }>(`${path}/runs`, { signal }),
     run: (id: string, signal: AbortSignal) => request<SandboxRun>(runPath(id), { signal }),
     prepare: (body: SandboxPreparation) => request<SandboxRun>(`${path}/runs`, json('POST', { ...body, input_kind: 'synthetic' })),
-    start: (id: string) => request<SandboxRun>(`${runPath(id)}/start`, { method: 'POST' }),
+    start: (id: string, confirmExternalWrite: boolean) => request<SandboxRun>(`${runPath(id)}/start`,
+      confirmExternalWrite ? json('POST', { confirm_external_write: true }) : { method: 'POST' }),
+    reconcile: (id: string, caseId: string) => request<SandboxTicket>(`${runPath(id)}/tickets/${encodeURIComponent(caseId)}/reconcile`,
+      { method: 'POST' }),
+    cleanup: (id: string, caseId: string) => request<SandboxTicket>(`${runPath(id)}/tickets/${encodeURIComponent(caseId)}/cleanup`,
+      json('POST', { confirm_cleanup: true })),
   };
 }
