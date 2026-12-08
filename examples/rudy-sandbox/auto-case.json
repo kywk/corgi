@@ -1,0 +1,27 @@
+{
+  "workspace_id": "qa",
+  "draft_version": 1,
+  "idempotency_key": "sandbox-auto-first-case",
+  "cost_cap_micros": "200000",
+  "model_requests_per_case": 2,
+  "input_kind": "synthetic",
+  "cases": [
+    {
+      "case_id": "first-case",
+      "title": "Synthetic record",
+      "input": {"record": "synthetic"},
+      "tool_fixtures": [
+        {
+          "id": "records.read",
+          "name": "read_record",
+          "parameters": {"type": "object"},
+          "response": {"value": "fixture-only"}
+        }
+      ],
+      "assertions": [
+        {"kind": "output_equals", "expected": "verified synthetic result"},
+        {"kind": "fixture_called", "expected": "records.read"}
+      ]
+    }
+  ]
+}

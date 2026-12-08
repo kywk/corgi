@@ -179,7 +179,14 @@ func (s *sandboxFixture) runner(id, token string, transport http.RoundTripper) {
 
 func sandboxRequest(t *testing.T, worker string, cap int64) rudySandboxRequest {
 	t.Helper()
-	raw, err := os.ReadFile("../../examples/rudy-sandbox/case.json")
+	req := readSandboxExample(t, "case.json")
+	req.WorkerID, req.Cap = worker, &cap
+	return req
+}
+
+func readSandboxExample(t *testing.T, file string) rudySandboxRequest {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("../../examples/rudy-sandbox", file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +194,6 @@ func sandboxRequest(t *testing.T, worker string, cap int64) rudySandboxRequest {
 	if err := json.Unmarshal(raw, &req); err != nil {
 		t.Fatal(err)
 	}
-	req.WorkerID, req.Cap = worker, &cap
 	return req
 }
 
@@ -353,6 +359,84 @@ func TestPostgresRudySandbox(t *testing.T) {
 	})
 	if s.read(quote.ID).EvidenceCurrent {
 		t.Fatal("changed content did not invalidate evidence")
+	}
+}
+
+func TestPostgresRudySandboxRouting(t *testing.T) {
+	s := newSandboxFixture(t, "skill")
+	req := readSandboxExample(t, "auto-case.json")
+	// A live Worker outside the isolation approvals must never be selected.
+	unapproved := s.provision("sandbox-0")
+	s.register("sandbox-0", unapproved)
+	withoutWorker := req
+	withoutWorker.PreflightKey = "no-sandbox-worker"
+	if blocked := s.prepare(withoutWorker); blocked.Status != "not_verified" || blocked.Reason != reasonNoNode || blocked.WorkerID != "" {
+		t.Fatalf("preflight selected an unapproved Worker: %+v", blocked)
+	}
+	s.register(sandboxB, s.b)
+
+	policy := basicPolicy("qa")
+	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
+	policy.ModelIDs = []string{"a-disabled", "a-expensive", "assist"}
+	s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
+		"expected_version": 1, "policy": policy, "limits": policy,
+	})
+	for _, model := range []struct{ id, inputRate string }{{"a-disabled", "20"}, {"a-expensive", "30"}} {
+		path := "/admin/projects/alpha/models/" + model.id
+		s.want(200, "PUT", path, testAdmin, "", map[string]any{
+			"name": model.id, "endpoint": s.base, "model": model.id, "enabled": model.id != "a-disabled", "credential": "synthetic-model-secret",
+		})
+		s.want(200, "POST", path+"/prices", testAdmin, "", map[string]any{
+			"model_version": 1, "model_route": routeGateway, "version": 1, "effective_at": time.Now().Add(-time.Hour).UTC(),
+			"currency": "TWD", "input_micros_per_token": model.inputRate, "output_micros_per_token": "30",
+			"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
+		})
+	}
+
+	pinned := req
+	pinned.PreflightKey, pinned.WorkerID = "pinned-worker", sandboxA
+	if blocked := s.prepare(pinned); blocked.Reason != "worker_offline" || blocked.WorkerID != sandboxA || blocked.AutoWorker || !blocked.AutoModel {
+		t.Fatalf("automatic model selection replaced the pinned Worker: %+v", blocked)
+	}
+	pinned = req
+	pinned.PreflightKey, pinned.ModelID = "pinned-model", "a-expensive"
+	if blocked := s.prepare(pinned); blocked.Reason != "run_cost_cap_exceeded" || blocked.ModelID != pinned.ModelID || blocked.AutoModel || !blocked.AutoWorker {
+		t.Fatalf("automatic Worker selection replaced the pinned model: %+v", blocked)
+	}
+
+	quote := s.prepare(req)
+	if quote.Status != "prepared" || quote.WorkerID != sandboxB || quote.ModelID != "assist" || !quote.AutoWorker || !quote.AutoModel ||
+		quote.ActualWorkerID != "" || quote.Budget.Ceiling != 168640 || s.providerCalls.Load() != 0 {
+		t.Fatalf("unexpected automatic quote: %+v", quote)
+	}
+	s.register(sandboxA, s.a)
+	if replay := s.prepare(req); replay.ID != quote.ID || replay.WorkerID != quote.WorkerID || replay.ModelID != quote.ModelID {
+		t.Fatalf("replayed preflight selected a new target: %+v", replay)
+	}
+	stale := req
+	stale.PreflightKey = "stale-auto-route"
+	staleQuote := s.prepare(stale)
+	if staleQuote.Status != "prepared" || staleQuote.WorkerID != sandboxA {
+		t.Fatalf("new preflight did not select the first eligible Worker: %+v", staleQuote)
+	}
+	s.want(200, "POST", "/nodes/"+sandboxA+"/heartbeat", s.a, "", map[string]bool{"draining": true})
+	blocked := unpack[rudySandboxRun](t, s.releaseWant(202, "POST", s.path+"/runs/"+staleQuote.ID+"/start", sandboxWriter, nil))
+	if blocked.Status != "not_verified" || blocked.Reason != "worker_draining" || blocked.WorkerID != sandboxA || blocked.ActualWorkerID != "" {
+		t.Fatalf("confirmation changed the selected target: %+v", blocked)
+	}
+
+	s.runner(sandboxB, s.b, nil)
+	s.releaseWant(202, "POST", s.path+"/runs/"+quote.ID+"/start", sandboxWriter, nil)
+	result := s.complete(quote.ID)
+	if result.ActualWorkerID != sandboxB || result.ModelID != "assist" || result.Model.Name != "fixture-model" || result.Evidence != "passed" ||
+		!result.EvidenceCurrent || result.Usage.Requests != 2 || result.Usage.Known != 750 || s.providerCalls.Load() != 2 {
+		t.Fatalf("unexpected automatic run result: %+v", result)
+	}
+	policy.ModelIDs = []string{"a-disabled"}
+	s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
+	req.PreflightKey = "no-eligible-model"
+	if blocked := s.prepare(req); blocked.Status != "not_verified" || blocked.Reason != "no_eligible_model" || blocked.ModelID != "" {
+		t.Fatalf("preflight selected a disabled or disallowed model: %+v", blocked)
 	}
 }
 

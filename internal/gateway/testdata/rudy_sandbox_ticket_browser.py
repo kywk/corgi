@@ -18,7 +18,7 @@ def fill_ticket_case(page):
     site = page.get_by_label("工具環境")
     expect(site).to_have_value("")
     site.select_option("ticket-test")
-    page.get_by_label("指定 Worker").select_option("sandbox-a")
+    page.get_by_label("試跑 Worker").select_option("sandbox-a")
     page.get_by_label("測試模型").select_option("assist")
     page.get_by_label("本次費用上限（TWD）").fill("0.20")
     page.get_by_label("案例名稱").fill("外部工單驗收")

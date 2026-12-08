@@ -1,9 +1,10 @@
 package gateway
 
 import (
-	"cmp"
 	"net/http"
 	"slices"
+
+	"github.com/lib/pq"
 )
 
 type sandboxOption struct {
@@ -19,6 +20,20 @@ type sandboxWorkspaceOption struct {
 	Workers   []sandboxOption       `json:"workers"`
 	Models    []sandboxOption       `json:"models"`
 	TestSites []sandboxTestSiteView `json:"test_sites,omitempty"`
+}
+
+func (op *operation) rudySandboxWorkers(scope Scope, pools []string) ([]Node, error) {
+	var ids []string
+	for key, caps := range op.gateway.resourcePolicyHosts {
+		if key.projectID == scope.ProjectID && key.workspaceID == scope.WorkspaceID && key.route == routeGateway && rudySandboxIsolation(caps) {
+			ids = append(ids, key.nodeID)
+		}
+	}
+	rows, err := op.rows(nodeSelect+` WHERE n.id=ANY($1) AND n.pool_id=ANY($2) ORDER BY n.id`, pq.Array(ids), pq.Array(pools))
+	if err != nil {
+		return nil, err
+	}
+	return collect(rows, op.scanNode)
 }
 
 func rudySandboxOptions(op *operation, projectID string) (reply, error) {
@@ -51,22 +66,16 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 			continue
 		}
 		w.TestSites = op.gateway.sandboxTestSiteOptions(scope)
-		for key, caps := range op.gateway.resourcePolicyHosts {
-			if key.projectID != projectID || key.workspaceID != w.ID || key.route != routeGateway || !rudySandboxIsolation(caps) {
-				continue
-			}
-			n, err := op.node(key.nodeID)
-			if err == errNotFound {
-				continue
-			}
-			if err != nil {
-				return reply{}, err
-			}
+		workers, err := op.rudySandboxWorkers(scope, p.Policy.ResourcePools)
+		if err != nil {
+			return reply{}, err
+		}
+		for _, n := range workers {
 			reason, err := op.rudySandboxWorker(n, scope, "")
 			if err != nil {
 				return reply{}, err
 			}
-			if reason != "worker_scope_unavailable" && slices.Contains(p.Policy.ResourcePools, n.PoolID) {
+			if reason != "worker_scope_unavailable" {
 				w.Workers = append(w.Workers, sandboxOption{ID: n.ID, Name: n.Name, Reason: reason})
 			}
 		}
@@ -81,9 +90,6 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 				}
 			}
 		}
-		slices.SortFunc(w.Workers, func(a, b sandboxOption) int {
-			return cmp.Compare(a.ID, b.ID)
-		})
 		out = append(out, w)
 	}
 	return respond(http.StatusOK, map[string]any{"workspaces": out}), nil

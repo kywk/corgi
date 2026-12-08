@@ -36,6 +36,8 @@ type rudySandboxRequest struct {
 type rudySandboxDefinition struct {
 	Draft               rudysandbox.Draft    `json:"draft"`
 	DraftDigest         string               `json:"draft_digest"`
+	AutoWorker          bool                 `json:"auto_worker,omitempty"`
+	AutoModel           bool                 `json:"auto_model,omitempty"`
 	Model               rudySandboxModel     `json:"model"`
 	BindingDigest       string               `json:"model_binding_digest,omitempty"`
 	ToolMode            string               `json:"tool_mode"`
@@ -208,10 +210,10 @@ func validateRudySandboxRequest(req rudySandboxRequest) error {
 }
 
 func validateRudySandboxSettings(req rudySandboxRequest) error {
-	if !validID(req.WorkspaceID) || !validID(req.WorkerID) || !validID(req.ModelID) || req.Version <= 0 ||
+	if !validID(req.WorkspaceID) || req.WorkerID != "" && !validID(req.WorkerID) || req.ModelID != "" && !validID(req.ModelID) || req.Version <= 0 ||
 		req.Cap == nil || *req.Cap < 0 || req.InputKind != "synthetic" || req.Rounds < 1 || req.Rounds > rudysandbox.MaxRounds ||
 		len(req.Cases) == 0 || len(req.Cases) > rudysandbox.MaxCases {
-		return invalid("Expected scope, Worker, model, draft version, synthetic cases, request allowance and cost cap")
+		return invalid("Expected scope, draft version, synthetic cases, request allowance, cost cap and valid target IDs when specified")
 	}
 	if req.TestSiteID != "" && (!validID(req.TestSiteID) || req.Rounds < 2) {
 		return invalid("A test site requires a site ID and at least two model requests per case")
@@ -333,22 +335,24 @@ func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft s
 	}
 	run.Draft = rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256}
 	run.DraftDigest, run.ToolMode, run.Budget.UserCap = rudySandboxDraftDigest(resource, draft), "stub", *req.Cap
+	run.AutoWorker, run.AutoModel = req.WorkerID == "", req.ModelID == ""
 	if site != nil {
 		run.ToolMode, run.TestSite, run.testSiteBinding = "test_site", &site.sandboxTestSiteView, site.binding
 	}
-	assignment := rudysandbox.Assignment{RunID: id, WorkerID: req.WorkerID, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
+	assignment := rudysandbox.Assignment{RunID: id, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
 	for _, c := range req.Cases {
 		run.Cases = append(run.Cases, c.Pending())
 	}
 	blocker := sandboxDraftBlocker(resource, draft, req.Cases)
 	if blocker == "" {
-		blocker, err = op.quoteRudySandbox(&run, assignment)
+		blocker, err = op.routeRudySandbox(&run, assignment)
 		if err != nil {
 			return reply{}, err
 		}
 	}
 	var packed []byte
 	if blocker == "" {
+		assignment.WorkerID = run.WorkerID
 		packed, err = op.gateway.sealEvaluation("sandbox-assignment", id, assignment)
 	} else {
 		run.Status, run.Reason, run.FinishedAt = "not_verified", blocker, &op.now
@@ -368,7 +372,7 @@ func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft s
 		(id,project_id,workspace_id,resource_id,worker_id,model_id,model_version,requested_by,status,reason_code,
 		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency,test_site_binding,preflight_key,preflight_digest)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''),$18,NULLIF($19,''),$20)`,
-		id, resource.ProjectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
+		id, resource.ProjectID, req.WorkspaceID, resource.ResourceID, run.WorkerID, run.ModelID, run.Model.Version, run.RequestedBy,
 		run.Status, run.Reason, data, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency,
 		run.testSiteBinding, req.PreflightKey, preflightDigest)
 	if err != nil {

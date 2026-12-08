@@ -135,29 +135,46 @@ func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (s
 	return "", err
 }
 
-func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, string, error) {
-	var n Node
-	p, err := op.project(run.ProjectID)
+func (op *operation) rudySandboxProject(scope Scope) (Project, string, error) {
+	p, err := op.project(scope.ProjectID)
 	if err != nil {
-		return n, p, "", err
+		return p, "", err
 	}
 	var enabled bool
-	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, run.ProjectID, run.WorkspaceID).Scan(&enabled); err != nil {
-		return n, p, "", err
+	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, scope.ProjectID, scope.WorkspaceID).Scan(&enabled); err != nil {
+		return p, "", err
 	}
-	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, run.WorkspaceID) {
-		return n, p, "workspace_unavailable", nil
+	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, scope.WorkspaceID) {
+		return p, "workspace_unavailable", nil
+	}
+	return p, "", nil
+}
+
+func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, string, error) {
+	p, reason, err := op.rudySandboxProject(run.Scope)
+	if reason != "" || err != nil {
+		return Node{}, p, reason, err
 	}
 	if !slices.Contains(p.Policy.ModelIDs, run.ModelID) {
-		return n, p, "model_unavailable", nil
+		return Node{}, p, "model_unavailable", nil
 	}
-	n, err = op.node(run.WorkerID)
+	n, reason, err := op.rudySandboxTargetWorker(run, p)
+	return n, p, reason, err
+}
+
+func (op *operation) rudySandboxTargetWorker(run rudySandboxRun, p Project) (Node, string, error) {
+	n, err := op.node(run.WorkerID)
 	if err == errNotFound || err == nil && !slices.Contains(p.Policy.ResourcePools, n.PoolID) {
-		return n, p, "worker_scope_unavailable", nil
+		return n, "worker_scope_unavailable", nil
 	}
 	if err != nil {
-		return n, p, "", err
+		return n, "", err
 	}
+	reason, err := op.rudySandboxRunWorkerBlocker(n, run)
+	return n, reason, err
+}
+
+func (op *operation) rudySandboxRunWorkerBlocker(n Node, run rudySandboxRun) (string, error) {
 	reason, err := op.rudySandboxWorker(n, run.Scope, run.ID)
 	if err == nil && reason == "" && run.TestSite != nil {
 		if !slices.Contains(n.Capabilities, rudysandbox.TicketCapability) {
@@ -166,32 +183,106 @@ func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, 
 			reason = errSandboxTestSite.Code
 		}
 	}
-	return n, p, reason, err
+	return reason, err
 }
 
-func (op *operation) quoteRudySandbox(run *rudySandboxRun, a rudysandbox.Assignment) (string, error) {
+func (op *operation) routeRudySandbox(run *rudySandboxRun, a rudysandbox.Assignment) (string, error) {
+	if run.AutoWorker {
+		p, reason, err := op.rudySandboxProject(run.Scope)
+		if reason != "" || err != nil {
+			return reason, err
+		}
+		workers, err := op.rudySandboxWorkers(run.Scope, p.Policy.ResourcePools)
+		if err != nil {
+			return "", err
+		}
+		// Sandbox uses the Gateway for model calls, so compatible Workers can use any eligible Sandbox model.
+		for _, n := range workers {
+			reason, err := op.rudySandboxRunWorkerBlocker(n, *run)
+			if err != nil {
+				return "", err
+			}
+			if reason == "" {
+				run.WorkerID = n.ID
+				break
+			}
+		}
+		if run.WorkerID == "" {
+			return reasonNoNode, nil
+		}
+	}
+	if run.AutoModel {
+		return op.quoteAutomaticRudySandboxModel(run, a)
+	}
+	budget, reason, err := op.quoteRudySandboxModel(run, a)
+	if reason != "" || err != nil {
+		return reason, err
+	}
+	return op.checkRudySandboxAdmission(*run, budget)
+}
+
+func (op *operation) quoteAutomaticRudySandboxModel(run *rudySandboxRun, a rudysandbox.Assignment) (string, error) {
+	p, reason, err := op.rudySandboxProject(run.Scope)
+	if reason != "" || err != nil {
+		return reason, err
+	}
+	if _, reason, err := op.rudySandboxTargetWorker(*run, p); reason != "" || err != nil {
+		return reason, err
+	}
+	v := schedulingProject{project: p}
+	const noModel = "no_eligible_model"
+	blocker := noModel
+	for _, modelID := range p.Policy.ModelIDs {
+		candidate := *run
+		candidate.ModelID = modelID
+		budget, reason, err := op.quoteRudySandboxModel(&candidate, a)
+		if err != nil {
+			return "", err
+		}
+		if reason == "" {
+			reason, err = op.checkRudySandboxBudget(candidate, budget, &v)
+			if err != nil {
+				return "", err
+			}
+		}
+		switch reason {
+		case "":
+			*run = candidate
+			return "", nil
+		case reasonProjectConcurrency, reasonModelBudget:
+			return reason, nil
+		case "model_input_limit", "cost_ceiling_overflow", "run_cost_cap_exceeded", errCostBudget.Code:
+			if blocker == noModel {
+				blocker = reason
+			}
+		}
+	}
+	return blocker, nil
+}
+
+func (op *operation) quoteRudySandboxModel(run *rudySandboxRun, a rudysandbox.Assignment) (costBudget, string, error) {
 	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
 	if err != nil || reason != "" {
-		return reason, err
+		return costBudget{}, reason, err
 	}
 	price := binding.price
 	perRequest := price.cost(price.InputTokens, price.OutputTokens)
 	maxRequests := a.Rounds * int64(len(a.Cases))
 	if perRequest > math.MaxInt64/maxRequests {
-		return "cost_ceiling_overflow", nil
+		return costBudget{}, "cost_ceiling_overflow", nil
 	}
 	var firstInputs int64
 	for _, c := range a.Cases {
 		request, err := a.Chat(c)
 		if err != nil {
-			return "", err
+			return costBudget{}, "", err
 		}
 		_, bound, err := evaluationWire(request, binding.Name, *price)
 		if err == errEvaluationInput {
-			return "model_input_limit", nil
+			return costBudget{}, "model_input_limit", nil
 		}
 		if err != nil {
-			return "", err
+			return costBudget{}, "", err
 		}
 		firstInputs += bound
 	}
@@ -203,9 +294,9 @@ func (op *operation) quoteRudySandbox(run *rudySandboxRun, a rudysandbox.Assignm
 		MaxRequests: maxRequests, InputEstimate: inputEstimate, OutputLimit: maxRequests * price.OutputTokens,
 		PriceVersion: price.Version, ProjectWindowTo: &end}
 	if run.Budget.Ceiling > run.Budget.UserCap {
-		return "run_cost_cap_exceeded", nil
+		return costBudget{}, "run_cost_cap_exceeded", nil
 	}
-	return op.checkRudySandboxAdmission(*run, binding.budget)
+	return binding.budget, "", nil
 }
 
 func (op *operation) checkRudySandboxAdmission(run rudySandboxRun, budget costBudget) (string, error) {
@@ -213,11 +304,14 @@ func (op *operation) checkRudySandboxAdmission(run rudySandboxRun, budget costBu
 	if reason != "" || err != nil {
 		return reason, err
 	}
-	v := schedulingProject{project: p}
+	return op.checkRudySandboxBudget(run, budget, &schedulingProject{project: p})
+}
+
+func (op *operation) checkRudySandboxBudget(run rudySandboxRun, budget costBudget, v *schedulingProject) (string, error) {
 	if reason, err := v.projectBlocker(op, run.Budget.MaxRequests); reason != "" || err != nil {
 		return reason, err
 	}
-	err = op.checkCostCapacity(run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
+	err := op.checkCostCapacity(run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
 	if err == errCostBudget {
 		return errCostBudget.Code, nil
 	}
