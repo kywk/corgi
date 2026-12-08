@@ -52,7 +52,9 @@ type rudyValidationQuota struct {
 func (op *operation) rudyValidationQuota() (rudyValidationQuota, error) {
 	day := op.now.UTC().Truncate(24 * time.Hour)
 	var used int64
-	err := op.row(`SELECT COALESCE(sum(accounted_tokens),0) FROM gateway_rudy_gateway_verifications WHERE started_at >= $1`, day).Scan(&used)
+	err := op.row(`SELECT
+		(SELECT COALESCE(sum(accounted_tokens),0) FROM gateway_rudy_gateway_verifications WHERE started_at >= $1) +
+		(SELECT COALESCE(sum(accounted_tokens),0) FROM gateway_rudy_chat_model_checks WHERE started_at >= $1)`, day).Scan(&used)
 	return rudyValidationQuota{Pool: rudyValidationPool, LimitTokens: rudyValidationDailyTokens,
 		RemainingTokens: max(0, rudyValidationDailyTokens-used), ResetsAt: day.Add(24 * time.Hour)}, err
 }

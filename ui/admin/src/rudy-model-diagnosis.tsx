@@ -2,8 +2,9 @@ import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Field, Notice } from '@agent-gateway/ui';
 import { AdminError } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { DateTime, field, identifier, TextField, useAdminRead } from './components';
+import { RudyChatPanel } from './rudy-chat';
 import { Rudy } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
 import { workbenchHref } from './workbench-auth';
@@ -29,7 +30,7 @@ const blockers: Record<string, [string, string]> = {
 type RudyQuery = ProviderModelRef | { task_id: string; attempt_id?: string };
 type ScopedWorkspace = Pick<WorkbenchWorkspace, 'id' | 'project_ids'>;
 
-interface Diagnosis {
+export interface Diagnosis {
   scope: Required<Pick<WorkbenchScope, 'workspace_id'>> & WorkbenchScope;
   checked_at: string;
   status: 'eligible' | 'blocked' | 'unverified';
@@ -69,8 +70,9 @@ interface Diagnosis {
   };
 }
 
-export function RudyAssistant({ request, workspaces, scope, address, page, source, canReadTasks, children }: {
+export function RudyAssistant({ request, workspaces, scope, address, page, pageId, allowGlobalChat, scopeForLegacy, source, canReadTasks, children }: {
   request: AdminRequest; workspaces: ScopedWorkspace[]; scope: WorkbenchScope; address: string; page: string;
+  pageId: string; allowGlobalChat: boolean; scopeForLegacy: (scope: AdminScope) => WorkbenchScope | undefined;
   source?: RudyPageContext; canReadTasks: (scope: WorkbenchScope) => boolean; children: ReactNode;
 }) {
   const current = useRef<RudyPageContext | undefined>(undefined);
@@ -83,7 +85,8 @@ export function RudyAssistant({ request, workspaces, scope, address, page, sourc
 
   function open(explicit?: RudyPageContext) {
     const context = explicit ?? current.current ?? source ?? {};
-    const candidate = context.scope?.workspace_id ? context.scope : scope;
+    const mapped = context.legacyScope ? scopeForLegacy(context.legacyScope) : undefined;
+    const candidate = context.scope?.workspace_id ? context.scope : mapped ?? scope;
     const workspace = workspaces.find(item => item.id === candidate.workspace_id);
     if (candidate.workspace_id && (!workspace || candidate.project_id && !workspace.project_ids.includes(candidate.project_id) ||
       scope.workspace_id && scope.workspace_id !== candidate.workspace_id ||
@@ -92,18 +95,20 @@ export function RudyAssistant({ request, workspaces, scope, address, page, sourc
       setOpening({ address, scope: currentScope, source: {} });
       return;
     }
-    setOpening({ address, scope: candidate, source: context });
+    setOpening({ address, scope: candidate, source: context.legacyScope && !mapped ? {} : context });
   }
 
   return <Rudy.Provider value={{ open, register }}>
     {children}
     {opening?.address === address ? <RudyDialog request={request} workspaces={workspaces} fixed={opening.scope} page={page}
-      source={opening.source} canReadTasks={canReadTasks} onClose={() => setOpening(undefined)} /> : null}
+      pageId={pageId} allowGlobalChat={allowGlobalChat} source={opening.source}
+      canReadTasks={canReadTasks} onClose={() => setOpening(undefined)} /> : null}
   </Rudy.Provider>;
 }
 
-function RudyDialog({ request, workspaces, fixed, page, source, canReadTasks, onClose }: {
+function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat, source, canReadTasks, onClose }: {
   request: AdminRequest; workspaces: ScopedWorkspace[]; fixed: WorkbenchScope; page: string; source: RudyPageContext;
+  pageId: string; allowGlobalChat: boolean;
   canReadTasks: (scope: WorkbenchScope) => boolean; onClose: () => void;
 }) {
   const title = useId();
@@ -112,6 +117,7 @@ function RudyDialog({ request, workspaces, fixed, page, source, canReadTasks, on
   const [selection, setSelection] = useState<WorkbenchScope>({});
   const scope = fixed.workspace_id ? fixed : selection;
   const workspace = workspaces.find(item => item.id === scope.workspace_id);
+  const globalChat = !scope.workspace_id && allowGlobalChat;
   useLayoutEffect(() => {
     if (dialog.current && !dialog.current.open) {
       dialog.current.showModal();
@@ -141,8 +147,10 @@ function RudyDialog({ request, workspaces, fixed, page, source, canReadTasks, on
     <div className="rudy-body">
       <dl className="rudy-facts">
         <Fact label="來源頁面">{page}</Fact>
-        <Fact label="Workspace">{workspace ? <code>{workspace.id}</code> : '尚未選擇'}</Fact>
-        <Fact label="Project">{scope.project_id ? <code>{scope.project_id}</code> : 'Workspace 範圍'}</Fact>
+        {globalChat ? <Fact label="作用範圍">全平台</Fact> : <>
+          <Fact label="Workspace">{workspace ? <code>{workspace.id}</code> : '尚未選擇'}</Fact>
+          {workspace ? <Fact label="Project">{scope.project_id ? <code>{scope.project_id}</code> : 'Workspace 範圍'}</Fact> : null}
+        </>}
         {source.reasonCode ? <Fact label="頁面回報"><code>{source.reasonCode}</code></Fact> : null}
       </dl>
       {!fixed.workspace_id && workspaces.length ? <div className="rudy-fields">
@@ -157,6 +165,8 @@ function RudyDialog({ request, workspaces, fixed, page, source, canReadTasks, on
           {workspace.project_ids.map(id => <option value={id} key={id}>{id}</option>)}
         </select>}</Field> : null}
       </div> : null}
+      {workspace || globalChat ? <RudyChatPanel key={JSON.stringify(scope)} request={request}
+        scope={scope} page={pageId} source={source} canReadTasks={canReadTasks(scope)} /> : null}
       {workspace ? <RudyForm key={JSON.stringify(scope)} request={request} workspace={workspace.id} project={scope.project_id}
         canReadTasks={canReadTasks(scope)} source={source} /> : !workspaces.length ? <p>目前沒有可診斷的 Workspace。</p> : null}
     </div>

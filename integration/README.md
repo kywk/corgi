@@ -44,6 +44,25 @@ go test -count=1 ./internal/gateway -run '^TestPostgresRudyGatewayBrowser$'
 ```
 
 瀏覽器測試以 390px 窄螢幕完成 OIDC 登入、空草稿、憑證設定、探索、逾時後重新載入原工作、確認重試與具名啟用。API 測試另覆蓋越權、以其他模型回應、硬上限、配額不足、並行重送、端點及憑證變更和稽核。各案例使用測試 schema、合成憑證與本機上游。正式 IdP、實際 Gateway 供應商及供應商帳單由部署環境驗收。
+## Rudy 線上客服與備援
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。HTTP 驗收會建立獨立 schema、測試 IdP 與 OpenAI 相容替身，檢查原受測模型逾時、客服備援的實際回覆、備援前撤回 Workspace grant、跨範圍與擁有權拒絕、重送、配額硬上限、憑證輪替及私人本文清除後的正式稽核。[客服契約](../contracts/rudy-chat-v1.md) · [操作範例](../examples/rudy-chat/README.md)
+
+```sh
+go test -count=1 ./contracts -run '^TestOpenAPIV1MatchesRoutes$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyChat$'
+```
+
+瀏覽器驗收先在 `ui` 執行 `npm ci`、`npm run build:ui` 與 `npm run build -w @agent-gateway/admin`。設定已安裝 Playwright 的 Python，並以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向可用的 Chromium。可選擇將 `GATEWAY_RUDY_CHAT_SCREENSHOTS` 設為已建立的暫存目錄。
+
+```sh
+GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist" \
+  GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./internal/gateway -run '^TestPostgresRudyChatBrowser$'
+```
+
+瀏覽器核對登入、固定導引、客服順序、原實測失敗、客服用量、重新整理及 Workspace 切換。對應環境變數未配置時，PostgreSQL 或瀏覽器案例會標記略過。
+
 ## RUDY-03 首版草稿試跑
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL 後，執行下列測試。Fixture 建立首版純文字草稿、具名帳號、兩個測試 Worker 與本機合成模型端點。測試以實際 Gateway HTTP 和 Worker runtime 核對 A 離線及忙碌時的阻擋、跨範圍拒絕、Project 共用硬上限、領件與模型回應遺失後重送、逐項斷言、逾時回收及晚到回報。 [Rudy Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md)

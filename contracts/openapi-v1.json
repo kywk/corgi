@@ -14358,6 +14358,128 @@
         }
       }
     },
+    "/v1/admin/workbench/rudy/chat": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["Rudy Chat"],
+        "summary": "讀取客服導引、平台客服配額及本範圍最近的私人工作",
+        "operationId": "getRudyChatState",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "parameters": [
+          {"name": "workspace_id", "in": "query", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"name": "project_id", "in": "query", "schema": {"$ref": "#/components/schemas/Identifier"}},
+          {"name": "conversation_id", "in": "query", "description": "目前具名操作者在指定 Workspace 的私人對話。", "schema": {"$ref": "#/components/schemas/Identifier"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatStateResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyChatConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/chat/turns": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["Rudy Chat"],
+        "summary": "預留平台客服配額，依 Gateway 引用回答或提供固定導引",
+        "operationId": "postRudyChatTurn",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [{"AdminSessionCookie": []}],
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatRequest"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatTurnResponse"},
+          "201": {"$ref": "#/components/responses/RudyChatTurnResponse"},
+          "202": {"$ref": "#/components/responses/RudyChatTurnResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyChatConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/chat/turns/{work_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name": "work_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["Rudy Chat"],
+        "summary": "以目前身分與作用範圍取回原客服工作",
+        "operationId": "getRudyChatTurn",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [{"AdminSessionCookie": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatTurnResponse"},
+          "202": {"$ref": "#/components/responses/RudyChatTurnResponse"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/chat/settings": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["Rudy Chat"],
+        "summary": "讀取客服順序、近期實測與平台驗證配額",
+        "operationId": "getRudyChatSettings",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatSettingsResponse"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["Rudy Chat"],
+        "summary": "具名確認客服模型順序、資料政策及目前連線的實測證據",
+        "operationId": "saveRudyChatSettings",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatSettingsRequest"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatRoutingResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/RudyChatConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/chat/settings/verifications": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["Rudy Chat"],
+        "summary": "以平台驗證配額實測一個指定客服模型",
+        "operationId": "verifyRudyChatModel",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}],
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatModelCheckRequest"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyChatModelCheckResponse"},
+          "201": {"$ref": "#/components/responses/RudyChatModelCheckResponse"},
+          "202": {"$ref": "#/components/responses/RudyChatModelCheckResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/RudyChatConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/workbench/rudy/gateway": {
       "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
       "get": {
@@ -18992,6 +19114,42 @@
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
         }
+      },
+      "RudyChatStateResponse": {
+        "description": "作用範圍、配額、估算、固定導引及私人工作的最近結果。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatState"}}}
+      },
+      "RudyChatTurnResponse": {
+        "description": "私人問答、原受測工作的 Gateway 引用、客服派送與配額收據。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatTurn"}}}
+      },
+      "RudyChatRoutingResponse": {
+        "description": "具名確認後的客服模型順序及版本。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatRouting"}}}
+      },
+      "RudyChatSettingsResponse": {
+        "description": "目前客服選路與指定模型實測狀態。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatSettings"}}}
+      },
+      "RudyChatModelCheckResponse": {
+        "description": "一筆指定客服模型實測的結果與平台驗證配額。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyChatModelCheck"}}}
+      },
+      "RudyChatConflict": {
+        "description": "客服工作、驗證證據、作用範圍的對話、配額或設定版本衝突。",
+        "headers": {"Cache-Control": {"$ref": "#/components/headers/CacheControl"}, "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}},
+        "content": {"application/json": {"schema": {
+          "allOf": [{"$ref": "#/components/schemas/Error"}, {"properties": {"error": {"properties": {"code": {"enum": [
+            "version_conflict", "idempotency_conflict", "rudy_evidence_required", "rudy_hard_limit", "rudy_quota_exhausted", "rudy_usage_unconfirmed",
+            "rudy_chat_hard_limit", "rudy_chat_quota_exhausted", "rudy_chat_in_progress", "rudy_chat_usage_unconfirmed", "rudy_conversation_unavailable",
+            "rudy_chat_connection_unavailable"
+          ]}}}}}]
+        }}}
       },
       "RudyGatewayStateResponse": {
         "description": "草稿、啟用狀態、平台驗證配額及實測紀錄。",
@@ -31165,6 +31323,223 @@
           "activated_scope": {"$ref": "#/components/schemas/AdminScope"},
           "activated_at": {"$ref": "#/components/schemas/Timestamp"},
           "reason": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RudyChatContext": {
+        "type": "object", "additionalProperties": false,
+        "description": "頁面及單一資源識別。Gateway 依目前身分重新查證引用。",
+        "properties": {
+          "page": {"enum": ["overview", "providers", "rudy", "access", "projects", "company-agents", "agent-resources", "release-inbox", "nodes", "tasks", "workflows", "audit", "costs", "workbench", "scope"]},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "task_id": {"$ref": "#/components/schemas/Identifier"},
+          "attempt_id": {"$ref": "#/components/schemas/Identifier"},
+          "verification_work_id": {"$ref": "#/components/schemas/Identifier"},
+          "sandbox_run_id": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RudyChatRequest": {
+        "type": "object", "additionalProperties": false,
+        "required": ["question", "hard_limit_tokens"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/WorkbenchScope"},
+          "context": {"$ref": "#/components/schemas/RudyChatContext"},
+          "question": {"type": "string", "minLength": 1, "maxLength": 1536, "description": "最多 1536 個 UTF-8 位元組。"},
+          "conversation_id": {"$ref": "#/components/schemas/Identifier"},
+          "hard_limit_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "accept_unknown_usage": {"type": "boolean"}
+        }
+      },
+      "RudyChatGuidance": {
+        "type": "object", "additionalProperties": false, "required": ["code", "message"],
+        "properties": {
+          "code": {"enum": ["no_support_model", "support_unavailable", "chat_interrupted", "access_changed", "routing_changed", "provider_usage_limit_exceeded"]},
+          "message": {"type": "string"},
+          "action": {"const": "support_settings"}
+        }
+      },
+      "RudyChatProviderEvidence": {
+        "type": "object", "additionalProperties": false,
+        "required": ["provider_id", "provider_version", "provider_enabled", "provider_available", "credential_configured", "sync_status"],
+        "properties": {
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "provider_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "provider_enabled": {"type": "boolean"},
+          "provider_available": {"type": "boolean"},
+          "credential_configured": {"type": "boolean"},
+          "sync_status": {"enum": ["pending", "succeeded", "failed"]},
+          "model_enabled": {"type": "boolean"},
+          "model_present": {"type": "boolean"}
+        }
+      },
+      "RudyChatTargetEvidence": {
+        "type": "object", "additionalProperties": false, "required": ["kind", "work_id", "status"],
+        "properties": {
+          "kind": {"enum": ["gateway_verification", "model_verification", "sandbox"]},
+          "work_id": {"$ref": "#/components/schemas/Identifier"},
+          "status": {"type": "string"},
+          "reason_code": {"type": "string"},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "worker_id": {"$ref": "#/components/schemas/Identifier"},
+          "actual_worker_id": {"$ref": "#/components/schemas/Identifier"},
+          "resource_id": {"$ref": "#/components/schemas/Identifier"},
+          "evidence": {"enum": ["passed", "failed", "not_verified"]},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "connection_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "provider_version": {"$ref": "#/components/schemas/PositiveInteger"}
+        }
+      },
+      "RudyChatTurn": {
+        "type": "object", "additionalProperties": false,
+        "required": ["work_id", "scope", "settings_version", "status", "question", "references", "attempts", "usage", "started_at", "finished_at"],
+        "properties": {
+          "work_id": {"$ref": "#/components/schemas/Identifier"},
+          "scope": {"$ref": "#/components/schemas/WorkbenchScope"},
+          "conversation_id": {"$ref": "#/components/schemas/Identifier"},
+          "settings_version": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "status": {"enum": ["running", "answered", "guidance"]},
+          "question": {"type": "string"},
+          "answer": {"type": "string"},
+          "guidance": {"$ref": "#/components/schemas/RudyChatGuidance"},
+          "references": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "page": {"type": "string"},
+              "has_eligible_models": {"type": "boolean"},
+              "diagnosis": {"$ref": "#/components/schemas/RudyModelDiagnosis"},
+              "provider": {"$ref": "#/components/schemas/RudyChatProviderEvidence"},
+              "target": {"$ref": "#/components/schemas/RudyChatTargetEvidence"}
+            }
+          },
+          "attempts": {"type": "array", "maxItems": 3, "items": {"$ref": "#/components/schemas/RudyChatAttempt"}},
+          "usage": {
+            "type": "object", "additionalProperties": false,
+            "required": ["pool", "status", "input_tokens", "output_tokens", "hard_limit_tokens", "accounted_tokens"],
+            "properties": {
+              "pool": {"const": "platform_support"},
+              "status": {"enum": ["reserved", "measured", "unknown", "not_sent"]},
+              "input_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+              "output_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+              "hard_limit_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+              "accounted_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"}
+            }
+          },
+          "started_at": {"$ref": "#/components/schemas/Timestamp"},
+          "finished_at": {"oneOf": [{"$ref": "#/components/schemas/Timestamp"}, {"type": "null"}]}
+        }
+      },
+      "RudyChatAttempt": {
+        "type": "object", "additionalProperties": false,
+        "required": ["position", "provider_id", "model_id", "status", "usage_status", "input_tokens", "output_tokens", "accounted_tokens"],
+        "properties": {
+          "position": {"type": "integer", "minimum": 1, "maximum": 3},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "provider_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {"enum": ["skipped", "running", "failed", "succeeded"]},
+          "reason_code": {"type": "string"},
+          "usage_status": {"enum": ["reserved", "measured", "unknown", "not_sent"]},
+          "input_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+          "output_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+          "accounted_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "RudyChatQuota": {
+        "type": "object", "additionalProperties": false, "required": ["pool", "limit_tokens", "remaining_tokens", "resets_at"],
+        "properties": {
+          "pool": {"enum": ["platform_support", "platform_validation"]},
+          "limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+          "remaining_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "resets_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "RudyChatPlan": {
+        "type": "object", "additionalProperties": false,
+        "required": ["estimated_input_tokens", "input_limit_tokens", "output_limit_tokens", "hard_limit_tokens"],
+        "properties": {
+          "estimated_input_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "input_limit_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "output_limit_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "hard_limit_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"}
+        }
+      },
+      "RudyChatState": {
+        "type": "object", "additionalProperties": false,
+        "required": ["scope", "can_ask", "quota", "plan", "max_question_bytes"],
+        "properties": {
+          "scope": {"$ref": "#/components/schemas/WorkbenchScope"},
+          "can_ask": {"type": "boolean"},
+          "quota": {"$ref": "#/components/schemas/RudyChatQuota"},
+          "plan": {"$ref": "#/components/schemas/RudyChatPlan"},
+          "max_question_bytes": {"$ref": "#/components/schemas/PositiveInteger"},
+          "guidance": {"$ref": "#/components/schemas/RudyChatGuidance"},
+          "latest_turn": {"$ref": "#/components/schemas/RudyChatTurn"}
+        }
+      },
+      "RudyChatRoute": {
+        "type": "object", "additionalProperties": false,
+        "required": ["provider_id", "model_id", "verification_work_id", "data_policy"],
+        "properties": {
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "verification_work_id": {"$ref": "#/components/schemas/Identifier"},
+          "data_policy": {"enum": ["platform_only", "workspace_grant"]}
+        }
+      },
+      "RudyChatSettingsRequest": {
+        "type": "object", "additionalProperties": false,
+        "required": ["expected_version", "routes", "confirmed"],
+        "properties": {
+          "expected_version": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "routes": {"type": "array", "maxItems": 3, "items": {"$ref": "#/components/schemas/RudyChatRoute"}},
+          "confirmed": {"const": true}
+        }
+      },
+      "RudyChatRouting": {
+        "type": "object", "additionalProperties": false, "required": ["version", "routes"],
+        "properties": {
+          "version": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "routes": {"type": "array", "maxItems": 3, "items": {"$ref": "#/components/schemas/RudyChatRoute"}}
+        }
+      },
+      "RudyChatSettings": {
+        "type": "object", "additionalProperties": false,
+        "required": ["version", "routes", "verification_quota", "verification_plan", "verifications"],
+        "properties": {
+          "version": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "routes": {"type": "array", "maxItems": 3, "items": {"$ref": "#/components/schemas/RudyChatRoute"}},
+          "verification_quota": {"$ref": "#/components/schemas/RudyChatQuota"},
+          "verification_plan": {"$ref": "#/components/schemas/RudyChatPlan"},
+          "verifications": {"type": "array", "maxItems": 20, "items": {"$ref": "#/components/schemas/RudyChatModelCheck"}}
+        }
+      },
+      "RudyChatModelCheckRequest": {
+        "type": "object", "additionalProperties": false, "required": ["provider_id", "model_id", "hard_limit_tokens"],
+        "properties": {
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "hard_limit_tokens": {"const": 128},
+          "accept_unknown_usage": {"type": "boolean"}
+        }
+      },
+      "RudyChatModelCheck": {
+        "type": "object", "additionalProperties": false,
+        "required": ["id", "provider_id", "model_id", "provider_version", "status", "usage_status", "input_tokens", "output_tokens", "accounted_tokens", "started_at", "finished_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "provider_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {"enum": ["running", "succeeded", "failed"]},
+          "reason_code": {"type": "string"},
+          "usage_status": {"enum": ["reserved", "measured", "unknown", "not_sent"]},
+          "input_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+          "output_tokens": {"oneOf": [{"$ref": "#/components/schemas/NonNegativeInteger"}, {"type": "null"}]},
+          "accounted_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "started_at": {"$ref": "#/components/schemas/Timestamp"},
+          "finished_at": {"oneOf": [{"$ref": "#/components/schemas/Timestamp"}, {"type": "null"}]}
         }
       },
       "RudyGatewayDraftRequest": {

@@ -1,0 +1,17 @@
+.rudy-chat, .rudy-chat-receipt { display: grid; gap: 12px; min-inline-size: 0; }
+.rudy-body > .rudy-chat { border-block-start: 1px solid var(--line); }
+.rudy-chat p, .rudy-chat-routes { margin-block: 0; }
+.rudy-chat textarea { resize: vertical; }
+.rudy-chat-receipt { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.rudy-chat-text { white-space: pre-wrap; }
+.rudy-chat-guide { background: var(--bg); border-inline-start: 3px solid var(--blue); padding: 8px 12px; }
+.rudy-chat-guide a { display: inline-block; margin-block-start: 4px; }
+.rudy-chat-routes { padding-inline-start: 1.25rem; }
+.rudy-chat summary { color: var(--blue); cursor: pointer; min-block-size: 28px; }
+.rudy-chat details[open] > summary { margin-block-end: 8px; }
+.rudy-chat-confirm { display: flex; gap: 8px; align-items: center; min-block-size: 44px; }
+.rudy-chat-confirm input { flex: none; inline-size: 20px; block-size: 20px; }
+
+@media (pointer: coarse) {
+  .rudy-chat summary { min-block-size: 44px; }
+}

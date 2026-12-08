@@ -4,6 +4,8 @@ import { AdminError, describeAdminError } from './api';
 import type { AdminRequest } from './api';
 import { field, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { adminHref } from './routes';
+import { RudyChatSettings } from './rudy-chat-settings';
+import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { rudyGatewayAPI } from './rudy-gateway-api';
 import type { RudyGatewayDraft, RudyGatewayState, RudyVerification } from './rudy-gateway-api';
 import './rudy-gateway.css';
@@ -42,6 +44,7 @@ export function RudyGatewayPage({ request, workID, actorID }: { request: AdminRe
   return <div className="rudy-gateway ag-stack">
     <PageHeader title={workID ? 'Rudy 實測紀錄' : 'Rudy · 首個 Gateway 接入'} description="作用範圍為全平台" />
     {workID ? <RudyWork api={api} id={workID} /> : <RudySetup api={api} actorID={actorID} />}
+    {!workID ? <RudyChatSettings request={request} actorID={actorID} /> : null}
   </div>;
 }
 
@@ -216,6 +219,9 @@ function ActivationReview({ draft, work, actorID, disabled, activate }: {
 function RudyWork({ api, id }: { api: GatewayAPI; id: string }) {
   const read = useMemo(() => (signal: AbortSignal) => api.work(id, signal), [api, id]);
   const resource = useAdminRead(read, 2000);
+  const workID = resource.data?.id;
+  const source = useMemo(() => workID ? { verificationWorkId: workID } : undefined, [workID]);
+  useRudyPageContext(source);
   return <Panel title="指定模型實測結果">
     <p><a href={adminHref('rudy')}>返回 Gateway 接入</a></p>
     <ReadFeedback resource={resource} label="實測結果" />
@@ -227,6 +233,7 @@ function VerificationReceipt({ work, link = false }: { work: RudyVerification; l
   return <div className="rudy-receipt">
     <StatusBadge tone={work.status === 'succeeded' ? 'success' : work.status === 'failed' ? 'danger' : 'active'}>{workStatus[work.status]}</StatusBadge>
     {work.error_code ? <p>{problems[work.error_code] ?? '上游實測失敗。'}</p> : null}
+    {work.status === 'failed' ? <div><RudyEntry source={{ verificationWorkId: work.id }} /></div> : null}
     <dl className="rudy-facts">
       <div><dt>工作 ID</dt><dd>{link ? <a href={workHref(work.id)}>{work.id}</a> : <code>{work.id}</code>}</dd></div>
       <div><dt>指定目標</dt><dd><code>{work.provider_id} / {work.model_id}</code></dd></div>

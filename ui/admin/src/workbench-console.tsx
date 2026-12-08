@@ -168,7 +168,11 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
     : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={contextScope}
-    address={window.location.hash} page={pageName ?? '授權範圍'} source={source}
+    address={window.location.hash} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
+    allowGlobalChat={legacyAdmin || workbenchAction(session, diagnose)} scopeForLegacy={legacy => {
+      const scopes = workbenchScopesForLegacy(session, legacy);
+      return scopes.length === 1 ? scopes[0] : undefined;
+    }}
     canReadTasks={target => legacyAdmin || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
 }
 

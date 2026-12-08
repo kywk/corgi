@@ -26,7 +26,7 @@
 - `usage_status` 為 `measured` 時按 `input_tokens` 加 `output_tokens` 入帳。能確認請求未送出的 `not_sent` 為 0。進行中 `reserved` 與用量待確認 `unknown` 均保留全額。上游回報超出界限時實測失敗，保留全額配額。
 - 呼叫上游最長 10 秒，可受 Gateway 更短的呼叫期限限制。回應逾時會以 `failed` 記錄，並可用工作 ID 重開。Gateway 中斷後仍留有預留，下一次讀取會將逾期且未結算的工作標為 `verification_interrupted`。同一模型另開工作須提供最新的 `previous_work_id`，前一筆用量待確認時須明確傳 `accept_unknown_usage:true`。
 
-此配額以 Token 計量，獨立於 Project 帳本與客服對話配額。上游帳單以供應商回報為準。
+此配額以 Token 計量，由首個 Gateway 與後續客服模型實測共用，獨立於 Project 帳本與客服對話配額。上游帳單以供應商回報為準。[客服選路與配額](rudy-chat-v1.md)
 
 ## 證據與啟用
 
