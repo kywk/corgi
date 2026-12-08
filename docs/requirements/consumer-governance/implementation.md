@@ -25,7 +25,12 @@ CG07（管理台）與 CG08（QA／整合）在 G0 後即可以 fixture 先行�
 
 1. **每批先擴充、再啟用。** 先部署能讀寫新欄位的 Gateway 到所有實例，確認舊實例已排空，再開啟會寫入新狀態的功能。
 2. **G1：** 遷移 045 補上舊 Key 期限，每支寫一筆稽核事件（原因碼 `expiry_backfilled`）。G1 沒有事件出口，部署前把受影響 Key 清單交給各 credential custodian；G2 的到期提醒排程會在到期前 30、7、1 天再發出 `key.expiring`。
-3. **G1 可見範圍：** 上線前以 `cmd/workbench-backfill` 同類的報表找出「同 Project 有多支有效消費端 Key」的 Project，與宿主確認是否需要過渡旗標。
+3. **G1 可見範圍**。上線前將 `REPORT_DATABASE_URL` 設為部署環境的唯讀資料庫連線，再從儲存庫根目錄執行下列指令。報表列出有多支有效消費端 Key 的 Project，每筆包含 `project_id`、`active_key_count` 與 `key_ids`。依清單與宿主確認是否需要設定過渡旗標。
+
+   ```sh
+   GATEWAY_DATABASE_URL="$REPORT_DATABASE_URL" go run ./cmd/consumer-key-report
+   ```
+
 4. **G2：** 先部署事件出口並設定訂閱，再開啟排程（交接、複核、閒置）。排程第一次執行前以 dry-run 輸出將被通知或暫停的 Key 清單，經平台負責人確認後啟用。
 5. **G2 強制欄位：** `metadata_required_from` 設在部署後至少 30 天，期間以 `Deprecation` 標頭與管理台提示催補。
 6. **G3：** 流量限制預設不限，個別 Key 再設定。

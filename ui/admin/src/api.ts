@@ -34,12 +34,15 @@ export interface Workspace {
 
 export interface KeyEntry {
   id: string;
+  lineage_id?: string;
   project_id: string;
   name: string;
   role: 'project' | 'project_admin';
   workspace_ids: string[];
   created_at: string;
+  expires_at: string | null;
   revoked_at: string | null;
+  last_used_at: string | null;
 }
 export type AdminRole = 'platform_admin' | 'project_admin' | 'operator' | 'auditor';
 export type LoginRole = Extract<AdminRole, 'platform_admin' | 'project_admin'>;

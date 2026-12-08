@@ -60,6 +60,7 @@ func TestPTProductTenants(t *testing.T) {
 	t.Run("PT-4_cancellation_revocation_and_host_fallback", func(t *testing.T) {
 		for i := range tenants {
 			p := &tenants[i]
+			replacement := p.rotateKey(t, h.admin)
 			p.exerciseRolloutGate(t, h, f, operations[p.Project])
 			for _, other := range tenants {
 				if other.Project != p.Project {
@@ -70,10 +71,33 @@ func TestPTProductTenants(t *testing.T) {
 					other.consumer.want(t, 200, "POST", "/v1/tasks/"+probe+"/cancel", nil)
 				}
 			}
-			// Restore that product's synthetic ingress before exercising the next product.
-			p.issueKey(t, h.admin, f)
+			// Restore ingress with a successor that can still read the earlier task.
+			*p = replacement
 		}
 	})
+}
+
+func TestPTConsumerKeyLineage(t *testing.T) {
+	h := newHarness(t)
+	f := loadPTFixture(t)
+	config := f.Tenants[0]
+	config.Project, config.Agent, config.Pool = "pt-lineage", "pt-lineage-agent", "pt-lineage-pool"
+	original := f.provision(t, h, config, gateway.AgentPricing{Kind: "free"})
+	other := original
+	other.issueKey(t, h.admin, f)
+
+	request := original.newRequest(f, "application-request")
+	taskID := original.submit(t, request)
+	ptError(t, other.consumer, 404, "not_found", "GET", "/v1/tasks/"+taskID, nil)
+	otherID := other.submit(t, request)
+	if otherID == taskID {
+		t.Fatal("separate consumer Key lineages shared a task receipt")
+	}
+
+	replacement := original.rotateKey(t, h.admin)
+	expect(t, "rotated Key reads the original task", replacement.task(t, taskID).ID, taskID)
+	expect(t, "rotated Key retries the original submission", replacement.submit(t, request), taskID)
+	ptError(t, replacement.consumer, 404, "not_found", "GET", "/v1/tasks/"+otherID, nil)
 }
 
 func ptError(t *testing.T, caller api, status int, code, method, path string, input any) {

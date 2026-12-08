@@ -25,6 +25,16 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+### 消費端 Key 譜系
+
+`./integration/run.sh PT` 同次重播三產品租戶基線與 `TestPTConsumerKeyLineage`。譜系案例驗證同 Project、同使用者、不同譜系的 Key 讀取回 404，相同冪等鍵分別建立任務，輪替後重送仍取得原任務。
+
+GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` 的專用 PostgreSQL。測試 fixture 掛載過渡旗標的管理路由，並用注入的時鐘驗證到期。
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+```
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

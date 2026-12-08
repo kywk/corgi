@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, KeyEntry, Project, Workspace } from './api';
 import { AdminForm, DateTime, field, IdentifierList, OneTimeToken, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
@@ -19,11 +19,26 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
   const { busy, error, run } = useAdminAction();
   const locked = Boolean(issued || confirmation || issuing || resource.loading || resource.error);
   const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const confirmationHeading = useRef<HTMLHeadingElement>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
 
-  return <Panel title="API Keys" flush actions={<Button compact variant="primary" disabled={locked}
-    onClick={() => { setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
+  useEffect(() => {
+    if (confirmation) confirmationHeading.current?.focus();
+  }, [confirmation]);
+
+  useEffect(() => {
+    if (locked || !returnFocus.current) return;
+    const trigger = returnFocus.current;
+    returnFocus.current = null;
+    if (trigger.isConnected) trigger.focus();
+    else heading.current?.focus();
+  }, [locked]);
+
+  return <Panel title="API Keys" headingRef={heading} flush actions={<Button compact variant="primary" disabled={locked}
+    onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
     <div className="ag-panel-body ag-stack">
-      <p className="ag-hint">消費端服務需在宿主後端配置 Project key。輪替會核發新 key，舊 key 可在完成切換後撤銷。</p>
+      <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 可在完成切換後撤銷。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
@@ -40,7 +55,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
       </> : null}
       {confirmation ? <div className="admin-confirm ag-stack">
         <div>
-          <h3>{confirmation.kind === 'rotate' ? '輪替 Key' : '撤銷 Key'}</h3>
+          <h3 ref={confirmationHeading} tabIndex={-1}>{confirmation.kind === 'rotate' ? '輪替 Key' : '撤銷 Key'}</h3>
           <p><strong>{confirmation.key.name}</strong> <code>{confirmation.key.id}</code></p>
           <p>{confirmation.kind === 'rotate' ? '核發新 Key 後，這支 Key 仍有效。' : '撤銷後，使用這支 Key 的服務會立即失去存取權。'}</p>
         </div>
@@ -60,19 +75,40 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId }: {
         </div>
       </div> : null}
     </div>
-    {keys?.length ? <DataTable caption="已核發的 API Keys">
-      <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">建立時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
-      <tbody>{keys.map(key => <tr key={key.id}>
-        <td><strong>{key.name}</strong><code className="admin-subline">{key.id}</code></td>
-        <td>{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
-        <td><DateTime value={key.created_at} /></td>
-        <td><StatusBadge tone={key.revoked_at ? 'neutral' : 'success'}>{key.revoked_at ? '已撤銷' : '有效'}</StatusBadge>
-          {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
-        <td>{key.revoked_at || (!platformAdmin && key.role === 'project_admin') ? <span className="ag-hint">—</span> : <div className="ag-actions">
-          <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={() => { setConfirmation({ key, kind: 'rotate' }); setMessage(''); }}>輪替</Button>
-          <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={() => { setConfirmation({ key, kind: 'revoke' }); setMessage(''); }}>撤銷</Button>
-        </div>}</td>
-      </tr>)}</tbody>
+    {keys?.length ? <DataTable caption="已核發的 API Keys" className="admin-keys-table">
+      <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
+      <tbody>{keys.map(key => {
+        const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
+        return <tr key={key.id} role="row">
+          <th scope="row" role="rowheader">
+            {key.name}
+            <code className="admin-subline">{key.id}</code>
+            <span className="admin-subline">譜系 ID {key.lineage_id ? <code>{key.lineage_id}</code> : '—'}</span>
+          </th>
+          <td role="cell">{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
+          <td role="cell"><dl className="admin-key-dates">
+            <div><dt>建立時間</dt><dd><DateTime value={key.created_at} /></dd></div>
+            <div><dt>有效期限</dt><dd>{key.expires_at ? <DateTime value={key.expires_at} /> : '未設定'}</dd></div>
+            <div><dt>最後使用</dt><dd>{key.last_used_at ? <DateTime value={key.last_used_at} /> : '尚未使用'}</dd></div>
+          </dl></td>
+          <td role="cell"><StatusBadge tone={key.revoked_at || expired ? 'neutral' : 'success'}>
+            {key.revoked_at ? '已撤銷' : expired ? '已過期' : '有效'}
+          </StatusBadge>
+            {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
+          <td role="cell">{key.revoked_at || (!platformAdmin && key.role === 'project_admin') ? <span className="ag-hint">—</span> : <div className="ag-actions">
+            <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
+              returnFocus.current = event.currentTarget;
+              setConfirmation({ key, kind: 'rotate' });
+              setMessage('');
+            }}>輪替</Button>
+            <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
+              returnFocus.current = event.currentTarget;
+              setConfirmation({ key, kind: 'revoke' });
+              setMessage('');
+            }}>撤銷</Button>
+          </div>}</td>
+        </tr>;
+      })}</tbody>
     </DataTable> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
   </Panel>;
 }
@@ -83,7 +119,7 @@ function IssueKeyForm({ workspaces, platformAdmin, singleWorkspace, onCancel, on
 }) {
   const [role, setRole] = useState<KeyEntry['role']>('project');
   const [scopeError, setScopeError] = useState(false);
-  return <AdminForm title="核發 API Key" submit="核發" onCancel={onCancel} onSave={async (data, form) => {
+  return <AdminForm title="核發 API Key" submit="核發" focusOnMount onCancel={onCancel} onSave={async (data, form) => {
     const workspaceIds = role === 'project' ? data.getAll('workspace_ids').map(String) : [];
     if (role === 'project' && !workspaceIds.length) {
       setScopeError(true);

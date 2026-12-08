@@ -23,6 +23,7 @@ type principal struct {
 	AdminIdentity
 	workbenchAssignments []workbenchAssignment
 	keyID                string // Gateway-authenticated Project key ID, empty for host identities.
+	keyLineageID         string
 	nodeID               string
 	credentialID         string
 	sessionHash          []byte
@@ -161,8 +162,8 @@ func (op *operation) bearer(token string) (principal, error) {
 	case strings.HasPrefix(token, "gw_project_"):
 		err := op.row(`UPDATE gateway_keys SET last_used_at=$2
 			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
-			RETURNING id,project_id,role,workspace_ids`, hash, op.now).
-			Scan(&actor.keyID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs))
+			RETURNING id,COALESCE(lineage_id,id),project_id,role,workspace_ids`, hash, op.now).
+			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs))
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
@@ -187,6 +188,22 @@ func (op *operation) bearer(token string) (principal, error) {
 		return principal{}, errUnauthenticated
 	}
 	return actor, nil
+}
+
+func (actor principal) outsideKeyLineage(lineageID string) bool {
+	return lineageID != "" && actor.keyLineageID != "" && lineageID != actor.keyLineageID
+}
+
+// Call after authorizing the Project, Workspace and original user.
+func (op *operation) authorizeConsumerLineage(p Project, lineageID string, event AuditEvent) error {
+	if !op.actor.outsideKeyLineage(lineageID) {
+		return nil
+	}
+	if !p.legacyVisibilityActive(op.now) {
+		return errNotFound
+	}
+	event.ReasonCode = "legacy_visibility"
+	return op.audit(event)
 }
 
 func authFailure(err error) error {

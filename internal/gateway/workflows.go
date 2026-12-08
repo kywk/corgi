@@ -83,11 +83,18 @@ func startWorkflowRun(op *operation) (reply, error) {
 		WHERE project_id=$1 AND workspace_id=$2 AND user_id=$3 AND start_key=$4`,
 		project.ID, body.WorkspaceID, op.actor.UserID, body.IdempotencyKey).Scan(&existingID, &existingHash)
 	if err == nil {
+		run, err := op.workflow(existingID)
+		if err != nil {
+			return reply{}, err
+		}
+		if err := op.authorizeWorkflowLineage(project, run); err != nil {
+			return reply{}, err
+		}
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
 		}
 		op.event.Action = ""
-		return op.respondWorkflow(http.StatusOK, existingID)
+		return respond(http.StatusOK, run.view), nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
