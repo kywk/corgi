@@ -392,10 +392,9 @@ func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAle
 		CROSS JOIN LATERAL (SELECT date_trunc(b.period,$1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start) w
 		CROSS JOIN LATERAL (SELECT ((w.start AT TIME ZONE 'UTC') + CASE b.period
 			WHEN 'day' THEN interval '1 day' ELSE interval '1 month' END) AT TIME ZONE 'UTC' AS finish) e
-		CROSS JOIN LATERAL (SELECT COALESCE(sum(l.estimated_cost_micros),0) AS estimate,
-			COALESCE(sum(l.reserved_cost_micros) FILTER (WHERE l.estimated_cost_micros IS NULL),0) AS hold
-			FROM gateway_model_ledger l WHERE l.project_id=b.project_id AND l.currency=b.currency
-				AND l.state<>'released' AND l.reserved_at>=w.start AND l.reserved_at<e.finish) v
+		CROSS JOIN LATERAL (SELECT COALESCE(sum(l.estimated_micros),0) AS estimate,COALESCE(sum(l.held_micros),0) AS hold
+			FROM gateway_cost_budget_exposure l WHERE l.project_id=b.project_id AND l.currency=b.currency
+				AND l.reserved_at>=w.start AND l.reserved_at<e.finish) v
 		WHERE ($2='' OR b.project_id=$2) AND ($3='' OR b.currency=$3) AND `+allowed+`
 		ORDER BY b.project_id,b.currency`, args...)
 	if err != nil {

@@ -25,6 +25,22 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## RUDY-03 首版草稿試跑
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL 後，執行下列測試。Fixture 建立首版純文字草稿、具名帳號、兩個測試 Worker 與本機合成模型端點。測試以實際 Gateway HTTP 和 Worker runtime 核對 A 離線及忙碌時的阻擋、跨範圍拒絕、Project 共用硬上限、領件與模型回應遺失後重送、逐項斷言、逾時回收及晚到回報。 [Rudy Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md)
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandbox(Timeout)?$'
+```
+
+瀏覽器驗收使用正式工作台與同一套 fixture。先完成 `npm ci --prefix ui` 與 `npm run build --prefix ui`，再設定 `GATEWAY_RUDY_SANDBOX_PLAYWRIGHT` 為已安裝 Playwright 的 Python。可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium。需要留存畫面時，將 `GATEWAY_RUDY_SANDBOX_SCREENSHOTS` 設為已建立的暫存目錄。
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandboxBrowser$'
+```
+
+瀏覽器核對未發布草稿進入試跑、預檢與確認、原網址重新整理、實際執行者、費用與替身證據，以及 390px 的結果頁。部署環境的 Worker 網路隔離、實際供應商用量與真實測試站證據由站點驗證。
+
 ## PW10 升級回歸準備
 
 從儲存庫根目錄執行。`offline` 為預設模式。`gateway` 重跑既有 v1 Gateway 基線。`upgrade` 在隔離 PostgreSQL 重播舊版升級、回填及回切，需要 Docker 和可取得舊提交的 Git 歷史。 [PW10 分工與依賴](../docs/requirements/project-workbench/tasks.md) · [新舊能力對接矩陣](../docs/requirements/project-workbench/integration.md)

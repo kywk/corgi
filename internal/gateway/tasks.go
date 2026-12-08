@@ -468,7 +468,8 @@ func (op *operation) projectOccupied(id string) (int, error) {
 	err := op.row(`SELECT
 		(SELECT count(*) FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
 			WHERE t.project_id=$1 AND a.reclaimed_at IS NULL)
-		+ (SELECT count(*) FROM gateway_resource_leases WHERE project_id=$1 AND status IN ('active','cancelling'))`,
+		+ (SELECT count(*) FROM gateway_resource_leases WHERE project_id=$1 AND status IN ('active','cancelling'))
+		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE project_id=$1 AND status IN ('queued','running'))`,
 		id).Scan(&occupied)
 	return occupied, err
 }

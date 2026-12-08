@@ -1,0 +1,360 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/rudysandbox"
+)
+
+type rudySandboxModel struct {
+	Version  int64  `json:"version"`
+	Provider string `json:"provider_id,omitempty"`
+	Name     string `json:"provider_model_id"`
+}
+
+type rudySandboxBinding struct {
+	rudySandboxModel
+	endpoint, credentialScope, credentialID string
+	encrypted                               []byte
+	price                                   *modelPrice
+	budget                                  costBudget
+}
+
+func (b rudySandboxBinding) digest() string {
+	return hex.EncodeToString(jsonHash(struct {
+		Model               rudySandboxModel
+		Endpoint            string
+		EncryptedCredential []byte
+	}{b.rudySandboxModel, b.endpoint, b.encrypted}))
+}
+
+type rudySandboxBudget struct {
+	Currency        string     `json:"currency,omitempty"`
+	ProjectCap      int64      `json:"project_limit_micros,string"`
+	UserCap         int64      `json:"run_limit_micros,string"`
+	Estimate        int64      `json:"estimate_micros,string"`
+	Ceiling         int64      `json:"reservation_micros,string"`
+	PerRequest      int64      `json:"per_request_micros,string"`
+	MaxRequests     int64      `json:"max_model_requests"`
+	InputEstimate   int64      `json:"input_token_estimate"`
+	OutputLimit     int64      `json:"output_token_limit"`
+	PriceVersion    int64      `json:"price_version,omitempty"`
+	ProjectWindowTo *time.Time `json:"project_period_end,omitempty"`
+}
+
+func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandboxBinding, string, error) {
+	var b rudySandboxBinding
+	var kind, connection string
+	err := op.row(`SELECT m.version,m.model,COALESCE(p.id,''),COALESCE(p.endpoint,m.endpoint),
+		COALESCE(p.credential,m.credential),COALESCE(p.kind,''),COALESCE(p.connection_mode,'')
+		FROM gateway_models m LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
+		WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND 'gateway'=ANY(m.routes)`, scope.ProjectID, modelID).
+		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &kind, &connection)
+	if errors.Is(err, sql.ErrNoRows) {
+		return b, "model_unavailable", nil
+	}
+	if err != nil {
+		return b, "", err
+	}
+	allowed, err := op.legacyProviderModelAllowed(scope.ProjectID, scope.WorkspaceID, modelID)
+	if err != nil || !allowed {
+		return b, "model_unavailable", err
+	}
+	if connection == providerOutbound || b.Provider != "" && kind != providerOpenAI || b.endpoint == "" || len(b.encrypted) == 0 {
+		return b, "sandbox_model_unsupported", nil
+	}
+	b.credentialScope, b.credentialID = scope.ProjectID, modelID
+	if b.Provider != "" {
+		b.endpoint += "/chat/completions"
+		b.credentialScope, b.credentialID = providerCredentialScope, b.Provider
+	}
+	b.price, err = op.modelPrice(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute)
+	if err != nil {
+		return b, "", err
+	}
+	if b.price == nil {
+		return b, "priced_model_required", nil
+	}
+	b.budget, err = op.costPriceUsable(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
+	if err == errCostRoute {
+		return b, "priced_model_required", nil
+	}
+	if err != nil {
+		return b, "", err
+	}
+	if b.budget.Mode != "hard" {
+		return b, "project_hard_budget_required", nil
+	}
+	return b, "", nil
+}
+
+func rudySandboxIsolation(caps []string) bool {
+	return slices.Contains(caps, agentresources.LayeredLoad) && slices.Contains(caps, agentresources.GatewayToolsOnly) &&
+		slices.Contains(caps, "egress_isolation")
+}
+
+func dedicatedRudySandboxWorker(n Node) bool {
+	return slices.Equal(n.Capabilities, []string{rudysandbox.Capability})
+}
+
+func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (string, error) {
+	if n.Kind != "worker" || n.Mode != "managed" || n.ModelRoute != routeGateway || n.Capacity != 1 ||
+		!slices.Equal(n.ProjectIDs, []string{scope.ProjectID}) {
+		return "worker_scope_unavailable", nil
+	}
+	if !rudySandboxIsolation(op.gateway.resourcePolicyHosts[resourcePolicyHostKey{n.ID, scope.ProjectID, scope.WorkspaceID, routeGateway}]) {
+		return "worker_isolation_unapproved", nil
+	}
+	switch n.Status {
+	case "offline":
+		return "worker_offline", nil
+	case "draining":
+		return "worker_draining", nil
+	case "busy":
+		return "worker_busy", nil
+	}
+	if !dedicatedRudySandboxWorker(n) || n.AgentResourceCapabilities == nil ||
+		!rudySandboxIsolation(n.AgentResourceCapabilities.RuntimeCapabilities) {
+		return "worker_capability_missing", nil
+	}
+	var busy bool
+	err := op.row(`SELECT EXISTS(SELECT 1 FROM gateway_rudy_sandbox_runs WHERE worker_id=$1 AND id<>$2
+		AND status IN ('queued','running'))`, n.ID, currentID).Scan(&busy)
+	if busy {
+		return "worker_busy", err
+	}
+	return "", err
+}
+
+func (op *operation) rudySandboxEnvironment(run rudySandboxRun) (Node, Project, string, error) {
+	var n Node
+	p, err := op.project(run.ProjectID)
+	if err != nil {
+		return n, p, "", err
+	}
+	var enabled bool
+	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, run.ProjectID, run.WorkspaceID).Scan(&enabled); err != nil {
+		return n, p, "", err
+	}
+	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, run.WorkspaceID) {
+		return n, p, "workspace_unavailable", nil
+	}
+	if !slices.Contains(p.Policy.ModelIDs, run.ModelID) {
+		return n, p, "model_unavailable", nil
+	}
+	n, err = op.node(run.WorkerID)
+	if err == errNotFound || err == nil && !slices.Contains(p.Policy.ResourcePools, n.PoolID) {
+		return n, p, "worker_scope_unavailable", nil
+	}
+	if err != nil {
+		return n, p, "", err
+	}
+	reason, err := op.rudySandboxWorker(n, run.Scope, run.ID)
+	return n, p, reason, err
+}
+
+func (op *operation) quoteRudySandbox(run *rudySandboxRun, a rudysandbox.Assignment) (string, error) {
+	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	if err != nil || reason != "" {
+		return reason, err
+	}
+	price := binding.price
+	perRequest := price.cost(price.InputTokens, price.OutputTokens)
+	maxRequests := a.Rounds * int64(len(a.Cases))
+	if perRequest > math.MaxInt64/maxRequests {
+		return "cost_ceiling_overflow", nil
+	}
+	var firstInputs int64
+	for _, c := range a.Cases {
+		request, err := a.Chat(c)
+		if err != nil {
+			return "", err
+		}
+		_, bound, err := evaluationWire(request, binding.Name, *price)
+		if err == errEvaluationInput {
+			return "model_input_limit", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		firstInputs += bound
+	}
+	inputEstimate := firstInputs + (maxRequests-int64(len(a.Cases)))*price.InputTokens
+	_, end := binding.budget.window(op.now)
+	run.Model, run.BindingDigest = binding.rudySandboxModel, binding.digest()
+	run.Budget = rudySandboxBudget{Currency: price.Currency, ProjectCap: binding.budget.Limit, UserCap: run.Budget.UserCap,
+		Estimate: price.cost(inputEstimate, maxRequests*price.OutputTokens), Ceiling: maxRequests * perRequest, PerRequest: perRequest,
+		MaxRequests: maxRequests, InputEstimate: inputEstimate, OutputLimit: maxRequests * price.OutputTokens,
+		PriceVersion: price.Version, ProjectWindowTo: &end}
+	if run.Budget.Ceiling > run.Budget.UserCap {
+		return "run_cost_cap_exceeded", nil
+	}
+	return op.checkRudySandboxAdmission(*run, binding.budget)
+}
+
+func (op *operation) checkRudySandboxAdmission(run rudySandboxRun, budget costBudget) (string, error) {
+	_, p, reason, err := op.rudySandboxEnvironment(run)
+	if reason != "" || err != nil {
+		return reason, err
+	}
+	v := schedulingProject{project: p}
+	if reason, err := v.projectBlocker(op, run.Budget.MaxRequests); reason != "" || err != nil {
+		return reason, err
+	}
+	err = op.checkCostCapacity(run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
+	if err == errCostBudget {
+		return errCostBudget.Code, nil
+	}
+	return "", err
+}
+
+func (op *operation) currentRudySandboxBinding(run rudySandboxRun) (bool, error) {
+	b, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	return err == nil && reason == "" && b.digest() == run.BindingDigest && b.price.Version == run.Budget.PriceVersion, err
+}
+
+func startRudySandbox(op *operation, projectID string) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	resource, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	run, err := op.rudySandboxResourceRun(resource)
+	if err != nil {
+		return reply{}, err
+	}
+	if run.RequestedBy != op.actor.Actor.ID {
+		return reply{}, errForbidden
+	}
+	if run.Status != "prepared" {
+		op.event.Action = ""
+		return op.rudySandboxReply(http.StatusAccepted, run.ID)
+	}
+	op.rudySandboxAudit(run)
+	op.event.Outcome = "queued"
+	reason, err := op.recheckRudySandboxQuote(run, resource)
+	if err != nil {
+		return reply{}, err
+	}
+	if reason != "" {
+		op.event.Outcome, op.event.ReasonCode = "not_verified", reason
+		if err := op.closeRudySandbox(run, "not_verified", reason, false); err != nil {
+			return reply{}, err
+		}
+		return op.rudySandboxReply(http.StatusAccepted, run.ID)
+	}
+	deadline := op.now.Add(rudySandboxRunTTL)
+	if end := *run.Budget.ProjectWindowTo; end.Before(deadline) {
+		deadline = end
+	}
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`, projectID, run.Budget.MaxRequests); err != nil {
+		return reply{}, err
+	}
+	if _, err := op.exec(`UPDATE gateway_rudy_sandbox_runs SET status='queued',reserved_at=$2,deadline=$3,exposure_micros=$4
+		WHERE id=$1`, run.ID, op.now, deadline, run.Budget.Ceiling); err != nil {
+		return reply{}, err
+	}
+	return op.rudySandboxReply(http.StatusAccepted, run.ID)
+}
+
+func (op *operation) recheckRudySandboxQuote(run rudySandboxRun, resource storedAgentResource) (string, error) {
+	if !run.Deadline.After(op.now) {
+		return "preflight_expired", nil
+	}
+	draft, err := op.openAgentResourceDraft(resource, false)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (draft.DraftVersion != run.Draft.Version || resource.Archive != nil ||
+		draft.State == "rejected" || rudySandboxDraftDigest(resource, draft) != run.DraftDigest) {
+		return "draft_changed", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	if err != nil || reason != "" {
+		return reason, err
+	}
+	if reason := rudySandboxBindingChange(run, binding, op.now); reason != "" {
+		return reason, nil
+	}
+	if binding.budget.Limit != run.Budget.ProjectCap {
+		return "project_budget_changed", nil
+	}
+	return op.checkRudySandboxAdmission(run, binding.budget)
+}
+
+func rudySandboxBindingChange(run rudySandboxRun, b rudySandboxBinding, now time.Time) string {
+	if b.digest() != run.BindingDigest || b.price.Version != run.Budget.PriceVersion {
+		return "model_binding_changed"
+	}
+	_, end := b.budget.window(now)
+	if !run.Budget.ProjectWindowTo.Equal(end) {
+		return "project_budget_changed"
+	}
+	return ""
+}
+
+func (op *operation) closeRudySandbox(run rudySandboxRun, status, reason string, released bool) error {
+	if run.Status == "queued" || run.Status == "running" {
+		var spent int64
+		if err := op.row(`SELECT count(*) FROM gateway_rudy_sandbox_calls WHERE run_id=$1`, run.ID).Scan(&spent); err != nil {
+			return err
+		}
+		if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
+			run.ProjectID, run.Budget.MaxRequests, spent); err != nil {
+			return err
+		}
+		if _, err := op.exec(`UPDATE gateway_rudy_sandbox_calls SET response_ciphertext=NULL,
+			status=CASE WHEN status='started' THEN 'unknown' ELSE status END,
+			reason_code=CASE WHEN status='started' THEN 'outcome_unknown' ELSE reason_code END WHERE run_id=$1`, run.ID); err != nil {
+			return err
+		}
+	}
+	results, err := json.Marshal(run.Cases)
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`UPDATE gateway_rudy_sandbox_runs SET status=$2,reason_code=$3,finished_at=$4::timestamptz,
+		execution_ciphertext=NULL,results=$5,loaded=$6,worker_released_at=CASE WHEN $7 THEN $4::timestamptz ELSE NULL END,
+		exposure_micros=(SELECT COALESCE(sum(COALESCE(cost_micros,$8)),0) FROM gateway_rudy_sandbox_calls WHERE run_id=$1)
+		WHERE id=$1`, run.ID, status, reason, op.now, results, run.MountedDraft != nil, released, run.Budget.PerRequest)
+	return err
+}
+
+func (op *operation) expireRudySandbox() error {
+	rows, err := op.rows(`SELECT `+rudySandboxRunFields+` FROM gateway_rudy_sandbox_runs WHERE deadline <= $1
+		AND status IN ('prepared','queued','running') ORDER BY deadline LIMIT 50`, op.now)
+	if err != nil {
+		return err
+	}
+	runs, err := collect(rows, func(row scanner) (rudySandboxRun, error) { return scanRudySandboxRun(row, false) })
+	if err != nil {
+		return err
+	}
+	for _, run := range runs {
+		status, reason := "expired", "worker_deadline"
+		if run.Status == "prepared" {
+			reason = "preflight_expired"
+		} else if run.Status == "queued" {
+			status, reason = "not_verified", "worker_did_not_claim"
+		}
+		if err := op.closeRudySandbox(run, status, reason, false); err != nil {
+			return err
+		}
+		if err := op.audit(AuditEvent{At: op.now, Action: "sandbox.reclaim", Outcome: status, ReasonCode: reason,
+			ProjectID: run.ProjectID, WorkspaceID: run.WorkspaceID, ResourceID: run.Draft.ID, DraftVersion: run.Draft.Version,
+			RequestID: run.ID, NodeID: run.WorkerID, TargetActorID: run.RequestedBy, Actor: &Actor{Kind: "system", ID: "gateway"}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
