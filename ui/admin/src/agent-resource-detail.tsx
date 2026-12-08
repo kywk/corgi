@@ -18,6 +18,8 @@ import { NavIcon } from './brand';
 import { DetailHeader } from './workbench-shell';
 import { SectionNav } from './section-nav';
 import { useRoute } from './routes';
+import { RudyEntry, useRudyPageContext } from './rudy-context';
+import type { RudyPageContext } from './rudy-context';
 import { RudySandbox } from './rudy-sandbox';
 import { RudyReleaseEvidence } from './rudy-resource-evidence';
 import './agent-resource-operations.css';
@@ -72,6 +74,12 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   const canReadUsage = access === 'manage' || hasGrant(grants, ['auditor'], { project_id: projectId });
   const readPolicy = !projectId && (access === 'manage' || hasGrant(grants, ['auditor'], {}));
   const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
+  const draftVersion = namedManager && item?.status === 'active' && !resource.failure && !draft.failure && !revision && !policyView &&
+    (!sandboxView || !selectedRun) ? draft.data?.draft_version : undefined;
+  const draftSource = useMemo<RudyPageContext | undefined>(() => draftVersion ? {
+    draft: { kind: 'resource', id, version: draftVersion }, legacyScope: projectId ? { project_id: projectId } : undefined,
+  } : undefined, [id, draftVersion, projectId]);
+  useRudyPageContext(draftSource);
   const metadata = item ? <div className="resource-detail-labels">
     <span>{resourceKindLabel[item.kind]}</span>
     {revision && version.data ? <VersionStatus status={version.data.status} /> : null}
@@ -95,6 +103,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           ...(projectId ? [{ label: '隔離試跑', icon: 'tasks' as const, href: sandboxHref(), current: sandboxView }] : []),
           ...(readPolicy ? [{ label: '適用 Project', icon: 'shield' as const, href: policyHref, current: policyView }] : []),
         ]} />
+        {draftSource ? <div className="ag-actions"><RudyEntry source={draftSource} label="用 Rudy 詢問草稿" /></div> : null}
         {!revision && !policyView && item.description ? <p className="resource-preserve">{item.description}</p> : null}
       </> : null}
     </header>

@@ -202,8 +202,7 @@ func (op *operation) authorizeRudyChatTurn(work *storedRudyChatTurn) error {
 	if err := op.requireRudyChatConversation(work.Scope, work.ConversationID); err != nil {
 		return err
 	}
-	_, err := op.rudyChatReferences(work.Scope, work.private.Request.Context)
-	return err
+	return op.reauthorizeRudyChatReferences(work.Scope, work.private.Request.Context)
 }
 
 func (op *operation) setRudyChatAuditScope(event *AuditEvent, scope workbenchScope) error {

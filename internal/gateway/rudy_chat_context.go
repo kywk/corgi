@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 )
+
+var errRudyChatDraftChanged = &apiError{http.StatusConflict, "rudy_chat_draft_changed", "The referenced draft changed. Reload it before asking Rudy"}
 
 // The browser sends identifiers only. All facts sent to a model come from the Gateway.
 type rudyChatContext struct {
@@ -13,6 +16,9 @@ type rudyChatContext struct {
 	AttemptID          string `json:"attempt_id,omitempty"`
 	VerificationWorkID string `json:"verification_work_id,omitempty"`
 	SandboxRunID       string `json:"sandbox_run_id,omitempty"`
+	GatewayDraftID     string `json:"gateway_draft_id,omitempty"`
+	ResourceID         string `json:"resource_id,omitempty"`
+	DraftVersion       int64  `json:"draft_version,omitempty"`
 }
 
 func (c rudyChatContext) validate() error {
@@ -26,8 +32,12 @@ func (c rudyChatContext) validate() error {
 		(c.AttemptID != "" && (c.TaskID == "" || !validID(c.AttemptID))) {
 		return invalid("Provide valid model or attempt identifiers")
 	}
+	draft := c.GatewayDraftID != "" || c.ResourceID != ""
+	if draft && c.DraftVersion <= 0 || !draft && c.DraftVersion != 0 {
+		return invalid("Provide a positive draft_version with a draft reference")
+	}
 	count := 0
-	for _, id := range []string{c.ProviderID, c.TaskID, c.VerificationWorkID, c.SandboxRunID} {
+	for _, id := range []string{c.ProviderID, c.TaskID, c.VerificationWorkID, c.SandboxRunID, c.GatewayDraftID, c.ResourceID} {
 		if id != "" {
 			if !validID(id) {
 				return invalid("Provide a valid reference identifier")
@@ -47,6 +57,13 @@ type rudyChatReferences struct {
 	Diagnosis         *rudyModelDiagnosis       `json:"diagnosis,omitempty"`
 	Provider          *rudyChatProviderEvidence `json:"provider,omitempty"`
 	Target            *rudyChatTargetEvidence   `json:"target,omitempty"`
+	Draft             *rudyChatDraftEvidence    `json:"draft,omitempty"`
+}
+
+type rudyChatDraftEvidence struct {
+	Kind         string `json:"kind"`
+	ResourceID   string `json:"resource_id"`
+	DraftVersion int64  `json:"draft_version"`
 }
 
 type rudyChatProviderEvidence struct {
@@ -80,6 +97,10 @@ type rudyChatTargetEvidence struct {
 func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatContext) (rudyChatReferences, error) {
 	refs := rudyChatReferences{Page: source.Page}
 	switch {
+	case source.GatewayDraftID != "" || source.ResourceID != "":
+		draft, err := op.rudyChatDraftEvidence(scope, source)
+		refs.Draft = draft
+		return refs, err
 	case source.VerificationWorkID != "":
 		target, err := op.rudyChatVerificationEvidence(scope, source.VerificationWorkID)
 		refs.Target = target
@@ -119,6 +140,69 @@ func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatCon
 		return refs, err
 	}
 	return refs, nil
+}
+
+func (op *operation) reauthorizeRudyChatReferences(scope workbenchScope, source rudyChatContext) error {
+	// Recheck access to the resource while keeping the version recorded in the turn.
+	source.DraftVersion = 0
+	_, err := op.rudyChatReferences(scope, source)
+	return err
+}
+
+func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChatContext) (*rudyChatDraftEvidence, error) {
+	var draft rudyChatDraftEvidence
+	if source.GatewayDraftID != "" {
+		if scope != (workbenchScope{}) || source.GatewayDraftID != rudyGatewayDraftID {
+			return nil, errNotFound
+		}
+		if err := op.authorizeRudyGateway(); err != nil {
+			return nil, err
+		}
+		draft.Kind, draft.ResourceID = "gateway", rudyGatewayDraftID
+		if err := op.row(`SELECT CASE WHEN activation_work_id IS NULL THEN version ELSE 0 END
+			FROM gateway_rudy_gateway_draft WHERE singleton`).Scan(&draft.DraftVersion); err != nil {
+			return nil, missing(err)
+		}
+	} else {
+		draft.ResourceID = source.ResourceID
+		project, err := op.rudyChatResourceDraftProject(scope)
+		if err != nil {
+			return nil, err
+		}
+		if err := op.row(`SELECT r.kind,CASE WHEN r.archive IS NULL AND d.resource_id IS NOT NULL THEN r.draft_version ELSE 0 END
+			FROM gateway_agent_resources r LEFT JOIN gateway_agent_resource_drafts d ON d.resource_id=r.id
+			WHERE r.id=$1 AND COALESCE(r.project_id,'')=$2`, draft.ResourceID, project).
+			Scan(&draft.Kind, &draft.DraftVersion); err != nil {
+			return nil, missing(err)
+		}
+	}
+	if source.DraftVersion > 0 && source.DraftVersion != draft.DraftVersion {
+		return nil, errRudyChatDraftChanged
+	}
+	return &draft, nil
+}
+
+func (op *operation) rudyChatResourceDraftProject(scope workbenchScope) (string, error) {
+	reader := *op
+	reader.gate = adminScopeRead
+	var project string
+	if scope.WorkspaceID != "" {
+		if scope.ProjectID == "" {
+			return "", errNotFound
+		}
+		if err := op.row(`SELECT legacy_project_id FROM gateway_workbench_scope_mappings WHERE workspace_id=$1 AND project_id=$2`,
+			scope.WorkspaceID, scope.ProjectID).Scan(&project); err != nil {
+			return "", missing(err)
+		}
+		reader.workbenchAccess = workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
+		var err error
+		reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, project)
+		if err != nil {
+			return "", err
+		}
+	}
+	_, err := reader.agentResourceGrant(project, agentResourceManagerRoles...)
+	return project, err
 }
 
 func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatProviderEvidence, error) {

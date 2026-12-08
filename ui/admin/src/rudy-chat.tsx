@@ -17,6 +17,7 @@ const chatErrors: Record<string, string> = {
   rudy_chat_quota_exhausted: '平台客服配額不足以預留本次硬上限。',
   rudy_chat_in_progress: '本範圍仍有客服工作進行中。可依工作編號取回結果。',
   rudy_chat_usage_unconfirmed: '相同問題的前一筆用量待確認。請先核對原工作，再確認是否重新提問。',
+  rudy_chat_draft_changed: '草稿版本已更新。請重新整理草稿頁後再詢問 Rudy。',
   rudy_conversation_unavailable: '目前無法連結私人對話，請重新開啟 Rudy。',
   rudy_chat_connection_unavailable: '請選擇已就緒且已啟用的 OpenAI 相容 Provider 與模型。',
   rudy_evidence_required: '選路中的模型需要目前端點與憑證的通過實測。',
@@ -42,6 +43,11 @@ const number = new Intl.NumberFormat('zh-TW');
 function pageReference(page: string, scope: WorkbenchScope, source: RudyPageContext, canReadTasks: boolean): RudyChatContext {
   if (source.verificationWorkId && !scope.workspace_id) return { page, verification_work_id: source.verificationWorkId };
   if (source.sandboxRunId && scope.workspace_id) return { page, sandbox_run_id: source.sandboxRunId };
+  const draft = source.draft;
+  if (draft?.kind === 'gateway' && !scope.workspace_id) return { page, gateway_draft_id: draft.id, draft_version: draft.version };
+  if (draft?.kind === 'resource' && (source.legacyScope ? scope.project_id : !scope.workspace_id)) {
+    return { page: 'agent-resources', resource_id: draft.id, draft_version: draft.version };
+  }
   if (source.taskId && scope.workspace_id && canReadTasks) return { page, task_id: source.taskId, attempt_id: source.attemptId };
   return { page, provider_id: source.providerId, model_id: source.modelId };
 }
@@ -79,7 +85,8 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
   const quotaBlocked = Boolean(state && state.quota.remaining_tokens < state.plan.hard_limit_tokens);
   const repeatedUnknown = Boolean(last?.usage.status === 'unknown' && question.trim() === last.question);
   const context = pageReference(page, scope, source, canReadTasks);
-  const reference = context.verification_work_id ?? context.sandbox_run_id ?? context.task_id ?? context.provider_id;
+  const reference = context.verification_work_id ?? context.sandbox_run_id ?? context.gateway_draft_id ?? context.resource_id ??
+    context.task_id ?? context.provider_id;
 
   function send(intent: { key: string; body: RudyChatRequest }) {
     void action.run(async () => {
@@ -143,7 +150,8 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
             pending.current = undefined;
             action.reset();
           }} />
-        {reference ? <p className="ag-hint">送出時由 Gateway 核對 <code>{reference}</code> 的資料。</p> : null}
+        {reference ? <p className="ag-hint">送出時由 Gateway 核對 <code>{reference}</code>
+          {context.draft_version ? ` v${context.draft_version}` : ''} 的資料。</p> : null}
         <dl className="rudy-facts">
           <div><dt>負擔方</dt><dd>平台客服配額</dd></div>
           <div><dt>今日剩餘</dt><dd>{number.format(state.quota.remaining_tokens)} / {number.format(state.quota.limit_tokens)} Token</dd></div>
@@ -173,7 +181,7 @@ function RudyGuidance({ guidance }: { guidance: RudyChatGuidance }) {
 }
 
 function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
-  const { target, diagnosis, provider } = turn.references;
+  const { target, draft, diagnosis, provider } = turn.references;
   const task = diagnosis?.task;
   const usage = turn.usage;
   const targetResult = target?.evidence ?? target?.status;
@@ -201,12 +209,16 @@ function RudyChatReceipt({ turn }: { turn: RudyChatTurn }) {
     </dl>
     <details>
       <summary>Gateway 引用與客服選路</summary>
-      <dl className="rudy-facts">
+      <dl className="rudy-facts" aria-label="本次使用資料">
         <div><dt>作用範圍</dt><dd><code>{[turn.scope.workspace_id, turn.scope.project_id].filter(Boolean).join(' / ') || '全平台'}</code></dd></div>
         <div><dt>選路版本</dt><dd>v{turn.settings_version}</dd></div>
         {target?.draft_version ? <div><dt>受測草稿版本</dt><dd>v{target.draft_version}</dd></div> : null}
         {target?.connection_version ? <div><dt>受測連線版本</dt><dd>v{target.connection_version}</dd></div> : null}
         {target?.resource_id ? <div><dt>試跑資源</dt><dd><code>{target.resource_id}</code></dd></div> : null}
+        {draft ? <>
+          <div><dt>草稿資源</dt><dd>{draft.kind === 'gateway' ? 'Gateway' : draft.kind === 'harness' ? 'Harness' : 'Skill'} <code>{draft.resource_id}</code></dd></div>
+          <div><dt>草稿版本</dt><dd>v{draft.draft_version}</dd></div>
+        </> : null}
         {diagnosis?.scope.project_id && diagnosis.scope.project_id !== turn.scope.project_id ? <div><dt>診斷 Project</dt>
           <dd><code>{diagnosis.scope.project_id}</code></dd></div> : null}
         {diagnosis?.project?.policy_version ? <div><dt>目前政策版本</dt><dd>v{diagnosis.project.policy_version}</dd></div> : null}
