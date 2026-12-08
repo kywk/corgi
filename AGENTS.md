@@ -20,6 +20,7 @@
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
 | 對接舊資料、端點、憑證、角色或排程 | [逐項對接矩陣](docs/requirements/project-workbench/integration.md)、[HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
 | 修改節點連線、session、WebSocket／長輪詢、Manager／Worker 常駐服務或推論供應服務 | [對外常駐連線規格](docs/requirements/outbound-sessions/spec.md)、[介面設計](docs/requirements/outbound-sessions/interfaces.md)、[開工說明](docs/requirements/outbound-sessions/kickoff.md) |
+| 修改消費端 Key 的歸屬、核發審核、輪替、暫停、離職交接、複核、外洩通報、Key 層級成本或流量、事件出口 | [消費端治理規格](docs/requirements/consumer-governance/spec.md)、[介面設計](docs/requirements/consumer-governance/interfaces.md)、[開工說明](docs/requirements/consumer-governance/kickoff.md) |
 | 拆工、選擇可並行任務或回報進度 | [實作計畫](docs/requirements/project-workbench/plan.md)、[分工任務](docs/requirements/project-workbench/tasks.md)。先確認相依契約及檔案所有權，再依領域分工。 |
 
 若根目錄已有 `.codegraph/`，查找程式優先使用 CodeGraph；其餘情況使用 `rg`。需要的專案知識依任務載入。
