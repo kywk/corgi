@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope, ReportScope } from './api';
 
-const adminPages = ['workbench', 'providers', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
+const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'scope'] as const;
 export type AdminPage = typeof adminPages[number];
 export interface AdminRoute {
   page: AdminPage;

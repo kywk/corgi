@@ -54,6 +54,10 @@
     {
       "name": "工作台 Provider",
       "description": "全域上游模型清冊、同步與正規 Workspace 授權。"
+    },
+    {
+      "name": "Rudy Gateway",
+      "description": "首個客服 Gateway 的草稿、探索、平台驗證配額與具名啟用。"
     }
   ],
   "paths": {
@@ -13814,6 +13818,146 @@
         }
       }
     },
+    "/v1/admin/workbench/rudy/gateway": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "get": {
+        "tags": ["Rudy Gateway"],
+        "summary": "取得全平台的首個 Gateway 接入狀態與驗證配額",
+        "operationId": "getRudyGateway",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayStateResponse"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      },
+      "put": {
+        "tags": ["Rudy Gateway"],
+        "summary": "儲存首個 Gateway 草稿或設定憑證",
+        "operationId": "putRudyGateway",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyGatewayDraftRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayStateResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyGatewayConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/gateway/discover": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["Rudy Gateway"],
+        "summary": "以已儲存的端點與憑證探索草稿模型清冊",
+        "operationId": "discoverRudyGateway",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": false, "required": ["expected_version"],
+            "properties": {"expected_version": {"$ref": "#/components/schemas/PositiveInteger"}}
+          }}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayStateResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyGatewayConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/gateway/verifications": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["Rudy Gateway"],
+        "summary": "預留平台配額後實測指定模型或取回原工作",
+        "operationId": "verifyRudyGateway",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "parameters": [{"name": "Idempotency-Key", "in": "header", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyGatewayVerificationRequest"}}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayVerificationResponse"},
+          "201": {"$ref": "#/components/responses/RudyGatewayVerificationResponse"},
+          "202": {"$ref": "#/components/responses/RudyGatewayVerificationResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyGatewayConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/gateway/verifications/{work_id}": {
+      "parameters": [
+        {"$ref": "#/components/parameters/AdminOrigin"},
+        {"name": "work_id", "in": "path", "required": true, "schema": {"$ref": "#/components/schemas/Identifier"}}
+      ],
+      "get": {
+        "tags": ["Rudy Gateway"],
+        "summary": "依工作 ID 取回指定模型實測與用量",
+        "operationId": "getRudyVerification",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}, {"PlatformAdminBearer": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayVerificationResponse"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
+    "/v1/admin/workbench/rudy/gateway/activate": {
+      "parameters": [{"$ref": "#/components/parameters/AdminOrigin"}],
+      "post": {
+        "tags": ["Rudy Gateway"],
+        "summary": "由具名平台管理身分確認啟用首個客服模型",
+        "description": "核對目前草稿版本與指定模型的最新通過證據。具名身分來自管理會話或可信宿主。",
+        "operationId": "activateRudyGateway",
+        "x-corgi-action": "provider.settings.write",
+        "security": [{"AdminSessionCookie": []}],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {
+            "type": "object", "additionalProperties": false, "required": ["expected_version", "work_id", "confirmed"],
+            "properties": {
+              "expected_version": {"$ref": "#/components/schemas/PositiveInteger"},
+              "work_id": {"$ref": "#/components/schemas/Identifier"},
+              "confirmed": {"const": true}
+            }
+          }}}
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/RudyGatewayStateResponse"},
+          "400": {"$ref": "#/components/responses/InvalidRequest"},
+          "401": {"$ref": "#/components/responses/Unauthenticated"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/RudyGatewayConflict"},
+          "500": {"$ref": "#/components/responses/InternalError"}
+        }
+      }
+    },
     "/v1/admin/workbench/providers": {
       "parameters": [
         {
@@ -18199,6 +18343,38 @@
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
         }
+      },
+      "RudyGatewayStateResponse": {
+        "description": "草稿、啟用狀態、平台驗證配額及實測紀錄。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyGatewayState"}}}
+      },
+      "RudyGatewayVerificationResponse": {
+        "description": "指定模型的工作、證據及平台驗證配額入帳狀態。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RudyGatewayVerification"}}}
+      },
+      "RudyGatewayConflict": {
+        "description": "草稿狀態、驗證證據、冪等鍵或平台驗證配額發生衝突。",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {
+          "allOf": [
+            {"$ref": "#/components/schemas/Error"},
+            {"properties": {"error": {"properties": {"code": {"enum": [
+              "version_conflict", "invalid_state", "idempotency_conflict", "rudy_provider_exists",
+              "rudy_discovery_required", "rudy_evidence_required", "rudy_hard_limit", "rudy_quota_exhausted", "rudy_usage_unconfirmed"
+            ]}}}}}
+          ]
+        }}}
       },
       "InvalidRequest": {
         "description": "請求欄位、查詢參數或 JSON 格式不合規。",
@@ -29600,6 +29776,117 @@
           "activated_scope": {"$ref": "#/components/schemas/AdminScope"},
           "activated_at": {"$ref": "#/components/schemas/Timestamp"},
           "reason": {"$ref": "#/components/schemas/Identifier"}
+        }
+      },
+      "RudyGatewayDraftRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider_id", "name", "endpoint", "expected_version"],
+        "properties": {
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "endpoint": {"$ref": "#/components/schemas/WorkbenchProviderEndpoint"},
+          "expected_version": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "credential": {"type": ["string", "null"], "format": "password", "writeOnly": true, "maxLength": 8192,
+            "description": "上游 Bearer 憑證。空字串清除，省略或 null 沿用同一端點及 Provider ID 的憑證。"}
+        }
+      },
+      "RudyGatewayDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider_id", "name", "endpoint", "version", "connection_version", "credential_configured", "discovery_status", "discovered_at", "models"],
+        "properties": {
+          "id": {"const": "rudy-first-gateway"},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "name": {"$ref": "#/components/schemas/Label"},
+          "endpoint": {"$ref": "#/components/schemas/WorkbenchProviderEndpoint"},
+          "version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "connection_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "credential_configured": {"type": "boolean"},
+          "discovery_status": {"type": "string", "enum": ["pending", "succeeded", "failed"]},
+          "discovery_error_code": {"type": "string"},
+          "discovered_at": {"$ref": "#/components/schemas/NullableTimestamp"},
+          "models": {"type": "array", "items": {"$ref": "#/components/schemas/ProviderModelID"}, "maxItems": 4096}
+        }
+      },
+      "RudyGatewayVerificationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model_id", "connection_version", "hard_limit_tokens"],
+        "properties": {
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "connection_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "hard_limit_tokens": {"$ref": "#/components/schemas/PositiveInteger", "description": "由目前 verification_plan 確認的上限。"},
+          "previous_work_id": {"$ref": "#/components/schemas/Identifier"},
+          "accept_unknown_usage": {"type": "boolean", "default": false}
+        }
+      },
+      "RudyGatewayVerification": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "provider_id", "model_id", "draft_version", "connection_version", "status", "pool", "usage_status", "input_tokens", "output_tokens", "hard_limit_tokens", "accounted_tokens", "started_at", "finished_at"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Identifier"},
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "connection_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "status": {"type": "string", "enum": ["running", "succeeded", "failed"]},
+          "error_code": {"type": "string"},
+          "pool": {"const": "platform_validation"},
+          "usage_status": {"type": "string", "enum": ["reserved", "measured", "unknown", "not_sent"]},
+          "input_tokens": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "output_tokens": {"type": ["integer", "null"], "format": "int64", "minimum": 0},
+          "hard_limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+          "accounted_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+          "started_at": {"$ref": "#/components/schemas/Timestamp"},
+          "finished_at": {"$ref": "#/components/schemas/NullableTimestamp"}
+        }
+      },
+      "RudyGatewayActivation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["provider_id", "model_id", "work_id", "draft_version", "confirmed_by", "confirmed_at"],
+        "properties": {
+          "provider_id": {"$ref": "#/components/schemas/Identifier"},
+          "model_id": {"$ref": "#/components/schemas/ProviderModelID"},
+          "work_id": {"$ref": "#/components/schemas/Identifier"},
+          "draft_version": {"$ref": "#/components/schemas/PositiveInteger"},
+          "confirmed_by": {"$ref": "#/components/schemas/Identifier"},
+          "confirmed_at": {"$ref": "#/components/schemas/Timestamp"}
+        }
+      },
+      "RudyGatewayState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["draft", "activation", "quota", "verification_plan", "verifications"],
+        "properties": {
+          "draft": {"oneOf": [{"$ref": "#/components/schemas/RudyGatewayDraft"}, {"type": "null"}]},
+          "activation": {"oneOf": [{"$ref": "#/components/schemas/RudyGatewayActivation"}, {"type": "null"}]},
+          "quota": {
+            "type": "object", "additionalProperties": false, "required": ["pool", "limit_tokens", "remaining_tokens", "resets_at"],
+            "properties": {
+              "pool": {"const": "platform_validation"},
+              "limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+              "remaining_tokens": {"$ref": "#/components/schemas/NonNegativeInteger"},
+              "resets_at": {"$ref": "#/components/schemas/Timestamp"}
+            }
+          },
+          "verification_plan": {
+            "type": "object", "additionalProperties": false,
+            "required": ["estimated_input_tokens", "input_limit_tokens", "output_limit_tokens", "hard_limit_tokens"],
+            "properties": {
+              "estimated_input_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+              "input_limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+              "output_limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"},
+              "hard_limit_tokens": {"$ref": "#/components/schemas/PositiveInteger"}
+            }
+          },
+          "verifications": {
+            "type": "array",
+            "description": "由新到舊，包含最近 20 筆及目前清冊各模型的最新實測。",
+            "items": {"$ref": "#/components/schemas/RudyGatewayVerification"}
+          }
         }
       },
       "WorkbenchProviderKind": {

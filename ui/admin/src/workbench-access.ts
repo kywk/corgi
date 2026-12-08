@@ -25,6 +25,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
   switch (page) {
     case 'workbench':
     case 'providers':
+    case 'rudy':
     case 'access': return false;
     case 'scope': return true;
     case 'overview':
