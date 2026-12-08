@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–04、08、14 已合併；05、10、15 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–04、08、10、14 已合併；05、15 開發中。
 
 ## 為什麼做
 
@@ -56,7 +56,7 @@
 | 02 | done | cfbacc1、8e85659 | 遷移 045；退回 1 次（補過渡旗標正式路由）。唯讀報表 `cmd/consumer-key-report`，部署前由使用者在 local/ 執行並決定過渡旗標 |
 | 03 | done | bc2aa09 | 遷移 047；重疊期預設 14、上限 90 天，自動撤銷發 key.revoked 與 key.rotation_completed |
 | 04 | done | af53d42 | 遷移 048；唯讀清單 `cmd/consumer-key-expiry-report`，部署前由使用者在 local/ 產出並交付 custodian |
-| 10 | in-progress | feature/consumer-governance-t10 | 遷移 050 |
+| 10 | done | d0be6d7 | 遷移 050；v2 檢查碼格式；audit 角色指派可個別帶 key.leak.report，superadmin 預設擁有 |
 | 14 | done | 81c31b1 | 遷移 049；成本依譜系篩選與分組 |
 | 05 | in-progress | feature/consumer-governance-t05 | 遷移 051 |
 | 15 | in-progress | feature/consumer-governance-t15 | 遷移 052 |
