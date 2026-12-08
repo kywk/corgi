@@ -91,7 +91,7 @@ def evidence(page, base, resource, draft):
     page.get_by_role("link", name="隔離試跑").press("Enter")
     form = page.get_by_role("region", name=f"試跑草稿第 {draft} 版")
     form.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
-    form.get_by_role("combobox", name="指定 Worker").select_option("sandbox-a")
+    form.get_by_role("combobox", name="試跑 Worker").select_option("sandbox-a")
     form.get_by_role("combobox", name="測試模型").select_option("assist")
     form.get_by_label("本次費用上限（TWD）").fill("0.20")
     fill_case(form.get_by_role("group", name="案例 1"), "先跑的合成案例")

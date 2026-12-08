@@ -52,6 +52,8 @@ export interface SandboxRun {
   target_worker_id: string;
   actual_worker_id?: string;
   target_model_id: string;
+  auto_worker?: boolean;
+  auto_model?: boolean;
   model: { provider_id?: string; provider_model_id: string; version: number };
   status: 'prepared' | 'queued' | 'running' | 'completed' | 'not_verified' | 'expired';
   reason_code?: string;
@@ -98,14 +100,16 @@ export interface SandboxRun {
 
 export interface SandboxPreparation {
   workspace_id: string;
-  worker_id: string;
-  model_id: string;
+  worker_id?: string;
+  model_id?: string;
   draft_version: number;
   cost_cap_micros: string;
   model_requests_per_case: number;
   cases: SandboxCase[];
   test_site_id?: string;
 }
+
+export type SandboxPlanSettings = SandboxPreparation & { worker_id: string; model_id: string };
 
 export interface EvidenceResult {
   status: Verdict | 'pending';
@@ -132,7 +136,7 @@ export interface ResourceEvidence {
 }
 
 export interface ResourceComparison {
-  plan: { version: number; settings: SandboxPreparation } | null;
+  plan: { version: number; settings: SandboxPlanSettings } | null;
   draft_version: number;
   baseline_revision: number;
   draft_sha256?: string;
@@ -158,7 +162,7 @@ export function rudySandboxAPI(request: AdminRequest, project: string, resource:
     prepare: (body: SandboxPreparation, key: string) =>
       request<SandboxRun>(`${path}/runs`, json('POST', { ...body, input_kind: 'synthetic', idempotency_key: key })),
     evidence: (signal: AbortSignal) => request<ResourceComparison>(`${path}/evidence`, { signal }),
-    savePlan: (version: number, settings: SandboxPreparation) => request<ResourceComparison>(`${path}/evidence`, json('PUT', {
+    savePlan: (version: number, settings: SandboxPlanSettings) => request<ResourceComparison>(`${path}/evidence`, json('PUT', {
       expected_plan_version: version, settings: { ...settings, input_kind: 'synthetic' },
     })),
     prepareEvidence: (body: EvidencePreparation, key: string) =>

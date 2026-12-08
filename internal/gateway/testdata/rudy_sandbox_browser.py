@@ -14,13 +14,17 @@ def capture(page, name):
         page.screenshot(path=str(Path(directory) / f"{name}.png"), full_page=True)
 
 
-def prepare(page, worker):
+def prepare(page, worker, model):
     form = page.locator(".rudy-sandbox form")
     expect(form).to_be_visible()
     form.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
-    form.get_by_role("combobox", name="指定 Worker", exact=True).select_option(worker)
-    form.get_by_role("combobox", name="測試模型", exact=True).select_option("assist")
-    page.get_by_label("本次費用上限（TWD）").fill("0.20")
+    for label, target in (("試跑 Worker", worker), ("測試模型", model)):
+        control = form.get_by_role("combobox", name=label, exact=True)
+        if target is None:
+            control.select_option(label="自動選擇")
+        else:
+            control.select_option(target)
+    page.get_by_label("本次費用上限").fill("0.20")
     page.get_by_label("案例名稱").fill("首版 Skill 合成案例")
     page.get_by_label("案例輸入（JSON）").fill('{"record":"browser synthetic"}')
     page.get_by_label("文字斷言").select_option("output_equals")
@@ -33,8 +37,18 @@ def prepare(page, worker):
         {"kind": "fixture_called", "expected": "records.read"},
         {"kind": "external_result", "expected": "測試站工單識別"},
     ]))
-    page.get_by_role("button", name="預檢與估算費用").press("Enter")
+    with page.expect_response(lambda reply: reply.request.method == "POST" and reply.url.endswith("/sandbox/runs")) as sent:
+        page.get_by_role("button", name="預檢與估算費用").press("Enter")
+    response = sent.value
+    assert response.status == 201, response.text()
+    body = response.request.post_data_json
+    for key, target in (("worker_id", worker), ("model_id", model)):
+        if target is None:
+            assert key not in body, body
+        else:
+            assert body[key] == target, body
     expect(page.get_by_role("heading", name="試跑紀錄")).to_be_focused()
+    return response.json()
 
 
 def main():
@@ -57,12 +71,13 @@ def main():
         expect(page.locator(".rudy-sandbox form")).to_be_visible()
         capture(page, "rudy-sandbox-form")
 
-        prepare(page, "sandbox-b")
-        expect(page.get_by_text("指定 Worker 目前離線。", exact=False)).to_be_visible()
+        offline = prepare(page, "sandbox-b", "assist")
+        assert offline["target_worker_id"] == "sandbox-b" and offline["reason_code"] == "worker_offline", offline
+        expect(page.get_by_text("Worker 目前離線。", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="確認費用並開始試跑")).to_have_count(0)
         page.get_by_role("link", name="返回試跑與歷程").click()
 
-        prepare(page, "sandbox-a")
+        prepare(page, "sandbox-a", "assist")
         expect(page.get_by_text("Project 費用硬上限", exact=True)).to_be_visible()
         expect(page.get_by_text("TWD 0.25", exact=True)).to_be_visible()
         expect(page.get_by_text("TWD 0.16864", exact=True)).to_be_visible()
@@ -86,6 +101,24 @@ def main():
         assert mobile.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
         assert not errors, errors
         capture(mobile, "rudy-sandbox-mobile")
+
+        page.get_by_role("link", name="返回試跑與歷程").click()
+        automatic = prepare(page, None, None)
+        assert automatic["auto_worker"] and automatic["auto_model"], automatic
+        assert automatic["target_worker_id"] == "sandbox-a" and automatic["target_model_id"] == "assist", automatic
+        assert "actual_worker_id" not in automatic, automatic
+        expect(page.get_by_text("自動選擇的 Worker", exact=True)).to_be_visible()
+        expect(page.get_by_text("自動選擇的模型", exact=True)).to_be_visible()
+        expect(page.get_by_text("assist · fixture-model", exact=True)).to_be_visible()
+        expect(page.get_by_text("TWD 0.16864", exact=True)).to_be_visible()
+        page.get_by_role("button", name="確認費用並開始試跑").press("Enter")
+        expect(page.get_by_text("試跑完成", exact=True)).to_be_visible(timeout=12000)
+        page.reload()
+        expect(page.get_by_text("試跑完成", exact=True)).to_be_visible()
+        expect(page.get_by_text("sandbox-a", exact=True)).to_have_count(2)
+        expect(page.get_by_text("TWD 0.00075", exact=True)).to_be_visible()
+        capture(page, "rudy-sandbox-auto-result")
+        assert not errors, errors
         browser.close()
 
 

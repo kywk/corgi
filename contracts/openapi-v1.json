@@ -2267,7 +2267,7 @@
         ],
         "summary": "預檢單版本草稿試跑",
         "operationId": "prepareRudySandboxRun",
-        "description": "具名資源管理者預檢指定 Worker、純文字草稿與測試站。相同鍵與內容的重送回原工作。預檢只讀取配置及估算費用。",
+        "description": "具名資源管理者預檢純文字草稿與測試站，可各自指定 Worker 和模型或交由 Gateway 選擇。預檢保存目標及費用估算，相同鍵與內容的重送回原工作。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -23990,8 +23990,6 @@
         "additionalProperties": false,
         "required": [
           "workspace_id",
-          "worker_id",
-          "model_id",
           "draft_version",
           "cost_cap_micros",
           "model_requests_per_case",
@@ -24003,10 +24001,18 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "worker_id": {
-            "$ref": "#/components/schemas/Identifier"
+            "anyOf": [
+              { "$ref": "#/components/schemas/Identifier" },
+              { "const": "" }
+            ],
+            "description": "省略或留空時，由 Gateway 在預檢選擇符合資格的隔離 Worker。"
           },
           "model_id": {
-            "$ref": "#/components/schemas/Identifier"
+            "anyOf": [
+              { "$ref": "#/components/schemas/Identifier" },
+              { "const": "" }
+            ],
+            "description": "省略或留空時，由 Gateway 在預檢選擇通過資格與費用判定的模型。"
           },
           "draft_version": {
             "type": "integer",
@@ -24014,7 +24020,8 @@
           },
           "cost_cap_micros": {
             "type": "string",
-            "pattern": "^[0-9]+$"
+            "pattern": "^[0-9]+$",
+            "description": "以預檢所用模型的費率幣別核對上限，回應於 budget.currency 揭露幣別。"
           },
           "model_requests_per_case": {
             "type": "integer",
@@ -24190,7 +24197,11 @@
                   "$ref": "#/components/schemas/Identifier"
                 },
                 "target_worker_id": {
-                  "$ref": "#/components/schemas/Identifier"
+                  "anyOf": [
+                    { "$ref": "#/components/schemas/Identifier" },
+                    { "const": "" }
+                  ],
+                  "description": "指定或自動選擇的 Worker，未選出時為空字串。"
                 },
                 "status": {
                   "type": "string",
@@ -24252,7 +24263,11 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "target_worker_id": {
-            "$ref": "#/components/schemas/Identifier"
+            "anyOf": [
+              { "$ref": "#/components/schemas/Identifier" },
+              { "const": "" }
+            ],
+            "description": "指定或自動選擇的 Worker，未選出時為空字串。"
           },
           "status": {
             "type": "string",
@@ -24282,7 +24297,19 @@
             "$ref": "#/components/schemas/Identifier"
           },
           "target_model_id": {
-            "$ref": "#/components/schemas/Identifier"
+            "anyOf": [
+              { "$ref": "#/components/schemas/Identifier" },
+              { "const": "" }
+            ],
+            "description": "指定或自動選擇的 Project 模型，未選出時為空字串。"
+          },
+          "auto_worker": {
+            "const": true,
+            "description": "此次預檢委由 Gateway 選擇 Worker 時回傳。"
+          },
+          "auto_model": {
+            "const": true,
+            "description": "此次預檢委由 Gateway 選擇模型時回傳。"
           },
           "requested_by": {
             "type": "string"
@@ -42979,7 +43006,12 @@
           },
           "settings": {
             "$ref": "#/components/schemas/RudySandboxPrepare",
-            "description": "方案可包含真實工單案例。預檢的冪等鍵由 /evidence/runs 請求提供。"
+            "required": ["worker_id", "model_id"],
+            "properties": {
+              "worker_id": { "$ref": "#/components/schemas/Identifier" },
+              "model_id": { "$ref": "#/components/schemas/Identifier" }
+            },
+            "description": "方案指定 Worker 與模型，可包含真實工單案例。預檢的冪等鍵由 /evidence/runs 請求提供。"
           }
         }
       },
@@ -43045,7 +43077,7 @@
                     "$ref": "#/components/schemas/PositiveInteger"
                   },
                   "settings": {
-                    "$ref": "#/components/schemas/RudySandboxPrepare"
+                    "$ref": "#/components/schemas/RudyResourcePlanRequest/properties/settings"
                   }
                 }
               }

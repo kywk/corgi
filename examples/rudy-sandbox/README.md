@@ -14,6 +14,11 @@
 
 要將試跑納入發布門檻，請在隔離試跑儲存必要案例，再透過「必要案例與版本比較」驗證各版及選擇重驗。 [依證據發布範例](../rudy-apply/README.md#比較模型與資源)
 
+## 由 Gateway 選擇試跑目標
+
+1. 在「試跑 Worker」和「測試模型」各選「自動選擇」，也可保留其中一個指定目標。直接呼叫 API 時使用 [auto-case.json](auto-case.json) 送出預檢，僅自動選擇其中一項時補上另一項的 `worker_id` 或 `model_id`。每次新預檢產生自己的 `idempotency_key`，重送時沿用同一鍵。
+2. 預檢後核對 `target_worker_id`、`target_model_id`、`model` 及 `budget.currency`，再確認費用。`auto_worker` 與 `auto_model` 標示由 Gateway 選擇的欄位。開啟原試跑紀錄可核對 `actual_worker_id`、斷言、用量及回收。目標離線或資格改變時，原紀錄會回報阻擋原因，可用新預檢重新選擇。 [選路契約](../../contracts/rudy-sandbox-v1.md#指定與自動選路)
+
 ## 在核准測試站建立工單
 
 1. 部署實作工單轉接協定的隔離測試站。將 [測試站核准範例](test-site-admin-config.json) 合併到 `GATEWAY_ADMIN_CONFIG`，填入精確 Project、Workspace 與 HTTPS 端點。只在 Gateway 以部署的密鑰管理機制供應專用 `CORGI_SANDBOX_SITE_TICKET_TEST`。讓服務該範圍的 Gateway 實例載入配置，並升級專用 Worker。站點須支援依工作識別避免重複建單與查詢，開放清理時也須驗證工單確實屬於原工作。 [轉接協定](../../contracts/rudy-sandbox-v1.md#測試站轉接服務)

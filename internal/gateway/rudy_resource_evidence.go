@@ -118,6 +118,9 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 	if err := validateRudySandboxSettings(body.Settings); err != nil {
 		return reply{}, err
 	}
+	if body.Settings.WorkerID == "" || body.Settings.ModelID == "" {
+		return reply{}, invalid("A release evidence plan requires a Worker and model")
+	}
 	scope := Scope{projectID, body.Settings.WorkspaceID}
 	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
 		return reply{}, err

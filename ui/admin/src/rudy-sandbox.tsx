@@ -6,14 +6,14 @@ import type { ResourceDraft } from './agent-resources-api';
 import { DateTime, Panel, ReadFeedback, field, useAdminAction, useAdminRead } from './components';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { rudySandboxAPI } from './rudy-sandbox-api';
-import type { SandboxCase, SandboxPreparation, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
+import type { SandboxCase, SandboxPlanSettings, SandboxPreparation, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
 import { useResourceOperationKey } from './agent-resource-editor';
 import { RudyResourceComparison } from './rudy-resource-evidence';
 import { SandboxExternalTickets, SandboxExternalWriteConfirmation, SandboxTestSiteField, ticketCleanup } from './rudy-sandbox-tickets';
 import './rudy-sandbox.css';
 
 const statuses: Record<SandboxRun['status'], string> = {
-  prepared: '待確認費用', queued: '等待指定 Worker', running: '執行中', completed: '試跑完成',
+  prepared: '待確認費用', queued: '等待 Worker 領件', running: '執行中', completed: '試跑完成',
   not_verified: '尚未驗證', expired: '已逾時',
 };
 const verdicts = { passed: '通過', failed: '失敗', not_verified: '尚未驗證' } as const;
@@ -21,9 +21,11 @@ const cleanup: Record<string, string> = {
   pending: '等待回收', released: '已回收', unconfirmed: '回收待確認', not_allocated: '未配置', not_applicable: '無外部測試資料',
 };
 const reasons: Record<string, string> = {
-  worker_offline: '指定 Worker 目前離線。', worker_draining: '指定 Worker 正在停派。', worker_busy: '指定 Worker 正在忙碌。',
-  worker_isolation_unapproved: '指定 Worker 缺少此範圍的隔離核准。', worker_scope_unavailable: '指定 Worker 不適用這個 Project 或 Workspace。',
-  worker_capability_missing: '指定 Worker 尚未回報隔離試跑能力。', worker_did_not_claim: '指定 Worker 未在期限內領件。',
+  worker_offline: 'Worker 目前離線。', worker_draining: 'Worker 正在停派。', worker_busy: 'Worker 正在忙碌。',
+  worker_isolation_unapproved: 'Worker 缺少此範圍的隔離核准。', worker_scope_unavailable: 'Worker 不適用這個 Project 或 Workspace。',
+  worker_capability_missing: 'Worker 尚未回報隔離試跑能力。', worker_did_not_claim: 'Worker 未在期限內領件。',
+  no_eligible_node: '目前沒有符合此範圍與案例條件的線上隔離 Worker。',
+  no_eligible_model: '目前沒有符合此範圍的已定價試跑模型。',
   worker_deadline: '執行時間已達上限。', preflight_expired: '預檢已過期。請重新預檢。',
   workspace_unavailable: 'Workspace 目前停用。', run_cost_cap_exceeded: '本次費用上限低於預留金額。',
   model_cost_budget_exhausted: 'Project 剩餘預算低於本次預留金額。', model_budget_exhausted: 'Project 剩餘模型請求數不足。',
@@ -38,12 +40,14 @@ const reasons: Record<string, string> = {
   external_result_unverified: '真實測試站的結果尚未驗證。', request_allowance_exhausted: '此案例已用完模型請求數。',
   case_incomplete: '此案例缺少完整的模型回報。',
   sandbox_test_site_changed: '測試站授權、目的地或憑證已變更。請重新預檢。',
-  worker_test_site_unsupported: '指定 Worker 尚未支援真實測試站。',
+  worker_test_site_unsupported: 'Worker 尚未支援真實測試站。',
   external_ticket_rejected: '測試站拒絕建立工單。',
 };
 const assertionKinds: Record<string, string> = {
   output_equals: '輸出等於', output_contains: '輸出包含', fixture_called: '呼叫工具替身', external_result: '真實測試站結果',
 };
+
+const autoTarget = ':auto';
 
 function money(currency: string, micros: string) {
   const value = BigInt(micros);
@@ -149,7 +153,7 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
         {history.data?.runs.length ? <ul className="rudy-sandbox-runs">
           {history.data.runs.map(item => <li key={item.run_id}>
             <a className="resource-action-link" href={href(item.run_id)}>{item.workspace_id} · {item.baseline_revision ?
-              `發布 v${item.baseline_revision}` : `草稿第 ${item.draft.draft_version} 版`} · {item.target_worker_id}</a>
+              `發布 v${item.baseline_revision}` : `草稿第 ${item.draft.draft_version} 版`} · {item.target_worker_id || '未選出 Worker'}</a>
             <span>{statuses[item.status]} · <DateTime value={item.created_at} /></span>
           </li>)}
         </ul> : history.data ? <p className="ag-hint">目前沒有試跑紀錄。</p> : null}
@@ -161,12 +165,13 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
 function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
   scopes: SandboxWorkspace[];
   draft: ResourceDraft;
-  initial?: SandboxPreparation;
+  initial?: SandboxPlanSettings;
   prepare?: (body: SandboxPreparation, key: string) => Promise<void>;
-  savePlan?: (body: SandboxPreparation) => Promise<void>;
+  savePlan?: (body: SandboxPlanSettings) => Promise<void>;
   cancel?: () => void;
 }) {
   const [workspace, setWorkspace] = useState(initial?.workspace_id ?? '');
+  const [worker, setWorker] = useState(initial?.worker_id ?? '');
   const [model, setModel] = useState(initial?.model_id ?? '');
   const [siteId, setSiteId] = useState(initial?.test_site_id ?? '');
   const [caseIDs, setCaseIDs] = useState(() => initial?.cases.map(c => c.case_id) ?? ['case-1']);
@@ -175,8 +180,12 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
   const { busy, error, run } = useAdminAction();
   const scope = scopes.find(option => option.id === workspace);
   const site = scope?.test_sites?.find(option => option.id === siteId);
-  const currency = scope?.models.find(option => option.id === model)?.currency;
-  const canSubmit = Boolean(scope?.workers.length && currency && (!siteId || site));
+  const selectedWorker = scope?.workers.find(option => option.id === worker);
+  const selectedModel = scope?.models.find(option => option.id === model);
+  const currency = selectedModel?.currency;
+  const validScope = Boolean(scope && (!siteId || site));
+  const canPrepare = validScope && Boolean(selectedWorker || worker === autoTarget) && Boolean(selectedModel || model === autoTarget);
+  const canSavePlan = validScope && Boolean(selectedWorker && selectedModel);
   const requiredTools = draft.settings.required_tools.join('、');
 
   if (draft.settings.package) return <p className="ag-hint">這份草稿含套件附件。此入口接受純文字 Harness 或 Skill 草稿。</p>;
@@ -187,7 +196,7 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     const data = new FormData(form, submitter);
     const isPlan = field(data, 'intent') === 'plan' || !prepare;
-    if (!canSubmit || (isPlan ? !savePlan : !prepare)) return;
+    if (isPlan ? !canSavePlan || !savePlan : !canPrepare || !prepare) return;
     const cases: SandboxCase[] = [];
     for (const id of caseIDs) {
       const input = readCaseJSON(form, data, `input-${id}`, false);
@@ -212,11 +221,12 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
       first.setCustomValidity('');
       return;
     }
-    const body = { workspace_id: workspace, worker_id: field(data, 'worker'), model_id: model,
+    const body = { workspace_id: workspace, worker_id: worker === autoTarget ? undefined : worker,
+      model_id: model === autoTarget ? undefined : model,
       draft_version: draft.draft_version, cost_cap_micros: costCap(field(data, 'cap')),
       model_requests_per_case: Number(field(data, 'rounds')), cases, test_site_id: site?.id,
     };
-    if (isPlan && savePlan) void run(() => savePlan(body));
+    if (isPlan && savePlan) void run(() => savePlan({ ...body, worker_id: worker, model_id: model }));
     else if (prepare) void run(() => prepare(body, operationKey(body)));
   }}>
     <p className="ag-hint">請使用合成資料。工具預設使用案例內的固定回覆，費用由目前 Project 支付。</p>
@@ -224,6 +234,7 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
       <div className="rudy-sandbox-grid">
         <Field label="Workspace" required>{control => <select {...control} name="workspace" value={workspace} onChange={event => {
           setWorkspace(event.currentTarget.value);
+          setWorker('');
           setModel('');
           setSiteId('');
         }}>
@@ -231,21 +242,24 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
           {workspace && !scope ? <option value={workspace} disabled>{workspace} · 目前不可用</option> : null}
           {scopes.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
         </select>}</Field>
-        <Field label="指定 Worker" required>{control => <select {...control} key={workspace} name="worker"
-          defaultValue={initial?.workspace_id === workspace && scope?.workers.some(worker => worker.id === initial.worker_id) ?
-            initial.worker_id : ''} disabled={!scope?.workers.length}>
+        <Field label="試跑 Worker" required>{control => <select {...control} name="worker" value={worker} disabled={!scope}
+          onChange={event => setWorker(event.currentTarget.value)}>
           <option value="">選擇隔離 Worker</option>
+          {prepare ? <option value={autoTarget}>自動選擇</option> : null}
+          {worker && worker !== autoTarget && !selectedWorker ? <option value={worker} disabled>{worker} · 目前不可用</option> : null}
           {scope?.workers.map(option => <option key={option.id} value={option.id}>
             {option.name} · {option.id}{option.reason_code ? ` · ${reasons[option.reason_code] ?? option.reason_code}` : ''}
           </option>)}
         </select>}</Field>
-        <Field label="測試模型" required>{control => <select {...control} name="model" value={model} disabled={!scope?.models.length}
+        <Field label="測試模型" required>{control => <select {...control} name="model" value={model} disabled={!scope}
           onChange={event => setModel(event.currentTarget.value)}>
           <option value="">選擇已設定費率的模型</option>
-          {model && !scope?.models.some(option => option.id === model) ? <option value={model} disabled>{model} · 目前不可用</option> : null}
+          {prepare ? <option value={autoTarget}>自動選擇</option> : null}
+          {model && model !== autoTarget && !selectedModel ? <option value={model} disabled>{model} · 目前不可用</option> : null}
           {scope?.models.map(option => <option key={option.id} value={option.id}>{option.name} · {option.id} · {option.currency}</option>)}
         </select>}</Field>
-        <Field label={`本次費用上限${currency ? `（${currency}）` : ''}`} required>{control => <input {...control} name="cap"
+        <Field label={`本次費用上限${currency ? `（${currency}）` : ''}`} required
+          hint={model === autoTarget ? '預檢會以選中模型的幣別核對上限。' : undefined}>{control => <input {...control} name="cap"
           inputMode="decimal" pattern="[0-9]+([.][0-9]{1,6})?" maxLength={20}
           defaultValue={initial ? money('', initial.cost_cap_micros).trim().replaceAll(',', '') : undefined} />}</Field>
         <Field label="每個案例的模型請求上限" required>{control => <input {...control} type="number" name="rounds" min={site ? 2 : 1} max={4}
@@ -265,9 +279,9 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
           setCaseIDs(previous => [...previous, id]);
         }}>新增案例</Button>
         {prepare ? <Button type="submit" variant={draft.rudy_evidence_required ? 'secondary' : 'primary'}
-          disabled={!canSubmit}>預檢與估算費用</Button> : null}
+          disabled={!canPrepare}>預檢與估算費用</Button> : null}
         {savePlan ? <Button type="submit" name="intent" value="plan" variant={prepare && !draft.rudy_evidence_required ? 'secondary' : 'primary'}
-          disabled={!canSubmit}>儲存發布必要案例</Button> : null}
+          disabled={!canSavePlan}>儲存發布必要案例</Button> : null}
         {cancel ? <Button variant="quiet" onClick={cancel}>取消編輯</Button> : null}
       </div>
     </fieldset>
@@ -333,9 +347,9 @@ function SandboxRunDetail({ run, external, confirmation }: { run: SandboxRun; ex
       <div><dt>Project ／ Workspace</dt><dd>{run.project_id} ／ {run.workspace_id}</dd></div>
       <div><dt>受測版本</dt><dd>{run.baseline_revision ? `發布 v${run.baseline_revision}` : `草稿第 ${run.draft.draft_version} 版`}</dd></div>
       <div><dt>工具模式</dt><dd>{run.tool_mode === 'test_site' ? '真實測試站' : '工具替身'}</dd></div>
-      <div><dt>指定 Worker</dt><dd>{run.target_worker_id}</dd></div>
+      <div><dt>{run.auto_worker ? '自動選擇的 Worker' : '指定 Worker'}</dt><dd>{run.target_worker_id || '未選出 Worker'}</dd></div>
       <div><dt>實際 Worker</dt><dd>{run.actual_worker_id ?? '尚未領件'}</dd></div>
-      <div><dt>測試模型</dt><dd>{provider || run.target_model_id}</dd></div>
+      <div><dt>{run.auto_model ? '自動選擇的模型' : '測試模型'}</dt><dd>{run.target_model_id || '未選出模型'}{provider ? ` · ${provider}` : ''}</dd></div>
       <div><dt>送出者</dt><dd>{run.requested_by}</dd></div>
       {run.status === 'prepared' ? <div><dt>預檢有效期限</dt><dd><DateTime value={run.deadline} /></dd></div> : null}
       <div className="resource-digest"><dt>試跑編號</dt><dd><code>{run.run_id}</code></dd></div>
