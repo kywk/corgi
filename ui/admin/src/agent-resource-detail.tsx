@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
 import type { AdminActor, AdminGrant, AdminRequest } from './api';
-import { DateTime, Panel, useAdminRead } from './components';
+import { DateTime, isIdentifier, Panel, useAdminRead } from './components';
 import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
 import type { ReleaseTarget } from './enterprise/model';
 import { useScopedClient } from './enterprise/scoped-client';
@@ -17,6 +17,8 @@ import { PlatformResourcePolicy } from './agent-resource-policy/platform';
 import { NavIcon } from './brand';
 import { DetailHeader } from './workbench-shell';
 import { SectionNav } from './section-nav';
+import { useRoute } from './routes';
+import { RudySandbox } from './rudy-sandbox';
 import './agent-resource-operations.css';
 
 const noGrants: AdminGrant[] = [];
@@ -52,12 +54,16 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   announce: (message: string) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const { query } = useRoute();
+  const sandboxView = Boolean(projectId && !revision && !policyView && query.get('sandbox') === '1');
+  const selectedRun = query.get('sandbox_run') ?? '';
+  const sandboxHref = (run?: string) => `${href()}&sandbox=1${run ? `&sandbox_run=${encodeURIComponent(run)}` : ''}`;
   const resource = useAdminRead(useCallback(signal => api.get(id, signal), [api, id]));
-  const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision && !policyView);
+  const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision && !policyView && !sandboxView);
   const draft = useAdminRead(useCallback(signal => api.draft(id, signal), [api, id]), undefined, access === 'manage' && !revision && !policyView);
   const version = useAdminRead(useCallback(signal => api.version(id, revision!, signal), [api, id, revision]), undefined, Boolean(revision && !policyView));
   const operations = useMemo(() => agentResourceOperationsAPI(request, id, projectId), [request, id, projectId]);
-  useEffect(() => heading.current?.focus(), [before, revision, policyView]);
+  useEffect(() => { if (!sandboxView || !selectedRun) heading.current?.focus(); }, [before, revision, policyView, sandboxView, selectedRun]);
 
   const item = resource.data;
   const name = version.data?.name ?? item?.name;
@@ -84,7 +90,8 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
         <SectionNav label="資源詳情分頁" items={[
           ...(item.latest_revision || revision ? [{ label: '資源內容', icon: 'agent-resources' as const,
             href: href(revision ?? item.latest_revision, before), current: Boolean(revision && !policyView) }] : []),
-          { label: '版本與管理', icon: 'audit', href: href(undefined, before), current: !revision && !policyView },
+          { label: '版本與管理', icon: 'audit', href: href(undefined, before), current: !revision && !policyView && !sandboxView },
+          ...(projectId ? [{ label: '隔離試跑', icon: 'tasks' as const, href: sandboxHref(), current: sandboxView }] : []),
           ...(readPolicy ? [{ label: '適用 Project', icon: 'shield' as const, href: policyHref, current: policyView }] : []),
         ]} />
         {!revision && !policyView && item.description ? <p className="resource-preserve">{item.description}</p> : null}
@@ -111,7 +118,14 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
 
       </> : null}
     </> : null}
-    {item && !revision && !policyView ? <>
+    {item && projectId && sandboxView && !resource.failure ? <>
+      {namedManager ? <ResourceReadFeedback read={draft} label="資源草稿" /> : null}
+      {selectedRun && !isIdentifier(selectedRun) ? <p className="ag-hint">試跑編號格式有誤。</p> : null}
+      <RudySandbox request={request} project={projectId} resource={id} actorId={namedManager ? actor?.id : undefined}
+        draft={item.status === 'active' && !draft.failure ? draft.data ?? undefined : undefined}
+        runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} />
+    </> : null}
+    {item && !revision && !policyView && !sandboxView ? <>
       <dl className="resource-facts">
         {projectId ? <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div> : null}
         <div><dt>最新發布</dt><dd>{item.latest_revision ? <a className="resource-action-link" href={href(item.latest_revision, before)}>v{item.latest_revision}</a> : '尚未發布'}</dd></div>

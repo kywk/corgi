@@ -1,0 +1,387 @@
+package gateway
+
+import (
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentchat"
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/rudysandbox"
+)
+
+const (
+	rudySandboxQuoteTTL = 5 * time.Minute
+	rudySandboxRunTTL   = 3 * time.Minute
+)
+
+type rudySandboxRequest struct {
+	WorkspaceID string             `json:"workspace_id"`
+	WorkerID    string             `json:"worker_id"`
+	ModelID     string             `json:"model_id"`
+	Version     int64              `json:"draft_version"`
+	Cap         *int64             `json:"cost_cap_micros,string"`
+	Rounds      int64              `json:"model_requests_per_case"`
+	InputKind   string             `json:"input_kind"`
+	Cases       []rudysandbox.Case `json:"cases"`
+}
+
+type rudySandboxDefinition struct {
+	Draft         rudysandbox.Draft `json:"draft"`
+	DraftDigest   string            `json:"draft_digest"`
+	Model         rudySandboxModel  `json:"model"`
+	BindingDigest string            `json:"model_binding_digest,omitempty"`
+	ToolMode      string            `json:"tool_mode"`
+	Budget        rudySandboxBudget `json:"budget"`
+}
+
+type rudySandboxRun struct {
+	Scope
+	rudySandboxDefinition
+	ID              string               `json:"run_id"`
+	WorkerID        string               `json:"target_worker_id"`
+	ModelID         string               `json:"target_model_id"`
+	RequestedBy     string               `json:"requested_by"`
+	Status          string               `json:"status"`
+	Reason          string               `json:"reason_code,omitempty"`
+	CreatedAt       time.Time            `json:"created_at"`
+	Deadline        time.Time            `json:"deadline"`
+	ClaimedAt       *time.Time           `json:"claimed_at,omitempty"`
+	FinishedAt      *time.Time           `json:"finished_at,omitempty"`
+	ActualWorkerID  string               `json:"actual_worker_id,omitempty"`
+	MountedDraft    *rudysandbox.Draft   `json:"mounted_draft,omitempty"`
+	Evidence        string               `json:"evidence"`
+	EvidenceCurrent bool                 `json:"evidence_current"`
+	Cases           []rudysandbox.Result `json:"cases"`
+	Cleanup         rudySandboxCleanup   `json:"cleanup"`
+	Usage           rudySandboxUsage     `json:"usage"`
+
+	claimID, credentialID string
+	packed                []byte
+}
+
+type rudySandboxCleanup struct {
+	Gateway  string `json:"gateway"`
+	Worker   string `json:"worker"`
+	External string `json:"external"`
+}
+
+type rudySandboxUsage struct {
+	Requests     int64  `json:"model_requests"`
+	InputTokens  *int64 `json:"input_tokens"`
+	OutputTokens *int64 `json:"output_tokens"`
+	UnknownCalls int64  `json:"unknown_calls"`
+	Known        int64  `json:"known_cost_micros,string"`
+	Held         int64  `json:"held_cost_micros,string"`
+}
+
+func (g *Gateway) rudySandboxRoutes() {
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options", agentResourceManagerRoles, "", rudySandboxOptions)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", nil, "", listRudySandboxRuns)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", agentResourceManagerRoles, "sandbox.preflight", prepareRudySandbox)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}", nil, "", getRudySandboxRun)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start", agentResourceManagerRoles, "sandbox.start", startRudySandbox)
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", roleNode, "sandbox.claim", claimRudySandbox)
+	g.mux.HandleFunc("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/model", routeHandler(g.handleRudySandboxModel))
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", roleNode, "sandbox.finish", finishRudySandbox)
+}
+
+const rudySandboxRunFields = `id,project_id,workspace_id,worker_id,model_id,requested_by,status,reason_code,definition,
+	results,created_at,deadline,claimed_at,finished_at,worker_released_at,loaded,known_micros,exposure_micros`
+
+func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
+	var r rudySandboxRun
+	var definition, results []byte
+	var released *time.Time
+	var loaded bool
+	var exposure int64
+	fields := []any{&r.ID, &r.ProjectID, &r.WorkspaceID, &r.WorkerID, &r.ModelID, &r.RequestedBy, &r.Status, &r.Reason,
+		&definition, &results, &r.CreatedAt, &r.Deadline, &r.ClaimedAt, &r.FinishedAt, &released, &loaded, &r.Usage.Known, &exposure}
+	if private {
+		fields = append(fields, &r.claimID, &r.credentialID, &r.packed)
+	}
+	if err := row.Scan(fields...); err != nil {
+		return r, missing(err)
+	}
+	if err := json.Unmarshal(definition, &r.rudySandboxDefinition); err != nil {
+		return r, err
+	}
+	if err := json.Unmarshal(results, &r.Cases); err != nil {
+		return r, err
+	}
+	for _, at := range []*time.Time{&r.CreatedAt, &r.Deadline, r.ClaimedAt, r.FinishedAt} {
+		asUTC(at)
+	}
+	r.Usage.Held = exposure - r.Usage.Known
+	r.Cleanup = rudySandboxCleanup{Gateway: "pending", Worker: "not_allocated", External: "not_applicable"}
+	if r.FinishedAt != nil {
+		r.Cleanup.Gateway = "released"
+	}
+	if r.ClaimedAt != nil {
+		r.ActualWorkerID, r.Cleanup.Worker = r.WorkerID, "pending"
+		if r.FinishedAt != nil {
+			r.Cleanup.Worker = "unconfirmed"
+		}
+	}
+	if released != nil {
+		r.Cleanup.Worker = "released"
+	}
+	if loaded {
+		r.MountedDraft = &r.Draft
+	}
+	r.Evidence = "not_verified"
+	if r.Status == "completed" && loaded {
+		r.Evidence = "passed"
+		for _, result := range r.Cases {
+			if result.Outcome == "failed" {
+				r.Evidence = "failed"
+				break
+			}
+			if result.Outcome != "passed" {
+				r.Evidence = "not_verified"
+			}
+		}
+	}
+	return r, nil
+}
+
+func (op *operation) rudySandboxByID(id string) (rudySandboxRun, error) {
+	return scanRudySandboxRun(op.row(`SELECT `+rudySandboxRunFields+`,COALESCE(claim_id,''),COALESCE(claim_credential_id,''),
+		execution_ciphertext FROM gateway_rudy_sandbox_runs WHERE id=$1`, id), true)
+}
+
+func (op *operation) rudySandboxResourceRun(r storedAgentResource) (rudySandboxRun, error) {
+	id := op.request.PathValue("run_id")
+	if !validID(id) {
+		return rudySandboxRun{}, invalid("Invalid run_id")
+	}
+	run, err := op.rudySandboxByID(id)
+	if err != nil {
+		return run, err
+	}
+	if run.ProjectID != r.ProjectID || run.Draft.ID != r.ResourceID {
+		return run, errNotFound
+	}
+	return run, op.authorize(run.Scope)
+}
+
+func (op *operation) rudySandboxAudit(run rudySandboxRun) {
+	op.event.ProjectID, op.event.WorkspaceID = run.ProjectID, run.WorkspaceID
+	op.event.ResourceID, op.event.DraftVersion = run.Draft.ID, run.Draft.Version
+	op.event.RequestID, op.event.NodeID, op.event.ReasonCode = run.ID, run.WorkerID, run.Reason
+}
+
+func validateRudySandboxRequest(req rudySandboxRequest) error {
+	if !validID(req.WorkspaceID) || !validID(req.WorkerID) || !validID(req.ModelID) || req.Version <= 0 ||
+		req.Cap == nil || *req.Cap < 0 || req.InputKind != "synthetic" || req.Rounds < 1 || req.Rounds > rudysandbox.MaxRounds ||
+		len(req.Cases) == 0 || len(req.Cases) > rudysandbox.MaxCases {
+		return invalid("Expected scope, Worker, model, draft version, synthetic cases, request allowance and cost cap")
+	}
+	caseIDs := make(map[string]bool, len(req.Cases))
+	for _, c := range req.Cases {
+		if !validID(c.ID) || caseIDs[c.ID] || !validLabel(c.Title, 256) || len(c.Input) > 16<<10 ||
+			!agentchat.JSONObject(c.Input) || len(c.Fixtures) > 16 || len(c.Assertions) == 0 || len(c.Assertions) > 16 {
+			return invalid("Invalid or duplicate sandbox case")
+		}
+		caseIDs[c.ID] = true
+		ids, names := map[string]bool{}, map[string]bool{}
+		for _, f := range c.Fixtures {
+			if !validID(f.ID) || ids[f.ID] || names[f.Name] || !agentchat.FunctionName.MatchString(f.Name) ||
+				len(f.Description) > 1024 || len(f.Parameters) > 4<<10 || !agentchat.JSONObject(f.Parameters) ||
+				len(f.Response) > 4<<10 || !json.Valid(f.Response) {
+				return invalid("Invalid or duplicate sandbox fixture")
+			}
+			ids[f.ID], names[f.Name] = true, true
+		}
+		for _, a := range c.Assertions {
+			if !validLabel(a.Expected, 2048) || !slices.Contains([]string{"output_contains", "output_equals", "fixture_called", "external_result"}, a.Kind) ||
+				a.Kind == "fixture_called" && !ids[a.Expected] {
+				return invalid("Invalid sandbox assertion")
+			}
+		}
+	}
+	return nil
+}
+
+func rudySandboxDraftDigest(resource storedAgentResource, d storedAgentResourceDraft) string {
+	return hex.EncodeToString(jsonHash(struct {
+		Kind, Format, Text string
+		Base               int64
+		Tools              []string
+		Package            *agentresources.Package
+	}{resource.Kind, d.Settings.ContentFormat, d.TextSHA256, d.BaseRevision, d.Settings.RequiredTools, d.Settings.Package}))
+}
+
+func prepareRudySandbox(op *operation, projectID string) (reply, error) {
+	if !op.namedReleaseActor() {
+		return reply{}, errForbidden
+	}
+	var req rudySandboxRequest
+	if err := decode(op.request, &req, false); err != nil {
+		return reply{}, err
+	}
+	if err := validateRudySandboxRequest(req); err != nil {
+		return reply{}, err
+	}
+	scope := Scope{projectID, req.WorkspaceID}
+	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
+		return reply{}, err
+	}
+	if err := op.requireExistingScope(scope); err != nil {
+		return reply{}, err
+	}
+	resource, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	draft, err := op.openAgentResourceDraft(resource, false)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reply{}, errAgentResourceDraftVersion
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	if draft.DraftVersion != req.Version {
+		return reply{}, errAgentResourceDraftVersion
+	}
+	id, err := randomID("sandbox-")
+	if err != nil {
+		return reply{}, err
+	}
+	run := rudySandboxRun{
+		Scope: scope, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
+		Status: "prepared", CreatedAt: op.now, Deadline: op.now.Add(rudySandboxQuoteTTL),
+		rudySandboxDefinition: rudySandboxDefinition{
+			Draft:       rudysandbox.Draft{ID: resource.ResourceID, Kind: resource.Kind, Version: draft.DraftVersion, SHA256: draft.TextSHA256},
+			DraftDigest: rudySandboxDraftDigest(resource, draft), ToolMode: "stub", Budget: rudySandboxBudget{UserCap: *req.Cap},
+		},
+		Cases: make([]rudysandbox.Result, 0, len(req.Cases)),
+	}
+	assignment := rudysandbox.Assignment{RunID: id, WorkerID: req.WorkerID, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
+	for _, c := range req.Cases {
+		run.Cases = append(run.Cases, c.Pending())
+	}
+	blocker := sandboxDraftBlocker(resource, draft, req.Cases)
+	if blocker == "" {
+		blocker, err = op.quoteRudySandbox(&run, assignment)
+		if err != nil {
+			return reply{}, err
+		}
+	}
+	var packed []byte
+	if blocker == "" {
+		packed, err = op.gateway.sealEvaluation("sandbox-assignment", id, assignment)
+	} else {
+		run.Status, run.Reason, run.FinishedAt = "not_verified", blocker, &op.now
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	definition, err := json.Marshal(run.rudySandboxDefinition)
+	if err != nil {
+		return reply{}, err
+	}
+	results, err := json.Marshal(run.Cases)
+	if err != nil {
+		return reply{}, err
+	}
+	_, err = op.exec(`INSERT INTO gateway_rudy_sandbox_runs
+		(id,project_id,workspace_id,resource_id,worker_id,model_id,model_version,requested_by,status,reason_code,
+		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''))`,
+		id, projectID, req.WorkspaceID, resource.ResourceID, req.WorkerID, req.ModelID, run.Model.Version, run.RequestedBy,
+		run.Status, run.Reason, definition, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency)
+	if err != nil {
+		return reply{}, err
+	}
+	op.rudySandboxAudit(run)
+	op.event.Outcome = run.Status
+	return op.rudySandboxReply(http.StatusCreated, id)
+}
+
+func sandboxDraftBlocker(r storedAgentResource, d storedAgentResourceDraft, cases []rudysandbox.Case) string {
+	if r.Archive != nil || d.State == "rejected" || d.BaseRevision != r.LatestRevision {
+		return "draft_unavailable"
+	}
+	if d.Settings.Package != nil {
+		return "draft_package_unsupported"
+	}
+	for _, c := range cases {
+		for _, id := range d.Settings.RequiredTools {
+			if !slices.ContainsFunc(c.Fixtures, func(f rudysandbox.Fixture) bool { return f.ID == id }) {
+				return "required_fixture_missing"
+			}
+		}
+	}
+	return ""
+}
+
+func (op *operation) rudySandboxReply(status int, id string) (reply, error) {
+	run, err := op.rudySandboxByID(id)
+	if err == nil {
+		err = op.readRudySandboxUsage(&run)
+	}
+	return respond(status, run), err
+}
+
+func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
+	resource, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	args := []any{projectID, resource.ResourceID}
+	allowed := op.scopeFilter("project_id", "workspace_id", &args)
+	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',created_at FROM gateway_rudy_sandbox_runs
+		WHERE project_id=$1 AND resource_id=$2 AND `+allowed+` ORDER BY created_at DESC,id DESC LIMIT 30`, args...)
+	if err != nil {
+		return reply{}, err
+	}
+	type summary struct {
+		ID          string            `json:"run_id"`
+		WorkspaceID string            `json:"workspace_id"`
+		WorkerID    string            `json:"target_worker_id"`
+		Status      string            `json:"status"`
+		Draft       rudysandbox.Draft `json:"draft"`
+		CreatedAt   time.Time         `json:"created_at"`
+	}
+	runs, err := collect(rows, func(row scanner) (summary, error) {
+		var record summary
+		var draft []byte
+		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.CreatedAt); err != nil {
+			return record, err
+		}
+		asUTC(&record.CreatedAt)
+		err := json.Unmarshal(draft, &record.Draft)
+		return record, err
+	})
+	return respond(http.StatusOK, map[string]any{"runs": runs}), err
+}
+
+func getRudySandboxRun(op *operation, projectID string) (reply, error) {
+	resource, err := op.requestedAgentResource(projectID, false)
+	if err != nil {
+		return reply{}, err
+	}
+	run, err := op.rudySandboxResourceRun(resource)
+	if err != nil {
+		return reply{}, err
+	}
+	if run.Status == "completed" && run.MountedDraft != nil && resource.Archive == nil {
+		draft, err := op.openAgentResourceDraft(resource, false)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return reply{}, err
+		}
+		if err == nil && draft.State != "rejected" && rudySandboxDraftDigest(resource, draft) == run.DraftDigest {
+			run.EvidenceCurrent, err = op.currentRudySandboxBinding(run)
+			if err != nil {
+				return reply{}, err
+			}
+		}
+	}
+	err = op.readRudySandboxUsage(&run)
+	return respond(http.StatusOK, run), err
+}

@@ -2154,6 +2154,546 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取隔離試跑選項",
+        "operationId": "listRudySandboxOptions",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "讀取已授權的 Workspace、Worker 及模型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxOptions"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "讀取資源試跑歷程",
+        "operationId": "listRudySandboxRuns",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "依範圍查閱最近 30 筆摘要",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxHistory"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "預檢單版本草稿試跑",
+        "operationId": "prepareRudySandboxRun",
+        "description": "具名資源管理者預檢指定 Worker 與單一純文字草稿。預檢在模型請求之前執行。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudySandboxPrepare"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "工作編號、目標、預算與預檢結果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "413": {
+            "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "查詢隔離試跑",
+        "operationId": "getRudySandboxRun",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "試跑狀態、用量、斷言與回收",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/AgentResourceId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Agent 資源"
+        ],
+        "summary": "確認費用並送出隔離試跑",
+        "operationId": "startRudySandboxRun",
+        "description": "只接受原具名預檢者。重送沿用原工作。",
+        "security": [
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "原工作與目前狀態",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxRun"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/rudy-sandbox/claim": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "指定節點領取隔離試跑",
+        "operationId": "claimRudySandboxRun",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudySandboxClaim"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "原草稿、案例與租約",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudySandboxAssignment"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "指定節點目前無可領取的試跑"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/model": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "執行一輪受管模型請求",
+        "operationId": "runRudySandboxModelRound",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudySandboxRound"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "正規化 Chat Completions 回應",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "choices"
+                  ],
+                  "properties": {
+                    "choices": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      },
+                      "minItems": 1,
+                      "maxItems": 1
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "租約、回合摘要或授權狀態有衝突，或原請求尚在處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "502": {
+            "description": "上游未產生可用模型回應",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/NodeId"
+        },
+        {
+          "name": "run_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "執行節點"
+        ],
+        "summary": "回報 Worker 回收並結算試跑",
+        "operationId": "finishRudySandboxRun",
+        "security": [
+          {
+            "NodeBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RudySandboxFinish"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "保存回收回報",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "run_id"
+                  ],
+                  "properties": {
+                    "run_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AgentResourceError409"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft": {
       "parameters": [
         {
@@ -19904,6 +20444,746 @@
       }
     },
     "schemas": {
+      "RudySandboxOptions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaces"
+        ],
+        "properties": {
+          "workspaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "workers",
+                "models"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "workers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/Identifier"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "reason_code": {
+                        "type": "string"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/Identifier"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "reason_code": {
+                        "type": "string"
+                      },
+                      "currency": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "RudySandboxPrepare": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_id",
+          "worker_id",
+          "model_id",
+          "draft_version",
+          "cost_cap_micros",
+          "model_requests_per_case",
+          "input_kind",
+          "cases"
+        ],
+        "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "worker_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "draft_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "cost_cap_micros": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "model_requests_per_case": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "input_kind": {
+            "type": "string",
+            "enum": [
+              "synthetic"
+            ]
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudySandboxCase"
+            },
+            "minItems": 1,
+            "maxItems": 10
+          }
+        }
+      },
+      "RudySandboxDraft": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "kind",
+          "draft_version",
+          "text_sha256"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "harness",
+              "skill"
+            ]
+          },
+          "draft_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "RudySandboxCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "case_id",
+          "title",
+          "input",
+          "assertions"
+        ],
+        "properties": {
+          "case_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "input": {
+            "type": "object"
+          },
+          "tool_fixtures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "parameters",
+                "response"
+              ],
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "parameters": {
+                  "type": "object"
+                },
+                "response": {}
+              }
+            },
+            "minItems": 0,
+            "maxItems": 16
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "expected"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "output_equals",
+                    "output_contains",
+                    "fixture_called",
+                    "external_result"
+                  ]
+                },
+                "expected": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              }
+            },
+            "minItems": 1,
+            "maxItems": 16
+          }
+        }
+      },
+      "RudySandboxHistory": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "run_id",
+                "workspace_id",
+                "target_worker_id",
+                "status",
+                "draft",
+                "created_at"
+              ],
+              "properties": {
+                "run_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "workspace_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "target_worker_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "prepared",
+                    "not_verified",
+                    "queued",
+                    "running",
+                    "completed",
+                    "expired"
+                  ]
+                },
+                "draft": {
+                  "$ref": "#/components/schemas/RudySandboxDraft"
+                },
+                "created_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              }
+            },
+            "minItems": 0,
+            "maxItems": 30
+          }
+        }
+      },
+      "RudySandboxRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "workspace_id",
+          "target_worker_id",
+          "status",
+          "draft",
+          "created_at",
+          "project_id",
+          "target_model_id",
+          "requested_by",
+          "deadline",
+          "draft_digest",
+          "model",
+          "tool_mode",
+          "budget",
+          "cases",
+          "evidence",
+          "evidence_current",
+          "cleanup",
+          "usage"
+        ],
+        "properties": {
+          "run_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "target_worker_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "prepared",
+              "not_verified",
+              "queued",
+              "running",
+              "completed",
+              "expired"
+            ]
+          },
+          "draft": {
+            "$ref": "#/components/schemas/RudySandboxDraft"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "target_model_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "claimed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actual_worker_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "mounted_draft": {
+            "$ref": "#/components/schemas/RudySandboxDraft"
+          },
+          "draft_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "model_binding_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "model": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "version",
+              "provider_model_id"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "provider_model_id": {
+                "type": "string"
+              },
+              "provider_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            }
+          },
+          "tool_mode": {
+            "type": "string",
+            "enum": [
+              "stub"
+            ]
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "project_limit_micros",
+              "run_limit_micros",
+              "estimate_micros",
+              "reservation_micros",
+              "per_request_micros",
+              "max_model_requests",
+              "input_token_estimate",
+              "output_token_limit"
+            ],
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "project_limit_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "run_limit_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "estimate_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "reservation_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "per_request_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "max_model_requests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "input_token_estimate": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "output_token_limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "price_version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "project_period_end": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "case_id",
+                "title",
+                "outcome",
+                "assertions"
+              ],
+              "properties": {
+                "case_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "outcome": {
+                  "type": "string",
+                  "enum": [
+                    "passed",
+                    "failed",
+                    "not_verified"
+                  ]
+                },
+                "reason_code": {
+                  "type": "string"
+                },
+                "used_fixture_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Identifier"
+                  }
+                },
+                "assertions": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "kind",
+                      "expected",
+                      "outcome"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "output_equals",
+                          "output_contains",
+                          "fixture_called",
+                          "external_result"
+                        ]
+                      },
+                      "expected": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "passed",
+                          "failed",
+                          "not_verified"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "evidence": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "not_verified"
+            ]
+          },
+          "evidence_current": {
+            "type": "boolean"
+          },
+          "cleanup": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "gateway",
+              "worker",
+              "external"
+            ],
+            "properties": {
+              "gateway": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "released"
+                ]
+              },
+              "worker": {
+                "type": "string",
+                "enum": [
+                  "not_allocated",
+                  "pending",
+                  "released",
+                  "unconfirmed"
+                ]
+              },
+              "external": {
+                "type": "string",
+                "enum": [
+                  "not_applicable"
+                ]
+              }
+            }
+          },
+          "usage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model_requests",
+              "unknown_calls",
+              "input_tokens",
+              "output_tokens",
+              "known_cost_micros",
+              "held_cost_micros"
+            ],
+            "properties": {
+              "model_requests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unknown_calls": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "input_tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "output_tokens": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "known_cost_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "held_cost_micros": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            }
+          }
+        }
+      },
+      "RudySandboxAssignment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "worker_id",
+          "deadline",
+          "draft",
+          "text_body",
+          "model_requests_per_case",
+          "cases"
+        ],
+        "properties": {
+          "run_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "worker_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/RudySandboxDraft"
+          },
+          "text_body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "model_requests_per_case": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudySandboxCase"
+            },
+            "minItems": 1,
+            "maxItems": 10
+          }
+        }
+      },
+      "RudySandboxClaim": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id"
+        ],
+        "properties": {
+          "claim_id": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      },
+      "RudySandboxRound": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id",
+          "case_id",
+          "round",
+          "request_sha256"
+        ],
+        "properties": {
+          "claim_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "case_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "request_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "RudySandboxFinish": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "claim_id"
+        ],
+        "properties": {
+          "claim_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "loaded_text_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
       "AgentResourceMetadataResolution": {
         "allOf": [
           {

@@ -44,6 +44,21 @@ go test -count=1 ./internal/gateway -run '^TestPostgresRudyGatewayBrowser$'
 ```
 
 瀏覽器測試以 390px 窄螢幕完成 OIDC 登入、空草稿、憑證設定、探索、逾時後重新載入原工作、確認重試與具名啟用。API 測試另覆蓋越權、以其他模型回應、硬上限、配額不足、並行重送、端點及憑證變更和稽核。各案例使用測試 schema、合成憑證與本機上游。正式 IdP、實際 Gateway 供應商及供應商帳單由部署環境驗收。
+## RUDY-03 首版草稿試跑
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL 後，執行下列測試。Fixture 建立首版純文字草稿、具名帳號、兩個測試 Worker 與本機合成模型端點。測試以實際 Gateway HTTP 和 Worker runtime 核對 A 離線及忙碌時的阻擋、跨範圍拒絕、Project 共用硬上限、領件與模型回應遺失後重送、逐項斷言、逾時回收及晚到回報。 [Rudy Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md)
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandbox(Timeout)?$'
+```
+
+瀏覽器驗收使用正式工作台與同一套 fixture。先完成 `npm ci --prefix ui` 與 `npm run build --prefix ui`，再設定 `GATEWAY_RUDY_SANDBOX_PLAYWRIGHT` 為已安裝 Playwright 的 Python。可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium。需要留存畫面時，將 `GATEWAY_RUDY_SANDBOX_SCREENSHOTS` 設為已建立的暫存目錄。
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandboxBrowser$'
+```
+
+瀏覽器核對未發布草稿進入試跑、預檢與確認、原網址重新整理、實際執行者、費用與替身證據，以及 390px 的結果頁。部署環境的 Worker 網路隔離、實際供應商用量與真實測試站證據由站點驗證。
 
 ## PW10 升級回歸準備
 

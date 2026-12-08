@@ -1,0 +1,11 @@
+{
+  "agent_resource_policy_host_approvals": [
+    {
+      "node_id": "sandbox-a",
+      "project_id": "sample-project",
+      "workspace_id": "qa",
+      "model_route": "gateway",
+      "runtime_capabilities": ["layered_load", "gateway_tools_only", "egress_isolation"]
+    }
+  ]
+}

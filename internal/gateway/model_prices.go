@@ -221,9 +221,9 @@ func (op *operation) checkCostCapacity(project, currency string, b costBudget, a
 	}
 	start, end := b.window(at)
 	var fits bool
-	err := op.row(`SELECT COALESCE(sum(COALESCE(estimated_cost_micros,reserved_cost_micros)),0)+$5::numeric <= $6::numeric
-		FROM gateway_model_ledger WHERE project_id=$1 AND currency=$2 AND reserved_at >= $3 AND reserved_at < $4
-		AND state <> 'released'`, project, currency, start, end, amount, b.Limit).Scan(&fits)
+	err := op.row(`SELECT COALESCE(sum(estimated_micros+held_micros),0)+$5::numeric <= $6::numeric
+		FROM gateway_cost_budget_exposure WHERE project_id=$1 AND currency=$2 AND reserved_at >= $3 AND reserved_at < $4`,
+		project, currency, start, end, amount, b.Limit).Scan(&fits)
 	if err == nil && !fits {
 		return errCostBudget
 	}
@@ -246,7 +246,10 @@ func (op *operation) costPriceUsable(project, model string, version int64, route
 	}
 	var violation bool
 	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_ledger WHERE project_id=$1 AND model_id=$2 AND model_version=$3
-		AND model_route=$4 AND route_key=$5 AND reason_code IN ('usage_out_of_bounds','usage_invalid'))`,
+		AND model_route=$4 AND route_key=$5 AND reason_code IN ('usage_out_of_bounds','usage_invalid'))
+		OR ($4='gateway' AND $5='primary' AND EXISTS (SELECT 1 FROM gateway_rudy_sandbox_runs r
+			JOIN gateway_rudy_sandbox_calls c ON c.run_id=r.id WHERE r.project_id=$1 AND r.model_id=$2 AND r.model_version=$3
+			AND c.reason_code IN ('usage_out_of_bounds','usage_invalid')))`,
 		project, model, version, route, routeKey).Scan(&violation)
 	if err == nil && violation {
 		return b, errCostRoute

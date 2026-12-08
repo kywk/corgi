@@ -732,6 +732,10 @@ func claimTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if dedicatedRudySandboxWorker(node) {
+		op.event.Action = ""
+		return respond(204, nil), nil
+	}
 	worker, err := op.claimSlot(node, body.WorkerPool, body.WorkerSlot)
 	if err != nil {
 		return reply{}, err
