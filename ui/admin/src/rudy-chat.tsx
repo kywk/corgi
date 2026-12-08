@@ -7,6 +7,8 @@ import { adminHref } from './routes';
 import { rudyChatAPI, rudyChatRequestKey } from './rudy-chat-api';
 import type { RudyChatContext, RudyChatGuidance, RudyChatRequest, RudyChatTurn } from './rudy-chat-api';
 import type { RudyPageContext } from './rudy-context';
+import { rudyHistoryAPI } from './rudy-history-api';
+import type { RudyEvidenceRef } from './rudy-history-api';
 import type { WorkbenchScope } from './workbench-auth';
 import './rudy-chat.css';
 
@@ -44,16 +46,24 @@ function pageReference(page: string, scope: WorkbenchScope, source: RudyPageCont
   return { page, provider_id: source.providerId, model_id: source.modelId };
 }
 
-export function RudyChatPanel({ request, scope, page, source, canReadTasks, conversationId, onTurn }: {
+function historyEvidence(context: RudyChatContext, project?: string): RudyEvidenceRef | undefined {
+  if (context.task_id) return { kind: 'task', project_id: project, work_id: context.task_id, attempt_id: context.attempt_id };
+  if (context.sandbox_run_id && project) return { kind: 'sandbox', project_id: project, work_id: context.sandbox_run_id };
+  if (context.provider_id && context.model_id) return { kind: 'model', project_id: project, provider_id: context.provider_id, model_id: context.model_id };
+}
+
+export function RudyChatPanel({ request, scope, page, source, canReadTasks, conversationId, saveHistory = false, onTurn }: {
   request: AdminRequest; scope: WorkbenchScope; page: string; source: RudyPageContext; canReadTasks: boolean;
-  conversationId?: string; onTurn?: (turn: RudyChatTurn) => void;
+  conversationId?: string; saveHistory?: boolean; onTurn?: (turn: RudyChatTurn) => void;
 }) {
   const heading = useId();
   const api = useMemo(() => rudyChatAPI(request), [request]);
   const workspace = scope.workspace_id;
   const project = scope.project_id;
-  const read = useCallback((signal: AbortSignal) => api.read({ workspace_id: workspace, project_id: project }, conversationId, signal),
-    [api, workspace, project, conversationId]);
+  const [createdConversation, setCreatedConversation] = useState<string>();
+  const currentConversation = conversationId ?? createdConversation;
+  const read = useCallback((signal: AbortSignal) => api.read({ workspace_id: workspace, project_id: project }, currentConversation, signal),
+    [api, workspace, project, currentConversation]);
   const resource = useAdminRead(read, 2500);
   const action = useAdminAction();
   const pending = useRef<{ key: string; body: RudyChatRequest } | undefined>(undefined);
@@ -76,6 +86,15 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
       const controller = new AbortController();
       inFlight.current = controller;
       try {
+        const workspaceID = intent.body.scope.workspace_id;
+        if (saveHistory && workspaceID && !intent.body.conversation_id) {
+          const history = rudyHistoryAPI(request, workspaceID);
+          const evidence = historyEvidence(intent.body.context, intent.body.scope.project_id);
+          const created = await history.create(evidence, controller.signal);
+          if (controller.signal.aborted) return;
+          intent.body.conversation_id = created.conversation_id;
+          setCreatedConversation(created.conversation_id);
+        }
         const turn = await api.ask(intent.body, intent.key, controller.signal);
         if (controller.signal.aborted) return;
         if (state) resource.replace({ ...state, latest_turn: turn });
@@ -110,7 +129,7 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
           send(retryIntent);
           return;
         }
-        const intent = { key: rudyChatRequestKey(), body: { scope, context, question: content, conversation_id: conversationId,
+        const intent = { key: rudyChatRequestKey(), body: { scope, context, question: content, conversation_id: currentConversation,
           hard_limit_tokens: state.plan.hard_limit_tokens, accept_unknown_usage: acceptUnknown } };
         pending.current = intent;
         send(intent);

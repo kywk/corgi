@@ -5,9 +5,9 @@
 1. 在試跑結果、模型或任務頁開啟 Rudy，確認來源頁及作用範圍。
 2. 核對平台客服配額、預估用量與硬上限，輸入問題後送出。
 3. 查看原工作結果、客服解說及用量。在「Gateway 引用與客服選路」核對設定版本與實際客服模型。模型皆不可用時，依固定導引前往設定或請管理者協助。
-4. 重新開啟 Rudy 會取回最新工作。API 客戶端保留原冪等鍵與請求，或依 `work_id` 查詢結果。
+4. Workspace 的首次提問會建立私人對話。重新開啟 Rudy 後選「開啟私人歷程」，可重讀或續問原對話。附有工作證據的對話可先預覽再分享交接。 [診斷交接範例](../rudy-history/README.md)
 
-以下在 Workspace `example-team` 的 Project `example-project` 詢問已授權的任務。範例中的硬上限為兩個已設定的客服模型，實際送出時以 `GET /v1/admin/workbench/rudy/chat?workspace_id=example-team&project_id=example-project` 回傳的 `plan.hard_limit_tokens` 為準。
+以下在 Workspace `example-team` 的 Project `example-project` 詢問已授權的任務。先由私人歷程 API 取得 `conversation_id` 並取代示意值。範例中的硬上限為兩個已設定的客服模型，實際送出時以 `GET /v1/admin/workbench/rudy/chat?workspace_id=example-team&project_id=example-project` 回傳的 `plan.hard_limit_tokens` 為準。 [建立會話範例](../rudy-history/README.md#http-範例)
 
 ```http
 POST /v1/admin/workbench/rudy/chat/turns
@@ -18,6 +18,7 @@ Idempotency-Key: example-support-question
   "scope": {"workspace_id": "example-team", "project_id": "example-project"},
   "context": {"page": "tasks", "task_id": "example-task"},
   "question": "這筆任務在哪個階段被阻擋？",
+  "conversation_id": "example-conversation",
   "hard_limit_tokens": 8704
 }
 ```

@@ -78,14 +78,14 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 	} else if q.Has("attempt_id") || !ref.valid() {
 		return reply{}, invalid("Provide one Provider and model pair")
 	}
-	if _, err := op.authorizeWorkbench(rudyDiagnoseModel, scope); err != nil {
-		return reply{}, err
-	}
 	result, err := op.readRudyModelDiagnosis(scope, ref, taskID, attemptID)
 	return respond(http.StatusOK, result), err
 }
 
 func (op *operation) readRudyModelDiagnosis(scope workbenchScope, ref ProviderModelRef, taskID, attemptID string) (rudyModelDiagnosis, error) {
+	if _, err := op.authorizeWorkbench(rudyDiagnoseModel, scope); err != nil {
+		return rudyModelDiagnosis{}, err
+	}
 	result := rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
 	var alias string
 	var err error

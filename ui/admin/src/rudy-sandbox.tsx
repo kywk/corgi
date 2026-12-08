@@ -83,7 +83,7 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
             {statuses[run.status]}
           </StatusBadge>{run.reason_code ? ` ${reasons[run.reason_code] ?? run.reason_code}` : ''}</> : null}
         </p>
-        {source && run?.evidence !== 'passed' ? <div><RudyEntry source={source} /></div> : null}
+        {source ? <div><RudyEntry label={run?.evidence === 'passed' ? '用 Rudy 交接試跑' : '用 Rudy 排錯與交接'} source={source} /></div> : null}
         {run ? <SandboxRunDetail run={run} /> : null}
         {start.error ? <Notice message={start.error} /> : null}
         {canStart ? <div className="ag-actions"><Button variant="primary" disabled={start.busy || Boolean(selected.failure)} onClick={() => {

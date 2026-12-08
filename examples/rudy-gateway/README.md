@@ -19,3 +19,5 @@ Idempotency-Key: example-first-probe
 ```
 
 此範例用專用資料庫、測試 IdP 與本機上游服務重播。執行方式見 [Rudy 整合驗收](../../integration/README.md#rudy-首次接入)。
+
+從實測明細開啟 Rudy，即可選 Workspace、預覽摘要並轉交該筆證據。 [診斷交接範例](../rudy-history/README.md)

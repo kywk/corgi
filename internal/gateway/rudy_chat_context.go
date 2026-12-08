@@ -160,31 +160,7 @@ func (op *operation) rudyChatVerificationEvidence(scope workbenchScope, id strin
 }
 
 func (op *operation) rudyChatSandboxEvidence(scope workbenchScope, id string) (*rudyChatTargetEvidence, error) {
-	if scope.WorkspaceID == "" {
-		return nil, errNotFound
-	}
-	var legacy Scope
-	err := op.row(`SELECT s.project_id,s.workspace_id FROM gateway_rudy_sandbox_runs s WHERE s.id=$1
-		AND EXISTS (SELECT 1 FROM gateway_workbench_scope_mappings m WHERE m.legacy_project_id=s.project_id
-		  AND m.legacy_workspace_id=s.workspace_id AND m.workspace_id=$2 AND ($3='' OR m.project_id=$3))`,
-		id, scope.WorkspaceID, scope.ProjectID).Scan(&legacy.ProjectID, &legacy.WorkspaceID)
-	if err != nil {
-		return nil, missing(err)
-	}
-	// Apply the same whole-library and exact run grants as the Sandbox read route.
-	reader := *op
-	reader.gate, reader.workbenchAccess = adminScopeRead, workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
-	reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, legacy.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := reader.agentResourceGrant(legacy.ProjectID); err != nil {
-		return nil, err
-	}
-	if err := reader.authorize(legacy); err != nil {
-		return nil, err
-	}
-	run, err := scanRudySandboxRun(op.row(`SELECT `+rudySandboxRunFields+` FROM gateway_rudy_sandbox_runs WHERE id=$1`, id), false)
+	run, err := op.readRudySandboxEvidence(scope, id)
 	if err != nil {
 		return nil, err
 	}

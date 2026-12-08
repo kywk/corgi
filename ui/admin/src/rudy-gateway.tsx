@@ -225,7 +225,10 @@ function RudyWork({ api, id }: { api: GatewayAPI; id: string }) {
   return <Panel title="指定模型實測結果">
     <p><a href={adminHref('rudy')}>返回 Gateway 接入</a></p>
     <ReadFeedback resource={resource} label="實測結果" />
-    {resource.data ? <VerificationReceipt work={resource.data} /> : null}
+    {resource.data ? <>
+      <VerificationReceipt work={resource.data} />
+      {resource.data.status !== 'failed' ? <RudyEntry label="用 Rudy 交接實測" source={source} /> : null}
+    </> : null}
   </Panel>;
 }
 

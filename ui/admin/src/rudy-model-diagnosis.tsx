@@ -7,6 +7,8 @@ import { DateTime, field, identifier, TextField, useAdminRead } from './componen
 import { RudyChatPanel } from './rudy-chat';
 import { Rudy } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
+import { RudyHistory, SaveRudyEvidence } from './rudy-history';
+import type { RudyEvidenceRef } from './rudy-history-api';
 import { workbenchHref } from './workbench-auth';
 import type { WorkbenchScope, WorkbenchWorkspace } from './workbench-auth';
 import type { ProviderModelRef } from './workbench-api';
@@ -28,7 +30,6 @@ const blockers: Record<string, [string, string]> = {
 };
 
 type RudyQuery = ProviderModelRef | { task_id: string; attempt_id?: string };
-type ScopedWorkspace = Pick<WorkbenchWorkspace, 'id' | 'project_ids'>;
 
 export interface Diagnosis {
   scope: Required<Pick<WorkbenchScope, 'workspace_id'>> & WorkbenchScope;
@@ -70,13 +71,14 @@ export interface Diagnosis {
   };
 }
 
-export function RudyAssistant({ request, workspaces, scope, address, page, pageId, allowGlobalChat, scopeForLegacy, source, canReadTasks, children }: {
-  request: AdminRequest; workspaces: ScopedWorkspace[]; scope: WorkbenchScope; address: string; page: string;
-  pageId: string; allowGlobalChat: boolean; scopeForLegacy: (scope: AdminScope) => WorkbenchScope | undefined;
-  source?: RudyPageContext; canReadTasks: (scope: WorkbenchScope) => boolean; children: ReactNode;
+export function RudyAssistant({ request, workspaces, scope, address, page, pageId, allowGlobalChat, source, scopeForLegacy, canReadTasks, canUseHistory, children }: {
+  request: AdminRequest; workspaces: WorkbenchWorkspace[]; scope: WorkbenchScope; address: string; page: string;
+  pageId: string; allowGlobalChat: boolean;
+  scopeForLegacy: (scope: AdminScope) => WorkbenchScope | undefined;
+  source?: RudyPageContext; canReadTasks: (scope: WorkbenchScope) => boolean; canUseHistory: boolean; children: ReactNode;
 }) {
   const current = useRef<RudyPageContext | undefined>(undefined);
-  const [opening, setOpening] = useState<{ address: string; scope: WorkbenchScope; source: RudyPageContext }>();
+  const [opening, setOpening] = useState<{ address: string; scope: WorkbenchScope; source: RudyPageContext; message?: string }>();
   if (opening && opening.address !== address) setOpening(undefined);
   const register = useCallback((context: RudyPageContext) => {
     current.current = context;
@@ -86,6 +88,10 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
   function open(explicit?: RudyPageContext) {
     const context = explicit ?? current.current ?? source ?? {};
     const mapped = context.legacyScope ? scopeForLegacy(context.legacyScope) : undefined;
+    if (context.legacyScope && !mapped) {
+      setOpening({ address, scope, source: {}, message: '目前沒有這筆工作可用的 Workspace 對應。' });
+      return;
+    }
     const candidate = context.scope?.workspace_id ? context.scope : mapped ?? scope;
     const workspace = workspaces.find(item => item.id === candidate.workspace_id);
     if (candidate.workspace_id && (!workspace || candidate.project_id && !workspace.project_ids.includes(candidate.project_id) ||
@@ -95,21 +101,21 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
       setOpening({ address, scope: currentScope, source: {} });
       return;
     }
-    setOpening({ address, scope: candidate, source: context.legacyScope && !mapped ? {} : context });
+    setOpening({ address, scope: candidate, source: context });
   }
 
   return <Rudy.Provider value={{ open, register }}>
     {children}
     {opening?.address === address ? <RudyDialog request={request} workspaces={workspaces} fixed={opening.scope} page={page}
-      pageId={pageId} allowGlobalChat={allowGlobalChat} source={opening.source}
-      canReadTasks={canReadTasks} onClose={() => setOpening(undefined)} /> : null}
+      pageId={pageId} allowGlobalChat={allowGlobalChat} source={opening.source} canReadTasks={canReadTasks} canUseHistory={canUseHistory} message={opening.message}
+      onClose={() => setOpening(undefined)} /> : null}
   </Rudy.Provider>;
 }
 
-function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat, source, canReadTasks, onClose }: {
-  request: AdminRequest; workspaces: ScopedWorkspace[]; fixed: WorkbenchScope; page: string; source: RudyPageContext;
+function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat, source, canReadTasks, canUseHistory, message, onClose }: {
+  request: AdminRequest; workspaces: WorkbenchWorkspace[]; fixed: WorkbenchScope; page: string; source: RudyPageContext;
   pageId: string; allowGlobalChat: boolean;
-  canReadTasks: (scope: WorkbenchScope) => boolean; onClose: () => void;
+  canReadTasks: (scope: WorkbenchScope) => boolean; canUseHistory: boolean; message?: string; onClose: () => void;
 }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -130,6 +136,7 @@ function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat,
   };
 
   return <dialog className="ag-ui rudy-panel" aria-labelledby={title} ref={dialog} onCancel={event => {
+    if (event.target !== event.currentTarget) return;
     event.preventDefault();
     dismiss();
   }} onClick={event => {
@@ -165,16 +172,44 @@ function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat,
           {workspace.project_ids.map(id => <option value={id} key={id}>{id}</option>)}
         </select>}</Field> : null}
       </div> : null}
-      {workspace || globalChat ? <RudyChatPanel key={JSON.stringify(scope)} request={request}
-        scope={scope} page={pageId} source={source} canReadTasks={canReadTasks(scope)} /> : null}
-      {workspace ? <RudyForm key={JSON.stringify(scope)} request={request} workspace={workspace.id} project={scope.project_id}
-        canReadTasks={canReadTasks(scope)} source={source} /> : !workspaces.length ? <p>目前沒有可診斷的 Workspace。</p> : null}
+      {message ? <Notice message={message} /> : null}
+      {workspace ? <RudyWorkspace key={JSON.stringify(scope)} request={request} workspace={workspace.id} project={scope.project_id}
+        page={pageId} canReadTasks={canReadTasks(scope)} canUseHistory={canUseHistory} source={source} /> :
+        globalChat ? <RudyChatPanel request={request} scope={scope} page={pageId} source={source} canReadTasks={canReadTasks(scope)} /> :
+          !workspaces.length ? <p>目前沒有可診斷的 Workspace。</p> : null}
     </div>
   </dialog>;
 }
 
-function RudyForm({ request, workspace, project, source, canReadTasks }: {
+function RudyWorkspace({ request, workspace, project, page, source, canReadTasks, canUseHistory }: {
+  request: AdminRequest; workspace: string; project?: string; page: string; source: RudyPageContext; canReadTasks: boolean; canUseHistory: boolean;
+}) {
+  const [showHistory, setShowHistory] = useState(false);
+  const [conversationID, setConversationID] = useState<string>();
+  const visitHistory = (id: string) => { setConversationID(id); setShowHistory(true); };
+  const evidence: RudyEvidenceRef | undefined = source.sandboxRunId && project
+    ? { kind: 'sandbox', project_id: project, work_id: source.sandboxRunId }
+    : source.verificationWorkId ? { kind: 'gateway', work_id: source.verificationWorkId } : undefined;
+
+  return <>
+    {canUseHistory ? <div className="ag-actions"><Button onClick={() => setShowHistory(value => !value)}>
+      {showHistory ? '返回 Rudy' : '開啟私人歷程'}
+    </Button></div> : null}
+    {showHistory && canUseHistory ? <RudyHistory request={request} workspace={workspace} conversationID={conversationID}
+      onConversationChange={setConversationID} /> : <>
+      {evidence && canUseHistory ? <SaveRudyEvidence request={request} workspace={workspace} evidence={evidence} onSaved={visitHistory} /> : null}
+      <RudyChatPanel key={conversationID ?? 'new'} request={request} scope={{ workspace_id: workspace, project_id: project }}
+        page={page} source={source} canReadTasks={canReadTasks} conversationId={conversationID} saveHistory={canUseHistory}
+        onTurn={turn => { if (turn.conversation_id) setConversationID(turn.conversation_id); }} />
+      <RudyForm request={request} workspace={workspace} project={project} source={source} canReadTasks={canReadTasks}
+        onSaved={canUseHistory ? visitHistory : undefined} />
+    </>}
+  </>;
+}
+
+function RudyForm({ request, workspace, project, source, canReadTasks, onSaved }: {
   request: AdminRequest; workspace: string; project?: string; source: RudyPageContext; canReadTasks: boolean;
+  onSaved?: (conversationID: string) => void;
 }) {
   const [mode, setMode] = useState(canReadTasks && source.taskId ? 'task' : 'model');
   const [query, setQuery] = useState<RudyQuery | undefined>(() => {
@@ -218,7 +253,12 @@ function RudyForm({ request, workspace, project, source, canReadTasks }: {
     {result.loading ? <progress aria-label="正在查詢模型阻擋" /> : null}
     {result.error ? <Notice message={result.failure instanceof AdminError && [403, 404].includes(result.failure.status)
       ? '目前範圍無法取得這筆診斷。請核對識別碼及存取權。' : result.error} retry={result.reload} /> : null}
-    {result.data && !result.error && !result.loading ? <RudyResult diagnosis={result.data} /> : null}
+    {result.data && !result.error && !result.loading ? <>
+      <RudyResult diagnosis={result.data} />
+      {onSaved && query ? <SaveRudyEvidence key={JSON.stringify(query)} request={request} workspace={workspace} onSaved={onSaved}
+        evidence={'task_id' in query ? { kind: 'task', project_id: result.data.scope.project_id, work_id: query.task_id, attempt_id: query.attempt_id } :
+          { kind: 'model', project_id: project, provider_id: query.provider_id, model_id: query.model_id }} /> : null}
+    </> : null}
   </>;
 }
 

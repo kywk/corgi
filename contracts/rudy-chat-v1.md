@@ -38,7 +38,8 @@
 
 ## 私人對話接線
 
-- 前台在 `ui/admin/src/rudy-chat-api.ts` 匯出 `RudyChatRequest`、`RudyChatTurn` 和 `rudyChatAPI`。`ui/admin/src/rudy-chat.tsx` 匯出 `RudyChatPanel`。將 Workspace conversations API 選出的 ID 傳給 `conversationId`，並用作用範圍及同一個 ID 作為掛載 `key`。結果含 `conversation_id` 和穩定的 `work_id`。
+- 工作台送出 Workspace 的第一則問題前會建立私人對話。有可查證的頁面引用時會一併連結工作證據。重開私人歷程選取對話後，可沿用同一 ID 繼續提問。全平台客服沿用全平台工作紀錄。 [私人歷程契約](rudy-history-v1.md)
+- `rudy-chat-api.ts` 匯出 `RudyChatRequest`、`RudyChatTurn` 和 `rudyChatAPI`。`RudyChatPanel` 接受選定的 `conversationId`。前端以 Workspace／Project 與會話 ID 重建元件，回應帶 `conversation_id` 及穩定的 `work_id`。 [客服面板](../ui/admin/src/rudy-chat.tsx)
 - `internal/gateway/rudy_chat_store.go` 的 `rudyChatHistory` 介面接受 `requireRudyConversation(workspaceID, conversationID string) error` 與 `appendRudyExchange(workspaceID, conversationID, workID, question, answer string) (bool, error)`。啟用歷程後，Gateway 在預留前驗證擁有權，結算交易中附加真正的問答或固定導引。無歷程接線時，帶 `conversation_id` 的請求回 `409 rudy_conversation_unavailable`。
 - 對話刪除交易呼叫 `deleteRudyChatContent(workspaceID, conversationID string) error` 清除該使用者的重播密文。`gateway_rudy_chat_turns` 保存收據和冪等紀錄，`gateway_audit` 保存客服派送、完成及具名設定事件。問答文字存放於私人資料。原本已刪除的工作會回 `404`，晚到結果仍可結算正式收據及稽核。
 

@@ -1,0 +1,72 @@
+.rudy-session-history, .rudy-evidence, .rudy-handoff-share, .rudy-handoff-preview {
+  display: grid;
+  gap: 12px;
+}
+
+.rudy-session-history, .rudy-handoff-share {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 12px;
+}
+
+.rudy-handoff-preview { scroll-margin-block: 80px 16px; }
+
+.rudy-session-history h3, .rudy-session-history h4,
+.rudy-session-history p, .rudy-evidence p, .rudy-evidence ul {
+  margin-block: 0;
+}
+
+.rudy-announcement:empty { position: absolute; clip-path: inset(50%); }
+
+.rudy-conversations, .rudy-exchanges {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rudy-conversations li, .rudy-exchanges li { border-block-end: 1px solid var(--line); }
+
+.rudy-session-history .rudy-conversation {
+  display: grid;
+  justify-content: start;
+  inline-size: 100%;
+  padding: 8px 12px;
+  text-align: start;
+}
+
+.rudy-conversation span, .rudy-exchanges small { color: var(--muted); font-size: .875rem; }
+.rudy-exchanges li { padding-block: 12px; }
+.rudy-exchanges dl { margin: 0 0 8px; }
+.rudy-exchanges dt, .rudy-evidence-label { font-size: .875rem; font-weight: 700; }
+.rudy-exchanges dd { margin: 0 0 8px; white-space: pre-wrap; }
+.rudy-evidence ul { padding-inline-start: 1.25rem; }
+.rudy-evidence-label + dl, .rudy-evidence-label + ul, .rudy-evidence-label + p { margin-block-start: 4px; }
+
+.rudy-conversation-evidence summary {
+  min-block-size: 28px;
+  color: var(--blue);
+  cursor: pointer;
+}
+
+.rudy-conversation-evidence[open] > summary { margin-block-end: 8px; }
+.rudy-shared-handoff h1, .rudy-delete-dialog h1 { margin: 0; font-size: 1.25rem; }
+.rudy-shared-handoff .ag-hint { margin: 0; }
+
+.rudy-delete-dialog {
+  max-inline-size: min(26rem, calc(100% - 32px));
+  max-block-size: calc(100% - 32px);
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  background: var(--surface);
+  font: 1rem/1.5 var(--font-sans);
+}
+
+.rudy-delete-dialog::backdrop { background: #142f4038; }
+.rudy-delete-dialog:modal, .rudy-shared-handoff:modal { overscroll-behavior: contain; }
+.rudy-delete-dialog::backdrop, .rudy-shared-handoff::backdrop { overflow: hidden; overscroll-behavior: contain; }
+
+@media (pointer: coarse) {
+  .rudy-conversation-evidence summary, .rudy-delete-dialog .button { min-block-size: 44px; }
+}
