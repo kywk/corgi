@@ -82,12 +82,13 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 	return respond(http.StatusOK, result), err
 }
 
-func (op *operation) readRudyModelDiagnosis(scope workbenchScope, ref ProviderModelRef, taskID, attemptID string) (result rudyModelDiagnosis, err error) {
+func (op *operation) readRudyModelDiagnosis(scope workbenchScope, ref ProviderModelRef, taskID, attemptID string) (rudyModelDiagnosis, error) {
 	if _, err := op.authorizeWorkbench(rudyDiagnoseModel, scope); err != nil {
-		return result, err
+		return rudyModelDiagnosis{}, err
 	}
-	result = rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
+	result := rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
 	var alias string
+	var err error
 	if taskID != "" {
 		if _, err := op.authorizeWorkbench(workbenchSettingsRead, scope); err != nil {
 			return result, err

@@ -53,7 +53,8 @@ export function rudyHistoryAPI(request: AdminRequest, workspace: string) {
   return {
     list: (before?: string, signal?: AbortSignal) => request<{ conversations: RudyConversation[]; next_before?: string }>(
       `${conversations}${before ? `?before=${encodeURIComponent(before)}` : ''}`, { signal }),
-    create: (evidence?: RudyEvidenceRef) => request<RudyConversation>(conversations, json('POST', { evidence })),
+    create: (evidence?: RudyEvidenceRef, signal?: AbortSignal) => request<RudyConversation>(conversations,
+      { ...json('POST', { evidence }), signal }),
     get: (id: string, signal?: AbortSignal) => request<RudyConversationDetail>(conversation(id), { signal }),
     remove: (id: string) => request<void>(conversation(id), { method: 'DELETE' }),
     evidence: (id: string, signal?: AbortSignal) => request<RudyEvidenceSummary>(`${conversation(id)}/evidence`, { signal }),

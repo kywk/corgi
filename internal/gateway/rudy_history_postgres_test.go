@@ -315,7 +315,7 @@ func TestPostgresRudyHistorySandbox(t *testing.T) {
 	}
 }
 
-func TestPostgresRudyHistoryBrowser(t *testing.T) {
+func TestPostgresRudyChatHistoryBrowser(t *testing.T) {
 	python := os.Getenv("GATEWAY_RUDY_HISTORY_PLAYWRIGHT")
 	if python == "" {
 		t.Skip("set GATEWAY_RUDY_HISTORY_PLAYWRIGHT to a Python executable with Playwright")
@@ -324,14 +324,24 @@ func TestPostgresRudyHistoryBrowser(t *testing.T) {
 		t.Fatal("build the Admin UI before running the browser acceptance")
 	}
 	f := newRudyHistoryFixture(t, http.FileServer(http.Dir("../../ui/admin/dist")))
-	owner, peer, low := f.login(t, "rudy-reader"), f.login(t, rudyHistoryPeer), f.login(t, "rudy-ai")
-	c := historyConversation(t, f, owner, rudyNotesHistory, nil)
-	historyAppend(t, f, owner, c.ID, rudyPrivateAnswer, true)
+	admin := rudyChatFixtureAdmin(f)
+	upstream := &rudyChatFixtureProvider{}
+	const provider = "browser-history-support"
+	rudyChatRegisterProvider(f.fixture, provider, chatFixtureEndpoint(t, upstream))
+	settings := rudyChatAdminPath + "/settings"
+	check := unpack[rudyChatModelCheck](t, chatWant(f.fixture, admin, 201, "POST", settings+"/verifications", "verify-browser-history", map[string]any{
+		"provider_id": provider, "model_id": chatFixtureModel, "hard_limit_tokens": rudyVerificationLimit,
+	}))
+	chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "confirmed": true,
+		"routes": []rudyChatRoute{{ProviderModelRef: check.ProviderModelRef, VerificationWorkID: check.ID, DataPolicy: rudyChatWorkspace}},
+	})
+	f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/"+provider, testAdmin, "", map[string]bool{"enabled": true})
+	peer, low := f.login(t, rudyHistoryPeer), f.login(t, "rudy-ai")
 	endpoint, err := url.Parse(f.base + "/v1/admin/session")
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := map[string]string{}
+	tokens := map[string]string{"answer": chatFixtureAnswer}
 	for name, client := range map[string]*http.Client{"peer": peer, "limited": low} {
 		for _, cookie := range client.Jar.Cookies(endpoint) {
 			if cookie.Name == adminCookie {
@@ -355,5 +365,8 @@ func TestPostgresRudyHistoryBrowser(t *testing.T) {
 		t.Fatalf("Playwright: %v\n%s", err, output)
 	} else {
 		t.Log(string(output))
+	}
+	if upstream.chats.Load() != 2 {
+		t.Fatal("the two browser questions should dispatch exactly two model calls")
 	}
 }

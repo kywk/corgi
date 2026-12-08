@@ -44,6 +44,25 @@ go test -count=1 ./internal/gateway -run '^TestPostgresRudyGatewayBrowser$'
 ```
 
 瀏覽器測試以 390px 窄螢幕完成 OIDC 登入、空草稿、憑證設定、探索、逾時後重新載入原工作、確認重試與具名啟用。API 測試另覆蓋越權、以其他模型回應、硬上限、配額不足、並行重送、端點及憑證變更和稽核。各案例使用測試 schema、合成憑證與本機上游。正式 IdP、實際 Gateway 供應商及供應商帳單由部署環境驗收。
+## Rudy 線上客服與備援
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。HTTP 驗收會建立獨立 schema、測試 IdP 與 OpenAI 相容替身，檢查原受測模型逾時、客服備援的實際回覆、備援前撤回 Workspace grant、跨範圍與擁有權拒絕、重送、配額硬上限、憑證輪替及私人本文清除後的正式稽核。[客服契約](../contracts/rudy-chat-v1.md) · [操作範例](../examples/rudy-chat/README.md)
+
+```sh
+go test -count=1 ./contracts -run '^TestOpenAPIV1MatchesRoutes$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyChat$'
+```
+
+瀏覽器驗收先在 `ui` 執行 `npm ci`、`npm run build:ui` 與 `npm run build -w @agent-gateway/admin`。設定已安裝 Playwright 的 Python，並以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向可用的 Chromium。可選擇將 `GATEWAY_RUDY_CHAT_SCREENSHOTS` 設為已建立的暫存目錄。
+
+```sh
+GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist" \
+  GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./internal/gateway -run '^TestPostgresRudyChatBrowser$'
+```
+
+瀏覽器核對登入、固定導引、客服順序、原實測失敗、客服用量、重新整理及 Workspace 切換。對應環境變數未配置時，PostgreSQL 或瀏覽器案例會標記略過。
+
 ## RUDY-03 首版草稿試跑
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL 後，執行下列測試。Fixture 建立首版純文字草稿、具名帳號、兩個測試 Worker 與本機合成模型端點。測試以實際 Gateway HTTP 和 Worker runtime 核對 A 離線及忙碌時的阻擋、跨範圍拒絕、Project 共用硬上限、領件與模型回應遺失後重送、逐項斷言、逾時回收及晚到回報。 [Rudy Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md)
@@ -122,16 +141,18 @@ go test ./contracts -run '^TestOpenAPIV1MatchesRoutes$' -count=1
 go test -race ./internal/gateway -run '^TestPostgresRudyHistory(Handoff|GatewayAudit|Sandbox)$' -count=1 -v
 ```
 
-瀏覽器驗收在建置正式管理台後執行。設定 `GATEWAY_RUDY_HISTORY_PLAYWRIGHT` 指向已安裝 Playwright 的 Python。可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium，並用 `GATEWAY_RUDY_HISTORY_SCREENSHOTS` 指定暫存截圖目錄。測試使用 OIDC fixture 登入、讀取保存的問答、預覽、產生連結、以兩種讀權重開，並核對手機版與鍵盤刪除操作。
+客服與歷程跨票驗收會向 OpenAI 相容 fixture 送出問題，核對真正回應寫入選定的會話。刪除時同步清除歷程與客服重播密文，晚到的結果仍會完成收據與具名稽核。瀏覽器透過 OIDC fixture 登入，送出第一則問題、重新載入並續問原對話，再預覽摘要、用兩種讀權開啟交接、驗證手機版及鍵盤刪除。 [客服問答接線](../contracts/rudy-history-v1.md#客服問答接線)
+
+瀏覽器驗收在建置正式管理台後執行。設定 `GATEWAY_RUDY_HISTORY_PLAYWRIGHT` 指向已安裝 Playwright 的 Python，可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium，並用 `GATEWAY_RUDY_HISTORY_SCREENSHOTS` 指定暫存截圖目錄。
 
 ```sh
 npm ci --prefix ui
 npm run build:ui --prefix ui
 npm run build --prefix ui -w @agent-gateway/admin
-go test ./internal/gateway -run '^TestPostgresRudyHistoryBrowser$' -count=1 -v
+go test -race ./internal/gateway -run '^TestPostgresRudyChatHistory(Integration|Browser)$' -count=1 -v
 ```
 
-客服接線由 #5 送出實際問答。#8 的隔離案例以同一個服務接點寫入合成問答，驗證結算、重播及刪除的儲存契約。企業 IdP 撤權傳播及客服實際模型回應由合併後的環境驗收。 [客服問答接線](../contracts/rudy-history-v1.md#客服問答接線)
+企業 IdP 撤權傳播及正式客服模型回應由部署環境驗證。
 
 ## 驗收內容
 

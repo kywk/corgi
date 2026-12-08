@@ -1,4 +1,4 @@
-"""Exercise RUDY-06 against the built Workbench and PostgreSQL Gateway."""
+"""Exercise live Rudy chat, private history and handoff in the built Workbench."""
 
 import json
 import os
@@ -11,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 
 TASK_PAGE = "#tasks/rudy-task?workbench_workspace_id=ws-notes&workbench_project_id=pr-notes"
 PRIVATE_QUESTION = "私人提問 fixture private prompt"
-PRIVATE_ANSWER = "Rudy 實際回應 fixture private answer"
+FOLLOW_UP = "請核對接下來的操作。"
 
 
 def capture(page, dialog, name):
@@ -30,6 +30,15 @@ def open_rudy(page):
     rudy = page.get_by_role("dialog", name="Rudy 模型排錯")
     expect(rudy.get_by_role("heading", name="Rudy 模型排錯")).to_be_focused()
     return rudy
+
+
+def ask(panel, question, answer):
+    chat = panel.get_by_role("region", name="線上客服")
+    chat.get_by_label("詢問 Rudy").fill(question)
+    chat.get_by_role("button", name="送出問題").press("Enter")
+    receipt = chat.get_by_role("article", name="客服工作")
+    expect(receipt).to_contain_text(question)
+    expect(receipt).to_contain_text(answer)
 
 
 def delete_conversation(panel):
@@ -59,6 +68,9 @@ def receive(browser, base, link, token, width):
 def main():
     base = sys.argv[1]
     tokens = json.load(sys.stdin)
+    answer = tokens["answer"]
+    history = f"{base}/v1/admin/workbench/workspaces/ws-notes/rudy/conversations"
+    turns = f"{base}/v1/admin/workbench/rudy/chat/turns"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True)
         try:
@@ -71,20 +83,36 @@ def main():
             expect(owner.get_by_role("heading", name="任務明細", exact=True)).to_be_visible()
 
             panel = open_rudy(owner)
-            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
-            panel.get_by_role("button", name="Rudy 對話").click()
-            expect(panel.get_by_text(PRIVATE_QUESTION, exact=True)).to_be_visible()
-            expect(panel.get_by_text(PRIVATE_ANSWER, exact=True)).to_be_visible()
-            panel.get_by_role("button", name="返回模型排錯").click()
+            ask(panel, PRIVATE_QUESTION, answer)
+            conversations = owner.request.get(history).json()["conversations"]
+            assert len(conversations) == 1 and conversations[0]["has_evidence"], conversations
+            path = f"{history}/{conversations[0]['conversation_id']}"
+            first = owner.request.get(path).json()["exchanges"]
+            assert len(first) == 1 and first[0]["question"] == PRIVATE_QUESTION and first[0]["answer"] == answer
 
-            panel.get_by_role("button", name="儲存到私人歷程").click()
+            owner.reload()
+            panel = open_rudy(owner)
+            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
+            panel.get_by_role("button", name="附工作證據的對話").click()
+            expect(panel.get_by_text(PRIVATE_QUESTION, exact=True)).to_be_visible()
+            expect(panel.get_by_text(answer, exact=True)).to_be_visible()
+            panel.get_by_role("button", name="返回 Rudy").click()
+            receipt = panel.get_by_role("article", name="客服工作")
+            expect(receipt.get_by_text(first[0]["work_id"], exact=True)).to_be_visible()
+            ask(panel, FOLLOW_UP, answer)
+            exchanges = owner.request.get(path).json()["exchanges"]
+            assert [row["question"] for row in exchanges] == [PRIVATE_QUESTION, FOLLOW_UP], exchanges
+            assert len(owner.request.get(history).json()["conversations"]) == 1
+
+            panel.get_by_role("button", name="開啟私人歷程").press("Enter")
             panel.get_by_role("button", name="預覽交接摘要").press("Enter")
             preview = panel.get_by_role("region", name="交接摘要預覽")
             expect(preview.get_by_role("heading", name="交接摘要預覽")).to_be_focused()
             for title in ("目標", "已查項目", "已知結果", "待確認事項", "工作識別"):
                 expect(preview.get_by_text(title, exact=True)).to_be_visible()
             expect(preview.get_by_text("policy_revoked", exact=True)).to_be_visible()
-            expect(panel.get_by_text(PRIVATE_QUESTION, exact=True)).to_have_count(0)
+            expect(preview.get_by_text(PRIVATE_QUESTION, exact=True)).to_have_count(0)
+            expect(preview.get_by_text(answer, exact=True)).to_have_count(0)
             expect(panel.get_by_role("textbox", name="交接連結")).to_have_count(0)
             capture(owner, panel, "rudy-handoff-preview-1440")
             preview.get_by_role("button", name="取消預覽").click()
@@ -105,7 +133,8 @@ def main():
 
             peer, received = receive(browser, base, link, tokens["peer"], 1280)
             expect(received.get_by_text("policy_revoked", exact=True)).to_be_visible()
-            expect(received.get_by_text(PRIVATE_ANSWER, exact=True)).to_have_count(0)
+            expect(received.get_by_text(answer, exact=True)).to_have_count(0)
+            expect(received.get_by_text(PRIVATE_QUESTION, exact=True)).to_have_count(0)
             capture(peer, received, "rudy-handoff-received-1280")
             denied, restricted = receive(browser, base, link, tokens["limited"], 390)
             expect(restricted.get_by_text("目前無法讀取這筆交接證據。請確認連結及存取權。")).to_be_visible()
@@ -114,10 +143,10 @@ def main():
             denied.close()
 
             delete_conversation(panel)
-            panel.get_by_role("button", name="Rudy 對話").click()
-            expect(panel.get_by_text(PRIVATE_ANSWER, exact=True)).to_be_visible()
-            delete_conversation(panel)
             expect(panel.get_by_text("這個 Workspace 目前沒有私人對話。", exact=True)).to_be_visible()
+            assert owner.request.get(path).status == 404
+            for exchange in exchanges:
+                assert owner.request.get(f"{turns}/{exchange['work_id']}").status == 404
             peer.reload()
             expect(received.get_by_text("policy_revoked", exact=True)).to_be_visible()
             received.get_by_role("link", name="開啟原始紀錄").click()
@@ -137,7 +166,7 @@ def main():
             assert not errors, errors
         finally:
             browser.close()
-    print("RUDY-06 private history and handoff passed with OIDC and PostgreSQL")
+    print("Rudy live chat, private history and handoff passed with OIDC and PostgreSQL")
 
 
 if __name__ == "__main__":

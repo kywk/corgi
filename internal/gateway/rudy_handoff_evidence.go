@@ -152,9 +152,16 @@ func (s *rudyEvidenceSummary) addStatus(status, reason string) {
 }
 
 func (op *operation) readRudySandboxEvidence(scope workbenchScope, id string) (rudySandboxRun, error) {
-	legacy, err := op.workbenchLegacyScope(Scope{ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID})
+	if scope.WorkspaceID == "" {
+		return rudySandboxRun{}, errNotFound
+	}
+	var legacy Scope
+	err := op.row(`SELECT s.project_id,s.workspace_id FROM gateway_rudy_sandbox_runs s WHERE s.id=$1
+		AND EXISTS (SELECT 1 FROM gateway_workbench_scope_mappings m WHERE m.legacy_project_id=s.project_id
+		  AND m.legacy_workspace_id=s.workspace_id AND m.workspace_id=$2 AND ($3='' OR m.project_id=$3))`,
+		id, scope.WorkspaceID, scope.ProjectID).Scan(&legacy.ProjectID, &legacy.WorkspaceID)
 	if err != nil {
-		return rudySandboxRun{}, err
+		return rudySandboxRun{}, missing(err)
 	}
 	// Use the same whole-library grant and exact run scope as the Sandbox read
 	// route. Having access to Rudy in this Workspace alone grants neither.

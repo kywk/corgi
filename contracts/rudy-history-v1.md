@@ -30,6 +30,6 @@
 
 ## 客服問答接線
 
-- 前端使用 [rudy-history-api.ts](../ui/admin/src/rudy-history-api.ts) 的 `rudyHistoryAPI(request, workspace)`。先取 `create()` 回傳的 `conversation_id`，或使用 `RudyHistory` 的 `onConversationChange` 選定既有會話。在 [RudyWorkspace](../ui/admin/src/rudy-model-diagnosis.tsx) 用會話 ID 作客服面板的 `key` 並傳入 `conversationId`。客服回傳新 ID 時同步目前選取。
+- 前端以 `rudyHistoryAPI(request, workspace).create()` 為初次 Workspace 提問建立會話，並帶入可查證的頁面引用。使用者也可透過 `RudyHistory.onConversationChange` 選定既有會話。`RudyWorkspace` 以選定 ID 作客服面板的 `key` 並傳入 `conversationId`，客服回傳新的 ID 後同步選取。 [歷程 API](../ui/admin/src/rudy-history-api.ts) · [Rudy 面板](../ui/admin/src/rudy-model-diagnosis.tsx)
 - Gateway 在呼叫客服模型前，對已驗證的操作者呼叫 `requireRudyConversation(workspaceID, conversationID string) error`。取得正式回答後，於有當前身分的結算交易呼叫 `appendRudyExchange(workspaceID, conversationID, workID, question, answer string) (bool, error)`。同一會話的 `work_id` 冪等，保留最早成功寫入的問答。會話在途刪除或存取權已撤回時可回 `false, nil`，正式收據仍可結算。
 - 客服重播可用 `readRudyExchange(workspaceID, conversationID, workID string) (question, answer string, err error)`。刪除會話時，Gateway 在同一交易中呼叫客服服務提供的 `deleteRudyChatContent(workspaceID, conversationID string) error`，清除綁定的重播密文。 [歷程服務](../internal/gateway/rudy_history.go)

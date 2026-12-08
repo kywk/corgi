@@ -3,7 +3,7 @@ import { Button, Field, Notice, StatusBadge } from '@agent-gateway/ui';
 import type { AdminRequest } from './api';
 import type { ResourceDraft } from './agent-resources-api';
 import { DateTime, Panel, ReadFeedback, field, useAdminAction, useAdminRead } from './components';
-import { RudyEntry } from './rudy-context';
+import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { rudySandboxAPI } from './rudy-sandbox-api';
 import type { SandboxCase, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
 import './rudy-sandbox.css';
@@ -66,6 +66,10 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
   const heading = useRef<HTMLHeadingElement>(null);
   const start = useAdminAction();
   const run = selected.data;
+  const runWorkspace = run?.workspace_id;
+  const source = useMemo(() => runId && runWorkspace ? { sandboxRunId: runId, legacyScope: { project_id: project, workspace_id: runWorkspace } } : undefined,
+    [runId, project, runWorkspace]);
+  useRudyPageContext(source);
   const canStart = run?.status === 'prepared' && Boolean(actorId && actorId === run.requested_by && draft?.draft_version === run.draft.draft_version);
 
   useEffect(() => { heading.current?.focus(); }, [runId]);
@@ -79,11 +83,8 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
             {statuses[run.status]}
           </StatusBadge>{run.reason_code ? ` ${reasons[run.reason_code] ?? run.reason_code}` : ''}</> : null}
         </p>
-        {run ? <>
-          <SandboxRunDetail run={run} />
-          <div><RudyEntry label="用 Rudy 交接試跑" source={{ sandboxRunId: run.run_id,
-            legacyScope: { project_id: project, workspace_id: run.workspace_id } }} /></div>
-        </> : null}
+        {source ? <div><RudyEntry label={run?.evidence === 'passed' ? '用 Rudy 交接試跑' : '用 Rudy 排錯與交接'} source={source} /></div> : null}
+        {run ? <SandboxRunDetail run={run} /> : null}
         {start.error ? <Notice message={start.error} /> : null}
         {canStart ? <div className="ag-actions"><Button variant="primary" disabled={start.busy || Boolean(selected.failure)} onClick={() => {
           void start.run(async () => {

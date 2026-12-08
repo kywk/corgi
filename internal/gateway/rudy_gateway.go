@@ -368,6 +368,9 @@ func activateRudyGateway(op *operation) (reply, error) {
 		WHERE singleton`, work.ID, op.actor.Actor.ID, op.now); err != nil {
 		return reply{}, err
 	}
+	if err := op.seedRudyChatRoute(work); err != nil {
+		return reply{}, err
+	}
 	op.event.ResourceID, op.event.ReasonCode = draft.ProviderID+"/"+work.ModelID, "verified_first_gateway"
 	state, err := op.rudyGatewayState()
 	return respond(http.StatusOK, state), err
