@@ -25,100 +25,128 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
-## Rudy 首次接入
+## Rudy 正式三旅程
 
-在專用 PostgreSQL 設定 `GATEWAY_TEST_DATABASE_URL` 後從儲存庫根目錄執行。測試對真實 Gateway 呼叫公開 API，以上游 fixture 回報的模型 ID 與用量核對 RUDY-02、證據失效及配額。
+在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)
 
 ```sh
-go test -race -count=1 ./internal/gateway -run 'TestPostgresRudyGateway(FirstConnection|QuotaAndReplay)$'
-go test ./contracts
+npm --prefix ui ci
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
 ```
 
-先在 `ui` 執行 `npm ci`、`npm run build` 與 `npm run e2e:install`，再回到根目錄跑登入後瀏覽器驗收。也可使用已有 Playwright 的 Python 與相容的 Chromium。
+重跑入口使用 `ui/admin/dist`，預設使用 `ui/.venv/bin/python` 與 `ui/.venv/browsers` 內的瀏覽器。沿用既有安裝時，可將 `GATEWAY_TEST_BROWSER_PYTHON` 設為已安裝 Playwright 的 Python 絕對路徑，以 `PLAYWRIGHT_BROWSERS_PATH` 指向該安裝的瀏覽器目錄或以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定相容的 Chromium。若需要截圖，先建立暫存目錄，再按案例設定 `RUDY_BROWSER_SCREENSHOTS`、`GATEWAY_RUDY_CHAT_SCREENSHOTS` 或 `GATEWAY_RUDY_SANDBOX_SCREENSHOTS`。
 
 ```sh
-GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist" \
-GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
-PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
-go test -count=1 ./internal/gateway -run '^TestPostgresRudyGatewayBrowser$'
+./integration/rudy.sh all
+./integration/rudy.sh RUDY-01
+./integration/rudy.sh RUDY-02
+./integration/rudy.sh RUDY-03
 ```
 
-瀏覽器測試以 390px 窄螢幕完成 OIDC 登入、空草稿、憑證設定、探索、逾時後重新載入原工作、確認重試與具名啟用。API 測試另覆蓋越權、以其他模型回應、硬上限、配額不足、並行重送、端點及憑證變更和稽核。各案例使用測試 schema、合成憑證與本機上游。正式 IdP、實際 Gateway 供應商及供應商帳單由部署環境驗收。
-## Rudy 線上客服與備援
-
-設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。HTTP 驗收會建立獨立 schema、測試 IdP 與 OpenAI 相容替身，檢查原受測模型逾時、客服備援的實際回覆、備援前撤回 Workspace grant、跨範圍與擁有權拒絕、重送、配額硬上限、憑證輪替及私人本文清除後的正式稽核。[客服契約](../contracts/rudy-chat-v1.md) · [操作範例](../examples/rudy-chat/README.md)
+擇一執行 `all` 或指定旅程。驗收記錄保留候選提交、指令、各旅程的 `PASS`、`FAIL`、`SKIP` 與必要畫面。入口缺少資料庫設定、正式前台或 Playwright 時以 `2` 結束。直接用 `go test` 時，前置環境未配置可能造成測試略過。可獨立執行以下契約檢查。
 
 ```sh
-go test -count=1 ./contracts -run '^TestOpenAPIV1MatchesRoutes$'
-go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyChat$'
+go test -count=1 ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIReferences)$'
 ```
 
-瀏覽器驗收先在 `ui` 執行 `npm ci`、`npm run build:ui` 與 `npm run build -w @agent-gateway/admin`。設定已安裝 Playwright 的 Python，並以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向可用的 Chromium。可選擇將 `GATEWAY_RUDY_CHAT_SCREENSHOTS` 設為已建立的暫存目錄。
+### RUDY-01 模型排錯
+
+`TestPostgresRudyModelDiagnosis` 與 `TestPostgresRudyBrowser` 分別核對 Gateway 公開 HTTP 和正式工作台。上游已就緒但 Workspace 缺少 grant 時，具授權管理權的身分可前往設定，唯讀者的寫入遭拒。授權、撤權、停用與跨 Workspace／Project 查詢均以當下權限判定。瀏覽器核對 OIDC 登入、全站與頁內入口、原工作及引用、切換範圍、撤權後清除頁面、1440／1280／390px 及鍵盤操作。 [模型排錯契約](../contracts/rudy-model-diagnosis-v1.md) · [操作範例](../examples/rudy-model-diagnosis/README.md)
+
+### Rudy 首次接入
+
+RUDY-02 的 `TestPostgresRudyGatewayFirstConnection`、`TestPostgresRudyGatewayQuotaAndReplay`、`TestPostgresRudyGatewayBrowser` 從零客服模型重播草稿、憑證、探索、指定模型 A 逾時、重開原工作及具名確認啟用。核對回應模型識別、用量、硬上限、重送、連線版本及稽核，瀏覽器以 390px 檢查流程及密鑰未回顯。`TestPostgresRudyChat` 與 `TestPostgresRudyChatBrowser` 另以已配置的客服備援重播故障解說，核對原 A 工作仍為失敗，並檢查備援前重新驗權。 [接入契約](../contracts/rudy-gateway-v1.md) · [操作範例](../examples/rudy-gateway/README.md)
+
+入口也重播 Gateway、Harness 與 Skill 的草稿問答。 [草稿頁面引用驗收](#rudy-草稿頁面引用)
+
+### RUDY-03 首版草稿試跑
+
+`TestPostgresRudySandbox`、`TestPostgresRudySandboxTimeout` 與 `TestPostgresRudySandboxBrowser` 使用未發布的純文字 Skill、具名測試身分、兩個 Worker 和本機模型端點。瀏覽器從草稿預檢、確認費用、重開原網址及 390px 結果頁核對掛載摘要、指定與實際 Worker、費用及替身斷言。API 另驗指定 A 離線或忙碌時維持尚未驗證、跨範圍拒絕、重送、硬上限、逾時回收及晚到回報。替身案例的外部結果維持 `not_verified`。 [Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md) · [工單與發布證據](#rudy-工單與發布證據交會)
+
+`TestPostgresRudySandboxRouting` 及瀏覽器的自動選路步驟驗證混合指定與自動目標、預檢鎖定的 Worker／模型、派送與用量、資格改變及缺少候選時的阻擋。 [選路契約](../contracts/rudy-sandbox-v1.md#指定與自動選路) · [自動選路本文](../examples/rudy-sandbox/auto-case.json)
+
+正式 IdP 與撤權傳播、部署環境的 Worker 外連隔離、實際供應商和測試站的用量、寫入及清理行為，須在各站點驗證。
+
+## Rudy 補充驗收
+
+直接以 Go 重跑 Rudy API 與瀏覽器案例時，沿用三旅程的資料庫、前台及 Playwright，從儲存庫根目錄匯出下列設定。已有 Playwright 的環境可代入自己的 Python 及瀏覽器位置。若使用自備的 Chromium，模型排錯腳本讀取 `RUDY_CHROMIUM_EXECUTABLE`，其餘 Rudy 案例讀取 `GATEWAY_TEST_BROWSER_EXECUTABLE`。
 
 ```sh
-GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist" \
-  GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
-  go test -count=1 -v ./internal/gateway -run '^TestPostgresRudyChatBrowser$'
+export GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist"
+export GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python"
+export RUDY_BROWSER_PYTHON="$GATEWAY_TEST_BROWSER_PYTHON"
+export GATEWAY_RUDY_SANDBOX_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
+export GATEWAY_RUDY_HISTORY_PLAYWRIGHT="$GATEWAY_TEST_BROWSER_PYTHON"
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers"
 ```
 
-瀏覽器核對登入、固定導引、客服順序、原實測失敗、客服用量、重新整理及 Workspace 切換。對應環境變數未配置時，PostgreSQL 或瀏覽器案例會標記略過。
+### Rudy 線上客服與備援
 
-## RUDY-03 首版草稿試跑
-
-設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL 後，執行下列測試。Fixture 建立首版純文字草稿、具名帳號、兩個測試 Worker 與本機合成模型端點。測試以實際 Gateway HTTP 和 Worker runtime 核對 A 離線及忙碌時的阻擋、跨範圍拒絕、Project 共用硬上限、領件與模型回應遺失後重送、逐項斷言、逾時回收及晚到回報。 [Rudy Sandbox 契約](../contracts/rudy-sandbox-v1.md) · [案例與部署範例](../examples/rudy-sandbox/README.md)
+HTTP 案例檢查原受測模型逾時、客服備援的實際回覆、備援前撤回 Workspace grant、跨範圍與擁有權拒絕、重送、配額硬上限、憑證輪替及私人本文清除後的正式稽核。瀏覽器另核對登入、固定引導、客服順序、客服用量、重新整理及切換 Workspace。 [客服契約](../contracts/rudy-chat-v1.md) · [操作範例](../examples/rudy-chat/README.md)
 
 ```sh
-go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandbox(Timeout)?$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyChat(Browser)?$'
 ```
 
-瀏覽器驗收使用正式工作台與同一套 fixture。先完成 `npm ci --prefix ui` 與 `npm run build --prefix ui`，再設定 `GATEWAY_RUDY_SANDBOX_PLAYWRIGHT` 為已安裝 Playwright 的 Python。可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium。需要留存畫面時，將 `GATEWAY_RUDY_SANDBOX_SCREENSHOTS` 設為已建立的暫存目錄。
+### Rudy 草稿頁面引用
+
+API 測試核對全平台 Gateway、公司 Harness 與 Project Skill 草稿的識別、原版號、跨範圍拒絕及撤權後的讀取。舊版草稿送出前會被阻擋，已完成的回覆保留當時版號。上游收到草稿的種類、識別與版號，憑證、端點及正文留在 Gateway。瀏覽器從草稿頁就地開啟 Rudy，核對送出的引用與顯示內容。 [草稿引用契約](../contracts/rudy-chat-v1.md#草稿頁面引用) · [操作範例](../examples/rudy-chat/README.md#從草稿就地提問)
 
 ```sh
-go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudySandboxBrowser$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyChatDraft(Contexts|Browser)$'
 ```
 
-瀏覽器核對未發布草稿進入試跑、預檢與確認、原網址重新整理、實際執行者、費用與替身證據，以及 390px 的結果頁。部署環境的 Worker 網路隔離、實際供應商用量與真實測試站證據由站點驗證。
+### Rudy 受管上游推論
 
-## RUDY-04 依證據套用草稿
+客服實測與問答及 Sandbox 的 Project 模型別名可使用已授權的 Provider，包括 inbound OpenAI 相容、inbound MCP Manager 及 outbound MCP Manager Provider session。Sandbox 也可使用已定價的 Project 直接 HTTP 模型。Worker pool 提供任務派工，Sandbox Worker 依隔離核准與節點資格領件。 [Provider 契約](../contracts/workbench-providers-v1.md#mcp-manager-協定) · [Sandbox 模型上游](../contracts/rudy-sandbox-v1.md#模型上游)
 
-設定 `GATEWAY_TEST_DATABASE_URL` 指向獨立 PostgreSQL。從儲存庫根目錄執行下列票內測試。Fixture 使用具名管理身分、合成案例、已定價的本機模型及指定 Worker，並在測試 schema 套用 migration 043。 [契約](../contracts/rudy-apply-v1.md) · [可重播案例](../examples/rudy-apply/required-cases.json)
+以下 API 測試以本機 MCP Manager 和 Provider session fixture 各重播一次。核對客服實測與問答的憑證及 grant、實際模型、重送與客服配額。Sandbox 核對 Project 模型別名和費率、指定 Worker、逐輪收據，以及 outbound 已接受後逾時的預留與清理。 [客服操作](../examples/rudy-chat/README.md) · [Sandbox 操作](../examples/rudy-sandbox/README.md)
 
 ```sh
-go test -race -count=1 ./internal/gateway -run '^TestPostgresRudyApply(Workspace|ModelVersions|ResourceEvidence)$'
-go test ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIReferences)$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudy(Chat|Sandbox)ManagerTransport$'
+```
+
+### RUDY-04 依證據套用草稿
+
+Fixture 使用具名管理身分、合成案例、已定價的本機模型及指定 Worker，並在測試 schema 套用 migration `043.sql`。 [契約](../contracts/rudy-apply-v1.md) · [可重播案例](../examples/rudy-apply/required-cases.json)
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyApply(Workspace|ModelVersions|ResourceEvidence|Browser)$'
 ```
 
 API 核對空 Workspace、跨人員讀取拒絕、重送與套用時配額重驗。模型案例核對改名沿用、舊連線結果無法啟用，以及只重跑指定模型。資源案例核對目前發布與候選版、逐案重驗、替身無法證明外部結果、憑證輪替使舊證據失效、具名覆核與發布紀錄。
 
-瀏覽器使用 `npm run build --prefix ui` 產生的正式工作台。設定 `GATEWAY_RUDY_SANDBOX_PLAYWRIGHT` 指向有 Playwright 的 Python，必要時以 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向相容的 Chromium。以 `GATEWAY_RUDY_APPLY_SCREENSHOTS` 指定既有目錄可保存畫面。
+瀏覽器使用兩個管理身分確認預檢、比較、重驗與覆核，在 390px 檢查試跑比較頁。以 `GATEWAY_RUDY_APPLY_SCREENSHOTS` 指定既有目錄可保存畫面。
+
+### Rudy 外部測試站與工單
+
+驗收使用同一 Sandbox 路徑、真實 Worker runtime、合成模型及本機 HTTPS 工單站。Fixture 自動套用 `042.sql`。 [工單契約](../contracts/rudy-sandbox-v1.md#測試站轉接服務) · [站點配置與送件範例](../examples/rudy-sandbox/README.md#在核准測試站建立工單)
 
 ```sh
-go test -race -count=1 ./internal/gateway -run '^TestPostgresRudyApplyBrowser$'
-```
-
-瀏覽器使用兩個管理身分確認預檢、比較、重驗與覆核，在 390px 檢查試跑比較頁。正式 IdP、實際供應商及站點隔離由部署環境驗證。
-
-## Rudy 外部測試站與工單
-
-沿用上節 PostgreSQL、工作台建置及 Playwright 設定。驗收使用同一 Sandbox 路徑、真實 Worker runtime、合成模型及本機 HTTPS 工單站。Fixture 自動套用 `042.sql`。 [工單契約](../contracts/rudy-sandbox-v1.md#測試站轉接服務) · [站點配置與送件範例](../examples/rudy-sandbox/README.md#在核准測試站建立工單)
-
-```sh
-go test -count=1 ./contracts -run '^TestOpenAPIV1MatchesRoutes$'
 go test -race -count=1 -v ./internal/gateway -run '^Test(PostgresRudySandbox(TestSite(ToolPolicy)?|TicketBrowser)|RudySandboxTestSite(Configuration|RedirectAndReceipt))$'
 ```
 
 驗收確認目的地揭露、具名確認、未配置站點與越界請求拒絕、舊 Worker 能力限制，以及省略工具或傳入額外參數時的零外部寫入。站點可在已建單後延遲回應及查詢可見性。核對並行或遺失回應時只建立一張工單，原工作逾時回收後仍可補齊工單編號。瀏覽器使用原網址重開、查詢原工單並明示清理，檢查 390px 下的狀態與工單編號。清理失敗和成功各留稽核，成功重送沿用原狀態。部署環境仍須驗證對指定測試站的限縮外連、專用憑證權限及站點冪等與清理行為。
 
-## Rudy 工單與發布證據交會
+### Rudy 工單與發布證據交會
 
 使用本次驗收專用的 PostgreSQL。案例同時套用 migration `042.sql` 與 `043.sql`，透過真實 Worker 和本機 HTTPS 工單站重播。核對同一必要方案內的替身與真實工單、原寫入確認、同鍵重送、待確認阻擋、原工作對帳，以及單一工單案例因標題異動須重驗。發布版本保留站點工單編號與具名覆核，原試跑保留清理結果。
 
 ```sh
-go test -race -count=1 ./internal/gateway -run '^TestPostgresRudy(Apply(TicketEvidence|ResourceEvidence|Browser)|Sandbox(TestSite(ToolPolicy)?|TicketBrowser))$'
-go test ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIReferences)$'
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudy(Apply(TicketEvidence|ResourceEvidence|Browser)|Sandbox(TestSite(ToolPolicy)?|TicketBrowser))$'
 ```
 
-瀏覽器沿用前兩節的建置及 Playwright 設定。實際站點仍須驗證隔離、冪等與清理能力。
+### RUDY-06 私人歷程與交接
+
+測試套用 `044.sql`。公開 API 核對 Workspace 與擁有者隔離、客服回應寫入所選會話、問答加密及冪等、證據更新時重新預覽、接手者權限與撤權。刪除會話時同步清除問答與客服重播密文，晚到結果仍會結算收據及具名稽核。Sandbox 案例另核對指定 Worker 逾時與晚到回收。 [歷程契約](../contracts/rudy-history-v1.md) · [操作範例](../examples/rudy-history/README.md)
+
+```sh
+go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudy(History(Handoff|GatewayAudit|Sandbox)|ChatHistory(Integration|Browser))$'
+```
+
+瀏覽器透過 OIDC fixture 登入，送出第一則問題、重新載入並續問，再預覽及開啟交接、驗證手機版與鍵盤刪除。以 `GATEWAY_RUDY_HISTORY_SCREENSHOTS` 指定既有目錄可保存畫面。
 
 ## PW10 升級回歸準備
 
@@ -154,46 +182,6 @@ go test ./contracts -run '^(TestOpenAPIV1MatchesRoutes|TestAgentResourceOpenAPIR
 - **準備完成**須有三線 fixture 與離線回歸的通過紀錄。兩個模式各自回報結果，測試失敗回非零。`gateway` 缺少測試資料庫設定時以退出碼 `2` 結束。略過或未執行的案例列為待驗。
 - **最終放行**須等 PW02–09 整合，以同一候選版本重跑兩個模式，並依計畫完成 PostgreSQL、前台與站點驗收。實際 PostgreSQL 回填兩次，逐範圍比對 Key、工作、在途租約、版本、帳期、幣別與稽核。以舊、新入口雙讀同一工作和收據，核對跨租戶拒絕、同鍵重送、撤權、Group 備援及結果未知時的預留。驗收企業目錄、MCP Manager 與實際上游，並在正式管理台驗六角色、深連結、Workspace 切換、會話失效及 390px／鍵盤操作。 [驗收計畫](../docs/requirements/project-workbench/plan.md#驗收環境與交付證據) · [前台重跑](../ui/README.md#真-api-瀏覽器-smoke)
 - **試行與回切**逐 Project 指定單一寫入方，保留在途租約與收據。依對接矩陣逐宿主重播，包含 Whippet、Recruitment 與三產品的站點驗收。回切後用舊入口重讀試行期間的 task、結果、收據及稽核，恢復送件並驗證同鍵重送與 Key 撤銷。記錄基線／候選版本、環境、時間、範圍對照、Key ID、task／attempt／收據識別、費用差異及結果。遇到越權、無法對映的生產 Key、遺失工作或快照、重複扣款或未解差額時，停止該範圍切換。 [逐宿主交接](../docs/handoff/project-workbench-consumers.md) · [正式進度](../docs/tracking/implementation.md#pw10-升級回歸準備)
-
-## RUDY-01 模型排錯
-
-使用專用 PostgreSQL 測試資料庫，以 `GATEWAY_TEST_DATABASE_URL` 指定連線。測試建立及清除自己的 schema，並啟動只供驗收的本機 OIDC、Gateway 與 Provider 清冊服務。Gateway 測試透過公開 HTTP 驗證已就緒 Provider 缺少 Workspace grant、授權後可用、撤權與停用，並核對歷史 Attempt、舊任務、唯讀寫入拒絕、錯配 Project 及跨 Workspace 拒絕。
-
-```sh
-go test ./contracts ./internal/gateway -run 'TestOpenAPIV1MatchesRoutes|TestPostgresRudyModelDiagnosis' -count=1 -v
-```
-
-瀏覽器重播需先建置正式前台及安裝 Playwright。測試使用真實 Gateway API、瀏覽器登入、全站與頁內入口、工作識別與引用、Workspace 切換、撤權後清除畫面，以及 1440／1280／390px 與鍵盤開關。可用 `RUDY_CHROMIUM_EXECUTABLE` 指向已安裝的 Chromium，並以 `RUDY_BROWSER_SCREENSHOTS` 指定截圖目錄。
-
-```sh
-(cd ui && npm ci && npm run build && npm run e2e:install)
-PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" RUDY_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
-  go test ./internal/gateway -run '^TestPostgresRudyBrowser$' -count=1 -v
-```
-
-缺少資料庫或指定的瀏覽器 Python 時，對應測試會標為略過。企業環境可依相同步驟改用已指派 Workspace 的真實帳號，核對 IdP 群組與撤權傳播。[模型排錯契約](../contracts/rudy-model-diagnosis-v1.md)
-
-## RUDY-06 私人歷程與交接
-
-設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。測試套用 `044.sql`，透過正式 API 驗證 Workspace 與擁有者隔離、問答密文及冪等、證據更新時重新預覽、接手者的權限與撤權、刪除後仍可查到具名確認及正式稽核。Sandbox 案例用指定 Worker 領件後逾時，核對未確認的清理與晚到的回收回報。 [歷程契約](../contracts/rudy-history-v1.md) · [操作範例](../examples/rudy-history/README.md)
-
-```sh
-go test ./contracts -run '^TestOpenAPIV1MatchesRoutes$' -count=1
-go test -race ./internal/gateway -run '^TestPostgresRudyHistory(Handoff|GatewayAudit|Sandbox)$' -count=1 -v
-```
-
-客服與歷程跨票驗收會向 OpenAI 相容 fixture 送出問題，核對真正回應寫入選定的會話。刪除時同步清除歷程與客服重播密文，晚到的結果仍會完成收據與具名稽核。瀏覽器透過 OIDC fixture 登入，送出第一則問題、重新載入並續問原對話，再預覽摘要、用兩種讀權開啟交接、驗證手機版及鍵盤刪除。 [客服問答接線](../contracts/rudy-history-v1.md#客服問答接線)
-
-瀏覽器驗收在建置正式管理台後執行。設定 `GATEWAY_RUDY_HISTORY_PLAYWRIGHT` 指向已安裝 Playwright 的 Python，可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定 Chromium，並用 `GATEWAY_RUDY_HISTORY_SCREENSHOTS` 指定暫存截圖目錄。
-
-```sh
-npm ci --prefix ui
-npm run build:ui --prefix ui
-npm run build --prefix ui -w @agent-gateway/admin
-go test -race ./internal/gateway -run '^TestPostgresRudyChatHistory(Integration|Browser)$' -count=1 -v
-```
-
-企業 IdP 撤權傳播及正式客服模型回應由部署環境驗證。
 
 ## 驗收內容
 
