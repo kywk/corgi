@@ -15,6 +15,8 @@ import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
+import { RudyEntry } from './rudy-context';
+import { RudyAssistant } from './rudy-model-diagnosis';
 import { v1PageAllowed } from './workbench-access';
 import type { WorkbenchScope, WorkbenchSession } from './workbench-auth';
 import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchRoles,
@@ -22,7 +24,7 @@ import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGl
 import { IdentityPage } from './workbench-identity';
 import { WorkbenchProjectPage } from './workbench-publication';
 import { canReadRehearsals } from './workbench-rehearsal';
-import { WorkbenchShell } from './workbench-shell';
+import { adminNavigation, WorkbenchShell } from './workbench-shell';
 
 type LegacyContentProps = {
   client: AdminClient; request: AdminRequest; resources: EnterpriseResources; session: ScopedSession;
@@ -133,12 +135,13 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
     </select>}</Field> : null}
   </div>;
 
-  return <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry}
-    location={canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined}
+  const location = canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
+  const shell = <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry} location={location}
     canNavigate={page => allowed(page, canOpen ? scope : {})} href={page => href(page, canOpen ? scope : {})}
     workspace={canOpen ? scope.workspace_id ?? route.scope.workspace_id : undefined}
     project={canOpen ? scope.project_id ?? (route.page === 'projects' ? route.id || undefined : route.scope.project_id) : undefined}
-    scopePicker={scopePicker} roles={roles.join('、') || '無有效授權'} actor={session.actor?.id} onLogout={onLogout}>
+    scopePicker={scopePicker} roles={roles.join('、') || '無有效授權'} actor={session.actor?.id} onLogout={onLogout}
+    topbarAction={<RudyEntry global />}>
     {route.isEntry ? <Loading text="正在開啟管理台…" /> : !canOpen ? <>
       <PageHeader title="目前無法存取這個頁面" />
       <Notice message="請從目前已授權的 Workspace 或 Project 重新選擇。" />
@@ -148,6 +151,21 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
         canonical={scoped} globalAdministrator={globalAdministrator} legacyContent={legacyContent}
         canReadTasks={allowed('tasks', scope)} canReadCosts={allowed('costs', scope)} />}
   </WorkbenchShell>;
+
+  const legacyAdmin = workbenchGlobalAdmin(session);
+  const diagnose = 'rudy.model.diagnose';
+  if (!legacyAdmin && !anyWorkbenchAction(session, diagnose)) return shell;
+  const diagnosisWorkspaces = visibleWorkspaces.filter(item => legacyAdmin || workbenchAction(session, diagnose, { workspace_id: item.id }));
+  const mappings = canOpen && !scoped ? workbenchScopesForLegacy(session, {
+    ...route.scope, project_id: route.page === 'projects' ? route.id || undefined : route.scope.project_id,
+  }) : [];
+  const contextScope: WorkbenchScope = canOpen ? scoped ? scope : mappings.length === 1 ? mappings[0] : {} : {};
+  const source = canOpen && route.id ? route.page === 'providers' ? { providerId: route.id }
+    : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
+  const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
+  return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={contextScope}
+    address={window.location.hash} page={pageName ?? '授權範圍'} source={source}
+    canReadTasks={target => legacyAdmin || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
 }
 
 function canScopePage(page: AdminPage) {

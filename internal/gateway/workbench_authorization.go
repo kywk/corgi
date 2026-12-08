@@ -51,14 +51,16 @@ var workbenchRoleActions = map[string][]string{
 		"provider.grant.write", workbenchProjectWrite, workbenchAgentWrite, "group.write", workbenchHarnessWrite,
 		workbenchSkillWrite, workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite,
 		"model.price.write", workbenchStatistics, workbenchCostRead, workbenchSettingsRead, workbenchAuditRead, PermissionAuditExport,
+		rudyDiagnoseModel,
 	},
-	workbenchAIManager: {workbenchProviderRead, "provider.grant.write"},
+	workbenchAIManager: {workbenchProviderRead, "provider.grant.write", rudyDiagnoseModel},
 	workbenchWorkspaceAdmin: {
 		workbenchProjectWrite, workbenchAgentWrite, "group.write", workbenchHarnessWrite, workbenchSkillWrite,
 		workbenchPublish, workbenchEvaluate, workbenchKeyIssue, workbenchBudgetWrite, workbenchStatistics, workbenchCostRead, workbenchSettingsRead,
+		rudyDiagnoseModel,
 	},
-	workbenchWorkspaceManager: {workbenchAgentWrite, "group.write", workbenchHarnessWrite, workbenchSkillWrite, workbenchPublish, workbenchEvaluate},
-	workbenchBusinessManager:  {workbenchStatistics, workbenchCostRead, workbenchSettingsRead},
+	workbenchWorkspaceManager: {workbenchAgentWrite, "group.write", workbenchHarnessWrite, workbenchSkillWrite, workbenchPublish, workbenchEvaluate, rudyDiagnoseModel},
+	workbenchBusinessManager:  {workbenchStatistics, workbenchCostRead, workbenchSettingsRead, rudyDiagnoseModel},
 	workbenchAudit:            {workbenchAuditRead},
 }
 

@@ -60,6 +60,24 @@ bash -n integration/run.sh
 - **最終放行**須等 PW02–09 整合，以同一候選版本重跑兩個模式，並依計畫完成 PostgreSQL、前台與站點驗收。實際 PostgreSQL 回填兩次，逐範圍比對 Key、工作、在途租約、版本、帳期、幣別與稽核。以舊、新入口雙讀同一工作和收據，核對跨租戶拒絕、同鍵重送、撤權、Group 備援及結果未知時的預留。驗收企業目錄、MCP Manager 與實際上游，並在正式管理台驗六角色、深連結、Workspace 切換、會話失效及 390px／鍵盤操作。 [驗收計畫](../docs/requirements/project-workbench/plan.md#驗收環境與交付證據) · [前台重跑](../ui/README.md#真-api-瀏覽器-smoke)
 - **試行與回切**逐 Project 指定單一寫入方，保留在途租約與收據。依對接矩陣逐宿主重播，包含 Whippet、Recruitment 與三產品的站點驗收。回切後用舊入口重讀試行期間的 task、結果、收據及稽核，恢復送件並驗證同鍵重送與 Key 撤銷。記錄基線／候選版本、環境、時間、範圍對照、Key ID、task／attempt／收據識別、費用差異及結果。遇到越權、無法對映的生產 Key、遺失工作或快照、重複扣款或未解差額時，停止該範圍切換。 [逐宿主交接](../docs/handoff/project-workbench-consumers.md) · [正式進度](../docs/tracking/implementation.md#pw10-升級回歸準備)
 
+## RUDY-01 模型排錯
+
+使用專用 PostgreSQL 測試資料庫，以 `GATEWAY_TEST_DATABASE_URL` 指定連線。測試建立及清除自己的 schema，並啟動只供驗收的本機 OIDC、Gateway 與 Provider 清冊服務。Gateway 測試透過公開 HTTP 驗證已就緒 Provider 缺少 Workspace grant、授權後可用、撤權與停用，並核對歷史 Attempt、舊任務、唯讀寫入拒絕、錯配 Project 及跨 Workspace 拒絕。
+
+```sh
+go test ./contracts ./internal/gateway -run 'TestOpenAPIV1MatchesRoutes|TestPostgresRudyModelDiagnosis' -count=1 -v
+```
+
+瀏覽器重播需先建置正式前台及安裝 Playwright。測試使用真實 Gateway API、瀏覽器登入、全站與頁內入口、工作識別與引用、Workspace 切換、撤權後清除畫面，以及 1440／1280／390px 與鍵盤開關。可用 `RUDY_CHROMIUM_EXECUTABLE` 指向已安裝的 Chromium，並以 `RUDY_BROWSER_SCREENSHOTS` 指定截圖目錄。
+
+```sh
+(cd ui && npm ci && npm run build && npm run e2e:install)
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" RUDY_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test ./internal/gateway -run '^TestPostgresRudyBrowser$' -count=1 -v
+```
+
+缺少資料庫或指定的瀏覽器 Python 時，對應測試會標為略過。企業環境可依相同步驟改用已指派 Workspace 的真實帳號，核對 IdP 群組與撤權傳播。[模型排錯契約](../contracts/rudy-model-diagnosis-v1.md)
+
 ## 驗收內容
 
 Gateway、PostgreSQL 與 runner 各自使用 `network_mode: none`。Gateway 透過 `gateway.OpenWithAdmin` 套用資料庫遷移，以 Unix socket 連接 PostgreSQL，並在另一個 Unix socket 提供 API。PT 的兩個具名管理者由隔離 fixture 的身分提供器識別，以便驗證發布與回復。Runner 內的本機代理掛載 `/corgi`，並可在 Gateway 已提交交易後切斷回應或暫停節點連線。A2、A4 以部署用的執行檔啟動 Worker 與 MCP 轉接器。A4 的費率斷言透過 PostgreSQL socket 讀取測試資料庫的入帳紀錄。驗收環境使用一秒心跳、五秒租約。

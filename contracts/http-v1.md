@@ -6,6 +6,8 @@
 
 全域上游清冊、Workspace 授權與 Manager 模型連線見[工作台 Provider 契約](workbench-providers-v1.md)。
 
+管理端的模型資格、阻擋原因與任務引用見 [Rudy 模型排錯契約](rudy-model-diagnosis-v1.md)。
+
 Harness 與 Skill 資源庫、固定引用、節點協商及租約載入回報見 [Agent 資源 v1](agent-resources-v1.md)。所有路徑見[正式 OpenAPI](openapi-v1.json)。
 
 Project 工作台的發布清冊、Agent／Group 資源解析與隔離試跑見 [Workbench 發布契約](project-workbench-publication.md)。

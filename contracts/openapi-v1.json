@@ -14388,6 +14388,115 @@
         }
       }
     },
+    "/v1/admin/workbench/workspaces/{workspace_id}/rudy/model-diagnosis": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "name": "workspace_id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Identifier"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "工作台 Provider"
+        ],
+        "summary": "查詢 Rudy 模型診斷及引用資料",
+        "description": "提供 Provider 與模型的配對，或任務與選用的 Attempt。任務模式另需 settings.read。Project 必須屬於路徑所指定的 Workspace。回傳目前設定的判定與可用的歷史任務引用。每次重新驗權。",
+        "operationId": "getRudyModelDiagnosis",
+        "x-corgi-action": "rudy.model.diagnose",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "description": "選用的 canonical Project。",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "provider_id",
+            "in": "query",
+            "description": "與 model_id 搭配。模型模式必填。",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "model_id",
+            "in": "query",
+            "description": "與 provider_id 搭配。模型模式必填。",
+            "schema": {
+              "$ref": "#/components/schemas/ProviderModelID"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "query",
+            "description": "任務模式必填。",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          },
+          {
+            "name": "attempt_id",
+            "in": "query",
+            "description": "指定該任務的 Workbench Attempt。",
+            "schema": {
+              "$ref": "#/components/schemas/Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "引用目前設定與任務紀錄的唯讀診斷。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RudyModelDiagnosis"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication": {
       "parameters": [
         {
@@ -29859,6 +29968,248 @@
             "items": {
               "$ref": "#/components/schemas/ProviderModelRef"
             }
+          }
+        }
+      },
+      "RudyModelDiagnosis": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "scope",
+          "checked_at",
+          "status",
+          "blockers",
+          "actions"
+        ],
+        "properties": {
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "workspace_id"
+            ],
+            "properties": {
+              "workspace_id": {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              "project_id": {
+                "$ref": "#/components/schemas/Identifier"
+              }
+            }
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "eligible",
+              "blocked",
+              "unverified"
+            ]
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "provider_disabled",
+                "provider_unavailable",
+                "model_disabled",
+                "model_not_in_catalog",
+                "workspace_grant_missing",
+                "workspace_grant_revoked",
+                "model_ineligible",
+                "project_mapping_missing",
+                "project_workspace_disabled",
+                "project_model_alias_missing",
+                "project_model_alias_disabled",
+                "project_model_policy_denied"
+              ]
+            }
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "workspace_provider_grants",
+                "provider_settings"
+              ]
+            }
+          },
+          "model": {
+            "$ref": "#/components/schemas/RudyModelEvidence"
+          },
+          "project": {
+            "$ref": "#/components/schemas/RudyProjectEvidence"
+          },
+          "task": {
+            "$ref": "#/components/schemas/RudyTaskEvidence"
+          }
+        }
+      },
+      "RudyModelEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider_id",
+          "model_id",
+          "provider_version",
+          "provider_enabled",
+          "provider_available",
+          "sync_status",
+          "model_enabled",
+          "model_present",
+          "workspace_grant"
+        ],
+        "properties": {
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
+          "provider_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "provider_enabled": {
+            "type": "boolean"
+          },
+          "provider_available": {
+            "type": "boolean"
+          },
+          "sync_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "succeeded",
+              "failed"
+            ]
+          },
+          "sync_error_code": {
+            "type": "string"
+          },
+          "last_sync_success_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "manager_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "model_enabled": {
+            "type": "boolean"
+          },
+          "model_present": {
+            "type": "boolean"
+          },
+          "workspace_grant": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "granted",
+              "revoked"
+            ]
+          }
+        }
+      },
+      "RudyProjectEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "policy_version",
+          "workspace_enabled",
+          "workspace_allowed",
+          "alias_enabled",
+          "alias_allowed"
+        ],
+        "properties": {
+          "policy_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "workspace_enabled": {
+            "type": "boolean"
+          },
+          "workspace_allowed": {
+            "type": "boolean"
+          },
+          "model_alias": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "alias_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "alias_enabled": {
+            "type": "boolean"
+          },
+          "alias_allowed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RudyTaskEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "task_id",
+          "status",
+          "updated_at",
+          "policy_version"
+        ],
+        "properties": {
+          "task_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "attempt_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "waiting_input",
+              "cancelling",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "not_sent",
+              "unknown"
+            ]
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "publication_revision": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "policy_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "model_alias": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
           }
         }
       },

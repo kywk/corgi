@@ -1,6 +1,8 @@
 # Rudy（魯迪）後台助理與 Sandbox
 
-狀態為需求定案，待實作。適用於 Corgi 專案工作台。首版交付模型權限排錯、首個 Gateway 接入、指定 Worker 試跑第一版 Skill 三條完整旅程。
+需求已定案，適用於 Corgi 專案工作台。首版規劃交付模型權限排錯、首個 Gateway 接入、指定 Worker 試跑第一版 Skill 三條完整旅程。
+
+RUDY-01 的模型排錯已提供工作台入口與 Gateway 唯讀診斷。[模型排錯契約](../../../contracts/rudy-model-diagnosis-v1.md) · [驗收入口](../../../integration/README.md#rudy-01-模型排錯)
 
 ## 問題陳述
 

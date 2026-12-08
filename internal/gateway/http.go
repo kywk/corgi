@@ -144,6 +144,7 @@ func (g *Gateway) routes() {
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.workbenchProviderRoutes()
+	g.rudyRoutes()
 	// OS09 provider sessions: credentials, sessions, accept and result routes.
 	g.outboundProviderRoutes()
 	g.projectResourcePolicyRoutes()

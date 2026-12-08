@@ -1,0 +1,74 @@
+.admin-mast > .rudy-entry {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.admin-mast > .rudy-entry + .admin-account {
+  margin-inline-start: 0;
+}
+
+:where(.rudy-panel, .rudy-panel *) { box-sizing: border-box; }
+
+.rudy-panel {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  inline-size: min(100%, 32rem);
+  max-inline-size: none;
+  block-size: 100%;
+  max-block-size: none;
+  padding: 0;
+  border: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 1rem/1.5 var(--font-sans);
+  box-shadow: -12px 0 36px #142f4026;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.rudy-panel::backdrop { background: #142f4038; }
+.rudy-panel code { font-family: var(--font-mono); }
+
+.rudy-panel > header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 24px;
+  background: var(--surface);
+  border-block-end: 1px solid var(--line);
+}
+
+.rudy-panel h2 { margin: 0; font-size: 1.25rem; }
+.rudy-panel h3 { margin: 12px 0 4px; font-size: 1rem; }
+.rudy-body, .rudy-query, .rudy-result { display: grid; gap: 12px; }
+.rudy-body { padding: 16px 24px 24px; }
+.rudy-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.rudy-facts { display: grid; gap: 4px; margin-block: 0; font-size: .875rem; }
+.rudy-facts div { display: grid; grid-template-columns: minmax(5.5rem, 2fr) minmax(0, 3fr); gap: 12px; }
+.rudy-facts dt { color: var(--muted); }
+.rudy-facts dd { margin: 0; }
+.rudy-query, .rudy-result { border-block-start: 1px solid var(--line); padding-block-start: 12px; }
+.rudy-status { margin: 0; font-weight: 700; }
+.rudy-status:empty { margin-block: -6px; }
+.rudy-panel progress { inline-size: 100%; accent-color: var(--blue); }
+.rudy-result p, .rudy-result ul { margin-block: 0; }
+.rudy-result ul { display: grid; gap: 8px; padding-inline-start: 1.25rem; }
+.rudy-result li p { margin-block-start: 2px; }
+.rudy-target { font-weight: 650; }
+.rudy-result summary { min-block-size: 28px; color: var(--blue); cursor: pointer; }
+.rudy-result details[open] > summary { margin-block-end: 6px; }
+
+@media (max-width: 480px) {
+  .rudy-panel > header, .rudy-body { padding-inline: 16px; }
+  .rudy-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (pointer: coarse) {
+  .rudy-panel .button, .rudy-panel .ag-input, .rudy-entry, .rudy-result summary { min-block-size: 44px; }
+}

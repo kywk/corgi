@@ -12,6 +12,7 @@ import { ResourceEntry } from './enterprise/task-agent-configuration';
 import { utcBoundary } from './enterprise/overview-links';
 import type { AdminRoute } from './routes';
 import { adminHref, agentResourcesHref, projectHref } from './routes';
+import { RudyEntry, useRudyPageContext } from './rudy-context';
 import type { WorkbenchScope } from './workbench-auth';
 import { legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchScopeQuery } from './workbench-auth';
 import type { EffectiveResources, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
@@ -496,6 +497,9 @@ function EffectiveManifest({ manifest }: { manifest: EffectiveResources['agent_r
 function EligibleModels({ request, workspace }: { request: AdminRequest; workspace: string }) {
   const api = useMemo(() => providerAPI(request), [request]);
   const models = useAdminRead(useCallback(signal => api.eligibleModels(workspace, signal), [api, workspace]));
+  const empty = !models.error && models.data?.length === 0;
+  const rudySource = useMemo(() => empty ? { reasonCode: 'no_eligible_models' } : undefined, [empty]);
+  useRudyPageContext(rudySource);
   return <Panel title="Workspace 可用模型" flush actions={<Button compact onClick={models.reload} disabled={models.loading}>重新整理</Button>}>
     <ReadFeedback resource={models} label="Workspace 可用模型" />
     {models.data?.length ? <DataTable caption="可供 Agent 綁定的模型">
@@ -503,6 +507,6 @@ function EligibleModels({ request, workspace }: { request: AdminRequest; workspa
       <tbody>{models.data.map(model => <tr key={JSON.stringify([model.provider_id, model.model_id])}>
         <td><code>{model.provider_id}</code></td><td><code>{model.model_id}</code></td>
       </tr>)}</tbody>
-    </DataTable> : models.data ? <EmptyState title="此 Workspace 沒有可用模型" heading="h3" /> : null}
+    </DataTable> : empty ? <EmptyState title="此 Workspace 沒有可用模型" heading="h3" action={<RudyEntry source={rudySource} />} /> : null}
   </Panel>;
 }

@@ -43,10 +43,10 @@ export const adminNavigation: readonly {
   { label: '權限與追查', pages: [['access', '身分與存取權'], ['audit', '稽核紀錄']] },
 ];
 
-export function WorkbenchShell({ page, home, canNavigate, href, workspace, project, location, scopePicker, roles, actor, deployment, controls, onLogout, children }: {
+export function WorkbenchShell({ page, home, canNavigate, href, workspace, project, location, scopePicker, roles, actor, deployment, controls, topbarAction, onLogout, children }: {
   page: AdminPage; home: string; canNavigate: (page: NavigationPage) => boolean; href: (page: NavigationPage) => string;
   workspace?: string; project?: string; location?: string; scopePicker: ReactNode;
-  roles: string; actor?: string; deployment?: string; controls?: ReactNode;
+  roles: string; actor?: string; deployment?: string; controls?: ReactNode; topbarAction?: ReactNode;
   onLogout: () => Promise<void>; children: ReactNode;
 }) {
   const [titleSlot, setTitleSlot] = useState<HTMLDivElement | null>(null);
@@ -73,6 +73,7 @@ export function WorkbenchShell({ page, home, canNavigate, href, workspace, proje
     topbar={<div className="admin-topbar">
       <header className="admin-mast">
         <Breadcrumbs parents={[workspace ?? '授權範圍', ...(project ? [project] : [])]} current={title} />
+        {topbarAction}
         <WorkspaceMenu workspace={workspace}>
           {scopePicker}
           <dl className="admin-account-info">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
@@ -9,6 +9,7 @@ import { taskReasons, taskStatusLabels } from '../operations';
 import { AttemptWorker } from '../outbound-sessions-view';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
+import { isRudyModelReason, RudyEntry, useRudyPageContext } from '../rudy-context';
 import { lifecycleFieldLabels } from './agent-lifecycle';
 import { auditRoles, hasGrant, managementRoles, taskRoles } from './model';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
@@ -284,11 +285,19 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
   }, [resources, id, project, workspace, workbench_workspace_id, workbench_project_id, cursor]);
   const result = useAdminRead(read, pollMs);
   const denied = useAccessRecovery(result.failure, onAccessLost);
-  if (denied) return null;
   const diagnostics = result.data;
   const task = diagnostics?.task;
   const queue = diagnostics?.queue;
   const reason = queue?.reason_code ?? task?.reason_code;
+  const taskWorkspace = task?.workbench_scope?.workspace_id ?? workbench_workspace_id;
+  const taskProject = task?.workbench_scope?.project_id ?? workbench_project_id;
+  const taskId = task?.task_id;
+  const rudySource = useMemo(() => !denied && taskId ? {
+    scope: { workspace_id: taskWorkspace, project_id: taskProject }, taskId,
+    reasonCode: reason || undefined,
+  } : undefined, [denied, taskId, taskWorkspace, taskProject, reason]);
+  useRudyPageContext(rudySource);
+  if (denied) return null;
   const comparisonHref = (task?.effective_agent_id || task?.agent_id) && resources.taskAgentConfiguration &&
     (canCompare || task && hasGrant(session.grants, managementRoles, task))
     ? adminHref('tasks', { id, detail: 'agent-configuration', query: { ...query, cursor: listCursor, trace_cursor: cursor } }) : undefined;
@@ -301,6 +310,7 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
         <div className="ag-stack">
           {reason ? <div className="enterprise-task-reason">
             <strong>{reasonLabel(reason)}</strong> <code>{reason}</code>
+            {isRudyModelReason(reason) ? <RudyEntry source={rudySource} /> : null}
           </div> : null}
           <KeyValues fields={[
             ['任務 ID', task.task_id], ['Project', task.workbench_scope?.project_id ?? task.project_id],
@@ -371,6 +381,10 @@ function Timeline({ diagnostics, scope, canReadCosts }: { diagnostics: TaskDiagn
       {beforeClaim.length ? <section><h3>任務與排隊事件</h3><EventList events={beforeClaim} /></section> : null}
       {[...ids].map(id => id ? <section className="enterprise-attempt" key={id}>
         <h3>Attempt <code>{id}</code></h3>
+        {attempts.get(id)?.provider_id && isRudyModelReason(attempts.get(id)?.reason_code) ? <RudyEntry source={{
+          scope: diagnostics.task.workbench_scope ?? { workspace_id: scope.workbench_workspace_id, project_id: scope.workbench_project_id },
+          taskId: diagnostics.task.task_id, attemptId: id, reasonCode: attempts.get(id)?.reason_code ?? undefined,
+        }} /> : null}
         <AttemptSummary attempt={attempts.get(id)} current={diagnostics.task.attempt?.attempt_id === id ? diagnostics.task.attempt : undefined}
           costHref={canReadCosts && scope.workbench_workspace_id ? requestId => adminHref('costs', { query: {
             ...scopeQuery(scope), task_id: diagnostics.task.task_id, attempt_id: id, request_id: requestId,

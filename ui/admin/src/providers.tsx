@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge }
 import type { AdminRequest } from './api';
 import { AdminForm, DateTime, field, identifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
 import { ConnectionSummary, ProviderCredentials } from './outbound-sessions-view';
+import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { DetailHeader } from './workbench-shell';
 import { providerAPI } from './workbench-api';
 import type { Provider, ProviderConnectionMode, ProviderKind } from './workbench-api';
@@ -126,6 +127,13 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
   const models = useAdminRead(readModels);
   const action = useAdminAction();
   const outbound = provider.connection_mode === 'outbound';
+  const grantRow = !grant?.read.error ? grant?.read.data?.find(item => item.provider_id === provider.id) : undefined;
+  const grantBlocker = grant?.read.data && !grant.read.error && !grantRow?.enabled
+    ? grantRow ? 'workspace_grant_revoked' : 'workspace_grant_missing' : undefined;
+  const providerBlocker = !provider.enabled ? 'provider_disabled' : !provider.available ? 'provider_unavailable' : undefined;
+  const reasonCode = providerBlocker ?? grantBlocker;
+  const rudySource = useMemo(() => ({ providerId: provider.id, reasonCode }), [provider.id, reasonCode]);
+  useRudyPageContext(rudySource);
   const refresh = () => { reload(); models.reload(); };
   const sync = () => { void action.run(async () => {
     try { await api.sync(provider.id); } finally { refresh(); }
@@ -152,6 +160,7 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
       <div className="ag-actions">
         {canConfigure && !outbound ? <Button onClick={sync} disabled={action.busy}>{action.busy ? '處理中…' : '同步模型清冊'}</Button> : null}
         <Button onClick={refresh}>重新整理</Button>
+        {providerBlocker ? <RudyEntry source={{ providerId: provider.id, reasonCode: providerBlocker }} /> : null}
       </div>
       {editing && canConfigure ? <ProviderForm key={provider.version} api={api} provider={provider} onSaved={() => {
         refresh();
@@ -164,8 +173,9 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
     {grant ? <Panel title="Workspace 使用權">
       <p>Workspace <code>{grant.workspace}</code></p>
       <ReadFeedback resource={grant.read} label="Workspace 授權" />
+      {grantBlocker ? <RudyEntry source={{ providerId: provider.id, reasonCode: grantBlocker }} /> : null}
       {grant.read.data && !grant.read.error ? (() => {
-        const enabled = grant.read.data.some(item => item.provider_id === provider.id && item.enabled);
+        const enabled = Boolean(grantRow?.enabled);
         return <AdminForm key={String(enabled)} title={enabled ? '已授權' : '未授權'}
           submit={enabled ? '撤回使用權' : '授予使用權'} danger={enabled}
           onSave={async () => {
@@ -180,14 +190,20 @@ function ProviderDetails({ api, provider, canConfigure, reload, editing, editHre
       <ReadFeedback resource={models} label="模型清冊" />
       {models.data?.length ? <DataTable caption="Provider 模型清冊">
         <thead><tr><th scope="col">模型 ID</th><th scope="col">來源狀態</th><th scope="col">全域設定</th>{canConfigure ? <th scope="col">操作</th> : null}</tr></thead>
-        <tbody>{models.data.map(model => <tr key={model.model_id}>
-          <th scope="row"><code>{model.model_id}</code></th>
-          <td>{model.present ? '來源已回報' : '最近成功清冊未包含'}</td><td>{model.enabled ? '啟用' : '停用'}</td>
-          {canConfigure ? <td><Button compact disabled={action.busy || models.loading || Boolean(models.error)}
-            onClick={() => { void action.run(async () => { await api.setModel(provider.id, model.model_id, !model.enabled); models.reload(); }); }}>
-            {model.enabled ? '停用模型' : '啟用模型'}
-          </Button></td> : null}
-        </tr>)}</tbody>
+        <tbody>{models.data.map(model => {
+          const reason = !model.present ? 'model_not_in_catalog' : !model.enabled ? 'model_disabled' : reasonCode;
+          return <tr key={model.model_id}>
+            <th scope="row"><code>{model.model_id}</code></th>
+            <td>{model.present ? '來源已回報' : '最近成功清冊未包含'}</td>
+            <td>{model.enabled ? '啟用' : '停用'}
+              {reason ? <div><RudyEntry source={{ providerId: provider.id, modelId: model.model_id, reasonCode: reason }} /></div> : null}
+            </td>
+            {canConfigure ? <td><Button compact disabled={action.busy || models.loading || Boolean(models.error)}
+              onClick={() => { void action.run(async () => { await api.setModel(provider.id, model.model_id, !model.enabled); models.reload(); }); }}>
+              {model.enabled ? '停用模型' : '啟用模型'}
+            </Button></td> : null}
+          </tr>;
+        })}</tbody>
       </DataTable> : models.data ? <EmptyState heading="h3" title="清冊尚無模型" /> : null}
     </Panel>
   </>;
