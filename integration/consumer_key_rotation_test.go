@@ -28,7 +28,7 @@ func TestGA3KeyRotationBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := ga10IssueKey(t, ctx, base)
+	key := issueConsumerEventKey(t, ctx, base).Key.ID
 	command := exec.CommandContext(ctx, python, "testdata/consumer-key-rotation-browser.py", base, ga10Project, key,
 		strconv.Itoa(example.OverlapDays))
 	output, err := command.CombinedOutput()

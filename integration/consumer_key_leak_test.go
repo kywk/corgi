@@ -18,9 +18,9 @@ import (
 )
 
 func TestGA9KeyLeakDelivery(t *testing.T) {
-	cfg := ga10Config(t)
-	primary := ga10Gateway(t, cfg, "")
-	peer := ga10Gateway(t, cfg, "")
+	cfg := governanceTestConfig(t)
+	primary := governanceTestGateway(t, cfg, "", "ga10-operator")
+	peer := governanceTestGateway(t, cfg, "", "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	issued := issueConsumerEventKey(t, ctx, primary)
@@ -104,7 +104,7 @@ func TestGA9KeyLeakBrowser(t *testing.T) {
 	if adminDir == "" || python == "" {
 		t.Skip("set GATEWAY_TEST_LEAK_ADMIN_DIR and GATEWAY_TEST_BROWSER_PYTHON")
 	}
-	base := ga10Gateway(t, ga10Config(t), adminDir)
+	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	issued := issueConsumerEventKey(t, ctx, base)
