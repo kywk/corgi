@@ -155,6 +155,9 @@ func TestGA15CostAlerts(t *testing.T) {
 		t.Fatal("exact equality must leave the Key warning pending until there is a strict crossing")
 	}
 
+	// Ticket 05 requires complete metadata before rotation; backfill the legacy Key first.
+	peer.want(t, 200, "PATCH", keyPath, object{"environment": "prod", "owner_actor_id": "oidc:reporter",
+		"owning_team": "reporting", "description": "Report summary"})
 	rotated := readJSON[struct {
 		Key   key
 		Token string
