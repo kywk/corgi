@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–04、08、10、14、15 已合併；05 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–05、08、10、14、15 已合併；06、07、09 開發中。
 
 ## 為什麼做
 
@@ -58,10 +58,13 @@
 | 04 | done | af53d42 | 遷移 048；唯讀清單 `cmd/consumer-key-expiry-report`，部署前由使用者在 local/ 產出並交付 custodian |
 | 10 | done | d0be6d7 | 遷移 050；v2 檢查碼格式；audit 角色指派可個別帶 key.leak.report，superadmin 預設擁有 |
 | 14 | done | 81c31b1 | 遷移 049；成本依譜系篩選與分組 |
-| 05 | in-progress | feature/consumer-governance-t05 | 遷移 051 |
+| 05 | done | a728c7e | 遷移 051；舊 Key 可 PATCH 一次補登環境（使用者核准）；直接核發 prod 回 403，待 09 申請單流程 |
+| 06 | in-progress | feature/consumer-governance-t06 | 遷移 053 |
+| 07 | in-progress | feature/consumer-governance-t07 | 遷移 054 |
+| 09 | in-progress | feature/consumer-governance-t09 | 遷移 055 |
 | 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
-| 06、07、09、11–13、16、17 | ready-for-agent | — | 尚未開工 |
+| 11–13、16、17 | ready-for-agent | — | 尚未開工 |
 
 ## 風險與注意事項
 
