@@ -24,6 +24,9 @@ type rudySandboxBinding struct {
 	rudySandboxModel
 	endpoint, credentialScope, credentialID string
 	encrypted                               []byte
+	providerKind                            string
+	providerOutbound                        bool
+	managerRevision                         int64
 	price                                   *modelPrice
 	budget                                  costBudget
 }
@@ -33,7 +36,9 @@ func (b rudySandboxBinding) digest() string {
 		Model               rudySandboxModel
 		Endpoint            string
 		EncryptedCredential []byte
-	}{b.rudySandboxModel, b.endpoint, b.encrypted}))
+		Outbound            bool  `json:",omitempty"`
+		ManagerRevision     int64 `json:",omitempty"`
+	}{b.rudySandboxModel, b.endpoint, b.encrypted, b.providerOutbound, b.managerRevision}))
 }
 
 type rudySandboxBudget struct {
@@ -52,12 +57,12 @@ type rudySandboxBudget struct {
 
 func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandboxBinding, string, error) {
 	var b rudySandboxBinding
-	var kind, connection string
+	var mode string
 	err := op.row(`SELECT m.version,m.model,COALESCE(p.id,''),COALESCE(p.endpoint,m.endpoint),
-		COALESCE(p.credential,m.credential),COALESCE(p.kind,''),COALESCE(p.connection_mode,'')
+		COALESCE(p.credential,m.credential),COALESCE(p.kind,''),COALESCE(p.connection_mode,''),COALESCE(p.manager_revision,0)
 		FROM gateway_models m LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
 		WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND 'gateway'=ANY(m.routes)`, scope.ProjectID, modelID).
-		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &kind, &connection)
+		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, "model_unavailable", nil
 	}
@@ -68,13 +73,20 @@ func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandbo
 	if err != nil || !allowed {
 		return b, "model_unavailable", err
 	}
-	if connection == providerOutbound || b.Provider != "" && kind != providerOpenAI || b.endpoint == "" || len(b.encrypted) == 0 {
-		return b, "sandbox_model_unsupported", nil
-	}
 	b.credentialScope, b.credentialID = scope.ProjectID, modelID
 	if b.Provider != "" {
-		b.endpoint += "/chat/completions"
 		b.credentialScope, b.credentialID = providerCredentialScope, b.Provider
+		switch {
+		case b.providerKind == providerOpenAI && mode == providerInbound:
+			b.endpoint += "/chat/completions"
+		case b.providerKind == providerManager && b.managerRevision > 0:
+			b.providerOutbound = mode == providerOutbound
+		default:
+			return b, "sandbox_model_unsupported", nil
+		}
+	}
+	if !b.providerOutbound && (b.endpoint == "" || len(b.encrypted) == 0) {
+		return b, "sandbox_model_unsupported", nil
 	}
 	b.price, err = op.modelPrice(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute)
 	if err != nil {

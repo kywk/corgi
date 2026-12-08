@@ -251,9 +251,16 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 	if err != errSandboxNext {
 		return reply{}, nil, errSandboxRound
 	}
-	credential, err := op.gateway.openCredential(binding.credentialScope, binding.credentialID, binding.encrypted)
-	if err != nil {
-		return reply{}, nil, err
+	dispatch := modelDispatch{
+		endpoint: binding.endpoint, body: wire, providerID: binding.Provider, providerKind: binding.providerKind,
+		providerOutbound: binding.providerOutbound, managerRevision: binding.managerRevision, attemptID: run.ID,
+		key: modelRouteAttempt{RequestID: sandboxRoundKey(run.ID, c.ID, call.Round)},
+	}
+	if !binding.providerOutbound {
+		dispatch.credential, err = op.gateway.openCredential(binding.credentialScope, binding.credentialID, binding.encrypted)
+		if err != nil {
+			return reply{}, nil, err
+		}
 	}
 	if _, err := op.exec(`INSERT INTO gateway_rudy_sandbox_calls (run_id,case_id,round,status,request_sha256)
 		VALUES ($1,$2,$3,'started',$4)`, run.ID, c.ID, call.Round, call.SHA256); err != nil {
@@ -262,7 +269,6 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 	if _, err := op.exec(`UPDATE gateway_rudy_sandbox_runs SET loaded=true WHERE id=$1 AND NOT loaded`, run.ID); err != nil {
 		return reply{}, nil, err
 	}
-	dispatch := modelDispatch{endpoint: binding.endpoint, credential: credential, body: wire, providerID: binding.Provider, providerKind: providerOpenAI}
 	return reply{}, &rudySandboxDispatch{run: run, modelDispatch: dispatch, call: call, price: *binding.price}, nil
 }
 
