@@ -6,6 +6,7 @@ import { field, Panel, ReadFeedback, useAdminAction, useAdminRead } from './comp
 import { adminHref } from './routes';
 import { RudyChatSettings } from './rudy-chat-settings';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
+import type { RudyPageContext } from './rudy-context';
 import { rudyGatewayAPI } from './rudy-gateway-api';
 import type { RudyGatewayDraft, RudyGatewayState, RudyVerification } from './rudy-gateway-api';
 import { RudyModelComparison } from './rudy-model-comparison';
@@ -76,6 +77,11 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
   const failure = action.failure;
   const message = failure instanceof AdminError && failure.code ? problems[failure.code] : undefined;
   const draft = state?.draft;
+  const draftID = actorID && !resource.failure && !state?.activation ? draft?.id : undefined;
+  const version = draft?.version;
+  const source = useMemo<RudyPageContext | undefined>(() => draftID && version ? { draft: { kind: 'gateway', id: draftID, version } } : undefined,
+    [draftID, version]);
+  useRudyPageContext(source);
   return <>
     <ReadFeedback resource={resource} label="Gateway 接入進度" />
     {failure ? <Notice message={message ?? describeAdminError(failure)} /> : null}
@@ -90,7 +96,7 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
     </Panel> : state ? <>
       {!draft ? <p className="ag-hint">目前沒有客服模型。建立 Gateway 草稿後即可探索與實測。</p> : null}
       <RudyDraft key={draft?.version ?? 0} draft={draft ?? undefined} disabled={action.busy}
-        save={input => change(() => api.save(input))} />
+        source={source} save={input => change(() => api.save(input))} />
       {draft ? <>
         <Panel title="探索模型">
           <p role="status">{draft.discovery_status === 'succeeded' ? `連線成功，已找到 ${draft.models.length} 個模型。` :
@@ -115,10 +121,10 @@ function RudySetup({ api, actorID }: { api: GatewayAPI; actorID?: string }) {
   </>;
 }
 
-function RudyDraft({ draft, disabled, save }: {
-  draft?: RudyGatewayDraft; disabled: boolean; save: (input: Parameters<GatewayAPI['save']>[0]) => void;
+function RudyDraft({ draft, disabled, source, save }: {
+  draft?: RudyGatewayDraft; disabled: boolean; source?: RudyPageContext; save: (input: Parameters<GatewayAPI['save']>[0]) => void;
 }) {
-  return <Panel title="Gateway 草稿">
+  return <Panel title="Gateway 草稿" actions={source ? <RudyEntry source={source} label="用 Rudy 詢問草稿" /> : undefined}>
     <form method="post" className="ag-stack" onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;

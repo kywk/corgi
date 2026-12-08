@@ -11,6 +11,9 @@ export interface RudyChatContext extends Partial<ProviderModelRef> {
   attempt_id?: string;
   verification_work_id?: string;
   sandbox_run_id?: string;
+  gateway_draft_id?: string;
+  resource_id?: string;
+  draft_version?: number;
 }
 
 export interface RudyChatRequest {
@@ -76,6 +79,7 @@ export interface RudyChatTurn {
       model_present?: boolean;
     };
     target?: RudyChatTarget;
+    draft?: { kind: 'gateway' | 'harness' | 'skill'; resource_id: string; draft_version: number };
   };
   attempts: (ProviderModelRef & TokenUsage & {
     position: number;

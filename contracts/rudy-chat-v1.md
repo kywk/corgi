@@ -12,9 +12,15 @@
 | `POST /turns` | `Idempotency-Key` 標頭，本文含 `question`、`hard_limit_tokens`，可附 `scope`、`context`、`conversation_id`、`accept_unknown_usage`。新工作完成回 `201`，重送既有結果回 `200`，原工作進行中回 `202`。 |
 | `GET /turns/{work_id}` | 讀取自己的原工作，完成回 `200`，進行中回 `202`。工作識別可用於重開原結果。 |
 
-`scope` 可為全平台的空物件或 Workspace 與其下的 Project。問題最多 1,536 個 UTF-8 位元組。`context.page` 使用工作台頁面代碼。引用單一資源時傳 `provider_id` 與選填的 `model_id`、`task_id` 與選填的 `attempt_id`、`verification_work_id`，或 `sandbox_run_id`。Gateway 從資料庫查出已授權的版本、狀態、阻擋及工作識別。上游只取得問題、範圍和這些結構化欄位。端點、憑證、任務本文、草稿正文、工具資料及上游錯誤本文留在原服務。客服問題欄位拒絕可辨認的客服或接入草稿憑證。
+`scope` 可為全平台的空物件或 Workspace 與其下的 Project。問題最多 1,536 個 UTF-8 位元組。`context.page` 使用工作台頁面代碼。引用單一資源時傳 `provider_id` 與選填的 `model_id`、`task_id` 與選填的 `attempt_id`、`verification_work_id`、`sandbox_run_id`，或下節的草稿識別與版本。Gateway 從資料庫查出已授權的版本、狀態、阻擋及工作識別。上游只取得問題、範圍和這些結構化欄位。端點、憑證、任務本文、草稿正文、工具資料及上游錯誤本文留在原服務。客服問題欄位拒絕可辨認的客服或接入草稿憑證。
 
 `references.target` 或 `references.diagnosis.task` 保存受測工作的 Gateway 紀錄，包含指定目標、狀態和可核對的版本。工作結果以這些欄位為準。`answer` 是客服解說，`attempts[]` 是本次客服實際派送與略過的原因。客服取得備援回覆後，原模型實測及 Worker 試跑的狀態與證據依舊由各自的工作契約判定。無相容客服模型時，`guidance` 提供固定操作步驟。具備全域設定權時附 `support_settings` 入口。
+
+### 草稿頁面引用
+
+已儲存的 Gateway、Harness 或 Skill 草稿可在頁面選「用 Rudy 詢問草稿」。`context` 傳正整數 `draft_version` 及單一草稿識別。Gateway 使用 `gateway_draft_id`，在全平台範圍檢查 `provider.settings.write`。Harness 或 Skill 使用 `resource_id`，套用原草稿管理權限。公司資源使用全平台範圍，Project 自有資源使用已確認對應的 canonical Workspace 與 Project。
+
+Gateway 送出前核對目前草稿版本，落後版本回 `409 rudy_chat_draft_changed`。`references.draft` 只含 `kind`、`resource_id` 及 `draft_version`，列於工作台「Gateway 引用與客服選路」的本次使用資料。既有問答保留當時版本，查閱時重新檢查原資源權限。 [草稿提問範例](../examples/rudy-chat/README.md#從草稿就地提問)
 
 ## 配額與重送
 

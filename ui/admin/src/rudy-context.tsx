@@ -12,6 +12,7 @@ export interface RudyPageContext {
   reasonCode?: string;
   verificationWorkId?: string;
   sandboxRunId?: string;
+  draft?: { kind: 'gateway' | 'resource'; id: string; version: number };
   legacyScope?: AdminScope;
 }
 

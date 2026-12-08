@@ -24,3 +24,9 @@ Idempotency-Key: example-support-question
 ```
 
 依 `work_id` 查詢 `GET /v1/admin/workbench/rudy/chat/turns/{work_id}`。若使用 Workspace 私人歷程，帶入目前對話的 `conversation_id`。瀏覽器和真實 HTTP 合成上游的重跑方式見整合驗收。[HTTP 契約](../../contracts/rudy-chat-v1.md) · [整合驗收](../../integration/README.md#rudy-線上客服與備援)
+
+## 從草稿就地提問
+
+在已儲存的 Gateway 草稿或資源的「版本與管理」選「用 Rudy 詢問草稿」。送出後展開「Gateway 引用與客服選路」，核對本次使用的資源 ID 與草稿版本。首次接入尚無客服模型時，固定導引也會列出引用。
+
+呼叫問答 API 時可帶 `"scope": {}` 與 `"context": {"page": "rudy", "gateway_draft_id": "rudy-first-gateway", "draft_version": 1}`。Harness 或 Skill 草稿改帶 `"context": {"page": "agent-resources", "resource_id": "example-resource", "draft_version": 1}`。Project 自有資源的 `scope` 填其已確認的 Workspace 與 Project。ID 與版本取自已儲存的草稿，Token 硬上限取自客服 `plan.hard_limit_tokens`。 [草稿引用契約](../../contracts/rudy-chat-v1.md#草稿頁面引用)

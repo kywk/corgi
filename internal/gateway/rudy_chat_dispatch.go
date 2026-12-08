@@ -316,7 +316,7 @@ func (op *operation) finishRudyChatContent(work *storedRudyChatTurn) error {
 		if err == nil && op.actor.Actor.ID == work.actor {
 			_, err = op.authorizeRudyChat(work.Scope)
 			if err == nil {
-				_, err = op.rudyChatReferences(work.Scope, work.private.Request.Context)
+				err = op.reauthorizeRudyChatReferences(work.Scope, work.private.Request.Context)
 			}
 		}
 		var fault *apiError

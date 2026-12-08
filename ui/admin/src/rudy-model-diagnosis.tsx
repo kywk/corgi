@@ -89,7 +89,7 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
     const context = explicit ?? current.current ?? source ?? {};
     const mapped = context.legacyScope ? scopeForLegacy(context.legacyScope) : undefined;
     if (context.legacyScope && !mapped) {
-      setOpening({ address, scope, source: {}, message: '目前沒有這筆工作可用的 Workspace 對應。' });
+      setOpening({ address, scope, source: {}, message: context.draft ? '目前無法確認此草稿對應的 Workspace 與 Project。' : '目前沒有這筆工作可用的 Workspace 對應。' });
       return;
     }
     const candidate = context.scope?.workspace_id ? context.scope : mapped ?? scope;

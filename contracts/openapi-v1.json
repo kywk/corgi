@@ -38693,6 +38693,10 @@
         "type": "object",
         "additionalProperties": false,
         "description": "頁面及單一資源識別。Gateway 依目前身分重新查證引用。",
+        "dependentRequired": {
+          "gateway_draft_id": ["draft_version"],
+          "resource_id": ["draft_version"]
+        },
         "properties": {
           "page": {
             "enum": [
@@ -38730,6 +38734,18 @@
           },
           "sandbox_run_id": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "gateway_draft_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "已儲存的 Gateway 草稿識別，使用全平台作用範圍。"
+          },
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "description": "已儲存 Harness 或 Skill 草稿的資源識別。Project 自有資源使用其 canonical Workspace 與 Project。"
+          },
+          "draft_version": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "引用草稿時必填。Gateway 核對仍為目前版本。"
           }
         }
       },
@@ -38893,6 +38909,22 @@
           }
         }
       },
+      "RudyChatDraftEvidence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "resource_id", "draft_version"],
+        "properties": {
+          "kind": {
+            "enum": ["gateway", "harness", "skill"]
+          },
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "draft_version": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          }
+        }
+      },
       "RudyChatTurn": {
         "type": "object",
         "additionalProperties": false,
@@ -38955,6 +38987,9 @@
               },
               "target": {
                 "$ref": "#/components/schemas/RudyChatTargetEvidence"
+              },
+              "draft": {
+                "$ref": "#/components/schemas/RudyChatDraftEvidence"
               }
             }
           },
