@@ -69,15 +69,18 @@ func TestManagerPools(t *testing.T) {
 		return object{"request_id": "claim-" + pool, "task_id": id, "worker_pool": pool, "worker_slot": 0}
 	}
 	node.want(t, 204, "POST", path+"/claim", claim("claude"))
-	result := readJSON[struct {
+	claimed := node.want(t, 200, "POST", path+"/claim", claim("codex"))
+	// runtime.Assignment has its own UnmarshalJSON, which an embedding struct
+	// inherits; decode the seat fields separately, as cmd/worker-mcp does.
+	result := readJSON[struct{ Assignment runtime.Assignment }](t, claimed).Assignment
+	seat := readJSON[struct {
 		Assignment struct {
-			runtime.Assignment
 			Pool  string `json:"worker_pool"`
 			Model string `json:"worker_model"`
 		}
-	}](t, node.want(t, 200, "POST", path+"/claim", claim("codex"))).Assignment
+	}](t, claimed).Assignment
 	expect(t, "claimed task", result.TaskID, id)
-	expect(t, "claimed pool", result.Pool, "codex")
-	expect(t, "pool model", result.Model, ref.Model)
+	expect(t, "claimed pool", seat.Pool, "codex")
+	expect(t, "pool model", seat.Model, ref.Model)
 	expect(t, "pool Provider", result.WorkerProviderID, ref.Provider)
 }
