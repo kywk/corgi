@@ -100,6 +100,8 @@
 | Rudy 歷程、交接 `sandbox_source`、Sandbox Provider／Model、模型診斷政策欄位、Workspace 套用動作的 OpenAPI 對齊（t11 回報） | 契約對齊 | 16 |
 | 管理台改用 `policy_resolution`、`scope.projects`、完整覆寫目標與 v2 下發診斷（t09 回報） | 第二階段對接 | 13 |
 | `examples/rudy-apply`、`rudy-sandbox` 完整路徑；`stem-demo/opencode/host.py` 載入 v2 清單（t09 回報） | 改寫 | 14 |
+| `http-v1.md` 企業診斷段落的範圍識別敘述（t12 回報） | 契約對齊：Workspace 可單獨查詢，Project 需同時提供 Workspace | 16 |
+| 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試；待派工 | 待派（03／04 領域） |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
@@ -141,3 +143,4 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | W1 | 02 | `go build`／`go vet` 通過；空庫 `flyway migrate` 成功；領域測試失敗 174（已歸屬） | 13 第一階段並行中 |
 | W2 | 03、04、10、13（第一階段） | 各自合併後 `go build`／`go vet` 通過 | 10 拆出 10b |
 | W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；完整測試 114 失敗（W1 為 174），派 W3-fix | Gemini 額度用盡，改由 Codex 接手 |
+| W4 | 09、11、12 | 各自合併後 `go build`／`go vet` 通過；Rudy 9 項資源測試因測試節點仍送 v1 能力宣告而失敗，併入 W3-fix | 使用者指示：進行中的 sub-agent 完成後暫停派工 |
