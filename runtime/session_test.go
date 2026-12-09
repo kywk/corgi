@@ -43,20 +43,19 @@ type fakeGateway struct {
 	open    map[string]any
 	session string
 
-	mu         sync.Mutex
-	opens      int
-	streams    int
-	polls      int
-	deletes    int
-	heartbeats int // legacy /heartbeat calls
-	claims     int
-	beats      [][]Lease // leases carried by session heartbeats
-	pollWaits  []float64
-	claimed    atomic.Bool
-	work       atomic.Bool
-	finished   chan struct{}
-	leaseSeen  chan struct{} // closed once a heartbeat carried attempt-1
-	seenOnce   sync.Once
+	mu        sync.Mutex
+	opens     int
+	streams   int
+	polls     int
+	deletes   int
+	claims    int
+	beats     [][]Lease // leases carried by session heartbeats
+	pollWaits []float64
+	claimed   atomic.Bool
+	work      atomic.Bool
+	finished  chan struct{}
+	leaseSeen chan struct{} // closed once a heartbeat carried attempt-1
+	seenOnce  sync.Once
 
 	// per-test behavior
 	openHandler   func(n int, w http.ResponseWriter) bool
@@ -132,16 +131,6 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path == "/register":
 		g.writeJSON(w, 200, g.state(nil, nil, "", ""))
-	case path == "/heartbeat":
-		var req struct {
-			Leases []Lease `json:"leases"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&req)
-		g.mu.Lock()
-		g.heartbeats++
-		g.mu.Unlock()
-		g.recordBeat(req.Leases)
-		g.writeJSON(w, 200, g.state(nil, req.Leases, "", ""))
 	case path == "/sessions" && r.Method == http.MethodPost:
 		g.mu.Lock()
 		g.opens++
@@ -254,7 +243,7 @@ type sessionRun struct {
 	ran    chan struct{}
 }
 
-func startSessionManager(t *testing.T, g *fakeGateway, tuning sessionTuning, session bool) *sessionRun {
+func startSessionManager(t *testing.T, g *fakeGateway, tuning sessionTuning) *sessionRun {
 	t.Helper()
 	node, err := NewNodeClient(g.srv.URL, sessNode, sessToken, nil)
 	if err != nil {
@@ -271,7 +260,7 @@ func startSessionManager(t *testing.T, g *fakeGateway, tuning sessionTuning, ses
 		return Outcome{Status: Succeeded, ResultRef: "result/1"}, nil
 	}, ManagerConfig{
 		Capacity: 1, Capabilities: []string{"summarize"}, PollInterval: 10 * time.Millisecond, ShutdownTimeout: 3 * time.Second,
-		UseSession: session, sessionTuning: tuning,
+		sessionTuning: tuning,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -323,7 +312,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 
 func TestSessionWebSocketReplacesPolling(t *testing.T) {
 	g := newFakeGateway(t)
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	run.await(t, run.ran, "the worker")
 	run.await(t, g.finished, "the attempt result")
 	time.Sleep(300 * time.Millisecond) // the old runtime would poll /claim about 30 times here
@@ -332,8 +321,8 @@ func TestSessionWebSocketReplacesPolling(t *testing.T) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.opens != 1 || g.streams != 1 || g.polls != 0 || g.heartbeats != 0 || g.deletes != 1 {
-		t.Fatalf("opens=%d streams=%d polls=%d legacy heartbeats=%d deletes=%d", g.opens, g.streams, g.polls, g.heartbeats, g.deletes)
+	if g.opens != 1 || g.streams != 1 || g.polls != 0 || g.deletes != 1 {
+		t.Fatalf("opens=%d streams=%d polls=%d deletes=%d", g.opens, g.streams, g.polls, g.deletes)
 	}
 	if g.claims > 3 {
 		t.Fatalf("claimed %d times: the node is still polling", g.claims)
@@ -354,15 +343,15 @@ func TestSessionFallsBackToLongPollWhenUpgradeRejected(t *testing.T) {
 			g.errorJSON(w, status, "forbidden")
 			return true
 		}
-		run := startSessionManager(t, g, fastTuning(), true)
+		run := startSessionManager(t, g, fastTuning())
 		run.await(t, run.ran, "the worker over long poll")
 		run.await(t, g.finished, "the attempt result")
 		if err := run.stop(t); err != nil {
 			t.Fatal(err)
 		}
 		g.mu.Lock()
-		if g.opens != 1 || g.streams != 1 || g.polls == 0 || g.heartbeats != 0 {
-			t.Fatalf("status %d: opens=%d streams=%d polls=%d legacy heartbeats=%d", status, g.opens, g.streams, g.polls, g.heartbeats)
+		if g.opens != 1 || g.streams != 1 || g.polls == 0 {
+			t.Fatalf("status %d: opens=%d streams=%d polls=%d", status, g.opens, g.streams, g.polls)
 		}
 		if g.pollWaits[0] != 25 {
 			t.Fatalf("poll waited %v seconds, want the session's 25", g.pollWaits[0])
@@ -377,7 +366,7 @@ func TestSessionStopsOnUnauthenticatedUpgrade(t *testing.T) {
 		g.errorJSON(w, 401, "unauthenticated")
 		return true
 	}
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	select {
 	case err := <-run.done:
 		if !hasCode(err, "unauthenticated") {
@@ -400,7 +389,7 @@ func TestSessionSwitchesToLongPollAfterThreeDropsWithoutState(t *testing.T) {
 		}
 		return true
 	}
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	run.await(t, run.ran, "the worker after the fallback")
 	if err := run.stop(t); err != nil {
 		t.Fatal(err)
@@ -423,7 +412,7 @@ func TestSessionLongPollRetriesWebSocketAndKeepsSession(t *testing.T) {
 	}
 	tuning := fastTuning()
 	tuning.wsRetry = 100 * time.Millisecond
-	run := startSessionManager(t, g, tuning, true)
+	run := startSessionManager(t, g, tuning)
 	run.await(t, run.ran, "the worker")
 	waitFor(t, "the websocket retry", func() bool {
 		return g.count(func() int { return len(g.beats) }) > 0 && g.count(func() int { return g.streams }) >= 2
@@ -460,7 +449,7 @@ func TestSessionSupersededStopsWithoutReopening(t *testing.T) {
 
 func assertSuperseded(t *testing.T, g *fakeGateway) {
 	t.Helper()
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	select {
 	case err := <-run.done:
 		if !hasCode(err, "session_superseded") {
@@ -502,69 +491,13 @@ func TestSessionExpiredReopensAndReconciles(t *testing.T) {
 					return false
 				}
 			}
-			run := startSessionManager(t, g, fastTuning(), true)
+			run := startSessionManager(t, g, fastTuning())
 			waitFor(t, "a second session", func() bool { return g.count(func() int { return g.opens }) >= 2 })
 			run.await(t, run.ran, "the worker after reopening")
 			if err := run.stop(t); err != nil {
 				t.Fatal(err)
 			}
 		})
-	}
-}
-
-func TestSessionNotFoundFallsBackToLegacyProtocol(t *testing.T) {
-	g := newFakeGateway(t)
-	g.openHandler = func(_ int, w http.ResponseWriter) bool {
-		g.errorJSON(w, 404, "not_found")
-		return true
-	}
-	run := startSessionManager(t, g, fastTuning(), true)
-	run.await(t, run.ran, "the worker over the legacy protocol")
-	waitFor(t, "legacy heartbeats", func() bool { return g.count(func() int { return g.heartbeats }) > 0 })
-	if err := run.stop(t); err != nil {
-		t.Fatal(err)
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.opens != 1 || g.streams != 0 || g.polls != 0 {
-		t.Fatalf("opens=%d streams=%d polls=%d: a 404 must not be retried as a session", g.opens, g.streams, g.polls)
-	}
-}
-
-func TestSessionReopenNotFoundFallsBackAfterRollback(t *testing.T) {
-	g := newFakeGateway(t)
-	g.openHandler = func(n int, w http.ResponseWriter) bool {
-		if n == 1 {
-			return false
-		}
-		// The Gateway was rolled back to a release without node sessions.
-		g.errorJSON(w, 404, "not_found")
-		return true
-	}
-	gone := func(_ int, w http.ResponseWriter, _ *http.Request) bool {
-		g.errorJSON(w, 404, "not_found")
-		return true
-	}
-	g.streamHandler, g.pollHandler = gone, gone
-	run := startSessionManager(t, g, fastTuning(), true)
-	waitFor(t, "legacy heartbeats after the rollback", func() bool { return g.count(func() int { return g.heartbeats }) > 0 })
-	if err := run.stop(t); err != nil {
-		t.Fatal(err)
-	}
-	if opens := g.count(func() int { return g.opens }); opens != 2 {
-		t.Fatalf("opens=%d: the reopen 404 must switch to the legacy protocol at once", opens)
-	}
-}
-
-func TestSessionDisabledUsesLegacyProtocol(t *testing.T) {
-	g := newFakeGateway(t)
-	run := startSessionManager(t, g, fastTuning(), false)
-	run.await(t, run.ran, "the worker")
-	if err := run.stop(t); err != nil {
-		t.Fatal(err)
-	}
-	if g.count(func() int { return g.opens }) != 0 {
-		t.Fatal("a disabled session must never be opened")
 	}
 }
 
@@ -577,7 +510,7 @@ func TestSessionOpenRetriesWithBackoffAfterServerError(t *testing.T) {
 		}
 		return false
 	}
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	run.await(t, run.ran, "the worker after 5xx retries")
 	if err := run.stop(t); err != nil {
 		t.Fatal(err)
@@ -596,7 +529,7 @@ func TestSessionRegistersAgainWhenOpenReportsInvalidState(t *testing.T) {
 		}
 		return false
 	}
-	run := startSessionManager(t, g, fastTuning(), true)
+	run := startSessionManager(t, g, fastTuning())
 	run.await(t, run.ran, "the worker after re-registering")
 	if err := run.stop(t); err != nil {
 		t.Fatal(err)
@@ -606,7 +539,7 @@ func TestSessionRegistersAgainWhenOpenReportsInvalidState(t *testing.T) {
 func TestSessionRejectsRedirectedTransportPaths(t *testing.T) {
 	g := newFakeGateway(t)
 	g.open["transports"] = map[string]any{"websocket": "/elsewhere/stream", "long_poll": "/elsewhere/poll"}
-	run := startSessionManager(t, g, fastTuning(), true) // the invalid response is retried with backoff
+	run := startSessionManager(t, g, fastTuning()) // the invalid response is retried with backoff
 	time.Sleep(150 * time.Millisecond)
 	if g.count(func() int { return g.streams + g.polls }) != 0 {
 		t.Fatal("client connected to a transport path outside the node's session")

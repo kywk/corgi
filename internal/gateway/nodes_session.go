@@ -266,14 +266,14 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 	return ref, err
 }
 
-// Heartbeat runs the same transaction as POST /heartbeat for a session.
+// Heartbeat applies a session heartbeat to the node and its leases.
 func (h nodeSessionHandler) Heartbeat(ctx context.Context, ref SessionRef, raw json.RawMessage) (SessionOutcome, error) {
 	body, leases, err := sessionHeartbeatBody(raw)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
 	return h.run(ctx, ref, body, true, len(leases) > 0 || bytes.Contains(body, []byte("agent_resource_capabilities")), func(op *operation) (SessionOutcome, error) {
-		out, err := heartbeatNode(op)
+		out, err := applyNodeHeartbeat(op)
 		if err != nil {
 			return SessionOutcome{}, err
 		}
@@ -461,10 +461,11 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	var found bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
 		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
-		WHERE t.status='queued' AND t.project_id=ANY($1) AND ($2 OR t.workspace_id=ANY($3))
-		AND (d.task_id IS NOT NULL OR t.capability=ANY($4))
-		AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ?| $5))`,
-		pq.Array(n.ProjectIDs), n.ModelRoute != routeExternal, pq.Array(n.WorkspaceIDs), pq.Array(n.Capabilities),
+		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
+			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
+		AND (d.task_id IS NOT NULL OR t.capability=ANY($2))
+		AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ?| $3))`,
+		n.ID, pq.Array(n.Capabilities),
 		pq.Array(n.freeWorkerModels())).Scan(&found)
 	return found, err
 }
@@ -504,8 +505,8 @@ func (op *operation) notifyQueuedTask(projectID, workspaceID, capability, modelR
 	}
 	rows, err := op.rows(`SELECT n.id FROM gateway_nodes n
 		JOIN gateway_node_sessions s ON s.node_id=n.id AND s.closed_at IS NULL AND s.last_seen_at>$6
-		WHERE n.enabled AND NOT n.draining AND $1=ANY(n.project_ids)
-		AND (n.model_route<>'external' OR $2=ANY(n.workspace_ids))
+		WHERE n.enabled AND NOT n.draining AND EXISTS (SELECT 1 FROM gateway_node_projects np
+			WHERE np.node_id=n.id AND np.workspace_id=$2 AND np.project_id=$1)
 		AND ($3='' OR $3=ANY(n.capabilities)) AND ($4='' OR n.model_route=$4)
 		ORDER BY n.id LIMIT $5`,
 		projectID, workspaceID, capability, modelRoute, notifyWorkNodeLimit, op.now.Add(-op.gateway.leaseTTL))

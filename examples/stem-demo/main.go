@@ -29,14 +29,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	models, err := runtime.NewDirectModels(map[string]map[string]runtime.DirectModelBinding{
-		"stem-demo": {"stem-tutor": {Endpoint: os.Getenv("STEM_MODEL_ENDPOINT"), Model: os.Getenv("STEM_PROVIDER_MODEL"), CredentialEnv: "STEM_PROVIDER_TOKEN"}},
+	models, err := runtime.NewDirectModels(map[runtime.ProjectKey]map[string]runtime.DirectModelBinding{
+		{WorkspaceID: "classroom", ProjectID: "stem-demo"}: {"stem-tutor": {Endpoint: os.Getenv("STEM_MODEL_ENDPOINT"), Model: os.Getenv("STEM_PROVIDER_MODEL"), CredentialEnv: "STEM_PROVIDER_TOKEN"}},
 	})
 	if err != nil {
 		return err
 	}
 	ready := models.ReadyModels()
-	if len(ready["stem-demo"]) != 1 {
+	if len(ready) != 1 || len(ready[0].ModelIDs) != 1 {
 		return errors.New("classroom model binding is incomplete")
 	}
 	store := func(ctx context.Context, a runtime.Assignment, answer string) (string, error) {
@@ -95,7 +95,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	mgr, err := runtime.NewManager(client, worker, runtime.ManagerConfig{UseSession: true, Capacity: 1, Capabilities: []string{"stem.demo.qa"}, Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: ready})
+	mgr, err := runtime.NewManager(client, worker, runtime.ManagerConfig{Capacity: 1, Capabilities: []string{"stem.demo.qa"}, Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: ready})
 	if err != nil {
 		return err
 	}

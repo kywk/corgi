@@ -2244,7 +2244,6 @@ CREATE TABLE gateway_nodes (
     mode text NOT NULL,
     pool_id text NOT NULL,
     capacity integer NOT NULL,
-    project_ids text[] NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     token_hash bytea NOT NULL,
     capabilities text[] DEFAULT '{}'::text[] NOT NULL,
@@ -2252,8 +2251,7 @@ CREATE TABLE gateway_nodes (
     draining boolean DEFAULT false NOT NULL,
     heartbeat_at timestamp with time zone,
     model_route text NOT NULL,
-    workspace_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    ready_models jsonb DEFAULT '{}'::jsonb NOT NULL,
+    ready_models jsonb DEFAULT '[]'::jsonb NOT NULL,
     model_accounting boolean DEFAULT false NOT NULL,
     agent_resource_capabilities jsonb,
     worker_pools jsonb,
@@ -2261,8 +2259,16 @@ CREATE TABLE gateway_nodes (
     CONSTRAINT gateway_nodes_capacity_check CHECK ((capacity > 0)),
     CONSTRAINT gateway_nodes_kind_check CHECK ((kind = ANY (ARRAY['manager'::text, 'worker'::text]))),
     CONSTRAINT gateway_nodes_mode_check CHECK ((mode = ANY (ARRAY['managed'::text, 'self_managed'::text]))),
-    CONSTRAINT gateway_nodes_model_route_check CHECK ((((mode = 'managed'::text) AND (model_route = ANY (ARRAY['gateway'::text, 'node_direct'::text])) AND (cardinality(workspace_ids) = 0)) OR ((mode = 'self_managed'::text) AND (model_route = 'none'::text) AND (cardinality(workspace_ids) = 0)) OR ((mode = 'self_managed'::text) AND (model_route = 'external'::text) AND (((kind = 'worker'::text) AND (capacity = 1)) OR ((kind = 'manager'::text) AND ((capacity >= 1) AND (capacity <= 64)))) AND (cardinality(project_ids) = 1) AND (cardinality(workspace_ids) > 0)))),
+    CONSTRAINT gateway_nodes_model_route_check CHECK ((((mode = 'managed'::text) AND (model_route = ANY (ARRAY['gateway'::text, 'node_direct'::text]))) OR ((mode = 'self_managed'::text) AND (model_route = 'none'::text)) OR ((mode = 'self_managed'::text) AND (model_route = 'external'::text) AND (((kind = 'worker'::text) AND (capacity = 1)) OR ((kind = 'manager'::text) AND ((capacity >= 1) AND (capacity <= 64))))))),
+    CONSTRAINT gateway_nodes_ready_models_check CHECK ((jsonb_typeof(ready_models) = 'array'::text)),
     CONSTRAINT gateway_nodes_worker_pools_check CHECK (((worker_pools IS NULL) OR (jsonb_typeof(worker_pools) = 'array'::text)))
+);
+
+CREATE TABLE gateway_node_projects (
+    node_id text NOT NULL,
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    CONSTRAINT gateway_node_projects_pkey PRIMARY KEY (node_id, workspace_id, project_id)
 );
 
 CREATE TABLE gateway_resource_pools (
@@ -2289,6 +2295,14 @@ ALTER TABLE ONLY gateway_nodes
 ALTER TABLE ONLY gateway_resource_pools
     ADD CONSTRAINT gateway_resource_pools_pkey PRIMARY KEY (pool_id);
 
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_node_id_fkey FOREIGN KEY (node_id) REFERENCES gateway_nodes(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id) ON DELETE CASCADE;
+
+CREATE INDEX gateway_node_projects_project ON gateway_node_projects USING btree (workspace_id, project_id);
+
 CREATE INDEX gateway_node_credentials_node ON gateway_node_credentials USING btree (node_id, issued_at, id);
 
 CREATE UNIQUE INDEX gateway_node_sessions_session_id_idx ON gateway_node_sessions USING btree (session_id);
@@ -2299,7 +2313,7 @@ CREATE FUNCTION gateway_import_node_credential() RETURNS trigger
     AS $$
 BEGIN
     INSERT INTO gateway_node_credentials (id, node_id, token_hash)
-        VALUES ('node-v1-' || nextval('gateway_node_credential_ids'), NEW.id, NEW.token_hash);
+        VALUES ('node-' || nextval('gateway_node_credential_ids'), NEW.id, NEW.token_hash);
     RETURN NEW;
 END;
 $$;

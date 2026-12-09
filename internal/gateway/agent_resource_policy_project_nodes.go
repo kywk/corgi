@@ -36,7 +36,7 @@ func (op *operation) projectResourceMigrationEligibleNodes(p Project, plans []pr
 	if err := view.loadSchedulingModels(op); err != nil {
 		return 0, false, dependencies, err
 	}
-	nodes, err := op.nodesForProject(p.ID)
+	nodes, err := op.nodesForProject(p.WorkspaceID, p.ID)
 	if err != nil {
 		return 0, false, dependencies, err
 	}

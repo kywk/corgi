@@ -211,10 +211,22 @@ func (f fixture) key(project string, workspaces ...string) issuedKey {
 		map[string]any{"name": "fixture", "workspace_ids": workspaces}))
 }
 
-func (f fixture) node(id, mode string, projects ...string) string {
+// node issues a worker node authorized for every Project of the named Workspaces.
+func (f fixture) node(id, mode string, workspaces ...string) string {
 	f.t.Helper()
+	var projects []NodeProject
+	for _, workspace := range workspaces {
+		listed := unpack[struct {
+			Projects []struct {
+				ID string `json:"id"`
+			} `json:"projects"`
+		}](f.t, f.want(200, "GET", "/admin/workspaces/"+workspace+"/projects", testAdmin, "", nil))
+		for _, p := range listed.Projects {
+			projects = append(projects, NodeProject{WorkspaceID: workspace, ProjectID: p.ID})
+		}
+	}
 	wire := f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "project_ids": projects,
+		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "projects": projects,
 	})
 	token := unpack[map[string]json.RawMessage](f.t, wire)["token"]
 	var value string

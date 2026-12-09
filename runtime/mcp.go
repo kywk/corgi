@@ -37,7 +37,7 @@ type MCPConfig struct {
 type mcpServer struct {
 	endpoint   string
 	token      string
-	projectID  string
+	project    ProjectKey
 	projectKey string
 	gateway    *NodeClient
 	client     http.Client
@@ -47,7 +47,7 @@ type mcpServer struct {
 // NewMCPChatWorker adds Project-specific MCP bindings to the managed chat loop.
 // A configured binding takes precedence over a static tool with the same ID in
 // that Project. Other tools continue to use the supplied ToolExecutor.
-func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[string]MCPConfig) (Worker, error) {
+func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[ProjectKey]MCPConfig) (Worker, error) {
 	w, err := newMCPChatWorker(client, tools, execute, store, projects)
 	if err != nil {
 		return nil, err
@@ -55,22 +55,22 @@ func NewMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolEx
 	return w.run, nil
 }
 
-func newMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[string]MCPConfig) (*chatWorker, error) {
+func newMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore, projects map[ProjectKey]MCPConfig) (*chatWorker, error) {
 	w, err := newChatWorker(client, tools, execute, store)
 	if err != nil {
 		return nil, err
 	}
-	w.mcp = make(map[string]*mcpServer, len(projects))
-	for projectID, config := range projects {
+	w.mcp = make(map[ProjectKey]*mcpServer, len(projects))
+	for project, config := range projects {
 		endpoint, err := url.Parse(config.Endpoint)
 		if err != nil || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.Hostname() == "" ||
 			endpoint.User != nil || endpoint.Fragment != "" || endpoint.RawQuery != "" || endpoint.ForceQuery ||
-			!identifier.MatchString(projectID) || config.ProjectKey == "" ||
+			!identifier.MatchString(project.ProjectID) || !identifier.MatchString(project.WorkspaceID) || config.ProjectKey == "" ||
 			strings.ContainsAny(config.ProjectKey+config.Token, " \t\r\n\x00") || len(config.Tools) == 0 {
-			return nil, fmt.Errorf("invalid MCP configuration for project %q", projectID)
+			return nil, fmt.Errorf("invalid MCP configuration for project %q", project.ProjectID)
 		}
 		server := &mcpServer{
-			endpoint: endpoint.String(), token: config.Token, projectID: projectID, projectKey: config.ProjectKey,
+			endpoint: endpoint.String(), token: config.Token, project: project, projectKey: config.ProjectKey,
 			gateway: client, client: noRedirectClient(config.HTTPClient), tools: make(map[string]MCPToolBinding, len(config.Tools)),
 		}
 		server.client.Jar = nil
@@ -81,12 +81,12 @@ func newMCPChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolEx
 			}
 			if !identifier.MatchString(id) || binding.Name == "" || !utf8.ValidString(binding.Name) || utf8.RuneCountInString(binding.Name) > 128 ||
 				!functionName.MatchString(binding.FunctionName) || aliases[binding.FunctionName] {
-				return nil, fmt.Errorf("invalid MCP tool binding %q for project %q", id, projectID)
+				return nil, fmt.Errorf("invalid MCP tool binding %q for project %q", id, project.ProjectID)
 			}
 			server.tools[id] = binding
 			aliases[binding.FunctionName] = true
 		}
-		w.mcp[projectID] = server
+		w.mcp[project] = server
 	}
 	return w, nil
 }
@@ -166,7 +166,7 @@ func (s *mcpSession) discover(ctx context.Context, bindings map[string]MCPToolBi
 
 func (s *mcpSession) execute(ctx context.Context, grant ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {
 	binding, ok := s.server.tools[grant.ToolID]
-	if !ok || grant.ProjectID != s.server.projectID {
+	if !ok || grant.ProjectID != s.server.project.ProjectID || grant.WorkspaceID != s.server.project.WorkspaceID {
 		return nil, errors.New("tool grant has no MCP binding in this project")
 	}
 	// Match Gateway's JSON normalization so the server receives the same
