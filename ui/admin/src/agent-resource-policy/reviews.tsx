@@ -2,6 +2,7 @@ import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, StatusBadge } from '@agent-gateway/ui';
 import { DateTime, Panel, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
+import { policyProjectKey, policyProjectLabels } from './api';
 import type { PolicyImpact, PolicyPreflight, ResourcePolicyAPI } from './api';
 import { PolicyProblems, PolicyReadFeedback, RuleSummary, policyReason } from './presentation';
 
@@ -15,7 +16,7 @@ export function PreflightImpact({ api, preflight, projects }: { api: ResourcePol
   const [cursor, setCursor] = useState('');
   const { preflight_id: id, impact, blockers } = preflight;
   const read = useAdminRead(useCallback(signal => api.impacts(id, cursor, signal), [api, id, cursor]));
-  const names = new Map(projects.map(project => [project.id, project.name]));
+  const names = policyProjectLabels(projects);
   return <section className="ag-stack" aria-label="預檢與可見影響">
     <div className="policy-inline"><h4>預檢與可見影響</h4>
       <StatusBadge tone={blockers.length ? 'danger' : 'success'}>{blockers.length ? '預檢受阻' : '預檢通過'}</StatusBadge>
@@ -29,7 +30,7 @@ export function PreflightImpact({ api, preflight, projects }: { api: ResourcePol
     {read.data?.impacts.length ? <DataTable className="policy-table" caption="預檢影響明細">
       <thead><tr><th scope="col">可見範圍</th><th scope="col">變更</th><th scope="col">固定版本／原因</th></tr></thead>
       <tbody>{read.data.impacts.map((row, index) => <tr key={index}>
-        <th scope="row">{names.get(row.project_id) ?? row.project_id}
+        <th scope="row">{names.get(policyProjectKey(row)) ?? policyProjectKey(row)}
           {row.workspace_id || row.agent_id ? <span className="admin-subline">{[row.workspace_id, row.agent_id].filter(Boolean).join(' · ')}</span> : null}
         </th>
         <td>{impactRowLabels[row.kind] ?? row.kind}{row.field ? <code className="admin-subline">{row.field}</code> : null}</td>
@@ -58,7 +59,7 @@ export function PolicyHistory({ api, projects }: { api: ResourcePolicyAPI; proje
   const [selection, setSelection] = useState<number>();
   const read = useAdminRead(useCallback(signal => api.history(before || undefined, signal), [api, before]));
   const selected = !read.failure ? read.data?.revisions.find(item => item.revision === selection) : undefined;
-  const names = new Map(projects.map(({ id, name }) => [id, name]));
+  const names = policyProjectLabels(projects);
   return <Panel title="政策版本紀錄" heading="h3">
     <div className="ag-stack">
       <PolicyReadFeedback read={read} label="政策版本紀錄" />
@@ -80,9 +81,10 @@ export function PolicyHistory({ api, projects }: { api: ResourcePolicyAPI; proje
         <p className="ag-hint">{selected.previous_revision ? `前一版 v${selected.previous_revision}` : '首個發布版'}</p>
         <dl className="ag-stack">
           <div><dt>平台基準</dt><dd><RuleSummary rule={selected.settings.baseline} /></dd></div>
-          {selected.settings.project_overrides.map(({ project_id, rule }) => <div key={project_id}>
-            <dt>{names.get(project_id) ?? project_id}</dt><dd><RuleSummary rule={rule} /></dd>
-          </div>)}
+          {selected.settings.project_overrides.map(override => {
+            const id = policyProjectKey(override);
+            return <div key={id}><dt>{names.get(id) ?? id}</dt><dd><RuleSummary rule={override.rule} /></dd></div>;
+          })}
           {selected.author ? <div><dt>作者</dt><dd><code>{selected.author.id}</code></dd></div> : null}
           {selected.review ? <div><dt>覆核者</dt><dd><code>{selected.review.actor.id}</code></dd></div> : null}
           {selected.published_by ? <div><dt>發布者</dt><dd><code>{selected.published_by.id}</code></dd></div> : null}

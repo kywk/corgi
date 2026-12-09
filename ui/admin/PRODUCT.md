@@ -8,7 +8,7 @@ Web 管理台。公司集中管理 LLM gateway、外部 AI Manager 與執行資�
 
 ## 範圍與呼叫規則
 
-- Workspace 代表團隊，可包含多個 Project。Project 開放已發布的個別 Agent 或多個 Group，下游消費端以該 Project 的身分呼叫。現行 Gateway 以 Project 界定 Workspace，移轉需保留既有憑證、任務、授權及歷史查詢。[實作對照](../../docs/design/agent-platform/implementation-map.md)
+- Workspace 代表團隊，可包含多個 Project。Project 開放已發布的個別 Agent 或多個 Group，下游消費端以該 Project 的身分呼叫。Gateway 以 Workspace 與 Project 共同界定消費端身分、授權、任務與歷史查詢。[實作對照](../../docs/design/agent-platform/implementation-map.md)
 - 平台從 OpenAI 相容端點探索模型，亦接受透過 MCP 連線的 AI Manager 宣告模型。Provider 與模型受全域啟停以及 Workspace 授權約束。每個 Agent 綁定單一 Provider／Model，Group 管理有序備援或輪流分流。
 - Agent 與 Group 均可掛載既有或專屬 Harness／Skill。直呼只解析 Agent；經 Group 時一併解析群組設定。衝突採原型的 Agent 專屬優先規則，實際版本、資源來源與政策阻擋原因須能追查。
 - 公司版本、專案分配與對外發布可各自追溯。預檢與覆核綁定具體草稿版本；正式環境擴權或改價須由另一位具名管理者核准。

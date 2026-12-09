@@ -36,8 +36,21 @@ export interface PolicyRule extends Omit<ExecutionRequirements, 'require_load'> 
   order?: number;
 }
 
-export interface ProjectOverride {
-  project_id: string;
+export type PolicyProject = Required<AdminScope>;
+
+export function policyProject({ id, workspace_id }: ProjectOption): PolicyProject {
+  return { workspace_id, project_id: id };
+}
+
+export function policyProjectKey({ workspace_id, project_id }: PolicyProject) {
+  return `${workspace_id}/${project_id}`;
+}
+
+export function policyProjectLabels(projects: ProjectOption[]) {
+  return new Map(projects.map(project => [policyProjectKey(policyProject(project)), `${project.workspace_id}／${project.name}`]));
+}
+
+export interface ProjectOverride extends PolicyProject {
   rule: PolicyRule;
 }
 
@@ -53,9 +66,7 @@ export interface PolicyProblem {
   resource_revision?: number;
 }
 
-export interface PolicyImpactRow {
-  project_id: string;
-  workspace_id?: string;
+export interface PolicyImpactRow extends PolicyProject {
   agent_id?: string;
   kind: string;
   field?: string;
@@ -121,7 +132,7 @@ export interface PolicyDraft {
   review?: PolicyReview;
 }
 
-export type DisableScope = { kind: 'all' } | { kind: 'projects'; project_ids: string[] };
+export type DisableScope = { kind: 'all' } | { kind: 'projects'; projects: PolicyProject[] };
 
 export interface EmergencyDisable {
   disable_id: string;
@@ -135,7 +146,7 @@ export interface EmergencyDisable {
 
 export interface DisableProgress {
   disable: EmergencyDisable;
-  targets: { project_id: string; task_id: string; attempt_id?: string; state: string }[];
+  targets: (PolicyProject & { task_id: string; attempt_id?: string; state: string })[];
   next_cursor?: string;
 }
 
@@ -195,7 +206,10 @@ export interface PolicySnapshot {
     reason_code: string;
   }[];
   resolution: {
-    manifest_version: 1 | 2;
+    manifest_version: 2;
+    resolver_version: 2;
+    resolved_text_size_bytes: number;
+    attachments_size_bytes: number;
     agent_revision: number;
     assignment_revision: number;
     instruction_layers: PolicyLayer[];
@@ -217,8 +231,6 @@ export interface PolicyDelivery extends AgentResourceDelivery {
     verified_at: string;
   })[];
 }
-
-export const policyPreviewHeaders = { 'X-Corgi-Agent-Resource-Policy': '2' };
 
 export async function readPolicyProjects(request: AdminRequest, signal: AbortSignal): Promise<ProjectOption[]> {
   const { workspaces } = await request<{ workspaces: { id: string }[] }>('/workspaces?view=menu', { signal });
@@ -283,9 +295,6 @@ function paginated(path: string, filters: Record<string, string | undefined>) {
   return `${path}${query.size ? `?${query}` : ''}`;
 }
 
-export function policyUnavailable(error: unknown) {
-  return error instanceof AdminError && (error.status === 501 || error.status === 404 && !error.code);
-}
 
 export function policyNeedsReload(error: unknown) {
   return error instanceof AdminError && [401, 403, 404, 409, 412].includes(error.status);

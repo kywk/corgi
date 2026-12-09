@@ -7,6 +7,7 @@ import type { EvaluationAPI } from './evaluation-api';
 import type { OverviewRead } from './overview-model';
 import type { AgentResourceManifestMetadata } from '../agent-resource-metadata';
 import type { AttemptTrace } from '../outbound-sessions';
+import type { PolicyDelivery } from '../agent-resource-policy/api';
 import type { PublicationCheck } from '../workbench-api';
 
 export type ProjectOption = Pick<Project, 'id' | 'workspace_id' | 'name'>;
@@ -68,6 +69,7 @@ export interface DiagnosticAttempt extends AttemptTrace {
   outcome?: string | null;
   reason_code?: string | null;
   pending_reconciliation?: boolean;
+  agent_resource_policy_delivery?: PolicyDelivery;
   snapshot?: {
     policy_version: number | null;
     agent_revision: number | null;
@@ -82,7 +84,11 @@ export interface DiagnosticAttempt extends AttemptTrace {
 export interface TaskDiagnostics {
   task: GatewayTask;
   config: Pick<DiagnosticEvent, 'policy_version' | 'decision_policy_version' | 'agent_revision' | 'assignment_revision' |
-    'model_id' | 'model_route' | 'model_version'>;
+    'model_id' | 'model_route' | 'model_version'> & {
+      provider_id?: string | null;
+      provider_model_id?: string | null;
+      policy_snapshot_digest?: string;
+    };
   queue?: { reason_code?: string; waiting_since?: string; observed_at?: string; duration_ms?: number; readiness?: TaskReadiness };
   attempts: DiagnosticAttempt[];
   events: DiagnosticEvent[];
@@ -95,6 +101,7 @@ export interface TaskAgentSettings {
   agent_revision?: number;
   assignment_revision?: number;
   capability: string;
+  provider_id: CompanyAgentSettings['provider_id'];
   model_id: CompanyAgentSettings['model_id'];
   model_route: CompanyAgentSettings['model_route'];
   model_requests: CompanyAgentSettings['model_requests'];
@@ -221,6 +228,7 @@ export interface ReleasePreflight {
 
 interface ReleaseAvailability {
   reason_code?: string;
+  provider_id?: string;
   model_id?: string;
   model_route?: string;
   model_version?: number;

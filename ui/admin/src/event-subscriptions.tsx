@@ -18,7 +18,8 @@ const validIdentifier = new RegExp(`^${identifierPattern}$`);
 export function EventSubscriptionsPage({ client, initialID }: { client: AdminClient; initialID: string }) {
   const [id, setID] = useState(initialID);
   const [signingKey, setSigningKey] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [savedScope, setSavedScope] = useState<string>();
+  const [project, setProject] = useState('');
   const idField = useRef<HTMLInputElement>(null);
   const deliveriesLink = useRef<HTMLAnchorElement>(null);
   const revealOrigin = useRef<HTMLButtonElement | null>(null);
@@ -35,16 +36,17 @@ export function EventSubscriptionsPage({ client, initialID }: { client: AdminCli
     const { submitter } = event.nativeEvent as SubmitEvent;
     revealOrigin.current = submitter instanceof HTMLButtonElement ? submitter : null;
     setSigningKey('');
-    setSaved(false);
+    setSavedScope(undefined);
     void run(async () => {
       const result = await client.saveEventSubscription(id, {
         url: String(values.get('url') ?? '').trim(),
-        project_id: String(values.get('project_id') ?? '').trim() || null,
+        workspace_id: String(values.get('workspace_id') ?? '').trim() || null,
+        project_id: project || null,
         event_types: values.getAll('event_types').map(String),
         enabled: values.get('enabled') === 'on',
       });
       setSigningKey(result.secret ?? '');
-      setSaved(true);
+      setSavedScope([result.workspace_id, result.project_id].filter(Boolean).join('／') || '全平台');
     });
   }
 
@@ -52,7 +54,7 @@ export function EventSubscriptionsPage({ client, initialID }: { client: AdminCli
     if (!idField.current?.reportValidity()) return;
     revealOrigin.current = event.currentTarget;
     setSigningKey('');
-    setSaved(false);
+    setSavedScope(undefined);
     void run(async () => {
       const result = await client.rotateEventSecret(id);
       setSigningKey(result.secret);
@@ -66,7 +68,7 @@ export function EventSubscriptionsPage({ client, initialID }: { client: AdminCli
         <fieldset className="ag-stack event-outlet-fields" disabled={busy}>
           <Field label="訂閱 ID" hint="輸入新 ID 建立訂閱，或填入既有 ID 更新整份設定。" required>
             {control => <input {...control} ref={idField} name="id" value={id} pattern={identifierPattern}
-              onChange={event => { setID(event.currentTarget.value); setSaved(false); setSigningKey(''); reset(); }}
+              onChange={event => { setID(event.currentTarget.value); setSavedScope(undefined); setSigningKey(''); reset(); }}
               autoCapitalize="none" autoComplete="off" spellCheck={false} />}
           </Field>
           <div className="ag-actions event-outlet-actions">
@@ -81,8 +83,12 @@ export function EventSubscriptionsPage({ client, initialID }: { client: AdminCli
             <Field label="Webhook URL" hint="請使用接收事件的 HTTPS 網址。" required>
               {control => <input {...control} type="url" name="url" autoCapitalize="none" autoComplete="off" spellCheck={false} />}
             </Field>
-            <Field label="Project ID" hint="留白表示不限 Project，需具全域授權。">
-              {control => <input {...control} name="project_id" pattern={identifierPattern} autoCapitalize="none" autoComplete="off" spellCheck={false} />}
+            <Field label="Workspace ID" required={Boolean(project)} hint="兩個範圍欄位皆留空時，訂閱涵蓋全平台。">
+              {control => <input {...control} name="workspace_id" pattern={identifierPattern} autoCapitalize="none" autoComplete="off" spellCheck={false} />}
+            </Field>
+            <Field label="Project ID" hint="只填 Workspace ID 時，訂閱涵蓋該 Workspace 及其所有 Project。">
+              {control => <input {...control} name="project_id" pattern={identifierPattern} value={project}
+                onChange={event => setProject(event.currentTarget.value)} autoCapitalize="none" autoComplete="off" spellCheck={false} />}
             </Field>
           </div>
           <fieldset className="event-outlet-types">
@@ -96,7 +102,7 @@ export function EventSubscriptionsPage({ client, initialID }: { client: AdminCli
             <Button variant="primary" type="submit">{busy ? '處理中…' : '儲存訂閱'}</Button>
           </div>
         </fieldset>
-        {saved ? <p className="admin-success" role="status">已儲存訂閱。</p> : null}
+        {savedScope ? <p className="admin-success" role="status">已儲存訂閱（{savedScope}）。</p> : null}
       </form>
     </Panel>
   </div>;

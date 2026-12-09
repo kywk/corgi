@@ -7,7 +7,7 @@ import { releaseTargetEnabled } from './enterprise/release-api';
 import { GovernedAssignments } from './enterprise/releases';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { WorkspaceAssignmentForm } from './assignment-form';
-import { CompanyAgentStatus } from './company-agents';
+import { CompanyAgentRuntimeSettings, CompanyAgentStatus } from './company-agents';
 import { AdminForm, Panel, ReadFeedback, useAdminRead } from './components';
 import { agentTaskHistoryHref, useRoute } from './routes';
 import type { AdminRoute } from './routes';
@@ -173,11 +173,9 @@ function AssignAgentForm({ client, workspace, project, assignments, onSave, onCa
 }
 
 function AssignmentSettings({ assignment, request }: { assignment: WorkspaceAgentAssignment; request: AdminRequest }) {
-  const { agent } = assignment;
   return <details className="admin-details admin-assignment-settings">
     <summary>檢視設定</summary>
-    <p className="ag-hint">平台 Harness</p>
-    <p className="agent-inspector-instructions">{agent.harness || '未設定'}</p>
+    <CompanyAgentRuntimeSettings agent={assignment.agent} showSkills={false} />
     <AssignmentSources assignment={assignment} request={request} />
   </details>;
 }

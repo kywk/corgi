@@ -83,8 +83,9 @@ function EvaluationRunDetail({ api, id }: { api: ScopedEvaluationAPI; id: string
         <div><dt>送出者</dt><dd><code>{run.requested_by}</code></dd></div>
         <div><dt>費用歸屬</dt><dd><code>{run.target.project_id}/{run.target.workspace_id}</code></dd></div>
         <div><dt>測試集與政策</dt><dd>測試集第 {run.suite_revision} 版 · 政策第 {run.policy_version} 版</dd></div>
-        <div><dt>基準與模型</dt><dd>{evaluationVersionLabel(run.baseline)} · {run.baseline.model_id} 第 {run.baseline.model_version} 版</dd></div>
-        <div><dt>比較與模型</dt><dd>{evaluationVersionLabel(run.candidate)} · {run.candidate.model_id} 第 {run.candidate.model_version} 版</dd></div>
+        <div><dt>發布目標</dt><dd>{run.workbench_target.type === 'group' ? 'Group' : 'Agent'} <code>{run.workbench_target.id}</code></dd></div>
+        <div><dt>基準與模型</dt><dd>{evaluationVersionLabel(run.baseline)} · {run.baseline.provider_id}／{run.baseline.model_id} 第 {run.baseline.model_version} 版</dd></div>
+        <div><dt>比較與模型</dt><dd>{evaluationVersionLabel(run.candidate)} · {run.candidate.provider_id}／{run.candidate.model_id} 第 {run.candidate.model_version} 版</dd></div>
         <div><dt>內容保留至</dt><dd><DateTime value={run.expires_at} /></dd></div>
       </dl>
       {run.content_expired ? <p className="ag-hint">試跑內容已到期。仍可查閱判定與費用紀錄。</p> : null}

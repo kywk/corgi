@@ -161,7 +161,7 @@ function page<T>(items: T[], cursor: string | undefined, limit: number) {
 
 function initialAgentSettings(settings: (typeof versions.release_flow.revisions)[number]['settings']): CompanyAgentSettings {
   return {
-    name: '筆記摘要', enabled: true, capability: 'summarize', model_id: settings.model_id,
+    name: '筆記摘要', enabled: true, capability: 'summarize', provider_id: 'atlas', model_id: settings.model_id,
     model_route: settings.model_route as CompanyAgentSettings['model_route'], model_requests: '2', tools: settings.tools,
     harness: '', skills: ['notes.format'], pricing: { kind: 'fixed', amount_minor: String(settings.pricing.amount_minor), currency: settings.pricing.currency },
   };
@@ -550,7 +550,7 @@ function fixtureStore() {
           if (!active?.settings || !('customization' in active.settings)) return [];
           const settings: AssignmentConfig = active.settings;
           const agent = catalogAgent(record({ agent_id: state.target.agent_id }));
-          return agent ? [{ project_id, workspace_id, agent_id: agent.id, agent, revision: active.revision, ...settings }] : [];
+          return agent ? [{ project_id, workspace_id, agent_id: agent.id, provider_id: agent.provider_id, model_id: agent.model_id, agent, revision: active.revision, ...settings }] : [];
         });
       },
       releaseEnabled: async (scope, signal) => {

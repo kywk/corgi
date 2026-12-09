@@ -1,5 +1,4 @@
-// 對外常駐連線（node-sessions-v1）的欄位型別與容錯讀取。
-// 舊 Gateway 不會回傳這些欄位，所有欄位皆為選用，讀取時一律降級為「未提供」。
+// 對外常駐連線的管理端投影。
 
 export type ConnectionState = 'connected' | 'disconnected';
 export type SessionTransport = 'websocket' | 'long_poll';
@@ -70,11 +69,6 @@ export function readAttemptTrace(source: AttemptTrace | null | undefined) {
   const slot = count(source?.worker_slot);
   const model = text(source?.worker_model);
   return pool || slot !== undefined || model ? { pool, slot, model } : undefined;
-}
-
-/** external_models：每行或逗號分隔，去重、去空白；空陣列代表不限模型。 */
-export function parseExternalModels(value: string): string[] {
-  return [...new Set(value.split(/[\n,]/).map(item => item.trim()).filter(Boolean))];
 }
 
 export interface IssuedCredential {
