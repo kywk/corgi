@@ -98,6 +98,8 @@
 | Workspace 層訂閱收不到預算／Key 成本事件（t12 回報） | 07 已完成，授權 12 修改 models 分區的 `gateway_enqueue_cost_alert`，並同步事件契約、OpenAPI 與 `examples/event-receiver` | 12 |
 | Rudy 10 個資源整合測試（`TestPostgresRudyChatDraftContexts`、`RudyHistorySandbox`、`RudyApplyResourceEvidence`、`RudyApplyTicketEvidence`、`RudySandbox*`、`RudySandboxManagerTransport`、`RudySandboxTestSite*`）（t11 回報） | 09 合併後由 PM 重跑 | 09 後重跑 |
 | Rudy 歷程、交接 `sandbox_source`、Sandbox Provider／Model、模型診斷政策欄位、Workspace 套用動作的 OpenAPI 對齊（t11 回報） | 契約對齊 | 16 |
+| 管理台改用 `policy_resolution`、`scope.projects`、完整覆寫目標與 v2 下發診斷（t09 回報） | 第二階段對接 | 13 |
+| `examples/rudy-apply`、`rudy-sandbox` 完整路徑；`stem-demo/opencode/host.py` 載入 v2 清單（t09 回報） | 改寫 | 14 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
