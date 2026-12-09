@@ -71,6 +71,8 @@
 | 節點設定與契約（t10 提問） | `cmd/node` 設定與範例補 `workspace_id`；節點相關契約由 10 直接修正，`AgentResourceNodeCapabilities` 只留 v2 | 10 |
 | Project／Workspace 狀態權限（t04 提問） | Project 暫停、封存：該 Workspace 的 workspace admin 與 superadmin；Workspace 狀態：只有 superadmin | 03 |
 | 每個請求的 `op.expire()` 引用已刪結構（t04 回報） | 節點部分 10 修正；`tasks.go`／`resources.go` 的完整重寫屬 06、模型屬 07，期間只做讓 SQL 可執行的機械修改 | 10、06、07 |
+| `GovernanceKeyReview` 缺 `workspace_id`（t13 提問） | 回應補 `workspace_id`，契約一併修正 | 05 |
+| 事件訂閱只有 `project_id`（t13 提問） | 訂閱與回應補 `workspace_id`，契約一併修正；管理台於 13 第二階段對接 | 12、13 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
