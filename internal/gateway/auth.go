@@ -196,19 +196,15 @@ func (op *operation) bearer(token string) (principal, error) {
 }
 
 func (actor principal) outsideKeyLineage(lineageID string) bool {
-	return lineageID != "" && actor.keyLineageID != "" && lineageID != actor.keyLineageID
+	return actor.keyLineageID != "" && lineageID != actor.keyLineageID
 }
 
 // Call after authorizing the Project, Workspace and original user.
-func (op *operation) authorizeConsumerLineage(p Project, lineageID string, event AuditEvent) error {
-	if !op.actor.outsideKeyLineage(lineageID) {
-		return nil
-	}
-	if !p.legacyVisibilityActive(op.now) {
+func (op *operation) authorizeConsumerLineage(lineageID string) error {
+	if op.actor.outsideKeyLineage(lineageID) {
 		return errNotFound
 	}
-	event.ReasonCode = "legacy_visibility"
-	return op.audit(event)
+	return nil
 }
 
 func authFailure(err error) error {

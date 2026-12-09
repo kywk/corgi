@@ -83,7 +83,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		t.Fatalf("required and Project resources did not resolve separately: %+v", layers)
 	}
 	in := taskInput("managed-policy-task")
-	in.AgentID = agentID
+	in.Target.ID = agentID
 	taskID := f.submit(consumer, in)
 	readSnapshot := func() CompanyAgentSnapshot {
 		t.Helper()

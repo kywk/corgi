@@ -33,7 +33,7 @@ func (s *pw06TestPublications) catalog(_ *operation, scope Scope) (int64, []work
 	if scope != pw06Scope {
 		return 0, nil, errNotFound
 	}
-	p := s.fixture.Proposal.Publication
+	p := s.fixture.Publication
 	var routes []workbenchTargetRoute
 	for _, id := range p.DirectIDs {
 		routes = append(routes, workbenchTargetRoute{WorkbenchTaskTarget: WorkbenchTaskTarget{"agent", id}, Agents: []string{id}})
@@ -61,24 +61,24 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
-	snapshot, err := op.resolveCompanyAgent(p, "qa", agent)
+	snapshot, err := op.resolveCompanyAgent(p, scope.WorkspaceID, agent)
 	return WorkbenchAttemptConfiguration{PublicationRevision: published, Target: WorkbenchTarget(request),
-		Snapshot: snapshot, legacyScope: Scope{ProjectID: p.ID, WorkspaceID: "qa"}}, err
+		Snapshot: snapshot, legacyScope: scope}, err
 }
 
-func (s *pw06TestPublications) binding(op *operation, scope Scope, legacy, model string) (workbenchDispatchModel, error) {
-	if scope != pw06Scope || legacy != pw06LegacyProject || model == pw06PrimaryModel && s.revoked.Load() {
+func (s *pw06TestPublications) binding(op *operation, scope Scope, model string) (workbenchDispatchModel, error) {
+	if scope != pw06Scope || model == pw06PrimaryModel && s.revoked.Load() {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	primary := s.fixture.Proposal.Publication.DirectIDs[0]
+	primary := s.fixture.Publication.DirectIDs[0]
 	agent := primary
 	if model == pw06BackupModel {
-		group := s.fixture.Proposal.Publication.Groups["pw01-chain"]
+		group := s.fixture.Publication.Groups["chain"]
 		agent = group.Agents[1]
 	}
-	ref := s.fixture.Proposal.Bindings[agent]
+	ref := s.fixture.Bindings[agent]
 	var version int64
-	err := op.row(`SELECT version FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled`, legacy, model).Scan(&version)
+	err := op.row(`SELECT version FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled`, scope.ProjectID, model).Scan(&version)
 	return workbenchDispatchModel{ref.Provider, ref.Model, version}, missing(err)
 }
 
@@ -125,7 +125,7 @@ func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency in
 		})
 		ea6Price(f, unpack[Model](t, w), routeGateway, "primary", "", 5)
 	}
-	for i, agent := range s.fixture.Proposal.Publication.Groups["pw01-chain"].Agents {
+	for i, agent := range s.fixture.Publication.Groups["chain"].Agents {
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
 			"id": agent, "name": agent, "enabled": true, "capability": "work", "model_route": "gateway",
 			"model_id": policy.ModelIDs[i], "model_requests": 1, "tools": []string{"records.read"},
@@ -145,11 +145,11 @@ func pw06Node(f fixture, id string) string {
 }
 
 func pw06Submit(f fixture, token string, request WorkbenchTaskSubmission) string {
-	return unpack[map[string]string](f.t, f.want(202, "POST", "/workbench/tasks", token, "alice", request))["task_id"]
+	return unpack[map[string]string](f.t, f.want(202, "POST", "/tasks", token, "alice", request))["task_id"]
 }
 
 func pw06Trace(f fixture, token, id string) workbenchDispatchTaskView {
-	return unpack[workbenchDispatchTaskView](f.t, f.want(200, "GET", "/workbench/tasks/"+id, token, "alice", nil))
+	return unpack[workbenchDispatchTaskView](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil))
 }
 
 func TestPostgresPW06ParallelDispatch(t *testing.T) {
@@ -165,14 +165,12 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			catalog := unpack[struct {
 				Revision int64                  `json:"publication_revision"`
 				Targets  []workbenchTargetRoute `json:"targets"`
-			}](t, a.want(200, "GET", "/workbench/targets", key.Token, "alice", nil))
+			}](t, a.want(200, "GET", "/targets", key.Token, "alice", nil))
 			if catalog.Revision != 4 || len(catalog.Targets) != 3 {
 				t.Fatalf("catalog: %+v", catalog)
 			}
-			direct := source.fixture.Proposal.Submissions["direct-not-sent"].Request
-			legacy := submitTask{WorkspaceID: "qa", AgentID: direct.Target.ID, Input: direct.Input, IdempotencyKey: direct.IdempotencyKey}
-			group := source.fixture.Proposal.Submissions["group-fallback"].Request
-			a.want(400, "POST", "/tasks", key.Token, "alice", group)
+			direct := source.fixture.Submissions["direct-not-sent"].Request
+			group := source.fixture.Submissions["group-fallback"].Request
 
 			type response struct {
 				wireResponse
@@ -184,8 +182,8 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				replies <- response{r, err}
 			}
 			start, replies := make(chan struct{}), make(chan response, 2)
-			go send(start, replies, a, "/tasks", legacy)
-			go send(start, replies, b, "/workbench/tasks", direct)
+			go send(start, replies, a, "/tasks", direct)
+			go send(start, replies, b, "/tasks", direct)
 			close(start)
 			var directID string
 			for i := 0; i < 2; i++ {
@@ -195,7 +193,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				}
 				id := unpack[map[string]string](t, r.wireResponse)["task_id"]
 				if i != 0 && id != directID {
-					t.Fatalf("v1 and typed created different task IDs: %s and %s", directID, id)
+					t.Fatalf("parallel submits created different task IDs: %s and %s", directID, id)
 				}
 				directID = id
 			}
@@ -205,19 +203,19 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			source.sameIDGroup.Store(true)
 			changed := direct
 			changed.Target.Type = "group"
-			checkFault(t, b.want(409, "POST", "/workbench/tasks", key.Token, "alice", changed), "idempotency_conflict")
-			b.want(404, "GET", "/workbench/tasks/"+directID, key.Token, "other-user", nil)
+			checkFault(t, b.want(409, "POST", "/tasks", key.Token, "alice", changed), "idempotency_conflict")
+			b.want(404, "GET", "/tasks/"+directID, key.Token, "other-user", nil)
 			policy := basicPolicy("qa")
 			a.project("beta", policy, policy)
 			pw06Mapping(t, db, "beta", Scope{WorkspaceID: pw06Scope.WorkspaceID, ProjectID: "beta-qa"})
-			b.want(404, "GET", "/workbench/tasks/"+directID, a.key("beta", "qa").Token, "alice", nil)
+			b.want(404, "GET", "/tasks/"+directID, a.key("beta", "qa").Token, "alice", nil)
 
-			group.Target.ID = "pw01-balanced"
+			group.Target.ID = "balanced"
 			start, replies = make(chan struct{}), make(chan response, 3)
 			for i, f := range []fixture{a, b, a} {
 				submission := group
 				submission.IdempotencyKey = fmt.Sprintf("balance-%d", i%2)
-				go send(start, replies, f, "/workbench/tasks", submission)
+				go send(start, replies, f, "/tasks", submission)
 			}
 			close(start)
 			ids := map[string]bool{}
@@ -242,7 +240,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				t.Fatalf("round robin advanced per request instead of per task: %v", firstAgents)
 			}
 			var next int
-			if err := db.QueryRow(`SELECT next_index FROM gateway_workbench_round_robin WHERE group_id='pw01-balanced'`).Scan(&next); err != nil || next != 0 {
+			if err := db.QueryRow(`SELECT next_index FROM gateway_workbench_round_robin WHERE group_id='balanced'`).Scan(&next); err != nil || next != 0 {
 				t.Fatalf("two accepted tasks should make one rotation: index=%d, %v", next, err)
 			}
 
@@ -305,14 +303,14 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	}
 	checkTrace := func(caseID, taskID string) workbenchDispatchTaskView {
 		t.Helper()
-		want := source.fixture.Proposal.Submissions[caseID].Attempts
+		want := source.fixture.Submissions[caseID].Attempts
 		view := pw06Trace(other, key.Token, taskID)
 		got := view.Dispatch.Attempts
 		if len(got) != len(want) {
 			t.Fatalf("%s attempts: %+v", caseID, got)
 		}
 		for i, w := range want {
-			ref := source.fixture.Proposal.Bindings[w.AgentID]
+			ref := source.fixture.Bindings[w.AgentID]
 			if got[i].AgentID != w.AgentID || got[i].Outcome != w.Outcome || got[i].ProviderID != ref.Provider || got[i].ProviderModelID != ref.Model {
 				t.Fatalf("%s attempt %d: %+v", caseID, i+1, got[i])
 			}
@@ -320,7 +318,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		return view
 	}
 	submit := func(caseID string) string {
-		return pw06Submit(f, key.Token, source.fixture.Proposal.Submissions[caseID].Request)
+		return pw06Submit(f, key.Token, source.fixture.Submissions[caseID].Request)
 	}
 
 	directID := submit("direct-not-sent")
@@ -369,7 +367,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 
 	// Even when the upstream request was not sent, a consumed tool grant
 	// means this Agent might already have produced a domain side effect.
-	withTool := source.fixture.Proposal.Submissions["group-fallback"].Request
+	withTool := source.fixture.Submissions["group-fallback"].Request
 	withTool.IdempotencyKey = "already-used-tool"
 	withToolID := pw06Submit(f, key.Token, withTool)
 	toolAttempt := claim(f, withToolID, "tool")
@@ -400,7 +398,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	checkFault(t, model(f, uncertain, 502), "model_provider_failed")
 	checkFault(t, model(other, uncertain, 502), "model_provider_failed")
 	f.finish(200, "worker", token, uncertain, "failed", "")
-	if replay := pw06Submit(other, key.Token, source.fixture.Proposal.Submissions["group-unknown"].Request); replay != unknownID {
+	if replay := pw06Submit(other, key.Token, source.fixture.Submissions["group-unknown"].Request); replay != unknownID {
 		t.Fatalf("unknown delivery replay got %s, want %s", replay, unknownID)
 	}
 	if !checkTrace("group-unknown", unknownID).Dispatch.PendingReconciliation || primarySends.Load() != 1 {
@@ -425,7 +423,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		t.Fatal("settled Workbench attempt still has a cost hold")
 	}
 
-	queuedRequest := source.fixture.Proposal.Submissions["group-after-revocation"].Request
+	queuedRequest := source.fixture.Submissions["group-after-revocation"].Request
 	queuedRequest.IdempotencyKey = "revoked-while-queued"
 	queuedID := pw06Submit(f, key.Token, queuedRequest)
 	source.revoked.Store(true)

@@ -81,8 +81,8 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 			t.Fatalf("unexpected fixed resource sources: direct=%+v group=%+v", a, b)
 		}
 		pinnedAt = op.now
-		request := submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: agentID, Input: json.RawMessage(`{}`), IdempotencyKey: pinnedTask}
-		if err := op.insertTask(pinnedTask, p, request, withGroup.Snapshot, key.Key.ID, jsonHash(request), nil); err != nil {
+		request := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: agentID}, Input: json.RawMessage(`{}`), IdempotencyKey: pinnedTask}
+		if err := op.insertTask(pinnedTask, p, withGroup.Snapshot, request.Input, key.Key.ID, request.IdempotencyKey, jsonHash(request), nil); err != nil {
 			return err
 		}
 		return op.pinWorkbenchAttemptResources(pinnedTask, withGroup)
@@ -111,7 +111,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 		checkFault(t, f.releaseWant(409, "POST", path+"/effective-resources", policyTestAuthor, map[string]any{"target": target, "agent_id": agentID}),
 			errResourcePolicyResolutionEmergency.Code)
 	}
-	old := submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: agentID, Input: json.RawMessage(`{}`), IdempotencyKey: "v1-blocked"}
+	old := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: agentID}, Input: json.RawMessage(`{}`), IdempotencyKey: "v1-blocked"}
 	checkFault(t, f.want(409, "POST", "/tasks", key.Token, "alice", old), errResourcePolicyResolutionEmergency.Code)
 
 	restore := agentResourcePolicyTestDraft(0, 0, agentResourcePolicyTestOverride(legacy.ProjectID, agentresources.PlatformPolicyOptional, pack.Revision))

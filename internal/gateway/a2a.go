@@ -54,7 +54,7 @@ func newA2AAgent(cfg *A2AConfig, key []byte) (*a2aAgent, error) {
 }
 
 func a2aAgentCard(op *operation) (reply, error) {
-	p, err := op.a2aWorkspace()
+	p, err := op.a2aProject()
 	if err != nil {
 		return reply{}, err
 	}
@@ -202,29 +202,29 @@ func a2aCallError(method string, err error) (int, *a2aRPCError) {
 		return http.StatusOK, &a2aRPCError{-32603, "Internal error"}
 	}
 	code, status, message := -32602, http.StatusOK, fault.Message
-	switch fault {
-	case errUnauthenticated, errForbidden, errPolicy:
+	switch {
+	case fault.status == http.StatusUnauthorized || fault.status == http.StatusForbidden:
 		code, status = -32000, fault.status
-	case errNotFound:
+	case fault == errNotFound:
 		code, message = -32001, "Task not found"
-	case errState:
+	case fault == errState:
 		code, message = -32004, "Task does not accept input in its current state"
 		if method == "CancelTask" {
 			code, message = -32002, "Task is not cancelable"
 		}
-	case errConflict:
+	case fault == errConflict:
 		message = "messageId is already in use with different input"
-	case errResourcePolicyEmergencyDisabled, errResourceRevoked:
+	case fault == errResourcePolicyEmergencyDisabled || fault == errResourceRevoked:
 		code, message = -32004, fault.Code
-	case errA2APush:
+	case fault == errA2APush:
 		code = -32003
-	case errA2AUnsupported:
+	case fault == errA2AUnsupported:
 		code = -32004
-	case errA2AContent:
+	case fault == errA2AContent:
 		code = -32005
-	case errA2AMethod:
+	case fault == errA2AMethod:
 		code = -32601
-	case errA2ATimeout:
+	case fault == errA2ATimeout:
 		code, status = -32603, fault.status
 	}
 	return status, &a2aRPCError{code, message}

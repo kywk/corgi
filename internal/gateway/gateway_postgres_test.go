@@ -227,14 +227,14 @@ func (f fixture) node(id, mode string, projects ...string) string {
 	return value
 }
 
-func (f fixture) submit(token string, input submitTask) string {
+func (f fixture) submit(token string, input WorkbenchTaskSubmission) string {
 	f.t.Helper()
 	return unpack[map[string]string](f.t, f.want(202, "POST", "/tasks", token, "alice", input))["task_id"]
 }
 
 func (f fixture) task(token, id string) Task {
 	f.t.Helper()
-	return unpack[Task](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil))
+	return unpack[workbenchDispatchTaskView](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil)).Task
 }
 
 func (f fixture) claim(code int, node, token, id string) assignment {
@@ -260,8 +260,12 @@ func basicPolicy(workspaces ...string) Policy {
 	}
 }
 
-func taskInput(key string) submitTask {
-	return submitTask{WorkspaceID: "qa", AgentID: testAgent, Input: json.RawMessage(`{"x":"synthetic-task","y":1}`), IdempotencyKey: key}
+func taskInput(key string) WorkbenchTaskSubmission {
+	return WorkbenchTaskSubmission{
+		Target:         WorkbenchTaskTarget{Type: "agent", ID: testAgent},
+		Input:          json.RawMessage(`{"x":"synthetic-task","y":1}`),
+		IdempotencyKey: key,
+	}
 }
 
 func TestPostgresAdminPutCreateOnly(t *testing.T) {
@@ -470,7 +474,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	node := f.node("node", "managed", "alpha", "beta")
 	self := f.node("external", "self_managed", "alpha")
 	modeled := taskInput("model-task")
-	modeled.AgentID = "metered"
+	modeled.Target.ID = "metered"
 	modelTask := f.submit(alpha, modeled)
 	plain := f.submit(beta, taskInput("plain-task"))
 	f.gatewayModel("alpha", false)
@@ -590,7 +594,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	policy.ModelRequestBudget = 6
 	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 3, "policy": policy})
 	lease := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", beta, "alice", map[string]string{
-		"workspace_id": "qa", "node_id": "node", "idempotency_key": "domain-resource",
+		"node_id": "node", "idempotency_key": "domain-resource",
 	}))
 	if task := f.task(alpha, modelTask); task.ReasonCode != "capacity_exhausted" {
 		t.Fatalf("domain lease did not share the physical seat: %+v", task)
@@ -665,7 +669,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 			"capabilities": {p.capability},
 		})
 		task := taskInput("shared-pool-task")
-		task.AgentID = p.capability
+		task.Target.ID = p.capability
 		p.taskID = f.submit(p.projectKey, task)
 	}
 	alpha, beta := parties[0], parties[1]
@@ -676,7 +680,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	reserve := func(p participant, key string, status int) wireResponse {
 		t.Helper()
 		return p.gateway.want(status, "POST", "/resources/leases", p.projectKey, "alice", map[string]string{
-			"workspace_id": "qa", "node_id": p.node, "idempotency_key": key,
+			"node_id": p.node, "idempotency_key": key,
 		})
 	}
 	checkBlocked := func(p participant) {
@@ -780,7 +784,7 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 	key := f.key("alpha", "qa").Token
 	for i := range claimCandidatePageSize {
 		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
-		blocked.AgentID = "over-budget"
+		blocked.Target.ID = "over-budget"
 		f.submit(key, blocked)
 	}
 	first := f.submit(key, taskInput("first-eligible"))
@@ -811,14 +815,15 @@ func TestPostgresClaimByTask(t *testing.T) {
 	alphaNode := f.node("alpha-node", "self_managed", "alpha")
 	f.node("beta-node", "self_managed", "beta")
 
+	opsKey := f.key("alpha", "ops").Token
+
 	opsTask := taskInput("older-in-ops")
-	opsTask.WorkspaceID = "ops"
-	olderInOps := f.submit(alphaKey, opsTask)
+	olderInOps := f.submit(opsKey, opsTask)
 	olderInQA := f.submit(alphaKey, taskInput("older-in-qa"))
 	target := f.submit(alphaKey, taskInput("host-selected"))
 	foreign := f.submit(betaKey, taskInput("other-project"))
 	ineligibleTask := taskInput("ineligible")
-	ineligibleTask.AgentID = "other-agent"
+	ineligibleTask.Target.ID = "other-agent"
 	ineligible := f.submit(alphaKey, ineligibleTask)
 
 	const claimPath = "/nodes/alpha-node/claim"

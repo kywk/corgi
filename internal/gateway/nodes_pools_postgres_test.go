@@ -89,7 +89,9 @@ func (e managerEnv) agent(id string, models []string) {
 
 func (e managerEnv) submit(agent, key string) string {
 	e.f.t.Helper()
-	return e.f.submit(e.key, submitTask{WorkspaceID: "notes-ws", AgentID: agent, Input: json.RawMessage(`{"x":1}`), IdempotencyKey: key})
+	return e.f.submit(e.key, WorkbenchTaskSubmission{
+		Target: WorkbenchTaskTarget{Type: "agent", ID: agent}, Input: json.RawMessage(`{"x":1}`), IdempotencyKey: key,
+	})
 }
 
 func (e managerEnv) claimSlot(code int, id, pool string, slot int) assignment {

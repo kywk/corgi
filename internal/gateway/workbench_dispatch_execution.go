@@ -10,14 +10,25 @@ import (
 var errWorkbenchModelNotSent = &apiError{502, "workbench_model_not_sent", "Gateway confirmed the model request was not sent"}
 
 func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchState) error {
-	// A node's identity and audit event must survive the consumer recheck.
-	consumer := *op
-	legacy, _, err := consumer.workbenchConsumerScope(WorkbenchConsumerIdentity{Scope: d.Scope, SourceKeyID: t.keyID, UserID: t.UserID})
-	if errors.Is(err, errUnauthenticated) || errors.Is(err, errNotFound) ||
-		(err == nil && legacy != (Scope{ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID})) {
+	if d.Scope != (Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) || !validID(t.UserID) {
 		return errPolicy
 	}
-	return err
+	var active bool
+	err := op.row(`SELECT EXISTS (
+		SELECT 1 FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
+		WHERE p.workspace_id=$1 AND p.id=$2 AND p.status<>'archived' AND w.status='active'
+	) AND ($3='' OR EXISTS (
+		SELECT 1 FROM gateway_keys k
+		WHERE k.id=$3 AND k.workspace_id=$1 AND k.project_id=$2
+			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$4)
+	))`, t.WorkspaceID, t.ProjectID, t.keyID, op.now).Scan(&active)
+	if err != nil {
+		return err
+	}
+	if !active {
+		return errPolicy
+	}
+	return nil
 }
 
 func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error {
@@ -41,7 +52,7 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	if !slices.Contains(route.Agents, t.AgentID) {
 		return errPolicy
 	}
-	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, t.ProjectID, t.ModelID)
+	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, t.ModelID)
 	if workbenchCandidateDenied(err) || err == nil && (model != d.Model || modelVersion != d.Model.Version) {
 		return errPolicy
 	}
@@ -61,7 +72,7 @@ func (op *operation) refreshWorkbenchCandidate(t taskState) (taskState, bool, er
 		}
 		return t, false, op.stopQueuedWorkbenchTask(t.ID)
 	}
-	active, err := op.resolveWorkbenchCandidate(d.Scope, t.ProjectID, d.Target, t.AgentID, d.Revision, t.CreatedAt)
+	active, err := op.resolveWorkbenchCandidate(d.Scope, d.Target, t.AgentID, d.Revision, t.CreatedAt)
 	if err == nil && (active.Model != d.Model || !subset(t.Tools, active.Snapshot.Tools)) {
 		err = errPolicy
 	}
@@ -107,7 +118,7 @@ func (op *operation) stopWorkbenchLease(t taskState) error {
 }
 
 func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchState, skipped []workbenchSkippedAgent) (bool, error) {
-	candidate, further, err := op.selectWorkbenchCandidate(d.Scope, t.ProjectID, d.Target,
+	candidate, further, err := op.selectWorkbenchCandidate(d.Scope, d.Target,
 		d.Revision, t.CreatedAt, d.CandidateIDs, d.Index+1)
 	skipped = append(skipped, further...)
 	if workbenchCandidateDenied(err) {

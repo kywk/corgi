@@ -457,8 +457,9 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 		"kind": "worker", "model_route": "external", "capabilities": []string{"work"},
 	})
 	body := taskInput("external-history")
-	body.AgentID, body.WorkspaceID = "external-agent", "ops"
-	externalTask := f.submit(alpha, body)
+	body.Target.ID = "external-agent"
+	opsKey := f.key("alpha", "ops").Token
+	externalTask := f.submit(opsKey, body)
 	a := f.claim(200, "external-ea5", external, "external-claim")
 	f.finish(200, "external-ea5", external, a, "succeeded", "external:fixture")
 

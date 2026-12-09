@@ -246,9 +246,10 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 
 func TestPostgresPW08WorkflowLinks(t *testing.T) {
 	f, _, consumer, _ := ea7Fixtures(t)
-	first := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-first", "qa")))
-	second := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-second", "qa")))
-	f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-hidden", "ops"))
+	first := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-first")))
+	second := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("pw08-second")))
+	otherKey := f.key("alpha", "ops").Token
+	f.want(201, "POST", "/workflow-runs", otherKey, "alice", ea7StartBody("pw08-hidden"))
 	type page struct {
 		Runs       []workflowRun `json:"runs"`
 		NextCursor string        `json:"next_cursor"`

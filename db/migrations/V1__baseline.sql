@@ -1169,7 +1169,7 @@ ALTER TABLE ONLY gateway_resource_leases
     ADD CONSTRAINT gateway_resource_leases_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_resource_leases
-    ADD CONSTRAINT gateway_resource_leases_project_id_idempotency_key_key UNIQUE (project_id, idempotency_key);
+    ADD CONSTRAINT gateway_resource_leases_workspace_project_idempotency_key UNIQUE (workspace_id, project_id, idempotency_key);
 
 ALTER TABLE ONLY gateway_resumes
     ADD CONSTRAINT gateway_resumes_pkey PRIMARY KEY (task_id, idempotency_key);
@@ -1202,7 +1202,7 @@ ALTER TABLE ONLY gateway_workflow_runs
     ADD CONSTRAINT gateway_workflow_runs_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_workflow_runs
-    ADD CONSTRAINT gateway_workflow_runs_project_id_workspace_id_user_id_start_key UNIQUE (project_id, workspace_id, user_id, start_key);
+    ADD CONSTRAINT gateway_workflow_runs_workspace_id_project_id_user_id_start_key UNIQUE (workspace_id, project_id, user_id, start_key);
 
 ALTER TABLE ONLY gateway_workflow_steps
     ADD CONSTRAINT gateway_workflow_steps_pkey PRIMARY KEY (run_id, step);
@@ -1221,21 +1221,21 @@ CREATE INDEX gateway_attempts_live_pool ON gateway_attempts USING btree (pool_id
 
 CREATE UNIQUE INDEX gateway_attempts_worker_slot_idx ON gateway_attempts USING btree (node_id, worker_pool, worker_slot) WHERE ((reclaimed_at IS NULL) AND (worker_pool IS NOT NULL));
 
-CREATE INDEX gateway_resource_leases_live ON gateway_resource_leases USING btree (node_id, project_id) WHERE (status = ANY (ARRAY['active'::text, 'cancelling'::text]));
+CREATE INDEX gateway_resource_leases_live ON gateway_resource_leases USING btree (node_id, workspace_id, project_id) WHERE (status = ANY (ARRAY['active'::text, 'cancelling'::text]));
 
 CREATE INDEX gateway_resource_leases_live_pool ON gateway_resource_leases USING btree (pool_id) WHERE (status = ANY (ARRAY['active'::text, 'cancelling'::text]));
 
-CREATE INDEX gateway_tasks_a2a_order ON gateway_tasks USING btree (project_id, workspace_id, user_id, agent_id, updated_at DESC, id DESC) WHERE (a2a_context_id IS NOT NULL);
+CREATE INDEX gateway_tasks_a2a_order ON gateway_tasks USING btree (workspace_id, project_id, user_id, agent_id, updated_at DESC, id DESC) WHERE (a2a_context_id IS NOT NULL);
 
 CREATE INDEX gateway_tasks_admin_order ON gateway_tasks USING btree (created_at DESC, id);
 
-CREATE INDEX gateway_tasks_admin_project_order ON gateway_tasks USING btree (project_id, created_at DESC, id);
+CREATE INDEX gateway_tasks_admin_project_order ON gateway_tasks USING btree (workspace_id, project_id, created_at DESC, id);
 
 CREATE INDEX gateway_tasks_agent_resource_refs ON gateway_tasks USING gin (((agent_snapshot #> '{agent_resources,entries}'::text[])) jsonb_path_ops) WHERE (agent_snapshot ? 'agent_resources'::text);
 
-CREATE INDEX gateway_tasks_key_lineage ON gateway_tasks USING btree (project_id, key_lineage_id) WHERE (key_lineage_id IS NOT NULL);
+CREATE INDEX gateway_tasks_key_lineage ON gateway_tasks USING btree (workspace_id, project_id, key_lineage_id) WHERE (key_lineage_id IS NOT NULL);
 
-CREATE UNIQUE INDEX gateway_tasks_lineage_idempotency ON gateway_tasks USING btree (project_id, idempotency_key, COALESCE(key_lineage_id, ''::text));
+CREATE UNIQUE INDEX gateway_tasks_lineage_idempotency ON gateway_tasks USING btree (workspace_id, project_id, idempotency_key, COALESCE(key_lineage_id, ''::text));
 
 CREATE INDEX gateway_tasks_payload_cutoff ON gateway_tasks USING btree (updated_at) WHERE ((payload_purged_at IS NULL) AND (status = ANY (ARRAY['succeeded'::text, 'failed'::text, 'cancelled'::text])));
 
@@ -1247,7 +1247,7 @@ CREATE INDEX gateway_workbench_dispatch_attempts_task ON gateway_workbench_dispa
 
 CREATE INDEX gateway_workflow_runs_open ON gateway_workflow_runs USING btree (id) WHERE (closed_at IS NULL);
 
-CREATE INDEX gateway_workflow_runs_scope ON gateway_workflow_runs USING btree (project_id, workspace_id, created_at DESC, id DESC);
+CREATE INDEX gateway_workflow_runs_scope ON gateway_workflow_runs USING btree (workspace_id, project_id, created_at DESC, id DESC);
 
 CREATE FUNCTION gateway_workbench_dispatch_snapshot_metadata(snapshot jsonb) RETURNS jsonb
     LANGUAGE sql IMMUTABLE STRICT
@@ -1269,6 +1269,28 @@ BEGIN
     WHERE task_id=NEW.id;
     RETURN NEW;
 END
+$$;
+
+
+CREATE FUNCTION gateway_version_direct_write_submission() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO '$user', 'public'
+    AS $$
+DECLARE
+    catalog_revision bigint;
+    assignment_revision bigint;
+BEGIN
+    SELECT max(r.revision) FILTER (WHERE r.project_id = ''), max(r.revision) FILTER (WHERE r.project_id <> '')
+    INTO catalog_revision, assignment_revision
+    FROM gateway_release_revisions r
+    WHERE r.agent_id = NEW.agent_id AND ((r.project_id = '' AND r.workspace_id = '')
+        OR (r.project_id = NEW.project_id AND r.workspace_id = NEW.workspace_id));
+    IF catalog_revision IS NOT NULL AND assignment_revision IS NOT NULL THEN
+        NEW.agent_snapshot := NEW.agent_snapshot || jsonb_build_object(
+            'agent_revision', catalog_revision, 'assignment_revision', assignment_revision, 'policy_version', NEW.policy_version);
+    END IF;
+    RETURN NEW;
+END;
 $$;
 
 
@@ -2174,27 +2196,6 @@ BEGIN
             AND r.workspace_id = target_workspace AND r.agent_id = target_agent;
     END IF;
     RETURN NULL;
-END;
-$$;
-
-CREATE FUNCTION gateway_version_legacy_submission() RETURNS trigger
-    LANGUAGE plpgsql
-    SET search_path TO '$user', 'public'
-    AS $$
-DECLARE
-    catalog_revision bigint;
-    assignment_revision bigint;
-BEGIN
-    SELECT max(r.revision) FILTER (WHERE r.project_id = ''), max(r.revision) FILTER (WHERE r.project_id <> '')
-    INTO catalog_revision, assignment_revision
-    FROM gateway_release_revisions r
-    WHERE r.agent_id = NEW.agent_id AND ((r.project_id = '' AND r.workspace_id = '')
-        OR (r.project_id = NEW.project_id AND r.workspace_id = NEW.workspace_id));
-    IF catalog_revision IS NOT NULL AND assignment_revision IS NOT NULL THEN
-        NEW.agent_snapshot := NEW.agent_snapshot || jsonb_build_object(
-            'agent_revision', catalog_revision, 'assignment_revision', assignment_revision, 'policy_version', NEW.policy_version);
-    END IF;
-    RETURN NEW;
 END;
 $$;
 
@@ -3122,11 +3123,33 @@ ALTER TABLE ONLY gateway_workflow_steps
 
 CREATE TRIGGER gateway_external_attempt_cost_key BEFORE INSERT ON gateway_attempts FOR EACH ROW WHEN ((new.model_route = 'external'::text)) EXECUTE FUNCTION gateway_capture_task_cost_key();
 
-CREATE TRIGGER gateway_legacy_submission_revision BEFORE INSERT ON gateway_tasks FOR EACH ROW WHEN (((new.agent_snapshot IS NOT NULL) AND (NOT (new.agent_snapshot ? 'agent_revision'::text)))) EXECUTE FUNCTION gateway_version_legacy_submission();
+CREATE TRIGGER gateway_direct_write_submission_revision BEFORE INSERT ON gateway_tasks FOR EACH ROW WHEN (((new.agent_snapshot IS NOT NULL) AND (NOT (new.agent_snapshot ? 'agent_revision'::text)))) EXECUTE FUNCTION gateway_version_direct_write_submission();
 
 CREATE TRIGGER gateway_task_agent_resource_index AFTER INSERT ON gateway_tasks FOR EACH ROW WHEN ((new.agent_snapshot IS NOT NULL)) EXECUTE FUNCTION gateway_index_task_agent_resources();
 
 CREATE TRIGGER gateway_workbench_dispatch_payload_retention AFTER UPDATE OF payload_purged_at ON gateway_tasks FOR EACH ROW WHEN (((old.payload_purged_at IS NULL) AND (new.payload_purged_at IS NOT NULL))) EXECUTE FUNCTION gateway_workbench_purge_dispatch_payload();
+
+
+CREATE FUNCTION gateway_version_direct_write_submission() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO '$user', 'public'
+    AS $$
+DECLARE
+    catalog_revision bigint;
+    assignment_revision bigint;
+BEGIN
+    SELECT max(r.revision) FILTER (WHERE r.project_id = ''), max(r.revision) FILTER (WHERE r.project_id <> '')
+    INTO catalog_revision, assignment_revision
+    FROM gateway_release_revisions r
+    WHERE r.agent_id = NEW.agent_id AND ((r.project_id = '' AND r.workspace_id = '')
+        OR (r.project_id = NEW.project_id AND r.workspace_id = NEW.workspace_id));
+    IF catalog_revision IS NOT NULL AND assignment_revision IS NOT NULL THEN
+        NEW.agent_snapshot := NEW.agent_snapshot || jsonb_build_object(
+            'agent_revision', catalog_revision, 'assignment_revision', assignment_revision, 'policy_version', NEW.policy_version);
+    END IF;
+    RETURN NEW;
+END;
+$$;
 
 
 -- section: models/links

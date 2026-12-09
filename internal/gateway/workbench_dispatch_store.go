@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/lib/pq"
@@ -177,25 +175,18 @@ func scanWorkbenchAttemptView(row scanner) (workbenchAttemptView, error) {
 	return view, err
 }
 
-func getWorkbenchDispatchTask(op *operation) (reply, error) {
-	identity, err := op.workbenchHTTPIdentity()
+func getTask(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Task lookup does not accept query parameters")
+	}
+	t, p, err := op.ownedTask()
 	if err != nil {
 		return reply{}, err
 	}
-	legacy, p, err := op.workbenchConsumerScope(identity)
+	view, err := op.taskWithResult(t, p)
 	if err != nil {
 		return reply{}, err
 	}
-	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.project_id=$2 AND t.workspace_id=$3 AND t.user_id=$4`,
-		op.request.PathValue("id"), legacy.ProjectID, legacy.WorkspaceID, identity.UserID))
-	if err != nil {
-		return reply{}, err
-	}
-	view, err := op.consumerTaskView(t, p)
-	if err != nil {
-		return reply{}, err
-	}
-	view.ProjectID, view.WorkspaceID = identity.Scope.ProjectID, identity.Scope.WorkspaceID
 	if !t.workbench {
 		return respond(http.StatusOK, workbenchDispatchTaskView{Task: view}), nil
 	}
@@ -203,7 +194,7 @@ func getWorkbenchDispatchTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if d.Scope != identity.Scope {
+	if d.Scope != (Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}) {
 		return reply{}, errNotFound
 	}
 	rows, err := op.rows(`SELECT w.attempt_id,w.agent_snapshot->>'agent_id',w.provider_id,w.provider_model_id,w.model_version,
@@ -232,20 +223,4 @@ func getWorkbenchDispatchTask(op *operation) (reply, error) {
 		Target: d.Target, PublicationRevision: d.Revision, CandidateAgentIDs: d.CandidateIDs,
 		Skipped: d.Skipped, Attempts: attempts, PendingReconciliation: pending,
 	}}), nil
-}
-
-func (op *operation) authorizeWorkbenchLegacyReplay(taskID, projectID string) error {
-	d, err := op.workbenchDispatchState(taskID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	revision, route, err := op.currentWorkbenchRoute(d.Scope, d.Target)
-	if err != nil {
-		return err
-	}
-	_, _, err = op.selectWorkbenchCandidate(d.Scope, projectID, d.Target, revision, op.now, route.Agents, 0)
-	return err
 }

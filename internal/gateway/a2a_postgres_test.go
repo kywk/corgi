@@ -311,6 +311,6 @@ func TestPostgresA2A(t *testing.T) {
 	f.a2aResult(200, -32001, alice, "alice", "SendMessage", newMessage, func(r *http.Request) { r.URL.Path += "/" })
 	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+ownerKey.Key.ID, testAdmin, "", nil)
 	f.a2aResult(401, -32000, alice, "alice", "GetTask", get(first.ID))
-	f.want(200, "PUT", "/admin/projects/alpha/workspaces/qa", testAdmin, "", map[string]any{"name": "qa", "enabled": false})
+	f.want(200, "PUT", "/admin/workspaces/qa/projects/alpha/status", testAdmin, "", map[string]string{"status": projectArchived, "reason": "a2a-disable"})
 	f.a2aResult(200, -32001, "", "", "GetTask", get(first.ID))
 }

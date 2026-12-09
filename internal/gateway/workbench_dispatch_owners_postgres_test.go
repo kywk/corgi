@@ -91,7 +91,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		out := unpack[struct {
 			Revision int64                  `json:"publication_revision"`
 			Targets  []workbenchTargetRoute `json:"targets"`
-		}](t, other.want(200, "GET", "/workbench/targets", key, "alice", nil))
+		}](t, other.want(200, "GET", "/targets", key, "alice", nil))
 		var actual []string
 		for _, target := range out.Targets {
 			actual = append(actual, target.ID)
@@ -130,11 +130,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	direct := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: primary}, Input: json.RawMessage(`{}`), IdempotencyKey: "direct"}
 	group := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "group", ID: groupID}, Input: direct.Input, IdempotencyKey: "group"}
 	directID := pw06Submit(f, key, direct)
-	legacyDirect := submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: primary, Input: direct.Input, IdempotencyKey: direct.IdempotencyKey}
-	if replay := other.submit(key, legacyDirect); replay != directID {
-		t.Fatalf("legacy replay returned %s, want %s", replay, directID)
+	if replay := other.submit(key, direct); replay != directID {
+		t.Fatalf("replay returned %s, want %s", replay, directID)
 	}
-	other.want(404, "GET", "/workbench/tasks/"+directID, key, "another-user", nil)
+	other.want(404, "GET", "/tasks/"+directID, key, "another-user", nil)
 	first := claim(other, directID, "direct")
 	pw10CheckResources(t, first, primary, primaryRef, "")
 	primaryUpstream.Close() // The real Provider transport now confirms non-delivery at connect time.
@@ -144,7 +143,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		t.Fatalf("direct target must stop after confirmed non-delivery: %+v", view.Dispatch)
 	}
 
-	submitted := pw10ParallelPost(t, f, other, 202, "/workbench/tasks", key, "alice", group)
+	submitted := pw10ParallelPost(t, f, other, 202, "/tasks", key, "alice", group)
 	groupTask := unpack[map[string]string](t, submitted)["task_id"]
 	first = unpack[map[string]assignment](t, pw10ParallelPost(t, f, other, 200, nodePath+"/claim", worker, "", claimBody(groupTask, "first")))["assignment"]
 	pw10CheckResources(t, first, primary, primaryRef, groupSkill.Private.TextBody)
@@ -208,11 +207,11 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	settings.Groups[groupID] = pausedGroup
 	pausedRevision := publish(secondRevision)
 	checkTargets(pausedRevision, primary)
-	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
+	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
 	group.IdempotencyKey = "new-during-group-pause"
-	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found")
-	if replay := other.submit(key, legacyDirect); replay != directID {
-		t.Fatalf("Group pause affected the v1 direct target: %s", replay)
+	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found")
+	if replay := other.submit(key, direct); replay != directID {
+		t.Fatalf("Group pause affected the direct target: %s", replay)
 	}
 	checkFault(t, other.releaseWant(404, "POST", pw07PublicationPath(scope)+"/effective-resources", policyTestAuthor,
 		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
@@ -246,9 +245,9 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	queued := pw06Submit(f, key, group)
 	grant(other, primary, false)
 	checkTargets(currentRevision, groupID)
-	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
 	direct.IdempotencyKey = "direct-after-grant-revoke"
-	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
 	checkFault(t, model(f, running, 403), "policy_denied")
 	f.finish(200, node, worker, running, "cancelled", "")
 	selected := claim(f, queued, "queued-fallback")
@@ -269,9 +268,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		t.Fatalf("previous attempt's resource fence lost the historical result boundary: %+v", blocked.Task)
 	}
 	checkFault(t, other.finish(409, node, worker, second, "succeeded", result), "resource_policy_emergency_disabled")
-	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
-	legacyDirect.IdempotencyKey = "legacy-after-emergency"
-	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", legacyDirect), "resource_policy_emergency_disabled")
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
+	directOtherKey := direct
+	directOtherKey.IdempotencyKey = "direct-after-emergency"
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", directOtherKey), "resource_policy_emergency_disabled")
 	checkTargets(currentRevision, groupID)
 	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
@@ -295,7 +295,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	f.finish(200, node, worker, selected, "cancelled", "")
 	group.IdempotencyKey = "after-backup-resource-revoke"
-	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", group), "resource_revoked")
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", group), "resource_revoked")
 }
 
 func pw10ParallelPost(t *testing.T, a, b fixture, code int, path, token, user string, body any) wireResponse {

@@ -192,7 +192,10 @@ func TestPostgresEvaluation(t *testing.T) {
 	db := f.releaseDB()
 	ordinary := f.key("alpha", "qa").Token
 	node := f.node("production-worker", "self_managed", "alpha")
-	taskID := f.submit(ordinary, submitTask{WorkspaceID: "qa", AgentID: "production-agent", Input: first.Input, IdempotencyKey: "ordinary"})
+	taskID := f.submit(ordinary, WorkbenchTaskSubmission{
+		Target: WorkbenchTaskTarget{Type: "agent", ID: "production-agent"},
+		Input:  first.Input, IdempotencyKey: "ordinary",
+	})
 	assignment := f.claim(200, "production-worker", node, "ordinary-claim")
 	f.finish(200, "production-worker", node, assignment, "succeeded", "fixture:ordinary")
 

@@ -129,27 +129,27 @@ func (op *operation) workflow(id string) (storedWorkflow, error) {
 }
 
 func (op *operation) ownedWorkflow() (storedWorkflow, error) {
+	p, err := op.consumerProject()
+	if err != nil {
+		return storedWorkflow{}, err
+	}
 	id := op.request.PathValue("run_id")
 	if !validID(id) {
 		return storedWorkflow{}, errNotFound
 	}
-	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.project_id=$2
-		AND r.user_id=$3 AND r.workspace_id=$4`, id, op.actor.ProjectID, op.actor.UserID, op.actor.WorkspaceID))
-	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
-		return run, err
-	}
-	p, err := op.project(run.view.Scope.WorkspaceID, run.view.Scope.ProjectID)
+	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2
+		AND r.project_id=$3 AND r.user_id=$4`, id, p.WorkspaceID, p.ID, op.actor.UserID))
 	if err != nil {
 		return run, err
 	}
-	return run, op.authorizeWorkflowLineage(p, run)
+	if err := op.authorizeWorkflowLineage(run); err != nil {
+		return storedWorkflow{}, err
+	}
+	return run, nil
 }
 
-func (op *operation) authorizeWorkflowLineage(p Project, run storedWorkflow) error {
-	event := op.event
-	event.Action, event.TaskID, event.RequestID = "workflow.read", run.view.ParentTaskID, run.view.ID
-	event.ProjectID, event.WorkspaceID, event.PolicyVersion = p.ID, run.view.Scope.WorkspaceID, run.view.PolicyVersion
-	return op.authorizeConsumerLineage(p, run.keyLineageID, event)
+func (op *operation) authorizeWorkflowLineage(run storedWorkflow) error {
+	return op.authorizeConsumerLineage(run.keyLineageID)
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
@@ -177,8 +177,7 @@ func getWorkflowRun(op *operation) (reply, error) {
 }
 
 func getAdminWorkflowRun(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -192,7 +191,7 @@ func getAdminWorkflowRun(op *operation) (reply, error) {
 
 func listAdminWorkflowRuns(op *operation) (reply, error) {
 	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id", "limit", "cursor", "task_id")
+		"limit", "cursor", "task_id")
 	if err != nil {
 		return reply{}, err
 	}

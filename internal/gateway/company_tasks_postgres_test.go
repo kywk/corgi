@@ -30,25 +30,13 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	f.want(200, "PATCH", assignmentPath, admin, "", map[string]any{
 		"domain_instructions": "Use local terminology.", "skills": []string{"screen"},
 	})
-	discover := func(ws string, want ...CompanyAgentSummary) {
-		t.Helper()
-		res := f.want(200, "GET", "/agents?workspace_id="+ws, key, "alice", nil)
-		agents := unpack[map[string][]CompanyAgentSummary](t, res)["agents"]
-		if agents == nil || !slices.Equal(agents, want) {
-			t.Fatalf("workspace %s returned %s", ws, res.body)
-		}
-	}
-	discover("qa", CompanyAgentSummary{ID: testAgent, Name: testAgent})
-	discover("ops")
-	wrongWorkspace := input
-	wrongWorkspace.WorkspaceID = "ops"
-	checkFault(t, f.want(404, "POST", "/tasks", key, "alice", wrongWorkspace), "not_found")
+	f.want(404, "GET", "/agents?workspace_id=qa", key, "alice", nil)
 	checkFault(t, f.want(400, "POST", "/tasks", key, "alice", map[string]any{
-		"workspace_id": "qa", "capability": "work", "input": "old", "idempotency_key": "old-format",
+		"workspace_id": "qa", "agent_id": testAgent, "input": "old", "idempotency_key": "old-format",
 	}), "invalid_request")
 	checkFault(t, f.want(400, "POST", "/tasks?model_id=assist", key, "alice", input), "invalid_request")
-	for _, field := range []string{"capability", "model_id", "model_route", "model_requests", "tools", "harness", "skills", "pricing", "domain_instructions", "node_id"} {
-		body := map[string]any{"workspace_id": "qa", "agent_id": testAgent, "input": input.Input, "idempotency_key": input.IdempotencyKey}
+	for _, field := range []string{"workspace_id", "agent_id", "capability", "model_id", "model_route", "model_requests", "tools", "harness", "skills", "pricing", "domain_instructions", "node_id"} {
+		body := map[string]any{"target": input.Target, "input": input.Input, "idempotency_key": input.IdempotencyKey}
 		body[field] = nil
 		checkFault(t, f.want(400, "POST", "/tasks", key, "alice", body), "invalid_request")
 	}
@@ -144,11 +132,9 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	f.finish(200, newNode, newToken, updated, "failed", "")
 	checkCharge(newID, 0, AgentPricing{})
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]bool{"enabled": false})
-	discover("qa")
 	checkFault(t, f.want(404, "POST", "/tasks", key, "alice", input), "not_found")
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]bool{"enabled": true})
 	f.want(204, "DELETE", assignmentPath, testAdmin, "", nil)
-	discover("qa")
 	checkFault(t, f.want(404, "POST", "/tasks", key, "alice", input), "not_found")
 	if got := f.task(key, id); got.Status != "succeeded" || got.AgentID != testAgent || got.ResultRef != "ref:answer" {
 		t.Fatalf("revocation hid an owned completed task: %+v", got)

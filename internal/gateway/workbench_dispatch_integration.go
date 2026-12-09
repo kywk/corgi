@@ -34,8 +34,8 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, legacyProjectID, modelID string) (workbenchDispatchModel, error) {
-	model, err := scanModel(op.row(`SELECT `+modelFields+` FROM gateway_models WHERE project_id=$1 AND id=$2`, legacyProjectID, modelID))
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, modelID string) (workbenchDispatchModel, error) {
+	model, err := scanModel(op.row(`SELECT `+modelFields+` FROM gateway_models WHERE project_id=$1 AND id=$2`, scope.ProjectID, modelID))
 	if err != nil {
 		return workbenchDispatchModel{}, err
 	}

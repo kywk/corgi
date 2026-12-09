@@ -302,7 +302,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 			modelCall{Version: work.LeaseVersion, RequestID: id, Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)})
 	}
 	input := taskInput("manager-task")
-	input.AgentID = "pw01-backup"
+	input.Target.ID = "pw01-backup"
 	f.submit(alpha, input)
 	managerWork := f.claim(200, "provider-worker", node, "manager")
 	doModelCall(200, managerWork, "manager-call")
@@ -312,7 +312,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 
 	input = taskInput("atlas-running")
-	input.AgentID = "pw01-summary"
+	input.Target.ID = "pw01-summary"
 	f.submit(alpha, input)
 	running := f.claim(200, "provider-worker", node, "before-revoke")
 	doModelCall(200, running, "allowed")

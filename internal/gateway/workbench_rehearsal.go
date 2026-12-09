@@ -240,7 +240,7 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 	run.Status, run.ReasonCode = "failed", "no_eligible_candidate"
 	first := true
 	for start := 0; start < len(order); {
-		candidate, skipped, err := op.selectWorkbenchCandidate(run.Scope, project.ID, run.Target,
+		candidate, skipped, err := op.selectWorkbenchCandidate(run.Scope, run.Target,
 			run.PublicationRevision, run.CreatedAt, order, start)
 		for i, skip := range skipped {
 			step := &run.Candidates[start+i]

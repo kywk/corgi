@@ -90,8 +90,10 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	f.addAgent("production-agent", "work", routeNone, 0)
 	f.assignAgent(production.ProjectID, production.WorkspaceID, "production-agent")
 	key := f.key(production.ProjectID, production.WorkspaceID)
-	productionTask := f.submit(key.Token, submitTask{WorkspaceID: production.WorkspaceID, AgentID: "production-agent",
-		Input: json.RawMessage(`{}`), IdempotencyKey: "existing-production-task"})
+	productionTask := f.submit(key.Token, WorkbenchTaskSubmission{
+		Target: WorkbenchTaskTarget{Type: "agent", ID: "production-agent"},
+		Input:  json.RawMessage(`{}`), IdempotencyKey: "existing-production-task",
+	})
 	db := f.releaseDB()
 	releaseExec(t, db, `UPDATE gateway_keys SET revoked_at=clock_timestamp() WHERE id=$1`, key.Key.ID)
 	releaseExec(t, db, `INSERT INTO gateway_workbench_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)

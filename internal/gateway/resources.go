@@ -97,18 +97,20 @@ func scanResource(row scanner) (ResourceLease, error) {
 }
 
 func reserveResource(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Resource reservation does not accept query parameters")
+	}
 	var body struct {
-		WorkspaceID    string `json:"workspace_id"`
 		NodeID         string `json:"node_id"`
 		IdempotencyKey string `json:"idempotency_key"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(body.WorkspaceID) || !validID(body.NodeID) || !validID(body.IdempotencyKey) {
-		return reply{}, invalid("Invalid workspace, node or idempotency key")
+	if !validID(body.NodeID) || !validID(body.IdempotencyKey) {
+		return reply{}, invalid("Invalid node_id or idempotency_key")
 	}
-	p, err := op.workspace(body.WorkspaceID, false)
+	p, err := op.consumerProject()
 	if err != nil {
 		return reply{}, err
 	}
@@ -116,21 +118,24 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	hash := jsonHash(struct {
-		WorkspaceID, NodeID, UserID string
-	}{body.WorkspaceID, body.NodeID, op.actor.UserID})
+		WorkspaceID, ProjectID, NodeID, UserID string
+	}{p.WorkspaceID, p.ID, body.NodeID, op.actor.UserID})
 	var id string
 	var existingHash []byte
-	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE project_id=$1 AND idempotency_key=$2`,
-		p.ID, body.IdempotencyKey).Scan(&id, &existingHash)
+	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND idempotency_key=$3`,
+		p.WorkspaceID, p.ID, body.IdempotencyKey).Scan(&id, &existingHash)
 	if err == nil {
+		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
+		if err != nil {
+			return reply{}, err
+		}
+		if err := op.authorizeConsumerLineage(lease.keyLineageID); err != nil {
+			return reply{}, err
+		}
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
 		}
-		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
-		if err == nil {
-			err = op.authorizeResourceLineage(lease, p)
-		}
-		return respond(201, lease), err
+		return respond(201, lease), nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -140,11 +145,11 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if !slices.Contains(node.ProjectIDs, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) ||
-		!node.allowsWorkspace(body.WorkspaceID) {
+		!node.allowsWorkspace(p.WorkspaceID) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
-	occupied, err := op.projectOccupied(p.ID)
+	occupied, err := op.projectOccupied(p.WorkspaceID, p.ID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -156,7 +161,7 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	lease := ResourceLease{
-		ID: id, ProjectID: p.ID, WorkspaceID: body.WorkspaceID, UserID: op.actor.UserID, NodeID: node.ID,
+		ID: id, ProjectID: p.ID, WorkspaceID: p.WorkspaceID, UserID: op.actor.UserID, NodeID: node.ID,
 		LeaseVersion: 1, Status: "active", ExpiresAt: op.now.Add(op.gateway.leaseTTL),
 	}
 	_, err = op.exec(`INSERT INTO gateway_resource_leases (id,project_id,workspace_id,user_id,key_id,node_id,pool_id,
@@ -169,30 +174,25 @@ func reserveResource(op *operation) (reply, error) {
 	return respond(201, lease), err
 }
 
-func (op *operation) resource(cleanup bool) (ResourceLease, error) {
-	lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1 AND project_id=$2 AND user_id=$3",
-		op.request.PathValue("id"), op.actor.ProjectID, op.actor.UserID))
+func (op *operation) resource() (ResourceLease, error) {
+	p, err := op.consumerProject()
+	if err != nil {
+		return ResourceLease{}, err
+	}
+	lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND user_id=$4",
+		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID))
 	if err != nil {
 		return lease, err
 	}
-	p, err := op.workspace(lease.WorkspaceID, cleanup)
-	if err == nil {
-		err = op.authorizeResourceLineage(lease, p)
+	if err := op.authorizeConsumerLineage(lease.keyLineageID); err != nil {
+		return ResourceLease{}, err
 	}
-	if err == nil {
-		op.event.NodeID = lease.NodeID
-	}
-	return lease, err
-}
-
-func (op *operation) authorizeResourceLineage(lease ResourceLease, p Project) error {
-	event := op.event
-	event.Action, event.RequestID, event.NodeID = "resource.read", lease.ID, lease.NodeID
-	return op.authorizeConsumerLineage(p, lease.keyLineageID, event)
+	op.event.NodeID = lease.NodeID
+	return lease, nil
 }
 
 func getResource(op *operation) (reply, error) {
-	lease, err := op.resource(false)
+	lease, err := op.resource()
 	return respond(200, lease), err
 }
 
@@ -206,7 +206,7 @@ func renewResource(op *operation) (reply, error) {
 	if body.Version <= 0 {
 		return reply{}, invalid("Invalid lease version")
 	}
-	lease, err := op.resource(false)
+	lease, err := op.resource()
 	if err != nil {
 		return reply{}, err
 	}
@@ -229,7 +229,7 @@ func releaseResource(op *operation) (reply, error) {
 	if body.Version <= 0 || !body.Reclaimed {
 		return reply{}, invalid("Lease version and reclamation confirmation are required")
 	}
-	lease, err := op.resource(true)
+	lease, err := op.resource()
 	if err != nil {
 		return reply{}, err
 	}
@@ -250,14 +250,14 @@ func (op *operation) expireResources() error {
 	// Key expiry only affects authentication. Revocation stops active leases.
 	err := op.row(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
-			WHEN NOT w.enabled OR NOT n.enabled OR NOT (l.project_id=ANY(n.project_ids))
+			WHEN w.status<>'active' OR p.status='archived' OR NOT n.enabled OR NOT (l.project_id=ANY(n.project_ids))
 				OR (n.model_route='external' AND NOT (l.workspace_id=ANY(n.workspace_ids)))
-				OR NOT (p.policy->'workspace_ids' ? l.workspace_id) OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN l.expires_at <= $1 OR n.heartbeat_at <= $2 THEN 'lease_expired'
 			ELSE '' END AS reason
-		FROM gateway_resource_leases l JOIN gateway_projects p ON p.id=l.project_id
-		JOIN gateway_workspaces w ON w.project_id=l.project_id AND w.id=l.workspace_id
+		FROM gateway_resource_leases l JOIN gateway_projects p ON p.workspace_id=l.workspace_id AND p.id=l.project_id
+		JOIN gateway_workspaces w ON w.id=l.workspace_id
 		JOIN gateway_nodes n ON n.id=l.node_id LEFT JOIN gateway_keys k ON k.id=l.key_id
 		WHERE l.status='active'
 	), changed AS (

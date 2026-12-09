@@ -24,7 +24,6 @@ func (g *Gateway) workflowRoutes() {
 }
 
 type startWorkflow struct {
-	WorkspaceID       string    `json:"workspace_id"`
 	WorkflowID        string    `json:"workflow_id"`
 	WorkflowVersion   int64     `json:"workflow_version"`
 	ParentAgentID     string    `json:"parent_agent_id"`
@@ -55,7 +54,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if err := op.decodeWorkflow(&body); err != nil {
 		return reply{}, err
 	}
-	for _, id := range []string{body.WorkspaceID, body.WorkflowID, body.ParentAgentID, body.SummaryAgentID,
+	for _, id := range []string{body.WorkflowID, body.ParentAgentID, body.SummaryAgentID,
 		body.DraftAgentID, body.ApproverID, body.IdempotencyKey} {
 		if !validID(id) {
 			return reply{}, invalid("Invalid workflow identifier")
@@ -71,22 +70,25 @@ func startWorkflowRun(op *operation) (reply, error) {
 		return reply{}, errForbidden
 	}
 	body.ApprovalDeadline = body.ApprovalDeadline.UTC().Truncate(time.Microsecond)
-	project, err := op.workspace(body.WorkspaceID, false)
+	project, err := op.consumerProject()
 	if err != nil {
 		return reply{}, err
 	}
-	hash := jsonHash(body)
+	hash := jsonHash(struct {
+		Scope    Scope
+		Workflow startWorkflow
+	}{Scope{WorkspaceID: project.WorkspaceID, ProjectID: project.ID}, body})
 	var existingID string
 	var existingHash []byte
 	err = op.row(`SELECT id,start_hash FROM gateway_workflow_runs
-		WHERE project_id=$1 AND workspace_id=$2 AND user_id=$3 AND start_key=$4`,
-		project.ID, body.WorkspaceID, op.actor.UserID, body.IdempotencyKey).Scan(&existingID, &existingHash)
+		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND start_key=$4`,
+		project.WorkspaceID, project.ID, op.actor.UserID, body.IdempotencyKey).Scan(&existingID, &existingHash)
 	if err == nil {
 		run, err := op.workflow(existingID)
 		if err != nil {
 			return reply{}, err
 		}
-		if err := op.authorizeWorkflowLineage(project, run); err != nil {
+		if err := op.authorizeWorkflowLineage(run); err != nil {
 			return reply{}, err
 		}
 		if !bytes.Equal(hash, existingHash) {
@@ -98,10 +100,13 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
 	}
+	if err := project.checkCreation(); err != nil {
+		return reply{}, err
+	}
 	if !body.ApprovalDeadline.After(op.now) {
 		return reply{}, errWorkflowExpired
 	}
-	parent, err := op.resolveCompanyAgent(project, body.WorkspaceID, body.ParentAgentID)
+	parent, err := op.resolveCompanyAgent(project, project.WorkspaceID, body.ParentAgentID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -112,7 +117,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 	var steps [2]CompanyAgentSnapshot
 	remaining := *body.ModelRequestLimit
 	for i, id := range agents {
-		step, err := op.resolveWorkflowChild(project, body.WorkspaceID, id, &parent)
+		step, err := op.resolveWorkflowChild(project, project.WorkspaceID, id, &parent)
 		if err != nil {
 			return reply{}, err
 		}
@@ -168,8 +173,7 @@ func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []
 	if err != nil {
 		return reply{}, err
 	}
-	task := submitTask{WorkspaceID: body.WorkspaceID, AgentID: parent.AgentID, Input: json.RawMessage(`{}`), IdempotencyKey: parentID}
-	if err := op.insertTask(parentID, project, task, parent, op.actor.keyID, hash, nil); err != nil {
+	if err := op.insertTask(parentID, project, parent, json.RawMessage(`{}`), op.actor.keyID, parentID, hash, nil); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status='waiting_input',reason_code='workflow_managed' WHERE id=$1`, parentID); err != nil {
@@ -179,7 +183,7 @@ func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []
 		(id,project_id,workspace_id,user_id,parent_task_id,workflow_id,workflow_version,approver_id,
 		 approval_deadline,model_request_limit,start_key,start_hash,created_at,updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)`,
-		runID, project.ID, body.WorkspaceID, op.actor.UserID, parentID, body.WorkflowID, body.WorkflowVersion,
+		runID, project.ID, project.WorkspaceID, op.actor.UserID, parentID, body.WorkflowID, body.WorkflowVersion,
 		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.now); err != nil {
 		return reply{}, err
 	}
@@ -294,8 +298,8 @@ func dispatchWorkflowStep(op *operation) (reply, error) {
 }
 
 func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string, input json.RawMessage, hash []byte) (reply, error) {
-	workspace := run.view.Scope.WorkspaceID
-	project, err := op.workspace(workspace, false)
+	scope := run.view.Scope
+	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -310,7 +314,7 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	if err := op.checkWorkflowResourceFences(parent); err != nil {
 		return reply{}, err
 	}
-	snapshot, err := op.resolveWorkflowChild(project, workspace, pin.AgentID, parent.AgentSnapshot)
+	snapshot, err := op.resolveWorkflowChild(project, scope.WorkspaceID, pin.AgentID, parent.AgentSnapshot)
 	if err != nil {
 		return reply{}, err
 	}
@@ -329,8 +333,7 @@ func (op *operation) insertWorkflowStep(run storedWorkflow, step int, key string
 	if err != nil {
 		return reply{}, err
 	}
-	task := submitTask{WorkspaceID: workspace, AgentID: pin.AgentID, Input: input, IdempotencyKey: taskID}
-	if err := op.insertTask(taskID, project, task, snapshot, run.keyID, hash, nil); err != nil {
+	if err := op.insertTask(taskID, project, snapshot, input, run.keyID, taskID, hash, nil); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_workflow_steps SET task_id=$3,dispatch_key=$4,dispatch_hash=$5
