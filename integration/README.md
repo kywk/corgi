@@ -175,6 +175,22 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
   go test -count=1 ./integration -run '^TestGA7ConsumerKeySuspension'
 ```
 
+### Project 狀態（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Project 案例用兩個 Gateway 核對平台管理者權限、暫停期間的任務與租約、封存後的 Key 撤銷、任務取消及狀態不可回復。遷移案例驗證既有 Project 的 `active` 預設值與 054 重跑。瀏覽器以[內嵌範例的請求](../examples/embedded/project-status.json)操作正式管理台，在 390px 用鍵盤完成暫停、恢復、取消封存與二次確認封存。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresGA7ProjectStatus|TestPostgresProjectStatusMigration054)$'
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA7ProjectStatusBrowser$'
+```
+
+瀏覽器案例沿用 GA10 的 Playwright Chromium 設定。
+
 ### 正式環境 Key 申請與審核（GA8）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Gateway 案例涵蓋分級核發、雙人審核、Workspace 作用域、並行領取、兩段期限與遷移 055 重跑。整合案例將[申請範例](../examples/embedded/prod-key-request.json)送到兩個共用資料庫的 Gateway，用本機接收端驗證待審與審核結果事件的簽章和 v1 信封。

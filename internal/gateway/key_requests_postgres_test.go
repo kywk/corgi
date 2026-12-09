@@ -251,6 +251,43 @@ func TestPostgresKeyRequestProjectAdminCredential(t *testing.T) {
 	fault("duplicate-issue", applicant.Token, path+"/issue")
 }
 
+func TestPostgresKeyRequestsArchivedProject(t *testing.T) {
+	_, app, _ := ga8Gateway(t, time.Hour)
+	body := requestBody(keyRequestFixture(t)[0], "qa")
+	create := func() keyRequest {
+		return governanceResult[keyRequest](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body))
+	}
+	pending, toApprove := create(), create()
+	approved := governanceResult[keyRequest](t, governanceRequest(t, app, 200, "approver", http.MethodPost,
+		keyRequestBase+"/"+toApprove.ID+"/approve", nil))
+	governanceRequest(t, app, 200, "approver", http.MethodPut, "/v1/admin/projects/alpha/status",
+		map[string]string{"status": "archived", "reason": "Project retired"})
+
+	for _, decision := range []struct {
+		action string
+		body   any
+	}{
+		{action: "approve"},
+		{action: "reject", body: map[string]string{"reason": "Review complete"}},
+	} {
+		governanceFault(t, governanceRequest(t, app, 403, "approver", http.MethodPost,
+			keyRequestBase+"/"+pending.ID+"/"+decision.action, decision.body), "forbidden")
+	}
+	governanceFault(t, governanceRequest(t, app, 403, "requester", http.MethodPost,
+		keyRequestBase+"/"+approved.ID+"/issue", nil), "forbidden")
+	governanceFault(t, governanceRequest(t, app, 403, "requester", http.MethodPost, keyRequestBase, body), "forbidden")
+
+	result := governanceResult[struct{ Requests []keyRequest }](t, governanceRequest(t, app, 200, "requester",
+		http.MethodGet, keyRequestList+"?project_id=alpha", nil))
+	if len(result.Requests) != 2 || !slices.ContainsFunc(result.Requests, func(r keyRequest) bool {
+		return r.ID == pending.ID && r.Status == keyRequestPending
+	}) || !slices.ContainsFunc(result.Requests, func(r keyRequest) bool {
+		return r.ID == approved.ID && r.Status == keyRequestApproved && r.KeyID == nil
+	}) {
+		t.Fatal("archived Project did not keep its existing requests read-only")
+	}
+}
+
 func TestPostgresKeyRequestExpiryAndMigration055(t *testing.T) {
 	_, app, clock := ga8Gateway(t, time.Second)
 	examples := keyRequestFixture(t)

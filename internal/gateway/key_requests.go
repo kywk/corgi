@@ -300,6 +300,9 @@ func (op *operation) decideKeyRequest(status string) (reply, error) {
 	if r.Status != keyRequestPending || !r.RequestExpiresAt.After(op.now) {
 		return reply{}, errKeyRequestState
 	}
+	if _, err := op.managedProject(); err != nil {
+		return reply{}, err
+	}
 	deadline := r.RequestExpiresAt
 	var reason *string
 	if status == keyRequestApproved {

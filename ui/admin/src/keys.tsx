@@ -14,11 +14,12 @@ const millisecondsPerDay = 24 * 60 * 60 * 1000;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
 export function ProjectKeys({ client, project, platformAdmin, workspaceId, session, canWriteBudget = true, canApproveKey }: {
-  client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
+  client: AdminClient; project: Pick<Project, 'id' | 'status'> & Partial<Pick<Project, 'limits'>>;
   platformAdmin: boolean; workspaceId?: string; session?: AdminSession;
   canWriteBudget?: boolean; canApproveKey?: (key: KeyEntry) => boolean;
 }) {
   const projectId = project.id;
+  const archived = project.status === 'archived';
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
   const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
   const [issuing, setIssuing] = useState(false);
@@ -51,7 +52,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   }, [locked]);
 
   const requestScope = { project_id: projectId, workspace_id: workspaceId };
-  return <Panel title="API Keys" headingRef={heading} flush actions={<div className="ag-actions">
+  return <Panel title="API Keys" headingRef={heading} flush actions={archived ? undefined : <div className="ag-actions">
     <a className="button compact" href={keyRequestsHref(requestScope, 'new')}>申請正式環境 Key</a>
     <Button compact variant="primary" disabled={locked}
       onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>
@@ -128,11 +129,11 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
       <tbody>{filtered.map(key => {
         const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
         const status = key.status ?? (key.revoked_at ? 'revoked' : expired ? 'expired' : 'active');
-        const canSuspend = (status === 'active' || status === 'suspended') &&
+        const canSuspend = !archived && (status === 'active' || status === 'suspended') &&
           (session ? canSuspendProjectKey(session, key) : platformAdmin);
         const suspensionLabel = status === 'suspended' ? '恢復' : '暫停';
-        const canManage = !key.revoked_at && (platformAdmin || key.role === 'project');
-        const canSetAlert = canWriteBudget && key.role === 'project';
+        const canManage = !archived && !key.revoked_at && (platformAdmin || key.role === 'project');
+        const canSetAlert = !archived && canWriteBudget && key.role === 'project';
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}

@@ -3431,7 +3431,7 @@
             "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
-            "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。",
+            "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。Project 暫停建立任務或租約。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -3486,8 +3486,36 @@
                           }
                         }
                       ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "project_suspended"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   ]
+                },
+                "examples": {
+                  "project_suspended": {
+                    "value": {
+                      "error": {
+                        "code": "project_suspended",
+                        "message": "Project is suspended"
+                      }
+                    }
+                  }
                 }
               }
             }
@@ -5128,7 +5156,69 @@
             "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
-            "$ref": "#/components/responses/Forbidden"
+            "description": "角色或管理請求的 Origin 不符合授權。Project 暫停建立任務或租約。",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/Error"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "forbidden"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "allOf": [
+                        {
+                          "$ref": "#/components/schemas/ConsumerGovernanceError"
+                        },
+                        {
+                          "properties": {
+                            "error": {
+                              "properties": {
+                                "code": {
+                                  "const": "project_suspended"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "examples": {
+                  "project_suspended": {
+                    "value": {
+                      "error": {
+                        "code": "project_suspended",
+                        "message": "Project is suspended"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -10399,7 +10489,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Project 設定與模型配額用量。",
+            "description": "含過渡設定與狀態的 Project。",
             "headers": {
               "Cache-Control": {
                 "$ref": "#/components/headers/CacheControl"
@@ -10411,7 +10501,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Project"
+                  "$ref": "#/components/schemas/GovernedProject"
                 }
               }
             }
@@ -11293,6 +11383,83 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/status": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "put": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "putConsumerProjectStatus",
+        "summary": "變更 Project 狀態",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "07",
+        "x-corgi-action": "platform_admin",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceProjectStatusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "變更 Project 狀態",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProject"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -29664,7 +29831,8 @@
           "model_provider_failed",
           "session_superseded",
           "session_expired",
-          "manager_revision_conflict"
+          "manager_revision_conflict",
+          "project_suspended"
         ]
       },
       "Error": {
@@ -34055,7 +34223,10 @@
           "policy",
           "model_requests_used",
           "model_requests_reserved",
-          "legacy_visibility_until"
+          "legacy_visibility_until",
+          "status",
+          "status_reason",
+          "status_changed_at"
         ],
         "properties": {
           "id": {
@@ -34083,6 +34254,29 @@
             "$ref": "#/components/schemas/NonNegativeInteger"
           },
           "legacy_visibility_until": {
+            "$ref": "#/components/schemas/NullableTimestamp"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "suspended",
+              "archived"
+            ],
+            "default": "active"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status_changed_at": {
             "$ref": "#/components/schemas/NullableTimestamp"
           }
         }
@@ -46758,83 +46952,6 @@
     }
   },
   "x-corgi-planned-paths": {
-    "/v1/admin/projects/{project_id}/status": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        }
-      ],
-      "put": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "putConsumerProjectStatus",
-        "summary": "變更 Project 狀態",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "07",
-        "x-corgi-action": "platform_admin",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceProjectStatusRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "變更 Project 狀態",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernedProject"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/admin/actors/{actor_id}/offboard": {
       "parameters": [
         {
@@ -47162,30 +47279,6 @@
     "status": "planned",
     "note": "僅列新增或調整的內容。各 ticket 啟用時將新查詢參數、回應變體與 schema 欄位併入現行操作，保留現行狀態碼與語意。需分批新增欄位時依 HTTP v1 的批次表。",
     "paths": {
-      "/v1/admin/projects/{project_id}": {
-        "get": {
-          "responses": {
-            "200": {
-              "description": "含過渡設定與狀態的 Project。",
-              "headers": {
-                "Cache-Control": {
-                  "$ref": "#/components/headers/CacheControl"
-                },
-                "X-Content-Type-Options": {
-                  "$ref": "#/components/headers/NoSniff"
-                }
-              },
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/GovernedProject"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "/v1/admin/costs": {
         "get": {
           "parameters": [
@@ -47245,9 +47338,6 @@
           "responses": {
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
-            },
-            "403": {
-              "$ref": "#/components/responses/GovernanceProjectSuspended"
             }
           },
           "description": "建立任務的冪等範圍為 Project 與 Key 譜系。過渡期內採 Project 範圍。"
@@ -47358,9 +47448,6 @@
           "responses": {
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
-            },
-            "403": {
-              "$ref": "#/components/responses/GovernanceProjectSuspended"
             }
           }
         }
@@ -47418,42 +47505,9 @@
       }
     },
     "schemas": {
-      "Project": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "enum": [
-              "active",
-              "suspended",
-              "archived"
-            ],
-            "default": "active"
-          },
-          "status_reason": {
-            "anyOf": [
-              {
-                "type": "string",
-                "minLength": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "status_changed_at": {
-            "$ref": "#/components/schemas/NullableTimestamp"
-          }
-        },
-        "required": [
-          "status",
-          "status_reason",
-          "status_changed_at"
-        ]
-      },
       "ErrorCode": {
         "enum": [
           "credential_suspended",
-          "project_suspended",
           "approval_required",
           "self_approval_forbidden",
           "metadata_required",
