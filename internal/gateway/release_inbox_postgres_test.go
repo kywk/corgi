@@ -23,11 +23,9 @@ func TestPostgresReleaseInbox(t *testing.T) {
 		"no-grants": {},
 	}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))
-	for _, workspace := range []string{"alpha", "beta", "empty"} {
-		createReleaseWorkspace(f, workspace)
-		createReleaseProject(f, Scope{WorkspaceID: workspace, ProjectID: "qa"}, basicPolicy())
-	}
-	createReleaseProject(f, Scope{WorkspaceID: "alpha", ProjectID: "ops"}, basicPolicy())
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "ops")
+	f.project("beta", basicPolicy(), basicPolicy(), "qa")
+	f.project("empty", basicPolicy(), basicPolicy(), "qa")
 	seedReleaseFixtureModel(t, f.releaseDB(), alpha.WorkspaceID, beta.WorkspaceID)
 
 	catalog := companyAgentCatalogPath + "/agent-a"

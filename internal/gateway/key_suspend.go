@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -18,38 +17,9 @@ var (
 )
 
 func (g *Gateway) keySuspensionRoutes() {
-	// The action is authorized against the stored Key scope in the handler.
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend", workbenchKeySuspend, workbenchKeySuspend, suspendKey)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/resume", workbenchKeySuspend, "key.resume", resumeKey)
-}
-
-func (key ProjectKey) MarshalJSON() ([]byte, error) {
-	// The shared governance projection has already resolved revocation and expiry.
-	if key.Status == "active" && key.suspendedAt != nil {
-		key.Status = "suspended"
-	}
-	type projectKeyWire ProjectKey
-	return json.Marshal(projectKeyWire(key))
-}
-
-func (op *operation) authorizedKeyForSuspension() (ProjectKey, error) {
-	p, err := op.managedProject()
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	key, err := op.scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
-		p.ID, op.request.PathValue("key_id")))
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	if err := op.authorize(workbenchKeySuspend, keyScope(p.ID, key)); err != nil {
-		return ProjectKey{}, err
-	}
-	op.event.CredentialID = key.ID
-	if len(key.WorkspaceIDs) == 1 {
-		op.event.WorkspaceID = key.WorkspaceIDs[0]
-	}
-	return key, nil
+	const key = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}"
+	g.route("POST "+key+"/suspend", workbenchKeySuspend, workbenchKeySuspend, suspendKey)
+	g.route("POST "+key+"/resume", workbenchKeySuspend, "key.resume", resumeKey)
 }
 
 func keySuspensionReason(r *http.Request) (string, error) {
@@ -70,14 +40,14 @@ func keySuspensionReason(r *http.Request) (string, error) {
 // Automation can leave reason empty to display the reason code. A repeated
 // suspension returns changed=false so scheduled callers can retry safely.
 // Callers record the audit entry in the same transaction.
-func (op *operation) suspendProjectKey(projectID, keyID, reasonCode, reason string) (ProjectKey, bool, error) {
+func (op *operation) suspendProjectKey(workspaceID, projectID, keyID, reasonCode, reason string) (ProjectKey, bool, error) {
 	if reason == "" {
 		reason = reasonCode
 	}
 	key, err := op.scanKey(op.row(`UPDATE gateway_keys
-		SET suspended_at=$3,suspended_reason_code=$4,suspended_reason=$5
-		WHERE project_id=$1 AND id=$2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)
-		AND suspended_at IS NULL RETURNING `+keyFields, projectID, keyID, op.now, reasonCode, reason))
+		SET suspended_at=$4,suspended_reason_code=$5,suspended_reason=$6
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
+		AND suspended_at IS NULL RETURNING `+keyFields, workspaceID, projectID, keyID, op.now, reasonCode, reason))
 	if err == errNotFound {
 		return ProjectKey{}, false, nil
 	}
@@ -91,7 +61,7 @@ func (op *operation) suspendProjectKey(projectID, keyID, reasonCode, reason stri
 }
 
 func suspendKey(op *operation) (reply, error) {
-	key, err := op.authorizedKeyForSuspension()
+	_, key, err := op.manageKey(workbenchKeySuspend)
 	if err != nil {
 		return reply{}, err
 	}
@@ -99,7 +69,7 @@ func suspendKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	key, changed, err := op.suspendProjectKey(key.ProjectID, key.ID, keyOperatorSuspended, reason)
+	key, changed, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyOperatorSuspended, reason)
 	if err != nil {
 		return reply{}, err
 	}
@@ -111,7 +81,7 @@ func suspendKey(op *operation) (reply, error) {
 }
 
 func resumeKey(op *operation) (reply, error) {
-	key, err := op.authorizedKeyForSuspension()
+	_, key, err := op.manageKey(workbenchKeySuspend)
 	if err != nil {
 		return reply{}, err
 	}
@@ -121,9 +91,9 @@ func resumeKey(op *operation) (reply, error) {
 	}
 	key, err = op.scanKey(op.row(`UPDATE gateway_keys
 		SET suspended_at=NULL,suspended_reason_code=NULL,suspended_reason=NULL
-		WHERE project_id=$1 AND id=$2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
 		AND suspended_at IS NOT NULL AND handover_state<>'suspended_pending' RETURNING `+keyFields,
-		key.ProjectID, key.ID, op.now))
+		key.WorkspaceID, key.ProjectID, key.ID, op.now))
 	if err == errNotFound {
 		return reply{}, errKeySuspensionState
 	}

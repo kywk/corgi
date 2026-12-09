@@ -7,7 +7,6 @@ import (
 
 const (
 	projectKeyPrefix           = "gw_project_"
-	projectKeyFormatV2         = "v2"
 	projectKeyChecksumAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 

@@ -34,10 +34,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelIDs, policy.ModelRequestBudget = []string{primaryModel, backupModel}, 8
-	createReleaseWorkspace(f, scope.WorkspaceID)
-	for _, target := range []Scope{scope, otherScope, productionScope} {
-		createReleaseProject(f, target, policy)
-	}
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, otherScope.ProjectID, productionScope.ProjectID)
 	upstream := &providerTestSource{}
 	provider := httptest.NewServer(upstream)
 	t.Cleanup(provider.Close)

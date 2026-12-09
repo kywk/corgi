@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"slices"
 	"testing"
 	"time"
 )
@@ -21,10 +20,10 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 	setup := governanceTestGateway(t, cfg, "", "ga12-setup")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	due := issueConsumerEventKey(t, ctx, setup).Key.ID
+	due := setupGovernanceKey(t, ctx, setup).Key.ID
 	var issued struct{ Key struct{ ID string } }
-	ga10API(t, ctx, setup, http.MethodPost, "/v1/admin/projects/"+ga10Project+"/keys",
-		object{"name": "ga12-overdue", "workspace_ids": []string{"reports"}}, 201, &issued)
+	ga10API(t, ctx, setup, http.MethodPost, governanceProjectPath+"/keys",
+		governanceKeyBody("ga12-overdue"), 201, &issued)
 	overdue := issued.Key.ID
 	db, err := sql.Open("postgres", cfg.DatabaseURL)
 	if err != nil {
@@ -32,7 +31,7 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Close() })
 	if _, err := db.ExecContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-CASE
-		WHEN id=$1 THEN interval '80 days' ELSE interval '105 days' END WHERE id IN ($1,$2)`, due, overdue); err != nil {
+		WHEN id=$1 THEN interval '170 days' ELSE interval '195 days' END WHERE id IN ($1,$2)`, due, overdue); err != nil {
 		t.Fatal("set issuance times for due and overdue fixtures")
 	}
 
@@ -52,7 +51,7 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 	}))
 	t.Cleanup(receiver.Close)
 	ga10API(t, ctx, setup, http.MethodPut, "/v1/admin/event-subscriptions/ga12-review-receiver", object{
-		"url": receiver.URL, "project_id": ga10Project, "event_types": []string{"review.due", "review.overdue"}, "enabled": true,
+		"url": receiver.URL, "event_types": []string{"review.due", "review.overdue"}, "enabled": true,
 	}, 200, nil)
 
 	cfg.HeartbeatInterval, cfg.LeaseTTL = time.Second, 3*time.Second
@@ -63,7 +62,7 @@ func TestGA12PeriodicKeyReview(t *testing.T) {
 		select {
 		case event := <-events:
 			if event.ID == "" || event.Version != 1 || event.ProjectID != ga10Project ||
-				!slices.Equal(event.WorkspaceIDs, []string{"reports"}) || event.Subject.Kind != "key_review" ||
+				event.WorkspaceID != governanceWorkspace || event.Subject.Kind != "key_review" ||
 				event.Subject.LineageID != expected[event.Type] || event.Subject.ID == "" || event.Data["review_id"] != event.Subject.ID {
 				t.Fatal("review notification differs from the v1 envelope")
 			}

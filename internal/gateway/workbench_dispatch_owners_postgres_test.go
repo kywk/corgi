@@ -25,10 +25,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
 	const primary, backup, groupID = "pw10-primary", "pw10-backup", "pw10-group"
 	const primaryAlias, backupAlias = "assist", "assist-backup"
-	policy := basicPolicy(legacy.WorkspaceID)
+	policy := basicPolicy()
 	policy.ModelIDs = []string{primaryAlias, backupAlias}
 	policy.ModelRequestBudget = 4
-	f.project(legacy.ProjectID, policy, policy)
+	f.project(legacy.ProjectID, policy, policy, legacy.WorkspaceID)
 	seedScope(t, f.releaseDB(), scope.WorkspaceID, scope.ProjectID)
 	grant := func(g fixture, provider string, enabled bool) {
 		t.Helper()

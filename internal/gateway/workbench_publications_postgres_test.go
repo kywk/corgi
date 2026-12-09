@@ -34,9 +34,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	ctx := context.Background()
 	scope := Scope{WorkspaceID: "team-notes", ProjectID: "notes"}
 	sibling := Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "intake"}
-	createReleaseWorkspace(f, scope.WorkspaceID)
-	createReleaseProject(f, scope, basicPolicy())
-	createReleaseProject(f, sibling, basicPolicy())
+	f.project(scope.WorkspaceID, basicPolicy(), basicPolicy(), scope.ProjectID, sibling.ProjectID)
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, scope.WorkspaceID)
 	path, agentID := pw07PublicationPath(scope), policyTestAgent

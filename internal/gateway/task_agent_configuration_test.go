@@ -60,11 +60,8 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	qa := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	ops := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
 	beta := Scope{WorkspaceID: "beta", ProjectID: "qa"}
-	createReleaseWorkspace(f, qa.WorkspaceID)
-	createReleaseWorkspace(f, beta.WorkspaceID)
-	for _, scope := range []Scope{qa, ops, beta} {
-		createReleaseProject(f, scope, policy)
-	}
+	f.project(qa.WorkspaceID, policy, policy, qa.ProjectID, ops.ProjectID)
+	f.project(beta.WorkspaceID, policy, policy, beta.ProjectID)
 	admin := f.workspaceAdmin("alpha")
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, qa.WorkspaceID)

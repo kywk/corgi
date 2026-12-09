@@ -14,27 +14,17 @@ type keyCostAlert struct {
 }
 
 func (g *Gateway) keyCostAlertRoutes() {
-	g.route("PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", workbenchBudgetWrite, "key.cost_alert.put", putKeyCostAlert)
-	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", workbenchBudgetWrite, "key.cost_alert.delete", deleteKeyCostAlert)
+	const alert = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}"
+	g.route("PUT "+alert, workbenchBudgetWrite, "key.cost_alert.put", putKeyCostAlert)
+	g.route("DELETE "+alert, workbenchBudgetWrite, "key.cost_alert.delete", deleteKeyCostAlert)
 }
 
 func (op *operation) costAlertKey() (ProjectKey, error) {
-	p, err := op.managedProject()
+	_, key, err := op.manageKey(workbenchBudgetWrite)
 	if err != nil {
-		return ProjectKey{}, err
-	}
-	key, err := scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
-		p.ID, op.request.PathValue("key_id")))
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	if err := op.authorize(workbenchBudgetWrite, keyScope(p.ID, key)); err != nil {
 		return ProjectKey{}, err
 	}
 	op.event.ResourceID = key.ID
-	if len(key.WorkspaceIDs) == 1 {
-		op.event.WorkspaceID = key.WorkspaceIDs[0]
-	}
 	return key, nil
 }
 
@@ -56,13 +46,14 @@ func putKeyCostAlert(op *operation) (reply, error) {
 	if alert.WarningMicros == "" {
 		alert.WarningMicros = "0"
 	}
-	if _, err := op.exec(`INSERT INTO gateway_key_cost_alerts (project_id,lineage_id,currency,period,warning_micros)
-		VALUES ($1,$2,$3,$4,$5) ON CONFLICT (project_id,lineage_id,currency) DO UPDATE
+	if _, err := op.exec(`INSERT INTO gateway_key_cost_alerts (workspace_id,project_id,lineage_id,currency,period,warning_micros)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (workspace_id,project_id,lineage_id,currency) DO UPDATE
 		SET period=excluded.period,warning_micros=excluded.warning_micros`,
-		key.ProjectID, key.LineageID, currency, alert.Period, alert.WarningMicros); err != nil {
+		key.WorkspaceID, key.ProjectID, key.LineageID, currency, alert.Period, alert.WarningMicros); err != nil {
 		return reply{}, err
 	}
-	_, err = op.exec(`SELECT gateway_observe_key_cost($1,$2,$3,$4,$5,$5)`, key.ProjectID, key.ID, key.LineageID, currency, op.now)
+	_, err = op.exec(`SELECT gateway_observe_key_cost($1,$2,$3,$4,$5,$6,$6)`,
+		key.WorkspaceID, key.ProjectID, key.ID, key.LineageID, currency, op.now)
 	return respond(http.StatusOK, alert), err
 }
 
@@ -75,8 +66,8 @@ func deleteKeyCostAlert(op *operation) (reply, error) {
 	if !agentCurrency.MatchString(currency) {
 		return reply{}, errNotFound
 	}
-	_, err = op.exec(`DELETE FROM gateway_key_cost_alerts WHERE project_id=$1 AND lineage_id=$2 AND currency=$3`,
-		key.ProjectID, key.LineageID, currency)
+	_, err = op.exec(`DELETE FROM gateway_key_cost_alerts WHERE workspace_id=$1 AND project_id=$2 AND lineage_id=$3 AND currency=$4`,
+		key.WorkspaceID, key.ProjectID, key.LineageID, currency)
 	return respond(http.StatusNoContent, nil), err
 }
 

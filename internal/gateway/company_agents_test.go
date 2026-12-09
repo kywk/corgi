@@ -58,11 +58,8 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	createReleaseWorkspace(f, "alpha")
-	createReleaseWorkspace(f, "beta")
-	for _, scope := range []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "alpha", ProjectID: "ops"}, {WorkspaceID: "beta", ProjectID: "qa"}} {
-		createReleaseProject(f, scope, policy)
-	}
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa")
 	db := f.releaseDB()
 	seedReleaseFixtureModel(t, db, "alpha")
 	projectAdmin := f.workspaceAdmin("alpha")
@@ -94,6 +91,8 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 		checkFault(t, f.want(403, attempt.method, attempt.path, projectAdmin, "", attempt.body), "forbidden")
 	}
 	checkFault(t, f.want(404, "GET", collection, otherAdmin, "", nil), "not_found")
+	observer := testAdminPrefix + workbenchBusinessManager + "|alpha"
+	checkFault(t, f.want(403, "GET", collection, observer, "", nil), "forbidden")
 	created := unpack[CompanyAgent](t, f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a))
 	if created.ID != a.ID || !created.Enabled || created.Pricing != a.Pricing || !slices.Equal(created.Skills, a.Skills) {
 		t.Fatalf("unexpected catalog entry: %+v", created)
@@ -148,9 +147,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	createReleaseWorkspace(f, "alpha")
-	createReleaseProject(f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, policy)
-	createReleaseProject(f, Scope{WorkspaceID: "alpha", ProjectID: "ops"}, policy)
+	f.project("alpha", policy, policy, "qa", "ops")
 	admin := f.workspaceAdmin("alpha")
 	a := testCompanyAgent()
 	db := f.releaseDB()

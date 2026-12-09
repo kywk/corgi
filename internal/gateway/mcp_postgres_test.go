@@ -18,10 +18,10 @@ import (
 
 func TestPostgresManagedMCPTool(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	qaKey := f.key("alpha", "qa").Token
 	opsKey := f.key("alpha", "ops").Token
 	betaKey := f.key("beta", "qa").Token

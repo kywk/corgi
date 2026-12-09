@@ -225,7 +225,7 @@ func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil {
 		return true
 	}
-	if target.ProjectID == "" || op.authorize(workbenchProjectWrite, target.Scope) != nil {
+	if target.ProjectID == "" || op.authorize(workbenchAgentWrite, target.Scope) != nil {
 		return false
 	}
 	assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)

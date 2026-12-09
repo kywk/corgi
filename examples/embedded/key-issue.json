@@ -1,6 +1,5 @@
 {
   "name": "reports-qa",
-  "workspace_ids": ["reports"],
   "environment": "non_prod",
   "owner_actor_id": "oidc:reporter",
   "owning_team": "reporting",

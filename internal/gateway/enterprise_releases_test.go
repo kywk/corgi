@@ -68,18 +68,6 @@ func releaseProjectPath(scope Scope) string {
 	return "/admin/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID
 }
 
-func createReleaseWorkspace(f fixture, id string) {
-	f.t.Helper()
-	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]string{"id": id, "name": id})
-}
-
-func createReleaseProject(f fixture, scope Scope, policy Policy) {
-	f.t.Helper()
-	f.want(201, "POST", "/admin/workspaces/"+scope.WorkspaceID+"/projects", testAdmin, "", map[string]any{
-		"id": scope.ProjectID, "name": scope.ProjectID, "policy": policy, "limits": policy,
-	})
-}
-
 const releaseFixtureProvider = "release-provider"
 
 func seedReleaseProvider(t *testing.T, db *sql.DB, ref ProviderModelRef, kind, endpoint string, credential []byte, workspaces ...string) {
@@ -147,11 +135,8 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	qa := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	ops := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
 	betaQA := Scope{WorkspaceID: "beta", ProjectID: "qa"}
-	createReleaseWorkspace(f, qa.WorkspaceID)
-	createReleaseWorkspace(f, betaQA.WorkspaceID)
-	for _, scope := range []Scope{qa, ops, betaQA} {
-		createReleaseProject(f, scope, policy)
-	}
+	f.project(qa.WorkspaceID, policy, policy, qa.ProjectID, ops.ProjectID)
+	f.project(betaQA.WorkspaceID, policy, policy, betaQA.ProjectID)
 	seedReleaseFixtureModel(t, db, qa.WorkspaceID, betaQA.WorkspaceID)
 	a := releaseFixtureAgent(testAgent)
 	a.Tools, a.Skills = []string{"records.read"}, []string{"review", "summarize"}

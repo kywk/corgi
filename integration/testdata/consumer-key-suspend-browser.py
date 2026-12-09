@@ -27,7 +27,7 @@ def verify_width(page, table, dialog=None):
 
 
 base, project, key_id = sys.argv[1:]
-key_path = f"/v1/admin/projects/{project}/keys/{key_id}"
+key_path = f"/v1/admin/workspaces/reports/projects/{project}/keys/{key_id}"
 step = "launch Chromium"
 try:
     with sync_playwright() as playwright:
@@ -36,7 +36,7 @@ try:
             for width in (1280, 390):
                 step = f"{width}px open Keys"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys")
+                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
                 page.wait_for_load_state("networkidle")
                 table = page.get_by_role("region", name="已核發的 API Keys", exact=True)
                 row = table.get_by_role("row").filter(has=page.get_by_text(key_id, exact=True))

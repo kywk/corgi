@@ -434,6 +434,9 @@ func reconcileProjectModel(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := project.checkWritable(); err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		AttemptID    string `json:"attempt_id"`
 		RequestID    string `json:"request_id"`

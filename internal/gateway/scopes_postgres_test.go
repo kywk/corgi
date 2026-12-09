@@ -98,7 +98,7 @@ func TestPostgresWorkspaceProjectCRUD(t *testing.T) {
 	}
 	root.fails(t, errNotFound, getWorkspace, "GET", "/", nil, "workspace_id", "missing")
 
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	created := root.ok(t, 201, createProject, "POST", "/", map[string]any{
 		"id": "pr-one", "name": "One", "background": "ctx", "policy": policy, "limits": policy,
 	}, "workspace_id", "ws-a").body.(Project)

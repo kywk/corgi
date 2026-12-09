@@ -105,9 +105,9 @@ func wantAdminTaskIDs(t *testing.T, tasks []adminTask, ids ...string) {
 
 func TestPostgresAdminTaskPagination(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2025, 1, 2, 3, 4, 5, 123456000, time.UTC)
@@ -171,9 +171,9 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 
 func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	admin := f.workspaceAdmin("alpha")
 	f.node("statistics-node", "managed", "alpha", "beta")
 	db := adminTaskFixtureDB(t, f)
@@ -270,14 +270,14 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 
 func TestPostgresAdminTaskSearch(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	policy.Capabilities = append(policy.Capabilities, "Review_Doc")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	paused := policy
 	paused.MaxConcurrency = 0
-	f.project("paused", paused, paused)
+	f.project("paused", paused, paused, "qa")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	for i := 0; i < defaultTaskPageLimit+5; i++ {

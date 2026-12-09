@@ -40,10 +40,7 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	f.base = server.URL
 	policy := basicPolicy()
 	policy.ModelIDs = []string{evaluationModelID}
-	createReleaseWorkspace(f, "alpha")
-	createReleaseProject(f, scope, policy)
-	createReleaseProject(f, sibling, policy)
-	createReleaseProject(f, Scope{WorkspaceID: "alpha", ProjectID: "production"}, policy)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, sibling.ProjectID, "production")
 	db := f.releaseDB()
 
 	calls := new(atomic.Int64)

@@ -47,8 +47,8 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	t.Cleanup(server.Close)
 	f.base = origin
 	for _, name := range []string{"notes", "records", "private"} {
-		policy := basicPolicy("qa")
-		f.project(name, policy, policy)
+		policy := basicPolicy()
+		f.project(name, policy, policy, "qa")
 		seedScope(t, app.db, "ws-"+name, "pr-"+name)
 	}
 	for _, assignment := range []struct{ id, subject, role, workspace string }{

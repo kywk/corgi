@@ -23,9 +23,9 @@ func TestAgentResourceLibraryPostgres(t *testing.T) {
 		"operator":        {{Role: workbenchWorkspaceManager, Scope: alpha}},
 		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
-	p := Policy{WorkspaceIDs: []string{"qa"}}
-	f.project("alpha", p, p)
-	f.project("beta", p, p)
+	p := Policy{}
+	f.project("alpha", p, p, "qa")
+	f.project("beta", p, p, "qa")
 	t.Run("scoped legacy library", func(t *testing.T) {
 		f.t = t
 		testLegacyAgentResourceLibrary(t, f)

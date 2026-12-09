@@ -11,8 +11,8 @@ import (
 
 func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	f := postgresFixture(t)
-	basePolicy := basicPolicy("qa")
-	f.project("alpha", basePolicy, basePolicy)
+	basePolicy := basicPolicy()
+	f.project("alpha", basePolicy, basePolicy, "qa")
 	consumer := f.key("alpha", "qa").Token
 	admin := f.workspaceAdmin("alpha")
 	const agentID = "policy-resolution"

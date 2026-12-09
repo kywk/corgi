@@ -14,6 +14,7 @@ import (
 )
 
 const expiryProject = "key-expiry-sample"
+const expiryProjectPath = "/v1/admin/workspaces/" + workspace + "/projects/" + expiryProject
 
 func keyExpiryFixture(t *testing.T, adminDir string) (harness, *sql.DB) {
 	t.Helper()
@@ -33,9 +34,7 @@ func expiryFixtureKey(t *testing.T, h harness, name string) (api, gateway.Projec
 	issued := readJSON[struct {
 		Key   gateway.ProjectKey
 		Token string
-	}](t, h.admin.want(t, 201, "POST", "/v1/admin/projects/"+expiryProject+"/keys", object{
-		"name": name, "workspace_ids": []string{workspace},
-	}))
+	}](t, h.admin.want(t, 201, "POST", expiryProjectPath+"/keys", governanceKeyBody(name)))
 	return api{base: h.admin.base, client: h.admin.client, token: issued.Token, user: owner}, issued.Key
 }
 
@@ -53,14 +52,18 @@ func fixtureExpireKey(t *testing.T, db *sql.DB, id string) time.Time {
 
 func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	h, db := keyExpiryFixture(t, "")
-	p := h.setUpProject(t, expiryProject, "shared", []string{workspace}, nil)
-	const agentID, nodeID = "expiry-agent", "expiry-worker"
-	h.createAgent(t, agentID, "none", "", nil, nil)
-	h.assignAgent(t, p, workspace, agentID)
+	prepareExpiryProject(t, h)
+	scope := gateway.Scope{WorkspaceID: workspace, ProjectID: expiryProject}
+	const nodeID = "expiry-worker"
 	worker := h.admin
-	worker.token = h.issueNode(t, nodeID, p.pool, "self_managed", "none", []string{p.id}, nil)
+	worker.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/nodes", object{
+		"id": nodeID, "name": nodeID, "kind": "worker", "mode": "self_managed", "model_route": "none",
+		"pool_id": "shared", "capacity": 1,
+		"projects": []gateway.NodeProject{{WorkspaceID: workspace, ProjectID: expiryProject}},
+	})).Token
 	nodePath := "/v1/nodes/" + nodeID
-	worker.want(t, 200, "POST", nodePath+"/register", object{"capabilities": []string{capability}})
+	registration := object{"capabilities": []string{capability}, "kind": "worker", "model_route": "none"}
+	worker.want(t, 200, "POST", nodePath+"/register", registration)
 	claim := func(id, requestID string) runtime.Assignment {
 		t.Helper()
 		work := readJSON[struct{ Assignment runtime.Assignment }](t, worker.want(t, 200, "POST", nodePath+"/claim",
@@ -74,10 +77,11 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	}
 
 	expiring, key := expiryFixtureKey(t, h, "Expiring fixture Key")
-	id := readJSON[task](t, expiring.want(t, 202, "POST", "/v1/tasks", taskRequest("before-expiry", workspace, agentID))).ID
+	id := "task-before-expiry"
+	seedConsumerGovernanceTask(t, db, id, scope, key.ID, "queued")
 	work := claim(id, "expiry-claim")
 	fixtureExpireKey(t, db, key.ID)
-	ptError(t, expiring, 401, "unauthenticated", "POST", "/v1/tasks", taskRequest("after-expiry", workspace, agentID))
+	ptError(t, expiring, 401, "unauthenticated", "POST", "/v1/tasks", object{})
 	ptError(t, expiring, 401, "unauthenticated", "GET", "/v1/tasks/"+id, nil)
 	finished := readJSON[task](t, worker.want(t, 200, "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", object{
 		"lease_version": work.LeaseVersion, "status": "succeeded", "reclaimed": true, "result_ref": "result/expiry",
@@ -85,16 +89,18 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	expect(t, "task status after Key expiry", finished.Status, "succeeded")
 	expect(t, "task result after Key expiry", finished.ResultRef, "result/expiry")
 	expect(t, "stored task status after Key expiry", readTask(id).Status, "succeeded")
-	ptError(t, p.consumers[workspace], 404, "not_found", "GET", "/v1/tasks/"+id, nil)
+	other, _ := expiryFixtureKey(t, h, "Unrelated consumer Key")
+	ptError(t, other, 404, "not_found", "GET", "/v1/tasks/"+id, nil)
 
 	revoking, key := expiryFixtureKey(t, h, "Revoking fixture Key")
-	id = readJSON[task](t, revoking.want(t, 202, "POST", "/v1/tasks", taskRequest("before-revoke", workspace, agentID))).ID
+	id = "task-before-revoke"
+	seedConsumerGovernanceTask(t, db, id, scope, key.ID, "queued")
 	work = claim(id, "revocation-claim")
-	h.admin.want(t, 204, "DELETE", "/v1/admin/projects/"+p.id+"/keys/"+key.ID, nil)
+	h.admin.want(t, 204, "DELETE", expiryProjectPath+"/keys/"+key.ID, nil)
 	stopped := readTask(id)
 	expect(t, "task status at Key revocation", stopped.Status, "cancelling")
 	expect(t, "task reason at Key revocation", stopped.Reason, "policy_revoked")
-	beat := readJSON[struct{ Assignments []runtime.Assignment }](t, worker.want(t, 200, "POST", nodePath+"/heartbeat", nil))
+	beat := readJSON[struct{ Assignments []runtime.Assignment }](t, worker.want(t, 200, "POST", nodePath+"/register", registration))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].Lease != work.Lease ||
 		!beat.Assignments[0].CancelRequested || beat.Assignments[0].ReasonCode != "policy_revoked" {
 		t.Fatal("worker did not receive cancellation of the original lease")
@@ -110,7 +116,26 @@ func TestGA5ConsumerKeyLifecycle(t *testing.T) {
 	expect(t, "task status after reclamation", stopped.Status, "cancelled")
 	expect(t, "task reason after reclamation", stopped.Reason, "policy_revoked")
 	expect(t, "cancelled task result reference", reclaimed.ResultRef, "")
-	ptError(t, revoking, 401, "unauthenticated", "POST", "/v1/tasks", taskRequest("after-revoke", workspace, agentID))
+	ptError(t, revoking, 401, "unauthenticated", "POST", "/v1/tasks", object{})
+}
+
+func prepareExpiryProject(t *testing.T, h harness) {
+	t.Helper()
+	policy := object{"capabilities": []string{capability}, "resource_pools": []string{"shared"}, "max_concurrency": 1}
+	createConsumerGovernanceProject(t, context.Background(), h.admin.base, workspace, expiryProject, policy)
+}
+
+// Accepted tasks in these fixtures only exercise Key governance and accounting.
+func seedConsumerGovernanceTask(t *testing.T, db *sql.DB, id string, scope gateway.Scope, keyID, status string) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO gateway_tasks
+		(id,workspace_id,project_id,user_id,key_id,capability,tools,model_id,model_requests,input,background,
+		policy_version,status,idempotency_key,request_hash,created_at,updated_at,key_lineage_id)
+		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,ARRAY[]::text[],'',0,$7,'',1,$8,$1,$7,clock_timestamp(),clock_timestamp(),
+			(SELECT lineage_id FROM gateway_keys WHERE id=$5 AND workspace_id=$2 AND project_id=$3))`,
+		id, scope.WorkspaceID, scope.ProjectID, owner, keyID, capability, []byte("{}"), status); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestGA5ConsumerKeyAdminBrowser(t *testing.T) {
@@ -119,7 +144,7 @@ func TestGA5ConsumerKeyAdminBrowser(t *testing.T) {
 		t.Skip("set GATEWAY_TEST_EXPIRY_ADMIN_DIR and GATEWAY_TEST_BROWSER_PYTHON")
 	}
 	h, db := keyExpiryFixture(t, adminDir)
-	h.setUpProject(t, expiryProject, "shared", []string{workspace}, nil)
+	prepareExpiryProject(t, h)
 	_, key := expiryFixtureKey(t, h, "Expiry browser fixture")
 	expired := fixtureExpireKey(t, db, key.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

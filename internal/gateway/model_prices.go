@@ -178,6 +178,9 @@ func putCostBudget(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := project.checkWritable(); err != nil {
+		return reply{}, err
+	}
 	currency := op.request.PathValue("currency")
 	var body struct {
 		Period  string `json:"period"`

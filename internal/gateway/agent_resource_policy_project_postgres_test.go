@@ -77,7 +77,7 @@ func projectResourceTestFault(t *testing.T, res *httptest.ResponseRecorder, code
 
 func projectResourceTestProject(t *testing.T, g *Gateway, id string) {
 	t.Helper()
-	p := basicPolicy("qa")
+	p := basicPolicy()
 	path := "/admin/projects"
 	projectResourceTestRequest(t, g, 201, "POST", path, "", map[string]any{"id": id, "name": id, "limits": p, "policy": p})
 	projectResourceTestRequest(t, g, 200, "PUT", path+"/"+id+"/workspaces/qa", "", map[string]any{"name": "QA", "enabled": true})
