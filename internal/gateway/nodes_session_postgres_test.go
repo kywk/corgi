@@ -625,34 +625,6 @@ func TestPostgresNodeSessionDefaults(t *testing.T) {
 	}
 }
 
-func TestPostgresNodeSessionMigrationRerun(t *testing.T) {
-	e := newNodeSessionEnv(t)
-	s := e.open("n1", e.node)
-	body, err := migrations.ReadFile("migrations/035.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := e.db.Exec(string(body)); err != nil {
-			t.Fatalf("migration must be repeatable: %v", err)
-		}
-	}
-	if code, _ := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1}); code != 200 {
-		t.Fatalf("session lost after migration rerun: %d", code)
-	}
-	// Opening the same database again (a second instance) keeps the sessions.
-	other := e.f
-	other.base = other.start()
-	got, err := other.exchange("POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{"wait_seconds": 1})
-	if err != nil || got.code != 200 {
-		t.Fatalf("second instance = %v %v", got.code, err)
-	}
-	var count int
-	if err := e.db.QueryRow(`SELECT count(*) FROM gateway_schema_migrations WHERE version=35`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("migration 35 recorded %d times (%v)", count, err)
-	}
-}
-
 func TestSessionHeartbeatBody(t *testing.T) {
 	clean, leases, err := sessionHeartbeatBody(json.RawMessage(
 		`{"type":"heartbeat","seq":3,"wait_seconds":5,"worker_pools":[{"pool_id":"a"}],"draining":true,"leases":[{"attempt_id":"a1","lease_version":2}]}`))

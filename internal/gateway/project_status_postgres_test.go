@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"slices"
@@ -259,35 +258,5 @@ func assertProjectArchiveEvents(t *testing.T, app *Gateway, keys []ProjectKey, r
 		if event.Subject.LineageID != key.LineageID || !slices.Equal(event.WorkspaceIDs, key.WorkspaceIDs) {
 			t.Fatal("Key revocation event scope does not match the revoked Key")
 		}
-	}
-}
-
-func TestPostgresProjectStatusMigration054(t *testing.T) {
-	_, app, _ := keyGovernanceGateway(t)
-	if _, err := app.db.Exec(`ALTER TABLE gateway_projects DROP COLUMN status,DROP COLUMN status_reason,DROP COLUMN status_changed_at;
-		DELETE FROM gateway_schema_migrations WHERE version=54`); err != nil {
-		t.Fatal("prepare pre-054 Project data")
-	}
-	if err := app.migrate(context.Background()); err != nil {
-		t.Fatal("apply migration 054 to existing Project data")
-	}
-	const path = "/v1/admin/projects/alpha"
-	before := governanceResult[Project](t, governanceRequest(t, app, 200, "platform", "GET", path, nil))
-	if before.Status != projectActive || before.StatusReason != nil || before.StatusChangedAt != nil {
-		t.Fatal("migration did not default the existing Project to active")
-	}
-	suspended := governanceResult[Project](t, governanceRequest(t, app, 200, "platform", "PUT", path+"/status",
-		map[string]string{"status": projectSuspended, "reason": "Migration rerun"}))
-	migration, err := migrations.ReadFile("migrations/054.sql")
-	if err != nil {
-		t.Fatal("read migration 054")
-	}
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("rerun migration 054")
-	}
-	replayed := governanceResult[Project](t, governanceRequest(t, app, 200, "platform", "GET", path, nil))
-	if replayed.Status != projectSuspended || replayed.StatusReason == nil || *replayed.StatusReason != *suspended.StatusReason ||
-		replayed.StatusChangedAt == nil || !replayed.StatusChangedAt.Equal(*suspended.StatusChangedAt) {
-		t.Fatal("rerun changed persisted Project status data")
 	}
 }

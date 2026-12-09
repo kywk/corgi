@@ -2,8 +2,8 @@ x-gateway: &gateway
   image: ${COMPOSE_PROJECT_NAME}-baseline
   command: [/gateway]
   depends_on:
-    postgres:
-      condition: service_healthy
+    flyway:
+      condition: service_completed_successfully
 
 x-gateway-env: &gateway-env
   GATEWAY_ADDR: :8080
@@ -24,6 +24,20 @@ services:
       retries: 40
     volumes:
       - data:/var/lib/postgresql/data
+
+  flyway:
+    image: flyway/flyway:13.13.0
+    environment:
+      FLYWAY_URL: jdbc:postgresql://postgres:5432/baseline
+      FLYWAY_USER: baseline
+      FLYWAY_PASSWORD: baseline-only
+    command: [-configFiles=/flyway/conf/flyway.toml, -locations=filesystem:/flyway/sql, migrate]
+    volumes:
+      - ../../db/migrations:/flyway/sql:ro
+      - ../../db/flyway.toml:/flyway/conf/flyway.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   gateway-1:
     <<: *gateway

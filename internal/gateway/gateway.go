@@ -6,20 +6,18 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"database/sql"
-	"embed"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	_ "github.com/lib/pq"
+	schema "github.com/whippet/corgi/db"
 )
 
 type Role string
@@ -125,10 +123,7 @@ type Gateway struct {
 // defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
 const defaultLeaseTTL = 60 * time.Second
 
-//go:embed migrations/*.sql
-var migrations embed.FS
-
-// Open migrates the configured database and starts lease expiration.
+// Open verifies the Flyway schema version of the configured database and starts lease expiration.
 func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	return OpenWithAdmin(ctx, cfg, AdminConfig{})
 }
@@ -252,14 +247,11 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}
-	if err := g.migrate(ctx); err != nil {
+	if err := g.checkSchemaVersion(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('gateway_workbench_scope_mappings') IS NOT NULL`).Scan(&g.workbenchScopes); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("check Workbench scope catalog: %w", err)
-	}
+	g.workbenchScopes = true
 	if err := g.registerBootstrap(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway admin credentials: %w", err)
@@ -331,45 +323,26 @@ func (g *Gateway) beginTransaction(ctx context.Context, lock bool) (*sql.Tx, tim
 	return tx, now.UTC(), nil
 }
 
-func (g *Gateway) migrate(ctx context.Context) error {
-	tx, _, err := g.transaction(ctx)
+// checkSchemaVersion refuses to start unless Flyway has applied exactly the
+// migrations this binary was built with.
+func (g *Gateway) checkSchemaVersion(ctx context.Context) error {
+	expected, err := schema.ExpectedVersion()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS gateway_schema_migrations (
-		version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return err
+	var applied sql.NullString
+	err = g.db.QueryRowContext(ctx, `SELECT version FROM flyway_schema_history
+		WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1`).Scan(&applied)
+	switch {
+	case err == sql.ErrNoRows:
+		return fmt.Errorf("database schema is empty: expected Flyway version %d, run scripts/flyway.sh migrate", expected)
+	case err != nil:
+		return fmt.Errorf("read flyway_schema_history (run scripts/flyway.sh migrate): %w", err)
 	}
-	files, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		return err
+	if current, convErr := strconv.Atoi(applied.String); convErr != nil || current != expected {
+		return fmt.Errorf("database schema version %s does not match expected Flyway version %d", applied.String, expected)
 	}
-	for _, file := range files {
-		version, err := strconv.Atoi(strings.TrimSuffix(file.Name(), ".sql"))
-		if err != nil {
-			return err
-		}
-		var applied bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM gateway_schema_migrations WHERE version=$1)`, version).Scan(&applied); err != nil {
-			return err
-		}
-		if applied {
-			continue
-		}
-		body, err := migrations.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_schema_migrations(version) VALUES ($1)`, version); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (g *Gateway) sweep(ctx context.Context) {

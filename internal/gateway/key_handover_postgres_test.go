@@ -198,39 +198,3 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 		t.Fatal("the sweep must audit each handover transition once")
 	}
 }
-
-func TestPostgresGA11HandoverMigration057(t *testing.T) {
-	f, app, _, start := keyRotationFixture(t)
-	key := f.key("alpha", RoleProject, "qa").Key
-	migration, err := migrations.ReadFile("migrations/057.sql")
-	if err != nil {
-		t.Fatal("read migration 057")
-	}
-	if _, err := app.db.Exec(`ALTER TABLE gateway_keys DROP COLUMN handover_state,
-		DROP COLUMN handover_due_at,DROP COLUMN handover_suspended_at;
-		DROP TABLE gateway_actor_offboardings`); err != nil {
-		t.Fatal("prepare pre-057 schema")
-	}
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("apply migration 057")
-	}
-	if legacy := listedRotationKey(f, key.ID); legacy.HandoverState != keyHandoverNone || legacy.Status != "active" {
-		t.Fatal("migration changed the legacy Key's state")
-	}
-	const owner = "departing-operator"
-	rotationRequest(f, 200, "PATCH", rotationKeysPath+"/"+key.ID, testAdmin, map[string]string{"owner_actor_id": owner})
-	path, reason := "/admin/actors/"+owner+"/offboard", map[string]string{"reason": "GA11 migration fixture"}
-	initial := unpack[actorOffboarding](t, rotationRequest(f, 200, "POST", path, testAdmin, reason))
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("replay migration 057")
-	}
-	var due time.Time
-	days := loadKeyGovernanceFixture(t).Settings.HandoverSuspendDays
-	if err := app.db.QueryRow(`SELECT handover_due_at FROM gateway_keys WHERE id=$1`, key.ID).Scan(&due); err != nil ||
-		!due.Equal(start.AddDate(0, 0, days)) || listedRotationKey(f, key.ID).HandoverState != keyHandoverPending {
-		t.Fatal("replay changed the Key's handover state or deadline")
-	}
-	if got := unpack[actorOffboarding](t, rotationRequest(f, 200, "POST", path, testAdmin, reason)); got != initial || got.HandoverKeys != 1 {
-		t.Fatal("replay changed the original offboarding receipt")
-	}
-}

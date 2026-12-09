@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 const providerAdminPath = "/admin/workbench/providers"
@@ -401,43 +398,6 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	if err := op.row(`SELECT count(*) FROM gateway_audit WHERE action='provider.grant.write'
 		AND workspace_id='pw01-team-a' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("revocation audit count %d, error %v", count, err)
-	}
-}
-
-func TestPostgresWorkbenchProviderMigration030(t *testing.T) {
-	f := newPostgresFixture(t)
-	db := f.releaseDB()
-	raw, err := os.ReadFile("../../contracts/fixtures/project-workbench/scope/scope.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedPW02Scope(t, db, raw)
-	before := pw02SourceHistory(t, db)
-	ctx := context.Background()
-	g := &Gateway{db: db}
-	for i := 0; i < 2; i++ {
-		if err := g.migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !bytes.Equal(before, pw02SourceHistory(t, db)) {
-		t.Fatal("migration changed v1 task, attempt, release, receipt or audit history")
-	}
-	pw02CheckExpiryBackfill(t, db, raw)
-	var migrationsApplied, oldModels int
-	if err := db.QueryRow(`SELECT count(*) FROM gateway_schema_migrations WHERE version=30`).Scan(&migrationsApplied); err != nil ||
-		migrationsApplied != 1 {
-		t.Fatalf("migration 030 count %d, error %v", migrationsApplied, err)
-	}
-	err = db.QueryRow(`SELECT count(*) FROM gateway_models WHERE id='model-notes' AND provider_id IS NULL
-		AND model='notes' AND encode(credential,'escape')='fixture'`).Scan(&oldModels)
-	if err != nil || oldModels != 2 {
-		t.Fatalf("legacy model rows %d, error %v", oldModels, err)
-	}
-	_, err = db.Exec(`UPDATE gateway_models SET provider_model_id='invalid' WHERE id='model-notes'`)
-	var fault *pq.Error
-	if !errors.As(err, &fault) || fault.Code != "23503" {
-		t.Fatalf("partial Provider binding did not fail the composite foreign key: %v", err)
 	}
 }
 

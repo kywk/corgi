@@ -2,12 +2,9 @@ package gateway
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"io/fs"
 	"net/http/httptest"
 	"os"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -266,110 +263,6 @@ func TestPostgresConsumerLineageLegacyVisibilityRoute(t *testing.T) {
 		AND action='project.legacy_visibility' AND reason_code='legacy_visibility_enabled' AND outcome='ok')`).Scan(&audited)
 	if err != nil || !audited {
 		t.Fatalf("missing successful legacy visibility update audit: %v", err)
-	}
-}
-
-func TestPostgresConsumerLineageMigration045(t *testing.T) {
-	f := newPostgresFixture(t)
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	exec := func(query string, args ...any) {
-		t.Helper()
-		if _, err := db.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	exec(`CREATE TABLE gateway_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`)
-	files, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		version, err := strconv.Atoi(strings.TrimSuffix(file.Name(), ".sql"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if version >= 45 {
-			break
-		}
-		body, err := migrations.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec(string(body))
-		exec("INSERT INTO gateway_schema_migrations(version) VALUES ($1)", version)
-	}
-	policy, err := json.Marshal(basicPolicy("qa"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(`INSERT INTO gateway_projects(id,name,background,policy_version,limits,policy)
-		VALUES ('alpha','Fixture','',1,$1,$1)`, string(policy))
-	exec(`INSERT INTO gateway_policy_versions(project_id,version,limits,policy) VALUES ('alpha',1,$1,$1)`, string(policy))
-	exec(`INSERT INTO gateway_workspaces(project_id,id,name,enabled) VALUES ('alpha','qa','Fixture',true)`)
-	makeLegacyKey := func(id string) string {
-		t.Helper()
-		credential, err := randomID("gw_project_")
-		if err != nil {
-			t.Fatal(err)
-		}
-		exec(`INSERT INTO gateway_keys(id,project_id,name,role,workspace_ids,token_hash,created_at)
-			VALUES ($1,'alpha','Fixture','project','{qa}',$2,now())`, id, tokenHash(credential))
-		return credential
-	}
-	legacy := makeLegacyKey("original-key")
-	exec(`INSERT INTO gateway_tasks(id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,model_requests,
-		input,background,policy_version,status,result_ref,idempotency_key,request_hash,created_at,updated_at)
-		VALUES ('original-task','alpha','qa','alice','original-key','work','{}','',0,'{}','',1,'succeeded',
-			'result/original','original-request',$1,now(),now())`, taskSubmissionHash("alice", taskInput("original-request"), nil))
-	exec(`INSERT INTO gateway_nodes(id,name,kind,mode,pool_id,capacity,project_ids,token_hash,model_route)
-		VALUES ('original-node','Fixture','worker','self_managed','shared',1,'{alpha}',$1,'none')`, []byte{42})
-	exec(`INSERT INTO gateway_resource_leases(id,project_id,workspace_id,user_id,key_id,node_id,pool_id,status,expires_at,
-		idempotency_key,request_hash) VALUES ('original-lease','alpha','qa','alice','original-key','original-node','shared',
-		'released',now(),'original-lease-request',$1)`, []byte{1})
-
-	f.base = f.start()
-	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
-	f.want(200, "GET", "/tasks/original-task", legacy, "alice", nil)
-	later := makeLegacyKey("late-key")
-	f.want(200, "GET", "/tasks/original-task", later, "alice", nil)
-	f.want(200, "GET", "/resources/leases/original-lease", later, "alice", nil)
-	f.want(404, "GET", "/tasks/original-task", later, "bob", nil)
-	f.want(404, "GET", "/resources/leases/original-lease", later, "bob", nil)
-	if f.submit(later, taskInput("original-request")) != "original-task" {
-		t.Fatal("a legacy submission lost its original receipt")
-	}
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/late-key")
-	rotated := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/late-key/rotate", testAdmin, "", nil))
-	if rotated.Key.LineageID != "late-key" {
-		t.Fatal("key created by an old writer did not start its own lineage")
-	}
-	newTask := f.submit(rotated.Token, taskInput("post-upgrade-request"))
-	f.want(404, "GET", "/tasks/"+newTask, legacy, "alice", nil)
-
-	migration, err := migrations.ReadFile("migrations/045.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(string(migration))
-	var originalKey, lateKey, rotatedKey, taskLineage string
-	var legacyTask, legacyLease *string
-	err = db.QueryRow(`SELECT (SELECT lineage_id FROM gateway_keys WHERE id='original-key'),
-		(SELECT lineage_id FROM gateway_keys WHERE id='late-key'), (SELECT lineage_id FROM gateway_keys WHERE id=$1),
-		(SELECT key_lineage_id FROM gateway_tasks WHERE id=$2),
-		(SELECT key_lineage_id FROM gateway_tasks WHERE id='original-task'),
-		(SELECT key_lineage_id FROM gateway_resource_leases WHERE id='original-lease')`, rotated.Key.ID, newTask).
-		Scan(&originalKey, &lateKey, &rotatedKey, &taskLineage, &legacyTask, &legacyLease)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if originalKey != "original-key" || lateKey != "late-key" || rotatedKey != lateKey || taskLineage != lateKey ||
-		legacyTask != nil || legacyLease != nil {
-		t.Fatal("migration replay altered existing lineage or historical visibility")
 	}
 }
 

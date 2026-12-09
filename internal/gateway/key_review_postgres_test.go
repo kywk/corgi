@@ -328,32 +328,3 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	rotationRequest(f, 200, "GET", keyReviewsPath+"?project_id=alpha", legacyAdmin.Token, nil)
 	checkFault(t, rotationRequest(f, 403, "POST", reviewAttestationPath(reviews[multi]), legacyAdmin.Token, attest), "forbidden")
 }
-
-func TestPostgresKeyReviewMigration058(t *testing.T) {
-	f, app, _, _ := keyRotationFixture(t)
-	f.key("alpha", RoleProject, "qa")
-	migration, err := migrations.ReadFile("migrations/058.sql")
-	if err != nil {
-		t.Fatal("read review migration")
-	}
-	if _, err := app.db.Exec(`DROP TABLE gateway_key_reviews; DROP INDEX gateway_keys_review_lineage`); err != nil {
-		t.Fatal("prepare pre-058 schema")
-	}
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("apply migration 058")
-	}
-	sweepReviewsTogether(t, app)
-	before := readKeyReviews(f, "?status=due")
-	if len(before) != 1 {
-		t.Fatal("migration did not support review of an existing lineage")
-	}
-	rotationRequest(f, 200, "POST", reviewAttestationPath(before[0]), testAdmin, keyReviewAttestation{"keep", "保留"})
-	before = readKeyReviews(f, "")
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("replay migration 058")
-	}
-	sweepReviewsTogether(t, app)
-	if after := readKeyReviews(f, ""); len(before) != 2 || !reflect.DeepEqual(before, after) {
-		t.Fatal("migration replay changed review history or the next review")
-	}
-}

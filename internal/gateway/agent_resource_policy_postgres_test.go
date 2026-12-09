@@ -2,11 +2,8 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"io/fs"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -317,69 +314,6 @@ func assertAgentResourcePolicyBlocker(t *testing.T, p agentResourcePolicyPreflig
 		}
 	}
 	t.Fatalf("expected %s at %s, got %+v", code, field, p.Blockers)
-}
-
-func TestAgentResourcePolicyMigrationPostgres(t *testing.T) {
-	f := newPostgresFixture(t)
-	db := f.releaseDB()
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`CREATE TABLE gateway_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		t.Fatal(err)
-	}
-	files, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		version, err := strconv.Atoi(strings.TrimSuffix(file.Name(), ".sql"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if version >= 24 {
-			break
-		}
-		sql, err := migrations.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(string(sql)); err != nil {
-			t.Fatalf("apply pre-policy migration %d: %v", version, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO gateway_schema_migrations (version) VALUES ($1)`, version); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO gateway_agent_resources (id,kind,created_at) VALUES ('old-platform','skill',now())`); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	g := &Gateway{db: db}
-	if err := g.migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	migrated, now, err := g.transaction(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer migrated.Rollback()
-	op := operation{ctx: ctx, tx: migrated, now: now, gateway: g}
-	if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,kind,created_at) VALUES ('new-platform','skill',now())`); err != nil {
-		t.Fatal(err)
-	}
-	for id, legacy := range map[string]bool{"old-platform": true, "new-platform": false} {
-		p, err := op.loadAgentResourcePolicy(id)
-		if err != nil || p.LegacyResource != legacy || p.Revision != 0 ||
-			p.Settings.Baseline.State != agentresources.PlatformPolicyBlocked {
-			t.Fatalf("unexpected migrated resource %s: %+v, %v", id, p, err)
-		}
-	}
 }
 
 func TestAgentResourcePolicyManagementPrivacyPostgres(t *testing.T) {

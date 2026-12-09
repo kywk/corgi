@@ -4,14 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +20,7 @@ import (
 	_ "github.com/lib/pq"
 
 	gateway "github.com/whippet/corgi"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 // A real worker-mcp process against a real Gateway and PostgreSQL.
@@ -41,33 +39,11 @@ type liveGateway struct {
 
 func newLiveGateway(t *testing.T) *liveGateway {
 	t.Helper()
-	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set GATEWAY_TEST_DATABASE_URL to a PostgreSQL test database")
-	}
-	dsn, err := url.Parse(raw)
-	if err != nil {
-		t.Fatal("GATEWAY_TEST_DATABASE_URL must be a PostgreSQL URL")
-	}
-	db, err := sql.Open("postgres", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := fmt.Sprintf("worker_mcp_test_%d", time.Now().UnixNano())
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal("create test schema")
-	}
-	t.Cleanup(func() {
-		_, _ = db.Exec("DROP SCHEMA " + schema + " CASCADE")
-		db.Close()
-	})
-	query := dsn.Query()
-	query.Set("search_path", schema)
-	dsn.RawQuery = query.Encode()
+	dsn := testdb.New(t)
 
 	g := &liveGateway{t: t, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
 	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
-		DatabaseURL: dsn.String(), AdminToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, AdminToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 	}, gateway.AdminConfig{})
 	if err != nil {
