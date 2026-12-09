@@ -15,8 +15,8 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	policy := basicPolicy("qa", "ops")
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy)
-	key := f.key("alpha", RoleProject, "qa", "ops").Token
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	key := f.key("alpha", "qa", "ops").Token
+	admin := f.workspaceAdmin("alpha")
 	const catalog = "/admin/company-agents/" + testAgent
 	const assignmentPath = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")

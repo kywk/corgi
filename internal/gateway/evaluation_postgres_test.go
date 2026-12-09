@@ -24,13 +24,13 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	t.Helper()
 	f := newPostgresFixture(t)
 	scope := Scope{WorkspaceID: "evaluation", ProjectID: "alpha"}
-	grants := map[string][]Grant{
-		"evaluation-writer":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
-		"evaluation-peer":    {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
-		"evaluation-reader":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead}}},
-		"evaluation-revoked": {{Role: RolePlatformAdmin}},
-		"evaluation-other": {{Role: RolePlatformAdmin},
-			{Role: RolePlatformAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
+	grants := map[string][]RoleAssignment{
+		"evaluation-writer":  {{Role: workbenchSuperadmin, Permissions: []string{workbenchEvaluate, workbenchEvaluate}}},
+		"evaluation-peer":    {{Role: workbenchSuperadmin, Permissions: []string{workbenchEvaluate, workbenchEvaluate}}},
+		"evaluation-reader":  {{Role: workbenchSuperadmin, Permissions: []string{workbenchEvaluate}}},
+		"evaluation-revoked": {{Role: workbenchSuperadmin}},
+		"evaluation-other": {{Role: workbenchSuperadmin},
+			{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "alpha"}, Permissions: []string{workbenchEvaluate, workbenchEvaluate}}},
 	}
 	admin := releaseTestAdmin(grants)
 	admin.EvaluationScopes = []Scope{scope}
@@ -190,7 +190,7 @@ func TestPostgresEvaluation(t *testing.T) {
 	oldQuote := preview(request)
 
 	db := f.releaseDB()
-	ordinary := f.key("alpha", RoleProject, "qa").Token
+	ordinary := f.key("alpha", "qa").Token
 	node := f.node("production-worker", "self_managed", "alpha")
 	taskID := f.submit(ordinary, submitTask{WorkspaceID: "qa", AgentID: "production-agent", Input: first.Input, IdempotencyKey: "ordinary"})
 	assignment := f.claim(200, "production-worker", node, "ordinary-claim")

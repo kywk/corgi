@@ -159,7 +159,7 @@ func (op *operation) saveRudyChatAttempts(id string, attempts []rudyChatAttempt)
 func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, credential, model string) ([]byte, string, error) {
 	// Keep the user question and typed Gateway evidence in an untrusted data message.
 	input, err := json.Marshal(struct {
-		Scope      Scope     `json:"scope"`
+		Scope      Scope              `json:"scope"`
 		References rudyChatReferences `json:"references"`
 		Question   string             `json:"question"`
 	}{work.Scope, refs, work.private.Request.Question})

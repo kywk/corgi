@@ -193,7 +193,7 @@ func (g *Gateway) companyAgentRoutes() {
 	g.route("GET /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "", getCompanyAgent)
 	g.route("PATCH /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.update", updateCompanyAgent)
 	g.route("DELETE /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.delete", deleteCompanyAgent)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchSettingsRead + " or " + workbenchAgentWrite, "", getWorkspaceAgent)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchSettingsRead+" or "+workbenchAgentWrite, "", getWorkspaceAgent)
 	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
 	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
 	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)

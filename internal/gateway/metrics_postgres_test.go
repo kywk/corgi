@@ -168,8 +168,8 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 		if r.Header.Get("X-EA3-Actor") != "exporter" {
 			return AdminIdentity{}, nil
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "fixture-exporter"}, Grants: []Grant{
-			{Role: RoleAuditor, Scope: exporterScope, Permissions: []string{PermissionAuditExport}},
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "fixture-exporter"}, Assignments: []RoleAssignment{
+			{Role: workbenchAudit, Scope: exporterScope, Permissions: []string{PermissionAuditExport}},
 		}}, nil
 	}}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -191,7 +191,7 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	f.project("alpha", policy, policy)
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", RoleProject, "qa").Token
+	token := f.key("alpha", "qa").Token
 	node := f.node("task-fixture", "self_managed", "alpha")
 	f.node("resource-fixture", "self_managed", "alpha")
 	task := f.submit(token, taskInput("synthetic-key"))

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"time"
 )
 
@@ -337,35 +336,10 @@ func activateProjectResourceMigration(op *operation) (reply, error) {
 }
 
 func (op *operation) projectResourceMigrationAuthorActive(projectID string, p projectResourceMigrationPreview, a agentResourcePolicyAuthority) (bool, error) {
-	grant := RoleAssignment{Role: p.Author.Role, Scope: p.AuthorScope}
-	if p.Author.Kind != "human" || !validID(p.Author.ID) || !grant.Scope.covers(Scope{ProjectID: projectID}) ||
-		!validGrant(grant) || (grant.Role != workbenchSuperadmin && grant.Role != workbenchWorkspaceAdmin) {
+	if p.Author.Kind != "human" || !validID(p.Author.ID) || !p.AuthorScope.valid() ||
+		!p.AuthorScope.covers(Scope{ProjectID: projectID}) ||
+		(p.Author.Role != workbenchSuperadmin && p.Author.Role != workbenchWorkspaceAdmin) {
 		return false, nil
 	}
-	if grant.Scope == (Scope{}) {
-		return op.agentResourcePolicyAuthorityActive(p.Author, a)
-	}
-	revoked, err := op.projectResourcePolicyGrantRevoked(p.Author.ID, grant)
-	if err != nil || revoked || a.CredentialID != "" {
-		return false, err
-	}
-	if a.OIDCClientID == "" {
-		return true, nil
-	}
-	oidc := op.gateway.oidc
-	if oidc == nil || oidc.oauth.ClientID != a.OIDCClientID {
-		return false, nil
-	}
-	var issuer string
-	err = op.row(`SELECT issuer FROM gateway_admin_actors WHERE id=$1`, p.Author.ID).Scan(&issuer)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && issuer != oidc.issuer {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	grants, err := op.oidcGrants(p.Author.ID, a.OIDCGroups)
-	return slices.ContainsFunc(grants, func(g RoleAssignment) bool {
-		return g.Role == grant.Role && g.Scope == grant.Scope
-	}), err
+	return op.reviewAuthorityActive(p.Author.ID, agentResourceManagerGate, p.AuthorScope, a.CredentialID, a.OIDCClientID, a.OIDCGroups)
 }

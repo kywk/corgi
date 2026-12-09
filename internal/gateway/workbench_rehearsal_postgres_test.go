@@ -21,15 +21,15 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	otherScope := Scope{ProjectID: "pw09-other", WorkspaceID: "pw09-other-team"}
 	productionScope := Scope{ProjectID: "pw09-production", WorkspaceID: "pw09-team"}
 	const author, reviewer, writer, reader = "rehearsal-author", "rehearsal-reviewer", "rehearsal-writer", "rehearsal-reader"
-	read := []string{PermissionEvaluationRead}
-	run := []string{PermissionEvaluationRead, PermissionEvaluationRun}
-	admin := releaseTestAdmin(map[string][]Grant{
-		author:   {{Role: RolePlatformAdmin, Permissions: run}},
-		reviewer: {{Role: RolePlatformAdmin}},
-		writer:   {{Role: RolePlatformAdmin, Scope: legacy, Permissions: run}, {Role: RolePlatformAdmin, Scope: otherLegacy, Permissions: read}},
-		reader:   {{Role: RolePlatformAdmin, Scope: legacy, Permissions: read}},
+	read := []string{workbenchEvaluate}
+	run := []string{workbenchEvaluate, workbenchEvaluate}
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		author:   {{Role: workbenchSuperadmin, Permissions: run}},
+		reviewer: {{Role: workbenchSuperadmin}},
+		writer:   {{Role: workbenchSuperadmin, Scope: legacy, Permissions: run}, {Role: workbenchSuperadmin, Scope: otherLegacy, Permissions: read}},
+		reader:   {{Role: workbenchSuperadmin, Scope: legacy, Permissions: read}},
 	})
-	admin.EvaluationScopes = []Scope{WorkspaceID: otherLegacy, ProjectID: legacy}
+	admin.EvaluationScopes = []Scope{{WorkspaceID: otherLegacy.WorkspaceID, ProjectID: legacy.ProjectID}}
 	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	const primary, backup = "pw09-primary", "pw09-backup"
 	const primaryAlias, backupAlias = "assist", "assist-backup"
@@ -89,7 +89,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	// Leave a queued production task whose revoked key would trigger ordinary request maintenance.
 	f.addAgent("production-agent", "work", routeNone, 0)
 	f.assignAgent(production.ProjectID, production.WorkspaceID, "production-agent")
-	key := f.key(production.ProjectID, RoleProject, production.WorkspaceID)
+	key := f.key(production.ProjectID, production.WorkspaceID)
 	productionTask := f.submit(key.Token, submitTask{WorkspaceID: production.WorkspaceID, AgentID: "production-agent",
 		Input: json.RawMessage(`{}`), IdempotencyKey: "existing-production-task"})
 	db := f.releaseDB()

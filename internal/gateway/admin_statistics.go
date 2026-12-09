@@ -30,7 +30,7 @@ type statisticsQuery struct {
 
 type adminStatistics struct {
 	Scope           Scope               `json:"scope"`
-	WorkbenchScope  *Scope     `json:"workbench_scope,omitempty"`
+	WorkbenchScope  *Scope              `json:"workbench_scope,omitempty"`
 	AgentID         *string             `json:"agent_id,omitempty"`
 	Currency        string              `json:"currency,omitempty"`
 	TimeZone        string              `json:"time_zone"`
@@ -186,7 +186,7 @@ func getAdminStatistics(op *operation) (reply, error) {
 
 func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatistics, error) {
 	out := adminStatistics{
-		Scope: filters.Scope,
+		Scope:   filters.Scope,
 		AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
 		AvailableGroups: []string{"day", "agent"},
 		Current:         statisticsPeriod{statisticsWindow: filters.Current, Costs: []statisticsCost{}},

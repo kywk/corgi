@@ -20,22 +20,22 @@ const workflowFixtureSecret = "synthetic-document-body"
 
 func ea7AdminConfig() AdminConfig {
 	scope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
-	approval := Grant{Role: RoleProjectAdmin, Scope: scope, Permissions: []string{PermissionWorkflowApprove}}
+	approval := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: scope, Permissions: []string{workbenchWorkflowApprove}}
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-EA7-Actor")
 		switch actor {
 		case "manager", "alice", "other-manager":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{approval}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{approval}}, nil
 		case "wrong-scope":
 			outside := approval
 			outside.Scope.WorkspaceID = "ops"
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{outside}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Assignments: []RoleAssignment{outside}}, nil
 		case "no-permission":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{{Role: RoleProjectAdmin, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Assignments: []RoleAssignment{{Role: workbenchWorkspaceAdmin, Scope: scope}}}, nil
 		case "operator":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleOperator, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchWorkspaceManager, Scope: scope}}}, nil
 		case "auditor":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleAuditor, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchAudit, Scope: scope}}}, nil
 		default:
 			return AdminIdentity{}, nil
 		}
@@ -80,7 +80,7 @@ func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 			f.assignAgent("alpha", workspace, agent)
 		}
 	}
-	consumer := f.key("alpha", RoleProject, "qa", "ops").Token
+	consumer := f.key("alpha", "qa", "ops").Token
 	node := f.node("workflow-fixture-node", "managed", "alpha")
 	return f, close, consumer, node
 }
@@ -133,7 +133,7 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	body := ea7StartBody("lineage-workflow", "qa")
 	run := unpack[workflowRun](t, f.want(201, "POST", path, original, "alice", body))
 	runPath := path + "/" + run.ID
-	other := f.key("alpha", RoleProject, "qa", "ops")
+	other := f.key("alpha", "qa", "ops")
 	f.want(404, "GET", runPath, other.Token, "alice", nil)
 	f.want(404, "POST", path, other.Token, "alice", body)
 	f.want(404, "POST", runPath+"/steps/1/dispatch", other.Token, "alice", ea7Dispatch("lineage-step", true))
@@ -141,7 +141,7 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	var keyID string
 	for _, key := range unpack[map[string][]ProjectKey](t,
 		f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"] {
-		if key.ID != other.Key.ID && key.Role == RoleProject {
+		if key.ID != other.Key.ID {
 			keyID = key.ID
 			break
 		}

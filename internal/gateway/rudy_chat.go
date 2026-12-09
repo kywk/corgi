@@ -36,7 +36,7 @@ func (g *Gateway) rudyChatRoutes() {
 }
 
 type rudyChatRequest struct {
-	Scope              Scope  `json:"scope"`
+	Scope              Scope           `json:"scope"`
 	Context            rudyChatContext `json:"context"`
 	Question           string          `json:"question"`
 	ConversationID     string          `json:"conversation_id,omitempty"`
@@ -45,7 +45,7 @@ type rudyChatRequest struct {
 }
 
 type rudyChatState struct {
-	Scope            Scope       `json:"scope"`
+	Scope            Scope                `json:"scope"`
 	CanAsk           bool                 `json:"can_ask"`
 	Quota            rudyValidationQuota  `json:"quota"`
 	Plan             rudyVerificationPlan `json:"plan"`

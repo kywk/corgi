@@ -116,10 +116,10 @@ func TestPW09PublicationReadProjection(t *testing.T) {
 		Target: ReleaseTarget{Scope: legacy, AgentID: workbenchPublicationSubject}, Revision: 2, Settings: raw,
 		DraftID: "draft", DraftVersion: 1, Preflight: &ReleasePreflight{}, Review: &ReleaseReview{},
 	}
-	op := operation{request: r, actor: principal{workbenchAssignments: []workbenchAssignment{
+	op := operation{request: r, actor: principal{AdminIdentity: AdminIdentity{Assignments: []RoleAssignment{
 		{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}},
 		{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "other-workspace"}},
-	}}}
+	}}}}
 	projected := revision
 	if err := op.projectWorkbenchPublicationRead(&projected); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestPW09PublicationReadProjection(t *testing.T) {
 		!reflect.DeepEqual(settingsView.Agents, settings.Agents) {
 		t.Fatalf("unexpected read-only revision: %+v, %s", projected, projected.Settings)
 	}
-	op.actor.workbenchAssignments[1].Scope.WorkspaceID = scope.WorkspaceID
+	op.actor.Assignments[1].Scope.WorkspaceID = scope.WorkspaceID
 	if err := op.projectWorkbenchPublicationRead(&revision); err != nil {
 		t.Fatal(err)
 	}

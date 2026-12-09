@@ -46,17 +46,10 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	server.Start()
 	t.Cleanup(server.Close)
 	f.base = origin
-	var mappings []WorkbenchScopeMapping
 	for _, name := range []string{"notes", "records", "private"} {
 		policy := basicPolicy("qa")
 		f.project(name, policy, policy)
-		mappings = append(mappings, WorkbenchScopeMapping{
-			LegacyScope: Scope{ProjectID: name, WorkspaceID: "qa"},
-			Scope:       Scope{WorkspaceID: "ws-" + name, ProjectID: "pr-" + name}, Source: "fixture", ConfirmedBy: "test",
-		})
-	}
-	if _, err := BackfillWorkbenchScopes(context.Background(), app.db, mappings, time.Time{}); err != nil {
-		t.Fatal(err)
+		seedScope(t, app.db, "ws-"+name, "pr-"+name)
 	}
 	for _, assignment := range []struct{ id, subject, role, workspace string }{
 		{"rudy-notes", "rudy-reader", workbenchBusinessManager, "ws-notes"},

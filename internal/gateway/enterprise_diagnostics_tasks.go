@@ -276,7 +276,7 @@ func (op *operation) taskDiagnostics(t adminTaskRow, position *eventPosition, li
 			return d, err
 		}
 	}
-	p, err := op.project(t.ProjectID)
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return d, err
 	}
@@ -441,7 +441,7 @@ func (op *operation) observeQueuedTask(id string) error {
 	if err != nil {
 		return err
 	}
-	p, err := op.project(t.ProjectID)
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func (op *operation) observeQueuedTasks() error {
 	for _, task := range tasks {
 		view := views[task.ProjectID]
 		if view == nil {
-			project, err := op.project(task.ProjectID)
+			project, err := op.project(task.WorkspaceID, task.ProjectID)
 			if err != nil {
 				return err
 			}

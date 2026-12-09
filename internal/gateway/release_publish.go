@@ -15,7 +15,7 @@ type ReleaseReview struct {
 	DraftVersion     int64     `json:"draft_version"`
 	PreflightID      string    `json:"preflight_id"`
 	ActorID          string    `json:"actor_id"`
-	ActorRole        string      `json:"actor_role"`
+	ActorRole        string    `json:"actor_role"`
 	Scope            Scope     `json:"scope"`
 	At               time.Time `json:"at"`
 	ReasonCode       string    `json:"reason_code"`
@@ -165,8 +165,8 @@ func (op *operation) reviewReleaseDraft(reject bool) (reply, error) {
 		return reply{}, err
 	}
 	if _, err := op.exec(`INSERT INTO gateway_release_reviews
-		(draft_id,draft_version,preflight_id,rejected,review,credential_id,workbench_grant) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, grant.workbench); err != nil {
+		(draft_id,draft_version,preflight_id,rejected,review,credential_id,workbench_grant) VALUES ($1,$2,$3,$4,$5,$6,true)`,
+		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = r.ReasonCode
@@ -180,13 +180,7 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 		!r.Scope.covers(d.Target.Scope) || (r.ActorRole != workbenchSuperadmin && (d.platformOnly || r.ActorRole != workbenchWorkspaceAdmin)) {
 		return false, nil
 	}
-	if d.reviewWorkbench {
-		return op.workbenchReviewAuthorized(r.ActorID, d.Target.Scope, workbenchWorkspaceRoute(workbenchPublish, r.ActorRole))
-	}
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations
-		WHERE actor_id=$1 AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission='')`,
-		r.ActorID, r.ActorRole, r.Scope.ProjectID, r.Scope.WorkspaceID).Scan(&revoked)
+	revoked, err := op.actorRevoked(r.ActorID, []string{workbenchPublish}, d.Target.Scope)
 	if err != nil || revoked {
 		return false, err
 	}

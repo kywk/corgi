@@ -72,10 +72,10 @@ func TestPostgresA2A(t *testing.T) {
 	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent("alpha", "qa", testAgent)
-	ownerKey := f.key("alpha", RoleProject, "qa")
+	ownerKey := f.key("alpha", "qa")
 	alice := ownerKey.Token
-	otherWorkspace := f.key("alpha", RoleProject, "other").Token
-	otherProject := f.key("beta", RoleProject, "qa").Token
+	otherWorkspace := f.key("alpha", "other").Token
+	otherProject := f.key("beta", "qa").Token
 	const node = "private-worker"
 	worker := f.node(node, "self_managed", "alpha")
 	nativeID := f.submit(alice, taskInput("first"))

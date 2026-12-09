@@ -2821,6 +2821,12 @@ CREATE INDEX gateway_event_deliveries_subscription ON gateway_event_deliveries U
 CREATE UNIQUE INDEX gateway_event_subscription_current_secret ON gateway_event_subscription_secrets USING btree (subscription_id) WHERE (expires_at IS NULL);
 
 
+-- section: scope/links
+
+ALTER TABLE ONLY gateway_projects
+    ADD CONSTRAINT gateway_projects_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
+
+
 -- section: authz/links
 
 ALTER TABLE ONLY gateway_admin_grant_revocations

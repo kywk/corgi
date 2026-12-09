@@ -25,12 +25,12 @@ const (
 )
 
 type OIDCConfig struct {
-	Issuer          string             `json:"issuer"`
-	ClientID        string             `json:"client_id"`
-	ClientSecret    string             `json:"client_secret,omitempty"`
-	RedirectURL     string             `json:"redirect_url"`
-	TokenAuthMethod string             `json:"token_auth_method,omitempty"`
-	Scopes          []string           `json:"scopes,omitempty"`
+	Issuer          string   `json:"issuer"`
+	ClientID        string   `json:"client_id"`
+	ClientSecret    string   `json:"client_secret,omitempty"`
+	RedirectURL     string   `json:"redirect_url"`
+	TokenAuthMethod string   `json:"token_auth_method,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
 }
 
 type oidcLogin struct {

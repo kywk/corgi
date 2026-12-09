@@ -15,7 +15,7 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
 	f.node("statistics-node", "managed", "alpha")
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	for _, task := range []Task{
@@ -25,11 +25,8 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 		seedAdminTask(t, db, task, "", 0)
 	}
 	attempt := seedStatisticsAttempt(t, db, "billed", 1, at, routeGateway)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_workspaces (id) VALUES ('alpha-team'),('beta-team');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('alpha-qa','alpha-team'),('beta-qa','beta-team');
-		INSERT INTO gateway_workbench_scope_mappings
-			(legacy_project_id,legacy_workspace_id,workspace_id,project_id,source,confirmed_by)
-			VALUES ('alpha','qa','alpha-team','alpha-qa','fixture','test'),('beta','qa','beta-team','beta-qa','fixture','test');`)
+	seedScope(t, db, "alpha-team", "alpha-qa")
+	seedScope(t, db, "beta-team", "beta-qa")
 	ea3Exec(t, db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
 		VALUES ('billed',9,'TWD',$1),('other-tenant',99,'USD',$1)`, at)
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status) VALUES
@@ -111,12 +108,8 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 	seedAdminTask(t, db, Task{ID: "fallback", ProjectID: "alpha", CreatedAt: at, Status: "succeeded"}, "backup-binding", 1)
 	first := seedStatisticsAttempt(t, db, "fallback", 1, at, routeGateway)
 	second := seedStatisticsAttempt(t, db, "fallback", 2, at.Add(time.Second), routeGateway)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_workspaces (id) VALUES ('team');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('project','team');
-		INSERT INTO gateway_workbench_scope_mappings
-			(legacy_project_id,legacy_workspace_id,workspace_id,project_id,source,confirmed_by)
-			VALUES ('alpha','qa','team','project','fixture','test');
-		UPDATE gateway_tasks SET agent_id='backup',agent_snapshot='{"agent_id":"backup","agent_revision":3,"model_id":"backup-binding"}'
+	seedScope(t, db, "team", "project")
+	ea3Exec(t, db, `UPDATE gateway_tasks SET agent_id='backup',agent_snapshot='{"agent_id":"backup","agent_revision":3,"model_id":"backup-binding"}'
 			WHERE id='fallback';
 		INSERT INTO gateway_workbench_dispatches
 			(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
@@ -199,11 +192,11 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 	var revoked atomic.Bool
 	f, _ = ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
 		name := r.Header.Get("X-EA3-Actor")
-		grant := Grant{Role: RoleAuditor, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}
+		grant := RoleAssignment{Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}}
 		if name == "exporter" && !revoked.Load() {
 			grant.Permissions = []string{PermissionAuditExport}
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: name}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: name}, Assignments: []RoleAssignment{grant}}, nil
 	})
 	const exports = "/admin/audit/exports"
 	body := map[string]any{"scope": Scope{ProjectID: "alpha", WorkspaceID: "qa"},

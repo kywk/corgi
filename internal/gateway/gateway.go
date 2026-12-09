@@ -36,7 +36,7 @@ type IdentityProvider func(*http.Request) (Identity, error)
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
-	DatabaseURL       string
+	DatabaseURL string
 	// BootstrapToken is GATEWAY_BOOTSTRAP_TOKEN: a bootstrap credential for
 	// creating the first superadmin and for automation.
 	BootstrapToken    string

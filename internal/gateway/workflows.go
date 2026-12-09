@@ -355,7 +355,7 @@ func approveWorkflowRun(op *operation) (reply, error) {
 	if body.WorkflowVersion < 1 || body.ApprovalVersion < 1 {
 		return reply{}, invalid("Positive workflow_version and approval_version are required")
 	}
-	if op.actor.Actor.Kind != "human" || len(op.adminGrants(workbenchWorkflowApprove)) == 0 {
+	if op.actor.Actor.Kind != "human" || !op.hasAction(workbenchWorkflowApprove) {
 		return reply{}, errForbidden
 	}
 	run, err := op.adminWorkflow(Scope{})
@@ -369,8 +369,8 @@ func approveWorkflowRun(op *operation) (reply, error) {
 	if op.actor.Actor.ID != run.approverID || op.actor.Actor.ID == run.userID {
 		return reply{}, errForbidden
 	}
-	for _, grant := range op.adminGrants(workbenchWorkflowApprove) {
-		if grant.Scope.covers(run.view.Scope) {
+	for _, grant := range op.assignmentsFor([]string{workbenchWorkflowApprove}, run.view.Scope) {
+		{
 			op.event.Actor.Role = grant.Role
 			break
 		}

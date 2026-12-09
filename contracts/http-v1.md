@@ -226,6 +226,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | PUT `/v1/admin/role-assignments/{assignment_id}` | 傳 `role`、`scope`、`reason`，以及 `actor_id`、`subject`、`group_id` 三者之一。`audit` 可額外帶 `permissions:["audit.export"]`、`["key.leak.report"]` 或兩者。新建回 201，等值重送或恢復回 200。 |
 | POST `/v1/admin/role-assignments/{assignment_id}/revoke` | 傳 `reason`，撤銷整筆指派，回 204。 |
 | PUT `/v1/admin/actors/{actor_id}/role-assignments/{assignment_id}/revocation` | 傳 `revoked`、`reason`，只撤銷或恢復該 actor 從指定群組指派取得的權限，回 204。 |
+| PUT `/v1/admin/actors/{actor_id}/grant-revocations` | 以動作為單位撤銷或恢復具名 actor 在某範圍的單一動作；傳 `permission`、`scope`、`revoked`、`reason`，回 204。撤銷後該動作在此範圍回 403，其餘動作不受影響；與角色指派撤銷並存。 |
 | GET `/v1/admin/effective-permissions` | 傳 `action`，可加 `workspace_id`、`project_id`。回 200 `{action,scope,assignment_ids,reason_code}`，`reason_code` 為 `role_assignment`。指定 `project_id` 時必須一併指定 `workspace_id`。缺少動作回 403，目標查無或超出範圍回 404。 |
 
 指派 ID 固定對應來源、角色、範圍與權限。變更其中一項時可建立新的指派 ID，再撤銷原指派。群組來源綁定目前設定的 OIDC issuer。尚未登入的個人可使用該 issuer 的已知 `subject` 預建具名 actor，之後以簽章驗證的 `(iss, sub)` 登入。同名帳號與電子郵件都無法取代此識別。撤權在下次請求生效。將可用 `superadmin` 人數降為零的同時操作回 409 `last_superadmin`。群組路徑以最近一次簽章驗證的成員紀錄為依據。較新的已驗證登入也可使舊會話失去群組權限；已發行的會話只採用該次登入核准的群組。

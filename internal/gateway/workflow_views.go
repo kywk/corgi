@@ -3,8 +3,6 @@ package gateway
 import (
 	"net/http"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // workflowRun is the allowlisted projection shared by consumers and the admin console.
@@ -140,7 +138,7 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
 		return run, err
 	}
-	p, err := op.project(run.view.Scope.ProjectID)
+	p, err := op.project(run.view.Scope.WorkspaceID, run.view.Scope.ProjectID)
 	if err != nil {
 		return run, err
 	}

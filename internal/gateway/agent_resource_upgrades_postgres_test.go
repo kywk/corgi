@@ -9,8 +9,8 @@ import (
 
 func TestAgentResourceUpgradesPostgres(t *testing.T) {
 	scope := Scope{ProjectID: "alpha", WorkspaceID: "qa"}
-	manager := Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: scope.ProjectID}}
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
+	manager := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{ProjectID: scope.ProjectID}}
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"author": {manager}, "another-author": {manager},
 	}))
 	policy := basicPolicy(scope.WorkspaceID)

@@ -60,19 +60,19 @@ func respond(status int, body any) reply { return reply{status: status, body: bo
 type operation struct {
 	// lockFree is set for a session transaction that runs without the global
 	// advisory lock; code that must hold it returns errNeedsLock instead.
-	lockFree             bool
-	ctx                  context.Context
-	tx                   *sql.Tx
-	now                  time.Time
-	request              *http.Request
-	gateway              *Gateway
-	host                 principal
-	actor                principal
-	gate                 Gate
-	selectedScope        *Scope // set by reportScope; limits scopeFilter
-	event                AuditEvent
-	taskEvent            taskEventDetails
-	metrics              transactionMetrics
+	lockFree      bool
+	ctx           context.Context
+	tx            *sql.Tx
+	now           time.Time
+	request       *http.Request
+	gateway       *Gateway
+	host          principal
+	actor         principal
+	gate          Gate
+	selectedScope *Scope // set by reportScope; limits scopeFilter
+	event         AuditEvent
+	taskEvent     taskEventDetails
+	metrics       transactionMetrics
 }
 
 type endpoint func(*operation) (reply, error)

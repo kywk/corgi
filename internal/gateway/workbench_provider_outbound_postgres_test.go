@@ -125,11 +125,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	policy.ModelRequestBudget = 100
 	policy.ModelIDs = append(policy.ModelIDs, "boreal-assist")
 	f.project("pw01-alpha", policy, policy)
-	if _, err := BackfillWorkbenchScopes(ctx, db, []WorkbenchScopeMapping{{
-		LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"},
-		Source: "os09", ConfirmedBy: "fixture"}}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	seedScope(t, db, "pw01-team-a", "pw01-alpha")
 	f.want(200, "PUT", providerAdminPath+"/boreal", testAdmin, "", map[string]any{"kind": providerManager, "name": "Boreal",
 		"connection_mode": "outbound", "enabled": true, "expected_version": 0})
 	issued := unpack[ProviderCredential](t, f.want(201, "POST", providerAdminPath+"/boreal/credentials", testAdmin, "", nil))
@@ -143,7 +139,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	f.addAgent("pw01-backup", "work", routeGateway, 8)
 	f.want(200, "PATCH", "/admin/company-agents/pw01-backup", testAdmin, "", map[string]string{"model_id": "boreal-assist"})
 	f.assignAgent("pw01-alpha", "qa", "pw01-backup")
-	alpha := f.key("pw01-alpha", RoleProject, "qa").Token
+	alpha := f.key("pw01-alpha", "qa").Token
 	s.node = f.node("provider-worker", "managed", "pw01-alpha")
 	f.want(200, "POST", "/nodes/provider-worker/heartbeat", s.node, "", map[string][]string{"ready_model_ids": {"boreal-assist"}})
 	input := taskInput("outbound-task")

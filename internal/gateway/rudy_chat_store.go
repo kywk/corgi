@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 )
@@ -12,7 +10,7 @@ const rudyChatContentSeal = "rudy/chat"
 
 type rudyChatTurn struct {
 	WorkID          string             `json:"work_id"`
-	Scope           Scope     `json:"scope"`
+	Scope           Scope              `json:"scope"`
 	ConversationID  string             `json:"conversation_id,omitempty"`
 	SettingsVersion int64              `json:"settings_version"`
 	Status          string             `json:"status"`
@@ -206,16 +204,8 @@ func (op *operation) authorizeRudyChatTurn(work *storedRudyChatTurn) error {
 }
 
 func (op *operation) setRudyChatAuditScope(event *AuditEvent, scope Scope) error {
-	event.WorkspaceID = scope.WorkspaceID
-	if scope.ProjectID == "" {
-		return nil
-	}
-	err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-		WHERE workspace_id=$1 AND project_id=$2`, scope.WorkspaceID, scope.ProjectID).Scan(&event.ProjectID, &event.WorkspaceID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
+	event.WorkspaceID, event.ProjectID = scope.WorkspaceID, scope.ProjectID
+	return nil
 }
 
 // The history slice implements these methods on operation. With the chat slice

@@ -10,11 +10,11 @@ import (
 var errAuditCursorExpired = &apiError{410, "cursor_expired", "Cursor is outside the retained event window"}
 
 type auditCheckpoint struct {
-	ID             string          `json:"checkpoint_id"`
-	Scope          *Scope          `json:"scope,omitempty"`
+	ID             string `json:"checkpoint_id"`
+	Scope          *Scope `json:"scope,omitempty"`
 	WorkbenchScope *Scope `json:"workbench_scope,omitempty"`
-	Cursor         string          `json:"cursor"`
-	Snapshot       bool            `json:"snapshot,omitempty"`
+	Cursor         string `json:"cursor"`
+	Snapshot       bool   `json:"snapshot,omitempty"`
 
 	acknowledgedID int64
 	deliveredID    *int64
@@ -52,9 +52,9 @@ var checkpointScopePredicate = `(CASE WHEN ` + checkpointWorkbenchSelection + ` 
 const checkpointSnapshotPredicate = `((c.filters->>'_through_id') IS NULL OR e.id<=(c.filters->>'_through_id')::bigint)`
 
 type workbenchAuditSelection struct {
-	Scope   Scope `json:"scope"`
-	Global  bool           `json:"global,omitempty"`
-	Members []Scope        `json:"members"`
+	Scope   Scope   `json:"scope"`
+	Global  bool    `json:"global,omitempty"`
+	Members []Scope `json:"members"`
 }
 
 func workbenchAuditPredicate(selection string) string {
@@ -69,8 +69,8 @@ func (op *operation) workbenchAuditSelection(scope Scope) (workbenchAuditSelecti
 	if selection.Global {
 		return selection, nil
 	}
-	rows, err := op.rows(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-		WHERE workspace_id=$1 AND ($2='' OR project_id=$2) ORDER BY legacy_project_id,legacy_workspace_id`, scope.WorkspaceID, scope.ProjectID)
+	rows, err := op.rows(`SELECT id,workspace_id FROM gateway_projects
+		WHERE workspace_id=$1 AND ($2='' OR id=$2) ORDER BY id,workspace_id`, scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return selection, err
 	}

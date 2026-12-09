@@ -12,15 +12,15 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	const inbox = "/admin/release-inbox"
 	const author, reviewer = "inbox-author", "inbox-reviewer"
 	alphaQA, betaQA := Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Scope{WorkspaceID: "qa", ProjectID: "beta"}
-	grants := map[string][]Grant{
-		author:      {{Role: RolePlatformAdmin}},
-		reviewer:    {{Role: RolePlatformAdmin}},
-		"project":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}},
-		"workspace": {{Role: RoleProjectAdmin, Scope: alphaQA}},
-		"mixed":     {{Role: RoleProjectAdmin, Scope: alphaQA}, {Role: RolePlatformAdmin, Scope: betaQA}, {Role: RoleOperator}},
-		"overlap":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}, {Role: RoleProjectAdmin, Scope: alphaQA}},
-		"operator":  {{Role: RoleOperator}},
-		"auditor":   {{Role: RoleAuditor}},
+	grants := map[string][]RoleAssignment{
+		author:      {{Role: workbenchSuperadmin}},
+		reviewer:    {{Role: workbenchSuperadmin}},
+		"project":   {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"workspace": {{Role: workbenchWorkspaceAdmin, Scope: alphaQA}},
+		"mixed":     {{Role: workbenchWorkspaceAdmin, Scope: alphaQA}, {Role: workbenchSuperadmin, Scope: betaQA}, {Role: workbenchWorkspaceManager}},
+		"overlap":   {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}, {Role: workbenchWorkspaceAdmin, Scope: alphaQA}},
+		"operator":  {{Role: workbenchWorkspaceManager}},
+		"auditor":   {{Role: workbenchAudit}},
 		"no-grants": {},
 	}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))

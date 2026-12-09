@@ -66,6 +66,10 @@
 | `gateway_projects.release_version`、`created_at` | 保留 | 04、08 |
 | `integration/baseline/` 全部、腳本直接啟動 Gateway 未先遷移 | 15 刪除 baseline；10 與 15 的腳本先執行 `scripts/flyway.sh migrate` | 10、15 |
 | 文件中「Gateway 自動遷移」描述 | 改為 Flyway | 16 |
+| 節點授權儲存（t10 提問） | 關聯表 `gateway_node_projects(node_id, workspace_id, project_id)`，雙向 ON DELETE CASCADE；`ready_models` 留在節點狀態 jsonb | 10 |
+| 跨範圍呼叫端（t10 提問） | 允許為新簽名做機械修改，不保留相容欄位或 helper；修改清單列於 pm-report | 全部 ticket 適用 |
+| 節點設定與契約（t10 提問） | `cmd/node` 設定與範例補 `workspace_id`；節點相關契約由 10 直接修正，`AgentResourceNodeCapabilities` 只留 v2 | 10 |
+| `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
 

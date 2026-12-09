@@ -60,7 +60,7 @@ func historyOperation(t *testing.T, f rudyDiagnosisFixture, client *http.Client,
 	for _, cookie := range client.Jar.Cookies(r.URL) {
 		r.AddCookie(cookie)
 	}
-	if _, err := f.app.execute(r, adminSession, action, func(op *operation) (reply, error) {
+	if _, err := f.app.execute(r, gateSession, action, func(op *operation) (reply, error) {
 		return reply{}, fn(op)
 	}); err != nil {
 		t.Fatal(err)
@@ -272,11 +272,7 @@ func TestPostgresRudyHistoryGatewayAudit(t *testing.T) {
 
 func TestPostgresRudyHistorySandbox(t *testing.T) {
 	s := newSandboxFixture(t, "skill")
-	mapping := WorkbenchScopeMapping{LegacyScope: Scope{ProjectID: "alpha", WorkspaceID: "qa"},
-		Scope: Scope{WorkspaceID: "sandbox-workspace", ProjectID: "sandbox-project"}, Source: "fixture", ConfirmedBy: sandboxWriter}
-	if _, err := BackfillWorkbenchScopes(context.Background(), s.g.db, []WorkbenchScopeMapping{mapping}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	seedScope(t, s.g.db, "sandbox-workspace", "sandbox-project")
 	s.register(sandboxA, s.a)
 	run := s.prepare(sandboxRequest(t, sandboxA, 200000))
 	s.releaseWant(202, "POST", s.path+"/runs/"+run.ID+"/start", sandboxWriter, nil)

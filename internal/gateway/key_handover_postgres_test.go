@@ -15,12 +15,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 	p := basicPolicy("qa", "demo")
 	f.project(project, p, p)
 	f.project("other-project", basicPolicy("qa"), basicPolicy("qa"))
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ga11-workspace');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('ga11-canonical','ga11-workspace');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ('notes-project','qa','ga11-canonical','ga11-workspace','fixture','validation');`); err != nil {
-		t.Fatal("prepare the GA11 Workbench scope")
-	}
+	seedScope(t, app.db, "ga11-workspace", "ga11-canonical")
 	assign := func(id, field, value string) {
 		t.Helper()
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+id, testAdmin, "", map[string]any{
@@ -49,7 +44,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 
 	own := func(projectID, workspaceID string) ProjectKey {
 		t.Helper()
-		key := f.key(projectID, RoleProject, workspaceID).Key
+		key := f.key(projectID, workspaceID).Key
 		path := "/admin/projects/" + projectID + "/keys/" + key.ID
 		return unpack[ProjectKey](t, rotationRequest(f, 200, "PATCH", path, testAdmin, map[string]string{
 			"owner_actor_id": owner, "owning_team": "reporting",
@@ -129,7 +124,7 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	settings.HandoverSuspendDays, settings.HandoverRevokeDays = 2, 5
 	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, settings)
 	const owner = "departing-operator"
-	claimed, abandoned := f.key("alpha", RoleProject, "qa"), f.key("alpha", RoleProject, "qa")
+	claimed, abandoned := f.key("alpha", "qa"), f.key("alpha", "qa")
 	keyPath := func(key ProjectKey) string { return rotationKeysPath + "/" + key.ID }
 	for _, key := range []ProjectKey{claimed.Key, abandoned.Key} {
 		rotationRequest(f, 200, "PATCH", keyPath(key), testAdmin, map[string]string{"owner_actor_id": owner, "owning_team": "reports"})

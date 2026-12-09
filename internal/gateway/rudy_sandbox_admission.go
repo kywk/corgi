@@ -148,7 +148,7 @@ func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (s
 }
 
 func (op *operation) rudySandboxProject(scope Scope) (Project, string, error) {
-	p, err := op.project(scope.ProjectID)
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return p, "", err
 	}

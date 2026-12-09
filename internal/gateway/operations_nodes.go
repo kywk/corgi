@@ -19,7 +19,7 @@ type operationsNode struct {
 }
 
 func listOperationsNodes(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
+	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -30,7 +30,10 @@ func listOperationsNodes(op *operation) (reply, error) {
 	if scope.ProjectID == "" {
 		return reply{}, invalid("Node capacity requires a Project")
 	}
-	project, err := op.project(scope.ProjectID)
+	if err := op.authorize(workbenchSettingsRead, scope); err != nil {
+		return reply{}, err
+	}
+	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}

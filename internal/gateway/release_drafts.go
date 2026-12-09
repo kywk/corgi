@@ -89,10 +89,7 @@ func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
 }
 
 func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) (RoleAssignment, error) {
-	var roles []string
-	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil {
-		roles = []string{workbenchSuperadmin}
-	} else {
+	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) != nil {
 		if target.ProjectID == "" || platformOnly {
 			return RoleAssignment{}, errForbidden
 		}
@@ -108,12 +105,10 @@ func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) 
 				return RoleAssignment{}, errForbidden
 			}
 		}
-		roles = []string{workbenchWorkspaceAdmin}
 	}
 	var grant RoleAssignment
-	for _, candidate := range op.assignmentsWithRole(roles...) {
-		if candidate.Scope.covers(target.Scope) && (grant.Role == "" || grant.Scope.covers(candidate.Scope) &&
-			(candidate.Scope != grant.Scope || !candidate.workbench)) {
+	for _, candidate := range op.assignmentsFor([]string{workbenchPublish}, target.Scope) {
+		if grant.Role == "" || grant.Scope.covers(candidate.Scope) {
 			grant = candidate
 		}
 	}
@@ -137,7 +132,7 @@ func (op *operation) projectReleaseDraft(d ReleaseDraft, lifecycleRead bool) Rel
 }
 
 func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, RoleAssignment, error) {
-	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
+	target, err := op.releaseTarget(workbenchPublish)
 	if err != nil {
 		return storedReleaseDraft{}, RoleAssignment{}, err
 	}
@@ -162,7 +157,7 @@ func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, RoleAssignmen
 }
 
 func listReleaseDrafts(op *operation) (reply, error) {
-	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
+	target, err := op.releaseTarget(workbenchPublish)
 	if err != nil {
 		return reply{}, err
 	}
@@ -236,7 +231,7 @@ func createReleaseDraft(op *operation) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
+	target, err := op.releaseTarget(workbenchPublish)
 	if err != nil {
 		return reply{}, err
 	}
@@ -260,7 +255,7 @@ func restoreReleaseDraft(op *operation) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
+	target, err := op.releaseTarget(workbenchPublish)
 	if err != nil {
 		return reply{}, err
 	}

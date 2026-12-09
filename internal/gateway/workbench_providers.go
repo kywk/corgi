@@ -84,7 +84,7 @@ func (g *Gateway) workbenchProviderRoutes() {
 }
 
 func (op *operation) authorizeProviderAction(action, workspaceID string) error {
-	_, err := op.decide(action, Scope{WorkspaceID: workspaceID})
+	_, err := op.decide(Gate(action), Scope{WorkspaceID: workspaceID})
 	return err
 }
 
@@ -375,7 +375,7 @@ func (op *operation) requireProviderModel(scope Scope, ref ProviderModelRef) err
 	var permitted bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_workbench_eligible_models m WHERE m.workspace_id=p.workspace_id
 		AND m.provider_id=$3 AND m.model_id=$4 AND (m.available_until IS NULL OR m.available_until>$5))
-		FROM gateway_workbench_projects p WHERE p.workspace_id=$1 AND p.id=$2`,
+		FROM gateway_projects p WHERE p.workspace_id=$1 AND p.id=$2`,
 		scope.WorkspaceID, scope.ProjectID, ref.ProviderID, ref.ModelID, op.now).Scan(&permitted)
 	if err != nil {
 		return missing(err)

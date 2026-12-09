@@ -136,7 +136,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 		badModel["fallback"] = ea6Fallback(1200, badTarget)
 		checkFault(t, f.want(400, "PUT", modelPath, testAdmin, "", badModel), "invalid_request")
 	}
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
+	projectAdmin := f.workspaceAdmin("alpha")
 	checkFault(t, f.want(403, "PUT", modelPath, projectAdmin, "", modelConfig), "forbidden")
 	modelWire := f.want(200, "PUT", modelPath, testAdmin, "", modelConfig)
 	model := unpack[Model](t, modelWire)
@@ -148,7 +148,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	ea5Budget(f, "alpha", "TWD", "month", "hard", "1000", "2000")
 	f.addAgent(testAgent, "work", routeGateway, 8)
 	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", RoleProject, "qa").Token
+	token := f.key("alpha", "qa").Token
 	node := f.node("ea6-gateway", "managed", "alpha")
 	task := f.submit(token, taskInput("ea6-gateway"))
 	a := f.claim(200, "ea6-gateway", node, "ea6-claim")
@@ -297,7 +297,7 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	ea6Price(f, model, routeNodeDirect, "local-backup", backupBinding, 3)
 	f.addAgent(testAgent, "work", routeNodeDirect, 4)
 	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", RoleProject, "qa").Token
+	token := f.key("alpha", "qa").Token
 	const node = "ea6-direct"
 	issued := unpack[struct{ Token string }](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect,

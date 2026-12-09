@@ -14,7 +14,7 @@ func (g *Gateway) rudyRoutes() {
 }
 
 type rudyModelDiagnosis struct {
-	Scope     Scope       `json:"scope"`
+	Scope     Scope                `json:"scope"`
 	CheckedAt time.Time            `json:"checked_at"`
 	Status    string               `json:"status"`
 	Blockers  []string             `json:"blockers"`
@@ -184,37 +184,18 @@ func (op *operation) rudyModelEvidence(workspace string, ref ProviderModelRef) (
 }
 
 func (op *operation) rudyProjectEvidence(scope Scope, ref ProviderModelRef, alias string) (*rudyProjectEvidence, []string, error) {
-	p := &rudyProjectEvidence{}
-	err := op.row(`SELECT p.policy_version,w.enabled,COALESCE(p.policy->'workspace_ids' ? w.id,false),
-		COALESCE(a.id,''),COALESCE(a.version,0),COALESCE(a.enabled,false),COALESCE(a.allowed,false)
-		FROM gateway_workbench_scope_mappings s JOIN gateway_projects p ON p.id=s.legacy_project_id
-		JOIN gateway_workspaces w ON w.project_id=p.id AND w.id=s.legacy_workspace_id
-		LEFT JOIN LATERAL (
-			SELECT m.id,m.version,m.enabled,COALESCE(p.policy->'model_ids' ? m.id,false) AS allowed
-			FROM gateway_models m WHERE m.project_id=p.id AND m.provider_id=$3 AND m.provider_model_id=$4 AND ($5='' OR m.id=$5)
-			ORDER BY (m.enabled AND COALESCE(p.policy->'model_ids' ? m.id,false)) DESC,m.enabled DESC,m.id LIMIT 1
-		) a ON true WHERE s.workspace_id=$1 AND s.project_id=$2`,
-		scope.WorkspaceID, scope.ProjectID, ref.ProviderID, ref.ModelID, alias).
-		Scan(&p.PolicyVersion, &p.WorkspaceEnabled, &p.WorkspaceAllowed, &p.ModelAlias, &p.AliasVersion, &p.AliasEnabled, &p.AliasAllowed)
+	p := &rudyProjectEvidence{WorkspaceAllowed: true}
+	err := op.row(`SELECT policy_version,status='active' FROM gateway_projects WHERE workspace_id=$1 AND id=$2`,
+		scope.WorkspaceID, scope.ProjectID).Scan(&p.PolicyVersion, &p.WorkspaceEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, []string{"project_mapping_missing"}, nil
+		return nil, []string{"project_missing"}, nil
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 	var blockers []string
-	if !p.WorkspaceEnabled || !p.WorkspaceAllowed {
+	if !p.WorkspaceEnabled {
 		blockers = append(blockers, "project_workspace_disabled")
-	}
-	if p.ModelAlias == "" {
-		blockers = append(blockers, "project_model_alias_missing")
-	} else {
-		if !p.AliasEnabled {
-			blockers = append(blockers, "project_model_alias_disabled")
-		}
-		if !p.AliasAllowed {
-			blockers = append(blockers, "project_model_policy_denied")
-		}
 	}
 	return p, blockers, nil
 }
@@ -224,15 +205,14 @@ func (op *operation) rudyProjectEvidence(scope Scope, ref ProviderModelRef, alia
 func (op *operation) rudyTaskDiagnosis(scope *Scope, taskID, attemptID string) (*rudyTaskEvidence, ProviderModelRef, error) {
 	t := &rudyTaskEvidence{ID: taskID, AttemptID: attemptID}
 	var ref ProviderModelRef
-	err := op.row(`SELECT s.project_id,COALESCE(a.outcome,t.status),COALESCE(a.reason_code,t.reason_code),t.updated_at,
+	err := op.row(`SELECT t.project_id,COALESCE(a.outcome,t.status),COALESCE(a.reason_code,t.reason_code),t.updated_at,
 		COALESCE(d.publication_revision,0),COALESCE((a.agent_snapshot->>'policy_version')::bigint,t.policy_version),
 		COALESCE(a.agent_snapshot->>'model_id',t.model_id),COALESCE(a.model_version,d.model_version,0),
 		COALESCE(a.provider_id,d.provider_id,''),COALESCE(a.provider_model_id,d.provider_model_id,'')
-		FROM gateway_tasks t JOIN gateway_workbench_scope_mappings s
-			ON s.legacy_project_id=t.project_id AND s.legacy_workspace_id=t.workspace_id
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id AND d.workspace_id=s.workspace_id AND d.project_id=s.project_id
+		FROM gateway_tasks t
+		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id AND d.workspace_id=t.workspace_id AND d.project_id=t.project_id
 		LEFT JOIN gateway_workbench_dispatch_attempts a ON a.task_id=d.task_id AND a.attempt_id=$4
-		WHERE t.id=$1 AND s.workspace_id=$2 AND ($3='' OR s.project_id=$3) AND ($4='' OR a.attempt_id IS NOT NULL)`,
+		WHERE t.id=$1 AND t.workspace_id=$2 AND ($3='' OR t.project_id=$3) AND ($4='' OR a.attempt_id IS NOT NULL)`,
 		taskID, scope.WorkspaceID, scope.ProjectID, attemptID).
 		Scan(&scope.ProjectID, &t.Status, &t.ReasonCode, &t.UpdatedAt, &t.PublicationRevision, &t.PolicyVersion,
 			&t.ModelAlias, &t.ModelVersion, &ref.ProviderID, &ref.ModelID)

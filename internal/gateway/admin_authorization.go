@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -245,4 +247,65 @@ func keyScope(projectID string, key ProjectKey) Scope {
 		scope.WorkspaceID = key.WorkspaceIDs[0]
 	}
 	return scope
+}
+
+// allowedWorkspaces reports whether any of the actions is held globally or, if
+// not, the Workspaces on which it is held.
+func (op *operation) allowedWorkspaces(actions []string) (bool, []string) {
+	var ids []string
+	for _, a := range op.actor.Assignments {
+		if !a.allowsAny(actions) {
+			continue
+		}
+		if a.Scope.WorkspaceID == "" {
+			return true, nil
+		}
+		if !slices.Contains(ids, a.Scope.WorkspaceID) {
+			ids = append(ids, a.Scope.WorkspaceID)
+		}
+	}
+	return false, ids
+}
+
+// actorRevoked reports whether a named actor has lost any of the actions on
+// the scope through a per-action revocation. It re-reads the table so that a
+// stored review is checked against the present state.
+func (op *operation) actorRevoked(actorID string, actions []string, scope Scope) (bool, error) {
+	revocations, err := op.actionRevocations(actorID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(revocations, func(r actionRevocation) bool {
+		return slices.Contains(actions, r.Action) && r.Scope.covers(scope)
+	}), nil
+}
+
+// reviewAuthorityActive re-verifies that a stored approver still holds the
+// action on the scope through the credential or OIDC session that approved.
+func (op *operation) reviewAuthorityActive(actorID string, action Gate, scope Scope, credentialID, clientID string, groups []string) (bool, error) {
+	revoked, err := op.actorRevoked(actorID, action.actions(), scope)
+	if err != nil || revoked {
+		return false, err
+	}
+	if credentialID != "" {
+		var hash []byte
+		err := op.row(`SELECT token_hash FROM gateway_bootstrap_credentials WHERE id=$1 AND actor_id=$2
+			AND purpose='emergency' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)`,
+			credentialID, actorID, op.now).Scan(&hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
+	}
+	if clientID == "" {
+		return true, nil
+	}
+	oidc := op.gateway.oidc
+	if oidc == nil || clientID != oidc.oauth.ClientID {
+		return false, nil
+	}
+	assignments, err := op.currentAssignments(actorID, groups, true)
+	return slices.ContainsFunc(assignments, func(a RoleAssignment) bool {
+		return a.allowsAny(action.actions()) && a.Scope.covers(scope)
+	}), err
 }

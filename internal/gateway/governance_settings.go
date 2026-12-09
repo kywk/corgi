@@ -41,7 +41,7 @@ func (op *operation) loadGovernanceSettings() (GovernanceSettings, error) {
 }
 
 func (op *operation) authorizeGovernanceSettings(action string) error {
-	_, err := op.decide(action, Scope{})
+	_, err := op.decide(Gate(action), Scope{})
 	if err == errNotFound {
 		// This route has a single platform-wide scope.
 		return errForbidden

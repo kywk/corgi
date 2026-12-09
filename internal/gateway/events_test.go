@@ -33,14 +33,14 @@ func eventTestGateway(t *testing.T, cfg Config, clock *eventTestClock) *Gateway 
 	t.Helper()
 	cfg.BootstrapToken, cfg.Identity = "", nil
 	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		grant := Grant{Role: RolePlatformAdmin}
+		grant := RoleAssignment{Role: workbenchSuperadmin}
 		switch r.Header.Get("X-Fixture-Scope") {
 		case "alpha":
 			grant.Scope.ProjectID = "alpha"
 		case "project-admin":
-			grant = Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "event-fixture"}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "event-fixture"}, Assignments: []RoleAssignment{grant}}, nil
 	}}
 	app, err := open(WithEventLoopbackHTTP(context.Background()), cfg, admin, true, clock.now)
 	if err != nil {

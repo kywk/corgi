@@ -51,11 +51,11 @@ func readEA2(t *testing.T) ea2Case {
 	return cases
 }
 
-func releaseTestAdmin(grants map[string][]Grant) AdminConfig {
+func releaseTestAdmin(grants map[string][]RoleAssignment) AdminConfig {
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-Test-Release-Actor")
 		if roles := grants[id]; roles != nil {
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Grants: roles}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: roles}, nil
 		}
 		return AdminIdentity{}, nil
 	}}
@@ -109,12 +109,12 @@ func releaseBody(base int64, reason string, settings any) map[string]any {
 
 func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	const platform, reviewer, auditor = "release-root", "release-reviewer", "release-auditor"
-	projectScope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
+	projectScope := Scope{WorkspaceID: "alpha"}
 	f := newPostgresFixture(t)
-	admin := releaseTestAdmin(map[string][]Grant{
-		platform: {{Role: RolePlatformAdmin}},
-		reviewer: {{Role: RoleProjectAdmin, Scope: projectScope}},
-		auditor:  {{Role: RoleAuditor, Scope: projectScope}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		platform: {{Role: workbenchSuperadmin}},
+		reviewer: {{Role: workbenchWorkspaceAdmin, Scope: projectScope}},
+		auditor:  {{Role: workbenchAudit, Scope: projectScope}},
 	})
 	server := httptest.NewUnstartedServer(nil)
 	t.Cleanup(server.Close)
@@ -122,12 +122,13 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	provider := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
 	admin.OIDC = &OIDCConfig{
 		Issuer: provider.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: provider.callback,
-		GroupGrants: map[string][]Grant{
-			"notes-qa":   {{Role: RoleProjectAdmin, Scope: projectScope}},
-			"notes-demo": {{Role: RolePlatformAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "beta"}}},
-		},
 	}
-	server.Config.Handler = openEnterprise(t, f.config, admin).Handler()
+	app := openEnterprise(t, f.config, admin)
+	seedGroupAssignments(t, app, map[string][]RoleAssignment{
+		"notes-qa":   {{Role: workbenchWorkspaceAdmin, Scope: projectScope}},
+		"notes-demo": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
+	})
+	server.Config.Handler = app.Handler()
 	server.Start()
 	f.base = origin
 	db := f.releaseDB()
@@ -169,7 +170,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 		return out
 	}
 	who := unpack[adminSessionView](t, auth(200, "GET", "/admin/session", nil))
-	if who.Actor.Kind != "human" || who.Role != RolePlatformAdmin || len(who.Grants) != 2 {
+	if who.Actor.Kind != "human" || who.Actor.Role != workbenchWorkspaceAdmin || len(who.Assignments) != 2 {
 		t.Fatalf("expected E1 multi-grant OIDC session: %+v", who)
 	}
 	auth(404, "GET", governance, nil)
@@ -210,11 +211,11 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	f.releaseWant(200, "PATCH", draftPath, platform, map[string]any{"expected_draft_version": 1, "change_reason_code": "resubmit"})
 	f.releaseWant(200, "POST", draftPath+"/preflight", platform, releaseExpected(2))
 	review := unpack[ReleaseReview](t, auth(200, "POST", draftPath+"/approve", releaseExpected(2)))
-	if review.ActorID != who.Actor.ID || review.ActorRole != RoleProjectAdmin || review.Scope != projectScope {
+	if review.ActorID != who.Actor.ID || review.ActorRole != workbenchWorkspaceAdmin || review.Scope != projectScope {
 		t.Fatalf("review used unrelated platform grant: %+v", review)
 	}
 	f.want(204, "PUT", "/admin/actors/"+who.Actor.ID+"/grant-revocations", testAdmin, "", map[string]any{
-		"role": RoleProjectAdmin, "scope": projectScope, "revoked": true,
+		"role": workbenchWorkspaceAdmin, "scope": projectScope, "revoked": true,
 	})
 	auth(404, "GET", draftPath, nil)
 	auth(200, "GET", beta+"/drafts", nil)
@@ -249,7 +250,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	if restored.Revision != 4 || restored.RestoredFromRevision != 2 || restored.PreviousRevision != 3 {
 		t.Fatalf("wrong assignment restore: %+v", restored)
 	}
-	key := f.key("alpha", RoleProject, "qa").Token
+	key := f.key("alpha", "qa").Token
 	const worker = "fixture-release-worker"
 	workerKey := f.node(worker, "self_managed", "alpha")
 	taskID := f.submit(key, taskInput("before-revoke"))

@@ -131,7 +131,7 @@ func previewResourceProblem(err error, field string) (AgentResourceProblem, bool
 }
 
 func previewAgentResources(op *operation) (reply, error) {
-	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
+	target, err := op.releaseTarget(workbenchPublish)
 	if err != nil {
 		return reply{}, err
 	}
@@ -211,7 +211,7 @@ func previewAgentResources(op *operation) (reply, error) {
 	if assignmentResourceSettings(&next).PlatformSkillRefs != nil {
 		out.PlatformSkillSelection = "explicit"
 	}
-	p, err := op.project(target.ProjectID)
+	p, err := op.project(target.WorkspaceID, target.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}

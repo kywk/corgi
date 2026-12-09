@@ -71,7 +71,7 @@ func (g *Gateway) workbenchRehearsalRoutes() {
 func (g *Gateway) workbenchRehearsalEndpoint(action string, handle endpoint) http.HandlerFunc {
 	return routeHandler(func(r *http.Request) (reply, error) {
 		// Keep even opportunistic task/lease maintenance outside this transaction.
-		return g.executeOperation(r, workbenchWorkspaceAdmin, action, handle, true, workbenchWorkspaceRoute(workbenchEvaluate, workbenchWorkspaceAdmin))
+		return g.executeOperation(r, workbenchEvaluate, action, handle, true)
 	})
 }
 

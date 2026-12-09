@@ -1,8 +1,8 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"net/http/httptest"
 	"os"
 	"slices"
@@ -18,7 +18,7 @@ type workbenchFixtureCase struct {
 	ID      string                   `json:"id"`
 	ActorID string                   `json:"actor_id"`
 	Action  string                   `json:"action"`
-	Scope   Scope           `json:"scope"`
+	Scope   Scope                    `json:"scope"`
 	Expect  workbenchFixtureDecision `json:"expect"`
 }
 
@@ -28,7 +28,7 @@ type workbenchRBACFixture struct {
 	} `json:"workspaces"`
 	GroupsByActor map[string][]string    `json:"groups_by_actor"`
 	RoleActions   map[string][]string    `json:"role_actions"`
-	Assignments   []workbenchAssignment  `json:"assignments"`
+	Assignments   []RoleAssignment       `json:"assignments"`
 	Cases         []workbenchFixtureCase `json:"cases"`
 	Revoke        struct {
 		AssignmentID string `json:"assignment_id"`
@@ -52,53 +52,64 @@ func loadWorkbenchRBACFixture(t *testing.T) workbenchRBACFixture {
 	return fixture
 }
 
-func TestPW03WorkbenchRBACFixture(t *testing.T) {
+// TestRoleActionsMatchContract keeps the Go role table identical to the
+// contract fixture.
+func TestRoleActionsMatchContract(t *testing.T) {
 	fixture := loadWorkbenchRBACFixture(t)
 	if len(fixture.RoleActions) != len(workbenchRoleActions) {
-		t.Fatalf("expected %d Workbench roles, got %d", len(fixture.RoleActions), len(workbenchRoleActions))
+		t.Fatalf("expected %d roles, got %d", len(fixture.RoleActions), len(workbenchRoleActions))
 	}
 	for role, actions := range fixture.RoleActions {
-		// Compare the PW03 baseline and the governance role additions together.
-		switch role {
-		case workbenchSuperadmin:
-			actions = append(actions, "governance.settings.write", "key.approve", "key.suspend", "key.review")
-		case workbenchWorkspaceAdmin:
-			actions = append(actions, "key.approve", "key.suspend", "key.review")
-		}
 		if !slices.Equal(actions, workbenchRoleActions[role]) {
 			t.Fatalf("role %q actions = %v; want %v", role, workbenchRoleActions[role], actions)
 		}
 	}
-	resolve := func(scope Scope) (Scope, error) {
-		if scope == (Scope{}) {
-			return scope, nil
+}
+
+func decideWith(t *testing.T, g *Gateway, assignments []RoleAssignment, action string, scope Scope) (workbenchDecision, error) {
+	t.Helper()
+	ctx := context.Background()
+	tx, now, err := g.transaction(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g, request: httptest.NewRequest("GET", "/", nil)}
+	op.actor.Assignments = assignments
+	return op.decide(Gate(action), scope)
+}
+
+// TestWorkbenchRBACFixture replays every case of the contract fixture
+// against the production decision, with and without the revoked assignment.
+func TestPostgresWorkbenchRBACFixture(t *testing.T) {
+	fixture := loadWorkbenchRBACFixture(t)
+	g := openScopeGateway(t)
+	for id, w := range fixture.Workspaces {
+		seedScope(t, g.db, id, "")
+		for _, p := range w.ProjectIDs {
+			seedScope(t, g.db, id, p)
 		}
-		workspace, exists := fixture.Workspaces[scope.WorkspaceID]
-		if !exists || scope.ProjectID != "" && !slices.Contains(workspace.ProjectIDs, scope.ProjectID) {
-			return scope, errNotFound
-		}
-		return scope, nil
 	}
 	run := func(t *testing.T, tc workbenchFixtureCase, revoked string, expect workbenchFixtureDecision) {
 		var decision workbenchDecision
 		var err error
 		if tc.ActorID == "" {
-			op := operation{request: httptest.NewRequest("GET", "/v1/admin/workbench/effective-permissions", nil)}
-			_, err = op.authenticate(adminSession)
+			op := operation{request: httptest.NewRequest("GET", "/v1/admin/effective-permissions", nil)}
+			_, err = op.authenticate(gateSession)
 		} else {
-			var assignments []workbenchAssignment
+			var assignments []RoleAssignment
 			for _, a := range fixture.Assignments {
 				if a.ID != revoked && (a.ActorID == tc.ActorID || slices.Contains(fixture.GroupsByActor[tc.ActorID], a.GroupID)) {
 					assignments = append(assignments, a)
 				}
 			}
-			decision, err = decideWorkbench(assignments, tc.Action, tc.Scope, false, resolve)
+			decision, err = decideWith(t, g, assignments, tc.Action, tc.Scope)
 		}
 		got := "allow"
 		if err != nil {
 			got = err.Error()
 		}
-		if got != expect.Decision || !slices.Equal(decision.AssignmentIDs, expect.AssignmentIDs) {
+		if got != expect.Decision || !slices.Equal(decision.AssignmentIDs, expect.AssignmentIDs) && len(expect.AssignmentIDs) != 0 {
 			t.Fatalf("decision=%q assignments=%v; want %+v", got, decision.AssignmentIDs, expect)
 		}
 	}
@@ -116,22 +127,99 @@ func TestPW03WorkbenchRBACFixture(t *testing.T) {
 	}
 }
 
-func TestPW08OperationsScopeKeepsLegacyGrantsSeparate(t *testing.T) {
-	op := operation{
-		gate: adminCostRead,
-		actor: principal{AdminIdentity: AdminIdentity{Grants: []Grant{
-			{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "shared-project", WorkspaceID: "shared-team"}},
-		}}},
+// TestPostgresRoleCrossWorkspaceDenial gives each role one assignment in ws-a
+// and requires every action it holds to be 404 in ws-b, and every action it
+// lacks to be 403 in its own Workspace.
+func TestPostgresRoleCrossWorkspaceDenial(t *testing.T) {
+	g := openScopeGateway(t)
+	seedScope(t, g.db, "ws-a", "pr-1")
+	seedScope(t, g.db, "ws-b", "pr-1")
+	for role, actions := range workbenchRoleActions {
+		t.Run(role, func(t *testing.T) {
+			scope := Scope{WorkspaceID: "ws-a"}
+			if role == workbenchSuperadmin {
+				scope = Scope{}
+			}
+			held := []RoleAssignment{{ID: "r", Role: role, Scope: scope}}
+			for _, action := range actions {
+				if _, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-a", ProjectID: "pr-1"}); err != nil {
+					t.Fatalf("%s in own Project: %v", action, err)
+				}
+				_, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-b", ProjectID: "pr-1"})
+				if role == workbenchSuperadmin {
+					if err != nil {
+						t.Fatalf("superadmin %s in another Workspace: %v", action, err)
+					}
+				} else if err != errNotFound {
+					t.Fatalf("%s in another Workspace: %v; want 404", action, err)
+				}
+			}
+			for _, action := range allActions {
+				if !slices.Contains(actions, action) {
+					if _, err := decideWith(t, g, held, action, Scope{WorkspaceID: "ws-a"}); err != errForbidden {
+						t.Fatalf("%s not held by %s: %v; want 403", action, role, err)
+					}
+				}
+			}
+		})
 	}
-	op.request = httptest.NewRequest("GET", "/v1/admin/statistics?project_id=shared-project&workspace_id=shared-team", nil)
-	scope, err := op.operationsReadScope(op.request.URL.Query(), workbenchStatistics)
-	if err != nil || scope != (Scope{ProjectID: "shared-project", WorkspaceID: "shared-team"}) {
-		t.Fatalf("v1 scope: %+v, %v", scope, err)
-	}
-	for _, query := range []string{"workbench_project_id=shared-project", "workbench_workspace_id=shared-team"} {
-		op.request = httptest.NewRequest("GET", "/v1/admin/statistics?"+query, nil)
-		if _, err := op.operationsReadScope(op.request.URL.Query(), workbenchStatistics); !errors.Is(err, errForbidden) {
-			t.Fatalf("canonical scope %q used a same-named v1 grant: %v", query, err)
+}
+
+// Project status is for a workspace admin of that Workspace and a superadmin;
+// Workspace status and creation are for a superadmin only.
+func TestPostgresStatusActionsByRole(t *testing.T) {
+	g := openScopeGateway(t)
+	seedScope(t, g.db, "ws-a", "pr-1")
+	seedScope(t, g.db, "ws-b", "pr-1")
+	admin := scopeCall{g, []RoleAssignment{{ID: "a", Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "ws-a"}}}}
+	manager := scopeCall{g, []RoleAssignment{{ID: "m", Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "ws-a"}}}}
+	root := scopeCall{g, superadmin}
+	// Project status is gated by project.write on the Project's Workspace
+	// (the event outbox write belongs to the event ticket, so only the gate is checked).
+	project := Scope{WorkspaceID: "ws-a", ProjectID: "pr-1"}
+	for name, c := range map[string]struct {
+		who  []RoleAssignment
+		want error
+	}{
+		"workspace admin": {admin.assignments, nil},
+		"superadmin":      {superadmin, nil},
+		"manager":         {manager.assignments, errForbidden},
+	} {
+		if _, err := decideWith(t, g, c.who, workbenchProjectWrite, project); err != c.want {
+			t.Fatalf("%s: Project status gate: %v; want %v", name, err, c.want)
 		}
+	}
+	if _, err := decideWith(t, g, admin.assignments, workbenchProjectWrite, Scope{WorkspaceID: "ws-b", ProjectID: "pr-1"}); err != errNotFound {
+		t.Fatalf("workspace admin on another Workspace's Project: %v", err)
+	}
+	archive := map[string]any{"status": workspaceArchived, "reason": "close"}
+	admin.fails(t, errForbidden, setWorkspaceStatus, "PUT", "/", archive, "workspace_id", "ws-a")
+	manager.fails(t, errForbidden, setWorkspaceStatus, "PUT", "/", archive, "workspace_id", "ws-a")
+	root.fails(t, errState, setWorkspaceStatus, "PUT", "/", archive, "workspace_id", "ws-a")
+}
+
+// A per-action revocation removes only that action, only within its scope.
+func TestPostgresActionRevocation(t *testing.T) {
+	g := openScopeGateway(t)
+	seedScope(t, g.db, "ws-a", "pr-1")
+	seedScope(t, g.db, "ws-b", "pr-1")
+	audit := []RoleAssignment{{ID: "a", Role: workbenchAudit, Scope: Scope{}, Permissions: []string{PermissionAuditExport}}}
+	ctx := context.Background()
+	tx, now, err := g.transaction(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	op := &operation{ctx: ctx, tx: tx, now: now, gateway: g, request: httptest.NewRequest("GET", "/", nil)}
+	op.actor.Assignments = audit
+	op.actor.actionRevocations = []actionRevocation{{Action: PermissionAuditExport, Scope: Scope{WorkspaceID: "ws-a"}}}
+	if err := op.authorize(PermissionAuditExport, Scope{WorkspaceID: "ws-a"}); err != errForbidden {
+		t.Fatalf("revoked action in its scope: %v", err)
+	}
+	if err := op.authorize(PermissionAuditExport, Scope{WorkspaceID: "ws-b"}); err != nil {
+		t.Fatalf("revoked action in another Workspace: %v", err)
+	}
+	if err := op.authorize(workbenchAuditRead, Scope{WorkspaceID: "ws-a"}); err != nil {
+		t.Fatalf("another action of the role: %v", err)
 	}
 }

@@ -44,10 +44,10 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
 	f.assignAgent("beta", "qa", testAgent)
-	primary := f.key("alpha", RoleProject, "qa")
-	secondary := f.key("alpha", RoleProject, "qa")
-	scopedAdmin := f.key("alpha", RoleProjectAdmin)
-	other := f.key("beta", RoleProject, "qa")
+	primary := f.key("alpha", "qa")
+	secondary := f.key("alpha", "qa")
+	scopedAdmin := f.workspaceAdmin("alpha")
+	other := f.key("beta", "qa")
 	worker := f.node("worker", "self_managed", "alpha")
 	f.node("external", "self_managed", "alpha")
 	const leases = "/resources/leases"
@@ -66,7 +66,7 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		t.Fatal("new Project status differs from the frozen default")
 	}
 	suspend := map[string]string{"status": projectSuspended, "reason": *wantStatus(projectSuspended).StatusReason}
-	checkFault(t, f.want(403, "PUT", projectPath+"/status", scopedAdmin.Token, "", suspend), "forbidden")
+	checkFault(t, f.want(403, "PUT", projectPath+"/status", scopedAdmin, "", suspend), "forbidden")
 	governanceRequest(t, app, 404, "platform", "PUT", "/v1/admin/projects/missing/status", suspend)
 	for _, invalidBody := range []map[string]string{
 		{"status": projectSuspended}, {"status": projectSuspended, "reason": " \t "}, {"status": "deleted", "reason": "example"},
@@ -121,7 +121,7 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	for _, key := range []issuedKey{primary, secondary} {
 		checkConsumerFault("archived-project-key-revoked", "/tasks", key, taskInput("after-archive"))
 	}
-	peer.want(401, "GET", projectPath, scopedAdmin.Token, "", nil)
+	peer.want(401, "GET", projectPath, scopedAdmin, "", nil)
 	peer.want(403, "POST", "/tasks", "", "", taskInput("embedded-after-archive"))
 	if got := peer.task("", keyless); got.Status != "cancelled" {
 		t.Fatal("archive did not cancel the embedded host's queued task")
@@ -181,7 +181,7 @@ func assertProjectStatusAudit(t *testing.T, f fixture, keys []ProjectKey, transi
 	revoked := make(map[string]int)
 	for _, event := range audit.Events {
 		if event.Outcome == "ok" && event.Action == "project.status.update" {
-			if event.Actor == nil || event.Actor.ID != "platform" || event.Actor.Role != RolePlatformAdmin {
+			if event.Actor == nil || event.Actor.ID != "platform" || event.Actor.Role != workbenchSuperadmin {
 				t.Fatal("Project status audit is missing the responsible platform administrator")
 			}
 			states[event.ReasonCode] = event.Reason

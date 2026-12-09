@@ -206,7 +206,7 @@ func (op *operation) validateAssignmentResources(before, next *WorkspaceAgentAss
 	if next == nil {
 		return nil
 	}
-	p, err := op.project(next.ProjectID)
+	p, err := op.project(next.WorkspaceID, next.ProjectID)
 	if err != nil {
 		return err
 	}

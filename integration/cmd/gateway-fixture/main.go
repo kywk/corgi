@@ -79,8 +79,8 @@ func fixtureAdminIdentity(r *http.Request) (gateway.AdminIdentity, error) {
 	switch actor {
 	case "pt-fixture-author", "pt-fixture-reviewer":
 		return gateway.AdminIdentity{
-			Actor:  gateway.Actor{Kind: "human", ID: actor},
-			Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}},
+			Actor:       gateway.Actor{Kind: "human", ID: actor},
+			Assignments: []gateway.RoleAssignment{{ID: actor, Role: "superadmin"}},
 		}, nil
 	default:
 		return gateway.AdminIdentity{}, nil

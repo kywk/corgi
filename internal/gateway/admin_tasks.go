@@ -256,7 +256,7 @@ func (views adminTaskViews) taskView(op *operation, t adminTaskRow) (adminTask, 
 	}
 	view := views[t.ProjectID]
 	if view == nil {
-		project, err := op.project(t.ProjectID)
+		project, err := op.project(t.WorkspaceID, t.ProjectID)
 		if err != nil {
 			return adminTask{}, err
 		}

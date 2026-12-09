@@ -23,22 +23,22 @@ func ga8Gateway(t *testing.T, heartbeat time.Duration) (fixture, *Gateway, *even
 	clock := newEventTestClock()
 	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-Fixture-Actor")
-		var grant Grant
+		var grant RoleAssignment
 		switch id {
 		case "requester":
-			grant = Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}
 		case "approver":
-			grant.Role = RolePlatformAdmin
+			grant.Role = workbenchSuperadmin
 		case "scoped":
-			grant = Grant{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}
+			grant = RoleAssignment{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "alpha"}}
 		case "other":
-			grant = Grant{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "beta"}}
+			grant = RoleAssignment{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "beta"}}
 		case "audit":
-			grant.Role = RoleAuditor
+			grant.Role = workbenchAudit
 		default:
 			return AdminIdentity{}, nil
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{grant}}, nil
 	}}, clock.now)
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
@@ -223,7 +223,7 @@ func TestPostgresKeyRequestProjectAdminCredential(t *testing.T) {
 	const keys = "/v1/admin/projects/alpha/keys"
 	issueAdmin := func(name string) issuedKey {
 		t.Helper()
-		return unpack[issuedKey](t, post(201, testAdmin, keys, map[string]any{"name": name, "role": RoleProjectAdmin}))
+		return unpack[issuedKey](t, post(201, testAdmin, keys, map[string]any{"name": name, "role": workbenchWorkspaceAdmin}))
 	}
 	applicant, peer := issueAdmin("Applicant"), issueAdmin("Peer")
 	pending := unpack[keyRequest](t, post(201, applicant.Token, keyRequestBase, requestBody(keyRequestFixture(t)[0], "qa")))
@@ -244,7 +244,7 @@ func TestPostgresKeyRequestProjectAdminCredential(t *testing.T) {
 	governanceRequest(t, app, 200, "approver", http.MethodPost, authority+"/resume", reason)
 
 	issued := unpack[issuedKey](t, post(201, applicant.Token, path+"/issue", nil))
-	if !validProjectKeyV2(issued.Token) || issued.Key.Role != RoleProject || issued.Key.Environment == nil ||
+	if !validProjectKeyV2(issued.Token) || issued.Key.Environment == nil ||
 		*issued.Key.Environment != keyEnvironmentProd || !slices.Equal(issued.Key.WorkspaceIDs, []string{"qa"}) {
 		t.Fatal("the Project admin applicant did not receive a Key with the approved scope")
 	}
@@ -321,13 +321,8 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	f.base = origin
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ga8-qa'),('ga8-ops');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('ga8-qa-project','ga8-qa'),('ga8-ops-project','ga8-ops');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by) VALUES
-			('alpha','qa','ga8-qa-project','ga8-qa','fixture','validation'),
-			('alpha','ops','ga8-ops-project','ga8-ops','fixture','validation');`); err != nil {
-		t.Fatal("prepare GA8 scope mappings")
-	}
+	seedScope(t, app.db, "ga8-qa", "ga8-qa-project")
+	seedScope(t, app.db, "ga8-ops", "ga8-ops-project")
 	assign := func(workspace string) {
 		t.Helper()
 		f.want(201, http.MethodPut, "/admin/workbench/role-assignments/"+workspace, testAdmin, "", map[string]any{

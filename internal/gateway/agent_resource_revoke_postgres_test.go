@@ -9,12 +9,12 @@ import (
 )
 
 func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		"root": {{Role: RolePlatformAdmin}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		"root": {{Role: workbenchSuperadmin}},
 	}))
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	consumer := f.key("alpha", "qa").Token
 
 	path, ref := publishTestAgentResource(f, platformAgentResourcesPath, "harness", "Use a short answer.")
 	const agent = "revoke-resource-agent"

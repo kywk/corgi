@@ -65,9 +65,9 @@ func (g *Gateway) releaseRoutes() {
 	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions/{revision}", workbenchPublish, "", getLinkedCatalogRevision)
 }
 
-func (op *operation) releaseTarget(roles ...string) (ReleaseTarget, error) {
+func (op *operation) releaseTarget(gate Gate) (ReleaseTarget, error) {
 	if op.workbenchPathScope().ProjectID != "" {
-		return op.workbenchReleaseTarget(roles...)
+		return op.workbenchReleaseTarget()
 	}
 	target := ReleaseTarget{
 		Scope:   Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")},
@@ -76,7 +76,7 @@ func (op *operation) releaseTarget(roles ...string) (ReleaseTarget, error) {
 	if !target.Scope.valid() || !validID(target.AgentID) {
 		return target, invalid("Invalid release target")
 	}
-	if err := op.authorize(target.Scope, roles...); err != nil {
+	if err := op.authorize(gate, target.Scope); err != nil {
 		return target, err
 	}
 	if target.ProjectID != "" {
@@ -236,9 +236,9 @@ func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 
 func (op *operation) releaseHistoryTarget() (ReleaseTarget, error) {
 	if op.request.PathValue("project_id") == "" && op.workbenchPathScope().ProjectID == "" {
-		return op.releaseTarget(workbenchSuperadmin, workbenchAudit)
+		return op.releaseTarget(workbenchPublish + " or " + workbenchAuditRead)
 	}
-	return op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin, workbenchAudit)
+	return op.releaseTarget(workbenchPublish + " or " + workbenchAuditRead)
 }
 
 func (op *operation) releaseHistoryWhere(target ReleaseTarget, linked bool, args *[]any) string {

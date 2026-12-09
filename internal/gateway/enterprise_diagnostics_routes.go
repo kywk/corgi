@@ -107,10 +107,10 @@ func createAuditExport(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Scope          *Scope          `json:"scope"`
-		WorkbenchScope *Scope `json:"workbench_scope"`
-		Query          eventFilters    `json:"query"`
-		Snapshot       bool            `json:"snapshot"`
+		Scope          *Scope       `json:"scope"`
+		WorkbenchScope *Scope       `json:"workbench_scope"`
+		Query          eventFilters `json:"query"`
+		Snapshot       bool         `json:"snapshot"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err

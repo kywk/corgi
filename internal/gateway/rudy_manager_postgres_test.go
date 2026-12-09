@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -189,7 +188,7 @@ func TestPostgresRudyChatManagerTransport(t *testing.T) {
 			f.want(200, "PUT", grant, testAdmin, "", map[string]bool{"enabled": true})
 			limit := int64(rudyChatCallLimit)
 			question := rudyChatRequest{Question: "如何確認模型連線？", HardLimitTokens: &limit,
-				Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}}
+				Scope: Scope{WorkspaceID: "pr-notes"}}
 			turn := unpack[rudyChatTurn](t, post(turns, "manager-turn", question))
 			again := unpack[rudyChatTurn](t, chatWant(f.fixture, admin, 200, "POST", turns, "manager-turn", question))
 			if turn.Status != "answered" || turn.Answer != chatFixtureAnswer || len(turn.Attempts) != 1 ||
@@ -235,12 +234,7 @@ func TestPostgresRudySandboxManagerTransport(t *testing.T) {
 			s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
 				"expected_version": 1, "policy": policy, "limits": policy,
 			})
-			if _, err := BackfillWorkbenchScopes(context.Background(), s.g.db, []WorkbenchScopeMapping{{
-				LegacyScope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "sandbox", WorkspaceID: "ws-sandbox"},
-				Source: "fixture", ConfirmedBy: "test",
-			}}, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			seedScope(t, s.g.db, "ws-sandbox", "sandbox")
 			const alias = "/admin/projects/alpha/models/manager-assist"
 			s.want(200, "PUT", alias, testAdmin, "", map[string]any{"name": "Fixture Manager alias", "enabled": true,
 				"provider_model": ProviderModelRef{ProviderID: rudyManagerID, ModelID: "fixture-model"}})

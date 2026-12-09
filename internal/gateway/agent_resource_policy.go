@@ -158,7 +158,7 @@ func (op *operation) agentResourcePolicyReadGrant() (RoleAssignment, error) {
 			scopeError = errNotFound
 			continue
 		}
-		revoked, err := op.agentResourcePolicyGrantRevoked(op.actor.Actor.ID, grant.Role)
+		revoked, err := op.actorRevoked(op.actor.Actor.ID, []string{workbenchAuditRead, workbenchAssign}, Scope{})
 		if err != nil {
 			return RoleAssignment{}, err
 		}

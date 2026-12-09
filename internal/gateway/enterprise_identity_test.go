@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -26,100 +25,6 @@ func openEnterprise(t *testing.T, cfg Config, admin AdminConfig) *Gateway {
 	return g
 }
 
-func TestPostgresEnterpriseAdminRouteMatrix(t *testing.T) {
-	f := postgresFixture(t)
-	p := basicPolicy("qa")
-	f.project("notes-project", p, p)
-	g := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		role := Role(r.Header.Get("X-Test-Admin-Role"))
-		if role == "" {
-			return AdminIdentity{}, nil
-		}
-		scope := Scope{ProjectID: "notes-project"}
-		if role == RolePlatformAdmin {
-			scope = Scope{}
-		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "matrix-user"}, Grants: []Grant{{Role: role, Scope: scope}}}, nil
-	}})
-	s := httptest.NewServer(g)
-	t.Cleanup(s.Close)
-	f.base = s.URL
-
-	var fixture struct {
-		Routes []struct {
-			V1Role string   `json:"v1_role"`
-			Roles  []Role   `json:"enterprise_roles"`
-			Paths  []string `json:"routes"`
-		} `json:"admin_routes"`
-	}
-	data, err := os.ReadFile("../../contracts/fixtures/enterprise-e0/identity.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if len(fixture.Routes) == 0 {
-		t.Fatal("E0 admin baseline is empty")
-	}
-	paths := strings.NewReplacer("{project_id}", "notes-project", "{workspace_id}", "qa",
-		"{id}", "missing", "{agent_id}", "missing", "{node_id}", "missing",
-		"{pool_id}", "missing", "{key_id}", "missing", "{model_id}", "missing")
-	for _, group := range fixture.Routes {
-		for _, pattern := range group.Paths {
-			t.Run(pattern, func(t *testing.T) {
-				method, route, _ := strings.Cut(paths.Replace(pattern), " ")
-				if group.V1Role == "bootstrap" {
-					checkFault(t, f.want(401, method, strings.TrimPrefix(route, "/v1"), "", "",
-						map[string]string{"admin_token": "invalid"}), "unauthenticated")
-					return
-				}
-				anonymous, err := f.exchangeAt(method, route, "", "", nil, func(r *http.Request) {
-					r.Header.Del("X-Test-Host-Session")
-				})
-				if err != nil || anonymous.code != 401 {
-					t.Fatalf("anonymous got %d %s (%v)", anonymous.code, anonymous.body, err)
-				}
-				checkFault(t, anonymous, "unauthenticated")
-				for _, role := range adminRoles {
-					result, err := f.exchangeAt(method, route, "", "", nil, func(r *http.Request) {
-						r.Header.Set("X-Test-Admin-Role", string(role))
-					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if slices.Contains(group.Roles, role) {
-						if result.code == 401 || result.code == 403 || result.code >= 500 {
-							t.Errorf("%s denied by route %d %s", role, result.code, result.body)
-						}
-					} else {
-						if result.code != 403 {
-							t.Errorf("%s got %d %s, want forbidden", role, result.code, result.body)
-						}
-					}
-				}
-			})
-		}
-	}
-}
-
-// The E3 export handler will use this gate and scope filter before applying its cursor.
-// This fixture exercises the production authorization and SQL predicate at HTTP boundaries.
-func mountExportAuthorizationFixture(g *Gateway) {
-	g.route("GET /v1/admin/_fixture/audit/export", adminAuditExport, "", func(op *operation) (reply, error) {
-		scope, err := op.queryScope()
-		if err != nil {
-			return reply{}, err
-		}
-		args := []any{scope.ProjectID, scope.WorkspaceID}
-		allowed := op.scopeFilter("e.project_id", "e.workspace_id", &args)
-		var count int
-		err = op.row(`SELECT count(*) FROM gateway_audit e WHERE ($1='' OR e.project_id=$1)
-			AND ($2='' OR e.workspace_id=$2) AND `+allowed, args...).Scan(&count)
-		return respond(200, map[string]int{"count": count}), err
-	})
-}
-
 func TestPostgresEnterpriseEmergency(t *testing.T) {
 	f := postgresFixture(t)
 	extra, emergency := "fixture-overlap-admin", "fixture-mira-emergency"
@@ -132,9 +37,9 @@ func TestPostgresEnterpriseEmergency(t *testing.T) {
 	f.base = server.URL
 
 	for _, token := range []string{testAdmin, extra} {
-		f.want(200, "GET", "/admin/projects", token, "", nil)
+		f.want(200, "GET", "/admin/workspaces", token, "", nil)
 	}
-	checkFault(t, f.want(401, "GET", "/admin/projects", emergency, "", nil), "unauthenticated")
+	checkFault(t, f.want(401, "GET", "/admin/workspaces", emergency, "", nil), "unauthenticated")
 	client := enterpriseBrowserClient(t)
 	sessionURL := server.URL + "/v1/admin/session"
 	_, wire := enterpriseRequest(t, client, "POST", sessionURL, map[string]string{"admin_token": emergency}, 400)
@@ -170,14 +75,14 @@ func TestPostgresEnterpriseEmergency(t *testing.T) {
 			f.want(204, "DELETE", path+"/"+item.ID, extra, "", nil)
 		}
 	}
-	checkFault(t, f.want(401, "GET", "/admin/projects", testAdmin, "", nil), "unauthenticated")
-	f.want(200, "GET", "/admin/projects", extra, "", nil)
+	checkFault(t, f.want(401, "GET", "/admin/workspaces", testAdmin, "", nil), "unauthenticated")
+	f.want(200, "GET", "/admin/workspaces", extra, "", nil)
 	f.want(204, "DELETE", path+"/"+emergencyID, extra, "", nil)
 	enterpriseRequest(t, client, "GET", sessionURL, nil, 401)
 	if _, err := g.db.Exec("UPDATE gateway_bootstrap_credentials SET expires_at=clock_timestamp() WHERE token_hash=$1", tokenHash(extra)); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, f.want(401, "GET", "/admin/projects", extra, "", nil), "unauthenticated")
+	checkFault(t, f.want(401, "GET", "/admin/workspaces", extra, "", nil), "unauthenticated")
 }
 
 func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
@@ -190,11 +95,11 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 		if r.Header.Get("X-Test-Admin-Role") != "actor" {
 			return AdminIdentity{}, nil
 		}
-		identity := AdminIdentity{Actor: Actor{Kind: "human", ID: "host-actor"}, Grants: []Grant{
-			{Role: RoleOperator, Scope: Scope{WorkspaceID: "qa", ProjectID: "beta"}},
+		identity := AdminIdentity{Actor: Actor{Kind: "human", ID: "host-actor"}, Assignments: []RoleAssignment{
+			{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "beta"}},
 		}}
 		if !revoked.Load() {
-			identity.Grants = append(identity.Grants, Grant{Role: RoleProjectAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}})
+			identity.Assignments = append(identity.Assignments, RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}})
 		}
 		return identity, nil
 	}})
@@ -210,16 +115,15 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 			t.Fatalf("%s %s got %d %s (%v), want %d", method, path, out.code, out.body, err, status)
 		}
 	}
-	body := map[string]any{"name": "Scoped QA", "enabled": true}
-	request(200, "PUT", "/admin/projects/alpha/workspaces/qa", body)
-	request(404, "PUT", "/admin/projects/alpha/workspaces/staging", body)
-	request(404, "PUT", "/admin/projects/beta/workspaces/qa", body)
-	request(404, "GET", "/admin/projects/alpha/keys", nil)
-	request(404, "GET", "/admin/projects/alpha", nil)
-	request(200, "GET", "/admin/projects/beta/workspaces?view=menu", nil)
+	body := map[string]any{"name": "Scoped"}
+	request(200, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
+	request(404, "PATCH", "/admin/workspaces/alpha/projects/missing", body)
+	request(404, "PATCH", "/admin/workspaces/beta/projects/qa", body)
+	request(403, "GET", "/admin/workspaces/beta", nil)
+	request(200, "GET", "/admin/workspaces/alpha", nil)
+	request(403, "PATCH", "/admin/workspaces/alpha", body)
 	revoked.Store(true)
-	request(403, "PUT", "/admin/projects/alpha/workspaces/qa", body)
-	request(200, "GET", "/admin/projects/beta/workspaces", nil)
+	request(404, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
 }
 
 func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
@@ -227,7 +131,7 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	p := basicPolicy("qa")
 	f.project("alpha", p, p)
 	f.project("beta", p, p)
-	oldKey := f.key("alpha", RoleProject, "qa")
+	oldKey := f.key("alpha", "qa")
 	keyPath := "/admin/projects/alpha/keys/" + oldKey.Key.ID
 	f.backfillKeyForRotation(keyPath)
 	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
@@ -311,7 +215,7 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	f.addAgent(testAgent, "work", routeGateway, 1, "records.read")
 	f.assignAgent("alpha", "qa", testAgent)
 	token := f.node("model-node", "managed", "alpha")
-	f.submit(f.key("alpha", RoleProject, "qa").Token, taskInput("node-rotate-in-flight"))
+	f.submit(f.key("alpha", "qa").Token, taskInput("node-rotate-in-flight"))
 	attempt := f.claim(200, "model-node", token, "rotation-claim")
 	path := "/nodes/model-node/attempts/" + attempt.AttemptID + "/model"
 	call := modelCall{Version: attempt.LeaseVersion, RequestID: "rotation-model",

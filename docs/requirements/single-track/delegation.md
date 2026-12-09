@@ -33,6 +33,20 @@
 | 範圍解析入口（`op.project(ws, p)` 與消費端身分的範圍） | 04 | 05–12 |
 | `op.emit` 與事件主體範圍欄位 | 12 | 05、07 |
 
+### 範圍解析入口（04，`internal/gateway/scopes.go`）
+
+| 簽名 | 用途 |
+| --- | --- |
+| `op.project(ws, p string) (Project, error)` | 以完整範圍載入 Project；不存在回 `errNotFound`。不做授權。 |
+| `op.authorizeScope(action, ws, p string) error` | 以工作台動作授權並確認範圍存在。動作缺失回 403；範圍不存在、`p` 缺 `ws`、或指派未涵蓋回 404。`ws`、`p` 皆空代表平台層。 |
+| `op.authorizedProject(action, ws, p string) (Project, error)` | `authorizeScope` 後載入 Project。 |
+| `op.pathProject(action string) (Project, error)` | 同上，範圍取自路由路徑值 `workspace_id`、`project_id`；並填入稽核事件的範圍。 |
+| `op.requireExistingScope(Scope) error`、`op.resolveScope(workbenchScope)` | 只確認範圍存在。 |
+| `op.visibleWorkspaces(action)`、`op.scopeFilterSQL(action, column, &args)` | 清單依動作過濾 Workspace。 |
+| `workbenchConsumerScope(WorkbenchConsumerIdentity)` | 暫存：以 Key 驗證消費端範圍。05、06 改為 Key 自帶的 `(workspace_id, project_id)` 後刪除。 |
+
+所有業務表的 `workspace_id`、`project_id` 欄位一律是 Workspace 與 Project 本身；Go 的 `Scope{ProjectID, WorkspaceID}` 與 `workbenchScope` 同義。新路由以 `g.route(pattern, adminSession, action, handler)` 註冊並在 handler 內呼叫上列入口授權。
+
 ## 基線 schema 分區
 
 | 分區 | 主責 | 主要表 |
@@ -44,7 +58,7 @@
 | `models` | 07 | `gateway_workbench_provider*`、`gateway_provider_credentials`、`gateway_model_*`、`gateway_task_charges`、`gateway_cost_alert_period_events` |
 | `agents` | 08 | `gateway_company_agents`、`gateway_project_agents`、`gateway_release_*`、`gateway_evaluation_*`、`gateway_workbench_rehearsal_*` |
 | `agent_resources` | 09 | `gateway_agent_resource*`、`gateway_task_agent_resource_pins` |
-| `nodes` | 10 | `gateway_nodes`、`gateway_node_credentials`、`gateway_node_sessions`、`gateway_resource_pools` |
+| `nodes` | 10 | `gateway_nodes`、`gateway_node_projects`、`gateway_node_credentials`、`gateway_node_sessions`、`gateway_resource_pools` |
 | `rudy` | 11 | `gateway_rudy_*` |
 | `audit_events` | 12 | `gateway_audit*`、`gateway_event_*` |
 

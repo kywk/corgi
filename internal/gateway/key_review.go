@@ -36,7 +36,7 @@ type keyReviewAttestation struct {
 }
 
 func (g *Gateway) keyReviewRoutes() {
-	g.route("GET /v1/admin/key-reviews", workbenchAuditRead + " or " + workbenchKeyReview, "", listKeyReviews)
+	g.route("GET /v1/admin/key-reviews", workbenchAuditRead+" or "+workbenchKeyReview, "", listKeyReviews)
 	g.route("POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest", workbenchKeyReview, auditKeyReview, attestKeyReview)
 }
 

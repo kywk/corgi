@@ -232,7 +232,7 @@ func TestPostgresRudyChat(t *testing.T) {
 		t.Fatalf("support answer changed target evidence: %+v", currentTarget)
 	}
 
-	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, HardLimitTokens: &limit,
+	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "pr-notes"}, HardLimitTokens: &limit,
 		Question: "這個 Attempt 為何失敗？", Context: rudyChatContext{Page: "tasks", TaskID: "rudy-task", AttemptID: f.attempt}}
 	type result struct {
 		wire wireResponse

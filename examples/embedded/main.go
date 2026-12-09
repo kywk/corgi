@@ -64,10 +64,10 @@ func run(ctx context.Context, dir, command, id, input string, fixture, mcp bool)
 	if err != nil {
 		return err
 	}
-	app, err := gateway.Open(ctx, gateway.Config{
+	app, err := gateway.OpenWithAdmin(ctx, gateway.Config{
 		DatabaseURL: dsn, EncryptionKey: local.EncryptionKey, Identity: hostIdentity,
 		HeartbeatInterval: time.Second, LeaseTTL: 5 * time.Second,
-	})
+	}, gateway.AdminConfig{Identity: hostAdminIdentity})
 	if err != nil {
 		return err
 	}

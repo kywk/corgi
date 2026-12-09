@@ -78,7 +78,7 @@ func (op *operation) projectResourcePolicyAccess() (Project, RoleAssignment, err
 			continue
 		}
 		if op.namedReleaseActor() {
-			revoked, err := op.projectResourcePolicyGrantRevoked(op.actor.Actor.ID, grant)
+			revoked, err := op.actorRevoked(op.actor.Actor.ID, agentResourceManagerGate.actions(), grant.Scope)
 			if err != nil {
 				return p, RoleAssignment{}, err
 			}
@@ -92,14 +92,6 @@ func (op *operation) projectResourcePolicyAccess() (Project, RoleAssignment, err
 		return p, grant, nil
 	}
 	return p, RoleAssignment{}, errForbidden
-}
-
-func (op *operation) projectResourcePolicyGrantRevoked(actorID string, grant RoleAssignment) (bool, error) {
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations WHERE actor_id=$1
-		AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission='')`,
-		actorID, grant.Role, grant.Scope.ProjectID, grant.Scope.WorkspaceID).Scan(&revoked)
-	return revoked, err
 }
 
 type projectResourceScopedActor struct {

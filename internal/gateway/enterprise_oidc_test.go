@@ -242,6 +242,24 @@ type oidcTestGateway struct {
 	fixture  fixture
 }
 
+// seedGroupAssignments stores role assignments for OIDC groups, as an
+// operator would with PUT /v1/admin/role-assignments/{id}, so a test can sign
+// in as a group member without first going through that route.
+func seedGroupAssignments(t *testing.T, g *Gateway, grants map[string][]RoleAssignment) {
+	t.Helper()
+	for group, assignments := range grants {
+		for i, a := range assignments {
+			_, err := g.db.Exec(`INSERT INTO gateway_role_assignments
+				(id,role,issuer,group_id,workspace_id,audit_export,key_leak_report) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+				fmt.Sprintf("grp-%s-%d", group, i+1), a.Role, g.oidc.issuer, group, a.Scope.WorkspaceID,
+				slices.Contains(a.Permissions, PermissionAuditExport), slices.Contains(a.Permissions, PermissionKeyLeakReport))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func enterpriseOIDCGateway(t *testing.T, f fixture, prefix string) oidcTestGateway {
 	t.Helper()
 	mux := http.NewServeMux()
@@ -251,13 +269,12 @@ func enterpriseOIDCGateway(t *testing.T, f fixture, prefix string) oidcTestGatew
 	provider := newEnterpriseOIDCProvider(t, origin+prefix+oidcCallbackPath)
 	g := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
 		Issuer: provider.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: provider.callback,
-		GroupGrants: map[string][]Grant{
-			"notes-qa":   {{Role: RoleOperator, Scope: Scope{WorkspaceID: "qa", ProjectID: "notes-project"}}},
-			"notes-demo": {{Role: RoleOperator, Scope: Scope{WorkspaceID: "demo", ProjectID: "notes-project"}}},
-			"audit-qa":   {{Role: RoleAuditor, Scope: Scope{WorkspaceID: "qa", ProjectID: "notes-project"}, Permissions: []string{PermissionAuditExport}}},
-		},
 	}})
-	mountExportAuthorizationFixture(g)
+	seedGroupAssignments(t, g, map[string][]RoleAssignment{
+		"notes-qa":   {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "notes-project"}}},
+		"notes-demo": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "notes-project"}}},
+		"audit-qa":   {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "notes-project"}, Permissions: []string{PermissionAuditExport}}},
+	})
 	mux.Handle(prefix+"/v1/", http.StripPrefix(prefix, g))
 	mux.HandleFunc("GET "+prefix+"/{$}", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -298,8 +315,8 @@ func signInTestOIDC(t *testing.T, client *http.Client, base, prefix string) admi
 	}
 	_, wire := enterpriseRequest(t, client, "GET", base+"/v1/admin/session", nil, 200)
 	result := unpack[adminSessionView](t, wire)
-	if result.Role != RoleOperator || result.Actor.Kind != "human" || !strings.HasPrefix(result.Actor.ID, "actor-oidc-") ||
-		len(result.Grants) != 3 {
+	if result.Actor.Role != workbenchWorkspaceManager || result.Actor.Kind != "human" || !strings.HasPrefix(result.Actor.ID, "actor-oidc-") ||
+		len(result.Assignments) != 3 {
 		t.Fatalf("unexpected oidc actor: %+v", result)
 	}
 	return result
@@ -365,63 +382,26 @@ func TestPostgresEnterpriseOIDCScope(t *testing.T) {
 	records := basicPolicy("qa")
 	f.project("notes-project", notes, notes)
 	f.project("records-project", records, records)
-	for _, project := range []string{"notes-project", "records-project"} {
-		f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/qa", testAdmin, "",
-			map[string]any{"name": "QA", "enabled": true})
-	}
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
-	f.assignAgent("notes-project", "qa", testAgent)
-	f.assignAgent("notes-project", "staging", testAgent)
-	f.assignAgent("records-project", "qa", testAgent)
-	notesKey := f.key("notes-project", RoleProject, "qa", "staging").Token
-	recordsKey := f.key("records-project", RoleProject, "qa").Token
-	notesTask := f.submit(notesKey, taskInput("scoped-notes"))
-	otherTask := f.submit(recordsKey, taskInput("scoped-records"))
-	input := taskInput("scoped-staging")
-	input.WorkspaceID = "staging"
-	stagingTask := f.submit(notesKey, input)
 
-	f.config.Identity = func(r *http.Request) (Identity, error) {
-		if r.Header.Get("X-Fixture-Identity") != "legacy-admin" {
-			return Identity{}, nil
-		}
-		return Identity{Role: RoleProjectAdmin, ProjectID: "records-project", UserID: "verified-embedded"}, nil
-	}
 	test := enterpriseOIDCGateway(t, f, "/corgi")
 	f = test.fixture
 	base := f.base + "/v1/admin"
 	signIn := enterpriseBrowserClient(t)
 	identity := signInTestOIDC(t, signIn, f.base, "/corgi")
 
-	_, wire := enterpriseRequest(t, signIn, "GET", base+"/projects?view=menu", nil, 200)
-	projectMenu := unpack[map[string][]map[string]string](t, wire)["projects"]
-	if len(projectMenu) != 1 || len(projectMenu[0]) != 2 || projectMenu[0]["id"] != "notes-project" {
-		t.Fatalf("leaked project menu fields: %s", wire.body)
+	// The session lists only the Workspaces and Projects its assignments cover.
+	if len(identity.Workspaces) != 1 || identity.Workspaces[0].ID != "notes-project" ||
+		!slices.Equal(identity.Workspaces[0].ProjectIDs, []string{"demo", "qa", "staging"}) {
+		t.Fatalf("session Workspaces: %+v", identity.Workspaces)
 	}
-	_, wire = enterpriseRequest(t, signIn, "GET", base+"/projects/notes-project/workspaces", nil, 200)
-	workspaceMenu := unpack[map[string][]map[string]string](t, wire)["workspaces"]
-	if len(workspaceMenu) != 2 || workspaceMenu[1]["id"] != "qa" || workspaceMenu[1]["name"] != "QA" ||
-		len(workspaceMenu[1]) != 3 || workspaceMenu[1]["project_id"] != "notes-project" {
-		t.Fatalf("leaked workspace menu fields: %s", wire.body)
+	_, wire := enterpriseRequest(t, signIn, "GET", base+"/workspaces", nil, 200)
+	if list := unpack[map[string][]WorkspaceRecord](t, wire)["workspaces"]; len(list) != 1 || list[0].ID != "notes-project" {
+		t.Fatalf("leaked Workspace list: %s", wire.body)
 	}
-	enterpriseRequest(t, signIn, "GET", base+"/projects/records-project/workspaces", nil, 404)
-	enterpriseRequest(t, signIn, "PUT", base+"/projects/notes-project/policy", map[string]any{}, 403)
-	enterpriseRequest(t, signIn, "GET", base+"/projects/notes-project", nil, 403)
-	enterpriseRequest(t, signIn, "GET", base+"/nodes", nil, 403)
-	_, wire = enterpriseRequest(t, signIn, "GET", base+"/tasks?limit=1", nil, 200)
-	page := unpack[adminTaskPage](t, wire)
-	if len(page.Tasks) != 1 || page.Tasks[0].ID != notesTask || page.Tasks[0].UserID != "" || page.NextCursor != "" {
-		t.Fatalf("tasks leaked across the project/workspace boundary: %s", wire.body)
-	}
-	_, missing := enterpriseRequest(t, signIn, "GET", base+"/tasks/missing", nil, 404)
-	for _, id := range []string{otherTask, stagingTask} {
-		_, denied := enterpriseRequest(t, signIn, "GET", base+"/tasks/"+id, nil, 404)
-		if !bytes.Equal(denied.body, missing.body) {
-			t.Fatalf("not_found differs for an inaccessible task: %s", denied.body)
-		}
-	}
-	enterpriseRequest(t, signIn, "GET", base+"/tasks?project_id=records-project&workspace_id=qa", nil, 404)
-	enterpriseRequest(t, signIn, "GET", base+"/tasks?workspace_id=qa", nil, 400)
+	// Another Workspace is 404; an action no assignment holds is 403.
+	enterpriseRequest(t, signIn, "GET", base+"/workspaces/records-project", nil, 404)
+	enterpriseRequest(t, signIn, "GET", base+"/workspaces/records-project/projects/qa", nil, 404)
+	enterpriseRequest(t, signIn, "PATCH", base+"/workspaces/notes-project", map[string]any{"name": "x"}, 403)
 
 	_, wire = enterpriseRequest(t, signIn, "GET", base+"/audit?limit=200", nil, 200)
 	events := unpack[map[string][]AuditEvent](t, wire)["events"]
@@ -429,36 +409,35 @@ func TestPostgresEnterpriseOIDCScope(t *testing.T) {
 		t.Fatal("no scoped audit events")
 	}
 	for _, event := range events {
-		if event.ProjectID != "notes-project" || event.WorkspaceID != "qa" {
+		if event.WorkspaceID != "notes-project" {
 			t.Fatalf("audit leaked another scope: %+v", event)
 		}
 	}
-	export := base + "/_fixture/audit/export?project_id=notes-project&workspace_id=qa"
-	_, wire = enterpriseRequest(t, signIn, "GET", export, nil, 200)
-	if count := unpack[map[string]int](t, wire)["count"]; count != len(events) {
-		t.Fatalf("scoped audit count: %d (want %d)", count, len(events))
+	enterpriseRequest(t, signIn, "GET", base+"/audit?workspace_id=records-project", nil, 404)
+
+	permission := func(status int, action, workspace string) {
+		t.Helper()
+		enterpriseRequest(t, signIn, "GET", base+"/effective-permissions?action="+action+"&workspace_id="+workspace, nil, status)
 	}
-	enterpriseRequest(t, signIn, "GET", base+"/_fixture/audit/export?project_id=records-project&workspace_id=qa", nil, 404)
+	permission(200, PermissionAuditExport, "notes-project")
+	permission(404, PermissionAuditExport, "records-project")
+	permission(403, workbenchKeyIssue, "notes-project")
+
+	// A per-action revocation removes one action and leaves the rest of the role.
 	revoke := "/admin/actors/" + identity.Actor.ID + "/grant-revocations"
-	scope := Scope{WorkspaceID: "qa", ProjectID: "notes-project"}
+	scope := Scope{WorkspaceID: "notes-project"}
 	f.want(204, "PUT", revoke, testAdmin, "", map[string]any{
-		"role": RoleAuditor, "scope": scope, "revoked": true, "permission": PermissionAuditExport,
+		"permission": PermissionAuditExport, "scope": scope, "revoked": true, "reason": "fixture",
 	})
-	enterpriseRequest(t, signIn, "GET", export, nil, 403)
-	enterpriseRequest(t, signIn, "GET", base+"/audit?project_id=notes-project&workspace_id=qa", nil, 200)
-	f.want(204, "PUT", revoke, testAdmin, "", map[string]any{"role": RoleOperator, "scope": scope, "revoked": true})
-	enterpriseRequest(t, signIn, "GET", base+"/tasks/"+notesTask, nil, 404)
+	permission(403, PermissionAuditExport, "notes-project")
+	enterpriseRequest(t, signIn, "GET", base+"/audit?workspace_id=notes-project", nil, 200)
+	f.want(204, "PUT", revoke, testAdmin, "", map[string]any{
+		"permission": PermissionAuditExport, "scope": scope, "revoked": false, "reason": "fixture",
+	})
+	permission(200, PermissionAuditExport, "notes-project")
+
 	f.want(204, "DELETE", "/admin/actors/"+identity.Actor.ID+"/sessions", testAdmin, "", nil)
 	enterpriseRequest(t, signIn, "GET", base+"/session", nil, 401)
-
-	legacy := func(r *http.Request) { r.Header.Set("X-Fixture-Identity", "legacy-admin") }
-	response, err := f.exchange("GET", "/admin/session", "", "", nil, legacy)
-	if err != nil || response.code != 200 {
-		t.Fatalf("legacy embedded admin session: %d %s %v", response.code, response.body, err)
-	}
-	if got := unpack[adminSessionView](t, response).Actor; got.ID != "verified-embedded" || got.Kind != "human" {
-		t.Fatalf("legacy embedded admin actor: %+v", got)
-	}
 }
 
 func TestPostgresEnterpriseOIDCBrowser(t *testing.T) {

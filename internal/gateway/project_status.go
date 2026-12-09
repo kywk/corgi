@@ -4,8 +4,6 @@ import (
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 const (
@@ -65,11 +63,12 @@ func setProjectStatus(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid Project status")
 	}
 
-	p, err := op.project(op.request.PathValue("project_id"))
+	// A workspace admin of the Project's Workspace and a superadmin may
+	// suspend, archive or reactivate it.
+	p, err := op.pathProject(workbenchProjectWrite)
 	if err != nil {
 		return reply{}, err
 	}
-	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
 	if p.Status == projectArchived {
 		return reply{}, errState
 	}
@@ -78,8 +77,8 @@ func setProjectStatus(op *operation) (reply, error) {
 		return respond(http.StatusOK, p), nil
 	}
 
-	p, err = scanProject(op.row(`UPDATE gateway_projects SET status=$2,status_reason=$3,status_changed_at=$4
-		WHERE id=$1 RETURNING `+projectFields, p.ID, body.Status, body.Reason, op.now))
+	p, err = scanProject(op.row(`UPDATE gateway_projects SET status=$3,status_reason=$4,status_changed_at=$5
+		WHERE workspace_id=$1 AND id=$2 RETURNING `+projectFields, p.WorkspaceID, p.ID, body.Status, body.Reason, op.now))
 	if err != nil {
 		return reply{}, err
 	}
@@ -98,14 +97,14 @@ func setProjectStatus(op *operation) (reply, error) {
 }
 
 func (op *operation) archiveProject(p Project) error {
-	rows, err := op.rows(`SELECT id,COALESCE(lineage_id,id),workspace_ids FROM gateway_keys
-		WHERE project_id=$1 AND revoked_at IS NULL ORDER BY id`, p.ID)
+	rows, err := op.rows(`SELECT id,COALESCE(lineage_id,id) FROM gateway_keys
+		WHERE workspace_id=$1 AND project_id=$2 AND revoked_at IS NULL ORDER BY id`, p.WorkspaceID, p.ID)
 	if err != nil {
 		return err
 	}
 	keys, err := collect(rows, func(row scanner) (ProjectKey, error) {
 		key := ProjectKey{ProjectID: p.ID}
-		err := row.Scan(&key.ID, &key.LineageID, pq.Array(&key.WorkspaceIDs))
+		err := row.Scan(&key.ID, &key.LineageID)
 		return key, err
 	})
 	if err != nil {

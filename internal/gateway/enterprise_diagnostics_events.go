@@ -46,7 +46,7 @@ type telemetryEvent struct {
 
 type enterpriseEvent struct {
 	telemetryEvent
-	WorkbenchScope       *Scope       `json:"workbench_scope,omitempty"`
+	WorkbenchScope       *Scope                `json:"workbench_scope,omitempty"`
 	Actor                *eventActor           `json:"actor,omitempty"`
 	CredentialID         string                `json:"credential_id,omitempty"`
 	ModelRoute           string                `json:"model_route,omitempty"`

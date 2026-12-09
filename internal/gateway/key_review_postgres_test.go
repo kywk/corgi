@@ -63,14 +63,13 @@ func sweepReviewsTogether(t *testing.T, apps ...*Gateway) {
 func TestPostgresGA12KeyReviews(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
 	peer, second := startConsumerLineageFixture(f, AdminConfig{Identity: func(*http.Request) (AdminIdentity, error) {
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Grants: []Grant{{
-			Role: RoleAuditor, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Permissions: []string{PermissionAuditExport},
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Assignments: []RoleAssignment{{
+			Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}, Permissions: []string{PermissionAuditExport},
 		}}}, nil
 	}}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	legacy := f.key("alpha", RoleProject, "qa")
-	prod := f.key("alpha", RoleProject, "qa")
-	nonProd := f.key("alpha", RoleProject, "qa")
-	f.key("alpha", RoleProjectAdmin)
+	legacy := f.key("alpha", "qa")
+	prod := f.key("alpha", "qa")
+	nonProd := f.key("alpha", "qa")
 	metadata := loadKeyGovernanceFixture(t)
 	defaults := metadata.Settings
 	rotationRequest(f, 200, "PATCH", rotationKeysPath+"/"+prod.Key.ID, testAdmin, metadata.Backfill.Prod)
@@ -273,16 +272,10 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	qa := f.key("alpha", RoleProject, "qa").Key.ID
-	multi := f.key("alpha", RoleProject, "qa", "ops").Key.ID
-	other := f.key("beta", RoleProject, "qa").Key.ID
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('review-team');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('review-qa','review-team');
-		INSERT INTO gateway_workbench_scope_mappings
-		(legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ('alpha','qa','review-qa','review-team','fixture','validation')`); err != nil {
-		t.Fatal("seed review Workspace mapping")
-	}
+	qa := f.key("alpha", "qa").Key.ID
+	multi := f.key("alpha", "qa", "ops").Key.ID
+	other := f.key("beta", "qa").Key.ID
+	seedScope(t, app.db, "review-team", "review-qa")
 	sweepReviewsTogether(t, app)
 	reviews := make(map[string]keyReview)
 	for _, review := range readKeyReviews(f, "") {
@@ -324,7 +317,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	}
 	checkFault(t, request(manager, 400, "POST", reviewAttestationPath(reviews[qa]), keyReviewAttestation{"keep", " "}), "invalid_request")
 	request(manager, 200, "POST", reviewAttestationPath(reviews[qa]), attest)
-	legacyAdmin := f.key("alpha", RoleProjectAdmin)
-	rotationRequest(f, 200, "GET", keyReviewsPath+"?project_id=alpha", legacyAdmin.Token, nil)
-	checkFault(t, rotationRequest(f, 403, "POST", reviewAttestationPath(reviews[multi]), legacyAdmin.Token, attest), "forbidden")
+	legacyAdmin := f.workspaceAdmin("alpha")
+	rotationRequest(f, 200, "GET", keyReviewsPath+"?project_id=alpha", legacyAdmin, nil)
+	checkFault(t, rotationRequest(f, 403, "POST", reviewAttestationPath(reviews[multi]), legacyAdmin, attest), "forbidden")
 }

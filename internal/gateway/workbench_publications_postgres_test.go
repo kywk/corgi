@@ -17,11 +17,7 @@ func pw07PublicationPath(scope Scope) string {
 
 func pw07Map(t *testing.T, f fixture, legacy, scope Scope) {
 	t.Helper()
-	if _, err := BackfillWorkbenchScopes(context.Background(), f.releaseDB(), []WorkbenchScopeMapping{{
-		LegacyScope: legacy, Scope: scope, Source: "fixture/pw07", ConfirmedBy: "fixture-owner",
-	}}, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	seedScope(t, f.releaseDB(), scope.WorkspaceID, scope.ProjectID)
 }
 
 func pw07Publish(t *testing.T, f fixture, d ReleaseDraft, path, author, reviewer string) ReleaseRevision {
@@ -62,7 +58,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	if bytes.Contains(visible.body, []byte("Synthetic group-harness")) || !bytes.Contains(visible.body, []byte("workbench_group_private")) {
 		t.Fatalf("effective preview includes content or omits source: %s", visible.body)
 	}
-	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID)
+	key := f.key(legacy.ProjectID, legacy.WorkspaceID)
 	var pinnedAt time.Time
 	const pinnedTask = "pw07-group-task"
 	err := app.evaluationTx(ctx, func(op *operation) error {

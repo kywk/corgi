@@ -122,6 +122,10 @@ func (op *operation) decide(gate Gate, scope Scope) (workbenchDecision, error) {
 		return decision, err
 	}
 	decision.Scope = resolved
+	if op.revokedAction(actions, resolved) {
+		// A per-action revocation takes the action away from the actor in this scope.
+		return decision, errForbidden
+	}
 	covering := op.assignmentsFor(actions, resolved)
 	if len(covering) == 0 {
 		return decision, errNotFound
