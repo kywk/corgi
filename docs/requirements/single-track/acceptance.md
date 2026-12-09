@@ -85,6 +85,7 @@
 | Rudy 測試的舊模型登錄 fixture（t07 回報） | 改用 Provider 模型 | 11 |
 | `examples/embedded` 舊 Project 模型路徑、`provider_driver.py` 舊路徑（t07 回報） | 改寫 | 14、15 |
 | Key 複核與租約 sweep 殘留 `workspace_ids` 查詢（t07 回報） | 清除 | 05 |
+| A2A 可見範圍（t06 提問） | Agent 設定只約束 SendMessage 的建立目標；讀取與操作採所有者範圍，不限建立管道 | 06 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
