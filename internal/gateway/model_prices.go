@@ -42,10 +42,10 @@ func scanModelPrice(row scanner) (*modelPrice, error) {
 	return &p, err
 }
 
-func (op *operation) modelPrice(project, model string, version int64, route, routeKey string) (*modelPrice, error) {
+func (op *operation) modelPrice(providerID, modelID string, version int64, route, routeKey string) (*modelPrice, error) {
 	p, err := scanModelPrice(op.row(`SELECT `+modelPriceFields+` FROM gateway_model_prices
-		WHERE project_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND effective_at<=$6
-		ORDER BY effective_at DESC LIMIT 1`, project, model, version, route, routeKey, op.now))
+		WHERE provider_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND effective_at<=$6
+		ORDER BY effective_at DESC LIMIT 1`, providerID, modelID, version, route, routeKey, op.now))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -53,11 +53,14 @@ func (op *operation) modelPrice(project, model string, version int64, route, rou
 }
 
 func createModelPrice(op *operation) (reply, error) {
-	project, err := op.managedProject()
-	if err != nil {
+	if err := op.authorizeScope(workbenchModelPriceWrite, "", ""); err != nil {
 		return reply{}, err
 	}
+	providerID := op.request.PathValue("provider_id")
 	model := op.request.PathValue("model_id")
+	if !(ProviderModelRef{ProviderID: providerID, ModelID: model}).valid() {
+		return reply{}, errNotFound
+	}
 	var body struct {
 		ModelVersion  int64     `json:"model_version"`
 		Route         string    `json:"model_route"`
@@ -101,8 +104,9 @@ func createModelPrice(op *operation) (reply, error) {
 	}
 	var current, routeEnabled bool
 	var fallback []byte
-	err = op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_models WHERE project_id=$1 AND id=$2`,
-		project.ID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled, &fallback)
+	err := op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_provider_models
+		WHERE provider_id=$1 AND model_id=$2`,
+		providerID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled, &fallback)
 	if err != nil {
 		return reply{}, missing(err)
 	}
@@ -125,9 +129,9 @@ func createModelPrice(op *operation) (reply, error) {
 		return reply{}, invalid("Price requires the approved primary binding")
 	}
 	p.EffectiveAt = p.EffectiveAt.UTC().Truncate(time.Microsecond)
-	result, err := op.exec(`INSERT INTO gateway_model_prices (project_id,model_id,model_version,model_route,route_key,`+
+	result, err := op.exec(`INSERT INTO gateway_model_prices (provider_id,model_id,model_version,model_route,route_key,`+
 		modelPriceFields+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
-		project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version, p.EffectiveAt,
+		providerID, model, body.ModelVersion, body.Route, routeKey, p.Version, p.EffectiveAt,
 		p.Currency, p.InputRate, p.OutputRate, p.BindingDigest, p.InputTokens, p.OutputTokens, p.OutputField)
 	if err != nil {
 		return reply{}, err
@@ -138,8 +142,8 @@ func createModelPrice(op *operation) (reply, error) {
 	}
 	if created == 0 {
 		prior, err := scanModelPrice(op.row(`SELECT `+modelPriceFields+` FROM gateway_model_prices
-			WHERE project_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND version=$6`,
-			project.ID, model, body.ModelVersion, body.Route, routeKey, p.Version))
+			WHERE provider_id=$1 AND model_id=$2 AND model_version=$3 AND model_route=$4 AND route_key=$5 AND version=$6`,
+			providerID, model, body.ModelVersion, body.Route, routeKey, p.Version))
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (*prior != p) {
 			return reply{}, errConflict
 		}
@@ -147,7 +151,7 @@ func createModelPrice(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	op.event.ModelRoute = body.Route
+	op.event.ResourceID, op.event.ModelRoute = providerID+"/"+model, body.Route
 	body.EffectiveAt = p.EffectiveAt
 	return respond(http.StatusOK, body), nil
 }
@@ -197,16 +201,18 @@ func putCostBudget(op *operation) (reply, error) {
 	return respond(http.StatusOK, b), err
 }
 
-func (op *operation) hasHardCostBudget(project string) (bool, error) {
+func (op *operation) hasHardCostBudget(workspaceID, projectID string) (bool, error) {
 	var hard bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_cost_budgets WHERE project_id=$1 AND mode='hard')`, project).Scan(&hard)
+	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_cost_budgets WHERE workspace_id=$1 AND project_id=$2 AND mode='hard')`,
+		workspaceID, projectID).Scan(&hard)
 	return hard, err
 }
 
-func (op *operation) costBudgetFor(project, currency string) (costBudget, error) {
+func (op *operation) costBudgetFor(workspaceID, projectID, currency string) (costBudget, error) {
 	var b costBudget
-	err := op.row(`SELECT period,mode,warning_micros,limit_micros FROM gateway_cost_budgets WHERE project_id=$1 AND currency=$2`,
-		project, currency).Scan(&b.Period, &b.Mode, &b.Warning, &b.Limit)
+	err := op.row(`SELECT period,mode,warning_micros,limit_micros FROM gateway_cost_budgets
+		WHERE workspace_id=$1 AND project_id=$2 AND currency=$3`,
+		workspaceID, projectID, currency).Scan(&b.Period, &b.Mode, &b.Warning, &b.Limit)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, nil
 	}
@@ -215,29 +221,31 @@ func (op *operation) costBudgetFor(project, currency string) (costBudget, error)
 
 // amount is the additional reservation. Exposures use numeric aggregation
 // because shadow-mode totals are not bounded by any admission limit.
-func (op *operation) checkCostCapacity(project, currency string, b costBudget, at time.Time, amount int64) error {
+func (op *operation) checkCostCapacity(workspaceID, projectID, currency string, b costBudget, at time.Time, amount int64) error {
 	if b.Mode != "hard" {
 		return nil
 	}
 	start, end := b.window(at)
 	var fits bool
-	err := op.row(`SELECT COALESCE(sum(estimated_micros+held_micros),0)+$5::numeric <= $6::numeric
-		FROM gateway_cost_budget_exposure WHERE project_id=$1 AND currency=$2 AND reserved_at >= $3 AND reserved_at < $4`,
-		project, currency, start, end, amount, b.Limit).Scan(&fits)
+	err := op.row(`SELECT COALESCE(sum(estimated_micros+held_micros),0)+$6::numeric <= $7::numeric
+		FROM gateway_cost_budget_exposure WHERE workspace_id=$1 AND project_id=$2 AND currency=$3
+		AND reserved_at >= $4 AND reserved_at < $5`,
+		workspaceID, projectID, currency, start, end, amount, b.Limit).Scan(&fits)
 	if err == nil && !fits {
 		return errCostBudget
 	}
 	return err
 }
 
-func (op *operation) costPriceUsable(project, model string, version int64, route, routeKey string, price *modelPrice, hard bool) (costBudget, error) {
+func (op *operation) costPriceUsable(workspaceID, projectID, providerID, modelID string, version int64,
+	route, routeKey string, price *modelPrice, hard bool) (costBudget, error) {
 	if price == nil {
 		if hard {
 			return costBudget{}, errCostRoute
 		}
 		return costBudget{}, nil
 	}
-	b, err := op.costBudgetFor(project, price.Currency)
+	b, err := op.costBudgetFor(workspaceID, projectID, price.Currency)
 	if err != nil || !hard {
 		return b, err
 	}
@@ -245,33 +253,37 @@ func (op *operation) costPriceUsable(project, model string, version int64, route
 		return b, errCostRoute
 	}
 	var violation bool
-	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_ledger WHERE project_id=$1 AND model_id=$2 AND model_version=$3
+	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_ledger WHERE provider_id=$1 AND model_id=$2 AND model_version=$3
 		AND model_route=$4 AND route_key=$5 AND reason_code IN ('usage_out_of_bounds','usage_invalid'))
 		OR ($4='gateway' AND $5='primary' AND EXISTS (SELECT 1 FROM gateway_rudy_sandbox_runs r
-			JOIN gateway_rudy_sandbox_calls c ON c.run_id=r.id WHERE r.project_id=$1 AND r.model_id=$2 AND r.model_version=$3
+			JOIN gateway_rudy_sandbox_calls c ON c.run_id=r.id WHERE r.workspace_id=$6 AND r.project_id=$7
+			AND r.definition #>> '{model,provider_id}'=$1 AND r.model_id=$2 AND r.model_version=$3
 			AND c.reason_code IN ('usage_out_of_bounds','usage_invalid')))`,
-		project, model, version, route, routeKey).Scan(&violation)
+		providerID, modelID, version, route, routeKey, workspaceID, projectID).Scan(&violation)
 	if err == nil && violation {
 		return b, errCostRoute
 	}
 	return b, err
 }
 
-func (op *operation) costRouteEligible(project, model string, version int64, node Node, hard bool) (bool, error) {
+func (op *operation) costRouteEligible(workspaceID, projectID, providerID, modelID string, version int64, node Node, hard bool) (bool, error) {
+	if node.ModelRoute == routeNodeDirect && !node.modelAccounting {
+		return false, nil
+	}
 	if !hard {
 		return true, nil
 	}
-	if node.ModelRoute == routeExternal || node.ModelRoute == routeNodeDirect && !node.modelAccounting {
+	if node.ModelRoute == routeExternal {
 		return false, nil
 	}
-	if model == "" {
+	if modelID == "" {
 		return true, nil
 	}
-	price, err := op.modelPrice(project, model, version, node.ModelRoute, primaryModelRoute)
+	price, err := op.modelPrice(providerID, modelID, version, node.ModelRoute, primaryModelRoute)
 	if err != nil {
 		return false, err
 	}
-	_, err = op.costPriceUsable(project, model, version, node.ModelRoute, primaryModelRoute, price, hard)
+	_, err = op.costPriceUsable(workspaceID, projectID, providerID, modelID, version, node.ModelRoute, primaryModelRoute, price, hard)
 	if err == errCostRoute {
 		return false, nil
 	}

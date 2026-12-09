@@ -69,7 +69,7 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
 	EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
 	COALESCE(t.key_lineage_id,'')
-	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
+	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
 
 func scanTask(row scanner) (taskState, error) {
@@ -256,8 +256,13 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	if err := p.checkCreation(); err != nil {
 		return err
 	}
-	if err := op.requireLegacyProviderModel(p.ID, body.WorkspaceID, snapshot.ModelID); err != nil {
-		return err
+	var model schedulingModel
+	if snapshot.ModelID != "" {
+		var err error
+		model, err = op.findProviderModel(body.WorkspaceID, snapshot.ModelID, snapshot.ModelRoute)
+		if err != nil {
+			return err
+		}
 	}
 	storedSnapshot, err := json.Marshal(snapshot)
 	if err != nil {
@@ -273,6 +278,12 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
 	if err != nil {
 		return err
+	}
+	if model.enabled {
+		if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
+			id, model.providerID, model.modelID); err != nil {
+			return err
+		}
 	}
 	if err := op.checkTaskResourcePolicyByID(id); err != nil {
 		return err
@@ -521,20 +532,28 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
 			WHEN w.status<>'active' OR k.revoked_at IS NOT NULL
-				OR ((t.status<>'queued' OR NOT EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id)) AND (
+				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
-					OR (m.provider_id IS NOT NULL AND false)
+					OR (d.task_id IS NULL AND t.model_id<>'' AND NOT EXISTS (
+						SELECT 1 FROM gateway_provider_grants g
+						JOIN gateway_providers pr ON pr.id=g.provider_id
+						JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+						LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
+						WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled
+							AND m.provider_id=b.provider_id AND m.model_id=b.model_id AND m.enabled
+							AND ('node_direct'=ANY(m.routes) OR ('gateway'=ANY(m.routes) AND m.present
+								AND avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$1)))))
 					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
 						SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
-						WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
+						WHERE s.workspace_id=t.workspace_id AND s.project_id=t.project_id AND s.agent_id=t.agent_id
 							AND c.enabled AND c.deleted_at IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (
 				NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=n.id
 					AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 				OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR (n.model_route='external' AND (EXISTS (
-					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
+					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'
 					THEN a.agent_resource_policy_snapshot_digest IS NULL OR a.agent_resource_policy_snapshot_digest
@@ -544,22 +563,30 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
-				OR (t.model_id<>'' AND
-					(n.model_route<>a.model_route OR m.version IS DISTINCT FROM a.model_version
-					OR NOT m.enabled OR NOT (a.model_route=ANY(m.routes))
-					OR (a.model_route='gateway' AND m.credential IS NULL AND m.provider_id IS NULL)))) THEN 'policy_revoked'
+				OR (t.model_id<>'' AND (n.model_route<>a.model_route OR NOT EXISTS (
+					SELECT 1 FROM gateway_provider_grants g
+					JOIN gateway_providers pr ON pr.id=g.provider_id
+					JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+					LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
+					WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled AND m.enabled
+						AND m.version=a.model_version AND a.model_route=ANY(m.routes)
+						AND m.provider_id=COALESCE(da.provider_id,b.provider_id)
+						AND m.model_id=COALESCE(da.provider_model_id,b.model_id)
+						AND (a.model_route<>'gateway'
+							OR (m.present AND avail.provider_id IS NOT NULL
+								AND (avail.available_until IS NULL OR avail.available_until>$1))))))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t
 		JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
-		JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
+		JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 		JOIN gateway_workspaces w ON w.id=t.workspace_id
 		LEFT JOIN gateway_keys k ON k.id=t.key_id
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
-		LEFT JOIN (SELECT NULL::text AS project_id,NULL::text AS id,NULL::text AS provider_id,NULL::text AS provider_model_id,
-			NULL::bigint AS version,false AS enabled,ARRAY[]::text[] AS routes,NULL::text AS credential WHERE false) m
-			ON m.project_id=t.project_id AND m.id=t.model_id
+		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_workbench_dispatch_attempts da ON da.attempt_id=a.id
+		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (

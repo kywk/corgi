@@ -230,8 +230,8 @@ func (op *operation) checkFinishReplayScope(a attemptState, t taskState, v2 bool
 
 func (op *operation) deliveryWorkspaceEnabled(projectID, workspaceID string) (bool, error) {
 	var enabled bool
-	err := op.row(`SELECT w.enabled AND (p.policy->'workspace_ids' ? w.id)
-		FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
-		WHERE w.project_id=$1 AND w.id=$2`, projectID, workspaceID).Scan(&enabled)
+	err := op.row(`SELECT w.status='active'
+		FROM gateway_workspaces w JOIN gateway_projects p ON p.workspace_id=w.id
+		WHERE p.id=$1 AND w.id=$2`, projectID, workspaceID).Scan(&enabled)
 	return enabled, missing(err)
 }

@@ -546,7 +546,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"fixture-provider"` ||
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"assist"` ||
 			r.Header.Get("Authorization") != "Bearer "+providerKey {
 			t.Error("proxy did not set the configured model and credential")
 		}
@@ -558,13 +558,8 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"fixture"}}]}`)
 	}))
 	defer provider.Close()
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "model", "endpoint": provider.URL + "/v1/chat/completions", "model": "fixture-provider",
-		"enabled": true, "credential": providerKey,
-	}))
-	if !model.CredentialConfigured {
-		t.Fatal("model credential was not set")
-	}
+	model := ea5SetupOpenAIModel(t, f, "fixture-model", provider.URL+"/v1", providerKey, "assist", []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	f.claim(204, "external", self, "self-after-config")
 	f.claim(204, "node", node, "reclaim-required")
 	beatPath := "/nodes/node/heartbeat"

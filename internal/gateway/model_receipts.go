@@ -59,8 +59,8 @@ func (op *operation) checkModelBudget(a attemptState, workspaceID, projectID str
 	}
 	var activeUsage int64
 	if err := op.row(`SELECT COALESCE(sum(a.model_used),0) FROM gateway_attempts a
-		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.project_id=$1 AND a.reclaimed_at IS NULL`,
-		p.ID).Scan(&activeUsage); err != nil {
+		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL`,
+		p.WorkspaceID, p.ID).Scan(&activeUsage); err != nil {
 		return err
 	}
 	if activeUsage >= p.Policy.ModelRequestBudget-p.ModelRequestsUsed {
@@ -142,6 +142,9 @@ func reserveModelCall(op *operation) (reply, error) {
 	if !modelDigest.MatchString(body.SHA256) {
 		return reply{}, invalid("request_sha256 must be a lowercase SHA-256 digest")
 	}
+	if op.request.Header.Get(modelmeter.AccountingHeader) != "1" {
+		return reply{}, invalid("Direct model reservations require the accounting protocol")
+	}
 	a, t, err := op.modelAttempt(body.Version, body.RequestID, routeNodeDirect)
 	if err != nil {
 		return reply{}, err
@@ -153,24 +156,27 @@ func reserveModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	optedIn := op.request.Header.Get(modelmeter.AccountingHeader) == "1"
 	profile := op.request.Header.Get(modelmeter.FallbackHeader)
 	if (body.RouteAttempt != 0 || body.RouteKey != "") &&
-		(!optedIn || !modelmeter.SupportsProfile(profile, profile) || body.RouteKey == "") {
-		return reply{}, invalid("Route attempts require the model fallback and accounting protocol")
+		(!modelmeter.SupportsProfile(profile, profile) || body.RouteKey == "") {
+		return reply{}, invalid("Explicit route attempts require the model fallback protocol")
 	}
 	hash, _ := hex.DecodeString(body.SHA256)
+	ref, err := op.attemptProviderModel(a.ID)
+	if err != nil {
+		return reply{}, err
+	}
 	opts := modelReservationOptions{
-		requestHash: hash, nodeAccounting: optedIn, bindingDigest: op.request.Header.Get(modelmeter.BindingHeader),
+		ref: ref, requestHash: hash, bindingDigest: op.request.Header.Get(modelmeter.BindingHeader),
 	}
 	var policy *modelFallback
-	if optedIn && modelmeter.SupportsProfile(profile, profile) {
-		policy, err = op.directModelReservation(a, t, key, profile, body.RouteKey != "", &opts)
+	if modelmeter.SupportsProfile(profile, profile) {
+		policy, err = op.directModelReservation(a, key, profile, body.RouteKey != "", &opts)
 		if err != nil {
 			return reply{}, err
 		}
 	}
-	entry, created, err := op.reserveManagedModel(a, t, key, opts)
+	entry, _, err := op.reserveManagedModel(a, t, key, opts)
 	if err != nil {
 		return reply{}, err
 	}
@@ -178,32 +184,22 @@ func reserveModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	out := modelReserveReply{RequestID: body.RequestID, Status: receipt.status}
-	if optedIn && entry.State != "" {
-		out.Accounting, out.RouteAttempt, out.LedgerState = 1, key.Sequence, entry.State
-		out.setRoute(entry)
-		if out.RouteKey != "" && policy != nil {
-			out.NextRouteKeys = policy.nextKeys(routeNodeDirect, key.RouteKey)
-		}
-		if entry.Price != nil {
-			out.Limits = &entry.Price.Limits
-		}
+	out := modelReserveReply{RequestID: body.RequestID, Status: receipt.status,
+		Accounting: 1, RouteAttempt: key.Sequence, LedgerState: entry.State}
+	out.setRoute(entry)
+	if out.RouteKey != "" && policy != nil {
+		out.NextRouteKeys = policy.nextKeys(routeNodeDirect, key.RouteKey)
 	}
-	if created && !optedIn {
-		// The original endpoint grants dispatch during reserve. Once granted,
-		// an old node cannot tell Gateway that no bytes were sent.
-		if _, _, err := op.startManagedModel(a, t, key, hash); err != nil {
-			return reply{}, err
-		}
-		out.Dispatch, out.DispatchBefore = true, &a.ExpiresAt
+	if entry.Price != nil {
+		out.Limits = &entry.Price.Limits
 	}
 	op.event.Outcome = out.Status
 	return respond(200, out), nil
 }
 
-func (op *operation) directModelReservation(a attemptState, t taskState, key modelRouteAttempt, profile string,
+func (op *operation) directModelReservation(a attemptState, key modelRouteAttempt, profile string,
 	explicitRoute bool, opts *modelReservationOptions) (*modelFallback, error) {
-	policy, err := op.attemptFallback(a, t)
+	policy, err := op.attemptFallback(opts.ref, a)
 	if err != nil {
 		return nil, err
 	}
@@ -301,11 +297,8 @@ func settleModelCall(op *operation) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	modern := op.request.Header.Get(modelmeter.AccountingHeader) == "1" && body.RouteAttempt > 0
 	body.Failure = body.RouteFailure
-	if !body.modelObservation.valid() ||
-		!modern && (body.RouteAttempt != 0 || body.Status == modelNotSent ||
-			body.Usage.InputTokens != nil || body.Usage.OutputTokens != nil || body.Usage.Invalid || body.DispatchToken != "" || body.RouteKey != "") ||
+	if op.request.Header.Get(modelmeter.AccountingHeader) != "1" || body.RouteAttempt < 1 || !body.modelObservation.valid() ||
 		body.RouteFailure != "" && (body.RouteFailure != modelmeter.ProviderConnectFailed || body.RouteKey == "" || body.DispatchToken == "") {
 		return reply{}, invalid("Invalid model settlement")
 	}
@@ -317,35 +310,16 @@ func settleModelCall(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	receipt, err := op.modelReceipt(a.ID, body.RequestID)
+	entry, err := op.modelLedger(a.ID, key)
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	entry, err := op.modelLedger(a.ID, key)
-	switch {
-	case errors.Is(err, sql.ErrNoRows) && !modern:
-		switch receipt.status {
-		case modelReserved:
-			if err := op.updateManagedReceipt(a.ID, key, body.Status, nil); err != nil {
-				return reply{}, err
-			}
-		case body.Status:
-		default:
-			return reply{}, errConflict
-		}
-	case err != nil:
-		return reply{}, missing(err)
-	default:
-		if (entry.RouteDeadline != nil) != (body.RouteKey != "") {
-			return reply{}, errConflict
-		}
-		if !modern && receipt.status != modelReserved && receipt.status != body.Status {
-			return reply{}, errConflict
-		}
-		entry, err = op.reconcileRoutedModel(a, t, key, body.modelObservation, nil, body.DispatchToken, false)
-		if err != nil {
-			return reply{}, err
-		}
+	if (entry.RouteDeadline != nil) != (body.RouteKey != "") {
+		return reply{}, errConflict
+	}
+	entry, err = op.reconcileRoutedModel(a, t, key, body.modelObservation, nil, body.DispatchToken, false)
+	if err != nil {
+		return reply{}, err
 	}
 	op.event.Outcome = body.Status
 	out := map[string]any{"request_id": body.RequestID, "status": body.Status}

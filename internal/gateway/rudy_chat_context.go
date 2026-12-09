@@ -134,7 +134,7 @@ func (op *operation) rudyChatReferences(scope Scope, source rudyChatContext) (ru
 		return refs, err
 	case scope.WorkspaceID != "" && source.Page == "workbench":
 		var eligible bool
-		err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_workbench_eligible_models WHERE workspace_id=$1
+		err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_provider_eligible_models WHERE workspace_id=$1
 			AND (available_until IS NULL OR available_until>$2))`, scope.WorkspaceID, op.now).Scan(&eligible)
 		refs.HasEligibleModels = &eligible
 		return refs, err
@@ -193,9 +193,9 @@ func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatPr
 	p := rudyChatProviderEvidence{ProviderID: ref.ProviderID, ModelID: ref.ModelID}
 	err := op.row(`SELECT p.version,p.enabled,p.credential IS NOT NULL OR EXISTS (SELECT 1 FROM gateway_provider_credentials c
 		  WHERE c.provider_id=p.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>$3)),p.sync_status,
-		EXISTS (SELECT 1 FROM gateway_workbench_provider_availability a WHERE a.provider_id=p.id
+		EXISTS (SELECT 1 FROM gateway_provider_availability a WHERE a.provider_id=p.id
 		  AND (a.available_until IS NULL OR a.available_until>$3)),m.enabled,m.present
-		FROM gateway_workbench_providers p LEFT JOIN gateway_workbench_provider_models m ON p.id=m.provider_id AND m.model_id=$2
+		FROM gateway_providers p LEFT JOIN gateway_provider_models m ON p.id=m.provider_id AND m.model_id=$2
 		WHERE p.id=$1 AND ($2='' OR m.model_id IS NOT NULL)`, ref.ProviderID, ref.ModelID, op.now).
 		Scan(&p.Version, &p.Enabled, &p.CredentialConfigured, &p.SyncStatus, &p.Available, &p.ModelEnabled, &p.ModelPresent)
 	return &p, missing(err)

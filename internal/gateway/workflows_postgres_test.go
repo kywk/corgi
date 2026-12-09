@@ -428,11 +428,10 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)
 	}))
 	defer provider.Close()
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Fixture model", "model": "fixture", "enabled": true, "endpoint": provider.URL, "credential": "fixture-ea7-key",
-	}))
-	ea5Price(t, f, model, routeGateway, "TWD", "", 1, time.Now().UTC().Add(-time.Hour), "10", "10")
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "100")
+	model := ea5SetupOpenAIModel(t, f, "fixture-workflow", provider.URL, "fixture-ea7-key", "assist", []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
+	ea5Price(t, f, model, routeGateway, primaryModelRoute, "TWD", "", 1, time.Now().UTC().Add(-time.Hour), "10", "10", 5)
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "100")
 	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("success", "qa")))
 	path := "/workflow-runs/" + run.ID
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/1/dispatch", consumer, "alice", ea7Dispatch("summary", true)))
@@ -443,7 +442,7 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 				Request: json.RawMessage(`{"messages":[{"role":"user","content":"synthetic local input"}]}`)})
 	}
 	checkFault(t, call(409, summary, "blocked-summary-cost"), errCostBudget.Code)
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "150")
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "150")
 	call(200, summary, "summary-cost")
 	f.finish(200, "workflow-fixture-node", node, summary, "succeeded", "fixture:document-summary")
 	ea7Admin(f, 200, "POST", "/admin"+path+"/approval", "manager",
@@ -451,7 +450,7 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "alice", ea7Dispatch("draft", false)))
 	draft := ea7Claim(f, 200, node, "successful-draft", run.Steps[1].TaskID)
 	checkFault(t, call(409, draft, "blocked-draft-cost"), errCostBudget.Code)
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "180")
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "180")
 	call(200, draft, "draft-cost")
 	f.finish(200, "workflow-fixture-node", node, draft, "succeeded", "fixture:handoff-draft")
 	run = ea7Read(f, consumer, path)

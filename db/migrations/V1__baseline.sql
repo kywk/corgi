@@ -1271,6 +1271,12 @@ $$;
 
 -- section: models
 
+CREATE TABLE gateway_task_model_bindings (
+    task_id text PRIMARY KEY,
+    provider_id text NOT NULL,
+    model_id text NOT NULL
+);
+
 CREATE TABLE gateway_cost_alert_period_events (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
@@ -1288,6 +1294,7 @@ CREATE TABLE gateway_model_ledger (
     route_key text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
+    provider_id text NOT NULL,
     model_id text NOT NULL,
     model_version bigint NOT NULL,
     model_route text NOT NULL,
@@ -1340,6 +1347,7 @@ CREATE TABLE gateway_model_calls (
 CREATE TABLE gateway_model_circuits (
     workspace_id text NOT NULL,
     project_id text NOT NULL,
+    provider_id text NOT NULL,
     model_id text NOT NULL,
     model_version bigint NOT NULL,
     model_route text NOT NULL,
@@ -1352,8 +1360,7 @@ CREATE TABLE gateway_model_circuits (
 );
 
 CREATE TABLE gateway_model_prices (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
+    provider_id text NOT NULL,
     model_id text NOT NULL,
     model_version bigint NOT NULL,
     model_route text NOT NULL,
@@ -1456,7 +1463,7 @@ CREATE TABLE gateway_task_charges (
     CONSTRAINT gateway_task_charges_currency_check CHECK ((currency ~ '^[A-Z]{3}$'::text))
 );
 
-CREATE TABLE gateway_workbench_providers (
+CREATE TABLE gateway_providers (
     id text NOT NULL,
     kind text NOT NULL,
     name text NOT NULL,
@@ -1478,26 +1485,33 @@ CREATE TABLE gateway_workbench_providers (
     session_transport text,
     last_seen_at timestamp with time zone,
     session_epoch bigint,
-    CONSTRAINT gateway_workbench_providers_connection_mode_check CHECK ((connection_mode = ANY (ARRAY['inbound'::text, 'outbound'::text]))),
-    CONSTRAINT gateway_workbench_providers_kind_check CHECK ((kind = ANY (ARRAY['openai_compatible'::text, 'mcp_manager'::text]))),
-    CONSTRAINT gateway_workbench_providers_manager_revision_check CHECK ((manager_revision > 0)),
-    CONSTRAINT gateway_workbench_providers_session_epoch_check CHECK ((session_epoch > 0)),
-    CONSTRAINT gateway_workbench_providers_session_transport_check CHECK ((session_transport = ANY (ARRAY['websocket'::text, 'long_poll'::text]))),
-    CONSTRAINT gateway_workbench_providers_sync_status_check CHECK ((sync_status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))),
-    CONSTRAINT gateway_workbench_providers_version_check CHECK ((version > 0))
+    CONSTRAINT gateway_providers_connection_mode_check CHECK ((connection_mode = ANY (ARRAY['inbound'::text, 'outbound'::text]))),
+    CONSTRAINT gateway_providers_kind_check CHECK ((kind = ANY (ARRAY['openai_compatible'::text, 'mcp_manager'::text]))),
+    CONSTRAINT gateway_providers_manager_revision_check CHECK ((manager_revision > 0)),
+    CONSTRAINT gateway_providers_session_epoch_check CHECK ((session_epoch > 0)),
+    CONSTRAINT gateway_providers_session_transport_check CHECK ((session_transport = ANY (ARRAY['websocket'::text, 'long_poll'::text]))),
+    CONSTRAINT gateway_providers_sync_status_check CHECK ((sync_status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))),
+    CONSTRAINT gateway_providers_version_check CHECK ((version > 0))
 );
 
-CREATE TABLE gateway_workbench_provider_grants (
+CREATE TABLE gateway_provider_grants (
     workspace_id text NOT NULL,
     provider_id text NOT NULL,
     enabled boolean NOT NULL
 );
 
-CREATE TABLE gateway_workbench_provider_models (
+CREATE TABLE gateway_provider_models (
     provider_id text NOT NULL,
     model_id text NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
-    present boolean DEFAULT true NOT NULL
+    present boolean DEFAULT true NOT NULL,
+    version bigint DEFAULT 1 NOT NULL,
+    routes text[] DEFAULT ARRAY['gateway'::text] NOT NULL,
+    fallback jsonb,
+    fallback_version bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT gateway_provider_models_fallback_version_check CHECK ((((fallback IS NULL) AND (fallback_version = 0)) OR ((fallback IS NOT NULL) AND (fallback_version > 0)))),
+    CONSTRAINT gateway_provider_models_routes_check CHECK (((routes <> '{}'::text[]) AND (routes <@ ARRAY['gateway'::text, 'node_direct'::text]))),
+    CONSTRAINT gateway_provider_models_version_check CHECK ((version > 0))
 );
 
 ALTER TABLE ONLY gateway_cost_alert_period_events
@@ -1507,16 +1521,16 @@ ALTER TABLE ONLY gateway_model_calls
     ADD CONSTRAINT gateway_model_calls_pkey PRIMARY KEY (attempt_id, request_id);
 
 ALTER TABLE ONLY gateway_model_circuits
-    ADD CONSTRAINT gateway_model_circuits_pkey PRIMARY KEY (workspace_id, project_id, model_id, model_version, model_route, route_key, node_id);
+    ADD CONSTRAINT gateway_model_circuits_pkey PRIMARY KEY (workspace_id, project_id, provider_id, model_id, model_version, model_route, route_key, node_id);
 
 ALTER TABLE ONLY gateway_model_ledger
     ADD CONSTRAINT gateway_model_ledger_pkey PRIMARY KEY (attempt_id, request_id, route_attempt);
 
 ALTER TABLE ONLY gateway_model_prices
-    ADD CONSTRAINT gateway_model_prices_pkey PRIMARY KEY (workspace_id, project_id, model_id, model_route, route_key, version);
+    ADD CONSTRAINT gateway_model_prices_pkey PRIMARY KEY (provider_id, model_id, model_route, route_key, version);
 
 ALTER TABLE ONLY gateway_model_prices
-    ADD CONSTRAINT gateway_model_prices_project_id_model_id_model_version_mode_key UNIQUE (workspace_id, project_id, model_id, model_version, model_route, route_key, effective_at);
+    ADD CONSTRAINT gateway_model_prices_provider_model_version_effective_key UNIQUE (provider_id, model_id, model_version, model_route, route_key, effective_at);
 
 ALTER TABLE ONLY gateway_model_provider_calls
     ADD CONSTRAINT gateway_model_provider_calls_attempt_id_request_id_key UNIQUE (attempt_id, request_id);
@@ -1533,18 +1547,18 @@ ALTER TABLE ONLY gateway_provider_credentials
 ALTER TABLE ONLY gateway_task_charges
     ADD CONSTRAINT gateway_task_charges_pkey PRIMARY KEY (task_id);
 
-ALTER TABLE ONLY gateway_workbench_provider_grants
-    ADD CONSTRAINT gateway_workbench_provider_grants_pkey PRIMARY KEY (workspace_id, provider_id);
+ALTER TABLE ONLY gateway_provider_grants
+    ADD CONSTRAINT gateway_provider_grants_pkey PRIMARY KEY (workspace_id, provider_id);
 
-ALTER TABLE ONLY gateway_workbench_provider_models
-    ADD CONSTRAINT gateway_workbench_provider_models_pkey PRIMARY KEY (provider_id, model_id);
+ALTER TABLE ONLY gateway_provider_models
+    ADD CONSTRAINT gateway_provider_models_pkey PRIMARY KEY (provider_id, model_id);
 
-ALTER TABLE ONLY gateway_workbench_providers
-    ADD CONSTRAINT gateway_workbench_providers_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY gateway_providers
+    ADD CONSTRAINT gateway_providers_pkey PRIMARY KEY (id);
 
 CREATE INDEX gateway_model_ledger_alert_cost ON gateway_model_ledger USING btree (workspace_id, project_id, key_lineage_id, currency, reserved_at) WHERE ((key_lineage_id IS NOT NULL) AND (estimated_cost_micros IS NOT NULL));
 
-CREATE INDEX gateway_model_ledger_price_violations ON gateway_model_ledger USING btree (workspace_id, project_id, model_id, model_version, model_route, route_key) WHERE (reason_code = ANY (ARRAY['usage_out_of_bounds'::text, 'usage_invalid'::text]));
+CREATE INDEX gateway_model_ledger_price_violations ON gateway_model_ledger USING btree (provider_id, model_id, model_version, model_route, route_key) WHERE (reason_code = ANY (ARRAY['usage_out_of_bounds'::text, 'usage_invalid'::text]));
 
 CREATE INDEX gateway_model_ledger_project_period ON gateway_model_ledger USING btree (workspace_id, project_id, currency, reserved_at) WHERE ((currency IS NOT NULL) AND (state <> 'released'::text));
 
@@ -1658,7 +1672,8 @@ BEGIN
     )::text, 'UTF8'));
     INSERT INTO gateway_event_deliveries (subscription_id, event_id, next_attempt_at, queued_at)
     SELECT id, event_id, p_occurred_at, p_occurred_at FROM gateway_event_subscriptions
-    WHERE enabled AND p_type = ANY(event_types) AND (workspace_id IS NULL OR (workspace_id = p_workspace AND (project_id IS NULL OR project_id = p_project)));
+    WHERE enabled AND p_type = ANY(event_types)
+        AND (workspace_id IS NULL OR (workspace_id = p_workspace AND project_id = p_project));
 END;
 $$;
 
@@ -3141,8 +3156,20 @@ CREATE TRIGGER gateway_workbench_dispatch_payload_retention AFTER UPDATE OF payl
 
 -- section: models/links
 
+ALTER TABLE ONLY gateway_task_model_bindings
+    ADD CONSTRAINT gateway_task_model_bindings_task_id_fkey FOREIGN KEY (task_id) REFERENCES gateway_tasks(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_task_model_bindings
+    ADD CONSTRAINT gateway_task_model_bindings_provider_model_fkey FOREIGN KEY (provider_id, model_id) REFERENCES gateway_provider_models(provider_id, model_id);
+
 ALTER TABLE ONLY gateway_model_calls
     ADD CONSTRAINT gateway_model_calls_attempt_id_fkey FOREIGN KEY (attempt_id) REFERENCES gateway_attempts(id);
+
+ALTER TABLE ONLY gateway_model_circuits
+    ADD CONSTRAINT gateway_model_circuits_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+
+ALTER TABLE ONLY gateway_model_circuits
+    ADD CONSTRAINT gateway_model_circuits_provider_model_fkey FOREIGN KEY (provider_id, model_id) REFERENCES gateway_provider_models(provider_id, model_id);
 
 ALTER TABLE ONLY gateway_model_ledger
     ADD CONSTRAINT gateway_model_ledger_attempt_id_request_id_fkey FOREIGN KEY (attempt_id, request_id) REFERENCES gateway_model_calls(attempt_id, request_id);
@@ -3150,29 +3177,35 @@ ALTER TABLE ONLY gateway_model_ledger
 ALTER TABLE ONLY gateway_model_ledger
     ADD CONSTRAINT gateway_model_ledger_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
+ALTER TABLE ONLY gateway_model_ledger
+    ADD CONSTRAINT gateway_model_ledger_provider_model_fkey FOREIGN KEY (provider_id, model_id) REFERENCES gateway_provider_models(provider_id, model_id);
+
+ALTER TABLE ONLY gateway_model_prices
+    ADD CONSTRAINT gateway_model_prices_provider_model_fkey FOREIGN KEY (provider_id, model_id) REFERENCES gateway_provider_models(provider_id, model_id);
+
 ALTER TABLE ONLY gateway_model_provider_calls
-    ADD CONSTRAINT gateway_model_provider_calls_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_workbench_providers(id);
+    ADD CONSTRAINT gateway_model_provider_calls_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_providers(id);
 
 ALTER TABLE ONLY gateway_model_provider_sessions
     ADD CONSTRAINT gateway_model_provider_sessions_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES gateway_provider_credentials(credential_id);
 
 ALTER TABLE ONLY gateway_model_provider_sessions
-    ADD CONSTRAINT gateway_model_provider_sessions_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_workbench_providers(id);
+    ADD CONSTRAINT gateway_model_provider_sessions_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_providers(id);
 
 ALTER TABLE ONLY gateway_provider_credentials
-    ADD CONSTRAINT gateway_provider_credentials_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_workbench_providers(id);
+    ADD CONSTRAINT gateway_provider_credentials_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_providers(id);
 
 ALTER TABLE ONLY gateway_task_charges
     ADD CONSTRAINT gateway_task_charges_task_id_fkey FOREIGN KEY (task_id) REFERENCES gateway_tasks(id);
 
-ALTER TABLE ONLY gateway_workbench_provider_grants
-    ADD CONSTRAINT gateway_workbench_provider_grants_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_workbench_providers(id);
+ALTER TABLE ONLY gateway_provider_grants
+    ADD CONSTRAINT gateway_provider_grants_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_providers(id);
 
-ALTER TABLE ONLY gateway_workbench_provider_grants
-    ADD CONSTRAINT gateway_workbench_provider_grants_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
+ALTER TABLE ONLY gateway_provider_grants
+    ADD CONSTRAINT gateway_provider_grants_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
 
-ALTER TABLE ONLY gateway_workbench_provider_models
-    ADD CONSTRAINT gateway_workbench_provider_models_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_workbench_providers(id);
+ALTER TABLE ONLY gateway_provider_models
+    ADD CONSTRAINT gateway_provider_models_provider_id_fkey FOREIGN KEY (provider_id) REFERENCES gateway_providers(id);
 
 CREATE TRIGGER gateway_check_model_reservation_alert AFTER INSERT ON gateway_model_ledger FOR EACH ROW WHEN ((new.currency IS NOT NULL)) EXECUTE FUNCTION gateway_check_model_cost_alert();
 
@@ -3182,7 +3215,7 @@ CREATE TRIGGER gateway_check_task_charge_alert AFTER INSERT ON gateway_task_char
 
 CREATE TRIGGER gateway_model_ledger_key BEFORE INSERT ON gateway_model_ledger FOR EACH ROW EXECUTE FUNCTION gateway_capture_model_cost_key();
 
-CREATE TRIGGER gateway_model_ledger_snapshot_immutable BEFORE UPDATE OF attempt_id, request_id, route_attempt, route_key, workspace_id, project_id, model_id, model_version, model_route, reserved_at, period_start, period_end, currency, price_snapshot, reserved_cost_micros ON gateway_model_ledger FOR EACH ROW EXECUTE FUNCTION gateway_reject_accounting_snapshot_update();
+CREATE TRIGGER gateway_model_ledger_snapshot_immutable BEFORE UPDATE OF attempt_id, request_id, route_attempt, route_key, workspace_id, project_id, provider_id, model_id, model_version, model_route, reserved_at, period_start, period_end, currency, price_snapshot, reserved_cost_micros ON gateway_model_ledger FOR EACH ROW EXECUTE FUNCTION gateway_reject_accounting_snapshot_update();
 
 CREATE TRIGGER gateway_model_prices_immutable BEFORE UPDATE ON gateway_model_prices FOR EACH ROW EXECUTE FUNCTION gateway_reject_accounting_snapshot_update();
 
@@ -3192,21 +3225,21 @@ CREATE TRIGGER gateway_model_route_binding_immutable BEFORE UPDATE OF route_dead
 
 CREATE TRIGGER gateway_task_charge_key BEFORE INSERT ON gateway_task_charges FOR EACH ROW EXECUTE FUNCTION gateway_capture_task_cost_key();
 
-CREATE VIEW gateway_workbench_provider_availability AS
+CREATE VIEW gateway_provider_availability AS
  SELECT id AS provider_id,
     available_until
-   FROM gateway_workbench_providers
+   FROM gateway_providers
   WHERE (enabled AND ((credential IS NOT NULL) OR (connection_mode = 'outbound'::text)) AND catalog_verified AND ((kind = 'openai_compatible'::text) OR ((sync_status = 'succeeded'::text) AND (available_until IS NOT NULL))));
 
-CREATE VIEW gateway_workbench_eligible_models AS
+CREATE VIEW gateway_provider_eligible_models AS
  SELECT g.workspace_id,
     m.provider_id,
     m.model_id,
     a.available_until
-   FROM ((gateway_workbench_provider_grants g
-     JOIN gateway_workbench_provider_availability a USING (provider_id))
-     JOIN gateway_workbench_provider_models m USING (provider_id))
-  WHERE (g.enabled AND m.enabled AND m.present);
+   FROM ((gateway_provider_grants g
+     JOIN gateway_provider_availability a USING (provider_id))
+     JOIN gateway_provider_models m USING (provider_id))
+  WHERE (g.enabled AND m.enabled AND m.present AND 'gateway'=ANY(m.routes));
 
 
 -- section: agents/links

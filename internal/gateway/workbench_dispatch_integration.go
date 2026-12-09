@@ -4,6 +4,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 type workbenchDispatchOwners struct{}
@@ -34,18 +36,45 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, legacyProjectID, modelID string) (workbenchDispatchModel, error) {
-	model, err := scanModel(op.row(`SELECT `+modelFields+` FROM gateway_models WHERE project_id=$1 AND id=$2`, legacyProjectID, modelID))
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, _ string, modelID string) (workbenchDispatchModel, error) {
+	rows, err := op.rows(`SELECT m.provider_id,m.model_id,m.version,m.routes,`+currentModelFallback+`
+		FROM gateway_provider_eligible_models e
+		JOIN gateway_provider_models m USING (provider_id,model_id)
+		WHERE e.workspace_id=$1 AND e.model_id=$2 AND (e.available_until IS NULL OR e.available_until>$3)
+		ORDER BY m.provider_id LIMIT 2`, scope.WorkspaceID, modelID, op.now)
 	if err != nil {
 		return workbenchDispatchModel{}, err
 	}
-	if model.ProviderModel == nil || !model.Enabled || !model.CredentialConfigured || model.Fallback != nil ||
-		!slices.Equal(model.Routes, []string{routeGateway}) {
-		return workbenchDispatchModel{}, errPolicy
+	defer rows.Close()
+	type rowData struct {
+		ref      ProviderModelRef
+		version  int64
+		routes   []string
+		fallback []byte
 	}
-	ref := *model.ProviderModel
-	if err := op.requireProviderModel(scope, ref); err != nil {
+	var matches []rowData
+	for rows.Next() {
+		var item rowData
+		if err := rows.Scan(&item.ref.ProviderID, &item.ref.ModelID, &item.version, pq.Array(&item.routes), &item.fallback); err != nil {
+			return workbenchDispatchModel{}, err
+		}
+		matches = append(matches, item)
+	}
+	if err := rows.Err(); err != nil {
 		return workbenchDispatchModel{}, err
 	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: model.Version}, nil
+	if len(matches) != 1 {
+		if _, err := op.project(scope.WorkspaceID, scope.ProjectID); err != nil {
+			return workbenchDispatchModel{}, err
+		}
+		return workbenchDispatchModel{}, errPolicy
+	}
+	m := matches[0]
+	if m.fallback != nil || !slices.Equal(m.routes, []string{routeGateway}) {
+		return workbenchDispatchModel{}, errPolicy
+	}
+	if err := op.requireProviderModel(scope, m.ref); err != nil {
+		return workbenchDispatchModel{}, err
+	}
+	return workbenchDispatchModel{ProviderID: m.ref.ProviderID, ModelID: m.ref.ModelID, Version: m.version}, nil
 }
