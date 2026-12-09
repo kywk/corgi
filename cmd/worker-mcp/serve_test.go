@@ -103,7 +103,7 @@ func startServe(t *testing.T, cfg config) (stop func() fault) {
 	done := make(chan fault, 1)
 	go func() {
 		done <- runServe(ctx, cfg, serveOptions{claimEvery: 100 * time.Millisecond, retry: 50 * time.Millisecond,
-			watch: 20 * time.Millisecond, tuning: sessionTuning{backoffUnit: time.Millisecond}})
+			watch: 20 * time.Millisecond, tuning: sessionTuning{backoffUnit: time.Millisecond, minPollGap: 20 * time.Millisecond}})
 	}()
 	var once bool
 	stop = func() fault {
@@ -368,7 +368,7 @@ func TestClaimNamesSeatAndRegisterDeclaresGroups(t *testing.T) {
 	if _, ok := claim["worker_pool"]; ok || claim["worker_slot"] != nil {
 		t.Fatalf("legacy claim named a seat: %v", claim)
 	}
-	_, _ = g.register(context.Background(), "manager", []string{"c"}, []wirePool{{PoolID: "claude", HostType: "claude_code", Model: "m", Capacity: 3}})
+	_, _ = g.register(context.Background(), "manager", []string{"c"}, []wirePool{{PoolID: "claude", HostType: "claude_code", Model: "m", Capacity: 3}}, nil)
 	pools, _ := register["worker_pools"].([]any)
 	if register["kind"] != "manager" || len(pools) != 1 || pools[0].(map[string]any)["capacity"] != float64(3) {
 		t.Fatalf("register body %v", register)

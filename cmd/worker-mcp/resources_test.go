@@ -11,50 +11,9 @@ import (
 	"time"
 
 	"github.com/whippet/corgi/internal/agentresources"
-	"github.com/whippet/corgi/runtime"
 )
 
-const textOfferArgs = `{"agent_resource_capabilities":{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":["future-host"]}}`
-
-func TestResourceCheckInWithLegacyClientOrGateway(t *testing.T) {
-	for _, oldClient := range []bool{true, false} {
-		name, args := "old Gateway", textOfferArgs
-		if oldClient {
-			name, args = "old MCP client", `{}`
-		}
-		t.Run(name, func(t *testing.T) {
-			f := &fixture{t: t, queued: true}
-			if oldClient {
-				f.resources = &fixtureResources{}
-			}
-			c := newTestSession(t, testConfig(t, f, false))
-			ready := c.call(checkInName, args).wantValue(t, "status", "ready")
-			if len(ready) != 3 {
-				t.Fatalf("legacy receipt changed: %v", ready)
-			}
-			a := c.call(claimName, `{}`).wantValue(t, "status", "assigned")["assignment"].(map[string]any)
-			if _, exists := a["agent_resources"]; exists {
-				t.Fatal("legacy assignment included a manifest")
-			}
-			if oldClient && (a["harness"] != "platform legacy" || a["domain_instructions"] != "project legacy" ||
-				!reflect.DeepEqual(a["skills"], []any{"notes.format"})) {
-				t.Fatalf("legacy instructions changed: %v", a)
-			}
-			if oldClient {
-				c.call(checkInName, textOfferArgs).wantCode(t, invalidState)
-			}
-			c.call(resourcesLoadedName, loadedArgs(strings.Repeat("0", 64))).wantCode(t, invalidState)
-			c.call(finishName, finishSuccess).wantValue(t, "status", "succeeded")
-			if oldClient {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				if f.resources.offers != 0 {
-					t.Fatal("legacy check-in enabled resource capabilities")
-				}
-			}
-		})
-	}
-}
+const textOfferArgs = `{"agent_resource_capabilities":{"manifest_versions":[2],"runtime_capabilities":["layered_load"],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":["future-host"]}}`
 
 func TestResourceManifestDeliveryAndLoadReceipt(t *testing.T) {
 	// Exercise the full decoded budget with an escaped control character and
@@ -70,7 +29,7 @@ func TestResourceManifestDeliveryAndLoadReceipt(t *testing.T) {
 	c := newTestSession(t, testConfig(t, f, false))
 	c.call(checkInName, strings.Replace(textOfferArgs, `"package_hosts"`, `"ready_packages"`, 1)).wantCode(t, invalidRequest)
 	ready := c.call(checkInName, textOfferArgs).wantValue(t, "agent_resource_capabilities", map[string]any{
-		"manifest_versions": []any{float64(1)}, "content_formats": []any{"text/plain"}, "max_resolved_text_bytes": float64(agentresources.MaxResolveBytes),
+		"manifest_versions": []any{float64(2)}, "runtime_capabilities": []any{"layered_load"}, "content_formats": []any{"text/plain"}, "max_resolved_text_bytes": float64(agentresources.MaxResolveBytes),
 	})
 	a := c.call(claimName, `{}`).wantValue(t, "status", "assigned")["assignment"].(map[string]any)
 	if a["harness"] != nil || a["domain_instructions"] != nil || a["lease_version"] != nil ||
@@ -79,14 +38,13 @@ func TestResourceManifestDeliveryAndLoadReceipt(t *testing.T) {
 	}
 	manifest := a["agent_resources"].(map[string]any)
 	wire, err := json.Marshal(manifest)
-	var received agentresources.Manifest
+	var received agentresources.PolicyManifest
 	if err != nil || json.Unmarshal(wire, &received) != nil || !received.VerifyText() || received.ManifestSHA256 != m.ManifestSHA256 {
 		t.Fatal("manifest changed during transport")
 	}
-	entries := manifest["entries"].([]any)
-	for i, v := range entries {
-		entry := v.(map[string]any)
-		if entry["text_body"] != bodies[i] || entry["trust"] != m.Entries[i].Trust || entry["name"] != "規則" {
+	entries := received.InstructionLayers[1].Entries
+	for i, entry := range entries {
+		if entry.TextBody != bodies[i] || entry.Trust != m.InstructionLayers[1].Entries[i].Trust || entry.Name != "規則" {
 			t.Errorf("entry %d was changed during transport", i)
 		}
 	}
@@ -95,8 +53,8 @@ func TestResourceManifestDeliveryAndLoadReceipt(t *testing.T) {
 	if got := c.call(checkInName, textOfferArgs).wantValue(t, "status", "ready"); !reflect.DeepEqual(got, ready) {
 		t.Fatal("check-in did not replay the negotiated receipt")
 	}
-	c.call(callToolName, callArguments).wantCode(t, invalidState)
-	c.call(finishName, finishSuccess).wantCode(t, invalidState)
+	c.call(callToolName, callArguments).wantCode(t, resourcePolicyLoadRequired)
+	c.call(finishName, finishSuccess).wantCode(t, resourcePolicyLoadRequired)
 	args := loadedArgs(m.ManifestSHA256)
 	c.call(resourcesLoadedName, strings.Replace(args, wantAssignment, "another-attempt", 1)).wantCode(t, notFound)
 	c.call(resourcesLoadedName, strings.Replace(args, `"event_id":`, `"lease_version":41,"event_id":`, 1)).wantCode(t, invalidRequest)
@@ -123,7 +81,7 @@ func TestResourceManifestDeliveryAndLoadReceipt(t *testing.T) {
 
 func TestRejectedResourceManifestReclaimsOriginalLease(t *testing.T) {
 	m := deliveryManifest("verified content")
-	m.Entries[0].TextBody = "tampered content"
+	m.InstructionLayers[1].Entries[0].TextBody = "tampered content"
 	resources := &fixtureResources{manifest: &m, loseReceipt: true}
 	f := &fixture{t: t, queued: true, resources: resources, loseFinish: true}
 	c := newTestSession(t, testConfig(t, f, false))
@@ -145,39 +103,52 @@ func TestReportedLoadFailureRequiresFinish(t *testing.T) {
 	f := &fixture{t: t, queued: true, resources: &fixtureResources{manifest: &m, limit: 1024}}
 	c := newTestSession(t, testConfig(t, f, false))
 	c.call(checkInName, textOfferArgs).wantValue(t, "agent_resource_capabilities", map[string]any{
-		"manifest_versions": []any{float64(1)}, "content_formats": []any{"text/plain"}, "max_resolved_text_bytes": float64(1024),
+		"manifest_versions": []any{float64(2)}, "runtime_capabilities": []any{"layered_load"}, "content_formats": []any{"text/plain"}, "max_resolved_text_bytes": float64(1024),
 	})
 	c.call(claimName, `{}`).wantValue(t, "status", "assigned")
 	args := strings.Replace(loadedArgs(m.ManifestSHA256), `"status":"loaded"`, `"status":"failed","error_code":"load_failed"`, 1)
 	c.call(resourcesLoadedName, args).wantValue(t, "error_code", "load_failed")
 	c.call(statusName, statusArgs).wantValue(t, "status", "running")
-	c.call(callToolName, callArguments).wantCode(t, invalidState)
+	c.call(callToolName, callArguments).wantCode(t, resourcePolicyLoadRequired)
 	c.call(finishName, `{"attempt_id":"attempt-test","status":"failed"}`).wantValue(t, "status", "failed")
 }
 
+const fixturePolicyDigest = "1111111111111111111111111111111111111111111111111111111111111111"
+
 func loadedArgs(sha string) string {
-	return fmt.Sprintf(`{"attempt_id":"%s","event_id":"loaded-1","manifest_sha256":"%s","status":"loaded"}`, wantAssignment, sha)
+	return fmt.Sprintf(`{"attempt_id":"%s","event_id":"loaded-1","manifest_sha256":"%s","policy_snapshot_digest":"%s","status":"loaded"}`,
+		wantAssignment, sha, fixturePolicyDigest)
 }
 
-func deliveryManifest(bodies ...string) agentresources.Manifest {
-	m := agentresources.Manifest{ManifestVersion: 1, ResolverVersion: 1, AgentRevision: 3, AssignmentRevision: 4}
+func deliveryManifest(bodies ...string) agentresources.PolicyManifest {
+	m := agentresources.PolicyManifest{
+		PolicySnapshotDigest: fixturePolicyDigest,
+		PolicyResolution: agentresources.PolicyResolution{
+			ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
+			AgentRevision: 3, AssignmentRevision: 4,
+			InstructionLayers: []agentresources.InstructionLayer{
+				{Layer: agentresources.PlatformRequired, Entries: []agentresources.PolicyEntry{}},
+				{Layer: agentresources.StandardInstructions},
+			},
+			ToolAllowlist: []string{wantTool, "notes.unbound"}, RequiredHostCapabilities: []string{agentresources.LayeredLoad},
+			ResultMode: agentresources.HostReference,
+		},
+	}
+	layer := &m.InstructionLayers[1]
 	for i, body := range bodies {
-		source, trust := "platform_resource", "platform"
-		if i%2 != 0 {
-			source, trust = "project_resource", "project"
-		}
-		m.Entries = append(m.Entries, agentresources.Entry{Kind: "harness", Source: source, Trust: trust,
+		layer.Entries = append(layer.Entries, agentresources.PolicyEntry{Name: "規則", Entry: agentresources.Entry{
+			Kind: "harness", Source: "project_resource", Trust: "project",
 			Ref: &agentresources.Ref{ResourceID: fmt.Sprintf("resource-%d", i), Revision: 1}, ContentFormat: agentresources.TextFormat,
 			TextBody: body, TextSizeBytes: len(body), TextSHA256: agentresources.Digest([]byte(body)), RequiredTools: []string{},
-		})
+		}})
 		m.ResolvedTextSizeBytes += len(body)
 	}
-	m.ManifestSHA256 = m.Hash()
+	m.ManifestSHA256, _ = m.Hash()
 	return m
 }
 
 type fixtureResources struct {
-	manifest       *agentresources.Manifest
+	manifest       *agentresources.PolicyManifest
 	accepted       *agentresources.Capabilities
 	receipt        *agentresources.LoadReceipt
 	limit          int
@@ -186,23 +157,10 @@ type fixtureResources struct {
 	loseReceipt    bool
 	attachmentBody string
 	downloads      int
-	rejectPackages bool
 }
 
 func (f *fixture) assignmentResponse() *http.Response {
-	a := f.work()
-	if a.AgentResources == nil {
-		return response(200, map[string]any{"assignment": f.seated(a)})
-	}
-	m := deliveredManifest{Manifest: *a.AgentResources}
-	for _, entry := range a.AgentResources.Entries {
-		m.Entries = append(m.Entries, deliveredEntry{Entry: entry, Name: "規則"})
-	}
-	type assignmentFields runtime.Assignment
-	return response(200, map[string]any{"assignment": f.seated(struct {
-		assignmentFields
-		AgentResources deliveredManifest `json:"agent_resources"`
-	}{assignmentFields(a.Assignment), m})})
+	return response(200, map[string]any{"assignment": f.seated(f.work())})
 }
 
 // seated adds the placement fields the Gateway returns for a claim that named a seat.
@@ -229,7 +187,8 @@ func (f *fixture) loaded(r *http.Request) (*http.Response, error) {
 		agentresources.LoadEvent
 	}
 	f.decode(r, &request)
-	if request.Version != 41 || data.manifest == nil || request.ManifestSHA256 != data.manifest.ManifestSHA256 {
+	if request.Version != 41 || data.manifest == nil || request.ManifestSHA256 != data.manifest.ManifestSHA256 ||
+		request.PolicySnapshotDigest != data.manifest.PolicySnapshotDigest {
 		f.t.Error("forwarded load report with a different lease or manifest")
 		return backendError(409, resourceDigestMismatch), nil
 	}
