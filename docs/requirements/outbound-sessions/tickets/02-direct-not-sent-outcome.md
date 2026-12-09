@@ -10,7 +10,7 @@
 
 **Blocked by:** 無
 
-**Status:** 開發完成，待驗收
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -42,8 +42,8 @@
   - 補述直連路由的自動回報條件，版本紀錄新增一列。
   - `TestOpenAPIV1MatchesRoutes` 仍通過。
 - [x] `examples/`、`integration/`：檢查受影響的直連、Group 案例（例如 A2／A4 的 Group 備援），更新斷言並執行。
-- [ ] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./...` 通過。
-- [ ] 文件同步：
+- [x] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./...` 通過（OpenCode 以 Go 1.27.5 跑 `-race` 全 repo 與 `integration/run.sh all` 通過，瀏覽器子案例略過）。
+- [x] 文件同步：
   - 交接文件已知限制「直連未送出自動回報」改為已解決。
   - `acceptance.md` 第 147 行的限制註記更新。
 
