@@ -98,7 +98,7 @@ func (op *operation) checkEvaluationFences(run evaluationRun, execution *evaluat
 		ids = append(ids, ref.ResourceID)
 		revisions = append(revisions, ref.Revision)
 	}
-	if err := op.checkResourcePolicyEmergency(target.ProjectID, run.CreatedAt, ids); err != nil {
+	if err := op.checkResourcePolicyEmergency(target.Scope, run.CreatedAt, ids); err != nil {
 		return err
 	}
 	var revoked bool

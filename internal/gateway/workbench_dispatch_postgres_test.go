@@ -63,7 +63,7 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 	}
 	snapshot, err := op.resolveCompanyAgent(p, "qa", agent)
 	return WorkbenchAttemptConfiguration{PublicationRevision: published, Target: WorkbenchTarget(request),
-		Snapshot: snapshot, legacyScope: Scope{ProjectID: p.ID, WorkspaceID: "qa"}}, err
+		Snapshot: snapshot, scope: Scope{ProjectID: p.ID, WorkspaceID: "qa"}}, err
 }
 
 func (s *pw06TestPublications) binding(op *operation, scope Scope, legacy, model string) (workbenchDispatchModel, error) {

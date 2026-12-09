@@ -11,23 +11,29 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	const owner, purpose = "actor-oidc-fixture-owner", "整理測試筆記"
 	const editor, admin, auditor, redacted, scoped = "lifecycle-editor", "catalog-admin", "audit-reader", "audit-metadata", "scoped-admin"
 	host := releaseTestAdmin(map[string][]RoleAssignment{
-		editor:   {{Role: workbenchSuperadmin, Permissions: []string{workbenchAgentWrite, workbenchAgentWrite}}},
+		editor:   {{Role: workbenchSuperadmin}},
 		admin:    {{Role: workbenchSuperadmin}},
-		auditor:  {{Role: workbenchAudit, Permissions: []string{workbenchAgentWrite, PermissionAuditExport}}},
+		auditor:  {{Role: workbenchSuperadmin}},
 		redacted: {{Role: workbenchAudit, Permissions: []string{PermissionAuditExport}}},
-		scoped:   {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "fixture-scope"}, Permissions: []string{workbenchAgentWrite, workbenchAgentWrite}}},
+		scoped:   {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "fixture-scope"}}},
 	})
 	f := newPostgresFixture(t).withReleaseAdmin(host)
 	db := f.releaseDB()
+	seedReleaseFixtureModel(t, db)
 	releaseExec(t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,'https://fixture.invalid','employee')`, owner)
+	releaseExec(t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,'https://fixture.invalid','limited-admin')`, admin)
+	f.want(204, "PUT", "/admin/actors/"+admin+"/grant-revocations", testAdmin, "", map[string]any{
+		"permission": workbenchAgentWrite, "scope": Scope{}, "revoked": true, "reason": "fixture lifecycle access",
+	})
 	path := companyAgentCatalogPath + "/" + testAgent
-	baseConfig := map[string]any{"name": "Fixture notes", "enabled": true, "capability": "notes", "model_route": "none",
+	baseConfig := map[string]any{"name": "Fixture notes", "enabled": true, "capability": "notes", "model_route": routeNodeDirect,
+		"provider_id": releaseFixtureProvider, "model_id": "assist", "model_requests": 1,
 		"pricing": map[string]string{"kind": "free"}}
-	legacy := map[string]any{"id": testAgent}
+	direct := map[string]any{"id": testAgent}
 	for field, value := range baseConfig {
-		legacy[field] = value
+		direct[field] = value
 	}
-	f.releaseWant(201, "POST", companyAgentCatalogPath, admin, legacy)
+	f.releaseWant(201, "POST", companyAgentCatalogPath, admin, direct)
 	check := func(got *AgentLifecycle, wantOwner, wantPurpose string) {
 		t.Helper()
 		if got == nil || lifecycleString(got.OwnerActorID) != wantOwner || lifecycleString(got.Purpose) != wantPurpose {
@@ -64,10 +70,10 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	if got := readAgent(admin); !got.LifecycleSupported || got.Lifecycle != nil {
 		t.Fatal("catalog must distinguish support from field authorization")
 	}
-	f.releaseWant(404, "GET", path, scoped, nil)
+	f.releaseWant(403, "GET", path, scoped, nil)
 	stale := unpack[ReleaseDraft](t, create(201, admin, 1, baseConfig))
-	legacy["lifecycle"] = map[string]any{"owner_actor_id": owner, "purpose": purpose}
-	f.releaseWant(400, "POST", companyAgentCatalogPath, editor, legacy)
+	direct["lifecycle"] = map[string]any{"owner_actor_id": owner, "purpose": purpose}
+	f.releaseWant(400, "POST", companyAgentCatalogPath, editor, direct)
 	settings := map[string]any{}
 	for field, value := range baseConfig {
 		settings[field] = value
@@ -76,10 +82,10 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	create(400, editor, 1, settings)
 	settings["lifecycle"] = nil
 	create(400, editor, 1, settings)
-	settings["lifecycle"] = legacy["lifecycle"]
+	settings["lifecycle"] = direct["lifecycle"]
 	create(403, admin, 1, settings)
-	create(404, scoped, 1, settings)
-	f.want(403, "POST", path+"/drafts", testAdmin, "", map[string]any{"base_revision": 1, "change_reason_code": "legacy", "settings": settings})
+	create(403, scoped, 1, settings)
+	f.want(403, "POST", path+"/drafts", testAdmin, "", map[string]any{"base_revision": 1, "change_reason_code": "bootstrap-test", "settings": settings})
 	draft := unpack[ReleaseDraft](t, create(201, editor, 1, settings))
 	check(readAgent(editor).Lifecycle, "", "")
 	assertRedacted(f.releaseWant(200, "GET", path+"/drafts", admin, nil))
@@ -103,14 +109,18 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	}
 	version := unpack[ReleaseRevision](t, f.releaseWant(200, "GET", path+"/revisions/2", auditor, nil))
 	check(version.Lifecycle, owner, purpose)
-	if version.Settings != nil || len(version.Preflight.Changes) != 2 {
-		t.Fatal("auditor must receive only the granted settings and differences")
+	if version.Settings == nil || len(version.Preflight.Changes) != 2 {
+		t.Fatal("authorized reader did not receive lifecycle settings and differences")
 	}
 	assertRedacted(f.releaseWant(200, "GET", path+"/revisions", redacted, nil))
 	assertRedacted(f.releaseWant(200, "GET", path+"/revisions/2", admin, nil))
 	change(403, admin, stale, map[string]any{"base_revision": 2})
 	f.releaseWant(409, "DELETE", path, admin, nil)
-	f.releaseWant(200, "PATCH", path, admin, map[string]string{"name": "Legacy change"})
+	f.releaseWant(200, "PATCH", path, admin, map[string]string{"name": "Direct change"})
+	directRevision := unpack[ReleaseRevision](t, f.releaseWant(200, "GET", path+"/revisions/3", editor, nil))
+	if directRevision.ChangeReasonCode != "direct_write" || directRevision.Target.Scope != (Scope{}) {
+		t.Fatalf("unexpected direct-write revision: %+v", directRevision)
+	}
 	check(readAgent(editor).Lifecycle, owner, purpose)
 	inherited := unpack[ReleaseDraft](t, create(201, editor, 3, baseConfig))
 	_, lifecycle = projectLifecycleSettings(inherited.Settings, true)

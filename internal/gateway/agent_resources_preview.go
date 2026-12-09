@@ -131,7 +131,7 @@ func previewResourceProblem(err error, field string) (AgentResourceProblem, bool
 }
 
 func previewAgentResources(op *operation) (reply, error) {
-	target, err := op.releaseTarget(workbenchPublish)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -215,7 +215,7 @@ func previewAgentResources(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(target.Scope, next.Agent)
 	if err != nil {
 		return reply{}, err
 	}

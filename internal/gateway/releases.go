@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -33,6 +32,7 @@ type ReleaseRevision struct {
 }
 
 func (g *Gateway) releaseRoutes() {
+	const historyGate Gate = workbenchPublish + " or " + workbenchAuditRead
 	g.mux.HandleFunc("GET /v1/admin/release-inbox", routeHandler(g.getReleaseInbox))
 	g.route("GET /v1/admin/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
 	g.route("PUT /v1/admin/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
@@ -59,36 +59,31 @@ func (g *Gateway) releaseRoutes() {
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/drafts/{draft_id}/approve", workbenchPublish, "revision.approve", approveReleaseDraft)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/drafts/{draft_id}/reject", workbenchPublish, "revision.reject", rejectReleaseDraft)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/drafts/{draft_id}/publish", workbenchPublish, "revision.publish", publishReleaseDraft)
-	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions", workbenchPublish, "", listReleaseRevisions)
-	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions/{revision}", workbenchPublish, "", getReleaseRevision)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions", historyGate, "", listReleaseRevisions)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions/{revision}", historyGate, "", getReleaseRevision)
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions/{revision}/restore", workbenchPublish, "revision.draft.create", restoreReleaseDraft)
-	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-revisions", workbenchPublish, "", listLinkedCatalogRevisions)
-	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-revisions/{revision}", workbenchPublish, "", getLinkedCatalogRevision)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-revisions", historyGate, "", listLinkedCatalogRevisions)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-revisions/{revision}", historyGate, "", getLinkedCatalogRevision)
 }
 
-func (op *operation) releaseTarget(gate Gate) (ReleaseTarget, error) {
-	if strings.Contains(op.request.URL.Path, "/publication") {
-		return op.workbenchReleaseTarget(gate)
+func (op *operation) releaseTarget() (ReleaseTarget, error) {
+	if op.request.PathValue("agent_id") == "" {
+		return op.workbenchReleaseTarget()
 	}
-	target := ReleaseTarget{
-		Scope:   Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")},
-		AgentID: op.request.PathValue("agent_id"),
-	}
-	if !target.Scope.valid() || !validID(target.AgentID) {
-		return target, invalid("Invalid release target")
-	}
-	if err := op.authorize(gate, target.Scope); err != nil {
+	id, err := op.companyAgentPathID()
+	target := ReleaseTarget{AgentID: id}
+	if err != nil {
 		return target, err
 	}
-	if target.ProjectID != "" {
-		p, err := op.project(target.WorkspaceID, target.ProjectID)
+	if op.request.PathValue("project_id") != "" {
+		p, err := op.pathProject(string(op.gate))
 		if err != nil {
 			return target, err
 		}
-		op.event.PolicyVersion = p.PolicyVersion
+		target.Scope = Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+		return target, op.checkProjectManagement(p)
 	}
-	op.event.ProjectID, op.event.WorkspaceID, op.event.AgentID = target.ProjectID, target.WorkspaceID, target.AgentID
-	return target, nil
+	return target, op.authorize(op.gate, target.Scope)
 }
 
 func (op *operation) namedReleaseActor() bool {
@@ -128,13 +123,13 @@ type releaseGovernance struct {
 
 func (op *operation) releaseGovernanceScope() (Scope, error) {
 	if op.request.PathValue("project_id") == "" {
-		return Scope{}, nil
+		return Scope{}, op.authorize(op.gate, Scope{})
 	}
-	p, err := op.managedProject()
+	p, err := op.pathProject(string(op.gate))
 	if err != nil {
 		return Scope{}, err
 	}
-	return Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, nil
+	return Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, op.checkProjectManagement(p)
 }
 
 func (op *operation) releaseGovernance(scope Scope) (releaseGovernance, error) {
@@ -227,9 +222,6 @@ func (op *operation) latestReleaseRevision(target ReleaseTarget) (ReleaseRevisio
 }
 
 func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
-	if target.AgentID == workbenchPublicationSubject {
-		return op.authorize(workbenchProjectWrite, target.Scope) == nil
-	}
 	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil {
 		return true
 	}
@@ -238,10 +230,6 @@ func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 	}
 	assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
 	return err == nil && assignment.AllowProjectCustomization
-}
-
-func (op *operation) releaseHistoryTarget() (ReleaseTarget, error) {
-	return op.releaseTarget(workbenchPublish + " or " + workbenchAuditRead)
 }
 
 func (op *operation) releaseHistoryWhere(target ReleaseTarget, linked bool, args *[]any) string {
@@ -280,7 +268,7 @@ func getReleaseRevision(op *operation) (reply, error)         { return op.getRel
 func getLinkedCatalogRevision(op *operation) (reply, error)   { return op.getReleaseHistory(true) }
 
 func (op *operation) listReleaseHistory(linked bool) (reply, error) {
-	target, err := op.releaseHistoryTarget()
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -322,9 +310,12 @@ func (op *operation) listReleaseHistory(linked bool) (reply, error) {
 	full := op.canReadReleaseSettings(projectionTarget)
 	lifecycle := projectionTarget.ProjectID == "" && op.canReadAgentLifecycle()
 	for i := range revisions {
-		projectReleaseRevision(&revisions[i], full, lifecycle, target.Scope, linked)
-		if err := op.projectWorkbenchPublicationRead(&revisions[i]); err != nil {
-			return reply{}, err
+		if target.AgentID == workbenchPublicationSubject {
+			if err := op.projectWorkbenchPublicationRead(&revisions[i]); err != nil {
+				return reply{}, err
+			}
+		} else {
+			projectReleaseRevision(&revisions[i], full, lifecycle, target.Scope, linked)
 		}
 	}
 	return respond(http.StatusOK, struct {
@@ -335,7 +326,7 @@ func (op *operation) listReleaseHistory(linked bool) (reply, error) {
 }
 
 func (op *operation) getReleaseHistory(linked bool) (reply, error) {
-	target, err := op.releaseHistoryTarget()
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -349,9 +340,12 @@ func (op *operation) getReleaseHistory(linked bool) (reply, error) {
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), v.Target.ProjectID == "" && op.canReadAgentLifecycle(), target.Scope, linked)
-	if err := op.projectWorkbenchPublicationRead(&v); err != nil {
-		return reply{}, err
+	if target.AgentID == workbenchPublicationSubject {
+		if err := op.projectWorkbenchPublicationRead(&v); err != nil {
+			return reply{}, err
+		}
+	} else {
+		projectReleaseRevision(&v, op.canReadReleaseSettings(v.Target), v.Target.ProjectID == "" && op.canReadAgentLifecycle(), target.Scope, linked)
 	}
 	return respond(http.StatusOK, v), nil
 }

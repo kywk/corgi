@@ -40,7 +40,17 @@ func (op *operation) projectResourcePolicyMode(projectID string) (projectResourc
 }
 
 func (op *operation) initializeProjectResourcePolicy(projectID string) error {
-	return nil
+	if !op.gateway.agentResourcePolicyEnforcementEnabled {
+		return nil
+	}
+	actor, err := json.Marshal(op.actor.Actor)
+	if err != nil {
+		return err
+	}
+	_, err = op.exec(`INSERT INTO gateway_agent_resource_policy_project_modes
+		(project_id,mode,version,actor,reason,updated_at) VALUES ($1,'enforced',1,$2,'inherit_baseline',$3)`,
+		projectID, actor, op.now)
+	return err
 }
 
 func (g *Gateway) projectResourcePolicyRoutes() {

@@ -146,23 +146,18 @@ func (g *Gateway) workbenchPublicationRoutes() {
 	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/effective-resources", workbenchPublish, "", getWorkbenchEffectiveResources)
 }
 
-func (op *operation) workbenchReleaseTarget(gate Gate) (ReleaseTarget, error) {
-	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}
-	if !validWorkbenchScope(scope) {
-		return ReleaseTarget{}, invalid("Invalid Workbench scope")
-	}
-	if err := op.authorize(gate, scope); err != nil {
-		return ReleaseTarget{}, err
-	}
-	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
+func (op *operation) workbenchReleaseTarget() (ReleaseTarget, error) {
+	p, err := op.pathProject(string(op.gate))
 	if err != nil {
 		return ReleaseTarget{}, err
 	}
-	op.event.ProjectID, op.event.WorkspaceID, op.event.ResourceID, op.event.PolicyVersion = p.ID, p.WorkspaceID, p.ID, p.PolicyVersion
-	return ReleaseTarget{Scope: scope, AgentID: workbenchPublicationSubject}, nil
+	op.event.ResourceID = p.ID
+	return ReleaseTarget{
+		Scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, AgentID: workbenchPublicationSubject,
+	}, op.checkProjectManagement(p)
 }
 
-func (op *operation) projectWorkbenchReleaseTarget(target ReleaseTarget) ReleaseTarget {
+func publicReleaseTarget(target ReleaseTarget) ReleaseTarget {
 	if target.AgentID == workbenchPublicationSubject {
 		return ReleaseTarget{Scope: target.Scope}
 	}
@@ -173,11 +168,8 @@ func (op *operation) projectWorkbenchPublicationRead(v *ReleaseRevision) error {
 	if v.Target.AgentID != workbenchPublicationSubject {
 		return nil
 	}
-	// The read route's translated grants can include settings.read. Determine
-	// publishing access from the original grants in this target's scope.
-	legacy := v.Target.Scope
-	canPublish := op.can(workbenchPublish, legacy)
-	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
+	canPublish := len(op.assignmentsFor([]string{workbenchPublish}, v.Target.Scope)) != 0
+	v.Target = publicReleaseTarget(v.Target)
 	if canPublish {
 		return nil
 	}
@@ -202,7 +194,7 @@ func (op *operation) projectWorkbenchPublicationRead(v *ReleaseRevision) error {
 }
 
 func getWorkbenchPublication(op *operation) (reply, error) {
-	target, err := op.workbenchReleaseTarget(op.gate)
+	target, err := op.workbenchReleaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -222,9 +214,10 @@ func getWorkbenchPublication(op *operation) (reply, error) {
 func (op *operation) workbenchPublishedSettings(scope Scope, revision int64) (int64, *workbenchPublicationSettings, error) {
 	var actual int64
 	var raw []byte
-	err := op.row(`SELECT revision,settings FROM gateway_workbench_publications
-		WHERE project_id=$1 AND workspace_id=$2 AND ($3::bigint=0 OR revision=$3) ORDER BY revision DESC LIMIT 1`,
-		scope.ProjectID, scope.WorkspaceID, revision).Scan(&actual, &raw)
+	err := op.row(`SELECT revision,settings FROM gateway_release_revisions
+		WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 AND ($4::bigint=0 OR revision=$4)
+		ORDER BY revision DESC LIMIT 1`,
+		scope.WorkspaceID, scope.ProjectID, workbenchPublicationSubject, revision).Scan(&actual, &raw)
 	if err != nil {
 		return 0, nil, missing(err)
 	}
@@ -246,8 +239,8 @@ func (op *operation) workbenchPublishedCatalog(scope Scope) (WorkbenchPublishedC
 	return out, nil
 }
 
-// WorkbenchPublishedCatalog checks the current replacement credential scope
-// before returning that Project's published targets.
+// WorkbenchPublishedCatalog checks the consumer credential scope before
+// returning the Project's published targets.
 func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity WorkbenchConsumerIdentity) (WorkbenchPublishedCatalog, error) {
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
@@ -267,7 +260,7 @@ type WorkbenchAttemptConfiguration struct {
 	PublicationRevision int64                `json:"publication_revision"`
 	Target              WorkbenchTarget      `json:"target"`
 	Snapshot            CompanyAgentSnapshot `json:"agent_snapshot"`
-	legacyScope         Scope
+	scope               Scope
 }
 
 // resolveWorkbenchAttempt runs under the Gateway transaction after PW06 has
@@ -305,7 +298,7 @@ func (op *operation) resolveWorkbenchAttempt(scope Scope, target WorkbenchTarget
 }
 
 func getWorkbenchEffectiveResources(op *operation) (reply, error) {
-	target, err := op.workbenchReleaseTarget(op.gate)
+	target, err := op.workbenchReleaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -361,8 +354,8 @@ func (op *operation) workbenchReleaseProject(scope Scope) (Project, int64, error
 	return p, version, nil
 }
 
-func (op *operation) workbenchPinnedAssignment(legacy Scope, agentID string, pin workbenchAgentPin) (WorkspaceAgentAssignment, error) {
-	current, err := op.workspaceAgent(legacy.ProjectID, legacy.WorkspaceID, agentID)
+func (op *operation) workbenchPinnedAssignment(scope Scope, agentID string, pin workbenchAgentPin) (WorkspaceAgentAssignment, error) {
+	current, err := op.workspaceAgent(scope.ProjectID, scope.WorkspaceID, agentID)
 	if err != nil {
 		return current, err
 	}
@@ -381,7 +374,7 @@ func (op *operation) workbenchPinnedAssignment(legacy Scope, agentID string, pin
 			AND NOT EXISTS (SELECT 1 FROM gateway_release_revisions removed WHERE removed.project_id=assignment.project_id
 				AND removed.workspace_id=assignment.workspace_id AND removed.agent_id=assignment.agent_id
 				AND removed.revision>assignment.revision AND removed.settings IS NULL)`,
-		legacy.ProjectID, legacy.WorkspaceID, agentID, pin.CompanyRevision, pin.AssignmentRevision).Scan(&companyRaw, &assignmentRaw)
+		scope.ProjectID, scope.WorkspaceID, agentID, pin.CompanyRevision, pin.AssignmentRevision).Scan(&companyRaw, &assignmentRaw)
 	if err != nil {
 		return current, missing(err)
 	}
@@ -389,7 +382,7 @@ func (op *operation) workbenchPinnedAssignment(legacy Scope, agentID string, pin
 	if err != nil {
 		return current, err
 	}
-	assignment, err := decodeReleaseSettings(ReleaseTarget{Scope: legacy, AgentID: agentID}, assignmentRaw)
+	assignment, err := decodeReleaseSettings(ReleaseTarget{Scope: scope, AgentID: agentID}, assignmentRaw)
 	if err != nil {
 		return current, err
 	}
@@ -397,6 +390,9 @@ func (op *operation) workbenchPinnedAssignment(legacy Scope, agentID string, pin
 		return current, errNotFound
 	}
 	s := *assignment.assignment
+	if s.ProviderModelRef != company.agent.providerModel() {
+		return current, errNotFound
+	}
 	s.Agent, s.Agent.Revision, s.Revision = *company.agent, pin.CompanyRevision, pin.AssignmentRevision
 	if s.AllowProjectCustomization && !current.AllowProjectCustomization && (s.Customization.DomainInstructions != "" ||
 		s.Customization.Skills != nil || s.Customization.Resources != nil) {
@@ -412,9 +408,8 @@ func (op *operation) workbenchPinnedAssignment(legacy Scope, agentID string, pin
 	return s, nil
 }
 
-// The legacy submission keeps its v1 snapshot. A currently published direct
-// alias can still impose an active Workbench resource fence on that entry.
-func (op *operation) workbenchLegacyResourceFence(p Project, workspaceID, agentID string, replay bool) error {
+// A published direct target also gates direct task submissions for its Agent.
+func (op *operation) directAgentResourceFence(p Project, workspaceID, agentID string, replay bool) error {
 	var raw []byte
 	err := op.row(`SELECT settings FROM gateway_release_revisions
 		WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 ORDER BY revision DESC LIMIT 1`,
@@ -430,10 +425,11 @@ func (op *operation) workbenchLegacyResourceFence(p Project, workspaceID, agentI
 		return err
 	}
 	pin := settings.Agents[agentID]
-	if err := op.checkWorkbenchResourcePins(p.ID, pin.Resources.references(), time.Time{}, replay); err != nil {
+	scope := Scope{WorkspaceID: workspaceID, ProjectID: p.ID}
+	if err := op.checkWorkbenchResourcePins(scope, pin.Resources.references(), time.Time{}, replay); err != nil {
 		return err
 	}
-	assignment, err := op.workbenchPinnedAssignment(Scope{WorkspaceID: workspaceID, ProjectID: p.ID}, agentID, pin)
+	assignment, err := op.workbenchPinnedAssignment(scope, agentID, pin)
 	var fault *apiError
 	if errors.As(err, &fault) && (fault.Code == errNotFound.Code || fault.Code == errPolicy.Code) {
 		return nil

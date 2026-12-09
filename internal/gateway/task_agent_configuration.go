@@ -14,6 +14,7 @@ type taskAgentSettings struct {
 	AgentRevision                int64         `json:"agent_revision,omitempty"`
 	AssignmentRevision           int64         `json:"assignment_revision,omitempty"`
 	Capability                   string        `json:"capability"`
+	ProviderID                   string        `json:"provider_id"`
 	ModelID                      string        `json:"model_id"`
 	ModelRoute                   string        `json:"model_route"`
 	ModelRequests                int64         `json:"model_requests"`
@@ -233,7 +234,8 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 	harness, domainInstructions := s.Harness != "", s.DomainInstructions != ""
 	current.taskAgentSettings = taskAgentSettings{
 		AgentRevision: s.AgentRevision, AssignmentRevision: s.AssignmentRevision,
-		Capability: s.Capability, ModelID: s.ModelID, ModelRoute: s.ModelRoute, ModelRequests: s.ModelRequests,
+		Capability: s.Capability, ProviderID: s.ProviderID, ModelID: s.ModelID,
+		ModelRoute: s.ModelRoute, ModelRequests: s.ModelRequests,
 		Tools: s.Tools, Skills: s.Skills, Pricing: &s.Pricing,
 		HarnessConfigured: &harness, DomainInstructionsConfigured: &domainInstructions,
 	}

@@ -207,6 +207,7 @@ type evaluationJob struct {
 	binding   evaluationBinding
 	price     modelPrice
 	execution *evaluationExecution
+	providerVersion int64
 }
 
 func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) error {
@@ -224,7 +225,7 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution}
+			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution, execution.ProviderVersions[i]}
 			domain := ""
 			if execution.DomainInstructions != nil {
 				domain = execution.DomainInstructions[i]
@@ -314,20 +315,19 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var providerID, model string
+		var model string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT wp.id,wp.endpoint,e.model_id,wp.credential FROM gateway_workbench_eligible_models e
-			JOIN gateway_workbench_providers wp ON wp.id=e.provider_id
-			JOIN gateway_projects gp ON gp.workspace_id=$1 AND gp.id=$2
-			JOIN gateway_workspaces w ON w.id=gp.workspace_id
-			WHERE e.workspace_id=$1 AND e.model_id=$4
-				AND (e.available_until IS NULL OR e.available_until>$6)
-				AND wp.kind='openai_compatible' AND wp.credential IS NOT NULL AND wp.version=$5
-				AND gp.status='active' AND w.status='active' AND gp.policy_version=$3
-			ORDER BY wp.id LIMIT 1`,
-			t.WorkspaceID, t.ProjectID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion, op.now).
-			Scan(&providerID, &dispatch.endpoint, &model, &encrypted)
+		err := op.row(`SELECT p.endpoint,e.model_id,p.credential `+evaluationModels+`
+			AND m.version=$5 AND p.version=$6 AND EXISTS (
+				SELECT 1 FROM gateway_projects gp JOIN gateway_project_agents a
+					ON a.workspace_id=gp.workspace_id AND a.project_id=gp.id
+				JOIN gateway_company_agents c ON c.id=a.agent_id
+				WHERE gp.workspace_id=$1 AND gp.id=$7 AND gp.policy_version=$8 AND a.agent_id=$9
+					AND c.enabled AND c.deleted_at IS NULL)`,
+			t.WorkspaceID, job.binding.ProviderID, job.binding.ModelID, op.now, job.binding.ModelVersion,
+			job.providerVersion, t.ProjectID, job.run.PolicyVersion, t.AgentID).
+			Scan(&dispatch.endpoint, &model, &encrypted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
@@ -335,7 +335,7 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 			return err
 		}
 		dispatch.endpoint = strings.TrimRight(dispatch.endpoint, "/") + "/chat/completions"
-		credential, err := g.openCredential(providerCredentialScope, providerID, encrypted)
+		credential, err := g.openCredential(providerCredentialScope, job.binding.ProviderID, encrypted)
 		if err != nil {
 			return err
 		}

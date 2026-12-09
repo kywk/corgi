@@ -34,6 +34,7 @@ type companyAgentConfig struct {
 	Name          string                  `json:"name"`
 	Enabled       bool                    `json:"enabled"`
 	Capability    string                  `json:"capability"`
+	ProviderID    string                  `json:"provider_id"`
 	ModelID       string                  `json:"model_id"`
 	ModelRoute    string                  `json:"model_route"`
 	ModelRequests int64                   `json:"model_requests"`
@@ -42,8 +43,10 @@ type companyAgentConfig struct {
 	Skills        []string                `json:"skills"`
 	Pricing       AgentPricing            `json:"pricing"`
 	Resources     *agentresources.Catalog `json:"agent_resources,omitempty"`
-	// Models an external agent accepts; empty means any worker pool.
-	ExternalModels []string `json:"external_models,omitempty"`
+}
+
+func (a companyAgentConfig) providerModel() ProviderModelRef {
+	return ProviderModelRef{ProviderID: a.ProviderID, ModelID: a.ModelID}
 }
 
 type CompanyAgentSummary struct {
@@ -57,6 +60,7 @@ type CompanyAgentSnapshot struct {
 	AssignmentRevision    int64                          `json:"assignment_revision,omitempty"`
 	PolicyVersion         int64                          `json:"policy_version,omitempty"`
 	Capability            string                         `json:"capability"`
+	ProviderID            string                         `json:"provider_id"`
 	ModelID               string                         `json:"model_id"`
 	ModelRoute            string                         `json:"model_route"`
 	ModelRequests         int64                          `json:"model_requests"`
@@ -65,7 +69,6 @@ type CompanyAgentSnapshot struct {
 	DomainInstructions    string                         `json:"domain_instructions"`
 	Skills                []string                       `json:"skills"`
 	Pricing               AgentPricing                   `json:"pricing"`
-	ExternalModels        []string                       `json:"external_models,omitempty"`
 	Resources             *agentresources.Manifest       `json:"agent_resources,omitempty"`
 	ResourcePolicy        *agentresources.PolicySnapshot `json:"agent_resource_policy,omitempty"`
 	WorkbenchResourcePins []agentresources.Ref           `json:"workbench_resource_pins,omitempty"`
@@ -195,9 +198,9 @@ func (g *Gateway) companyAgentRoutes() {
 	g.route("DELETE /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.delete", deleteCompanyAgent)
 	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents", workbenchSettingsRead+" or "+workbenchAgentWrite, "", listWorkspaceAgents)
 	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchSettingsRead+" or "+workbenchAgentWrite, "", getWorkspaceAgent)
-	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchPlatformPolicyWrite, "workspace_agent.put", putWorkspaceAgent)
 	g.route("PATCH /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
-	g.route("DELETE /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
+	g.route("DELETE /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchPlatformPolicyWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
 	g.releaseRoutes()
 }
 
@@ -224,14 +227,17 @@ func (a *CompanyAgent) normalize() error {
 	if !validID(a.ID) || !validLabel(a.Name, 256) || !validID(a.Capability) || !validAgentInstructions(a.Harness) {
 		return invalid("Invalid company agent id, name, capability or harness")
 	}
+	if !a.providerModel().valid() {
+		return invalid("A valid provider_id and model_id are required")
+	}
 	switch a.ModelRoute {
 	case routeGateway, routeNodeDirect:
-		if !validID(a.ModelID) || a.ModelRequests <= 0 {
-			return invalid("Managed agent routes require a model_id and positive model_requests")
+		if a.ModelRequests <= 0 {
+			return invalid("Managed agent routes require positive model_requests")
 		}
-	case routeNone, routeExternal:
-		if a.ModelID != "" || a.ModelRequests != 0 {
-			return invalid("This agent route requires an empty model_id and zero model_requests")
+	case routeExternal:
+		if a.ModelRequests != 0 {
+			return invalid("External agents require zero model_requests")
 		}
 	default:
 		return invalid("Invalid company agent model_route")
@@ -239,16 +245,7 @@ func (a *CompanyAgent) normalize() error {
 	if !a.Pricing.valid() {
 		return invalid("Invalid company agent pricing")
 	}
-	if len(a.ExternalModels) > maxAgentExternalModels || len(a.ExternalModels) != 0 && a.ModelRoute != routeExternal {
-		return invalid("external_models requires the external route and at most 16 identifiers")
-	}
 	var err error
-	if a.ExternalModels, err = ids(a.ExternalModels); err != nil {
-		return err
-	}
-	if len(a.ExternalModels) == 0 {
-		a.ExternalModels = nil
-	}
 	if a.Tools, err = ids(a.Tools); err != nil {
 		return err
 	}
@@ -256,39 +253,34 @@ func (a *CompanyAgent) normalize() error {
 	return err
 }
 
-const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.model_id,a.model_route,a.model_requests,
-	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,a.external_models,
+const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.provider_id,a.model_id,a.model_route,a.model_requests,
+	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id=a.id),0)`
 
 func (a *CompanyAgent) scanFields() []any {
-	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
+	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ProviderID, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
 		pq.Array(&a.Tools), &a.Harness, pq.Array(&a.Skills), &a.Pricing.Kind, &a.Pricing.AmountMinor, &a.Pricing.Currency,
-		agentResourceColumn[agentresources.Catalog]{&a.Resources}, pq.Array(&a.ExternalModels), &a.Revision}
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}, &a.Revision}
 }
 
 func (a CompanyAgent) values() []any {
-	return []any{a.ID, a.Name, a.Enabled, a.Capability, a.ModelID, a.ModelRoute, a.ModelRequests,
+	return []any{a.ID, a.Name, a.Enabled, a.Capability, a.ProviderID, a.ModelID, a.ModelRoute, a.ModelRequests,
 		pq.Array(a.Tools), a.Harness, pq.Array(a.Skills), a.Pricing.Kind, a.Pricing.AmountMinor, a.Pricing.Currency,
-		agentResourceColumn[agentresources.Catalog]{&a.Resources}, pq.Array(a.ExternalModels)}
+		agentResourceColumn[agentresources.Catalog]{&a.Resources}}
 }
 
-// inheritExternalModels keeps the current value when a replacement omits the
-// field, so a client that does not know it cannot lift the restriction. A route
-// that is no longer external drops it; null or [] clears it.
-func (a *CompanyAgent) inheritExternalModels(raw json.RawMessage, current []string) error {
-	if raw == nil {
-		a.ExternalModels = nil
-		if a.ModelRoute == routeExternal {
-			a.ExternalModels = slices.Clone(current)
-		}
-		return nil
+func (op *operation) validateCompanyAgentModel(a CompanyAgent) error {
+	var exists bool
+	err := op.row(`SELECT EXISTS (
+		SELECT 1 FROM gateway_workbench_provider_models m
+		JOIN gateway_workbench_providers p ON p.id=m.provider_id
+		WHERE m.provider_id=$1 AND m.model_id=$2 AND m.present AND ($3<>'external' OR p.kind='mcp_manager')
+	)`, a.ProviderID, a.ModelID, a.ModelRoute).Scan(&exists)
+	if err == nil && !exists {
+		return invalid("The model must be declared by its Provider, and external agents require an MCP Manager Provider")
 	}
-	a.ExternalModels = nil
-	if err := json.Unmarshal(raw, &a.ExternalModels); err != nil {
-		return invalid("external_models must be an array of identifiers")
-	}
-	return nil
+	return err
 }
 
 func scanCompanyAgent(row scanner) (CompanyAgent, error) {
@@ -312,6 +304,9 @@ func (op *operation) companyAgentPathID() (string, error) {
 }
 
 func (op *operation) managedCompanyAgent() (CompanyAgent, error) {
+	if err := op.authorize(op.gate, Scope{}); err != nil {
+		return CompanyAgent{}, err
+	}
 	id, err := op.companyAgentPathID()
 	if err != nil {
 		return CompanyAgent{}, err
@@ -320,6 +315,9 @@ func (op *operation) managedCompanyAgent() (CompanyAgent, error) {
 }
 
 func listCompanyAgentCatalog(op *operation) (reply, error) {
+	if err := op.authorize(op.gate, Scope{}); err != nil {
+		return reply{}, err
+	}
 	rows, err := op.rows("SELECT " + companyAgentFields + ` FROM gateway_company_agents a
 		WHERE a.deleted_at IS NULL ORDER BY a.id`)
 	if err != nil {
@@ -330,6 +328,9 @@ func listCompanyAgentCatalog(op *operation) (reply, error) {
 }
 
 func createCompanyAgent(op *operation) (reply, error) {
+	if err := op.authorize(op.gate, Scope{}); err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		ID string `json:"id"`
 		companyAgentConfig
@@ -366,9 +367,13 @@ func createCompanyAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) insertCompanyAgent(a CompanyAgent) error {
+	if err := op.validateCompanyAgentModel(a); err != nil {
+		return err
+	}
 	result, err := op.exec(`INSERT INTO gateway_company_agents
-		(id,name,enabled,capability,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,price_amount_minor,price_currency,agent_resources,external_models)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,COALESCE($15::text[],'{}')) ON CONFLICT (id) DO NOTHING`, a.values()...)
+		(id,name,enabled,capability,provider_id,model_id,model_route,model_requests,tools,harness,skills,pricing_kind,
+		 price_amount_minor,price_currency,agent_resources)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (id) DO NOTHING`, a.values()...)
 	if err != nil {
 		return err
 	}
@@ -408,16 +413,12 @@ func updateCompanyAgent(op *operation) (reply, error) {
 		Pricing   *AgentPricing   `json:"pricing"`
 		Resources json.RawMessage `json:"agent_resources"`
 
-		ExternalModels json.RawMessage `json:"external_models"`
 	}{companyAgentConfig: before.companyAgentConfig}
 	body.Tools, body.Skills = slices.Clone(before.Tools), slices.Clone(before.Skills)
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	a.companyAgentConfig = body.companyAgentConfig
-	if err := a.inheritExternalModels(body.ExternalModels, before.ExternalModels); err != nil {
-		return reply{}, err
-	}
 	a.Resources, err = decodeCatalogResources(body.Resources, before.Resources, "/agent_resources")
 	if err != nil {
 		return reply{}, err
@@ -431,24 +432,47 @@ func updateCompanyAgent(op *operation) (reply, error) {
 	if err := op.validateCatalogResources(&before, &a); err != nil {
 		return reply{}, err
 	}
-	if err := op.saveCompanyAgent(a, before.Skills); err != nil {
+	if err := op.saveCompanyAgent(a, &before); err != nil {
 		return reply{}, err
 	}
 	a.Revision = 0
 	return respond(http.StatusOK, a), nil
 }
 
-func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) error {
+func (op *operation) saveCompanyAgent(a CompanyAgent, before *CompanyAgent) error {
+	modelChanged := before == nil || a.providerModel() != before.providerModel()
+	if modelChanged || a.ModelRoute != before.ModelRoute {
+		if err := op.validateCompanyAgentModel(a); err != nil {
+			return err
+		}
+		var denied bool
+		err := op.row(`SELECT EXISTS (
+			SELECT 1 FROM gateway_project_agents s WHERE s.agent_id=$1 AND NOT EXISTS (
+				SELECT 1 FROM gateway_workbench_eligible_models m
+				WHERE m.workspace_id=s.workspace_id AND m.provider_id=$2 AND m.model_id=$3
+					AND (m.available_until IS NULL OR m.available_until>$4)
+			)
+		)`, a.ID, a.ProviderID, a.ModelID, op.now).Scan(&denied)
+		if err != nil {
+			return err
+		}
+		if denied {
+			return errPolicy
+		}
+	}
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
-		name=$2,enabled=$3,capability=$4,model_id=$5,model_route=$6,model_requests=$7,tools=$8,harness=$9,
-		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,external_models=COALESCE($15::text[],'{}'),deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
+		name=$2,enabled=$3,capability=$4,provider_id=$5,model_id=$6,model_route=$7,model_requests=$8,tools=$9,harness=$10,
+		skills=$11,pricing_kind=$12,price_amount_minor=$13,price_currency=$14,agent_resources=$15,deleted_at=NULL
+		WHERE id=$1`, a.values()...); err != nil {
 		return err
 	}
-	if !subset(previousSkills, a.Skills) {
-		// Remove revoked selections so approving a skill again does not restore an override.
+	if modelChanged || !subset(before.Skills, a.Skills) {
+		// Copy the catalog binding and remove revoked skill selections together.
 		_, err := op.exec(`UPDATE gateway_project_agents s
-			SET skills=ARRAY(SELECT skill FROM unnest(s.skills) AS selected(skill) WHERE skill=ANY($2))
-			WHERE s.agent_id=$1 AND NOT (s.skills <@ $2)`, a.ID, pq.Array(a.Skills))
+			SET provider_id=$2,model_id=$3,skills=CASE WHEN NOT (s.skills <@ $4) THEN
+				ARRAY(SELECT skill FROM unnest(s.skills) AS selected(skill) WHERE skill=ANY($4)) ELSE s.skills END
+			WHERE s.agent_id=$1 AND ((s.provider_id,s.model_id) IS DISTINCT FROM ($2,$3) OR NOT (s.skills <@ $4))`,
+			a.ID, a.ProviderID, a.ModelID, pq.Array(a.Skills))
 		return err
 	}
 	return nil

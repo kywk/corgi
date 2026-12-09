@@ -58,42 +58,15 @@ type workbenchRehearsalSnapshot struct {
 }
 
 func (g *Gateway) workbenchRehearsalRoutes() {
-	const readGate Gate = workbenchSettingsRead + " or " + workbenchEvaluate
-	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/targets",
-		g.workbenchRehearsalEndpoint(readGate, "", listWorkbenchRehearsalTargets))
-	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs",
-		g.workbenchRehearsalEndpoint(readGate, "", listWorkbenchRehearsals))
-	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs",
-		g.workbenchRehearsalEndpoint(workbenchEvaluate, "evaluation.rehearsal.run", createWorkbenchRehearsal))
-	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs/{run_id}",
-		g.workbenchRehearsalEndpoint(readGate, "", getWorkbenchRehearsal))
-}
-
-func (g *Gateway) workbenchRehearsalEndpoint(gate Gate, action string, handle endpoint) http.HandlerFunc {
-	return routeHandler(func(r *http.Request) (reply, error) {
-		// Keep even opportunistic task/lease maintenance outside this transaction.
-		return g.executeOperation(r, gate, action, handle, true)
-	})
-}
-
-func (op *operation) workbenchRehearsalScope(write bool) (Scope, error) {
-	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}
-	if !validWorkbenchScope(scope) {
-		return scope, invalid("Invalid Workbench scope")
-	}
-	if err := op.authorizeEvaluationScope(scope, write); err != nil {
-		return scope, err
-	}
-	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
-	if err != nil {
-		return scope, err
-	}
-	op.event.ProjectID, op.event.WorkspaceID, op.event.PolicyVersion = p.ID, p.WorkspaceID, p.PolicyVersion
-	return scope, nil
+	const path = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals"
+	g.isolatedEvaluationRoute("GET "+path+"/targets", workbenchEvaluate, "", listWorkbenchRehearsalTargets)
+	g.isolatedEvaluationRoute("GET "+path+"/runs", workbenchEvaluate, "", listWorkbenchRehearsals)
+	g.isolatedEvaluationRoute("POST "+path+"/runs", workbenchEvaluate, "evaluation.rehearsal.run", createWorkbenchRehearsal)
+	g.isolatedEvaluationRoute("GET "+path+"/runs/{run_id}", workbenchEvaluate, "", getWorkbenchRehearsal)
 }
 
 func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
-	scope, err := op.workbenchRehearsalScope(false)
+	scope, err := op.evaluationScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -113,23 +86,19 @@ func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
 	for _, route := range routes {
 		targets = append(targets, target{route.WorkbenchTaskTarget, rehearsalStrategy(route), route.Agents})
 	}
-	canRun := op.authorize(workbenchEvaluate, scope) == nil
-	if canRun {
-		_, _, err := op.workbenchReleaseProject(scope)
-		if err != nil && !errors.Is(err, errPolicy) && !errors.Is(err, errNotFound) {
-			return reply{}, err
-		}
-		canRun = err == nil
+	_, _, err = op.workbenchReleaseProject(scope)
+	if err != nil && !errors.Is(err, errPolicy) && !errors.Is(err, errNotFound) {
+		return reply{}, err
 	}
 	return respond(http.StatusOK, struct {
 		PublicationRevision int64    `json:"publication_revision"`
 		CanRun              bool     `json:"can_run"`
 		Targets             []target `json:"targets"`
-	}{revision, canRun, targets}), nil
+	}{revision, err == nil, targets}), nil
 }
 
 func createWorkbenchRehearsal(op *operation) (reply, error) {
-	scope, err := op.workbenchRehearsalScope(true)
+	scope, err := op.evaluationScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -151,7 +120,7 @@ func createWorkbenchRehearsal(op *operation) (reply, error) {
 	op.event.ResourceID, op.event.Revision, op.event.ChangeReasonCode = body.Target.ID, body.PublicationRevision, body.Fault
 	actor := op.actor.Actor.ID
 	previous, err := scanWorkbenchRehearsal(op.row(`SELECT `+workbenchRehearsalFields+`,candidates
-		FROM gateway_workbench_rehearsal_runs WHERE workspace_id=$1 AND project_id=$2 AND requested_by=$3 AND idempotency_key=$4`,
+		FROM gateway_rehearsal_runs WHERE workspace_id=$1 AND project_id=$2 AND requested_by=$3 AND idempotency_key=$4`,
 		scope.WorkspaceID, scope.ProjectID, actor, body.IdempotencyKey))
 	if err == nil {
 		if previous.Target != body.Target || previous.PublicationRevision != body.PublicationRevision || previous.Fault != body.Fault {
@@ -193,7 +162,7 @@ func createWorkbenchRehearsal(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_workbench_rehearsal_runs
+	if _, err := op.exec(`INSERT INTO gateway_rehearsal_runs
 		(id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,fault,status,reason_code,requested_by,idempotency_key,created_at,candidates)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, run.ID, scope.WorkspaceID, scope.ProjectID,
 		run.Target.Type, run.Target.ID, revision, run.Strategy, run.Fault, run.Status, run.ReasonCode, actor, body.IdempotencyKey, run.CreatedAt, candidates); err != nil {
@@ -216,9 +185,9 @@ func (op *operation) workbenchRehearsalOrder(scope Scope, revision int64, route 
 		return route.Agents, nil
 	}
 	var start int
-	err := op.row(`INSERT INTO gateway_workbench_rehearsal_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
+	err := op.row(`INSERT INTO gateway_rehearsal_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
 		VALUES ($1,$2,$3,$4,1) ON CONFLICT (workspace_id,project_id,group_id,publication_revision)
-		DO UPDATE SET next_index=(gateway_workbench_rehearsal_round_robin.next_index+1)%$5
+		DO UPDATE SET next_index=(gateway_rehearsal_round_robin.next_index+1)%$5
 		RETURNING (next_index+$5-1)%$5`, scope.WorkspaceID, scope.ProjectID, route.ID, revision, len(route.Agents)).Scan(&start)
 	if err != nil {
 		return nil, err

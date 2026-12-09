@@ -19,6 +19,7 @@ type WorkspaceAgentAssignment struct {
 	ProjectID                 string                     `json:"project_id"`
 	WorkspaceID               string                     `json:"workspace_id"`
 	AgentID                   string                     `json:"agent_id"`
+	ProviderModelRef
 	Revision                  int64                      `json:"revision"`
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
 	Customization             AgentCustomization         `json:"customization"`
@@ -26,7 +27,7 @@ type WorkspaceAgentAssignment struct {
 	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
 }
 
-const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.allow_project_customization,
+const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.provider_id,s.model_id,s.allow_project_customization,
 	s.domain_instructions,s.skills,s.agent_resources,s.agent_resource_delegation,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.workspace_id=s.workspace_id AND r.project_id=s.project_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
@@ -35,7 +36,7 @@ const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.al
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
 	var s WorkspaceAgentAssignment
-	dest := []any{&s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.AllowProjectCustomization,
+	dest := []any{&s.ProjectID, &s.WorkspaceID, &s.AgentID, &s.ProviderID, &s.ModelID, &s.AllowProjectCustomization,
 		&s.Customization.DomainInstructions, pq.Array(&s.Customization.Skills),
 		agentResourceColumn[agentresources.Customization]{&s.Customization.Resources},
 		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation}, &s.Revision}
@@ -56,7 +57,11 @@ func (op *operation) workspaceAgents(projectID, workspaceID string) ([]Workspace
 }
 
 func (op *operation) managedAgentProject() (Project, error) {
-	return op.managedProject()
+	p, err := op.pathProject(string(op.gate))
+	if err != nil {
+		return p, err
+	}
+	return p, op.checkProjectManagement(p)
 }
 
 func (op *operation) managedWorkspaceAgent() (WorkspaceAgentAssignment, error) {
@@ -174,7 +179,7 @@ func putWorkspaceAgent(op *operation) (reply, error) {
 	}
 	previous, err := op.workspaceAgent(p.ID, p.WorkspaceID, a.ID)
 	var before *WorkspaceAgentAssignment
-	s := WorkspaceAgentAssignment{ProjectID: p.ID, WorkspaceID: p.WorkspaceID, AgentID: a.ID, Agent: a}
+	s := WorkspaceAgentAssignment{ProjectID: p.ID, WorkspaceID: p.WorkspaceID, AgentID: a.ID, ProviderModelRef: a.providerModel(), Agent: a}
 	switch err {
 	case nil:
 		before, s = &previous, previous
@@ -253,12 +258,18 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
+	if err := op.requireProviderModel(s.releaseTarget().Scope, s.ProviderModelRef); err != nil {
+		return err
+	}
 	_, err := op.exec(`INSERT INTO gateway_project_agents
-		(workspace_id,project_id,agent_id,allow_project_customization,domain_instructions,skills,agent_resources,agent_resource_delegation)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (workspace_id,project_id,agent_id) DO UPDATE SET
+		(workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization,domain_instructions,
+		 skills,agent_resources,agent_resource_delegation)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (workspace_id,project_id,agent_id) DO UPDATE SET
+		provider_id=excluded.provider_id,model_id=excluded.model_id,
 		allow_project_customization=excluded.allow_project_customization,domain_instructions=excluded.domain_instructions,
 		skills=excluded.skills,agent_resources=excluded.agent_resources,agent_resource_delegation=excluded.agent_resource_delegation`,
-		s.WorkspaceID, s.ProjectID, s.AgentID, s.AllowProjectCustomization, s.Customization.DomainInstructions, pq.Array(s.Customization.Skills),
+		s.WorkspaceID, s.ProjectID, s.AgentID, s.ProviderID, s.ModelID,
+		s.AllowProjectCustomization, s.Customization.DomainInstructions, pq.Array(s.Customization.Skills),
 		agentResourceColumn[agentresources.Customization]{&s.Customization.Resources},
 		agentResourceColumn[agentresources.Delegation]{&s.ResourceDelegation})
 	return err
@@ -303,37 +314,37 @@ func (op *operation) removeWorkspaceAgent(target ReleaseTarget) error {
 
 func (a CompanyAgent) allowedBy(policy Policy) bool {
 	return slices.Contains(policy.Capabilities, a.Capability) && subset(a.Tools, policy.Tools) &&
-		(a.ModelID == "" || slices.Contains(policy.ModelIDs, a.ModelID))
+		slices.Contains(policy.ModelIDs, a.ModelID)
 }
 
-func (a CompanyAgent) modelReady(models map[string]schedulingModel) bool {
-	return a.ModelID == "" || models[a.ModelID].readyOn(a.ModelRoute)
+func (a CompanyAgent) modelReady(models map[ProviderModelRef]schedulingModel) bool {
+	return models[a.providerModel()].readyOn(a.ModelRoute)
 }
 
-func (op *operation) projectSchedulingModels(workspaceID string, p Project) (map[string]schedulingModel, error) {
-	rows, err := op.rows(`SELECT e.model_id,max(wp.version),bool_or(e.available_until IS NULL OR e.available_until>$3)
+func (op *operation) projectSchedulingModels(p Project) (map[ProviderModelRef]schedulingModel, error) {
+	rows, err := op.rows(`SELECT e.provider_id,e.model_id,wp.version,wp.kind,wp.credential IS NOT NULL
 		FROM gateway_workbench_eligible_models e
 		JOIN gateway_workbench_providers wp ON wp.id=e.provider_id
-		WHERE e.workspace_id=$1 AND e.model_id=ANY($2)
-		GROUP BY e.model_id`, workspaceID, pq.Array(p.Policy.ModelIDs), op.now)
+		WHERE e.workspace_id=$1 AND e.model_id=ANY($2) AND (e.available_until IS NULL OR e.available_until>$3)`,
+		p.WorkspaceID, pq.Array(p.Policy.ModelIDs), op.now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	models := make(map[string]schedulingModel)
+	models := make(map[ProviderModelRef]schedulingModel)
 	for rows.Next() {
-		var id string
+		var ref ProviderModelRef
+		var kind string
 		var version int64
-		var ready bool
-		if err := rows.Scan(&id, &version, &ready); err != nil {
+		var credential bool
+		if err := rows.Scan(&ref.ProviderID, &ref.ModelID, &version, &kind, &credential); err != nil {
 			return nil, err
 		}
-		models[id] = schedulingModel{
-			version:    version,
-			routes:     []string{routeGateway, routeNodeDirect},
-			enabled:    ready,
-			credential: ready,
+		routes := []string{routeGateway, routeNodeDirect}
+		if kind == providerManager {
+			routes = append(routes, routeExternal)
 		}
+		models[ref] = schedulingModel{version: version, routes: routes, enabled: true, credential: credential}
 	}
 	return models, rows.Err()
 }
@@ -341,6 +352,9 @@ func (op *operation) projectSchedulingModels(workspaceID string, p Project) (map
 // authorizedCompanyAgent keeps the current scope and Agent policy checks on
 // both first submissions and idempotent replays.
 func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID string) (WorkspaceAgentAssignment, error) {
+	if workspaceID != p.WorkspaceID {
+		return WorkspaceAgentAssignment{}, errNotFound
+	}
 	if !validID(agentID) {
 		return WorkspaceAgentAssignment{}, invalid("Invalid agent_id")
 	}
@@ -355,14 +369,12 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 	if !a.allowedBy(p.Policy) {
 		return WorkspaceAgentAssignment{}, errPolicy
 	}
-	if a.ModelID != "" {
-		models, err := op.projectSchedulingModels(workspaceID, p)
-		if err != nil {
-			return WorkspaceAgentAssignment{}, err
-		}
-		if !a.modelReady(models) {
-			return WorkspaceAgentAssignment{}, errPolicy
-		}
+	models, err := op.projectSchedulingModels(p)
+	if err != nil {
+		return WorkspaceAgentAssignment{}, err
+	}
+	if !a.modelReady(models) {
+		return WorkspaceAgentAssignment{}, errPolicy
 	}
 	return s, nil
 }
@@ -372,7 +384,7 @@ func (op *operation) snapshotCompanyAgent(p Project, s WorkspaceAgentAssignment)
 }
 
 func (op *operation) snapshotCompanyAgentUnderParent(p Project, s WorkspaceAgentAssignment, parent *CompanyAgentSnapshot) (CompanyAgentSnapshot, error) {
-	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(s.releaseTarget().Scope, s.Agent)
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
 	}
@@ -396,10 +408,9 @@ func (op *operation) resolveCompanyAgent(p Project, workspaceID, agentID string)
 func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnapshot {
 	a := s.Agent
 	snapshot := CompanyAgentSnapshot{
-		AgentID: a.ID, Capability: a.Capability, ModelID: a.ModelID, ModelRoute: a.ModelRoute,
+		AgentID: a.ID, Capability: a.Capability, ProviderID: a.ProviderID, ModelID: a.ModelID, ModelRoute: a.ModelRoute,
 		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: policyVersion,
 		ModelRequests: a.ModelRequests, Tools: a.Tools, Harness: a.Harness, Skills: a.Skills, Pricing: a.Pricing,
-		ExternalModels: a.ExternalModels,
 	}
 	if s.AllowProjectCustomization {
 		snapshot.DomainInstructions = s.Customization.DomainInstructions
@@ -412,6 +423,9 @@ func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnap
 
 // listCompanyAgents uses the project and workspace authorized by op.workspace.
 func (op *operation) listCompanyAgents(p Project, workspaceID string) ([]CompanyAgentSummary, error) {
+	if workspaceID != p.WorkspaceID {
+		return nil, errNotFound
+	}
 	assignments, err := op.workspaceAgents(p.ID, workspaceID)
 	if err != nil {
 		return nil, err
@@ -420,7 +434,7 @@ func (op *operation) listCompanyAgents(p Project, workspaceID string) ([]Company
 	if len(assignments) == 0 {
 		return agents, nil
 	}
-	models, err := op.projectSchedulingModels(workspaceID, p)
+	models, err := op.projectSchedulingModels(p)
 	if err != nil {
 		return nil, err
 	}

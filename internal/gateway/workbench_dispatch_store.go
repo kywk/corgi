@@ -100,7 +100,7 @@ func (op *operation) recordWorkbenchAttempt(t taskState, attemptID string, model
 		return errState
 	}
 	if err := op.pinWorkbenchAttemptResources(t.ID, WorkbenchAttemptConfiguration{
-		Snapshot: *t.AgentSnapshot, legacyScope: Scope{ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID},
+		Snapshot: *t.AgentSnapshot, scope: Scope{ProjectID: t.ProjectID, WorkspaceID: t.WorkspaceID},
 	}); err != nil {
 		return err
 	}
