@@ -93,12 +93,12 @@ func seedRudyTask(t *testing.T, f fixture, app *Gateway) string {
 	attempt := seedStatisticsAttempt(t, app.db, "rudy-task", 1, at.Add(time.Second), routeGateway)
 	ea3Exec(t, app.db, `UPDATE gateway_tasks SET agent_id='backup',
 		agent_snapshot='{"agent_id":"backup","model_id":"assist","policy_version":1}' WHERE id='rudy-task';
-		INSERT INTO gateway_workbench_dispatches
+		INSERT INTO gateway_dispatches
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		 provider_id,provider_model_id,model_version,initial_snapshot)
 		VALUES ('rudy-task','ws-notes','pr-notes','group','summarizers',3,'ordered',ARRAY['primary','backup'],1,
 		 'atlas','summary-v1',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"preview","policy_version":1}}')`)
-	ea3Exec(t, app.db, `INSERT INTO gateway_workbench_dispatch_attempts
+	ea3Exec(t, app.db, `INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome,reason_code)
 		VALUES ($1,'rudy-task',0,'atlas','summary-preview',2,
 		 '{"agent_id":"primary","model_id":"preview","policy_version":1,"harness":"private-snapshot"}',

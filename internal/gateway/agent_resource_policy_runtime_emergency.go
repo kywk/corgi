@@ -9,7 +9,7 @@ const taskResourcePolicyEmergency = `(EXISTS (
 ) OR EXISTS (
 	SELECT 1 FROM gateway_task_agent_resource_pins pin
 	JOIN gateway_agent_resource_policy_emergency_blocks b ON b.resource_id=pin.resource_id
-	WHERE pin.task_id=t.id AND (b.project_id IS NULL OR b.project_id=t.project_id)
+	WHERE pin.task_id=t.id AND (b.project_id IS NULL OR (b.workspace_id=t.workspace_id AND b.project_id=t.project_id))
 	AND b.restored_by_revision IS NULL
 ))`
 

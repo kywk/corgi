@@ -125,12 +125,12 @@ type queueDecision struct {
 func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
 	p := v.project
 	result := queueDecision{modelRoute: t.ModelRoute}
-	if t.ModelID != "" {
-		if err := v.loadSchedulingModels(op); err != nil {
-			return result, err
-		}
-		result.modelVersion = v.models[t.ModelID].version
+	scope := Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}
+	model, err := op.taskSchedulingModel(scope, ProviderModelRef{ProviderID: t.providerID, ModelID: t.ModelID}, t.workbench)
+	if err != nil {
+		return result, err
 	}
+	result.modelVersion = model.version
 	keyLimit, err := op.taskKeyLimit(t.ID)
 	if err != nil {
 		return result, err
@@ -143,7 +143,6 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 	if err := v.loadSchedulingNodes(op); err != nil {
 		return result, err
 	}
-	model := v.models[t.ModelID]
 	result.reason = reasonNoNode
 	configurationBlocked, readinessBlocked := 0, 0
 	resourceBlocked := 0
@@ -156,7 +155,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 			// Only the pools that accept the task count as capacity.
 			node.AvailableSlots = node.freeWorkerSlots(t.externalModels)
 		}
-		reason, err := v.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, t.resourceSchedulingRequirements())
+		reason, err := v.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, model, t.resourceSchedulingRequirements())
 		if err != nil {
 			return result, err
 		}
@@ -472,16 +471,17 @@ func (op *operation) observeQueuedTasks() error {
 	if err != nil {
 		return err
 	}
-	views := make(map[string]*schedulingProject)
+	views := make(map[Scope]*schedulingProject)
 	for _, task := range tasks {
-		view := views[task.ProjectID]
+		scope := Scope{WorkspaceID: task.WorkspaceID, ProjectID: task.ProjectID}
+		view := views[scope]
 		if view == nil {
 			project, err := op.project(task.WorkspaceID, task.ProjectID)
 			if err != nil {
 				return err
 			}
 			view = &schedulingProject{project: project}
-			views[task.ProjectID] = view
+			views[scope] = view
 		}
 		if err := op.recordQueueObservation(view, task.taskState); err != nil {
 			return err

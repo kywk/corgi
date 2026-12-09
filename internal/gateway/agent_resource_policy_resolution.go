@@ -34,36 +34,28 @@ type resourcePolicyResolution struct {
 
 // Policy and block reads share the caller's Gateway transaction and advisory
 // lock with policy publication, Project selections and task insertion.
-func (op *operation) loadResourcePolicyResolution(projectID string, agent CompanyAgent) (*resourcePolicyResolution, error) {
-	if projectID == "" {
+func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgent) (*resourcePolicyResolution, error) {
+	if scope.ProjectID == "" {
 		return nil, nil
 	}
-	var mode string
-	var policy resourcePolicyResolution
-	err := op.row(`SELECT COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
-		FROM (SELECT $1::text AS id) p LEFT JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=p.id`, projectID).
-		Scan(&mode, &policy.migrationVersion)
-	if err != nil {
-		return nil, err
-	}
-	policy.enforced = mode == "enforced"
-	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),COALESCE(c.legacy_resource,false),
+	policy := resourcePolicyResolution{enforced: true}
+	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),
 		COALESCE(s.selection,'inherit'),COALESCE(s.selection_version,0),
 		ARRAY(SELECT DISTINCT COALESCE(e.policy_revision,0)
 			FROM gateway_agent_resource_policy_emergency_blocks b
 			JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
-			WHERE b.resource_id=r.id AND (b.project_id IS NULL OR b.project_id=$1)
+			WHERE b.resource_id=r.id AND (b.project_id IS NULL OR (b.workspace_id=$1 AND b.project_id=$2))
 			AND b.restored_by_revision IS NULL)
 		FROM gateway_agent_resources r
 		LEFT JOIN gateway_agent_resource_policy_current c ON c.resource_id=r.id
-		LEFT JOIN gateway_agent_resource_policy_selections s ON s.resource_id=r.id AND s.project_id=$1
-		WHERE r.project_id IS NULL ORDER BY r.id COLLATE "C"`, projectID)
+		LEFT JOIN gateway_agent_resource_policy_selections s ON s.resource_id=r.id AND s.workspace_id=$1 AND s.project_id=$2
+		WHERE r.project_id IS NULL ORDER BY r.id COLLATE "C"`, scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	platform, err := collect(rows, func(row scanner) (resolutionPolicyRule, error) {
 		var item resolutionPolicyRule
-		err := row.Scan(&item.id, &item.kind, &item.revision, &item.legacy,
+		err := row.Scan(&item.id, &item.kind, &item.revision,
 			&item.selection, &item.selectionVersion, pq.Array(&item.disabledAt))
 		return item, err
 	})
@@ -72,18 +64,13 @@ func (op *operation) loadResourcePolicyResolution(projectID string, agent Compan
 	}
 	policy.rules = make(map[string]resolutionPolicyRule, len(platform))
 	for _, item := range platform {
-		if !op.gateway.agentResourcePolicyEnforcementEnabled {
-			item.legacy = true
+		fenced, err := op.loadApplicableResourcePolicy(scope.ProjectID, agent, &item)
+		if err != nil {
+			return nil, err
 		}
-		if policy.enforced {
-			fenced, err := op.loadApplicableResourcePolicy(projectID, agent, &item)
-			if err != nil {
-				return nil, err
-			}
-			policy.emergencyFence = policy.emergencyFence || fenced
-			if item.applicable && !item.disabled() {
-				policy.applicable = append(policy.applicable, item)
-			}
+		policy.emergencyFence = policy.emergencyFence || fenced
+		if item.applicable && !item.disabled() {
+			policy.applicable = append(policy.applicable, item)
 		}
 		policy.rules[item.id] = item
 	}

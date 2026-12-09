@@ -11,7 +11,13 @@ import (
 	"time"
 )
 
-type ConsumerIdentity = WorkbenchConsumerIdentity
+// ConsumerIdentity carries an embedding host's verified user and source Key.
+// If supplied, Scope must match the Project recorded on the Key.
+type ConsumerIdentity struct {
+	Scope       Scope
+	SourceKeyID string
+	UserID      string
+}
 
 type WorkbenchTaskTarget = WorkbenchTarget
 
@@ -39,7 +45,7 @@ type workbenchDispatchSource interface {
 	catalog(*operation, Scope) (int64, []workbenchTargetRoute, error)
 	// Resolve the latest publication with zero values, or the admitted revision and time of an existing task.
 	resolve(*operation, Scope, WorkbenchTaskTarget, string, int64, time.Time) (WorkbenchAttemptConfiguration, error)
-	binding(*operation, Scope, string) (workbenchDispatchModel, error)
+	binding(*operation, Scope, ProviderModelRef) (workbenchDispatchModel, error)
 }
 
 var (
@@ -100,58 +106,21 @@ func createTask(op *operation) (reply, error) {
 // SubmitTask accepts a replacement identity already verified by the embedding
 // host. Gateway verifies the live source Key and derives its Project scope.
 func (g *Gateway) SubmitTask(ctx context.Context, identity ConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
-	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
-		return "", errUnauthenticated
-	}
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
+	p, err := op.consumerKeyProject(identity)
+	if err != nil {
+		return "", err
+	}
 	if err := op.expire(); err != nil {
 		return "", err
 	}
-	var keyScope Scope
-	var lineageID string
-	var suspended bool
-	err = op.row(`SELECT workspace_id,project_id,COALESCE(lineage_id,id),suspended_at IS NOT NULL
-		FROM gateway_keys WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)`,
-		identity.SourceKeyID, op.now).Scan(&keyScope.WorkspaceID, &keyScope.ProjectID, &lineageID, &suspended)
-	if err != nil {
-		return "", authFailure(err)
-	}
-	if suspended {
-		return "", errCredentialSuspended
-	}
-	if identity.Scope != (Scope{}) && identity.Scope != keyScope {
-		return "", errNotFound
-	}
-	op.actor = principal{
-		Identity: Identity{
-			WorkspaceID: keyScope.WorkspaceID,
-			ProjectID:   keyScope.ProjectID,
-			UserID:      identity.UserID,
-		},
-		keyID:        identity.SourceKeyID,
-		keyLineageID: lineageID,
-		credentialID: identity.SourceKeyID,
-	}
-	p, err := op.consumerProject()
-	if err != nil {
-		return "", err
-	}
-	op.event = AuditEvent{
-		At:            now,
-		Action:        "task.create",
-		Outcome:       "ok",
-		WorkspaceID:   p.WorkspaceID,
-		ProjectID:     p.ID,
-		PolicyVersion: p.PolicyVersion,
-		UserID:        identity.UserID,
-		CredentialID:  identity.SourceKeyID,
-		Actor:         &Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"},
-	}
+	op.event.At, op.event.Action, op.event.Outcome = now, "task.create", "ok"
+	op.event.UserID, op.event.CredentialID, op.event.Actor = op.actor.UserID, op.actor.credentialID, &op.actor.Actor
 	id, err := op.enqueueWorkbenchTask(p, body)
 	if err != nil {
 		return "", err
@@ -163,6 +132,35 @@ func (g *Gateway) SubmitTask(ctx context.Context, identity ConsumerIdentity, bod
 		return "", err
 	}
 	return id, nil
+}
+
+func (op *operation) consumerKeyProject(identity ConsumerIdentity) (Project, error) {
+	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
+		return Project{}, errUnauthenticated
+	}
+	var scope Scope
+	var lineageID string
+	var suspended bool
+	err := op.row(`SELECT workspace_id,project_id,lineage_id,suspended_at IS NOT NULL
+		FROM gateway_keys WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)`,
+		identity.SourceKeyID, op.now).Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
+	if err != nil {
+		return Project{}, authFailure(err)
+	}
+	if suspended {
+		return Project{}, errCredentialSuspended
+	}
+	if identity.Scope != (Scope{}) && identity.Scope != scope {
+		return Project{}, errNotFound
+	}
+	op.actor = principal{
+		Identity:      Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: identity.UserID},
+		AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"}},
+		keyID:         identity.SourceKeyID,
+		keyLineageID:  lineageID,
+		credentialID:  identity.SourceKeyID,
+	}
+	return op.consumerProject()
 }
 
 func (op *operation) workbenchCatalog(scope Scope) (int64, []workbenchTargetRoute, error) {
@@ -185,12 +183,14 @@ func (op *operation) currentWorkbenchRoute(scope Scope, target WorkbenchTaskTarg
 	return 0, workbenchTargetRoute{}, errNotFound
 }
 
-func workbenchSubmissionHash(scope Scope, user string, body WorkbenchTaskSubmission) []byte {
+func taskSubmissionHash(scope Scope, actor principal, body WorkbenchTaskSubmission, a2aContext *string) []byte {
 	return jsonHash(struct {
-		Scope      Scope
-		UserID     string
-		Submission WorkbenchTaskSubmission
-	}{scope, user, body})
+		Scope        Scope
+		UserID       string
+		KeyLineageID string
+		Submission   WorkbenchTaskSubmission
+		A2AContext   *string `json:",omitempty"`
+	}{scope, actor.UserID, actor.keyLineageID, body, a2aContext})
 }
 
 func (op *operation) enqueueWorkbenchTask(p Project, body WorkbenchTaskSubmission) (string, error) {
@@ -210,8 +210,8 @@ func (op *operation) enqueueWorkbenchTask(p Project, body WorkbenchTaskSubmissio
 	if err != nil {
 		return "", err
 	}
-	hash := workbenchSubmissionHash(scope, op.actor.UserID, body)
-	existing, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, body.IdempotencyKey)
+	hash := taskSubmissionHash(scope, op.actor, body, nil)
+	existing, existingHash, err := op.taskSubmission(scope, body.IdempotencyKey)
 	if err == nil {
 		if _, _, err := op.selectWorkbenchCandidate(scope, body.Target, 0, time.Time{}, route.Agents, 0); err != nil {
 			return "", err
@@ -255,9 +255,9 @@ func (op *operation) workbenchCandidateOrder(scope Scope, revision int64, route 
 		return route.Agents, nil
 	}
 	var start int
-	err := op.row(`INSERT INTO gateway_workbench_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
+	err := op.row(`INSERT INTO gateway_dispatch_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
 		VALUES ($1,$2,$3,$4,1) ON CONFLICT (workspace_id,project_id,group_id,publication_revision)
-		DO UPDATE SET next_index=(gateway_workbench_round_robin.next_index+1)%$5
+		DO UPDATE SET next_index=(gateway_dispatch_round_robin.next_index+1)%$5
 		RETURNING (next_index+$5-1)%$5`, scope.WorkspaceID, scope.ProjectID, route.ID, revision, len(route.Agents)).Scan(&start)
 	if err != nil {
 		return nil, err
@@ -304,10 +304,11 @@ func (op *operation) resolveWorkbenchCandidate(scope Scope, target WorkbenchTask
 		return workbenchCandidate{}, err
 	}
 	snapshot := config.Snapshot
-	if snapshot.AgentID != agentID || snapshot.ModelRoute != routeGateway || snapshot.ModelID == "" || snapshot.ModelRequests < 1 {
+	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if snapshot.AgentID != agentID || snapshot.ModelRoute != routeGateway || !ref.valid() || snapshot.ModelRequests < 1 {
 		return workbenchCandidate{}, errPolicy
 	}
-	model, err := source.binding(op, scope, snapshot.ModelID)
+	model, err := source.binding(op, scope, ref)
 	return workbenchCandidate{WorkbenchAttemptConfiguration: config, Model: model}, err
 }
 

@@ -65,9 +65,10 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 		t.Fatalf("current configuration or frozen snapshot is incorrect: %+v", after.Current)
 	}
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{"enabled": true})
-	input.WorkspaceID, input.IdempotencyKey = "ops", "wb02-other-workspace"
-	opsID := f.submit(key, input)
-	input.WorkspaceID, input.IdempotencyKey = "qa", "wb02-other-project"
+	input.IdempotencyKey = "wb02-other-workspace"
+	opsKey := f.key("alpha", "ops").Token
+	opsID := f.submit(opsKey, input)
+	input.IdempotencyKey = "wb02-other-project"
 	bID := f.submit(bKey, input)
 	input.IdempotencyKey = "wb02-legacy"
 	legacy := f.submit(key, input)

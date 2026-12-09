@@ -17,11 +17,11 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
 	err := op.row(`SELECT EXISTS (
 		SELECT 1 FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
 		WHERE p.workspace_id=$1 AND p.id=$2 AND p.status<>'archived' AND w.status='active'
-	) AND ($3='' OR EXISTS (
+	) AND EXISTS (
 		SELECT 1 FROM gateway_keys k
 		WHERE k.id=$3 AND k.workspace_id=$1 AND k.project_id=$2
-			AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$4)
-	))`, t.WorkspaceID, t.ProjectID, t.keyID, op.now).Scan(&active)
+			AND k.lineage_id=$4 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$5)
+	)`, t.WorkspaceID, t.ProjectID, t.keyID, t.keyLineageID, op.now).Scan(&active)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,11 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	if !slices.Contains(route.Agents, t.AgentID) {
 		return errPolicy
 	}
-	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, t.ModelID)
+	if t.AgentSnapshot == nil || t.AgentSnapshot.ProviderID != d.Model.ProviderID || t.ModelID != d.Model.ModelID {
+		return errPolicy
+	}
+	ref := ProviderModelRef{ProviderID: d.Model.ProviderID, ModelID: d.Model.ModelID}
+	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, ref)
 	if workbenchCandidateDenied(err) || err == nil && (model != d.Model || modelVersion != d.Model.Version) {
 		return errPolicy
 	}
@@ -192,7 +196,7 @@ func (op *operation) workbenchChargedModelRequests(a attemptState) (int64, error
 }
 
 func (op *operation) finishWorkbenchDispatch(a attemptState, t *taskState, c workbenchCompletion) error {
-	if _, err := op.exec(`UPDATE gateway_workbench_dispatch_attempts SET outcome=$2,reason_code=$3 WHERE attempt_id=$1`,
+	if _, err := op.exec(`UPDATE gateway_dispatch_attempts SET outcome=$2,reason_code=$3 WHERE attempt_id=$1`,
 		a.ID, c.outcome, c.reason); err != nil {
 		return err
 	}

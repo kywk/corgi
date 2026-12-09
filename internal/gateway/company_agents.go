@@ -57,6 +57,7 @@ type CompanyAgentSnapshot struct {
 	AssignmentRevision    int64                          `json:"assignment_revision,omitempty"`
 	PolicyVersion         int64                          `json:"policy_version,omitempty"`
 	Capability            string                         `json:"capability"`
+	ProviderID            string                         `json:"provider_id,omitempty"`
 	ModelID               string                         `json:"model_id"`
 	ModelRoute            string                         `json:"model_route"`
 	ModelRequests         int64                          `json:"model_requests"`

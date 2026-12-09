@@ -1,6 +1,12 @@
 package gateway
 
-import "slices"
+import (
+	"database/sql"
+	"errors"
+	"slices"
+
+	"github.com/lib/pq"
+)
 
 const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 const reasonKeyConcurrency = "key_concurrency_exhausted"
@@ -91,14 +97,38 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	return count, err
 }
 
-// Both scans prefilter scope, capability and pool before evaluating the node.
-func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, modelID string, resources resourceSchedulingRequirements) (string, error) {
+func (op *operation) taskSchedulingModel(scope Scope, ref ProviderModelRef, dispatch bool) (schedulingModel, error) {
 	var model schedulingModel
-	if modelID != "" {
-		if err := v.loadSchedulingModels(op); err != nil {
-			return "", err
+	if !ref.valid() {
+		return model, nil
+	}
+	if dispatch {
+		if op.gateway.workbenchDispatch == nil {
+			return model, errWorkbenchDispatchUnavailable
 		}
-		model = v.models[modelID]
+		binding, err := op.gateway.workbenchDispatch.binding(op, scope, ref)
+		if workbenchCandidateDenied(err) {
+			return model, nil
+		}
+		return schedulingModel{version: binding.Version, routes: []string{routeGateway}, enabled: true, credential: true}, err
+	}
+	err := op.row(`SELECT m.version,m.routes,(m.enabled AND m.present AND p.enabled AND g.enabled),
+		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$4))
+		FROM gateway_provider_models m
+		JOIN gateway_providers p ON p.id=m.provider_id
+		JOIN gateway_provider_grants g ON g.provider_id=m.provider_id AND g.workspace_id=$1
+		LEFT JOIN gateway_provider_availability a ON a.provider_id=m.provider_id
+		WHERE m.provider_id=$2 AND m.model_id=$3`, scope.WorkspaceID, ref.ProviderID, ref.ModelID, op.now).
+		Scan(&model.version, pq.Array(&model.routes), &model.enabled, &model.credential)
+	if errors.Is(err, sql.ErrNoRows) {
+		return schedulingModel{}, nil
+	}
+	return model, err
+}
+
+// Both scans prefilter scope, capability and pool before evaluating the node.
+func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, modelID string, model schedulingModel, resources resourceSchedulingRequirements) (string, error) {
+	if modelID != "" {
 		if len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
 			return reasonNoNode, nil
 		}

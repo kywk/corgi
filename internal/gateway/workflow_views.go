@@ -43,7 +43,6 @@ type storedWorkflow struct {
 	view            workflowRun
 	userID          string
 	keyID           string
-	keyLineageID    string
 	approverID      string
 	parentAgentID   string
 	parentStatus    string
@@ -58,7 +57,7 @@ const workflowSelect = `SELECT r.id,r.project_id,r.workspace_id,r.workflow_id,r.
 	s1.agent_id,s1.agent_revision,s1.assignment_revision,COALESCE(t1.status,'undispatched'),
 	COALESCE(t1.id,''),COALESCE(t1.attempt_id,''),COALESCE(a1.lease_version,0),
 	s2.agent_id,s2.agent_revision,s2.assignment_revision,COALESCE(t2.status,'undispatched'),
-	COALESCE(t2.id,''),COALESCE(t2.attempt_id,''),COALESCE(p.key_lineage_id,'')
+	COALESCE(t2.id,''),COALESCE(t2.attempt_id,'')
 	FROM gateway_workflow_runs r JOIN gateway_tasks p ON p.id=r.parent_task_id AND p.project_id=r.project_id AND p.workspace_id=r.workspace_id
 	JOIN gateway_workflow_steps s1 ON s1.run_id=r.id AND s1.step=1
 	JOIN gateway_workflow_steps s2 ON s2.run_id=r.id AND s2.step=2
@@ -77,8 +76,7 @@ func scanWorkflow(row scanner) (storedWorkflow, error) {
 		&run.approverID, &v.Approval.Deadline, &run.approvedVersion, &v.Approval.ApprovedAt, &v.Reconciliation,
 		&v.CreatedAt, &v.UpdatedAt, &run.closed,
 		&first.AgentID, &first.AgentRevision, &first.AssignmentRevision, &first.Status, &first.TaskID, &first.AttemptID, &summaryVersion,
-		&second.AgentID, &second.AgentRevision, &second.AssignmentRevision, &second.Status, &second.TaskID, &second.AttemptID,
-		&run.keyLineageID)
+		&second.AgentID, &second.AgentRevision, &second.AssignmentRevision, &second.Status, &second.TaskID, &second.AttemptID)
 	if err != nil {
 		return run, missing(err)
 	}
@@ -137,19 +135,8 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	if !validID(id) {
 		return storedWorkflow{}, errNotFound
 	}
-	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2
-		AND r.project_id=$3 AND r.user_id=$4`, id, p.WorkspaceID, p.ID, op.actor.UserID))
-	if err != nil {
-		return run, err
-	}
-	if err := op.authorizeWorkflowLineage(run); err != nil {
-		return storedWorkflow{}, err
-	}
-	return run, nil
-}
-
-func (op *operation) authorizeWorkflowLineage(run storedWorkflow) error {
-	return op.authorizeConsumerLineage(run.keyLineageID)
+	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2 AND r.project_id=$3
+		AND r.user_id=$4 AND p.key_lineage_id=$5`, id, p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID))
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {

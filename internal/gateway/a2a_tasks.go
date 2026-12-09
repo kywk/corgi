@@ -142,26 +142,37 @@ func (g *Gateway) a2aCall(r *http.Request, call a2aRPCRequest) (any, error) {
 	}
 }
 
-const a2aScopedTasks = ` FROM gateway_tasks t WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.user_id=$3
-	AND t.agent_id=$4 AND t.a2a_context_id IS NOT NULL
-	AND ($5='' OR t.key_lineage_id=$5)`
+// HTTP tasks use their task ID as the A2A context ID.
+const a2aTaskContext = `COALESCE(t.a2a_context_id,t.id)`
 
-const a2aTaskSelect = `SELECT t.id,t.a2a_context_id,t.status,t.updated_at,t.result_ref,COALESCE(t.key_lineage_id,'')` + a2aScopedTasks
+const a2aScopedTasks = ` FROM gateway_tasks t WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.user_id=$3
+	AND t.agent_id=$4 AND t.key_lineage_id=$5
+	AND (t.a2a_context_id IS NOT NULL OR EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id))`
+
+const a2aTaskSelect = `SELECT t.id,` + a2aTaskContext + `,t.status,t.updated_at,t.result_ref` + a2aScopedTasks
 
 func (op *operation) a2aProject() (Project, error) {
 	a := op.gateway.a2a
+	p, err := op.consumerProject()
+	if err != nil {
+		return Project{}, err
+	}
 	if op.actor.WorkspaceID != a.WorkspaceID || op.actor.ProjectID != a.ProjectID {
 		return Project{}, errNotFound
 	}
-	return op.consumerProject()
+	return p, nil
 }
 
 func (op *operation) a2aScope() ([]any, error) {
 	if _, err := op.a2aProject(); err != nil {
 		return nil, err
 	}
+	return op.a2aScopeArgs(), nil
+}
+
+func (op *operation) a2aScopeArgs() []any {
 	a := op.gateway.a2a
-	return []any{a.WorkspaceID, a.ProjectID, op.actor.UserID, a.AgentID, op.actor.keyLineageID}, nil
+	return []any{a.WorkspaceID, a.ProjectID, op.actor.UserID, a.AgentID, op.actor.keyLineageID}
 }
 
 type a2aTask struct {
@@ -184,7 +195,6 @@ type a2aArtifact struct {
 type a2aTaskRecord struct {
 	id, contextID, status, resultRef string
 	updatedAt                        time.Time
-	keyLineageID                     string
 }
 
 var a2aStates = map[string]string{
@@ -195,7 +205,7 @@ var a2aStates = map[string]string{
 
 func scanA2ATask(row scanner) (a2aTaskRecord, error) {
 	var t a2aTaskRecord
-	err := row.Scan(&t.id, &t.contextID, &t.status, &t.updatedAt, &t.resultRef, &t.keyLineageID)
+	err := row.Scan(&t.id, &t.contextID, &t.status, &t.updatedAt, &t.resultRef)
 	asUTC(&t.updatedAt)
 	return t, missing(err)
 }
@@ -218,9 +228,6 @@ func (op *operation) readA2ATask(scope []any, id string) (a2aTaskRecord, error) 
 }
 
 func (op *operation) a2aTaskView(t a2aTaskRecord, includeArtifacts bool) (a2aTask, error) {
-	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
-		return a2aTask{}, err
-	}
 	if includeArtifacts && t.resultRef != "" {
 		state, err := op.task(t.id)
 		if err != nil {
@@ -273,13 +280,8 @@ func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTas
 	return out.body.(a2aTask), nil
 }
 
-func (op *operation) enqueueAgentTask(p Project, agentID string, input json.RawMessage, idempotencyKey string, a2aContext *string) (string, error) {
+func (op *operation) enqueueA2ATask(p Project, agentID string, input json.RawMessage, idempotencyKey, contextID string) (string, error) {
 	if err := p.checkCreation(); err != nil {
-		return "", err
-	}
-	var err error
-	input, err = canonicalJSON(input)
-	if err != nil {
 		return "", err
 	}
 	op.event.AgentID = agentID
@@ -287,15 +289,10 @@ func (op *operation) enqueueAgentTask(p Project, agentID string, input json.RawM
 	if err != nil {
 		return "", err
 	}
-	hash := jsonHash(struct {
-		Scope          Scope
-		UserID         string
-		AgentID        string
-		Input          json.RawMessage
-		IdempotencyKey string
-		A2AContext     *string `json:",omitempty"`
-	}{Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, op.actor.UserID, agentID, input, idempotencyKey, a2aContext})
-	existingID, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, idempotencyKey)
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	body := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: agentID}, Input: input, IdempotencyKey: idempotencyKey}
+	hash := taskSubmissionHash(scope, op.actor, body, &contextID)
+	existingID, existingHash, err := op.taskSubmission(scope, idempotencyKey)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return "", errConflict
@@ -317,14 +314,13 @@ func (op *operation) enqueueAgentTask(p Project, agentID string, input json.RawM
 	if err != nil {
 		return "", err
 	}
-	if a2aContext != nil && *a2aContext == "" {
-		contextID, err := randomID("ctx-")
+	if contextID == "" {
+		contextID, err = randomID("ctx-")
 		if err != nil {
 			return "", err
 		}
-		a2aContext = &contextID
 	}
-	if err := op.insertTask(id, p, snapshot, input, op.actor.keyID, idempotencyKey, hash, a2aContext); err != nil {
+	if err := op.insertTask(id, p, snapshot, input, op.actor.keyID, idempotencyKey, hash, &contextID); err != nil {
 		return "", err
 	}
 	op.event.TaskID = id
@@ -346,7 +342,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 			return reply{}, err
 		}
 		a := g.a2a
-		scope := []any{a.WorkspaceID, a.ProjectID, op.actor.UserID, a.AgentID, op.actor.keyLineageID}
+		scope := op.a2aScopeArgs()
 		m := p.Message
 		if len(m.ReferenceTaskIDs) > 0 {
 			var count, blocked int
@@ -366,7 +362,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 		if id == "" {
 			if m.ContextID != "" {
 				var exists bool
-				if err := op.row(`SELECT EXISTS (SELECT 1`+a2aScopedTasks+` AND t.a2a_context_id=$6)`,
+				if err := op.row(`SELECT EXISTS (SELECT 1`+a2aScopedTasks+` AND `+a2aTaskContext+`=$6)`,
 					append(scope, m.ContextID)...).Scan(&exists); err != nil {
 					return reply{}, err
 				}
@@ -374,9 +370,9 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 					return reply{}, invalid("Unknown contextId")
 				}
 			}
-			requestKey := jsonHash([]any{a.WorkspaceID, a.ProjectID, op.actor.UserID, a.AgentID, m.ID})
-			id, err = op.enqueueAgentTask(project, a.AgentID, input,
-				"a2a/"+base64.RawURLEncoding.EncodeToString(requestKey), &m.ContextID)
+			requestKey := jsonHash([]string{a.AgentID, m.ID})
+			id, err = op.enqueueA2ATask(project, a.AgentID, input,
+				"a2a/"+base64.RawURLEncoding.EncodeToString(requestKey), m.ContextID)
 		} else {
 			err = op.resumeA2ATask(scope, m.TaskID, m.ContextID, m.ID, input)
 		}

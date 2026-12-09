@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 )
 
 const (
@@ -59,15 +58,11 @@ func a2aAgentCard(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	a := op.gateway.a2a
-	agents, err := op.listCompanyAgents(p, a.WorkspaceID)
+	assignment, err := op.authorizedCompanyAgent(p, p.WorkspaceID, a.AgentID)
 	if err != nil {
 		return reply{}, err
 	}
-	i := slices.IndexFunc(agents, func(summary CompanyAgentSummary) bool { return summary.ID == a.AgentID })
-	if i < 0 {
-		return reply{}, errNotFound
-	}
-	name := agents[i].Name
+	name := assignment.Agent.Name
 	return respond(http.StatusOK, map[string]any{
 		"name": name, "description": a.Description, "version": "1.0.0",
 		"supportedInterfaces": []map[string]string{{

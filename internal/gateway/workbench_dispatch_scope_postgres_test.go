@@ -1,0 +1,69 @@
+package gateway
+
+import (
+	"database/sql"
+	"testing"
+	"time"
+)
+
+// Key and assignment setup use Flyway's tables so consumer tests can run
+// independently of the management endpoints that own these records.
+func seedConsumerKey(t *testing.T, db *sql.DB, scope Scope, lineage string) issuedKey {
+	t.Helper()
+	id, err := randomID("key-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := randomID(projectKeyPrefix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lineage == "" {
+		lineage = id
+	}
+	releaseExec(t, db, `INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,lineage_id)
+		VALUES ($1,$2,$3,'fixture', $4,clock_timestamp(),$5)`, id, scope.WorkspaceID, scope.ProjectID, tokenHash(key), lineage)
+	return issuedKey{Key: ProjectKey{ID: id, LineageID: lineage}, Token: key}
+}
+
+func seedConsumerAgent(t *testing.T, db *sql.DB, scope Scope, agentID string) {
+	t.Helper()
+	releaseExec(t, db, `INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,allow_project_customization)
+		VALUES ($1,$2,$3,false)`, scope.WorkspaceID, scope.ProjectID, agentID)
+}
+
+type consumerFixturePublication map[Scope][]CompanyAgentSnapshot
+
+func (s consumerFixturePublication) catalog(_ *operation, scope Scope) (int64, []workbenchTargetRoute, error) {
+	if len(s[scope]) == 0 {
+		return 0, nil, errNotFound
+	}
+	var routes []workbenchTargetRoute
+	for _, snapshot := range s[scope] {
+		if snapshot.AgentID == "" {
+			continue
+		}
+		target := WorkbenchTaskTarget{Type: "agent", ID: snapshot.AgentID}
+		routes = append(routes, workbenchTargetRoute{WorkbenchTaskTarget: target, Agents: []string{snapshot.AgentID}})
+	}
+	return 1, routes, nil
+}
+
+func (s consumerFixturePublication) resolve(_ *operation, scope Scope, target WorkbenchTaskTarget, agent string,
+	_ int64, _ time.Time) (WorkbenchAttemptConfiguration, error) {
+	for _, snapshot := range s[scope] {
+		if target.Type == "agent" && snapshot.AgentID == agent && target.ID == agent {
+			return WorkbenchAttemptConfiguration{PublicationRevision: 1, Target: target, scope: scope, Snapshot: snapshot}, nil
+		}
+	}
+	return WorkbenchAttemptConfiguration{}, errNotFound
+}
+
+func (consumerFixturePublication) binding(_ *operation, _ Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
+	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: 1}, nil
+}
+
+func consumerFixtureSnapshot(agent, capability string, requests int64) CompanyAgentSnapshot {
+	return CompanyAgentSnapshot{AgentID: agent, Capability: capability, ProviderID: "fixture-provider", ModelID: "assist",
+		ModelRoute: routeGateway, ModelRequests: requests, AgentRevision: 1, AssignmentRevision: 1, PolicyVersion: 1, Tools: []string{}}
+}

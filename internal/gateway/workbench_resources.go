@@ -144,7 +144,7 @@ func (op *operation) workbenchConfiguration(p Project, legacy Scope, settings *w
 	if err := op.checkWorkbenchResourcePins(p.ID, refs, admittedAt, false); err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, s.Agent)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
@@ -166,7 +166,7 @@ func (op *operation) workbenchConfiguration(p Project, legacy Scope, settings *w
 	snapshot := s.snapshot(p.PolicyVersion)
 	snapshot.Resources, snapshot.ResourcePolicy, snapshot.Tools = resources.manifest, resources.policy, resources.tools
 	snapshot.WorkbenchResourcePins = refs
-	return WorkbenchAttemptConfiguration{PublicationRevision: revision, Target: target, Snapshot: snapshot, legacyScope: legacy}, nil
+	return WorkbenchAttemptConfiguration{PublicationRevision: revision, Target: target, Snapshot: snapshot, scope: legacy}, nil
 }
 
 // pinWorkbenchAttemptResources adds the candidate's fences to an existing
@@ -175,7 +175,7 @@ func (op *operation) workbenchConfiguration(p Project, legacy Scope, settings *w
 func (op *operation) pinWorkbenchAttemptResources(taskID string, config WorkbenchAttemptConfiguration) error {
 	var scoped bool
 	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks WHERE id=$1 AND project_id=$2 AND workspace_id=$3)`,
-		taskID, config.legacyScope.ProjectID, config.legacyScope.WorkspaceID).Scan(&scoped); err != nil {
+		taskID, config.scope.ProjectID, config.scope.WorkspaceID).Scan(&scoped); err != nil {
 		return err
 	}
 	if !scoped {

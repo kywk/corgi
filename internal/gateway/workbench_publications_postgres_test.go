@@ -62,7 +62,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	var pinnedAt time.Time
 	const pinnedTask = "pw07-group-task"
 	err := app.evaluationTx(ctx, func(op *operation) error {
-		_, p, err := op.workbenchConsumerScope(WorkbenchConsumerIdentity{Scope: scope, SourceKeyID: key.Key.ID, UserID: "alice"})
+		p, err := op.consumerKeyProject(ConsumerIdentity{Scope: scope, SourceKeyID: key.Key.ID, UserID: "alice"})
 		if err != nil {
 			return err
 		}

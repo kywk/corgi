@@ -199,15 +199,15 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 		WHEN $1 THEN interval '1800 milliseconds' WHEN $2 THEN interval '700 milliseconds'
 		WHEN $3 THEN interval '500 milliseconds' ELSE interval '0' END
 		WHERE id IN ($1,$2,$3,$4)`, first, second, resumed, partial)
-	pw06Mapping(t, db, "alpha", Scope{WorkspaceID: "alpha-team", ProjectID: "alpha-project"})
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_dispatches
+	seedScope(t, db, "alpha-team", "alpha-project")
+	ea3Exec(t, db, `INSERT INTO gateway_dispatches
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		 provider_id,provider_model_id,model_version,initial_snapshot) VALUES
 		('fallback','alpha-team','alpha-project','group','chain',1,'ordered',ARRAY['primary','backup'],1,
 		 'boreal','backup-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"primary-binding"}}'),
 		('unclaimed','alpha-team','alpha-project','agent','primary',1,'ordered',ARRAY['primary'],0,
 		 'atlas','primary-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"assist"}}')`)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_dispatch_attempts
+	ea3Exec(t, db, `INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome) VALUES
 		($1,'fallback',0,'atlas','primary-model',1,'{"agent_id":"primary","model_id":"primary-binding"}','not_sent'),
 		($2,'fallback',1,'boreal','backup-model',1,'{"agent_id":"backup","model_id":"backup-binding"}','waiting_input'),

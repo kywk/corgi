@@ -195,13 +195,9 @@ func (op *operation) bearer(token string) (principal, error) {
 	return actor, nil
 }
 
-func (actor principal) outsideKeyLineage(lineageID string) bool {
-	return actor.keyLineageID != "" && lineageID != actor.keyLineageID
-}
-
 // Call after authorizing the Project, Workspace and original user.
 func (op *operation) authorizeConsumerLineage(lineageID string) error {
-	if op.actor.outsideKeyLineage(lineageID) {
+	if lineageID != op.actor.keyLineageID {
 		return errNotFound
 	}
 	return nil

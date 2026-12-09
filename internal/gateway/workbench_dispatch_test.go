@@ -63,17 +63,22 @@ func TestPW06SubmissionHashCanonicalScopeAndTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hash := workbenchSubmissionHash(f.Scope, "alice", first)
-	if !bytes.Equal(hash, workbenchSubmissionHash(f.Scope, "alice", reordered)) {
+	alice := principal{Identity: Identity{UserID: "alice"}, keyLineageID: "lineage-1"}
+	bob, anotherKey := alice, alice
+	bob.UserID = "bob"
+	anotherKey.keyLineageID = "lineage-2"
+	hash := taskSubmissionHash(f.Scope, alice, first, nil)
+	if !bytes.Equal(hash, taskSubmissionHash(f.Scope, alice, reordered, nil)) {
 		t.Fatal("equivalent canonicalized requests have different replay hashes")
 	}
-	if bytes.Equal(hash, workbenchSubmissionHash(f.Scope, "bob", reordered)) ||
-		bytes.Equal(hash, workbenchSubmissionHash(Scope{WorkspaceID: "ws-records", ProjectID: f.Scope.ProjectID}, "alice", reordered)) ||
-		bytes.Equal(hash, workbenchSubmissionHash(Scope{WorkspaceID: f.Scope.WorkspaceID, ProjectID: "pr-intake"}, "alice", reordered)) {
-		t.Fatal("user and full (workspace_id, project_id) scope must participate in the intent")
+	if bytes.Equal(hash, taskSubmissionHash(f.Scope, bob, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(f.Scope, anotherKey, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: "ws-records", ProjectID: f.Scope.ProjectID}, alice, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: f.Scope.WorkspaceID, ProjectID: "pr-intake"}, alice, reordered, nil)) {
+		t.Fatal("user, Key lineage and full Project scope must participate in the intent")
 	}
 	reordered.Target.Type = "group"
-	if bytes.Equal(hash, workbenchSubmissionHash(f.Scope, "alice", reordered)) {
+	if bytes.Equal(hash, taskSubmissionHash(f.Scope, alice, reordered, nil)) {
 		t.Fatal("same ID in the group namespace must conflict")
 	}
 }
@@ -89,14 +94,14 @@ func (s pw06CandidateSource) resolve(_ *operation, _ Scope, target WorkbenchTask
 		return WorkbenchAttemptConfiguration{}, s.resolveErr
 	}
 	return WorkbenchAttemptConfiguration{Target: WorkbenchTarget(target),
-		Snapshot: CompanyAgentSnapshot{AgentID: member, ModelID: member, ModelRequests: 1, ModelRoute: routeGateway}}, nil
+		Snapshot: CompanyAgentSnapshot{AgentID: member, ProviderID: member, ModelID: "fixture", ModelRequests: 1, ModelRoute: routeGateway}}, nil
 }
 
-func (s pw06CandidateSource) binding(_ *operation, _ Scope, model string) (workbenchDispatchModel, error) {
-	if s.revoked == model {
+func (s pw06CandidateSource) binding(_ *operation, _ Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
+	if s.revoked == ref.ProviderID {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return workbenchDispatchModel{ProviderID: model, ModelID: "fixture", Version: 1}, nil
+	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: 1}, nil
 }
 
 func TestPW06SelectAuthorizedCandidate(t *testing.T) {

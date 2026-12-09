@@ -26,7 +26,6 @@ type ResourceLease struct {
 	LeaseVersion int64     `json:"lease_version"`
 	Status       string    `json:"status"`
 	ExpiresAt    time.Time `json:"expires_at"`
-	keyLineageID string
 }
 
 func (g *Gateway) resourceRoutes() {
@@ -85,13 +84,13 @@ func putPool(op *operation) (reply, error) {
 	return getPool(op)
 }
 
-const resourceSelect = `SELECT id,project_id,workspace_id,user_id,node_id,lease_version,status,expires_at,COALESCE(key_lineage_id,'')
+const resourceSelect = `SELECT id,project_id,workspace_id,user_id,node_id,lease_version,status,expires_at
 	FROM gateway_resource_leases`
 
 func scanResource(row scanner) (ResourceLease, error) {
 	var lease ResourceLease
 	err := row.Scan(&lease.ID, &lease.ProjectID, &lease.WorkspaceID, &lease.UserID, &lease.NodeID,
-		&lease.LeaseVersion, &lease.Status, &lease.ExpiresAt, &lease.keyLineageID)
+		&lease.LeaseVersion, &lease.Status, &lease.ExpiresAt)
 	asUTC(&lease.ExpiresAt)
 	return lease, missing(err)
 }
@@ -117,25 +116,18 @@ func reserveResource(op *operation) (reply, error) {
 	if err := p.checkCreation(); err != nil {
 		return reply{}, err
 	}
-	hash := jsonHash(struct {
-		WorkspaceID, ProjectID, NodeID, UserID string
-	}{p.WorkspaceID, p.ID, body.NodeID, op.actor.UserID})
+	hash := jsonHash(body.NodeID)
 	var id string
 	var existingHash []byte
-	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND idempotency_key=$3`,
-		p.WorkspaceID, p.ID, body.IdempotencyKey).Scan(&id, &existingHash)
+	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2
+		AND user_id=$3 AND key_lineage_id=$4 AND idempotency_key=$5`,
+		p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID, body.IdempotencyKey).Scan(&id, &existingHash)
 	if err == nil {
-		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
-		if err != nil {
-			return reply{}, err
-		}
-		if err := op.authorizeConsumerLineage(lease.keyLineageID); err != nil {
-			return reply{}, err
-		}
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
 		}
-		return respond(201, lease), nil
+		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
+		return respond(201, lease), err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -165,8 +157,8 @@ func reserveResource(op *operation) (reply, error) {
 	}
 	_, err = op.exec(`INSERT INTO gateway_resource_leases (id,project_id,workspace_id,user_id,key_id,node_id,pool_id,
 		status,expires_at,idempotency_key,request_hash,key_lineage_id) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)`,
-		lease.ID, lease.ProjectID, lease.WorkspaceID, lease.UserID, nilID(op.actor.keyID), lease.NodeID, node.PoolID,
-		lease.ExpiresAt, body.IdempotencyKey, hash, nilID(op.actor.keyLineageID))
+		lease.ID, lease.ProjectID, lease.WorkspaceID, lease.UserID, op.actor.keyID, lease.NodeID, node.PoolID,
+		lease.ExpiresAt, body.IdempotencyKey, hash, op.actor.keyLineageID)
 	if err == nil {
 		op.metrics.resourceIssued++
 	}
@@ -174,17 +166,18 @@ func reserveResource(op *operation) (reply, error) {
 }
 
 func (op *operation) resource() (ResourceLease, error) {
+	if op.request.URL.RawQuery != "" {
+		return ResourceLease{}, invalid("Resource lease operations do not accept query parameters")
+	}
 	p, err := op.consumerProject()
 	if err != nil {
 		return ResourceLease{}, err
 	}
-	lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND user_id=$4",
-		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID))
+	lease, err := scanResource(op.row(resourceSelect+` WHERE id=$1 AND workspace_id=$2 AND project_id=$3
+		AND user_id=$4 AND key_lineage_id=$5`,
+		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID))
 	if err != nil {
 		return lease, err
-	}
-	if err := op.authorizeConsumerLineage(lease.keyLineageID); err != nil {
-		return ResourceLease{}, err
 	}
 	op.event.NodeID = lease.NodeID
 	return lease, nil

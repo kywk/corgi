@@ -365,7 +365,7 @@ func (op *operation) snapshotCompanyAgent(p Project, s WorkspaceAgentAssignment)
 }
 
 func (op *operation) snapshotCompanyAgentUnderParent(p Project, s WorkspaceAgentAssignment, parent *CompanyAgentSnapshot) (CompanyAgentSnapshot, error) {
-	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, s.Agent)
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
 	}

@@ -15,14 +15,6 @@ import (
 	"time"
 )
 
-const (
-	pw06LegacyProject = "pw01-alpha"
-	pw06PrimaryModel  = "assist"
-	pw06BackupModel   = "assist-backup"
-)
-
-var pw06Scope = Scope{WorkspaceID: "pw01-team-a", ProjectID: "pw01-alpha"}
-
 type pw06TestPublications struct {
 	fixture     pw06Fixture
 	revoked     atomic.Bool
@@ -30,7 +22,7 @@ type pw06TestPublications struct {
 }
 
 func (s *pw06TestPublications) catalog(_ *operation, scope Scope) (int64, []workbenchTargetRoute, error) {
-	if scope != pw06Scope {
+	if scope != s.fixture.Scope {
 		return 0, nil, errNotFound
 	}
 	p := s.fixture.Publication
@@ -61,32 +53,33 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
-	snapshot, err := op.resolveCompanyAgent(p, scope.WorkspaceID, agent)
+	assignment, err := op.workspaceAgent(p.ID, p.WorkspaceID, agent)
+	if err != nil {
+		return WorkbenchAttemptConfiguration{}, err
+	}
+	if !assignment.Agent.Enabled || !assignment.Agent.allowedBy(p.Policy) {
+		return WorkbenchAttemptConfiguration{}, errPolicy
+	}
+	snapshot, err := op.snapshotCompanyAgent(p, assignment)
+	ref := s.fixture.Bindings[agent]
+	snapshot.ProviderID, snapshot.ModelID = ref.Provider, ref.Model
 	return WorkbenchAttemptConfiguration{PublicationRevision: published, Target: WorkbenchTarget(request),
-		Snapshot: snapshot, legacyScope: scope}, err
+		Snapshot: snapshot, scope: scope}, err
 }
 
-func (s *pw06TestPublications) binding(op *operation, scope Scope, model string) (workbenchDispatchModel, error) {
-	if scope != pw06Scope || model == pw06PrimaryModel && s.revoked.Load() {
+func (s *pw06TestPublications) binding(_ *operation, scope Scope, model ProviderModelRef) (workbenchDispatchModel, error) {
+	primary := s.fixture.Bindings[s.fixture.Publication.DirectIDs[0]]
+	if scope != s.fixture.Scope || model.ProviderID == primary.Provider && s.revoked.Load() {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	primary := s.fixture.Publication.DirectIDs[0]
-	agent := primary
-	if model == pw06BackupModel {
-		group := s.fixture.Publication.Groups["chain"]
-		agent = group.Agents[1]
-	}
-	ref := s.fixture.Bindings[agent]
-	var version int64
-	err := op.row(`SELECT version FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled`, scope.ProjectID, model).Scan(&version)
-	return workbenchDispatchModel{ref.Provider, ref.Model, version}, missing(err)
+	return workbenchDispatchModel{ProviderID: model.ProviderID, ModelID: model.ModelID, Version: 1}, nil
 }
 
 func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := Open(ctx, f.config)
+	app, err := OpenWithAdmin(ctx, f.config, AdminConfig{Identity: testAdminIdentity})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -101,45 +94,33 @@ func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
 	return f
 }
 
-func pw06Mapping(t *testing.T, db *sql.DB, legacyProject string, scope Scope) {
-	t.Helper()
-	seedScope(t, db, scope.WorkspaceID, scope.ProjectID)
-}
-
-func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency int, requestBudget int64) (fixture, fixture, *sql.DB, issuedKey, *pw06TestPublications) {
+func pw06Setup(f fixture, concurrency int, requestBudget int64) (fixture, fixture, *sql.DB, issuedKey, *pw06TestPublications) {
 	t := f.t
 	t.Helper()
 	f.config.LeaseTTL = 30 * time.Second
 	s := &pw06TestPublications{fixture: readPW06Fixture(t)}
 	f, second := pw06Start(f, s), pw06Start(f, s)
-	policy := basicPolicy("qa")
-	policy.ModelIDs = append(policy.ModelIDs, pw06BackupModel)
+	scope := s.fixture.Scope
+	policy := basicPolicy(scope.ProjectID)
+	policy.ModelIDs = []string{"summary-v1"}
 	policy.MaxConcurrency, policy.ModelRequestBudget = concurrency, requestBudget
-	f.project(pw06LegacyProject, policy, policy)
+	f.project(scope.WorkspaceID, policy, policy)
 	db := f.releaseDB()
-	pw06Mapping(t, db, pw06LegacyProject, pw06Scope)
-	for i, endpoint := range []string{primaryEndpoint, backupEndpoint} {
-		alias := policy.ModelIDs[i]
-		w := f.want(200, "PUT", "/admin/projects/"+pw06LegacyProject+"/models/"+alias, testAdmin, "", map[string]any{
-			"name": alias, "endpoint": endpoint, "model": "summary-v1", "enabled": true, "credential": "fixture",
-		})
-		ea6Price(f, unpack[Model](t, w), routeGateway, "primary", "", 5)
-	}
 	for i, agent := range s.fixture.Publication.Groups["chain"].Agents {
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
 			"id": agent, "name": agent, "enabled": true, "capability": "work", "model_route": "gateway",
-			"model_id": policy.ModelIDs[i], "model_requests": 1, "tools": []string{"records.read"},
+			"model_id": s.fixture.Bindings[agent].Model, "model_requests": 1, "tools": []string{"records.read"},
 			"harness": "pinned " + agent, "pricing": AgentPricing{"fixed", int64(100 + i), "TWD"},
 		})
-		f.assignAgent(pw06LegacyProject, "qa", agent)
+		seedConsumerAgent(t, db, scope, agent)
 	}
-	return f, second, db, f.key(pw06LegacyProject, "qa"), s
+	return f, second, db, seedConsumerKey(t, db, scope, ""), s
 }
 
-func pw06Node(f fixture, id string) string {
-	token := f.node(id, "managed", pw06LegacyProject)
+func pw06Node(f fixture, scope Scope, id string) string {
+	token := f.node(id, "managed", scope.WorkspaceID)
 	f.want(200, "POST", "/nodes/"+id+"/register", token, "", map[string]any{
-		"capabilities": []string{"work"}, "ready_model_ids": []string{pw06PrimaryModel, pw06BackupModel},
+		"capabilities": []string{"work"}, "ready_model_ids": []string{"summary-v1"},
 	})
 	return token
 }
@@ -160,8 +141,8 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 	}{{"model_requests", 2, 1}, {"concurrency", 1, 2}} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newPostgresFixture(t)
-			offline := ea6UnavailableEndpoint(t) + "/chat"
-			a, b, db, key, source := pw06Setup(f, offline, offline, test.concurrency, test.budget)
+			a, b, db, key, source := pw06Setup(f, test.concurrency, test.budget)
+			scope := source.fixture.Scope
 			catalog := unpack[struct {
 				Revision int64                  `json:"publication_revision"`
 				Targets  []workbenchTargetRoute `json:"targets"`
@@ -205,10 +186,9 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			changed.Target.Type = "group"
 			checkFault(t, b.want(409, "POST", "/tasks", key.Token, "alice", changed), "idempotency_conflict")
 			b.want(404, "GET", "/tasks/"+directID, key.Token, "other-user", nil)
-			policy := basicPolicy("qa")
-			a.project("beta", policy, policy)
-			pw06Mapping(t, db, "beta", Scope{WorkspaceID: pw06Scope.WorkspaceID, ProjectID: "beta-qa"})
-			b.want(404, "GET", "/tasks/"+directID, a.key("beta", "qa").Token, "alice", nil)
+			otherScope := Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "other-project"}
+			seedScope(t, db, otherScope.WorkspaceID, otherScope.ProjectID)
+			b.want(404, "GET", "/tasks/"+directID, seedConsumerKey(t, db, otherScope, "").Token, "alice", nil)
 
 			group.Target.ID = "balanced"
 			start, replies = make(chan struct{}), make(chan response, 3)
@@ -240,14 +220,14 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				t.Fatalf("round robin advanced per request instead of per task: %v", firstAgents)
 			}
 			var next int
-			if err := db.QueryRow(`SELECT next_index FROM gateway_workbench_round_robin WHERE group_id='balanced'`).Scan(&next); err != nil || next != 0 {
+			if err := db.QueryRow(`SELECT next_index FROM gateway_dispatch_round_robin WHERE group_id='balanced'`).Scan(&next); err != nil || next != 0 {
 				t.Fatalf("two accepted tasks should make one rotation: index=%d, %v", next, err)
 			}
 
 			start, replies = make(chan struct{}), make(chan response, 2)
 			for i, f := range []fixture{a, b} {
 				node := fmt.Sprintf("worker-%d", i)
-				token := pw06Node(f, node)
+				token := pw06Node(f, scope, node)
 				go func(f fixture, taskID string) {
 					<-start
 					r, err := f.exchange("POST", "/nodes/"+node+"/claim", token, "", map[string]string{"request_id": "claim", "task_id": taskID})
@@ -268,7 +248,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 				}
 			}
 			var reserved int64
-			err := db.QueryRow(`SELECT model_reserved FROM gateway_projects WHERE id=$1`, pw06LegacyProject).Scan(&reserved)
+			err := db.QueryRow(`SELECT model_reserved FROM gateway_projects WHERE workspace_id=$1 AND id=$2`, scope.WorkspaceID, scope.ProjectID).Scan(&reserved)
 			if err != nil || issued != 1 || waiting != 1 || reserved != 1 {
 				t.Fatalf("issued=%d waiting=%d reserved=%d: %v", issued, waiting, reserved, err)
 			}
@@ -285,8 +265,25 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		fmt.Fprint(w, ea6Completion)
 	}))
 	defer backup.Close()
-	f, other, db, key, source := pw06Setup(base, primary+"/chat", backup.URL+"/chat", 1, 6)
-	token := pw06Node(f, "worker")
+	f, other, db, key, source := pw06Setup(base, 1, 6)
+	scope := source.fixture.Scope
+	for i, agent := range source.fixture.Publication.Groups["chain"].Agents {
+		ref := source.fixture.Bindings[agent]
+		endpoint := []string{primary, backup.URL}[i]
+		path := "/admin/providers/" + ref.Provider
+		f.want(200, "PUT", path, testAdmin, "", map[string]any{
+			"kind": providerOpenAI, "enabled": true, "name": ref.Provider, "endpoint": endpoint, "credential": "fixture", "expected_version": 0,
+		})
+		releaseExec(t, db, `UPDATE gateway_providers SET catalog_verified=true WHERE id=$1`, ref.Provider)
+		releaseExec(t, db, `INSERT INTO gateway_provider_models (provider_id,model_id) VALUES ($1,$2)`, ref.Provider, ref.Model)
+		f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+ref.Provider, testAdmin, "", map[string]bool{"enabled": true})
+		f.want(200, "POST", path+"/models/"+ref.Model+"/prices", testAdmin, "", map[string]any{
+			"model_version": 1, "model_route": routeGateway, "route_key": "primary", "version": 1, "effective_at": time.Now().Add(-time.Hour),
+			"currency": "TWD", "input_micros_per_token": "4", "output_micros_per_token": "6",
+			"input_token_limit": 10, "output_token_limit": 5, "output_limit_field": "max_completion_tokens",
+		})
+	}
+	token := pw06Node(f, scope, "worker")
 	claim := func(g fixture, id, requestID string) assignment {
 		r := g.want(200, "POST", "/nodes/worker/claim", token, "", map[string]string{"request_id": requestID, "task_id": id})
 		return unpack[map[string]assignment](t, r)["assignment"]
@@ -354,14 +351,14 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	var fees int64
 	err := db.QueryRow(`SELECT d.initial_snapshot#>>'{agent_snapshot,harness}',t.agent_snapshot->>'harness',
 		w.agent_snapshot->>'harness',(SELECT count(*) FROM gateway_task_charges WHERE task_id=t.id AND amount_minor=101)
-		FROM gateway_workbench_dispatches d JOIN gateway_tasks t ON t.id=d.task_id
-		JOIN gateway_workbench_dispatch_attempts w ON w.attempt_id=$2 WHERE t.id=$1`, groupID, first.AttemptID).
+		FROM gateway_dispatches d JOIN gateway_tasks t ON t.id=d.task_id
+		JOIN gateway_dispatch_attempts w ON w.attempt_id=$2 WHERE t.id=$1`, groupID, first.AttemptID).
 		Scan(&before, &after, &historical, &fees)
 	if err != nil || before != "pinned "+first.AgentID || before != historical || after != "pinned "+next.AgentID || before == after || fees != 1 {
 		t.Fatalf("snapshots or fee changed: initial %q, active %q, historical %q, fees %d, %v", before, after, historical, fees, err)
 	}
 	var modelUsed int64
-	if err := db.QueryRow(`SELECT model_used FROM gateway_projects WHERE id=$1`, pw06LegacyProject).Scan(&modelUsed); err != nil || modelUsed != 1 {
+	if err := db.QueryRow(`SELECT model_used FROM gateway_projects WHERE workspace_id=$1 AND id=$2`, scope.WorkspaceID, scope.ProjectID).Scan(&modelUsed); err != nil || modelUsed != 1 {
 		t.Fatalf("confirmed non-delivery should release model request quota: %d (%v)", modelUsed, err)
 	}
 
@@ -414,7 +411,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	f.want(204, "POST", "/nodes/worker/claim", token, "", map[string]string{"request_id": "no-fallback", "task_id": unknownID})
 	reconcile := map[string]any{"attempt_id": uncertain.AttemptID, "request_id": "model-0", "route_attempt": 1,
 		"route_key": "primary", "status": "failed", "usage": map[string]int{"input_tokens": 2, "output_tokens": 1}}
-	path := "/admin/projects/" + pw06LegacyProject + "/cost-reconciliations"
+	path := "/admin/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID + "/cost-reconciliations"
 	beforeReconcile := f.want(200, "POST", path, testAdmin, "", reconcile)
 	if afterReconcile := other.want(200, "POST", path, testAdmin, "", reconcile); !pw06EqualReply(t, beforeReconcile.body, afterReconcile.body) {
 		t.Fatalf("reconciliation replay changed its receipt: %s and %s", beforeReconcile.body, afterReconcile.body)

@@ -178,14 +178,14 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 // Pull only the public Task fields and the data needed to explain a queued task.
 const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
-	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
+	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),COALESCE(t.agent_snapshot->>'provider_id',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
 	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_model,t.agent_snapshot->'external_models'` + taskOperationsColumns + `
 	FROM gateway_tasks t
-	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.project_id=t.project_id AND v.version=t.policy_version
+	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins
 
 func (op *operation) adminTaskSelect() string {
@@ -202,7 +202,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var workbenchProject, workbenchWorkspace, targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
+		&t.ModelID, &t.ModelRequests, &t.ModelRoute, &t.providerID, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
 		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerModel, &externalModels,
 		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)
@@ -213,6 +213,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	asUTC(&t.UpdatedAt)
 	if workbenchProject != nil && workbenchWorkspace != nil {
 		t.WorkbenchScope = &Scope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
+		t.workbench = true
 	}
 	if targetType != nil && targetID != nil {
 		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}

@@ -61,7 +61,7 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 		}
 		at, id = &cursor.At, cursor.ID
 	}
-	const filters = ` AND ($6='' OR t.a2a_context_id=$6) AND ($7::text[] IS NULL OR t.status=ANY($7))
+	const filters = ` AND ($6='' OR ` + a2aTaskContext + `=$6) AND ($7::text[] IS NULL OR t.status=ANY($7))
 		AND ($8::timestamptz IS NULL OR t.updated_at >= $8)`
 	page := a2aListResponse{PageSize: pageSize, Tasks: []a2aTask{}}
 	if err := op.row(`SELECT count(*)`+a2aScopedTasks+filters, args...).Scan(&page.TotalSize); err != nil {

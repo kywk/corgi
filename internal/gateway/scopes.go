@@ -400,37 +400,3 @@ func (op *operation) recordPolicy(p Project) error {
 func validWorkbenchScope(scope Scope) bool {
 	return validID(scope.ProjectID) && validID(scope.WorkspaceID)
 }
-
-// WorkbenchConsumerIdentity is supplied by trusted code after verifying a
-// credential and its user. Scope is the canonical pair fixed by the Key
-// SourceKeyID.
-type WorkbenchConsumerIdentity struct {
-	Scope       Scope
-	SourceKeyID string
-	UserID      string
-}
-
-// workbenchConsumerScope verifies that the Key is live and belongs to the
-// identity's Project, then loads that Project. Ticket 06 replaces the
-// dispatch callers with the Key's own (workspace_id, project_id).
-func (op *operation) workbenchConsumerScope(identity WorkbenchConsumerIdentity) (Scope, Project, error) {
-	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
-		return Scope{}, Project{}, errUnauthenticated
-	}
-	if !validWorkbenchScope(identity.Scope) {
-		return Scope{}, Project{}, errNotFound
-	}
-	var live bool
-	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3
-		AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$4))`,
-		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).Scan(&live); err != nil {
-		return Scope{}, Project{}, err
-	}
-	if !live {
-		return Scope{}, Project{}, errUnauthenticated
-	}
-	op.actor.Identity = Identity{WorkspaceID: identity.Scope.WorkspaceID,
-		ProjectID: identity.Scope.ProjectID, UserID: identity.UserID}
-	p, err := op.project(identity.Scope.WorkspaceID, identity.Scope.ProjectID)
-	return identity.Scope, p, err
-}

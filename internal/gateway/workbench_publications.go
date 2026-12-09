@@ -254,17 +254,18 @@ func (op *operation) workbenchPublishedCatalog(scope Scope) (WorkbenchPublishedC
 
 // WorkbenchPublishedCatalog checks the current replacement credential scope
 // before returning that Project's published targets.
-func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity WorkbenchConsumerIdentity) (WorkbenchPublishedCatalog, error) {
+func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity ConsumerIdentity) (WorkbenchPublishedCatalog, error) {
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		return WorkbenchPublishedCatalog{}, err
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-	if _, _, err := op.workbenchConsumerScope(identity); err != nil {
+	p, err := op.consumerKeyProject(identity)
+	if err != nil {
 		return WorkbenchPublishedCatalog{}, err
 	}
-	return op.workbenchPublishedCatalog(identity.Scope)
+	return op.workbenchPublishedCatalog(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID})
 }
 
 // WorkbenchAttemptConfiguration combines the publication pin and a runtime
@@ -273,7 +274,7 @@ type WorkbenchAttemptConfiguration struct {
 	PublicationRevision int64                `json:"publication_revision"`
 	Target              WorkbenchTarget      `json:"target"`
 	Snapshot            CompanyAgentSnapshot `json:"agent_snapshot"`
-	legacyScope         Scope
+	scope               Scope
 }
 
 // resolveWorkbenchAttempt runs under the Gateway transaction after PW06 has

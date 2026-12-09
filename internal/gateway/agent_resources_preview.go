@@ -215,7 +215,7 @@ func previewAgentResources(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, next.Agent)
 	if err != nil {
 		return reply{}, err
 	}

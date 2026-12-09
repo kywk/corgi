@@ -128,32 +128,43 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 }
 
 func TestPostgresConsumerLineageWorkflow(t *testing.T) {
-	f, _, original, _ := ea7Fixtures(t)
+	f := postgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	policy := basicPolicy(scope.ProjectID, "ops")
+	policy.ModelIDs = []string{}
+	f.project(scope.WorkspaceID, policy, policy)
+	db := f.releaseDB()
+	for _, agent := range []string{"workflow-parent", "document-summary", "handoff-draft"} {
+		f.addAgent(agent, "work", routeNone, 0)
+		seedConsumerAgent(t, db, scope, agent)
+	}
+	owner := seedConsumerKey(t, db, scope, "")
+	original := owner.Token
 	const path = "/workflow-runs"
 	body := ea7StartBody("lineage-workflow")
+	*body.ModelRequestLimit = 0
+	invalidBody := struct {
+		startWorkflow
+		WorkspaceID string `json:"workspace_id"`
+	}{body, "ops"}
+	checkFault(t, f.want(400, "POST", path, original, "alice", invalidBody), "invalid_request")
 	run := unpack[workflowRun](t, f.want(201, "POST", path, original, "alice", body))
 	runPath := path + "/" + run.ID
-	other := f.key("alpha", "qa", "ops")
+	other := seedConsumerKey(t, db, scope, "")
+	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "ops"}, "")
 	f.want(404, "GET", runPath, other.Token, "alice", nil)
-	f.want(404, "POST", path, other.Token, "alice", body)
+	f.want(404, "GET", runPath, otherProject.Token, "alice", nil)
+	if another := unpack[workflowRun](t, f.want(201, "POST", path, other.Token, "alice", body)); another.ID == run.ID {
+		t.Fatal("workflow replay crossed Key lineages")
+	}
 	f.want(404, "POST", runPath+"/steps/1/dispatch", other.Token, "alice", ea7Dispatch("lineage-step", true))
-	f.want(200, "GET", runPath, "", "", nil)
-	var keyID string
-	for _, key := range unpack[map[string][]ProjectKey](t,
-		f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"] {
-		if key.ID != other.Key.ID {
-			keyID = key.ID
-			break
-		}
-	}
-	if keyID == "" {
-		t.Fatal("workflow owner Key missing")
-	}
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + keyID)
-	replacement := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+keyID+"/rotate", testAdmin, "", nil))
+	f.want(401, "GET", runPath, "", "", nil)
+	replacement := seedConsumerKey(t, db, scope, owner.Key.LineageID)
 	f.want(200, "GET", runPath, replacement.Token, "alice", nil)
 	f.want(404, "GET", runPath, replacement.Token, "bob", nil)
-	f.want(200, "POST", path, replacement.Token, "alice", body)
+	if replay := unpack[workflowRun](t, f.want(200, "POST", path, replacement.Token, "alice", body)); replay.ID != run.ID {
+		t.Fatalf("rotated Key returned workflow %s, want %s", replay.ID, run.ID)
+	}
 	step := unpack[workflowRun](t, f.want(202, "POST", runPath+"/steps/1/dispatch", replacement.Token, "alice", ea7Dispatch("lineage-step", true)))
 	f.want(200, "GET", "/tasks/"+step.Steps[0].TaskID, replacement.Token, "alice", nil)
 	f.want(404, "GET", "/tasks/"+step.Steps[0].TaskID, other.Token, "alice", nil)

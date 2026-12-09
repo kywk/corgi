@@ -174,8 +174,7 @@ func (op *operation) validateCatalogResources(before, next *CompanyAgent) error 
 		return nil
 	}
 	rows, err := op.rows(`SELECT s.project_id,s.workspace_id FROM gateway_project_agents s
-		JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=s.project_id
-		WHERE s.agent_id=$1 AND m.mode='enforced' ORDER BY s.project_id,s.workspace_id`, next.ID)
+		WHERE s.agent_id=$1 ORDER BY s.workspace_id,s.project_id`, next.ID)
 	if err != nil {
 		return err
 	}
@@ -210,7 +209,7 @@ func (op *operation) validateAssignmentResources(before, next *WorkspaceAgentAss
 	if err != nil {
 		return err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, next.Agent)
 	if err != nil {
 		return err
 	}
@@ -294,7 +293,7 @@ func needsResourceManifest(s WorkspaceAgentAssignment) bool {
 }
 
 func (op *operation) resolveAgentResources(p Project, s WorkspaceAgentAssignment) (*agentresources.Manifest, error) {
-	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, s.Agent)
 	if err != nil {
 		return nil, err
 	}

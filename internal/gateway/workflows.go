@@ -74,28 +74,18 @@ func startWorkflowRun(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	hash := jsonHash(struct {
-		Scope    Scope
-		Workflow startWorkflow
-	}{Scope{WorkspaceID: project.WorkspaceID, ProjectID: project.ID}, body})
+	hash := jsonHash(body)
 	var existingID string
 	var existingHash []byte
 	err = op.row(`SELECT id,start_hash FROM gateway_workflow_runs
-		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND start_key=$4`,
-		project.WorkspaceID, project.ID, op.actor.UserID, body.IdempotencyKey).Scan(&existingID, &existingHash)
+		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3 AND key_lineage_id=$4 AND start_key=$5`,
+		project.WorkspaceID, project.ID, op.actor.UserID, op.actor.keyLineageID, body.IdempotencyKey).Scan(&existingID, &existingHash)
 	if err == nil {
-		run, err := op.workflow(existingID)
-		if err != nil {
-			return reply{}, err
-		}
-		if err := op.authorizeWorkflowLineage(run); err != nil {
-			return reply{}, err
-		}
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
 		}
 		op.event.Action = ""
-		return respond(http.StatusOK, run.view), nil
+		return op.respondWorkflow(http.StatusOK, existingID)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, err
@@ -137,7 +127,7 @@ func withinWorkflowParent(child, parent CompanyAgentSnapshot) bool {
 	return child.Capability == parent.Capability && child.Harness == parent.Harness &&
 		withinParentResources(workflowStandardResources(child), workflowStandardResources(parent)) &&
 		subset(child.Tools, parent.Tools) && subset(child.Skills, parent.Skills) &&
-		(child.ModelRoute == routeNone || child.ModelRoute == parent.ModelRoute && child.ModelID == parent.ModelID)
+		(child.ModelRoute == routeNone || child.ModelRoute == parent.ModelRoute && child.ProviderID == parent.ProviderID && child.ModelID == parent.ModelID)
 }
 
 func workflowStandardResources(snapshot CompanyAgentSnapshot) *agentresources.Manifest {
@@ -181,10 +171,10 @@ func (op *operation) insertWorkflow(project Project, body startWorkflow, hash []
 	}
 	if _, err := op.exec(`INSERT INTO gateway_workflow_runs
 		(id,project_id,workspace_id,user_id,parent_task_id,workflow_id,workflow_version,approver_id,
-		 approval_deadline,model_request_limit,start_key,start_hash,created_at,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13)`,
+		 approval_deadline,model_request_limit,start_key,start_hash,key_lineage_id,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
 		runID, project.ID, project.WorkspaceID, op.actor.UserID, parentID, body.WorkflowID, body.WorkflowVersion,
-		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.now); err != nil {
+		body.ApproverID, body.ApprovalDeadline, *body.ModelRequestLimit, body.IdempotencyKey, hash, op.actor.keyLineageID, op.now); err != nil {
 		return reply{}, err
 	}
 	for i, step := range steps {

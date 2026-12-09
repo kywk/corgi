@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"database/sql"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -34,18 +36,17 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, modelID string) (workbenchDispatchModel, error) {
-	model, err := scanModel(op.row(`SELECT `+modelFields+` FROM gateway_models WHERE project_id=$1 AND id=$2`, scope.ProjectID, modelID))
-	if err != nil {
-		return workbenchDispatchModel{}, err
-	}
-	if model.ProviderModel == nil || !model.Enabled || !model.CredentialConfigured || model.Fallback != nil ||
-		!slices.Equal(model.Routes, []string{routeGateway}) {
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
+	var version int64
+	err := op.row(`SELECT m.version
+		FROM gateway_provider_models m
+		JOIN gateway_provider_eligible_models e USING (provider_id,model_id)
+		WHERE e.workspace_id=$1 AND m.provider_id=$2 AND m.model_id=$3
+			AND (e.available_until IS NULL OR e.available_until>$4)
+			AND m.routes=ARRAY['gateway']::text[] AND m.fallback IS NULL`,
+		scope.WorkspaceID, ref.ProviderID, ref.ModelID, op.now).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	ref := *model.ProviderModel
-	if err := op.requireProviderModel(scope, ref); err != nil {
-		return workbenchDispatchModel{}, err
-	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: model.Version}, nil
+	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: version}, err
 }

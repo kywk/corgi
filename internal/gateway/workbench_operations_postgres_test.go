@@ -111,13 +111,13 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 	seedScope(t, db, "team", "project")
 	ea3Exec(t, db, `UPDATE gateway_tasks SET agent_id='backup',agent_snapshot='{"agent_id":"backup","agent_revision":3,"model_id":"backup-binding"}'
 			WHERE id='fallback';
-		INSERT INTO gateway_workbench_dispatches
+		INSERT INTO gateway_dispatches
 			(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 			provider_id,provider_model_id,model_version,initial_snapshot,skipped)
 			VALUES ('fallback','team','project','group','summarizers',4,'ordered',ARRAY['primary','backup'],1,
 			'boreal','backup-model',1,'{"agent_snapshot":{"agent_id":"primary","agent_revision":1,"model_id":"primary-binding","harness":"pw08-private"}}',
 			'[]');`)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_dispatch_attempts
+	ea3Exec(t, db, `INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome,reason_code) VALUES
 		($1,'fallback',0,'atlas','primary-model',1,'{"agent_id":"primary","agent_revision":1,"model_id":"primary-binding","harness":"pw08-private"}',
 			'not_sent','provider_connect_failed'),
