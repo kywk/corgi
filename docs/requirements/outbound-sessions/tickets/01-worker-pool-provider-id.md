@@ -8,7 +8,7 @@
 
 **Blocked by:** 無（單軌重建已合併回 `develop`）
 
-**Status:** 開發完成，待驗收
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -25,8 +25,8 @@
 - [x] PostgreSQL 測例：同一 Project 兩個外部 Provider 宣告同名模型，任務只由快照 Provider 的群組領件，另一群組回 `empty`；缺 `provider_id` 回 400；指向未授權 Provider 回 400；跨 Project 拒絕。
 - [x] `examples/`（`worker-mcp`、`worker-adapter`、`stem-demo` 等節點設定）、`integration/`（manager-pools、A4 的 fixture）與 `contracts/fixtures/node-sessions/` 同步更新，並執行對應案例。
 - [x] `go build ./...`、`go vet ./...` 通過。空資料庫以 `scripts/flyway.sh migrate` 套用 V1、V2 成功。
-- [ ] `go test -count=1 -p 1 ./...` 通過。
-- [ ] 交接文件的已知限制改為已解決。
+- [x] `go test -count=1 -p 1 ./...` 通過（OpenCode 以 Go 1.27.5 跑 `-race` 全 repo 與 `integration/run.sh all` 通過）。
+- [x] 交接文件的已知限制改為已解決。
 
 ## 寫入範圍
 
