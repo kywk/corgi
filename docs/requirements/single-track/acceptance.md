@@ -143,8 +143,8 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 ### 已知限制（契約與驗收皆註明）
 
-- 外部 Worker Pool 只宣告模型名稱：同一 Project 兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。合併後另開票讓宣告帶 `provider_id`（已寫入 `contracts/agent-nodes-v1.md`）。
-- 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`；Group 換 Agent 需執行端回報。
+- 外部同名模型席位已解決：群組宣告 `model` 時必帶 `provider_id`，領件依 `(provider_id, model)` 配對。 [01 號票](../outbound-sessions/tickets/01-worker-pool-provider-id.md)
+- 直連未送出自動回報已解決。A2 使用單一直連 Provider 的連線建立失敗驗證，Group 會在 Gateway 核對收據後換 Agent，固定 Agent 任務以 `failed` 結束。 [02 號票](../outbound-sessions/tickets/02-direct-not-sent-outcome.md)
 - GA12、GA13 以 SQL 調整 API 核發 Key 的建立時間（測試限制；產品不提供時間注入）。
 
 ## 驗收案例

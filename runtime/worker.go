@@ -13,7 +13,7 @@ import (
 )
 
 var functionName = agentchat.FunctionName
-var errWorkbenchModelNotSent = errors.New("Gateway confirmed the Workbench model request was not sent")
+var errWorkbenchModelNotSent = errors.New("Workbench model request was confirmed not sent")
 
 type ToolDefinition struct {
 	ID          string          `json:"id"`

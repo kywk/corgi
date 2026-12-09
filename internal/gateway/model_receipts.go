@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -299,7 +300,7 @@ func settleModelCall(op *operation) (reply, error) {
 	}
 	body.Failure = body.RouteFailure
 	if op.request.Header.Get(modelmeter.AccountingHeader) != "1" || body.RouteAttempt < 1 || !body.modelObservation.valid() ||
-		body.RouteFailure != "" && (body.RouteFailure != modelmeter.ProviderConnectFailed || body.RouteKey == "" || body.DispatchToken == "") {
+		body.RouteFailure != "" && (body.RouteFailure != modelmeter.ProviderConnectFailed || body.DispatchToken == "") {
 		return reply{}, invalid("Invalid model settlement")
 	}
 	key, err := body.key()
@@ -316,6 +317,10 @@ func settleModelCall(op *operation) (reply, error) {
 	}
 	if (entry.RouteDeadline != nil) != (body.RouteKey != "") {
 		return reply{}, errConflict
+	}
+	// Single-route non-delivery evidence requires the original permit even on replay.
+	if body.RouteKey == "" && body.RouteFailure != "" && !bytes.Equal(tokenHash(body.DispatchToken), entry.DispatchTokenHash) {
+		return reply{}, errState
 	}
 	entry, err = op.reconcileRoutedModel(a, t, key, body.modelObservation, nil, body.DispatchToken, false)
 	if err != nil {
