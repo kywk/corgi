@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–08、10、14、15 已合併；09、11、12、13、16 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–10、14、15 已合併；11、12、13、16 開發中。
 
 ## 為什麼做
 
@@ -65,7 +65,7 @@
 | 12 | in-progress | feature/consumer-governance-t12 | 遷移 058 |
 | 13 | in-progress | feature/consumer-governance-t13 | 遷移 059 |
 | 16 | in-progress | feature/consumer-governance-t16 | 遷移 056 |
-| 09 | in-progress | feature/consumer-governance-t09 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
+| 09 | done | 8dcd7ff、53c9511 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
 | 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
 | 17 | ready-for-agent | — | 待 02–16 完成 |
