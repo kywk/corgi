@@ -73,16 +73,13 @@ func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Ca
 	if report == nil {
 		return nil, &encoded, nil
 	}
-	legacy := slices.Equal(report.ManifestVersions, []int{agentresources.Version})
-	policy := slices.Equal(report.ManifestVersions, []int{agentresources.PolicyVersion}) ||
-		slices.Equal(report.ManifestVersions, []int{agentresources.Version, agentresources.PolicyVersion})
-	if (!legacy && !policy) || !slices.Equal(report.ContentFormats, []string{agentresources.TextFormat}) ||
+	if !slices.Equal(report.ManifestVersions, []int{agentresources.PolicyVersion}) ||
+		!slices.Equal(report.ContentFormats, []string{agentresources.TextFormat}) ||
 		report.MaxResolvedTextBytes < 1 || report.MaxResolvedTextBytes > agentresources.MaxResolveBytes {
-		return nil, nil, invalid("Invalid agent resource manifest version, content format or text capacity")
+		return nil, nil, invalid("Agent resource capabilities require manifest version 2, text/plain content format and valid text capacity")
 	}
-	if legacy && report.RuntimeCapabilities != nil ||
-		policy && (json.Unmarshal(report.RuntimeCapabilities, &report.Capabilities.RuntimeCapabilities) != nil ||
-			!validResourceRuntimeCapabilities(report.Capabilities.RuntimeCapabilities)) {
+	if json.Unmarshal(report.RuntimeCapabilities, &report.Capabilities.RuntimeCapabilities) != nil ||
+		!validResourceRuntimeCapabilities(report.Capabilities.RuntimeCapabilities) {
 		return nil, nil, invalid("Invalid agent resource runtime_capabilities")
 	}
 	if err := decodeAgentResourcePackageCapabilities(&report.Capabilities, report.PackageHosts, report.ReadyPackages); err != nil {

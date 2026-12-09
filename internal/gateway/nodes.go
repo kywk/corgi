@@ -136,7 +136,6 @@ func (g *Gateway) nodeRoutes() {
 	g.route("POST /v1/admin/nodes/{node_id}/credentials/{credential_id}/rotate", RolePlatformAdmin, "credential.rotate", rotateNodeCredential)
 	g.route("DELETE /v1/admin/nodes/{node_id}/credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeNodeCredential)
 	g.route("POST /v1/nodes/{node_id}/register", roleNode, "node.register", registerNode)
-	g.route("POST /v1/nodes/{node_id}/heartbeat", roleNode, "", heartbeatNode)
 	g.route("POST /v1/nodes/{node_id}/claim", roleNode, "attempt.claim", claimTask)
 	g.nodeSessionRoutes()
 	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/finish", roleNode, "attempt.finish", finishAttempt)
