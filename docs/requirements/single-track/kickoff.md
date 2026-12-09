@@ -48,12 +48,13 @@
 
 ## Sub-agent 啟動
 
-以 herdr-core 納管，每張 ticket 一個終端，第一個任務放在啟動參數。Claude 額度有限，依工作類型分派：
+以 herdr-core 納管，每張 ticket 一個終端，第一個任務放在啟動參數。Claude 與 Gemini 額度有限，依工作類型分派：
 
 | 工作 | 工具與模型 | 啟動 |
 | --- | --- | --- |
-| 開發（預設） | Antigravity `gemini-4-hydrogen-xhigh` | `hc run --bg --name st-tNN --cwd <工作樹> -- agy --model gemini-4-hydrogen-xhigh --dangerously-skip-permissions -p "<任務指令>"` |
-| 測試、整合驗證 | Codex `gpt-6.2-sol`，reasoning max | `hc run --bg --name st-qa-<名稱> --cwd <工作樹> -- codex --no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="max"' --approve-for-me -c 'sandbox_workspace_write.network_access=true' --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches -C <工作樹> "<任務指令>"` |
+| 開發（預設） | Codex `gpt-6.2-sol`，reasoning max | `hc run --bg --name st-tNN --cwd <工作樹> -- codex --no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="max"' --approve-for-me -c 'sandbox_workspace_write.network_access=true' --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches -C <工作樹> "<任務指令>"` |
+| 測試、整合驗證 | OpenCode `opencode-go/muse-spark-1.3-contributor`，variant xhigh | `hc run --bg --name st-qa-<名稱> --cwd <工作樹> -- /opt/homebrew/bin/opencode run --model opencode-go/muse-spark-1.3-contributor#xhigh "<任務指令>"`（不加 `--auto`） |
+| 開發備援 | Antigravity `gemini-4-hydrogen-xhigh` | `agy --model gemini-4-hydrogen-xhigh --dangerously-skip-permissions -p "<任務指令>"`（prompt 必須放最後） |
 | 備援 | Claude Code `claude-sonnet-5-5` | `hc run --bg --name st-tNN --cwd <工作樹> -- claude --model claude-sonnet-5-5 --permission-mode auto "<任務指令>"` |
 
 - `agy -p` 為非互動模式：prompt 必須放在最後一個參數，否則 `-p` 會吃掉下一個旗標。非互動模式不會出現資料夾信任對話框；完成以程序結束為準（`hc wait <t>`），worker 仍以 `hc send` 回報。
