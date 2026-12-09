@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentresources"
+
 	"github.com/coder/websocket"
 )
 
@@ -31,10 +33,11 @@ type lease struct {
 }
 
 type assignment struct {
-	TaskID          string `json:"task_id"`
-	AttemptID       string `json:"attempt_id"`
-	LeaseVersion    int64  `json:"lease_version"`
-	CancelRequested bool   `json:"cancel_requested"`
+	Resources       *agentresources.PolicyManifest `json:"agent_resources"`
+	TaskID          string                         `json:"task_id"`
+	AttemptID       string                         `json:"attempt_id"`
+	LeaseVersion    int64                          `json:"lease_version"`
+	CancelRequested bool                           `json:"cancel_requested"`
 }
 
 type stateMsg struct {
@@ -446,6 +449,26 @@ func (c *nodeClient) claim(ctx context.Context, requestID string) (*assignment, 
 	}
 	_ = json.Unmarshal(body, &out)
 	return &out.Assignment, status, "", nil
+}
+
+func (c *nodeClient) loadResources(ctx context.Context, a assignment) error {
+	m := a.Resources
+	if m == nil || !m.VerifyText() {
+		return fmt.Errorf("領件未提供可驗證的 Agent 資源")
+	}
+	caller := api{base: c.base, token: c.token, hc: c.hc}
+	path := "/v1/nodes/" + c.nodeID + "/attempts/" + a.AttemptID + "/agent-resources/loaded"
+	status, body, err := caller.do(ctx, "POST", path, object{
+		"lease_version": a.LeaseVersion, "event_id": "fixture-loaded", "status": "loaded",
+		"manifest_sha256": m.ManifestSHA256, "policy_snapshot_digest": m.PolicySnapshotDigest,
+	})
+	if err != nil {
+		return err
+	}
+	if status != 200 {
+		return fmt.Errorf("資源載入失敗：HTTP %d %s", status, errCode(body))
+	}
+	return nil
 }
 
 func (c *nodeClient) finish(ctx context.Context, a assignment) (int, string, error) {

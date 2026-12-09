@@ -1,72 +1,54 @@
-x-harness: &harness
-  build:
-    context: ..
-    dockerfile: integration/Dockerfile
-  network_mode: none
-
-x-fixture: &fixture
-  CORGI_N6_GATEWAY_SOCKET: /gateway/gateway.sock
-  CORGI_N6_PROVIDER_ADDR: 127.0.0.1:18090
-  CORGI_N6_ADMIN_TOKEN: n6-fixture-admin
-  CORGI_N6_DATABASE: host=/var/run/postgresql user=corgi dbname=corgi password=n6-fixture-postgres sslmode=disable connect_timeout=3
-
 services:
   postgres:
     image: postgres:16
     network_mode: none
     environment:
       POSTGRES_USER: corgi
-      POSTGRES_PASSWORD: n6-fixture-postgres
       POSTGRES_DB: corgi
-    command: [postgres, -c, listen_addresses=127.0.0.1, -c, unix_socket_directories=/var/run/postgresql]
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: [postgres, -c, listen_addresses=127.0.0.1]
     volumes:
-      - postgres-data:/var/lib/postgresql/data
       - postgres-socket:/var/run/postgresql
     healthcheck:
       test: [CMD, pg_isready, -h, 127.0.0.1, -U, corgi, -d, corgi]
       interval: 1s
       timeout: 2s
-      retries: 45
+      retries: 30
 
   flyway:
     image: flyway/flyway:13.13.0
     network_mode: service:postgres
+    working_dir: /repo
     environment:
       FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/corgi
       FLYWAY_USER: corgi
-      FLYWAY_PASSWORD: n6-fixture-postgres
-    command: [-configFiles=/flyway/conf/flyway.toml, -locations=filesystem:/flyway/sql, migrate]
+    entrypoint: [bash, /repo/scripts/flyway.sh]
+    command: [migrate]
     volumes:
-      - ../db/migrations:/flyway/sql:ro
-      - ../db/flyway.toml:/flyway/conf/flyway.toml:ro
+      - ../scripts/flyway.sh:/repo/scripts/flyway.sh:ro
+      - ../db:/repo/db:ro
     depends_on:
       postgres:
         condition: service_healthy
 
-  gateway:
-    <<: *harness
-    command: [gateway-fixture]
-    environment: *fixture
+  acceptance:
+    build:
+      context: ..
+      dockerfile: integration/Dockerfile
+    network_mode: none
+    working_dir: /fixtures/integration
+    command: [acceptance, -test.v, -test.timeout=4m]
+    environment:
+      GATEWAY_TEST_DATABASE_URL: 'postgres://corgi@/corgi?host=%2Fvar%2Frun%2Fpostgresql&sslmode=disable'
+      GATEWAY_TEST_TEMPLATE_DATABASE: corgi
+      GATEWAY_TEST_KEY_IDLE_REPORT: /usr/local/bin/consumer-key-idle-report
+      CORGI_INTEGRATION_NODE: /usr/local/bin/node
+      CORGI_INTEGRATION_WORKER_MCP: /usr/local/bin/worker-mcp
     volumes:
       - postgres-socket:/var/run/postgresql:ro
-      - gateway-socket:/gateway
     depends_on:
       flyway:
         condition: service_completed_successfully
 
-  acceptance:
-    <<: *harness
-    command: [acceptance, -test.v, -test.timeout=2m, '-test.run=${CORGI_N6_TEST_PATTERN:-^Test(A2|A4|PT)}']
-    environment:
-      <<: *fixture
-      CORGI_N6_ACCEPTANCE: '1'
-    volumes:
-      - gateway-socket:/gateway:ro
-      - postgres-socket:/var/run/postgresql:ro
-    depends_on:
-      - gateway
-
 volumes:
-  gateway-socket:
-  postgres-data:
   postgres-socket:

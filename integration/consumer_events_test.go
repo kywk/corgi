@@ -47,16 +47,19 @@ func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator 
 		t.Fatal("start Gateway failed")
 	}
 	t.Cleanup(func() { app.Close() })
-	handler := app.Handler()
-	if adminDir != "" {
-		mux := http.NewServeMux()
-		mux.Handle("/v1/", handler)
-		mux.Handle("/", http.FileServer(http.Dir(adminDir)))
-		handler = mux
-	}
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(governanceHandler(app.Handler(), adminDir))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+func governanceHandler(handler http.Handler, adminDir string) http.Handler {
+	if adminDir == "" {
+		return handler
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", handler)
+	mux.Handle("/", http.FileServer(http.Dir(adminDir)))
+	return mux
 }
 
 func ga10API(t *testing.T, ctx context.Context, base, method, path string, body any, want int, result any) {

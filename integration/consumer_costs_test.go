@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -10,36 +9,35 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/whippet/corgi/internal/gateway"
 )
 
 func TestGA14CostLineage(t *testing.T) {
 	const costsPath = "/v1/admin/costs?"
 	cfg := governanceTestConfig(t)
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
-	base := governanceTestGateway(t, cfg, adminDir, "ga14-finance")
-	admin := api{base: base, client: &http.Client{Timeout: 10 * time.Second}}
-	ctx := context.Background()
-	first := setupGovernanceKey(t, ctx, base)
-	var second consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", governanceKeyBody("other-lineage"), 201, &second)
-	db := ga13Database(t, cfg)
-	scopeKey := gateway.Scope{WorkspaceID: governanceWorkspace, ProjectID: ga10Project}
-	var rotated consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys/"+first.Key.ID+"/rotate", nil, 201, &rotated)
-	if rotated.Key.LineageID != first.Key.LineageID {
-		t.Fatal("rotation changed the cost lineage")
-	}
+	const agent, nodeID = "cost-agent", "cost-worker"
+	p := project{id: ga10Project, workspace: governanceWorkspace, pool: "default"}
+	h := openHarness(t, cfg, adminDir, nil, fixtureResourceHost(p, nodeID, "gateway"))
+	admin, base := h.admin, h.admin.base
+	h.createWorkspace(t, p.workspace)
+	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+	h.configureGatewayModel(t, p.workspace)
+	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(priceMinor))
+	h.assignAgent(t, p, agent)
+	h.publish(t, p, agent)
+	keys := projectPath(p.workspace, p.id) + "/keys"
+	first := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys, governanceKeyBody("fixture-key")))
+	second := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys, governanceKeyBody("other-lineage")))
+	rotated := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", keys+"/"+first.Key.ID+"/rotate", nil))
+	expect(t, "rotated Key lineage", rotated.Key.LineageID, first.Key.LineageID)
+	node := registerGatewayFixtureNode(t, h, p, nodeID)
 	expected := make(map[string]consumerEventKey)
 	for i, key := range []consumerEventKey{first, rotated, second} {
-		taskID := "sample-task-" + strconv.Itoa(i)
-		seedConsumerGovernanceTask(t, db, taskID, scopeKey, key.Key.ID, "succeeded")
-		if _, err := db.Exec(`INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
-			VALUES ($1,125,'TWD',clock_timestamp())`, taskID); err != nil {
-			t.Fatal(err)
-		}
-		expected[taskID] = key
+		p.consumer = api{base: base, client: admin.client, token: key.Token, user: owner}
+		id := p.submit(t, "sample-task-"+strconv.Itoa(i), agent)
+		work := claimFixtureTask(t, node, nodeID, id)
+		finishFixtureTask(t, node, nodeID, work, "succeeded")
+		expected[id] = key
 	}
 
 	type costReport struct {

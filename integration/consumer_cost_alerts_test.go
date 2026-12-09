@@ -17,7 +17,6 @@ import (
 	"time"
 
 	receiver "github.com/whippet/corgi/examples/event-receiver"
-	"github.com/whippet/corgi/internal/gateway"
 )
 
 type ga15Alert struct {
@@ -45,26 +44,37 @@ func TestGA15CostAlerts(t *testing.T) {
 	const projectPath = governanceProjectPath
 	cfg := governanceTestConfig(t)
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
-	base := governanceTestGateway(t, cfg, adminDir, "ga15-budget-admin")
+	p := project{id: projectID, workspace: governanceWorkspace, pool: "default"}
+	h := openHarness(t, cfg, adminDir, nil, fixtureResourceHost(p, nodeID, "gateway"))
+	admin, base := h.admin, h.admin.base
 	peer := api{base: governanceTestGateway(t, cfg, "", "ga15-budget-admin"), client: &http.Client{Timeout: 10 * time.Second}}
-	admin := api{base: base, client: peer.client}
-	ctx := context.Background()
-	issued := setupGovernanceKey(t, ctx, base)
-	scope := gateway.Scope{WorkspaceID: governanceWorkspace, ProjectID: projectID}
-	db := ga13Database(t, cfg)
-	if _, err := db.Exec(`INSERT INTO gateway_providers (id,kind,name,endpoint,enabled)
-		VALUES ('fixture-provider','openai_compatible','Fixture Provider','https://example.invalid',true)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO gateway_provider_models (provider_id,model_id,routes)
-		VALUES ('fixture-provider','sample-model',ARRAY['node_direct'])`); err != nil {
-		t.Fatal(err)
-	}
-	admin.want(t, 201, "POST", "/v1/admin/nodes", object{
-		"id": nodeID, "name": nodeID, "kind": "worker", "mode": "managed", "model_route": "node_direct",
-		"pool_id": "shared", "capacity": 1,
-		"projects": []gateway.NodeProject{{WorkspaceID: governanceWorkspace, ProjectID: projectID}},
+	h.createWorkspace(t, p.workspace)
+	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+	var upstreamCalls atomic.Int64
+	h.registerGatewayProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		input := int64(2)
+		if upstreamCalls.Add(1) == 2 {
+			input = 5
+		}
+		writeJSON(w, object{"id": "fixture-completion", "model": modelID,
+			"choices": []object{{"index": 0, "message": object{"role": "assistant", "content": "Fixture summary"}, "finish_reason": "stop"}},
+			"usage":   object{"prompt_tokens": input, "completion_tokens": 1, "total_tokens": input + 1}})
+	}, p.workspace)
+	modelPath := providersPath + "/" + gatewayProviderID + "/models/" + modelID
+	model := readJSON[struct{ Version int64 }](t, admin.want(t, 200, "PUT", modelPath, object{"enabled": true}))
+	admin.want(t, 200, "PUT", modelPath+"/prices", object{
+		"model_version": model.Version, "model_route": "gateway", "version": 1,
+		"effective_at": time.Now().Add(-time.Hour).UTC(), "currency": "TWD",
+		"input_micros_per_token": "100", "output_micros_per_token": "100",
+		"input_token_limit": 10, "output_token_limit": 2, "output_limit_field": "max_completion_tokens",
 	})
+	const agent = "cost-alert-agent"
+	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(1))
+	h.assignAgent(t, p, agent)
+	h.publish(t, p, agent)
+	issued := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", projectPath+"/keys", governanceKeyBody("fixture-key")))
+	node := registerGatewayFixtureNode(t, h, p, nodeID)
+
 	type key struct {
 		ID, Name  string
 		LineageID string `json:"lineage_id"`
@@ -104,64 +114,34 @@ func TestGA15CostAlerts(t *testing.T) {
 		}
 	}))
 	defer hook.Close()
-	var configured struct{ Secret string }
-	ga10API(t, context.Background(), base, "PUT", subscription, object{
+	configured := readJSON[struct{ Secret string }](t, admin.want(t, 200, "PUT", subscription, object{
 		"url": hook.URL + "/events", "enabled": true,
 		"event_types": []string{"budget.warning", "budget.exhausted", "key.cost_warning"},
-	}, 200, &configured)
+	}))
 	signingKey.Store(configured.Secret)
 	admin.want(t, 200, "PUT", projectPath+"/cost-budgets/TWD", object{
 		"period": "day", "mode": "hard", "warning_micros": "1200", "limit_micros": "1500",
 	})
-	reserve := func(keyID, taskID string) string {
-		t.Helper()
-		seedConsumerGovernanceTask(t, db, taskID, scope, keyID, "succeeded")
-		attempt := taskID + "-attempt"
-		if _, err := db.Exec(`INSERT INTO gateway_claim_requests (node_id,request_id,requested_task_id)
-			VALUES ($1,$2,$2)`, nodeID, taskID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`INSERT INTO gateway_attempts
-			(id,task_id,node_id,lease_version,claim_id,expires_at,model_version,model_reserved,pool_id,model_route)
-			VALUES ($1,$2,$3,1,$2,clock_timestamp()+interval '1 minute',1,1,'shared','node_direct')`,
-			attempt, taskID, nodeID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status)
-			VALUES ($1,'sample-call','fixture','reserved')`, attempt); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`WITH budget_window AS (
-			SELECT CURRENT_TIMESTAMP AS reserved_at, date_trunc('day',CURRENT_TIMESTAMP AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS start
-		)
-		INSERT INTO gateway_model_ledger
-			(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,
-			reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,reason_code)
-		SELECT $1,'sample-call',1,'primary',$2,$3,'fixture-provider','sample-model',1,'node_direct',
-			reserved_at,start,start+interval '24 hours','TWD','{}',1200,'reserved','' FROM budget_window`,
-			attempt, scope.WorkspaceID, scope.ProjectID); err != nil {
-			t.Fatal(err)
-		}
-		return attempt
-	}
-	settle := func(attempt string, estimate int64) error {
-		_, err := db.Exec(`UPDATE gateway_model_ledger SET state='settled',outcome='succeeded',
-			estimated_cost_micros=$2,reconciled_at=clock_timestamp()
-			WHERE attempt_id=$1 AND state='reserved'`, attempt, estimate)
-		return err
-	}
 	deliveries := func() []ga10Delivery {
 		return readJSON[struct{ Deliveries []ga10Delivery }](t, peer.want(t, 200, "GET", subscription+"/deliveries", nil)).Deliveries
 	}
+	run := func(label, token string) string {
+		t.Helper()
+		p.consumer = api{base: base, client: admin.client, token: token, user: owner}
+		id := p.submit(t, label, agent)
+		work := claimFixtureTask(t, node, nodeID, id)
+		path := "/v1/nodes/" + nodeID + "/attempts/" + work.AttemptID + "/model"
+		body := object{"lease_version": work.LeaseVersion, "request_id": "sample-call",
+			"request": object{"messages": []object{{"role": "user", "content": "note"}}, "max_completion_tokens": 2}}
+		node.want(t, 200, "POST", path, body)
+		node.want(t, 200, "POST", path, body)
+		if label == "before-rotation" {
+			finishFixtureTask(t, node, nodeID, work, "succeeded")
+		}
+		return work.AttemptID
+	}
 
-	before := reserve(first.ID, "before-rotation")
-	if err := settle(before, 300); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
-		VALUES ('before-rotation',1,'TWD',clock_timestamp())`); err != nil {
-		t.Fatal(err)
-	}
+	run("before-rotation", issued.Token)
 	if len(deliveries()) != 1 {
 		t.Fatal("exact equality must leave the Key warning pending until there is a strict crossing")
 	}
@@ -171,22 +151,14 @@ func TestGA15CostAlerts(t *testing.T) {
 		Token string
 	}](t, peer.want(t, 201, "POST", keyPath+"/rotate", object{"overlap_days": 1}))
 	expect(t, "rotated lineage", rotated.Key.LineageID, first.LineageID)
-	after := reserve(rotated.Key.ID, "after-rotation")
-	results := make(chan error, 2)
-	for range 2 {
-		go func() { results <- settle(after, 600) }()
-	}
-	for range 2 {
-		if err := <-results; err != nil {
-			t.Fatal(err)
-		}
-	}
+	after := run("after-rotation", rotated.Token)
+	expect(t, "one upstream call per task", upstreamCalls.Load(), int64(2))
 	const otherWorkspace = "other-reports"
-	createConsumerGovernanceProject(t, ctx, base, otherWorkspace, projectID, nil)
+	h.createWorkspace(t, otherWorkspace)
+	h.createProject(t, otherWorkspace, projectID, p.pool, []string{modelID}, nil)
 	reconciliation := object{"attempt_id": after, "request_id": "sample-call", "route_attempt": 1,
 		"route_key": "primary", "status": "succeeded"}
 	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+projectID+"/cost-reconciliations", reconciliation)
-	admin.want(t, 200, "POST", projectPath+"/cost-reconciliations", reconciliation)
 	consumer := api{base: base, client: peer.client, token: issued.Token, user: owner}
 	consumer.want(t, 200, "GET", trafficTargetList, nil)
 

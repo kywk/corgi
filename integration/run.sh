@@ -1,29 +1,40 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-case "${1:-all}" in
-  all) export CORGI_N6_TEST_PATTERN='^Test(A2|A4|PT)' ;;
-  A2|A4|PT) export CORGI_N6_TEST_PATTERN="^Test${1}" ;;
-  *) echo 'Usage: integration/run.sh [A2|A4|PT|all]' >&2; exit 2 ;;
-esac
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+usage() {
+  printf '%s\n' 'Usage: integration/run.sh [A2|A4|workbench|manager-pools|governance|all]' >&2
+}
+
 if (( $# > 1 )); then
-  echo 'Usage: integration/run.sh [A2|A4|PT|all]' >&2
+  usage
+  exit 2
+fi
+scenario=${1:-all}
+case "$scenario" in
+  A2|A4) pattern="^Test${scenario}$" ;;
+  workbench) pattern='^TestWorkbench$' ;;
+  manager-pools) pattern='^TestManagerPools$' ;;
+  governance) pattern='^TestGA' ;;
+  all) pattern='.' ;;
+  *) usage; exit 2 ;;
+esac
+
+if [[ -z ${GATEWAY_TEST_DATABASE_URL:-} ]]; then
+  printf '%s\n' 'Set GATEWAY_TEST_DATABASE_URL to the dedicated PostgreSQL test instance.' >&2
   exit 2
 fi
 
-docker info --format '{{.ServerVersion}}' >/dev/null
-compose=(docker compose --file compose.yml --project-name "corgi-n6-$(date +%s)-$$")
-cleanup() {
-  local status=$?
-  trap - EXIT
-  if ! "${compose[@]}" down --volumes --remove-orphans --rmi local; then
-    if (( status == 0 )); then status=1; fi
-  fi
-  exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+case "$scenario" in
+  all|A2|A4)
+    binaries="$(mktemp -d)"
+    trap 'rm -rf -- "$binaries"' EXIT
+    go build -o "$binaries/" ./cmd/node ./cmd/worker-mcp
+    export CORGI_INTEGRATION_NODE="$binaries/node"
+    export CORGI_INTEGRATION_WORKER_MCP="$binaries/worker-mcp"
+    ;;
+esac
 
-"${compose[@]}" up --build --abort-on-container-exit --exit-code-from acceptance
+# The Go fixture runs scripts/flyway.sh migrate before it opens Gateway.
+go test -count=1 -p 1 -v ./integration -run "$pattern"

@@ -52,8 +52,8 @@ func readLiterals(path string) ([]needle, error) {
 
 func cmdScan(ctx context.Context, args []string) int {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
-	dsn := fs.String("dsn", "", "資料庫位址（僅限本機，含 search_path）")
-	schema := fs.String("schema", os.Getenv("OS_SCHEMA"), "schema 名稱")
+	dsn := fs.String("dsn", "", "資料庫位址（僅限本機）")
+	schema := fs.String("schema", "public", "schema 名稱")
 	litPath := fs.String("literals", "", "已知字串檔（標籤<TAB>字串，0600）")
 	var files, allow multiFlag
 	fs.Var(&allow, "allow-literal", "表.欄:標籤，允許該欄出現該標籤的字串（例如使用者自己的任務輸入）")

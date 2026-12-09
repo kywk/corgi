@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# 共用函式：建置、隔離 schema、啟停本機 Gateway。由其他腳本 source。
+# 共用函式：建置、隔離資料庫、啟停本機 Gateway。由其他腳本 source。
 # 安全規則：只連本機迴路位址；永遠拒絕 18081；token 只存在環境變數與暫存檔，不輸出。
 
 OS_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 OS_DIR="$OS_ROOT/integration/outbound-sessions"
-OS_DB_BASE=${OS_DB_BASE:-postgres://ostest:ostest@127.0.0.1:55437/os12?sslmode=disable}
+OS_DB_BASE=${GATEWAY_TEST_DATABASE_URL:-}
 OS_BASE_PORT=${OS_BASE_PORT:-18490}
 
 os_log() { printf '%s\n' "$*" >&2; }
 
 os_guard_dsn() {
   case "$OS_DB_BASE" in
+    "") os_log '請設定 GATEWAY_TEST_DATABASE_URL'; return 2 ;;
     *18081*) os_log '拒絕：資料庫位址含 18081（正式服務）'; return 2 ;;
     postgres://*@127.0.0.1:*|postgres://*@localhost:*|postgres://*@\[::1\]:*) ;;
     *) os_log '拒絕：只允許本機迴路的隔離 PostgreSQL'; return 2 ;;
@@ -21,10 +22,11 @@ os_guard_dsn() {
 os_init() {
   OS_NAME=$1
   os_guard_dsn || exit 2
+  export OS_FIXTURE_RUN="$(date -u +%s)-$$"
   OS_TMP=$(mktemp -d "${TMPDIR:-/tmp}/os12-$OS_NAME.XXXXXX")
   OS_PIDS=()
-  OS_SCHEMA="os12_${OS_NAME//-/_}_$(date -u +%s)_$$"
-  export OS_SCHEMA
+  OS_DATABASE="corgi_os_${OS_NAME//-/_}_$(date -u +%s)_$$"
+  export OS_DATABASE
   OS_ADMIN_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
   OS_METRICS_TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
   export OS_ADMIN_TOKEN OS_METRICS_TOKEN
@@ -34,33 +36,69 @@ os_init() {
   trap 'exit 143' TERM
   ( cd "$OS_ROOT" && go build -o "$OS_TMP/osctl" ./integration/outbound-sessions/osctl ) || { os_log '建置 osctl 失敗'; exit 1; }
   if [[ -z "${OS_GATEWAY_BIN:-}" ]]; then
-    ( cd "$OS_ROOT" && go build -o "$OS_TMP/gateway" ./cmd/gateway ) || { os_log '建置 Gateway 失敗'; exit 1; }
+    ( cd "$OS_ROOT" && go build -o "$OS_TMP/gateway" ./integration/cmd/gateway-fixture ) || { os_log '建置 Gateway 失敗'; exit 1; }
     OS_GATEWAY_BIN="$OS_TMP/gateway"
   fi
 }
 
-# os_db_url：帶隔離 schema 的資料庫位址。
+# os_db_url：以指定隔離環境的連線設定選取本次驗收資料庫。
 os_db_url() {
-  local sep='&'
-  [[ "$OS_DB_BASE" == *\?* ]] || sep='?'
-  printf '%s%ssearch_path=%s' "$OS_DB_BASE" "$sep" "$OS_SCHEMA"
+  python3 -I - "$OS_DATABASE" <<'PYURL'
+import os
+import sys
+from urllib.parse import urlsplit
+
+dsn = urlsplit(os.environ["GATEWAY_TEST_DATABASE_URL"])
+print(dsn._replace(path="/" + sys.argv[1]).geturl())
+PYURL
 }
 
-# os_db_prepare：建立隔離 schema；資料庫不可用時回報 skipped 並結束（退出碼 0）。
+# os_db_prepare：建立空資料庫，再以 Flyway 套用 schema。
 os_db_prepare() {
-  if ! "$OS_TMP/osctl" schema create -dsn "$OS_DB_BASE" 2>"$OS_TMP/schema.err"; then
-    os_log "skipped：隔離 PostgreSQL 不可用（$(tr -d '\n' <"$OS_TMP/schema.err" | cut -c1-160)）"
-    printf '{"scenario":"%s","status":"skipped","reason":"isolated PostgreSQL unavailable"}\n' "$OS_NAME"
-    exit 0
+  if ! "$OS_TMP/osctl" database create 2>"$OS_TMP/database.err"; then
+    os_log "隔離 PostgreSQL 無法建立測試資料庫"
+    exit 1
   fi
-  OS_SCHEMA_READY=1
-  # 隔離 schema 以 Flyway 建表；search_path 由 defaultSchema 指定。
-  local rest=${OS_DB_BASE#postgres://} creds hostdb
-  creds=${rest%%@*}; hostdb=${rest#*@}; hostdb=${hostdb%%\?*}
-  if ! FLYWAY_URL="jdbc:postgresql://$hostdb" FLYWAY_USER="${creds%%:*}" FLYWAY_PASSWORD="${creds#*:}" \
-      FLYWAY_DEFAULT_SCHEMA="$OS_SCHEMA" FLYWAY_SCHEMAS="$OS_SCHEMA" "$OS_ROOT/scripts/flyway.sh" migrate >"$OS_TMP/flyway.log" 2>&1; then
+  OS_DATABASE_READY=1
+  local jdbc user password
+  {
+    IFS= read -r jdbc
+    IFS= read -r user
+    IFS= read -r password
+  } < <(python3 -I - "$(os_db_url)" <<'PYDSN'
+import sys
+from urllib.parse import unquote, urlsplit
+
+dsn = urlsplit(sys.argv[1])
+print("jdbc:postgresql://" + dsn.netloc.rsplit("@", 1)[-1] + dsn.path + ("?" + dsn.query if dsn.query else ""))
+print(unquote(dsn.username or ""))
+print(unquote(dsn.password or ""))
+PYDSN
+  )
+  if ! FLYWAY_URL="$jdbc" FLYWAY_USER="$user" FLYWAY_PASSWORD="$password" \
+      "$OS_ROOT/scripts/flyway.sh" migrate >"$OS_TMP/flyway.log" 2>&1; then
     os_log "Flyway migrate 失敗，見 $OS_TMP/flyway.log"; exit 1
   fi
+}
+
+# Only scenarios that claim work need resource host approvals.
+os_resource_hosts() {
+  python3 -I - "$OS_NAME" "$OS_FIXTURE_RUN" <<'PYHOSTS'
+import json
+import sys
+
+scenario, run = sys.argv[1:]
+hosts = []
+if scenario == "provider":
+    for case in ("sa9-nows", "sa9-ws", "sa10", "sa11", "sa11-late", "sa1"):
+        hosts.append((case + "-team", case + "-proj", case + "-node"))
+elif scenario == "netfault":
+    for case in ("outage_45s", "outage_70s", "reject_upgrade", "proxy_read_timeout_60s", "gateway_rolling_restart"):
+        hosts.append(("os12-ws-" + run, "os12-" + run, "os12-" + case.replace("_", "-")))
+print(json.dumps({"agent_resource_policy_host_approvals": [
+    {"workspace_id": w, "project_id": p, "node_id": n, "model_route": "gateway",
+     "runtime_capabilities": ["layered_load"]} for w, p, n in hosts]}))
+PYHOSTS
 }
 
 # os_start_gateway <編號> [額外環境變數…]：啟動第 N 個 Gateway，位址存入 OS_GW_URL_<N>。
@@ -68,7 +106,8 @@ os_start_gateway() {
   local n=$1; shift
   local port=$((OS_BASE_PORT + n)) mport=$((OS_BASE_PORT + 100 + n))
   [[ $port -ne 18081 && $mport -ne 18081 ]] || { os_log '拒絕使用 18081'; exit 2; }
-  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_BOOTSTRAP_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
+  export GATEWAY_ADMIN_CONFIG="$(os_resource_hosts)"
+  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
     GATEWAY_ADDR="127.0.0.1:$port" GATEWAY_METRICS_ADDR="127.0.0.1:$mport" GATEWAY_METRICS_TOKEN="$OS_METRICS_TOKEN" "$@" \
     "$OS_GATEWAY_BIN" >>"$OS_TMP/gateway-$n.log" 2>&1 &
   OS_PIDS[$n]=$!
@@ -100,8 +139,8 @@ os_cleanup() {
   for n in "${!OS_PIDS[@]}"; do os_stop_gateway "$n"; done
   local pf
   for pf in "$OS_TMP"/gw-*.pid; do [[ -f "$pf" ]] && kill "$(cat "$pf")" 2>/dev/null || true; done
-  if [[ -n "${OS_SCHEMA_READY:-}" ]]; then
-    "$OS_TMP/osctl" schema drop -dsn "$OS_DB_BASE" 2>/dev/null || true
+  if [[ -n "${OS_DATABASE_READY:-}" ]]; then
+    "$OS_TMP/osctl" database drop 2>/dev/null || true
   fi
   if (( status != 0 )) && [[ -n "${OS_TMP:-}" ]]; then os_log "診斷日誌保留於 $OS_TMP（不含 token）"; else rm -rf -- "${OS_TMP:-/nonexistent}"; fi
   exit "$status"

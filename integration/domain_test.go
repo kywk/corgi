@@ -141,10 +141,10 @@ func (d *domainService) read(w http.ResponseWriter, r *http.Request) {
 	}
 	reader.user = r.Header.Get("X-Gateway-User-ID")
 	result, err := reader.request(r.Context(), "GET", "/v1/tasks/"+value.TaskID, nil)
-	var current task
-	if err != nil || result.status != http.StatusOK || json.Unmarshal(result.body, &current) != nil ||
-		current.Status != "succeeded" || current.ResultRef != "results/"+value.AttemptID ||
-		current.Project != value.ProjectID || current.Workspace != value.WorkspaceID || current.User != value.UserID {
+	var view struct{ Task task }
+	if err != nil || result.status != http.StatusOK || json.Unmarshal(result.body, &view) != nil ||
+		view.Task.Status != "succeeded" || view.Task.ResultRef != "results/"+value.AttemptID ||
+		view.Task.Project != value.ProjectID || view.Task.Workspace != value.WorkspaceID || view.Task.User != value.UserID {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -193,7 +193,7 @@ func (d *domainService) verifyOwnerRead(t *testing.T, p project, finished task, 
 	if finished.Attempt == nil || finished.ResultRef == "" {
 		t.Fatal("completed task has no attempt or result reference")
 	}
-	reader := p.consumers[workspace]
+	reader := p.consumer
 	reader.base = d.url
 	reader.client = &http.Client{Timeout: 3 * time.Second}
 	path := "/" + finished.ResultRef
@@ -203,7 +203,7 @@ func (d *domainService) verifyOwnerRead(t *testing.T, p project, finished task, 
 	}
 	reader.user = "fixture-other-user"
 	reader.want(t, 404, "GET", path, nil)
-	other := p.consumers[workspace]
+	other := p.consumer
 	other.user = reader.user
 	other.want(t, 404, "GET", "/v1/tasks/"+finished.ID, nil)
 }
