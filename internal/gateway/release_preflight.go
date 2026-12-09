@@ -458,9 +458,9 @@ func (op *operation) releaseWorkspaces(target ReleaseTarget) ([]releaseWorkspace
 		LEFT JOIN gateway_release_governance g ON g.project_id=w.project_id`
 	args := []any{target.AgentID}
 	if target.ProjectID == "" {
-		query += ` JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1`
+		query += ` JOIN gateway_project_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1`
 	} else {
-		query += ` LEFT JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1
+		query += ` LEFT JOIN gateway_project_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1
 			WHERE w.project_id=$2 AND w.id=$3`
 		args = append(args, target.ProjectID, target.WorkspaceID)
 	}

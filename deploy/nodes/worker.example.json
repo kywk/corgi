@@ -4,9 +4,13 @@
   "kind": "worker",
   "model_route": "node_direct",
   "capacity": 1,
-  "capabilities": ["notes.summarize"],
-  "projects": {
-    "notes-project": {
+  "capabilities": [
+    "notes.summarize"
+  ],
+  "projects": [
+    {
+      "workspace_id": "notes",
+      "project_id": "notes-project",
       "result_url": "https://notes.example.internal/results",
       "token_env": "NOTES_RESULT_TOKEN",
       "models": {
@@ -17,5 +21,5 @@
         }
       }
     }
-  }
+  ]
 }

@@ -27,15 +27,16 @@ func TestNodeAgentResourceCapabilityReport(t *testing.T) {
 	}{
 		{"omitted", "", 0, true},
 		{"null", `null`, 0, true},
-		{"minimum", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 1, true},
-		{"maximum", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":[],"ready_packages":[]}`, 131072, true},
-		{"unknown version", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
-		{"duplicate version", `{"manifest_versions":[1,1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
-		{"unknown format", `{"manifest_versions":[1],"content_formats":["text/html"],"max_resolved_text_bytes":1}`, 0, false},
-		{"missing capacity", `{"manifest_versions":[1],"content_formats":["text/plain"]}`, 0, false},
-		{"over limit", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131073}`, 0, false},
-		{"unknown field", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"other":true}`, 0, false},
-		{"null hosts", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"package_hosts":null}`, 0, false},
+		{"minimum", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 1, true},
+		{"maximum", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":[],"ready_packages":[],"runtime_capabilities":["layered_load"]}`, 131072, true},
+		{"v1 manifest", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
+		{"both versions", `{"manifest_versions":[1,2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"duplicate version", `{"manifest_versions":[2,2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"unknown format", `{"manifest_versions":[2],"content_formats":["text/html"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"missing capacity", `{"manifest_versions":[2],"content_formats":["text/plain"],"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"over limit", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":131073,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"unknown field", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"],"other":true}`, 0, false},
+		{"null hosts", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"],"package_hosts":null}`, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var raw json.RawMessage

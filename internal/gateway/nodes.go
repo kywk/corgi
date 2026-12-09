@@ -254,12 +254,12 @@ func listNodes(op *operation) (reply, error) {
 }
 
 type nodeForm struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Kind       string     `json:"kind"`
-	Mode       string     `json:"mode"`
-	PoolID     string     `json:"pool_id"`
-	Capacity   int        `json:"capacity"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Kind       string         `json:"kind"`
+	Mode       string         `json:"mode"`
+	PoolID     string         `json:"pool_id"`
+	Capacity   int            `json:"capacity"`
 	Projects   *[]NodeProject `json:"projects"`
 	Enabled    *bool          `json:"enabled"`
 	ExpiresAt  *time.Time     `json:"expires_at"`

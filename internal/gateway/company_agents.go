@@ -441,7 +441,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	if a.ModelID != "" {
 		var denied bool
 		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents a
-			JOIN gateway_workspace_agents s ON s.agent_id=a.id
+			JOIN gateway_project_agents s ON s.agent_id=a.id
 			JOIN gateway_models m ON m.project_id=s.project_id AND m.id=$2 AND m.provider_id IS NOT NULL
 			WHERE a.id=$1 AND a.model_id<>$2
 			AND NOT gateway_workbench_provider_allows_legacy(s.project_id,s.workspace_id,m.provider_id,m.provider_model_id,$3))`,
@@ -459,7 +459,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	}
 	if !subset(previousSkills, a.Skills) {
 		// Remove revoked selections so approving a skill again does not restore an override.
-		_, err := op.exec(`UPDATE gateway_workspace_agents s
+		_, err := op.exec(`UPDATE gateway_project_agents s
 			SET skills=ARRAY(SELECT skill FROM unnest(s.skills) AS selected(skill) WHERE skill=ANY($2))
 			WHERE s.agent_id=$1 AND NOT (s.skills <@ $2)`, a.ID, pq.Array(a.Skills))
 		return err
@@ -494,6 +494,6 @@ func (op *operation) removeCompanyAgent(id string) error {
 	if _, err := op.exec(`UPDATE gateway_company_agents SET enabled=false,deleted_at=$2 WHERE id=$1`, id, op.now); err != nil {
 		return err
 	}
-	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE agent_id=$1`, id)
+	_, err := op.exec(`DELETE FROM gateway_project_agents WHERE agent_id=$1`, id)
 	return err
 }

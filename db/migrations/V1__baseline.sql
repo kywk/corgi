@@ -2268,9 +2268,7 @@ CREATE TABLE gateway_node_projects (
     node_id text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
-    CONSTRAINT gateway_node_projects_pkey PRIMARY KEY (node_id, workspace_id, project_id),
-    CONSTRAINT gateway_node_projects_node_id_fkey FOREIGN KEY (node_id) REFERENCES gateway_nodes(id) ON DELETE CASCADE,
-    CONSTRAINT gateway_node_projects_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id) ON DELETE CASCADE
+    CONSTRAINT gateway_node_projects_pkey PRIMARY KEY (node_id, workspace_id, project_id)
 );
 
 CREATE TABLE gateway_resource_pools (
@@ -2296,6 +2294,12 @@ ALTER TABLE ONLY gateway_nodes
 
 ALTER TABLE ONLY gateway_resource_pools
     ADD CONSTRAINT gateway_resource_pools_pkey PRIMARY KEY (pool_id);
+
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_node_id_fkey FOREIGN KEY (node_id) REFERENCES gateway_nodes(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id) ON DELETE CASCADE;
 
 CREATE INDEX gateway_node_projects_project ON gateway_node_projects USING btree (workspace_id, project_id);
 

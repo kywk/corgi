@@ -9,7 +9,7 @@ const purgeAgentResourceBodySQL = `WITH selected AS MATERIALIZED (
 	AND GREATEST(v.published_at,(r.archive->>'at')::timestamptz,(x.revocation->>'at')::timestamptz)<$3
 	AND NOT EXISTS (SELECT 1 FROM gateway_company_agents a WHERE a.deleted_at IS NULL
 		AND gateway_agent_resource_has_reference(a.agent_resources,v.resource_id,v.revision))
-	AND NOT EXISTS (SELECT 1 FROM gateway_workspace_agents s
+	AND NOT EXISTS (SELECT 1 FROM gateway_project_agents s
 		WHERE gateway_agent_resource_has_reference(s.agent_resources,v.resource_id,v.revision))
 	AND NOT EXISTS (SELECT 1 FROM gateway_release_drafts d
 		WHERE d.published_revision=0 AND gateway_agent_resource_has_reference(d.settings,v.resource_id,v.revision))

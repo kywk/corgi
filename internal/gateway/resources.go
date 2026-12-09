@@ -249,14 +249,14 @@ func (op *operation) expireResources() error {
 	// Key expiry only affects authentication. Revocation stops active leases.
 	err := op.row(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
-			WHEN NOT w.enabled OR NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np
+			WHEN w.status<>'active' OR NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np
 					WHERE np.node_id=n.id AND np.workspace_id=l.workspace_id AND np.project_id=l.project_id)
-				OR NOT (p.policy->'workspace_ids' ? l.workspace_id) OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN l.expires_at <= $1 OR n.heartbeat_at <= $2 THEN 'lease_expired'
 			ELSE '' END AS reason
-		FROM gateway_resource_leases l JOIN gateway_projects p ON p.id=l.project_id
-		JOIN gateway_workspaces w ON w.project_id=l.project_id AND w.id=l.workspace_id
+		FROM gateway_resource_leases l JOIN gateway_projects p ON p.workspace_id=l.workspace_id AND p.id=l.project_id
+		JOIN gateway_workspaces w ON w.id=l.workspace_id
 		JOIN gateway_nodes n ON n.id=l.node_id LEFT JOIN gateway_keys k ON k.id=l.key_id
 		WHERE l.status='active'
 	), changed AS (

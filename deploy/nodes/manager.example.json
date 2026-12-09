@@ -4,12 +4,18 @@
   "kind": "manager",
   "model_route": "gateway",
   "capacity": 1,
-  "capabilities": ["notes.summarize"],
-  "ready_model_ids": ["assistant-gateway"],
-  "projects": {
-    "notes-project": {
+  "capabilities": [
+    "notes.summarize"
+  ],
+  "ready_model_ids": [
+    "assistant-gateway"
+  ],
+  "projects": [
+    {
+      "workspace_id": "notes",
+      "project_id": "notes-project",
       "result_url": "https://notes.example.internal/results",
       "token_env": "NOTES_RESULT_TOKEN"
     }
-  }
+  ]
 }

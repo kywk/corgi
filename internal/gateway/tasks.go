@@ -529,13 +529,13 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
-			WHEN NOT w.enabled OR NOT (p.policy->'workspace_ids' ? t.workspace_id) OR k.revoked_at IS NOT NULL
+			WHEN w.status<>'active' OR k.revoked_at IS NOT NULL
 				OR ((t.status<>'queued' OR NOT EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id)) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
-					OR (m.provider_id IS NOT NULL AND NOT gateway_workbench_provider_allows_legacy(t.project_id,t.workspace_id,m.provider_id,m.provider_model_id,$1))
+					OR (m.provider_id IS NOT NULL AND false)
 					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
-						SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
+						SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
 						WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
 							AND c.enabled AND c.deleted_at IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (
@@ -560,13 +560,15 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t
-		JOIN gateway_projects p ON p.id=t.project_id
+		JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
 		JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
-		JOIN gateway_workspaces w ON w.project_id=t.project_id AND w.id=t.workspace_id
+		JOIN gateway_workspaces w ON w.id=t.workspace_id
 		LEFT JOIN gateway_keys k ON k.id=t.key_id
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
-		LEFT JOIN gateway_models m ON m.project_id=t.project_id AND m.id=t.model_id
+		LEFT JOIN (SELECT NULL::text AS project_id,NULL::text AS id,NULL::text AS provider_id,NULL::text AS provider_model_id,
+			NULL::bigint AS version,false AS enabled,ARRAY[]::text[] AS routes,NULL::text AS credential WHERE false) m
+			ON m.project_id=t.project_id AND m.id=t.model_id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (
