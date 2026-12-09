@@ -8,7 +8,7 @@
 
 **另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 4、5、11 項。
 
-**Status:** done（HTTP 層測試待 05–12 清掉舊 schema 查詢後驗證，見 pm-report）
+**Status:** done（HTTP 層測試於 W3-fix 後通過；Project 層撤銷統一見 03b）
 
 - [x] 刪除 `RolePlatformAdmin`、`RoleProjectAdmin`、`RoleProject`、`RoleOperator`、`RoleAuditor`、`adminRoles` 與 `workbenchLegacyGrants`、session `legacy_scopes`；`g.route` 的授權參數改為工作台動作。
 - [x] 角色指派路由改為 `/v1/admin/role-assignments/...`、`/v1/admin/effective-permissions`；`grant-revocations` 依驗收決策 4 保留為以動作為單位的撤銷（`PUT /v1/admin/actors/{actor_id}/grant-revocations`），與角色指派撤銷並存，已補回契約。

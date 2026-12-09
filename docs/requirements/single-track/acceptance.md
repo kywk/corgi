@@ -36,6 +36,7 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
+| W4（01–12、10b、W3-fix 合併後，`600288d`＋契約修正 `164ada4`） | 3 | 全 repo `go test -count=1 -p 1 ./...`：`internal/gateway`、`cmd/worker-mcp` 失敗，其餘 11 套件通過（含 `contracts`、`integration`、`runtime`、`examples/*`）。剩 `TestPostgresEA6NodeDirectFallback`、`TestPostgresManagedMCPTool`、`TestLiveGatewayNodeSessions`，歸 10c。W3-fix 回報三個核心套件 272 通過／3 失敗／28 略過（略過為瀏覽器與部署環境案例）。 |
 | W3（01–08、10、10b 合併後） | 114 | 3 套件失敗（`internal/gateway`、`cmd/worker-mcp`、`integration`）。主因為共用測試輔助函式仍走舊軌：公司 Agent 缺 Provider／Model（23）、舊 Project 模型路由（29）、直接寫入缺 `key_lineage_id`（16）／`expires_at`（6）、舊路徑。另派修正票 W3-fix（`st-fx`）收斂共用 fixture。 |
 | W1（02 合併後） | 174 | 主因：`gateway_projects` 需 `workspace_id`，舊 `POST /v1/admin/projects` 500。完整清單見 02 回報，已依下表歸屬。 |
 
@@ -101,7 +102,7 @@
 | 管理台改用 `policy_resolution`、`scope.projects`、完整覆寫目標與 v2 下發診斷（t09 回報） | 第二階段對接 | 13 |
 | `examples/rudy-apply`、`rudy-sandbox` 完整路徑；`stem-demo/opencode/host.py` 載入 v2 清單（t09 回報） | 改寫 | 14 |
 | `http-v1.md` 企業診斷段落的範圍識別敘述（t12 回報） | 契約對齊：Workspace 可單獨查詢，Project 需同時提供 Workspace | 16 |
-| 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試；待派工 | 待派（03／04 領域） |
+| 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試 | 03b |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查

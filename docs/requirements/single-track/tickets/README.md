@@ -7,6 +7,7 @@
 | [01](01-contract-freeze.md) | 單軌契約凍結 | 無 | ST-03、ST-04、ST-05（契約面） |
 | [02](02-flyway-baseline.md) | 導入 Flyway 與基線 schema | 01 | ST-10、ST-12（遷移） |
 | [03](03-authorization.md) | 授權單軌 | 02 | ST-05 |
+| [03b](03b-scope-filter-project-revocation.md) | 共用範圍過濾統一套用 Project 層撤銷 | 03、04、12 | ST-05 |
 | [04](04-workspace-project-scope.md) | Workspace／Project 範圍 | 02 | ST-01、ST-02 |
 | [05](05-project-keys-governance.md) | Project 設定與 Key 治理改掛新範圍 | 03、04 | ST-09、ST-12（治理過渡） |
 | [06](06-consumer-api.md) | 消費端呼叫面 | 03、04 | ST-04 |
@@ -15,12 +16,13 @@
 | [09](09-agent-resource-policy.md) | Agent 資源政策單軌 | 08 | ST-07 |
 | [10](10-nodes-runtime.md) | 節點與 runtime 單軌 | 02 | ST-08 |
 | [10b](10b-worker-mcp-session-heartbeat.md) | worker-mcp 心跳改走 session | 10 | ST-08 |
+| [10c](10c-node-session-regressions.md) | 節點 session 回歸修正 | 10、10b、07、09 | ST-08 |
 | [11](11-rudy.md) | Rudy 改掛新範圍 | 04、08 | ST-02 |
 | [12](12-queries-audit-events.md) | 任務查詢、稽核、事件與成本報表 | 05、06、07 | ST-02、ST-09 |
 | [13](13-admin-console.md) | 管理台收斂 | 01（開工）；05–12（收尾） | ST-11 |
 | [14](14-examples.md) | examples 改寫 | 05、06、07、08、10、11 | ST-13 |
 | [15](15-integration.md) | integration 重整 | 05、06、07、08、09、10、10b、11、12 | ST-12、ST-13 |
-| [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15 | ST-12、ST-13 |
+| [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15、03b、10b、10c | ST-12、ST-13 |
 
 ## 派工前沿
 
@@ -34,7 +36,8 @@
 | 10 完成 | 10b |
 | 05、06、07 完成 | 12 |
 | 05–12 完成 | 13 收尾、14、15 |
-| 01–15 完成 | 16 |
+| 05–12 完成（已達成） | 03b、10c、13 第二階段、14、15 可並行 |
+| 01–15、03b、10c 完成 | 16 |
 
 ## 狀態
 

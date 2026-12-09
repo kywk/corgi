@@ -8,7 +8,7 @@
 
 **另依：**[驗收紀錄](../acceptance.md)中的 Rudy Workspace 套用裁決與 Provider 模型 fixture 裁決。
 
-**Status:** done（依 PM 裁決，資源整合測試待票 09 合併後重跑）
+**Status:** done（10 項資源整合測試於 09 與 W3-fix 合併後通過）
 
 - [x] Rudy 查詢、稽核及證據使用實際的 Workspace／Project。沙盒模型與任務診斷使用 Provider／Model 配對。
 - [x] `rudy/workspaces/preflights` 保留配額預檢與確認收據，沿用 Workspace API 的授權、建立驗證及稽核。

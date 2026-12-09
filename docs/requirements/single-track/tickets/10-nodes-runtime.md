@@ -8,7 +8,7 @@
 
 **另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 3、10 項。
 
-**Status:** in-progress（`cmd/worker-mcp` 的 HTTP 心跳確認路徑待決；節點 HTTP 層測試待 05–08 的共用 fixture 改寫，見 pm-report）
+**Status:** done（worker-mcp 心跳拆至 10b；剩餘 session 回歸見 10c）
 
 - [x] 刪除 `POST /v1/nodes/{id}/heartbeat` 與 `runtime` 中 session 失敗退回舊協定的路徑，連同 `TestSessionNotFoundFallsBackToLegacyProtocol`、`TestSessionReopenNotFoundFallsBackAfterRollback`、`TestSessionDisabledUsesLegacyProtocol`。
 - [x] `node_readiness.go` 只接受 v2 清單；回報 v1 時拒絕註冊並給出明確錯誤碼。
