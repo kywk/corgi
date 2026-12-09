@@ -7,11 +7,11 @@ from uuid import UUID
 
 from playwright.sync_api import expect, sync_playwright
 
-from workbench_pw09 import Contract, DIST, NOTES, RECORDS, WHEN, no_overflow
+from workbench_pw09 import Contract, DIST, WHEN, no_overflow
 
 ORIGIN = "https://pw09-rehearsal.test/admin/"
-PAGE = "#workbench/rehearsal?" + NOTES
-API = "/v1/admin/workbench/workspaces/ws-notes/projects/pr-notes/rehearsals"
+PAGE = "#projects/pr-notes/rehearsal?workspace_id=ws-notes"
+API = "/v1/admin/workspaces/ws-notes/projects/pr-notes/rehearsals"
 SCOPE = {"workspace_id": "ws-notes", "project_id": "pr-notes"}
 TARGET = {"type": "group", "id": "chain"}
 MEMBERS = ["summary-" + "long-agent-identifier-" * 4 + "primary", "backup"]
@@ -76,7 +76,7 @@ class RehearsalContract(Contract):
 
 
 def verify(page, contract, screenshots):
-    page.goto(ORIGIN + "#workbench?" + NOTES)
+    page.goto(ORIGIN + "#projects/pr-notes?workspace_id=ws-notes")
     page.wait_for_load_state("networkidle")
     page.get_by_role("link", name="調度演練", exact=True).click()
     expect(page.get_by_role("heading", level=1, name="調度演練")).to_be_visible()
@@ -105,7 +105,7 @@ def verify(page, contract, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / "rehearsal-mobile.png", full_page=True)
 
-    page.goto(ORIGIN + "#workbench/rehearsal?" + RECORDS + "&run_id=rehearsal-trace")
+    page.goto(ORIGIN + "#projects/pr-records/rehearsal?workspace_id=ws-records&run_id=rehearsal-trace")
     expect(page.get_by_role("alert")).to_be_visible()
     expect(page.get_by_text("atlas／summary-v1", exact=True)).to_have_count(0)
     contract.can_run = False

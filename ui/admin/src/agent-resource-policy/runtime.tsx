@@ -2,7 +2,7 @@ import { DataTable, StatusBadge } from '@agent-gateway/ui';
 import { resourceKindLabel } from '../agent-resources-api';
 import { NavIcon } from '../brand';
 import { DateTime, Panel } from '../components';
-import type { PolicyDelivery, PolicyLayer, PolicySnapshot, ResolvedStep } from './api';
+import type { PolicyDelivery, PolicyLayer, PolicySnapshot } from './api';
 import { policyReason, PolicyStateBadge, RequirementsSummary, selectionLabels, stepName } from './presentation';
 import './policy.css';
 
@@ -79,38 +79,40 @@ export function TaskPolicyComparison({ current, snapshot }: { current?: PolicySn
   </section>;
 }
 
-export function TaskPolicyDeliveries({ snapshot, deliveries, task }: { snapshot: PolicySnapshot; deliveries: PolicyDelivery[]; task: string }) {
-  const required = snapshot.resolution.required_steps;
+export function PolicyLoadReceipt({ loaded }: { loaded: PolicyDelivery['loaded_event'] }) {
+  if (!loaded) return <p className="ag-hint">尚未收到宿主載入回報</p>;
+  return <>
+    <StatusBadge tone={loaded.status === 'loaded' ? 'success' : 'danger'}>
+      {loaded.status === 'loaded' ? '宿主回報已載入' : '宿主回報載入失敗'}
+    </StatusBadge>
+    {loaded.error_code ? <span className="admin-subline">{policyReason(loaded.error_code)}</span> : null}
+    <span className="admin-subline"><DateTime value={loaded.reported_at} utc /></span>
+    <span className="admin-subline">快照摘要 <ShortIdentifier value={loaded.policy_snapshot_digest} /></span>
+    <span className="admin-subline">清冊 SHA-256 <ShortIdentifier value={loaded.manifest_sha256} /></span>
+  </>;
+}
+
+export function PolicyStepEvidence({ delivery }: { delivery: PolicyDelivery }) {
+  return delivery.step_evidence.length ? <ul className="policy-layer-list">{delivery.step_evidence.map(step => <li
+    key={`${step.resource_id}-${step.policy_revision}-${step.step_id}`}>
+    <strong>{stepName(step)}</strong>
+    <span className="admin-subline">Gateway 已驗證 · <DateTime value={step.verified_at} utc /></span>
+    <span className="admin-subline">快照摘要 <ShortIdentifier value={step.policy_snapshot_digest} /></span>
+  </li>)}</ul> : <p className="ag-hint">尚無步驟驗證紀錄</p>;
+}
+
+export function TaskPolicyDeliveries({ deliveries }: { deliveries: PolicyDelivery[] }) {
   return <Panel title="政策執行紀錄" flush={deliveries.length > 0}>
     {deliveries.length ? <DataTable caption="政策執行紀錄" className="policy-table policy-deliveries">
       <thead><tr><th scope="col">Attempt／節點</th><th scope="col">宿主載入回報</th><th scope="col">必要步驟驗證</th></tr></thead>
-      <tbody>{deliveries.map(delivery => {
-        const { loaded_event: loaded, lease_version: lease, attempt_id: attempt } = delivery;
-        const receiptMatches = loaded?.policy_snapshot_digest === snapshot.policy_snapshot_digest;
-        return <tr key={`${attempt}-${lease}`}>
-          <th scope="row"><ShortIdentifier value={attempt} /><span className="admin-subline"><ShortIdentifier value={delivery.node_id} /> · 租約 v{lease}</span>
-            <span className="admin-subline"><DateTime value={delivery.dispatched_at} utc /></span></th>
-          <td>{loaded ? <><StatusBadge tone={receiptMatches && loaded.status === 'loaded' ? 'success' : 'danger'}>
-            {!receiptMatches ? '載入回報的快照不符' : loaded.status === 'loaded' ? '宿主回報已載入' : '宿主回報載入失敗'}
-          </StatusBadge>
-            {loaded.error_code ? <span className="admin-subline">{policyReason(loaded.error_code)}</span> : null}
-            <span className="admin-subline"><DateTime value={loaded.reported_at} utc /></span>
-          </> : '尚未收到宿主載入回報'}</td>
-          <td>{required.length ? <ul className="policy-layer-list">{required.map(step => {
-            const evidence = delivery.step_evidence.find(record => record.task_id === task && record.attempt_id === attempt && record.lease_version === lease &&
-              record.policy_snapshot_digest === snapshot.policy_snapshot_digest && sameStep(step, record));
-            return <li key={`${step.resource_id}-${step.policy_revision}-${step.step_id}`}>
-              <strong>{stepName(step)}</strong><span className="admin-subline">{evidence ? <>Gateway 已驗證 · <DateTime value={evidence.verified_at} utc /></> : '尚未記錄有效驗證'}</span>
-            </li>;
-          })}</ul> : '無必要步驟'}</td>
-        </tr>;
-      })}</tbody>
-    </DataTable> : <p className="ag-hint">尚無此快照的政策執行紀錄。</p>}
+      <tbody>{deliveries.map(delivery => <tr key={`${delivery.attempt_id}-${delivery.lease_version}`}>
+        <th scope="row"><ShortIdentifier value={delivery.attempt_id} />
+          <span className="admin-subline"><ShortIdentifier value={delivery.node_id} /> · 租約 v{delivery.lease_version}</span>
+          <span className="admin-subline"><DateTime value={delivery.dispatched_at} utc /></span>
+        </th>
+        <td><PolicyLoadReceipt loaded={delivery.loaded_event} /></td>
+        <td><PolicyStepEvidence delivery={delivery} /></td>
+      </tr>)}</tbody>
+    </DataTable> : <p className="ag-hint">尚無政策下發紀錄。</p>}
   </Panel>;
-}
-
-function sameStep(expected: ResolvedStep, actual: ResolvedStep) {
-  return actual.resource_id === expected.resource_id && actual.policy_revision === expected.policy_revision && actual.step_id === expected.step_id &&
-    actual.step_type === expected.step_type && actual.contract_revision === expected.contract_revision && actual.profile_id === expected.profile_id &&
-    actual.profile_revision === expected.profile_revision && actual.profile_sha256 === expected.profile_sha256;
 }

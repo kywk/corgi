@@ -15,6 +15,7 @@ import { lifecycleFieldLabels } from './agent-lifecycle';
 import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, TaskDiagnostics, TaskReadiness } from './model';
 import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
+import { PolicyLoadReceipt, PolicyStepEvidence } from '../agent-resource-policy/runtime';
 import { ResourceEntry, TaskAgentConfigurationPage } from './task-agent-configuration';
 import { count, money } from './costs';
 import type { AuditExportFilters } from '../workbench-api';
@@ -343,7 +344,8 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
             ['即時判定政策版本', diagnostics.config.decision_policy_version],
             ['Agent 版本', diagnostics.config.agent_revision ?? task.agent_revision],
             ['分配版本', diagnostics.config.assignment_revision ?? task.assignment_revision],
-            ['模型', diagnostics.config.model_id], ['模型路由', diagnostics.config.model_route], ['模型設定版本', diagnostics.config.model_version],
+            ['Provider', diagnostics.config.provider_id], ['Model', diagnostics.config.provider_model_id],
+            ['資源政策快照摘要', diagnostics.config.policy_snapshot_digest], ['模型路由', diagnostics.config.model_route], ['模型設定版本', diagnostics.config.model_version],
             ['成功任務費', diagnostics.task_fee ? money(diagnostics.task_fee.amount_minor, diagnostics.task_fee.currency) : null],
             ['任務費歸屬 Attempt', diagnostics.task_fee?.attempt_id],
           ]} />
@@ -426,6 +428,12 @@ function AttemptSummary({ attempt, current, costHref }: {
       {attempt.snapshot.agent_resources?.entries?.length ? <ul className="enterprise-events">
         {attempt.snapshot.agent_resources.entries.map((entry, index) => <li key={index}><ResourceEntry entry={entry} /></li>)}
       </ul> : null}
+    </details> : null}
+    {attempt?.agent_resource_policy_delivery ? <details className="admin-details">
+      <summary>查看政策下發診斷</summary>
+      <p>Gateway 下發 <DateTime value={attempt.agent_resource_policy_delivery.dispatched_at} utc /></p>
+      <PolicyLoadReceipt loaded={attempt.agent_resource_policy_delivery.loaded_event} />
+      <PolicyStepEvidence delivery={attempt.agent_resource_policy_delivery} />
     </details> : null}
     {attempt?.readiness ? <Readiness readiness={attempt.readiness} /> : null}
     {attempt ? <details className="admin-details">

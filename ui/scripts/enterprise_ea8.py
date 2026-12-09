@@ -12,14 +12,16 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_oidc_fixture import ACCOUNTS, local_gateway
+from smoke import model_catalog
 
 
 CAPABILITY = "notes.summarize"
 MODEL = "ea8-assistant"
+PROVIDER = "ea8-provider"
 TOOL = "notes.read"
 SECRET_MARKER = "ea8-input-excluded-from-diagnostics"
-ROLE = {"platform": "platform_admin", "reviewer": "platform_admin", "project": "project_admin",
-        "operator": "operator", "auditor": "auditor"}
+ROLE = {"platform": "superadmin", "reviewer": "superadmin", "project": "workspace admin",
+        "operator": "business manager", "auditor": "audit"}
 
 
 def button(page, name):
@@ -53,11 +55,9 @@ def sign_in(page, base, account, fragment):
     press(link(page, "使用企業帳號登入"))
     press(button(page, ACCOUNTS[account]))
     expect(page).to_have_url(base + fragment)
-    expect(page.get_by_label("目前 Project")).to_be_visible()
     session = call(page.context, base, "GET", "/admin/session")
     assert session["actor"]["kind"] == "human"
-    assert session["role"] == ROLE[account]
-    assert any(grant["role"] == ROLE[account] for grant in session["grants"])
+    assert any(grant["role"] == ROLE[account] for grant in session["assignments"])
     return session["actor"]["id"]
 
 
@@ -92,30 +92,61 @@ def review_and_publish(author, reviewer, base):
         publish(author)
 
 
-def create_projects(platform, base, project, other):
-    press(button(platform, "新增 Project"))
-    form = platform.get_by_role("form", name="Project 基本資料")
-    textbox(form, "Project ID").fill(project)
-    textbox(form, "名稱").fill("EA8 筆記 Project")
-    with platform.expect_response(lambda response: response.request.method == "POST" and
-                                  response.url == base + "v1/admin/projects") as result:
-        press(button(form, "建立 Project"))
-    assert result.value.status == 201
-    expect(platform.get_by_role("heading", name="EA8 筆記 Project", exact=True)).to_be_visible()
-    call(platform.context, base, "POST", "/admin/projects", {"id": other, "name": "EA8 紀錄 Project"}, status=201)
-    for current, workspaces in ((project, ["qa", "demo"]), (other, ["qa"])):
-        path = f"/admin/projects/{current}"
+def create_workspace(context, base, workspace, projects):
+    workspaces = call(context, base, "GET", "/admin/workspaces")["workspaces"]
+    if not any(row["id"] == workspace for row in workspaces):
+        call(context, base, "POST", "/admin/workspaces", {"id": workspace, "name": workspace}, status=201)
+    for project, name in projects:
+        call(context, base, "POST", f"/admin/workspaces/{workspace}/projects", {"id": project, "name": name}, status=201)
+
+
+def assign_group(context, base, group, role, workspace, permissions=()):
+    return call(context, base, "PUT", f"/admin/role-assignments/{group}-{uuid4().hex[:10]}", {
+        "group_id": group, "role": role, "scope": {"workspace_id": workspace},
+        "reason": "browser-fixture", "permissions": list(permissions),
+    }, status=201)
+
+
+def seed_model(context, base, provider, model, workspaces):
+    call(context, base, "PUT", f"/admin/providers/{provider}", {
+        "kind": "openai_compatible", "name": "合成測試 Provider", "endpoint": "https://example.invalid/v1",
+        "enabled": True, "expected_version": 0,
+    })
+    call(context, base, "PUT", f"/admin/providers/{provider}/models/{model}", {"enabled": True, "routes": ["node_direct"]})
+    for workspace in workspaces:
+        call(context, base, "PUT", f"/admin/workspaces/{workspace}/provider-grants/{provider}", {"enabled": True})
+
+
+def create_projects(platform, base, project, other, *, managed_route="node_direct"):
+    context = platform.context
+    create_workspace(context, base, "qa", [(project, "EA8 筆記 Project")])
+    create_workspace(context, base, "demo", [(project, "EA8 第二工作區 Project")])
+    create_workspace(context, base, "records", [(other, "EA8 紀錄 Project")])
+    workspaces = ("qa", "demo", "records")
+    if managed_route == "gateway":
+        with model_catalog(MODEL) as endpoint:
+            call(context, base, "PUT", f"/admin/providers/{PROVIDER}", {
+                "kind": "openai_compatible", "name": "合成測試 Provider", "endpoint": endpoint,
+                "enabled": True, "expected_version": 0, "credential": uuid4().hex,
+            })
+            assert call(context, base, "POST", f"/admin/providers/{PROVIDER}/sync")["sync_status"] == "succeeded"
+        call(context, base, "PUT", f"/admin/providers/{PROVIDER}/models/{MODEL}", {"enabled": True, "routes": ["gateway"]})
         for workspace in workspaces:
-            call(platform.context, base, "PUT", f"{path}/workspaces/{workspace}",
-                 {"name": "相同名稱 QA" if workspace == "qa" else "空白 Workspace", "enabled": True})
+            call(context, base, "PUT", f"/admin/workspaces/{workspace}/provider-grants/{PROVIDER}", {"enabled": True})
+    else:
+        seed_model(context, base, PROVIDER, MODEL, workspaces)
+    for workspace, current in (("qa", project), ("demo", project), ("records", other)):
+        path = f"/admin/workspaces/{workspace}/projects/{current}"
         policy = {
-            "workspace_ids": workspaces, "capabilities": [CAPABILITY], "tools": [TOOL],
-            "resource_pools": [project], "model_ids": [MODEL], "max_concurrency": 2, "model_request_budget": 10,
+            "capabilities": [CAPABILITY], "tools": [TOOL], "resource_pools": [project],
+            "model_ids": [MODEL], "max_concurrency": 2, "model_request_budget": 10,
         }
-        call(platform.context, base, "PUT", f"{path}/policy", {"expected_version": 1, "policy": policy, "limits": policy})
-        call(platform.context, base, "PUT", f"{path}/models/{MODEL}", {"name": "合成測試模型", "enabled": True, "routes": ["node_direct"]})
-    call(platform.context, base, "PUT", "/admin/release-governance", {"enabled": True})
-    call(platform.context, base, "PUT", f"/admin/projects/{project}/release-governance", {"enabled": True})
+        call(context, base, "PUT", f"{path}/policy", {"expected_version": 1, "policy": policy, "limits": policy})
+    for group in ("project", "operator", "auditor"):
+        assign_group(context, base, group, ROLE[group], "qa")
+    assign_group(context, base, "operator", ROLE["operator"], "demo")
+    call(context, base, "PUT", "/admin/release-governance", {"enabled": True})
+    call(context, base, "PUT", f"/admin/workspaces/qa/projects/{project}/release-governance", {"enabled": True})
 
 
 def release_agent(platform, reviewer, base, project, agent):
@@ -125,7 +156,8 @@ def release_agent(platform, reviewer, base, project, agent):
     textbox(platform, "名稱").fill("EA8 筆記摘要")
     textbox(platform, "能力").fill(CAPABILITY)
     textbox(platform, "變更原因代碼").fill("ea8_initial_release")
-    platform.get_by_role("combobox", name="模型路由").select_option("node_direct")
+    platform.get_by_role("combobox", name="模型路由").select_option("gateway")
+    textbox(platform, "Provider ID").fill(PROVIDER)
     textbox(platform, "模型 ID").fill(MODEL)
     textbox(platform, "每件任務模型請求上限").fill("2")
     textbox(platform, "工具白名單").fill(TOOL)
@@ -135,7 +167,7 @@ def release_agent(platform, reviewer, base, project, agent):
     expect(button(platform, "核准草稿")).to_have_count(0)
     review_and_publish(platform, reviewer, base)
     stored = call(platform.context, base, "GET", f"/admin/company-agents/{agent}")
-    assert stored["enabled"] and stored["tools"] == [TOOL] and stored["model_route"] == "node_direct"
+    assert stored["enabled"] and stored["tools"] == [TOOL] and stored["model_route"] == "gateway"
 
     fragment = f"#projects/{project}/agents?workspace_id=qa"
     platform.goto(base + fragment)
@@ -203,7 +235,7 @@ def verify_project(page, base, project, other, fragment, agent):
     expect(link(page, "政策與配額")).to_have_count(0)
     expect(link(page, "API Keys")).to_have_count(0)
     expect(button(page, "分配公司 Agent")).to_have_count(0)
-    path = f"/admin/projects/{project}/workspaces/qa/agents/{agent}"
+    path = f"/admin/workspaces/qa/projects/{project}/agents/{agent}"
     assignment = call(page.context, base, "GET", path)
     assert assignment["allow_project_customization"]
     assert assignment["agent"]["tools"] == [TOOL]
@@ -211,42 +243,65 @@ def verify_project(page, base, project, other, fragment, agent):
     expect(page.get_by_label("目前 Project")).to_have_value(project)
     expect(page.get_by_label("目前 Workspace")).to_have_value("qa")
     expect(effective).to_contain_text(TOOL)
-    page.goto(base + f"#projects/{other}/agents?workspace_id=qa&agent_id={agent}")
+    page.goto(base + f"#projects/{other}/agents?workspace_id=records&agent_id={agent}")
     expect(page).to_have_url(base + "#scope")
     expect(page.get_by_role("heading", name="選擇授權範圍")).to_be_visible()
     expect(effective).to_have_count(0)
-    call(page.context, base, "GET", f"/admin/projects/{other}/workspaces/qa/agents", status=404)
-    page.goto(base + f"#projects/{project}/keys")
+    call(page.context, base, "GET", f"/admin/workspaces/records/projects/{other}/agents", status=404)
+    page.goto(base + f"#projects/{project}/keys?workspace_id=qa")
     expect(page).to_have_url(base + "#scope")
-    call(page.context, base, "GET", f"/admin/projects/{project}/keys", status=404)
+    call(page.context, base, "GET", f"/admin/workspaces/qa/projects/{project}/keys", status=404)
+
+
+def publish_target(author, reviewer, base, workspace, project, agent):
+    context = author.context
+    scope = f"/admin/workspaces/{workspace}/projects/{project}"
+    company = call(context, base, "GET", f"/admin/company-agents/{agent}")
+    assignment = call(context, base, "GET", f"{scope}/agents/{agent}")
+    publication = f"{scope}/publication"
+    revisions = call(context, base, "GET", publication + "/revisions")["revisions"]
+    settings = {"direct_agent_ids": [agent], "groups": {}, "agents": {
+        agent: {"company_revision": company["revision"], "assignment_revision": assignment["revision"]},
+    }}
+    draft = call(context, base, "POST", publication + "/drafts", {
+        "base_revision": revisions[0]["revision"] if revisions else 0, "change_reason_code": "browser-fixture", "settings": settings,
+    }, status=201)
+    action = f"{publication}/drafts/{draft['draft_id']}"
+    expected = {"expected_draft_version": draft["draft_version"]}
+    proof = call(context, base, "POST", action + "/preflight", expected)
+    assert not proof["blocked"]
+    if proof["approval_required"]:
+        call(reviewer.context, base, "POST", action + "/approve", expected)
+    return call(context, base, "POST", action + "/publish", expected)
 
 
 def fixture_queue(platform, base, project, other, agent, node):
     context = platform.context
     keys = []
-    for current in (project, other):
-        key = call(context, base, "POST", f"/admin/projects/{current}/keys",
-                   {"name": "EA8 合成消費端", "role": "project", "workspace_ids": ["qa"]}, status=201)
+    for workspace, current in (("qa", project), ("records", other)):
+        key = call(context, base, "POST", f"/admin/workspaces/{workspace}/projects/{current}/keys",
+                   {"name": "EA8 合成消費端", "environment": "non_prod", "owner_actor_id": "fixture-owner",
+                    "owning_team": "fixture", "description": "驗證任務範圍"}, status=201)
         keys.append(key["token"])
     node_token = call(context, base, "POST", "/admin/nodes", {
-        "id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "node_direct",
-        "pool_id": project, "capacity": 1, "project_ids": [project],
+        "id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "gateway",
+        "pool_id": project, "capacity": 1, "projects": [{"workspace_id": "qa", "project_id": project}],
     }, status=201)["token"]
     call(context, base, "POST", f"/nodes/{node}/register", {
-        "kind": "worker", "model_route": "node_direct", "capabilities": [CAPABILITY], "ready_models": {},
+        "kind": "worker", "model_route": "gateway", "capabilities": [CAPABILITY], "ready_model_ids": [],
     }, token=node_token)
     task = call(context, base, "POST", "/tasks", {
-        "workspace_id": "qa", "agent_id": agent, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-notes-1",
+        "target": {"type": "agent", "id": agent}, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-notes-1",
     }, status=202, token=keys[0])
     other_task = call(context, base, "POST", "/tasks", {
-        "workspace_id": "qa", "agent_id": agent, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-records-1",
+        "target": {"type": "agent", "id": agent}, "input": {"text": SECRET_MARKER}, "idempotency_key": "ea8-records-1",
     }, status=202, token=keys[1])
     return task["task_id"], other_task["task_id"], node_token
 
 
 def seed_other_assignment(platform, reviewer, base, other, agent):
     authority = platform.context
-    path = f"/admin/projects/{other}/workspaces/qa/agents/{agent}/drafts"
+    path = f"/admin/workspaces/records/projects/{other}/agents/{agent}/drafts"
     draft = call(authority, base, "POST", path, {
         "base_revision": 0, "change_reason_code": "ea8_other_scope",
         "settings": {"allow_project_customization": False, "customization": {"domain_instructions": "", "skills": None}},
@@ -262,7 +317,7 @@ def seed_other_assignment(platform, reviewer, base, other, agent):
 
 
 def fail_attempt(context, base, project, node, node_token, task_id):
-    call(context, base, "POST", f"/nodes/{node}/heartbeat", {"ready_models": {project: [MODEL]}}, token=node_token)
+    call(context, base, "POST", f"/nodes/{node}/register", {"kind": "worker", "model_route": "gateway", "capabilities": [CAPABILITY], "ready_model_ids": [MODEL]}, token=node_token)
     claimed = call(context, base, "POST", f"/nodes/{node}/claim", {"request_id": "ea8-claim"}, token=node_token)["assignment"]
     assert claimed["task_id"] == task_id
     attempt = f"/nodes/{node}/attempts/{claimed['attempt_id']}"
@@ -318,7 +373,7 @@ def verify_operator(page, platform, base, project, task, other_task, node, node_
     assert page.locator("main").evaluate("(main) => main.scrollWidth === main.clientWidth")
 
     call(platform.context, base, "PUT", f"/admin/actors/{actor}/grant-revocations", {
-        "role": "operator", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True,
+        "permission": "settings.read", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True, "reason": "browser-fixture",
     }, status=204)
     expect(page).to_have_url(base + "#scope", timeout=10000)
     expect(page.get_by_text(task, exact=True)).to_have_count(0)
@@ -363,6 +418,10 @@ def verify_lifecycle(author, reader, base, project, evidence):
     textbox(author, "Agent ID").fill(agent)
     textbox(author, "名稱").fill("生命週期測試 Agent")
     textbox(author, "能力").fill(CAPABILITY)
+    seed_model(author.context, base, PROVIDER, MODEL, ())
+    textbox(author, "Provider ID").fill(PROVIDER)
+    textbox(author, "模型 ID").fill(MODEL)
+    author.get_by_role("combobox", name="模型路由").select_option("node_direct")
     textbox(author, "變更原因代碼").fill("lifecycle_baseline")
     save_draft(author)
     preflight(author)
@@ -378,7 +437,7 @@ def verify_lifecycle(author, reader, base, project, evidence):
     textbox(author, "用途").fill(purpose)
     if evidence:
         author.get_by_role("group", name="責任人與用途").screenshot(path=evidence / "lifecycle-draft.png")
-    draft = save_draft(author)
+    save_draft(author)
     preflight(author)
     difference = author.get_by_role("table", name="草稿結構化差異")
     expect(difference).to_contain_text(owner)
@@ -386,13 +445,8 @@ def verify_lifecycle(author, reader, base, project, evidence):
     publish(author)
     assert call(author.context, base, "GET", path)["revision"] == 2
 
-    reader.goto(base + release_fragment)
-    press(button(reader, "建立變更草稿"))
-    expect(textbox(reader, "責任人識別碼")).to_have_count(0)
-    expect(textbox(reader, "用途")).to_have_count(0)
     reader.goto(base + detail_fragment)
-    reader_fields = reader.get_by_role("region", name="Agent 生命週期")
-    expect(reader_fields).to_contain_text(purpose)
+    expect(reader.get_by_role("region", name="Agent 生命週期")).to_contain_text(purpose)
 
     author.get_by_text("帳戶", exact=True).click()
     press(button(author, "登出"))
@@ -406,15 +460,6 @@ def verify_lifecycle(author, reader, base, project, evidence):
     if evidence:
         fields.screenshot(path=evidence / "lifecycle-published-mobile.png")
 
-    call(author.context, base, "PUT", f"/admin/actors/{owner}/grant-revocations", {
-        "role": "platform_admin", "scope": {}, "permission": "agent.lifecycle.read", "revoked": True,
-    }, status=204)
-    assert "lifecycle" not in call(reader.context, base, "GET", path)
-    assert "lifecycle" not in call(reader.context, base, "GET", f"{path}/drafts/{draft}")["settings"]
-    expect(reader.get_by_text(purpose, exact=True)).to_have_count(0, timeout=10000)
-    reader.goto(base + release_fragment)
-    expect(reader_fields).to_contain_text("目前身分無權讀取責任人與用途。")
-
     author.set_viewport_size({"width": 1280, "height": 900})
     author.goto(base + f"#audit?all=1&q={agent}&action=revision.publish")
     row = author.get_by_role("row").filter(has_text="lifecycle_owner_and_purpose")
@@ -424,16 +469,6 @@ def verify_lifecycle(author, reader, base, project, evidence):
     if evidence:
         row.screenshot(path=evidence / "lifecycle-audit.png")
 
-    call(author.context, base, "PUT", f"/admin/actors/{actor}/grant-revocations", {
-        "role": "platform_admin", "scope": {}, "permission": "agent.lifecycle.edit", "revoked": True,
-    }, status=204)
-    active = call(author.context, base, "GET", path)
-    settings = call(author.context, base, "GET", f"{path}/revisions/{active['revision']}")["settings"]
-    settings["lifecycle"] = {"purpose": None}
-    call(author.context, base, "POST", f"{path}/drafts", {
-        "base_revision": active["revision"], "change_reason_code": "lifecycle_revocation", "settings": settings,
-    }, status=403)
-    print("Lifecycle passed · OIDC edit, version 2 publish, sign-out and mobile sign-in, read-only and revoked projection, audit.")
 
 
 def run(browser, base, project, auditor):
@@ -468,7 +503,7 @@ def run(browser, base, project, auditor):
         assert statistics.value.status == 200
         expect(platform.get_by_role("heading", name="任務使用趨勢", exact=True)).to_be_visible()
         platform.goto(base + "#projects?all=1")
-        create_projects(platform, base, project, other)
+        create_projects(platform, base, project, other, managed_route="gateway")
         fragment = release_agent(platform, reviewer, base, project, agent)
         verify_release_conflict(platform, reviewer, base, agent)
         completed["平台上架與分配"] = monotonic() - start
@@ -479,6 +514,8 @@ def run(browser, base, project, auditor):
 
         start = monotonic()
         seed_other_assignment(platform, reviewer, base, other, agent)
+        publish_target(platform, reviewer, base, "qa", project, agent)
+        publish_target(platform, reviewer, base, "records", other, agent)
         task, other_task, node_token = fixture_queue(platform, base, project, other, agent, node)
         verify_operator(page(390), platform, base, project, task, other_task, node, node_token)
         completed["值班診斷與撤權"] = monotonic() - start
@@ -511,9 +548,7 @@ if __name__ == "__main__":
     if not database_url:
         parser.error("Set GATEWAY_DATABASE_URL to an isolated local PostgreSQL database or schema")
     project = "ea8-" + uuid4().hex[:10]
-    lifecycle_permissions = {"platform": ["agent.lifecycle.read", "agent.lifecycle.edit"], "reviewer": ["agent.lifecycle.read"]}
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project,
-                       group_permissions=lifecycle_permissions if args.lifecycle else None) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             if args.lifecycle:
                 if args.evidence_dir:

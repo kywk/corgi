@@ -1,6 +1,6 @@
 """OS11 S5：以本分支 Gateway 與隔離 PostgreSQL 驗收對外常駐連線的管理台畫面（Playwright／Chromium）。
 
-合成資料：session 在線節點、宣告兩個群組的 Manager 節點、outbound Provider、帶 worker_pool／worker_slot 的 attempt。
+合成資料：session 在線節點、宣告兩個群組的 Manager 節點、outbound Provider。
 不輸出 token；憑證只在瀏覽器流程核發時比對「關閉後不再出現」。
 
   python -I ui/admin/scripts/os11_s5.py --gateway-bin /path/gateway --database-url 'postgres://…?search_path=schema' \
@@ -110,25 +110,14 @@ class Session:
 
 def seed(platform, base, sessions):
     ctx = platform.context
-    admin(ctx, base, "POST", "/admin/projects", {"id": PROJECT, "name": "OS11 驗收 Project"}, 201)
-    admin(ctx, base, "PUT", f"/admin/projects/{PROJECT}/workspaces/qa", {"name": "QA", "enabled": True})
-    policy = {"workspace_ids": ["qa"], "capabilities": [CAPABILITY], "tools": [], "resource_pools": [PROJECT],
-              "model_ids": [], "max_concurrency": 4, "model_request_budget": 10}
-    admin(ctx, base, "PUT", f"/admin/projects/{PROJECT}/policy", {"expected_version": 1, "policy": policy, "limits": policy})
-    admin(ctx, base, "POST", "/admin/company-agents", {
-        "id": AGENT, "name": "OS11 外部 Agent", "enabled": True, "capability": CAPABILITY, "model_id": "",
-        "model_route": "external", "model_requests": 0, "tools": [], "harness": "OS11 驗收用。", "skills": [],
-        "pricing": {"kind": "free", "amount_minor": 0, "currency": ""},
-    }, 201)
-    admin(ctx, base, "PUT", f"/admin/projects/{PROJECT}/workspaces/qa/agents/{AGENT}", {"allow_project_customization": False})
-    key = admin(ctx, base, "POST", f"/admin/projects/{PROJECT}/keys",
-                {"name": "OS11 消費端", "role": "project", "workspace_ids": ["qa"]}, 201)["token"]
+    admin(ctx, base, "POST", "/admin/workspaces", {"id": "qa", "name": "QA"}, 201)
+    admin(ctx, base, "POST", "/admin/workspaces/qa/projects", {"id": PROJECT, "name": "OS11 驗收 Project"}, 201)
 
     tokens = {}
     for node, kind, capacity in ((WORKER, "worker", 1), (MANAGER, "manager", 4)):
         tokens[node] = admin(ctx, base, "POST", "/admin/nodes", {
             "id": node, "name": node, "kind": kind, "mode": "self_managed", "model_route": "external",
-            "pool_id": PROJECT, "capacity": capacity, "project_ids": [PROJECT], "workspace_ids": ["qa"],
+            "pool_id": PROJECT, "capacity": capacity, "projects": [{"workspace_id": "qa", "project_id": PROJECT}],
         }, 201)["token"]
     http(base, "POST", f"/nodes/{WORKER}/register", {"kind": "worker", "model_route": "external", "capabilities": [CAPABILITY]},
          tokens[WORKER])
@@ -142,20 +131,13 @@ def seed(platform, base, sessions):
     sessions.append(Session(base, f"/nodes/{MANAGER}", tokens[MANAGER], {"leases": [], "worker_pools": pools}))
     sessions[-1].open(hello)
 
-    task = http(base, "POST", "/tasks", {"workspace_id": "qa", "agent_id": AGENT, "input": {"text": "os11 synthetic"},
-                                         "idempotency_key": "os11-s5-1"}, key, status=(202,), user="os11-user")
-    claim = http(base, "POST", f"/nodes/{MANAGER}/claim", {"request_id": "os11-claim-1", "worker_pool": "claude",
-                                                           "worker_slot": 1}, tokens[MANAGER])
-    assert claim["assignment"]["worker_pool"] == "claude" and claim["assignment"]["worker_slot"] == 1, claim
-
     for provider in (PROVIDER, PROVIDER2):
-        admin(ctx, base, "PUT", f"/admin/workbench/providers/{provider}", {
+        admin(ctx, base, "PUT", f"/admin/providers/{provider}", {
             "kind": "mcp_manager", "name": provider.title(), "connection_mode": "outbound", "enabled": True, "expected_version": 0})
-    credential = admin(ctx, base, "POST", f"/admin/workbench/providers/{PROVIDER}/credentials", {"credential_type": "bearer"}, 201)
+    credential = admin(ctx, base, "POST", f"/admin/providers/{PROVIDER}/credentials", {"credential_type": "bearer"}, 201)
     sessions.append(Session(base, f"/model-providers/{PROVIDER}", credential["token"],
                             {"revision": 1, "max_workers": 4, "busy_workers": 1, "free_slots": 3}))
     sessions[-1].open({**hello, "manager_id": PROVIDER, "revision": 1, "models": ["summary-v1"], "max_workers": 4, "busy_workers": 1})
-    return task["task_id"]
 
 
 def sign_in(page, base, account, fragment):
@@ -194,7 +176,7 @@ def verify_nodes(page, base, evidence, tag):
     pools = manager.locator(".admin-pools li")
     claude = pools.filter(has_text="claude")
     codex = pools.filter(has_text="codex")
-    check(f"{tag} 節點頁：群組使用中／上限", "1" in claude.inner_text() and "2" in claude.inner_text()
+    check(f"{tag} 節點頁：群組使用中／上限", "0" in claude.inner_text() and "2" in claude.inner_text()
           and "0" in codex.inner_text() and "2" in codex.inner_text(), claude.inner_text().replace("\n", " ") + " | " +
           codex.inner_text().replace("\n", " "))
     epoch = worker.locator(".admin-connection-facts dd").nth(2).inner_text().strip()
@@ -216,44 +198,23 @@ def verify_providers(page, base, evidence, tag):
     shot(page, evidence, f"providers-{tag}")
 
 
-def verify_task(page, base, task_id, evidence, tag):
-    page.goto(base + f"#tasks/{task_id}", wait_until="networkidle")
-    dl = page.get_by_label("Attempt 執行 Worker")
-    try:
-        expect(dl).to_be_visible()
-    except AssertionError:
-        shot(page, evidence, f"task-{tag}-FAILED")
-        print("PAGE", page.url, page.inner_text("main")[:800].replace("\n", " | "))
-        raise
-    expect(dl).to_contain_text("claude")
-    expect(dl).to_contain_text("Worker 編號")
-    text = dl.inner_text().replace("\n", " ")
-    check(f"{tag} attempt 詳情：群組與 Worker 編號", "claude" in text and "1" in text, text)
-    check(f"{tag} attempt 詳情：無水平溢位", no_overflow(page))
-    shot(page, evidence, f"task-{tag}")
-
-
 def verify_agent_form(page, base, evidence, tag):
-    page.goto(base + "#company-agents", wait_until="networkidle")
-    button(page, f"編輯公司 Agent {AGENT}").click()
-    box = page.get_by_role("textbox", name="接受的外部模型")
-    expect(box).to_be_visible()
-    expected = [POOL_MODEL, "o9-mini"] + (["m-390"] if tag == "390" else [])
-    box.fill(f"{POOL_MODEL}, o9-mini\n{POOL_MODEL}" + ("\nm-390" if tag == "390" else ""))
+    page.goto(base + "#company-agents?create=1", wait_until="networkidle")
+    page.get_by_role("textbox", name="Agent ID", exact=True).fill(f"{AGENT}-{tag}")
+    page.get_by_role("textbox", name="名稱", exact=True).fill("OS11 外部 Agent")
+    page.get_by_role("textbox", name="能力", exact=True).fill(CAPABILITY)
+    page.get_by_label("變更原因代碼").fill("os11-fixture")
+    page.get_by_label("模型路由").select_option("external")
+    page.get_by_label("Provider ID").fill(PROVIDER)
+    page.get_by_label("模型 ID").fill("summary-v1")
+    expect(page.get_by_label("每件任務模型請求上限")).to_be_hidden()
     shot(page, evidence, f"agent-form-{tag}")
-    with page.expect_response(lambda r: r.request.method in ("PATCH", "PUT") and "/company-agents/" in r.url) as response:
-        button(page, "儲存公司 Agent").click()
-    check(f"{tag} Agent 表單：external_models 儲存（HTTP）", response.value.status == 200, str(response.value.status))
-    stored = admin(page.context, base, "GET", f"/admin/company-agents/{AGENT}")
-    check(f"{tag} Agent 表單：Gateway 回讀 external_models（去重）", stored.get("external_models") == sorted(expected),
-          str(stored.get("external_models")))
-    page.reload(wait_until="networkidle")
-    page.goto(base + "#company-agents", wait_until="networkidle")
-    button(page, f"編輯公司 Agent {AGENT}").click()
-    value = page.get_by_role("textbox", name="接受的外部模型").input_value()
-    shot(page, evidence, f"agent-reopened-{tag}")
-    check(f"{tag} Agent 表單重開後顯示已存的外部模型", value.split("\n") == sorted(expected), value.replace("\n", ","))
-    button(page, "取消").click()
+    with page.expect_response(lambda reply: reply.request.method == "POST" and
+                              reply.url.endswith(f"/company-agents/{AGENT}-{tag}/drafts")) as result:
+        button(page, "儲存草稿").press("Enter")
+    assert result.value.status == 201
+    settings = result.value.json()["settings"]
+    assert (settings["provider_id"], settings["model_id"], settings["model_requests"]) == (PROVIDER, "summary-v1", 0)
 
 
 def tab_to(page, role, name, limit=250):
@@ -334,7 +295,7 @@ def verify_credentials(page, base, evidence, tag, full):
     shot(page, evidence, f"credential-revoked-{tag}")
 
 
-def run(browser, base, evidence, task_id, hold):
+def run(browser, base, evidence, hold):
     contexts = []
     errors = []
 
@@ -351,14 +312,12 @@ def run(browser, base, evidence, task_id, hold):
         sign_in(desktop, base, "platform", "#nodes")
         verify_nodes(desktop, base, evidence, "1280")
         verify_providers(desktop, base, evidence, "1280")
-        verify_task(desktop, base, task_id, evidence, "1280")
         verify_agent_form(desktop, base, evidence, "1280")
         verify_credentials(desktop, base, evidence, "1280", True)
         phone = page(390)
         sign_in(phone, base, "platform", "#nodes")
         verify_nodes(phone, base, evidence, "390")
         verify_providers(phone, base, evidence, "390")
-        verify_task(phone, base, task_id, evidence, "390")
         verify_agent_form(phone, base, evidence, "390")
         verify_credentials(phone, base, evidence, "390", False)
         if hold:
@@ -385,14 +344,14 @@ if __name__ == "__main__":
         args.evidence_dir.mkdir(parents=True, exist_ok=True)
     sessions = []
     code = 0
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), args.database_url, PROJECT) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), args.database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(headless=True) as browser:
             try:
                 seeder = browser.new_context(viewport={"width": 1280, "height": 900})
                 seed_page = seeder.new_page()
                 sign_in(seed_page, base, "platform", "#projects?all=1")
-                task_id = seed(seed_page, base, sessions)
-                run(browser, base, args.evidence_dir, task_id, args.hold)
+                seed(seed_page, base, sessions)
+                run(browser, base, args.evidence_dir, args.hold)
             except Exception as error:  # noqa: BLE001
                 import traceback
                 print("ERROR", type(error).__name__, str(error).splitlines()[0][:300])

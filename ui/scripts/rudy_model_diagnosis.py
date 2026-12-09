@@ -7,13 +7,13 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 
 
-NOTES_SCOPE = "workbench_workspace_id=ws-notes&workbench_project_id=pr-notes"
+NOTES_SCOPE = "workspace_id=ws-notes&project_id=pr-notes"
 TASK_PAGE = "#tasks/rudy-task?" + NOTES_SCOPE
 MODEL_QUERY = "provider_id=atlas&model_id=summary-v1"
 
 
 def diagnosis_path(workspace, query=MODEL_QUERY):
-    return f"/v1/admin/workbench/workspaces/{workspace}/rudy/model-diagnosis?{query}"
+    return f"/v1/admin/workspaces/{workspace}/rudy/model-diagnosis?{query}"
 
 
 def open_rudy(page, entry):
@@ -67,7 +67,7 @@ def verify_reader(page, base, screenshots):
 
     page.set_viewport_size({"width": 1440, "height": 920})
     select_workspace(page, "ws-notes", "ws-records")
-    page.wait_for_url("**/#tasks?workbench_workspace_id=ws-records")
+    page.wait_for_url("**/#tasks?workspace_id=ws-records")
     dialog = open_rudy(page, global_entry)
     expect(dialog.get_by_text("ws-records", exact=True)).to_be_visible()
     expect(dialog.get_by_text("policy_revoked", exact=True)).to_have_count(0)
@@ -81,15 +81,15 @@ def verify_reader(page, base, screenshots):
     expect(dialog.get_by_role("status").filter(has_text="目前未發現模型設定阻擋")).to_have_text("目前未發現模型設定阻擋")
     assert page.request.get(base + diagnosis_path("ws-records", "task_id=rudy-task")).status == 404
     assert page.request.get(base + diagnosis_path("ws-private")).status == 404
-    assert page.request.put(base + "/v1/admin/workbench/workspaces/ws-notes/provider-grants/atlas", data={"enabled": True}).status == 403
+    assert page.request.put(base + "/v1/admin/workspaces/ws-notes/provider-grants/atlas", data={"enabled": True}).status == 403
     dialog.get_by_role("button", name="關閉 Rudy").click()
     expect(dialog).to_have_count(0)
 
 
 def verify_admin(page, base, token, screenshots):
     page.goto(base + "/#providers/atlas?" + NOTES_SCOPE)
-    page.locator('input[name="admin_token"]').fill(token)
-    page.get_by_role("button", name="登入管理台").click()
+    page.locator('input[name="token"]').fill(token)
+    page.get_by_role("button", name="以管理權杖登入").click()
     models = page.get_by_role("region", name="Provider 模型清冊")
     model_row = models.get_by_role("row").filter(has_text="summary-v1")
     dialog = open_rudy(page, model_row.get_by_role("button", name="請 Rudy 排錯"))
@@ -126,7 +126,7 @@ def main():
             reader.goto(base + "/" + TASK_PAGE)
             dialog = open_rudy(reader, reader.get_by_role("button", name="Rudy", exact=True))
             expect(dialog.get_by_role("status").filter(has_text="目前模型設定有阻擋")).to_have_text("目前模型設定有阻擋")
-            revoke = admin.request.post(base + "/v1/admin/workbench/role-assignments/rudy-notes/revoke",
+            revoke = admin.request.post(base + "/v1/admin/role-assignments/rudy-notes/revoke",
                                         data={"reason": "Rudy browser fixture"})
             assert revoke.status == 204, revoke.status
             assert reader.request.get(base + diagnosis_path("ws-notes")).status == 404

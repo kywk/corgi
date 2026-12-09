@@ -84,7 +84,7 @@ export interface AdminSession {
   workspaces: WorkbenchWorkspace[];
 }
 
-export type AgentModelRoute = 'none' | 'gateway' | 'node_direct' | 'external';
+export type AgentModelRoute = 'gateway' | 'node_direct' | 'external';
 
 export interface AgentPricing {
   kind: 'free' | 'fixed';
@@ -96,10 +96,11 @@ export interface CompanyAgentSettings {
   name: string;
   enabled: boolean;
   capability: string;
+  provider_id: string;
   model_id: string;
   model_route: AgentModelRoute;
   model_requests: string;
-  external_models?: string[];
+
   tools: string[];
   harness: string;
   skills: string[];
@@ -137,6 +138,8 @@ export interface WorkspaceAgentAssignment extends WorkspaceAssignmentSettings {
   project_id: string;
   workspace_id: string;
   agent_id: string;
+  provider_id: string;
+  model_id: string;
   agent: CompanyAgent;
   revision?: number;
 }
@@ -323,6 +326,7 @@ export type KeyLeakResult = { matched: false } | { matched: true; key_id: string
 export interface EventSubscriptionSettings {
   url: string;
   event_types: string[];
+  workspace_id: string | null;
   project_id: string | null;
   enabled: boolean;
 }

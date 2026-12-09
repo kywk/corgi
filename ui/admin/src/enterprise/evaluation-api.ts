@@ -30,6 +30,7 @@ export interface EvaluationSuite {
 
 type EvaluationRef = { revision: number } | { draft_id: string; draft_version: number };
 export type EvaluationBinding = EvaluationRef & {
+  provider_id: string;
   model_id: string;
   model_version: number;
   price_version: number;
@@ -46,6 +47,7 @@ export interface EvaluationMoney {
 
 interface EvaluationDefinition {
   target: { agent_id: string; project_id: string; workspace_id: string };
+  workbench_target: PublicationTarget;
   suite_id: string;
   suite_revision: number;
   case_count: number;
@@ -108,20 +110,19 @@ export function evaluationAPI(request: AdminRequest) {
     options: (agent: string, signal: AbortSignal) => request<{ enabled: boolean; scopes: EvaluationScope[] }>(
       `/company-agents/${pathPart(agent)}/evaluation`, { signal }),
     forScope: (agent: string, scope: EvaluationScope) => scopedEvaluationAPI(request,
-      `/workspaces/${pathPart(scope.workspace_id)}/projects/${pathPart(scope.project_id)}/agents/${pathPart(agent)}/evaluation`),
+      `/workspaces/${pathPart(scope.workspace_id)}/projects/${pathPart(scope.project_id)}/publication/agents/${pathPart(agent)}/evaluation`,
+      { type: 'agent', id: agent }),
   };
 }
 
-export function scopedEvaluationAPI(request: AdminRequest, path: string, workbenchTarget?: PublicationTarget) {
+export function scopedEvaluationAPI(request: AdminRequest, path: string, workbenchTarget: PublicationTarget) {
   const part = encodeURIComponent;
   return {
     suite: (signal: AbortSignal) => request<EvaluationSuite>(`${path}/suite`, { signal }),
     save: (suite: EvaluationSuite, cases: EvaluationCase[]) => request<EvaluationSuite>(`${path}/suite`,
       json('PUT', { expected_suite_revision: suite.suite_revision, cases })),
     quote: (suiteRevision: number, baseline: EvaluationRef, candidate: EvaluationRef) => request<EvaluationQuote>(`${path}/quotes`,
-      json('POST', workbenchTarget
-        ? { suite_revision: suiteRevision, baseline, candidate, workbench_target: workbenchTarget }
-        : { suite_revision: suiteRevision, baseline, candidate })),
+      json('POST', { suite_revision: suiteRevision, baseline, candidate, workbench_target: workbenchTarget })),
     submit: (quote: EvaluationQuote) => request<EvaluationRun>(`${path}/runs`, json('POST', { quote_token: quote.quote_token })),
     runs: (signal: AbortSignal, before?: string) => request<EvaluationHistory>(
       `${path}/runs?limit=15${before ? `&before_run_id=${part(before)}` : ''}`, { signal }),

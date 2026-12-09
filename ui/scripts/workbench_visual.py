@@ -16,7 +16,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import (
-    CAPABILITY, MODEL, TOOL, button, call, create_projects, link, preflight, press, publish, save_draft, sign_in, textbox,
+    CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, save_draft, sign_in, textbox,
 )
 from enterprise_oidc_fixture import local_gateway
 from workbench_acceptance import verify_drilldown, verify_keyboard_shell
@@ -79,26 +79,29 @@ def seed(browser, base, sql):
         sign_in(platform, base, "platform", "#projects?all=1")
         review_page = reviewer.new_page()
         sign_in(review_page, base, "reviewer", "#scope")
+        create_projects(platform, base, PROJECT, OTHER)
+        call(author, base, "PUT", "/admin/release-governance", {"enabled": False})
         for index in range(1, 19):
             call(author, base, "POST", "/admin/company-agents", {
                 "id": f"visual-catalog-{index:02}", "name": f"文件摘要測試 {index:02}", "enabled": index % 3 != 0,
-                "capability": CAPABILITY, "model_route": "none", "pricing": {"kind": "free"},
+                "capability": CAPABILITY, "model_route": "node_direct", "provider_id": PROVIDER,
+                "model_id": MODEL, "model_requests": 1, "pricing": {"kind": "free"},
             }, status=201)
-        create_projects(platform, base, PROJECT, OTHER)
+        call(author, base, "PUT", "/admin/release-governance", {"enabled": True})
         settings = {
             "name": NAME, "enabled": True, "capability": CAPABILITY, "model_route": "node_direct",
-            "model_id": MODEL, "model_requests": 2, "tools": [TOOL],
+            "provider_id": PROVIDER, "model_id": MODEL, "model_requests": 2, "tools": [TOOL],
             "harness": "依核准欄位整理文件並標記待人工確認的內容。", "skills": ["qa.review", "qa.export"],
             "pricing": {"kind": "fixed", "amount_minor": 125, "currency": "USD"},
         }
         publish_seed(platform, review_page, base, AGENT_API, settings)
-        for project in (PROJECT, OTHER):
-            publish_seed(platform, review_page, base, f"/admin/projects/{project}/workspaces/qa/agents/{AGENT}", {
+        for workspace, project in (("qa", PROJECT), ("records", OTHER)):
+            publish_seed(platform, review_page, base, f"/admin/workspaces/{workspace}/projects/{project}/agents/{AGENT}", {
                 "allow_project_customization": True, "customization": {"domain_instructions": "", "skills": None},
             })
         call(author, base, "POST", "/admin/nodes", {
             "id": NODE, "name": "合成歷史節點", "kind": "worker", "mode": "managed", "model_route": "node_direct",
-            "pool_id": PROJECT, "capacity": 1, "project_ids": [PROJECT],
+            "pool_id": PROJECT, "capacity": 1, "projects": [{"workspace_id": "qa", "project_id": PROJECT}],
         }, status=201)
 
     # Historical test rows use the same task and charge tables as the Gateway reads.
@@ -354,7 +357,7 @@ def publish_journey(page, base, directory):
     pause(page)
     verify_release_record(page, base, AGENT_API, 2, reviewer)
 
-    assignment_path = f"/admin/projects/{PROJECT}/workspaces/demo/agents/{AGENT}"
+    assignment_path = f"/admin/workspaces/demo/projects/{PROJECT}/agents/{AGENT}"
     page.goto(base + f"#projects/{PROJECT}/agents?workspace_id=demo")
     expect(page.get_by_label("目前 Workspace")).to_have_value("demo")
     press(button(page, "分配公司 Agent"))
@@ -388,7 +391,7 @@ def publish_journey(page, base, directory):
 
 def overview_states(browser, base):
     endpoint = "**/v1/admin/statistics?*"
-    scoped = f"#overview?project_id={OTHER}&workspace_id=qa"
+    scoped = f"#overview?project_id={OTHER}&workspace_id=records"
     with browser.new_context(viewport=VIEWPORT) as context:
         page = context.new_page()
         sign_in(page, base, "platform", scoped)
@@ -661,7 +664,7 @@ def main():
     for name in ("GATEWAY_A2A_CONFIG", "GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
         os.environ.pop(name, None)
     with isolated_postgres(args.postgres_image) as (dsn, sql), local_gateway(
-        args.gateway_bin.resolve(), args.admin_dir.resolve(), dsn, PROJECT,
+        args.gateway_bin.resolve(), args.admin_dir.resolve(), dsn,
     ) as (base, _), sync_playwright() as playwright, playwright.chromium.launch(
         channel="chromium", executable_path=args.chromium_path,
     ) as browser:

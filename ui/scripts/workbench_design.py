@@ -27,7 +27,7 @@ def css(locator, *names):
 
 
 def seed_budget(context, base, sql):
-    call(context, base, "PUT", f"/admin/projects/{PROJECT}/cost-budgets/USD", {
+    call(context, base, "PUT", f"/admin/workspaces/qa/projects/{PROJECT}/cost-budgets/USD", {
         "period": "day", "mode": "shadow", "warning_micros": "100", "limit_micros": "1000",
     })
     sql("""
@@ -290,7 +290,7 @@ def main():
     for name in ("GATEWAY_A2A_CONFIG", "GATEWAY_METRICS_ADDR", "GATEWAY_METRICS_TOKEN"):
         os.environ.pop(name, None)
     with isolated_postgres("postgres:17-alpine") as (dsn, sql), local_gateway(
-        args.gateway_bin.resolve(), ADMIN_DIST, dsn, PROJECT,
+        args.gateway_bin.resolve(), ADMIN_DIST, dsn,
     ) as (base, _), sync_playwright() as playwright, playwright.chromium.launch(
         channel="chromium", executable_path=args.chromium_path,
     ) as browser:

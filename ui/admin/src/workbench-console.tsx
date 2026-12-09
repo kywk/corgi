@@ -13,7 +13,7 @@ import type { EnterpriseResources } from './enterprise/model';
 import { OverviewPage } from './enterprise/overview';
 import { releaseTargetEnabled } from './enterprise/release-api';
 import { ReleaseInboxPage, ReleaseInboxSummary } from './enterprise/release-inbox';
-import { AuditRevision, GovernedCatalog } from './enterprise/releases';
+import { AuditRevision, canReadAgentLifecycle, GovernedCatalog } from './enterprise/releases';
 import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
 import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
@@ -33,6 +33,7 @@ import { RudyAssistant } from './rudy-model-diagnosis';
 import { entryHref, homeHref, pageAllowed, resourceLibraryAccess } from './workbench-access';
 import type { WorkbenchWorkspace } from './workbench-auth';
 import { anyWorkbenchAction, isSuperadmin, workbenchAction, workbenchRoles } from './workbench-auth';
+import { publicationAPI } from './workbench-api';
 import { IdentityPage } from './workbench-identity';
 import { adminNavigation, WorkbenchShell } from './workbench-shell';
 
@@ -257,20 +258,21 @@ function CatalogContent({ resources, client, route, session, onAccessLost }: {
   resources: EnterpriseResources; client?: AdminClient; route: AdminRoute;
   session: AdminSession; onAccessLost: () => void;
 }) {
+  const publication = useMemo(() => client && publicationAPI(client.request), [client]);
   const inspect = useCallback((signal: AbortSignal) => resources.releaseEnabled!(undefined, signal), [resources]);
   const checkRelease = useCallback((id: string, signal: AbortSignal) => releaseTargetEnabled(
     resources.governance!, { agent_id: id }, signal), [resources]);
   const mode = useAdminRead(inspect, undefined, Boolean(resources.releaseEnabled));
   const denied = useAccessRecovery(mode.failure, onAccessLost);
   if (denied) return null;
-  if (route.id && route.detail === 'evaluation' && resources.governance && !resources.lifecycleFixtures) {
-    return <CompanyEvaluation key={route.id} agent={route.id} api={resources.evaluation} governance={resources.governance}
+  if (route.id && route.detail === 'evaluation' && publication) {
+    return <CompanyEvaluation key={route.id} agent={route.id} api={resources.evaluation} governance={publication}
       session={session} />;
   }
   if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
   const summary = resources.releaseInbox && !route.id && !route.agentId
     ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
-  const lifecycleRead = workbenchAction(session, 'agent.lifecycle.read') || isSuperadmin(session);
+  const lifecycleRead = canReadAgentLifecycle(session);
   if ((mode.data !== false || route.id || lifecycleRead) && resources.governance && resources.companyAgents) {
     return <GovernedCatalog catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
       session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;

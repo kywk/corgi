@@ -38,7 +38,7 @@ export function IdentityPage({ request, projection, scope, canAssign, canRevokeS
           <td><AssignmentScope scope={assignment.scope} /></td><td><AssignmentSource assignment={assignment} /></td>
           <td><details><summary>查看 {assignment.actions.length} 個動作</summary><IdentifierList values={assignment.actions} /></details></td>
         </tr>)}</tbody>
-      </DataTable> : <EmptyState heading="h3" title="此範圍沒有新版角色指派" />}
+      </DataTable> : <EmptyState heading="h3" title="此範圍沒有角色指派" />}
     </Panel>
     {actions.length ? <Panel title="查詢有效授權">
       <AdminForm title="選擇動作與目前範圍" submit="查詢授權" onSave={async data => {
