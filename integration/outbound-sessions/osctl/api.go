@@ -142,7 +142,7 @@ func newFixture(ctx context.Context, admin api, run string, poolCap int) (*fixtu
 func (f *fixture) issueNode(ctx context.Context, id string) (string, error) {
 	status, body, err := f.admin.do(ctx, "POST", "/v1/admin/nodes", object{
 		"id": id, "name": id, "kind": "worker", "mode": "self_managed", "model_route": "external", "capacity": 1,
-		"pool_id": f.pool, "project_ids": []string{f.project}, "workspace_ids": []string{f.workspace},
+		"pool_id": f.pool, "projects": []object{{"workspace_id": f.workspace, "project_id": f.project}},
 	})
 	if err != nil || status != 201 {
 		return "", fmt.Errorf("核發節點失敗：HTTP %d %s", status, errCode(body))

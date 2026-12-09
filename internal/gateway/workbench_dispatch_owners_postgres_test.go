@@ -273,7 +273,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	directOtherKey.IdempotencyKey = "direct-after-emergency"
 	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", directOtherKey), "resource_policy_emergency_disabled")
 	checkTargets(currentRevision, groupID)
-	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
+	beat := unpack[nodeHeartbeat](t, other.beatWant(200, nodePath, worker, nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
 		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {
 		t.Fatalf("backup must respect the task's earlier fence: %+v", beat.Assignments)

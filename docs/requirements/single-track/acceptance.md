@@ -73,6 +73,9 @@
 | 每個請求的 `op.expire()` 引用已刪結構（t04 回報） | 節點部分 10 修正；`tasks.go`／`resources.go` 的完整重寫屬 06、模型屬 07，期間只做讓 SQL 可執行的機械修改 | 10、06、07 |
 | `GovernanceKeyReview` 缺 `workspace_id`（t13 提問） | 回應補 `workspace_id`，契約一併修正 | 05 |
 | 事件訂閱只有 `project_id`（t13 提問） | 訂閱與回應補 `workspace_id`，契約一併修正；管理台於 13 第二階段對接 | 12、13 |
+| worker-mcp 同步心跳（t10 回報） | 拆為 ticket 10b：同步確認改走既有 session 的 `heartbeat`／`seq` 確認，刪除 HTTP 心跳退回 | 10b |
+| `PolicyProtocolHeader`、ready package 缺 `workspace_id`（t10 回報） | 移除標頭讀取並補 `workspace_id` | 09 |
+| `provider_driver.py` 舊 API（t10 回報） | 重寫或刪除 | 15 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查

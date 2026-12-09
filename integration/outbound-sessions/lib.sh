@@ -54,6 +54,13 @@ os_db_prepare() {
     exit 0
   fi
   OS_SCHEMA_READY=1
+  # 隔離 schema 以 Flyway 建表；search_path 由 defaultSchema 指定。
+  local rest=${OS_DB_BASE#postgres://} creds hostdb
+  creds=${rest%%@*}; hostdb=${rest#*@}; hostdb=${hostdb%%\?*}
+  if ! FLYWAY_URL="jdbc:postgresql://$hostdb" FLYWAY_USER="${creds%%:*}" FLYWAY_PASSWORD="${creds#*:}" \
+      FLYWAY_DEFAULT_SCHEMA="$OS_SCHEMA" FLYWAY_SCHEMAS="$OS_SCHEMA" "$OS_ROOT/scripts/flyway.sh" migrate >"$OS_TMP/flyway.log" 2>&1; then
+    os_log "Flyway migrate 失敗，見 $OS_TMP/flyway.log"; exit 1
+  fi
 }
 
 # os_start_gateway <編號> [額外環境變數…]：啟動第 N 個 Gateway，位址存入 OS_GW_URL_<N>。

@@ -144,8 +144,7 @@ func reserveResource(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if !slices.Contains(node.ProjectIDs, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) ||
-		!node.allowsWorkspace(p.WorkspaceID) {
+	if !node.allows(p.WorkspaceID, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
@@ -250,8 +249,9 @@ func (op *operation) expireResources() error {
 	// Key expiry only affects authentication. Revocation stops active leases.
 	err := op.row(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
-			WHEN w.status<>'active' OR p.status='archived' OR NOT n.enabled OR NOT (l.project_id=ANY(n.project_ids))
-				OR (n.model_route='external' AND NOT (l.workspace_id=ANY(n.workspace_ids)))
+			WHEN w.status<>'active' OR p.status='archived' OR NOT n.enabled
+				OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np
+					WHERE np.node_id=n.id AND np.workspace_id=l.workspace_id AND np.project_id=l.project_id)
 				OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 			WHEN l.expires_at <= $1 OR n.heartbeat_at <= $2 THEN 'lease_expired'

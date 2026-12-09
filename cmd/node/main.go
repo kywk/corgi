@@ -21,21 +21,20 @@ import (
 )
 
 type config struct {
-	GatewayURL    string `json:"gateway_url"`
-	GatewayCAFile string `json:"gateway_ca_file"`
-	// DisableSession keeps the legacy polling protocol instead of a Gateway session.
-	DisableSession bool                     `json:"disable_session"`
-	NodeID         string                   `json:"node_id"`
-	Kind           string                   `json:"kind"`
-	ModelRoute     runtime.ModelRoute       `json:"model_route"`
-	Capacity       int                      `json:"capacity"`
-	Capabilities   []string                 `json:"capabilities"`
-	ReadyModelIDs  []string                 `json:"ready_model_ids"`
-	Tools          []runtime.ToolDefinition `json:"tools"`
-	Projects       map[string]project       `json:"projects"`
+	GatewayURL    string                   `json:"gateway_url"`
+	GatewayCAFile string                   `json:"gateway_ca_file"`
+	NodeID        string                   `json:"node_id"`
+	Kind          string                   `json:"kind"`
+	ModelRoute    runtime.ModelRoute       `json:"model_route"`
+	Capacity      int                      `json:"capacity"`
+	Capabilities  []string                 `json:"capabilities"`
+	ReadyModelIDs []string                 `json:"ready_model_ids"`
+	Tools         []runtime.ToolDefinition `json:"tools"`
+	Projects      []project                `json:"projects"`
 }
 
 type project struct {
+	runtime.ProjectKey
 	ResultURL string                               `json:"result_url"`
 	ToolURLs  map[string]string                    `json:"tool_urls"`
 	TokenEnv  string                               `json:"token_env"`
@@ -73,15 +72,24 @@ func run(ctx context.Context, path, expectedKind string) error {
 	if expectedKind != "" && cfg.Kind != expectedKind {
 		return errors.New("configured node kind does not match the launch role")
 	}
-	directProjects := make(map[string]map[string]runtime.DirectModelConfig)
-	mcpProjects := make(map[string]runtime.MCPConfig)
+	directProjects := make(map[runtime.ProjectKey]map[string]runtime.DirectModelConfig)
+	mcpProjects := make(map[runtime.ProjectKey]runtime.MCPConfig)
+	callbacks := make(map[runtime.ProjectKey]project, len(cfg.Projects))
 	gatewayToolsOnly := true
-	for id, p := range cfg.Projects {
+	for _, p := range cfg.Projects {
+		id := p.ProjectID
+		if p.WorkspaceID == "" || p.ProjectID == "" {
+			return errors.New("each project requires workspace_id and project_id")
+		}
+		if _, dup := callbacks[p.ProjectKey]; dup {
+			return fmt.Errorf("duplicate project %q", id)
+		}
+		callbacks[p.ProjectKey] = p
 		if len(p.Models) != 0 {
 			if cfg.ModelRoute != runtime.ModelRouteNodeDirect {
 				return errors.New("local model bindings require node_direct")
 			}
-			directProjects[id] = p.Models
+			directProjects[p.ProjectKey] = p.Models
 		}
 		if !callbackURL(p.ResultURL) {
 			return fmt.Errorf("invalid result callback for project %q", id)
@@ -105,7 +113,7 @@ func run(ctx context.Context, path, expectedKind string) error {
 		if projectKey == "" || p.MCP.TokenEnv != "" && token == "" {
 			return fmt.Errorf("MCP credential is missing for project %q", id)
 		}
-		mcpProjects[id] = runtime.MCPConfig{
+		mcpProjects[p.ProjectKey] = runtime.MCPConfig{
 			Endpoint: p.MCP.Endpoint, ProjectKey: projectKey, Token: token, Tools: p.MCP.Tools,
 		}
 	}
@@ -113,11 +121,11 @@ func run(ctx context.Context, path, expectedKind string) error {
 	if err != nil {
 		return err
 	}
-	domain := domainCallbacks{projects: cfg.Projects, client: http.Client{
+	domain := domainCallbacks{projects: callbacks, client: http.Client{
 		Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 	var worker runtime.Worker
-	var readyModels map[string][]string
+	var readyModels []runtime.ProjectReadyModels
 	if cfg.ModelRoute == runtime.ModelRouteNodeDirect {
 		models, bindingErr := runtime.NewConfiguredDirectModels(directProjects)
 		if bindingErr != nil {
@@ -139,7 +147,6 @@ func run(ctx context.Context, path, expectedKind string) error {
 	manager, err := runtime.NewManager(node, worker, runtime.ManagerConfig{
 		Capacity: cfg.Capacity, Capabilities: cfg.Capabilities, Kind: cfg.Kind, ModelRoute: cfg.ModelRoute,
 		ReadyModelIDs: cfg.ReadyModelIDs, ReadyModels: readyModels, RuntimeCapabilities: runtimeCapabilities,
-		UseSession: !cfg.DisableSession,
 		OnRegistered: func() {
 			route := cfg.ModelRoute
 			if route == "" {
@@ -166,11 +173,11 @@ func callbackURL(raw string) bool {
 
 type domainCallbacks struct {
 	client   http.Client
-	projects map[string]project
+	projects map[runtime.ProjectKey]project
 }
 
 func (d *domainCallbacks) execute(ctx context.Context, grant runtime.ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {
-	p := d.projects[grant.ProjectID]
+	p := d.projects[runtime.ProjectKey{WorkspaceID: grant.WorkspaceID, ProjectID: grant.ProjectID}]
 	return d.post(ctx, p.ToolURLs[grant.ToolID], p.TokenEnv, struct {
 		Grant     runtime.ToolGrant `json:"grant"`
 		Arguments json.RawMessage   `json:"arguments"`
@@ -178,7 +185,7 @@ func (d *domainCallbacks) execute(ctx context.Context, grant runtime.ToolGrant, 
 }
 
 func (d *domainCallbacks) store(ctx context.Context, a runtime.Assignment, text string) (string, error) {
-	p := d.projects[a.ProjectID]
+	p := d.projects[runtime.ProjectKey{WorkspaceID: a.WorkspaceID, ProjectID: a.ProjectID}]
 	data, err := d.post(ctx, p.ResultURL, p.TokenEnv, map[string]string{
 		"project_id": a.ProjectID, "workspace_id": a.WorkspaceID, "user_id": a.UserID,
 		"task_id": a.TaskID, "attempt_id": a.AttemptID, "output": text,
