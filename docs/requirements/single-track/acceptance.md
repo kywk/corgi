@@ -95,6 +95,7 @@
 | 緊急停用寫入 `emergency_targets` 缺 `workspace_id`，API 500（t06 回報） | 補雙欄位範圍並驗收 API 寫入 | 09 |
 | `workbench-dispatch-v1.md` 冪等命名空間與 Provider／Model 配對、`http-v1.md` 的 `Config.Identity`、同 Project 換使用者 409 敘述（t06 回報） | 契約對齊 | 16 |
 | `examples/embedded`、`workflow-pilot`、`consumer-rate-limit` 舊送件；`integration/product_tenants*`、`consumer_rate_limit_test.go` 舊探索路由（t06 回報） | 改寫或刪除 | 14、15 |
+| Workspace 層訂閱收不到預算／Key 成本事件（t12 回報） | 07 已完成，授權 12 修改 models 分區的 `gateway_enqueue_cost_alert`，並同步事件契約、OpenAPI 與 `examples/event-receiver` | 12 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
