@@ -1,6 +1,6 @@
 # Manager 快速指南
 
-這份指南啟動一個 `manager / managed / gateway` 節點。Manager 自行領件並在同一程序執行內建 Chat Worker，模型請求由 Gateway 發送。準備已升級的 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash，以及可儲存結果的 Project 後端。節點主動連出，可從本機或 DMZ 執行。
+這份指南啟動一個 `manager / managed / gateway` 節點。Manager 自行領件並在同一程序執行內建 Chat Worker，模型請求由 Gateway 發送。準備 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash，以及可儲存結果的 Project 後端。節點主動連出，可從本機或 DMZ 執行。
 
 ## Gateway 無法連到模型時
 
@@ -8,12 +8,12 @@
 
 ## 核發身分與設定模型
 
-1. 由平台管理者透過 `POST /v1/admin/projects` 建立 `notes-project`，再用 `PUT /v1/admin/projects/notes-project/workspaces/qa` 啟用 `qa` Workspace。在 Project 的 `limits` 與 `policy` 開放此 Workspace、`notes.summarize` 能力、`assistant-gateway` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
-2. 呼叫 `PUT /v1/admin/projects/notes-project/models/assistant-gateway`，設定 `enabled: true`、`routes: ["gateway"]`、模型名稱 `name`、完整 Chat Completions `endpoint`、供應商模型 `model` 及 `credential`。確認 Gateway 可連至該端點。
+1. 由平台管理者透過 `POST /v1/admin/workspaces` 建立 Workspace `notes`，再用 `POST /v1/admin/workspaces/notes/projects` 建立 Project `notes-project`。在 Project 的 `limits` 與 `policy` 開放 `notes.summarize` 能力、`assistant-gateway` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/workspaces/notes/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
+2. 建立 Provider `notes-provider`（OpenAI 相容端點與憑證設定見 [Provider 契約](../../contracts/workbench-providers-v1.md)），同步模型清冊，將模型 `assistant-gateway` 設為 `enabled: true`、`routes: ["gateway"]`，並授權給 Workspace `notes`（`PUT /v1/admin/workspaces/notes/provider-grants/notes-provider`）。確認 Gateway 可連至該端點。
 3. 呼叫 `POST /v1/admin/nodes`，安全保存回傳的 `token`。若同時部署獨立 Worker，使用另一組 node ID 與 token。[管理 API](../../contracts/http-v1.md#管理登入與設定)
 
 ```json
-{"id":"notes-manager","name":"Notes manager","kind":"manager","mode":"managed","model_route":"gateway","pool_id":"local","capacity":1,"project_ids":["notes-project"]}
+{"id":"notes-manager","name":"Notes manager","kind":"manager","mode":"managed","model_route":"gateway","pool_id":"local","capacity":1,"projects":[{"workspace_id":"notes","project_id":"notes-project"}]}
 ```
 
 ## 啟動與確認報到
@@ -42,7 +42,7 @@ CORGI_NODE_BIN="$HOME/.local/bin/corgi-node" \
   ./deploy/nodes/start-manager.sh "$HOME/.config/corgi/manager.json"
 ```
 
-日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。由平台管理者將使用本路由與模型的公司 Agent 分配給 qa。消費端以獲准的 Project key 呼叫 GET /v1/agents?workspace_id=qa，取得 agent_id，再以 workspace_id、agent_id、input、idempotency_key 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`。[消費端 API](../../contracts/http-v1.md#消費端)
+日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-manager` 的 `kind` 是 `manager`、`model_route` 是 `gateway`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。由平台管理者將使用本路由與模型的公司 Agent 分配給 `notes-project`。消費端以獲准的 Project key 呼叫 `GET /v1/targets`，取得目標 ID，再以 `target`、`input`、`idempotency_key` 呼叫 `POST /v1/tasks` 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`。[消費端 API](../../contracts/http-v1.md#消費端)
 
 ## 停止與重啟
 

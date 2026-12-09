@@ -1,15 +1,15 @@
 # Worker 快速指南
 
-這份指南啟動一個 `worker / managed / node_direct` 節點。Worker 在本機或 DMZ 獨立領件，由 Gateway 放行及計量，從節點連至核准的模型端點。準備已升級的 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash、供應商憑證，以及可儲存結果的 Project 後端。節點主動連出。
+這份指南啟動一個 `worker / managed / node_direct` 節點。Worker 在本機或 DMZ 獨立領件，由 Gateway 放行及計量，從節點連至核准的模型端點。準備 Gateway、Go 1.23 以上或同版 `corgi-node` 執行檔、Bash、供應商憑證，以及可儲存結果的 Project 後端。節點主動連出。
 
 ## 核發身分與設定模型
 
-1. 由平台管理者透過 `POST /v1/admin/projects` 建立 `notes-project`，再用 `PUT /v1/admin/projects/notes-project/workspaces/qa` 啟用 `qa` Workspace。在 Project 的 `limits` 與 `policy` 開放此 Workspace、`notes.summarize` 能力、`assistant` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
-2. 呼叫 `PUT /v1/admin/projects/notes-project/models/assistant`，送 `{"name":"Assistant","enabled":true,"routes":["node_direct"]}`。這個模型的端點、名稱與憑證配置在節點。
+1. 由平台管理者透過 `POST /v1/admin/workspaces` 建立 Workspace `notes`，再用 `POST /v1/admin/workspaces/notes/projects` 建立 Project `notes-project`。在 Project 的 `limits` 與 `policy` 開放 `notes.summarize` 能力、`assistant` 模型及 `local` 資源池，設定正值併發量與模型請求額度。更新時可用 `PUT /v1/admin/workspaces/notes/projects/notes-project/policy`。[Project 管理契約](../../contracts/http-v1.md#管理登入與設定)
+2. 建立 Provider `notes-provider` 並授權給 Workspace `notes`（`PUT /v1/admin/workspaces/notes/provider-grants/notes-provider`），再呼叫 `PUT /v1/admin/providers/notes-provider/models/assistant`，送 `{"enabled":true,"routes":["node_direct"]}`。這個模型的端點、名稱與憑證配置在節點。[Provider 契約](../../contracts/workbench-providers-v1.md)
 3. 呼叫 `POST /v1/admin/nodes` 建立新的直連身分，安全保存回傳的 `token`。若同時部署 Manager，使用另一組 node ID 與 token。[節點管理契約](../../contracts/agent-nodes-v1.md#gateway-配置與報到)
 
 ```json
-{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"project_ids":["notes-project"]}
+{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"projects":[{"workspace_id":"notes","project_id":"notes-project"}]}
 ```
 
 ## 啟動與確認報到
@@ -40,7 +40,7 @@ CORGI_NODE_BIN="$HOME/.local/bin/corgi-node" \
   ./deploy/nodes/start-worker.sh "$HOME/.config/corgi/worker.json"
 ```
 
-日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-local-worker` 的 `kind` 是 `worker`、`model_route` 是 `node_direct`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。`ready_models` 需含 `{"notes-project":["assistant"]}`。由平台管理者將使用本路由與模型的公司 Agent 分配給 qa。消費端以獲准的 Project key 呼叫 GET /v1/agents?workspace_id=qa，取得 agent_id，再以 workspace_id、agent_id、input、idempotency_key 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`，用 `attempt_id` 和 `request_id` 對照供應商呼叫與 Gateway 稽核。[消費端 API](../../contracts/http-v1.md#消費端) · [直連契約](../../contracts/agent-nodes-v1.md#受管模型呼叫)
+日誌出現 `node registered` 後，以平台管理憑證查詢部署根網址下的 `GET /v1/admin/nodes`。確認 `notes-local-worker` 的 `kind` 是 `worker`、`model_route` 是 `node_direct`、狀態是 `online` 或 `busy`，且 `last_heartbeat_at` 持續更新。`ready_models` 需含 `{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}`。由平台管理者將使用本路由與模型的公司 Agent 分配給 `notes-project`。消費端以獲准的 Project key 呼叫 `GET /v1/targets`，取得目標 ID，再以 `target`、`input`、`idempotency_key` 呼叫 `POST /v1/tasks` 送出任務。再以同一使用者查詢 `GET /v1/tasks/{task_id}` 的 `result_ref`，用 `attempt_id` 和 `request_id` 對照供應商呼叫與 Gateway 稽核。[消費端 API](../../contracts/http-v1.md#消費端) · [直連契約](../../contracts/agent-nodes-v1.md#受管模型呼叫)
 
 ## 停止與重啟
 

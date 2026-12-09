@@ -71,7 +71,7 @@
 
 Task 包含 `task_id`, `project_id`, `workspace_id`, `user_id`, `capability`, `status`, `policy_version`, `created_at`, `updated_at`，以及適用時的 `agent_id`、`reason_code`、`result_ref`、`attempt`。Attempt 包含 `attempt_id`, `node_id`, `lease_version`, `expires_at`。結果參照為宿主定義的識別碼。狀態為 `queued`, `running`, `waiting_input`, `cancelling`, `succeeded`, `failed`, `cancelled`。固定排隊原因包含 `no_eligible_node`, `capacity_exhausted`, `project_concurrency_exhausted`, `model_not_ready`, `model_budget_exhausted`。固定終止／等待原因包含 `cancelled`, `policy_revoked`, `lease_expired`, `execution_failed`, `input_required`。
 
-Task 建立冪等範圍為 Project 與 Key 譜系，續行為 Task。授權有效時，以相同使用者、目標、鍵及 JSON 內容重送會回原 `task_id`，Group 的目標類型與 ID 參與比對。JSON 物件鍵順序無關。等待輸入時已回收原席位，續行會安排新 attempt 並沿用原任務的快照。每次實際執行以 `attempt_id` 與 `lease_version` 辨識。只有原任務使用者可讀結果參照。
+Task 建立冪等範圍為 Workspace、Project、使用者與 Key 譜系，續行為 Task。授權有效時，以相同目標、鍵及 JSON 內容重送會回原 `task_id`，Group 的目標類型與 ID 參與比對。JSON 物件鍵順序無關。等待輸入時已回收原席位，續行會安排新 attempt 並沿用原任務的快照。每次實際執行以 `attempt_id` 與 `lease_version` 辨識。只有原任務使用者可讀結果參照。
 
 ```http
 POST /v1/tasks
@@ -90,7 +90,7 @@ Content-Type: application/json
 
 | 方法與後綴 | 請求 | 成功回應 |
 | --- | --- | --- |
-| POST `/workflow-runs` | `workspace_id`、`workflow_id`、正整數 `workflow_version`、`parent_agent_id`、`summary_agent_id`、`draft_agent_id`、`approver_id`、RFC 3339 `approval_deadline`、非負整數 `model_request_limit`、`idempotency_key` | 201 WorkflowRun，原請求重送回 200 |
+| POST `/workflow-runs` | `workflow_id`、正整數 `workflow_version`、`parent_agent_id`、`summary_agent_id`、`draft_agent_id`、`approver_id`、RFC 3339 `approval_deadline`、非負整數 `model_request_limit`、`idempotency_key` | 201 WorkflowRun，原請求重送回 200 |
 | GET `/workflow-runs/{run_id}` | 同 Project／Workspace 的原使用者 | 200 WorkflowRun |
 | POST `/workflow-runs/{run_id}/steps/1/dispatch` | `workflow_version`、`idempotency_key`、`input`（JSON） | 202 WorkflowRun |
 | POST `/admin/workflow-runs/{run_id}/approval` | `workflow_version`、`approval_version` | 200 WorkflowRun |
@@ -103,7 +103,7 @@ Content-Type: application/json
 
 摘要完成且有結果參照後才開放核准。`approval.version` 綁定摘要完成的租約版本。核准者須為 `approver_id` 指定的具名人員，使用與原使用者可比對的身分 ID，且在該 Project 範圍擁有動作 `workflow.approve`。核准本身不會建立子任務。準備、核准與尚未領件的工作在 `approval_deadline` 到期後停止。有效範圍內，過期回 409 `workflow_expired`，生效版本不符回 409 `version_conflict`，跳步或終止後的新派工回 409 `invalid_state`。
 
-建立冪等範圍為 Project／原使用者。派工冪等範圍為 run。同鍵同內容重送回同一 run 與子任務 ID，並反映當前狀態。同鍵異內容或跨步重用回 409 `idempotency_conflict`。同版本的核准重送回目前狀態。父任務取消時，排隊子任務直接取消，執行中子任務沿用任務取消與回收。
+建立冪等範圍為 Workspace、Project、原使用者與 Key 譜系，範圍由 Key 決定，body 帶 `workspace_id` 回 400 `invalid_request`。派工冪等範圍為 run。同鍵同內容重送回同一 run 與子任務 ID，並反映當前狀態。同鍵異內容或跨步重用回 409 `idempotency_conflict`。同版本的核准重送回目前狀態。父任務取消時，排隊子任務直接取消，執行中子任務沿用任務取消與回收。
 
 宿主流程回報使用原使用者憑證。`event_id` 為宿主的 run 內冪等識別碼，可在取消、逾期或重啟後重送。草稿租約核發後即顯示 `pending_host`。宿主無法確認時回報 `unknown`，持久確認已寫入後回報 `applied`，確認未寫入且後續無法再寫入時回報 `not_applied`。兩種確認結果為終態。相同回報可重送，異內容重用 `event_id` 回 409 `idempotency_conflict`。回報更新對帳狀態，執行狀態與核准維持各自的生命週期。宿主記錄證據並負責對帳；HTTP 回報僅接受表列中繼資料。
 
@@ -536,7 +536,7 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 
 ### 企業任務診斷與稽核
 
-所有路徑以 `/v1/admin` 開頭。使用當次驗證的角色與授權範圍。指定 Workspace 時同時提供 `project_id` 與 `workspace_id`，兩者一起識別 Workspace。清單按當前授權在資料庫篩選後才分頁。動作不允許回 403 `forbidden`，超出授權範圍或明細查無資料回 404 `not_found`。
+所有路徑以 `/v1/admin` 開頭。使用當次驗證的角色與授權範圍。`workspace_id` 可單獨指定，查詢該 Workspace 內全部 Project；Project 只在 Workspace 內唯一，要精確指定一個 Project 請同時提供 `workspace_id` 與 `project_id`（只給 `project_id` 時，會比對授權範圍內所有同名 Project）。清單按當前授權在資料庫篩選後才分頁。動作不允許回 403 `forbidden`，超出授權範圍或明細查無資料回 404 `not_found`。
 
 | 方法與後綴 | 參數 | 成功回應 |
 | --- | --- | --- |
@@ -596,7 +596,7 @@ Checkpoint 固定建立時的作用範圍與結構化查詢，從仍在外送保
 | 方法與後綴 | 參數或用途 | 200 回應 |
 | --- | --- | --- |
 | GET `/costs` | 選用 `project_id`、`workspace_id`、`task_id`、`agent_id`、`currency`、`source`、`at_basis`、`from`（含）、`before`（不含）、`limit`（預設 50，上限 200）、`offset` | `{entries,totals,budgets,from,before,next_offset?}` |
-| POST `/providers/{provider_id}/models/{model_id}/prices` | 新增不可變的價目版本。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
+| PUT `/providers/{provider_id}/models/{model_id}/prices` | 需要 `model.price.write`。登錄不可變的價目版本，相同版本與內容可重送。選用 `route_key` 指定核准的備援目標 | 已登錄的價目 |
 | PUT `P/cost-budgets/{currency}` | `{period,mode,warning_micros,limit_micros}` | 當前週期及門檻設定 |
 | POST `P/cost-reconciliations` | `{attempt_id,request_id,route_attempt,route_key,status,usage?}` | `{status,ledger_state,reason_code}` |
 

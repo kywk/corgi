@@ -10,7 +10,7 @@
 | --- | --- |
 | GET／PUT 平台資源下的 policy/draft | 平台管理；整份候選設定以預期草稿版本更新。GET policy 讀取已發布版。 |
 | POST policy/draft/preflight、approve、reject；POST policy/publish | 重用現行發布角色與雙人覆核機制，批准綁定草稿、影響摘要與基準版本。發布變更權限或執行要求需具名平台管理者，批准者與作者不同。 |
-| GET /v1/admin/projects/{project_id}/effective-agent-resources | 依 Project 授權分頁；傳回可見名稱、用途、政策、固定版本、Project 選擇、生效原因與可行操作。條件式資源標示適用對象。 |
+| GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/effective-agent-resources | 依 Project 授權分頁；傳回可見名稱、用途、政策、固定版本、Project 選擇、生效原因與可行操作。條件式資源標示適用對象。 |
 | PUT 同集合下的 {resource_id}/selection | Project 管理者或有權平台管理者；提交 selection、expected_policy_revision、expected_selection_version、reason，沿用 Project 授權。 |
 | POST policy/emergency-disable | 具名平台管理者可立即封鎖，提交 Project 範圍、原因與操作鍵，記錄稽核並可查逐目標進度；恢復須發布經覆核的新政策。 |
 

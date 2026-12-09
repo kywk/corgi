@@ -129,8 +129,24 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 | 允許命中 | 原因 |
 | --- | --- |
-| `runtime/mcp_http.go` 的 MCP 協定版本常數 | 外部 MCP 伺服器互通（規格 D9） |
-| 已完成需求目錄中的歷史紀錄 | 歷史文件，不描述現行行為 |
+| `runtime/mcp_http.go`、`cmd/worker-mcp/domain_mcp.go`、`stdio.go`、MCP 相關測試的 `legacy` 識別字 | MCP 協定版本協商（規格 D9），指舊版協定修訂，非本產品相容層 |
+| `internal/modelmeter/chat.go`、`internal/gateway/key_idle.go` 註解、測試內的 `legacy` 變數或字串 | 中性命名（例如 Chat Completions 舊參數 `max_tokens`、通知「不回補」），非相容行為 |
+| `a2a_postgres_test.go`（`/workbench/targets` 回 404）、`single-track.test.tsx`、`enterprise_costs_postgres_test.go`（`legacy_model` 被拒）、`contracts/openapi_test.go`（禁用字首與 `x-corgi-planned` 斷言） | 斷言舊形式不存在的測試 |
+| `docs/requirements/{admin-workbench,agent-resource-policy,outbound-sessions}` 的驗收與證據紀錄、`docs/tracking/` | 歷史紀錄，不描述現行行為 |
+| `examples/stem-demo/site/vendor/markdown-it.min.js` | 第三方壓縮檔 |
+| `ui/admin/src/keys.tsx` 的 `canBackfillNonProd` | 命名殘留：實際是「有權核准者可選 non_prod」，不含回填行為。已列入 pm-report，建議改名為 `canChooseNonProd` |
+
+### 檢查結果（16，2026-12-10）
+
+- `internal/gateway/migrations` 不存在；`db/migrations` 只有 `V1__baseline.sql`。
+- 上列 `rg` 的命中全部落在允許清單內；活文件（`README.md`、`contracts/`、`deploy/`、`docs/guides/`、`docs/handoff/`、`docs/architecture/`、需求 spec／interfaces）無命中。
+- 同步另查舊路徑 `/v1/admin/projects`、`/v1/admin/workbench`、`/v1/agents`：活文件、測試資料（`internal/gateway/testdata`）與範例已無引用。`ui/scripts/*.py` 的 `#projects/.../agents?workspace_id=` 是管理台前端網址片段，非 API 路徑，交驗收 worker 隨 smoke 一併確認。
+
+### 已知限制（契約與驗收皆註明）
+
+- 外部 Worker Pool 只宣告模型名稱：同一 Project 兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。合併後另開票讓宣告帶 `provider_id`（已寫入 `contracts/agent-nodes-v1.md`）。
+- 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`；Group 換 Agent 需執行端回報。
+- GA12、GA13 以 SQL 調整 API 核發 Key 的建立時間（測試限制；產品不提供時間注入）。
 
 ## 驗收案例
 

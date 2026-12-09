@@ -6,7 +6,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 base, endpoint, fixture_key = sys.argv[1:]
-path = f"{base}v1/admin/workbench/rudy/gateway"
+path = f"{base}v1/admin/rudy/gateway"
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(

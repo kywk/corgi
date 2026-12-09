@@ -6,8 +6,7 @@ Gateway 位於內網並持久化任務、派工政策、席位、租約和結果
 
 宿主使用 Project key、可信使用者身分及 Workspace 向 Gateway 查詢獲配的公司 Agent。agent_id 代表業務服務，可由不同節點承接。平台設定能力、模型、計價、工具及 Harness／Skill，再將 Agent 分配給 Workspace。專案管理者僅能在獲授權的分配上調整領域指示與 Skill 子集。
 
-Gateway 接受任務時保存有效設定快照，依能力、路由、模型、工具與資源池政策選擇節點。固定費率以成功任務為計費單位；受管模型呼叫額度繼續由執行路徑逐次記錄。[公司 Agent 規格](../requirements/company-agents/spec.md) · [宿主切換指南](../company-agent-cutover.md)
-
+Gateway 接受任務時保存有效設定快照，依能力、路由、模型、工具與資源池政策選擇節點。固定費率以成功任務為計費單位；受管模型呼叫額度繼續由執行路徑逐次記錄。[公司 Agent 規格](../requirements/company-agents/spec.md)
 ## 節點模型出口
 
 | 模型路由 | 發出模型請求的位置 | 憑證持有者 | 適用環境 |

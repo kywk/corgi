@@ -199,7 +199,7 @@ Gateway 核對：群組存在、該群組還有名額、該 `worker_slot` 沒有
 
 ## 常駐服務
 
-`cmd/worker-mcp` 新增兩個子命令，常駐模式為預設部署方式（D4）。舊的無子命令模式保留單件工作階段行為，用於相容與除錯（OS-11）。
+`cmd/worker-mcp` 新增兩個子命令，常駐模式為預設部署方式（D4）。無子命令模式為單件工作階段，用於除錯。
 
 | 子命令 | 執行者 | 行為 |
 | --- | --- | --- |
@@ -263,7 +263,7 @@ Gateway 核對：群組存在、該群組還有名額、該 `worker_slot` 沒有
 
 ### Provider 設定
 
-`PUT /v1/admin/workbench/providers/{provider_id}` 對 `kind: "mcp_manager"` 新增 `connection_mode`。
+`PUT /v1/admin/providers/{provider_id}` 對 `kind: "mcp_manager"` 新增 `connection_mode`。
 
 | 值 | 行為 |
 | --- | --- |
@@ -272,9 +272,9 @@ Gateway 核對：群組存在、該群組還有名額、該 `worker_slot` 沒有
 
 | 方法與路徑 | 動作 | 說明 |
 | --- | --- | --- |
-| `POST /v1/admin/workbench/providers/{provider_id}/credentials` | `provider.settings.write` | 核發 token，只在此回應出現一次。請求可帶 `credential_type`，本版只接受 `bearer`；`mtls` 為保留值，回 `400 invalid_request`（D7）。 |
-| `POST /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate` | `provider.settings.write` | 核發新 token，舊 token 保留到設定的重疊期限。 |
-| `DELETE /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}` | `provider.settings.write` | 撤銷。使用中的 session 收到 `4001` 或 `401`。 |
+| `POST /v1/admin/providers/{provider_id}/credentials` | `provider.settings.write` | 核發 token，只在此回應出現一次。請求可帶 `credential_type`，本版只接受 `bearer`；`mtls` 為保留值，回 `400 invalid_request`（D7）。 |
+| `POST /v1/admin/providers/{provider_id}/credentials/{credential_id}/rotate` | `provider.settings.write` | 核發新 token，舊 token 保留到設定的重疊期限。 |
+| `DELETE /v1/admin/providers/{provider_id}/credentials/{credential_id}` | `provider.settings.write` | 撤銷。使用中的 session 收到 `4001` 或 `401`。 |
 
 Provider 回應新增 `connection_mode`、`connection_state`（`connected`、`disconnected`）、`transport`、`last_seen_at`、`session_epoch`。
 
@@ -366,8 +366,8 @@ queued ──提供──▶ offered ──accept──▶ accepted ──result
 | `gateway_worker_pool_slots` | gauge | `node_id`、`pool_id`、`state`（`capacity`、`busy`） |
 | `gateway_model_provider_calls_total` | counter | `status` |
 
-## 版本與相容
+## 傳輸與身分
 
-- 客戶端以 `POST /sessions` 是否回 `404`（路由不存在）判斷 Gateway 是否支援。不支援時退回既有 `/heartbeat` 與輪詢，記錄一次警告。
-- Gateway 繼續完整支援 `/heartbeat`、`/claim`、同步 `/model` 與 `inbound` 推論供應服務。新舊方式可在同一節點的不同程序之間切換，但同時只能有一個程序持有該節點憑證（沿用[節點契約](../../../contracts/agent-nodes-v1.md#角色與模型路由)）。
+- 節點只以 session 連線：`POST /sessions` 開啟後，優先 WebSocket；被拒時改用長輪詢。沒有 HTTP `/heartbeat`，也沒有退回其他協定。
+- Gateway 支援 `/claim`、同步 `/model` 與 `inbound` 推論供應服務。同一時間只能有一個程序持有該節點憑證（沿用[節點契約](../../../contracts/agent-nodes-v1.md#角色與模型路由)）。
 - 推論供應服務沒有安裝 `websockets` 套件時只用長輪詢，功能相同。
