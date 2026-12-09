@@ -9,13 +9,12 @@ import (
 
 func TestPostgresAgentLifecycle(t *testing.T) {
 	const owner, purpose = "actor-oidc-fixture-owner", "整理測試筆記"
-	const editor, admin, auditor, redacted, scoped = "lifecycle-editor", "catalog-admin", "audit-reader", "audit-metadata", "scoped-admin"
+	const editor, admin, auditor, scoped = "lifecycle-editor", "catalog-admin", "audit-reader", "scoped-admin"
 	host := releaseTestAdmin(map[string][]RoleAssignment{
-		editor:   {{Role: workbenchSuperadmin}},
-		admin:    {{Role: workbenchSuperadmin}},
-		auditor:  {{Role: workbenchSuperadmin}},
-		redacted: {{Role: workbenchAudit, Permissions: []string{PermissionAuditExport}}},
-		scoped:   {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "fixture-scope"}}},
+		editor:  {{Role: workbenchSuperadmin}},
+		admin:   {{Role: workbenchSuperadmin}},
+		auditor: {{Role: workbenchAudit, Permissions: []string{PermissionAuditExport}}},
+		scoped:  {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "fixture-scope"}}},
 	})
 	f := newPostgresFixture(t).withReleaseAdmin(host)
 	db := f.releaseDB()
@@ -108,12 +107,11 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 		check(got.Lifecycle, owner, purpose)
 	}
 	version := unpack[ReleaseRevision](t, f.releaseWant(200, "GET", path+"/revisions/2", auditor, nil))
-	_, lifecycle = projectLifecycleSettings(version.Settings, true)
-	check(lifecycle, owner, purpose)
-	if version.Settings == nil || len(version.Preflight.Changes) != 2 {
-		t.Fatal("authorized reader did not receive lifecycle settings and differences")
+	check(version.Lifecycle, owner, purpose)
+	if version.Settings != nil || len(version.Preflight.Changes) != 2 {
+		t.Fatal("auditor must receive the granted lifecycle fields and differences")
 	}
-	assertRedacted(f.releaseWant(200, "GET", path+"/revisions", redacted, nil))
+	assertRedacted(f.releaseWant(200, "GET", path+"/revisions", admin, nil))
 	assertRedacted(f.releaseWant(200, "GET", path+"/revisions/2", admin, nil))
 	change(403, admin, stale, map[string]any{"base_revision": 2})
 	f.releaseWant(409, "DELETE", path, admin, nil)
@@ -143,7 +141,7 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 		t.Fatal("historical values must be restored as a new revision")
 	}
 	check(readAgent(editor).Lifecycle, owner, purpose)
-	assertRedacted(f.releaseWant(200, "GET", "/admin/audit/events?q="+testAgent, redacted, nil))
+	assertRedacted(f.releaseWant(200, "GET", "/admin/audit/events?q="+testAgent, admin, nil))
 	assertRedacted(f.releaseWant(200, "GET", "/admin/audit", admin, nil))
 	page := unpack[auditEventPage](t, f.releaseWant(200, "GET", "/admin/audit/events?action=revision.rollback&q="+testAgent, auditor, nil))
 	if len(page.Events) != 1 {
@@ -163,7 +161,7 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	checkpoint := unpack[auditCheckpoint](t, f.releaseWant(201, "POST", "/admin/audit/exports", auditor,
 		map[string]any{"scope": Scope{}, "query": map[string]string{"action": "revision.rollback"}}))
 	export := "/admin/audit/exports/" + checkpoint.ID
-	assertRedacted(f.releaseWant(200, "GET", export, redacted, nil))
+	checkFault(t, f.releaseWant(403, "GET", export, admin, nil), "forbidden")
 	delivered := unpack[auditDelivery](t, f.releaseWant(200, "GET", export, auditor, nil))
 	if len(delivered.Events) != 1 || delivered.Events[0].LifecycleChange == nil {
 		t.Fatal("authorized audit export omitted lifecycle data")

@@ -116,6 +116,10 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 		updated.Agent.providerModel() != a.providerModel() {
 		t.Fatalf("unexpected delegated configuration: %+v", updated)
 	}
+	preview := map[string]int64{"agent_revision": updated.Agent.Revision, "assignment_revision": updated.Revision}
+	f.want(200, "POST", assignmentPath+"/agent-resources/preview", projectAdmin, "", preview)
+	checkFault(t, f.want(404, "POST", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID+"/agent-resources/preview",
+		projectAdmin, "", preview), "not_found")
 
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"skills": []string{"summarize"}})
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"skills": a.Skills})

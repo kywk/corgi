@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,7 @@ func releaseTestAdmin(grants map[string][]RoleAssignment) AdminConfig {
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-Test-Release-Actor")
 		if roles := grants[id]; roles != nil {
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: roles}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: slices.Clone(roles)}, nil
 		}
 		return AdminIdentity{}, nil
 	}}

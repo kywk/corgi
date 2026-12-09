@@ -163,6 +163,8 @@ func previewAgentResources(op *operation) (reply, error) {
 		next, previous = active, &active
 	} else if !errors.Is(err, errNotFound) {
 		return reply{}, err
+	} else if *input.AssignmentRevision > 0 {
+		return reply{}, errNotFound
 	}
 	if next.Revision != *input.AssignmentRevision {
 		return reply{}, errVersion

@@ -115,6 +115,9 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 		VALUES ($1,$2,'{"kind":"human","id":"fixture"}','fixture incident',clock_timestamp())`, incident, pack.ResourceID)
 	releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_emergency_blocks (operation_id,resource_id,workspace_id,project_id)
 		VALUES ($1,$2,$3,$4)`, incident, pack.ResourceID, scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_emergency_targets
+		(disable_id,workspace_id,project_id,task_id,state,updated_at)
+		VALUES ($1,$2,$3,$4,'claim_blocked',clock_timestamp())`, incident, scope.WorkspaceID, scope.ProjectID, pinnedTask)
 	checkFault(t, f.releaseWant(409, "POST", draftPath+"/publish", policyTestAuthor, releaseExpected(1)), "version_conflict")
 	blocked := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", draftPath+"/preflight", policyTestAuthor, releaseExpected(1)))
 	if !blocked.Blocked || blocked.DraftVersion != 2 || len(blocked.TargetChecks) != 2 ||
@@ -149,6 +152,15 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	f.releaseWant(200, "POST", draftPath+"/approve", policyTestReviewer, releaseExpected(recovered.DraftVersion))
+	current := unpack[ReleaseRevision](t, f.releaseWant(200, "POST", draftPath+"/publish", policyTestAuthor,
+		releaseExpected(recovered.DraftVersion)))
+	restored := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/revisions/1/restore", policyTestAuthor,
+		map[string]any{"base_revision": current.Revision, "change_reason_code": "restore_publication"}))
+	published := pw07Publish(t, f, restored, path, policyTestAuthor, policyTestReviewer)
+	if published.Target.Scope != scope || published.Revision != current.Revision+1 || published.RestoredFromRevision != 1 {
+		t.Fatalf("restore did not publish a new revision in the same Project: %+v", published)
+	}
 	releaseExec(t, db, `INSERT INTO gateway_agent_resource_revocations (resource_id,revision,revocation)
 		VALUES ($1,$2,'{}')`, pack.ResourceID, pack.Revision)
 	checkFault(t, f.releaseWant(409, "POST", path+"/effective-resources", policyTestAuthor, groupRequest), "resource_revoked")
@@ -162,7 +174,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	pin.Resources.Skills = []workbenchResourceMount{{Ref: &foreign}}
 	settings.Agents[agentID] = pin
 	foreignDraft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor,
-		releaseBody(1, "outside_scope", settings)))
+		releaseBody(published.Revision, "outside_scope", settings)))
 	foreignCheck := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", path+"/drafts/"+foreignDraft.DraftID+"/preflight", policyTestAuthor, releaseExpected(1)))
 	if !foreignCheck.Blocked || len(foreignCheck.TargetChecks) != 2 || foreignCheck.TargetChecks[0].ReasonCode != "not_found" ||
 		foreignCheck.TargetChecks[1].ReasonCode != "not_found" {
