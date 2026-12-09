@@ -230,7 +230,7 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 		}
 		var price *modelPrice
 		if blocker == "" && (hardCost || run.Fault == "response_timeout") {
-			price, err = op.workbenchRehearsalPrice(project.WorkspaceID, project.ID, step.Snapshot, hardCost)
+			price, err = op.workbenchRehearsalPrice(project.WorkspaceID, project.ID, candidate.Model, candidate.Snapshot.ModelRoute, hardCost)
 			switch {
 			case errors.Is(err, errCostRoute), errors.Is(err, errCostBudget):
 				blocker = err.Error()
@@ -292,12 +292,18 @@ func rehearsalSnapshot(candidate workbenchCandidate) *workbenchRehearsalSnapshot
 	return view
 }
 
-func (op *operation) workbenchRehearsalPrice(workspaceID, projectID string, s *workbenchRehearsalSnapshot, hard bool) (*modelPrice, error) {
-	price, err := op.modelPrice(s.ProviderID, s.ModelID, s.Version, routeGateway, primaryModelRoute)
+func (op *operation) workbenchRehearsalPrice(workspaceID, projectID string, model workbenchDispatchModel, route string, hard bool) (*modelPrice, error) {
+	if route == routeExternal {
+		if hard {
+			return nil, errCostRoute
+		}
+		return nil, nil
+	}
+	price, err := op.modelPrice(model.ProviderID, model.ModelID, model.Version, route, primaryModelRoute)
 	if err != nil || !hard {
 		return price, err
 	}
-	budget, err := op.costPriceUsable(workspaceID, projectID, s.ProviderID, s.ModelID, s.Version, routeGateway, primaryModelRoute, price, hard)
+	budget, err := op.costPriceUsable(workspaceID, projectID, model.ProviderID, model.ModelID, model.Version, route, primaryModelRoute, price, hard)
 	if err != nil {
 		return nil, err
 	}

@@ -464,7 +464,7 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
-		AND ((d.task_id IS NOT NULL AND $4='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
+		AND (d.target_type='group' OR (t.capability=ANY($2)
 			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)
 			AND ($4<>'external' OR t.agent_snapshot->>'model_id'=ANY($3)))))`,
 		n.ID, pq.Array(n.Capabilities), pq.Array(n.freeWorkerModels()), n.ModelRoute).Scan(&found)

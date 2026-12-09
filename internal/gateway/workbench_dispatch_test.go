@@ -97,11 +97,11 @@ func (s pw06CandidateSource) resolve(_ *operation, _ Scope, target WorkbenchTask
 		Snapshot: CompanyAgentSnapshot{AgentID: member, ProviderID: member, ModelID: "fixture", ModelRequests: 1, ModelRoute: routeGateway}}, nil
 }
 
-func (s pw06CandidateSource) binding(_ *operation, _ Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
-	if s.revoked == ref.ProviderID {
+func (s pw06CandidateSource) binding(_ *operation, _ Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
+	if s.revoked == snapshot.ProviderID {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: 1}, nil
+	return workbenchDispatchModel{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID, Version: 1}, nil
 }
 
 func TestPW06SelectAuthorizedCandidate(t *testing.T) {

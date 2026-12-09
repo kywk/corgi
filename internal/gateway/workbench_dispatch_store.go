@@ -87,8 +87,11 @@ func (op *operation) projectWorkbenchCandidate(taskID string, c workbenchCandida
 	}
 	_, err = op.exec(`UPDATE gateway_tasks SET agent_id=$2,capability=$3,tools=$4,model_id=$5,model_requests=$6,
 		policy_version=$7,agent_snapshot=$8,updated_at=$9,queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`,
-		taskID, s.AgentID, s.Capability, pq.Array(s.Tools), s.ModelID, s.ModelRequests, s.PolicyVersion, raw, op.now)
-	return err
+		taskID, s.AgentID, s.Capability, pq.Array(s.Tools), s.managedModelID(), s.ModelRequests, s.PolicyVersion, raw, op.now)
+	if err != nil {
+		return err
+	}
+	return op.notifyQueuedTask(c.scope.ProjectID, c.scope.WorkspaceID, s.Capability, s.ModelRoute)
 }
 
 func (op *operation) recordWorkbenchAttempt(t taskState, attemptID string, modelVersion int64) error {
@@ -132,7 +135,7 @@ func (op *operation) loadWorkbenchAttemptSnapshot(a attemptState, t *taskState) 
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return err
 	}
-	t.AgentID, t.Capability, t.ModelID, t.PolicyVersion = s.AgentID, s.Capability, s.ModelID, s.PolicyVersion
+	t.AgentID, t.Capability, t.ModelID, t.PolicyVersion = s.AgentID, s.Capability, s.managedModelID(), s.PolicyVersion
 	t.Tools, t.ModelRequests, t.AttemptModelRoute = s.Tools, s.ModelRequests, a.ModelRoute
 	t.attemptModelVersion = a.ModelVersion
 	t.attemptResourceManifestSHA256 = a.resourceManifestSHA256

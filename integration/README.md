@@ -14,9 +14,9 @@ go test -count=1 -p 1 ./integration/...
 | `run.sh` 參數 | 驗收內容 |
 | --- | --- |
 | `workbench` | 建 Workspace 和 Project、授權 Provider、分配 Agent、雙人覆核發布、發 Key。核對目標探索、送件、領件、完成、成本及稽核，並驗證同 Workspace 的另一個 Project 不能讀取或送件。 |
-| `A2` | 真實 `cmd/node` 使用 Provider 的直連模型，驗證 Project 就緒隔離、Provider 中斷、帳務收據和節點替換。 |
-| `A4` | 真實 `worker-mcp` 透過 stdio 報到、領件、載入 Agent 資源、消費工具授權及提交結果。驗證回應遺失、費率快照、取消、租約到期和未回收席位。 |
-| `manager-pools` | 使用契約 fixture 的固定 Provider／Model 及兩個 Worker pool，驗證只將任務交給對應模型的名額。 |
+| `A2` | 透過 `/v1/targets` 探索直連 Agent 並以 `/v1/tasks` 送件。真實 `cmd/node` 驗證 Project 就緒隔離、Provider 中斷、帳務收據和節點替換。 |
+| `A4` | 探索外部 Agent 並以消費端調度送件。真實 `worker-mcp` 透過 stdio 驗證領件、Agent 資源、工具授權、結果提交、回應遺失、費率快照、取消、租約到期和未回收席位。 |
+| `manager-pools` | 探索外部 Agent 並以消費端調度送件，驗證固定 Provider／Model 只交給兩個 Worker pool 中對應模型的名額。 |
 | `governance` | Key 核發審核、到期、撤銷、暫停／恢復、外洩、交接、定期複核、閒置通知、事件投遞／重送、費用譜系、成本警示及雙實例流量限制。 |
 | `all` | 執行上述案例。沒有管理台和瀏覽器設定時，Go 會列出略過的瀏覽器案例。 |
 

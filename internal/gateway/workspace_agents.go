@@ -318,24 +318,12 @@ func (a CompanyAgent) allowedBy(policy Policy) bool {
 }
 
 func (a CompanyAgent) modelReady(model schedulingModel) bool {
-	if a.ModelRoute == routeExternal {
-		return model.enabled && model.credential
-	}
 	return model.readyOn(a.ModelRoute)
 }
 
 func (op *operation) requireAgentModel(workspaceID string, agent CompanyAgent) error {
-	model, err := op.schedulingProviderModel(workspaceID, agent.providerModel())
-	if missing(err) == errNotFound {
-		return errPolicy
-	}
-	if err != nil {
-		return err
-	}
-	if !agent.modelReady(model) {
-		return errPolicy
-	}
-	return nil
+	_, err := op.readyProviderModel(workspaceID, agent.providerModel(), agent.ModelRoute)
+	return err
 }
 
 func (op *operation) projectSchedulingModels(p Project) (map[ProviderModelRef]schedulingModel, error) {

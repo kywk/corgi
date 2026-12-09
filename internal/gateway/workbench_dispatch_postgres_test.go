@@ -67,12 +67,12 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 		Snapshot: snapshot, scope: scope}, err
 }
 
-func (s *pw06TestPublications) binding(op *operation, scope Scope, model ProviderModelRef) (workbenchDispatchModel, error) {
+func (s *pw06TestPublications) binding(op *operation, scope Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
 	primary := s.fixture.Bindings[s.fixture.Publication.DirectIDs[0]]
-	if scope != s.fixture.Scope || model.ProviderID == primary.Provider && s.revoked.Load() {
+	if scope != s.fixture.Scope || snapshot.ProviderID == primary.Provider && s.revoked.Load() {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return (workbenchDispatchOwners{}).binding(op, scope, model)
+	return (workbenchDispatchOwners{}).binding(op, scope, snapshot)
 }
 
 func pw06Start(f fixture, publications workbenchDispatchSource) fixture {

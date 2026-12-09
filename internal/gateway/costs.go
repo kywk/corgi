@@ -152,7 +152,7 @@ const costEntries = `
 	JOIN gateway_model_ledger l ON l.attempt_id=a.id AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id
 	UNION ALL
 	SELECT 'external',COALESCE(a.claimed_at,t.created_at),CASE WHEN a.claimed_at IS NULL THEN 'task_created' ELSE 'attempt_claimed' END,
-		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,'',NULL,'',a.model_route,'','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
+		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,'',NULL,'',a.model_route,'','',NULLIF(a.model_version,0),NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
 		'unknown','unknown','external_usage_unobservable',NULL,NULL,NULL,NULL,NULL,NULL,a.key_id,a.key_lineage_id
 	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id WHERE a.model_route='external'
 )`
