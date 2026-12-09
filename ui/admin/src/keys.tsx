@@ -6,6 +6,7 @@ import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, P
 import { canReadGovernanceSettings } from './governance-settings';
 import { KeyCostAlertDialog } from './key-cost-alerts';
 import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLifecycleFilter } from './key-lifecycle';
+import { KeyRateLimitForm } from './key-rate-limit';
 import { keyRequestsHref } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
 
@@ -25,6 +26,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
   const [issuing, setIssuing] = useState(false);
   const [editTarget, setEditTarget] = useState<KeyEntry>();
+  const [limitTarget, setLimitTarget] = useState<KeyEntry>();
   const [metadataFilter, setMetadataFilter] = useState('');
   const [lifecycleFilter, setLifecycleFilter] = useState<KeyLifecycleFilter>('');
   const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
@@ -34,7 +36,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const [issued, setIssued] = useState<IssuedKey>();
   const [message, setMessage] = useState('');
   const { busy, error, reset, run } = useAdminAction();
-  const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget || resource.loading || resource.error);
+  const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget || limitTarget || resource.loading || resource.error);
   const canReadIdlePolicy = session ? canReadGovernanceSettings(session) : platformAdmin;
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
   const loadingIdlePolicy = settings.loading && !settings.data;
@@ -107,6 +109,13 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           setEditTarget(undefined);
           resource.reload();
         }} /> : null}
+      {limitTarget ? <KeyRateLimitForm key={limitTarget.id} entry={limitTarget} ceiling={project.limits}
+        onCancel={() => setLimitTarget(undefined)} onSave={async limits => {
+          const updated = await client.updateKeyMetadata(projectId, limitTarget.id, limits);
+          resource.replace((resource.data ?? []).map(key => key.id === updated.id ? updated : key));
+          setMessage(`已更新「${updated.name}」的流量限制。`);
+          setLimitTarget(undefined);
+        }} /> : null}
       {rotationTarget ? <KeyRotationDialog key={rotationTarget.id} target={rotationTarget}
         onRotate={days => client.rotateKey(projectId, rotationTarget.id, days)}
         onRotated={result => {
@@ -175,6 +184,10 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
             {key.revoke_after && !key.revoked_at ? <div><dt>預定撤銷</dt><dd><DateTime value={key.revoke_after} utc /></dd></div> : null}
           </dl></td>
           <td role="cell"><StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{keyStatuses[status]}</StatusBadge>
+            {key.role === 'project' ? <dl className="admin-key-dates">
+              <div><dt>每秒請求數上限</dt><dd>{key.rate_limit_rps || '不限'}</dd></div>
+              <div><dt>並行上限</dt><dd>{key.max_concurrency || '不限'}</dd></div>
+            </dl> : null}
             {key.suspended_reason ? <dl className="admin-key-dates admin-key-metadata">
               <div><dt>暫停原因</dt><dd>{key.suspended_reason}</dd></div>
             </dl> : null}
@@ -195,6 +208,12 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
               setEditTarget(key);
               setMessage('');
             }}>編輯中繼資料</Button> : null}
+            {canManage && key.role === 'project' ? <Button compact disabled={locked} aria-label={`設定 ${key.name} 的流量限制`}
+              onClick={event => {
+                returnFocus.current = event.currentTarget;
+                setLimitTarget(key);
+                setMessage('');
+              }}>流量限制</Button> : null}
             {canManage && !key.revoke_after && key.metadata_complete ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               setRotationTarget(key);
