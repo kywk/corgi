@@ -83,7 +83,12 @@
       "operation_id": "issueApprovedProjectKey",
       "ticket": "09",
       "action": "requester",
-      "success_status": 201
+      "success_status": 201,
+      "security": [
+        { "PlatformAdminBearer": [] },
+        { "AdminSessionCookie": [] },
+        { "ProjectAdminBearer": [] }
+      ]
     },
     {
       "route": "GET /v1/admin/key-reviews",
@@ -328,6 +333,15 @@
     },
     {
       "case": "not-requester",
+      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "status": 404,
+      "error": {
+        "code": "not_found",
+        "message": "Resource not found"
+      }
+    },
+    {
+      "case": "other-project-admin-credential",
       "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
       "status": 404,
       "error": {

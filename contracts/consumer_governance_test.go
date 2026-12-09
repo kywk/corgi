@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"hash/crc32"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -23,6 +24,7 @@ type governanceOperation struct {
 	Contract  string                        `json:"x-corgi-contract"`
 	Ticket    string                        `json:"x-corgi-ticket"`
 	Action    string                        `json:"x-corgi-action"`
+	Security  []map[string][]string         `json:"security"`
 	Responses map[string]policyWireResponse `json:"responses"`
 }
 
@@ -100,6 +102,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 			Ticket        string
 			Action        string
 			SuccessStatus int `json:"success_status"`
+			Security      []map[string][]string
 		}
 		Errors []struct {
 			Case, Route string
@@ -137,6 +140,9 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 		if _, ok := op.Responses[strconv.Itoa(endpoint.SuccessStatus)]; !ok {
 			t.Errorf("%s omits success status %d", endpoint.Route, endpoint.SuccessStatus)
+		}
+		if endpoint.Security != nil && !reflect.DeepEqual(op.Security, endpoint.Security) {
+			t.Errorf("%s differs from its fixture authentication methods", endpoint.Route)
 		}
 	}
 	for path, item := range spec.Planned {

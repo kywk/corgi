@@ -80,6 +80,7 @@ func (g *Gateway) projectRoutes() {
 	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateGovernedKey, keyAccess)
 	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey, keyAccess)
 	g.keySuspensionRoutes()
+	g.keyRequestRoutes()
 	g.keyLeakRoutes()
 	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels, workbenchProjectRoute(workbenchProviderRead, RoleProjectAdmin, workbenchSettingsRead))
 	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)

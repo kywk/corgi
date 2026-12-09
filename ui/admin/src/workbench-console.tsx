@@ -13,6 +13,8 @@ import { gatewayEnterprise, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
 import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
 import { KeyLeakReportPage } from './key-leak-report';
+import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
+import { KeyRequestsPage } from './key-requests';
 import { canReadGovernanceSettings, canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
 import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
@@ -71,6 +73,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
         return canManageEventSubscriptions(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'key-leak-report':
         return canReportKeyLeak(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
+      case 'key-requests': return canOpenKeyRequests(session) && (!current || !target.workspace_id);
       case 'governance-settings':
         return canReadGovernanceSettings(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
@@ -97,6 +100,11 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   }
 
   function href(page: AdminPage, target: WorkbenchScope = scope) {
+    if (page === 'key-requests') {
+      const legacy = legacyScopeForProject(session, target);
+      const project = route.page === 'projects' ? route.id : route.scope.project_id;
+      return keyRequestsHref(legacy ?? (project ? { project_id: project, workspace_id: route.scope.workspace_id } : {}));
+    }
     if (page === 'rudy' || page === 'event-subscriptions' || page === 'key-leak-report' || page === 'governance-settings') return adminHref(page);
     if (page === 'projects') {
       const legacy = legacyScopeForProject(session, target);
@@ -240,6 +248,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
     : globalAdministrator || hasGrant(session.grants, ['platform_admin', 'project_admin'], legacy);
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
+    case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
     case 'governance-settings': return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
     case 'event-subscriptions':
       return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />

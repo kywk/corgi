@@ -191,6 +191,26 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 瀏覽器案例沿用 GA10 的 Playwright Chromium 設定。
 
+### 正式環境 Key 申請與審核（GA8）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Gateway 案例涵蓋分級核發、雙人審核、Workspace 作用域、並行領取、兩段期限與遷移 055 重跑。整合案例將[申請範例](../examples/embedded/prod-key-request.json)送到兩個共用資料庫的 Gateway，用本機接收端驗證待審與審核結果事件的簽章和 v1 信封。
+
+GA8 也重播 Project 管理憑證送件後由原有效憑證領取的流程，驗證同 Project 的另一支管理憑證回 404、暫停中的原憑證回 401，以及原憑證重複領取回 409。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresKeyRequest'
+go test -race -count=1 -v ./integration -run '^TestGA8KeyRequestDelivery$'
+```
+
+先依 GA6 建置管理台並備妥 Playwright Chromium。瀏覽器案例使用兩個管理身分，在 390px 以鍵盤完成申請、查詢待審、核准與一次性領取，並驗證返回佇列的焦點、重開與重新整理後的顯示。
+
+```sh
+GATEWAY_TEST_KEY_REQUEST_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA8KeyRequestBrowser$'
+```
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)

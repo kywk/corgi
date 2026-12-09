@@ -11654,6 +11654,399 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/key-requests": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "submitProjectKeyRequest",
+        "summary": "建立正式環境 Key 申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.issue",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceCreateKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "建立正式環境 Key 申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/key-requests": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        }
+      ],
+      "get": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "listProjectKeyRequests",
+        "summary": "列出授權範圍內的申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.issue or key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ProjectFilter"
+          },
+          {
+            "$ref": "#/components/parameters/AdminWorkspaceFilter"
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "approved",
+                "rejected",
+                "expired",
+                "issued"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "列出授權範圍內的申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequests"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/approve": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "approveProjectKeyRequest",
+        "summary": "核准申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceApproveKeyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "核准申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/reject": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "rejectProjectKeyRequest",
+        "summary": "駁回申請單",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "key.approve",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "駁回申請單",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceKeyRequest"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/key-requests/{request_id}/issue": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/ConsumerKeyRequestID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "issueApprovedProjectKey",
+        "summary": "由申請人領取核准的 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "09",
+        "x-corgi-action": "requester",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          },
+          {
+            "ProjectAdminBearer": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "由申請人領取核准的 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/keys": {
       "parameters": [
         {
@@ -46697,396 +47090,6 @@
           },
           "400": {
             "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/key-requests": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "submitProjectKeyRequest",
-        "summary": "建立正式環境 Key 申請單",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "key.issue",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          },
-          {
-            "ProjectAdminBearer": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceCreateKeyRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "建立正式環境 Key 申請單",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceKeyRequest"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/key-requests": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        }
-      ],
-      "get": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "listProjectKeyRequests",
-        "summary": "列出授權範圍內的申請單",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "key.issue or key.approve",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          },
-          {
-            "ProjectAdminBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ProjectFilter"
-          },
-          {
-            "$ref": "#/components/parameters/AdminWorkspaceFilter"
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "pending",
-                "approved",
-                "rejected",
-                "expired",
-                "issued"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "列出授權範圍內的申請單",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceKeyRequests"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/key-requests/{request_id}/approve": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerKeyRequestID"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "approveProjectKeyRequest",
-        "summary": "核准申請單",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "key.approve",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceApproveKeyRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "核准申請單",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceKeyRequest"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/key-requests/{request_id}/reject": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerKeyRequestID"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "rejectProjectKeyRequest",
-        "summary": "駁回申請單",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "key.approve",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "駁回申請單",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceKeyRequest"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/GovernanceSelfApprovalForbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/key-requests/{request_id}/issue": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/ConsumerKeyRequestID"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "issueApprovedProjectKey",
-        "summary": "由申請人領取核准的 Key",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "09",
-        "x-corgi-action": "requester",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": "由申請人領取核准的 Key",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernanceIssuedProjectKey"
-                }
-              }
-            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"

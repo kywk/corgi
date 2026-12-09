@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { AdminScope, ReportScope } from './api';
 
-const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'event-subscriptions', 'key-leak-report', 'governance-settings', 'scope'] as const;
+const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'event-subscriptions', 'key-leak-report', 'governance-settings', 'key-requests', 'scope'] as const;
 export type AdminPage = typeof adminPages[number];
 export interface AdminRoute {
   page: AdminPage;
@@ -52,7 +52,7 @@ export function useRoute(): AdminRoute {
     page: knownPage ?? 'scope',
     isEntry: hash === '', id, detail, query,
     notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id) || invalidEventDetail || invalidLeakDetail ||
-      (page === 'governance-settings' && (encodedId || detail)))),
+      (page === 'governance-settings' && (encodedId || detail)) || (page === 'key-requests' && detail))),
     scope: { project_id: query.get('project_id') || undefined, workspace_id: workspace },
     agentId: selectingAgent && query.get('agent_id') || undefined,
   };

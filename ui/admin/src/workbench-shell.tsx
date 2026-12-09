@@ -39,7 +39,7 @@ export const adminNavigation: readonly {
   { pages: [['overview', '公司概況'], ['rudy', 'Rudy']] },
   { label: '專案營運', pages: [['workbench', '專案工作台'], ['tasks', 'Agent 任務'], ['workflows', '工作流程'], ['costs', '成本與預算']] },
   { label: '配置與發布', pages: [['company-agents', '公司 Agent'], ['agent-resources', 'Harness 與 Skill'], ['release-inbox', '待審收件匣']] },
-  { label: '基礎設施', pages: [['providers', 'Provider 與模型'], ['projects', 'Projects'], ['nodes', '執行節點']] },
+  { label: '基礎設施', pages: [['providers', 'Provider 與模型'], ['projects', 'Projects'], ['key-requests', 'Key 申請單'], ['nodes', '執行節點']] },
   { label: '權限與追查', pages: [['access', '身分與存取權'], ['governance-settings', '治理設定'], ['audit', '稽核紀錄'], ['event-subscriptions', '事件訂閱'], ['key-leak-report', '外洩通報']] },
 ];
 
