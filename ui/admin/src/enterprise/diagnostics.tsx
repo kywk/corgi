@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { FormEvent, ReactNode, RefObject } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
-import type { GatewayTask, ReportScope } from '../api';
+import type { AdminScope, AdminSession, GatewayTask } from '../api';
 import { DateTime, field, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
 import { taskReasons, taskStatusLabels } from '../operations';
@@ -10,9 +10,9 @@ import { AttemptWorker } from '../outbound-sessions-view';
 import { adminHref, projectHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
 import { isRudyModelReason, RudyEntry, useRudyPageContext } from '../rudy-context';
+import { workbenchAction } from '../workbench-auth';
 import { lifecycleFieldLabels } from './agent-lifecycle';
-import { auditRoles, hasGrant, managementRoles, taskRoles } from './model';
-import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, ScopedSession, TaskDiagnostics, TaskReadiness } from './model';
+import type { DiagnosticAttempt, DiagnosticEvent, EnterpriseResources, TaskDiagnostics, TaskReadiness } from './model';
 import { agentFilter, agentFilterQuery, OverviewDrilldownHeader, overviewReturn, utcBoundary } from './overview-links';
 import { useAccessRecovery } from './scoped-client';
 import { ResourceEntry, TaskAgentConfigurationPage } from './task-agent-configuration';
@@ -52,7 +52,7 @@ function applyMetadataInput(input: HTMLInputElement) {
 }
 
 const metadataField = { ...metadataInput, onInput: (event: FormEvent<HTMLInputElement>) => applyMetadataInput(event.currentTarget) };
-const scopedQuery = (scope: ReportScope) => ({ ...scopeQuery(scope), all: scope.project_id || scope.workbench_workspace_id ? undefined : '1' });
+const scopedQuery = (scope: AdminScope) => ({ ...scopeQuery(scope), all: scope.workspace_id ? undefined : '1' });
 const reasonLabel = (reason?: string | null) => reason && (reasonLabels[reason] ?? reason);
 const executionLabels = { production: '正式執行', rehearsal: '調度演練', evaluation: '版本試跑' };
 
@@ -126,43 +126,50 @@ function taskQuery(query: URLSearchParams) {
   };
 }
 
-export function DiagnosticsPage({ resources, route, scope, session, onAccessLost, canCompare = false, canReadCosts = false }: {
-  resources: EnterpriseResources; route: AdminRoute; scope: ReportScope; session: ScopedSession;
-  onAccessLost: () => void; canCompare?: boolean; canReadCosts?: boolean;
+export function DiagnosticsPage({ resources, route, scope, session, onAccessLost, canCompare = false, canReadCosts = false, embedded = false }: {
+  resources: EnterpriseResources; route: AdminRoute; scope: AdminScope; session: AdminSession;
+  onAccessLost: () => void; canCompare?: boolean; canReadCosts?: boolean; embedded?: boolean;
 }) {
   const focusTask = useRef<string | null>(null);
   useEffect(() => {
-    if (route.id) focusTask.current = route.id;
-  }, [route.id]);
+    if (route.id && !embedded) focusTask.current = route.id;
+  }, [route.id, embedded]);
   const filters = taskQuery(route.query);
+  const targetPage: AdminRoute['page'] = embedded && scope.project_id ? 'projects' : 'tasks';
+  const taskLinkHref = (id: string, query: Query, detail?: string) => embedded && scope.project_id
+    ? adminHref('tasks', { id, detail, query: { ...scopeQuery(scope), ...query } })
+    : adminHref('tasks', { id, detail, query });
+  const listHref = embedded && scope.project_id
+    ? projectHref({ workspace_id: scope.workspace_id!, project_id: scope.project_id }, 'tasks', filters)
+    : adminHref('tasks', { query: { ...scopedQuery(scope), ...filters, cursor: route.query.get('cursor') ?? undefined } });
   const shared = { ...scopedQuery(scope), ...filters };
   const cursor = route.query.get('cursor') ?? undefined;
   const traceCursor = route.query.get('trace_cursor') ?? undefined;
-  const listHref = adminHref('tasks', { query: { ...shared, cursor } });
-  if (route.id && route.detail === 'agent-configuration') return <TaskAgentConfigurationPage key={route.id} id={route.id} scope={scope}
+  if (!embedded && route.id && route.detail === 'agent-configuration') return <TaskAgentConfigurationPage key={route.id} id={route.id} scope={scope}
     readConfiguration={resources.taskAgentConfiguration} onAccessLost={onAccessLost}
     taskHref={adminHref('tasks', { id: route.id, query: { ...shared, cursor, trace_cursor: traceCursor } })} />;
-  if (route.id) return <TaskDetail key={route.id} id={route.id} scope={scope} canCompare={canCompare} canReadCosts={canReadCosts}
+  if (!embedded && route.id) return <TaskDetail key={route.id} id={route.id} scope={scope} canCompare={canCompare} canReadCosts={canReadCosts}
     resources={resources} onAccessLost={onAccessLost} session={session} listHref={listHref} query={shared}
     cursor={traceCursor} listCursor={cursor} />;
   return <TaskList key={JSON.stringify(filters)} scope={scope} resources={resources}
-    filters={filters} cursor={route.query.get('cursor') ?? undefined} focusTask={focusTask} onAccessLost={onAccessLost} />;
+    filters={filters} cursor={cursor} focusTask={focusTask} onAccessLost={onAccessLost}
+    embedded={embedded} targetPage={targetPage} taskLinkHref={taskLinkHref} />;
 }
 
-function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost }: {
-  scope: ReportScope; resources: EnterpriseResources; filters: ReturnType<typeof taskQuery>;
+function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost, embedded, targetPage, taskLinkHref }: {
+  scope: AdminScope; resources: EnterpriseResources; filters: ReturnType<typeof taskQuery>;
   cursor?: string; focusTask: RefObject<string | null>; onAccessLost: () => void;
+  embedded: boolean; targetPage: AdminRoute['page']; taskLinkHref: (id: string, query: Query) => string;
 }) {
-  const { project_id: project, workspace_id: workspace, workbench_workspace_id: workbenchWorkspace,
-    workbench_project_id: workbenchProject } = scope;
+  const { project_id: project, workspace_id: workspace } = scope;
   const { q, status, reason_code: reason, agent_id: agent, unassigned, from, before, view, return_to: returnTo,
     target_id: targetId, target_type: targetType, execution_kind: executionKind, effective_agent_id: effectiveAgentId } = filters;
   const agentId = unassigned ? '' : agent;
   const read = useCallback((signal: AbortSignal) => resources.tasks({
-    project: project ?? '', workspace, status: status ?? '', query: q ?? '', reason, agentId, from, before, view, cursor, limit: pageSize,
-    workbenchWorkspace, workbenchProject, targetId, targetType, executionKind, effectiveAgentId,
-  }, signal), [resources, project, workspace, status, q, reason, agentId, from, before, view, cursor,
-    workbenchWorkspace, workbenchProject, targetId, targetType, executionKind, effectiveAgentId]);
+    workspace, project: workspace ? project : undefined, status: status ?? '', query: q ?? '', reason, agentId, from, before, view, cursor, limit: pageSize,
+    targetId, targetType, executionKind, effectiveAgentId,
+  }, signal), [resources, workspace, project, status, q, reason, agentId, from, before, view, cursor,
+    targetId, targetType, executionKind, effectiveAgentId]);
   const result = useAdminRead(read, pollMs);
   const returnLink = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
@@ -175,24 +182,27 @@ function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost }
     return () => cancelAnimationFrame(frame);
   }, [result.data, focusTask]);
   const denied = useAccessRecovery(result.failure, onAccessLost);
-  const shared = { ...scopedQuery(scope), ...filters };
-  const operations = Boolean(workbenchWorkspace || targetId || targetType || executionKind || effectiveAgentId ||
+  const shared = embedded ? filters : { ...scopedQuery(scope), ...filters };
+  const routeOpts = (nextQuery: Query) => embedded && scope.project_id
+    ? { id: scope.project_id, detail: 'tasks', query: { workspace_id: workspace, ...nextQuery } }
+    : { query: nextQuery };
+  const operations = Boolean(workspace || targetId || targetType || executionKind || effectiveAgentId ||
     result.data?.tasks.some(task => task.execution_kind !== undefined));
   function apply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
-    window.location.hash = adminHref('tasks', { query: {
+    window.location.hash = adminHref(targetPage, routeOpts({
       ...shared, q: metadata(field(values, 'q')), status: field(values, 'status'), reason_code: field(values, 'reason_code'),
       target_type: field(values, 'target_type'), target_id: field(values, 'target_id'),
       effective_agent_id: field(values, 'effective_agent_id'), execution_kind: field(values, 'execution_kind'),
-    } });
+    }));
   }
   if (denied) return null;
   return <>
-    <OverviewDrilldownHeader returnTo={returnTo} title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。" />
-    {agentId && view !== 'statistics' ? <p className="ag-hint">Agent <code>{agentId}</code> · <a href={adminHref('tasks', {
-      query: { ...shared, agent_id: undefined },
-    })}>清除 Agent 篩選</a></p> : null}
+    {!embedded ? <OverviewDrilldownHeader returnTo={returnTo} title="Agent 任務" description="依原因找到正在等待或執行失敗的任務。" /> : null}
+    {agentId && view !== 'statistics' ? <p className="ag-hint">Agent <code>{agentId}</code> · <a href={adminHref(targetPage, routeOpts({
+      ...shared, agent_id: undefined,
+    }))}>清除 Agent 篩選</a></p> : null}
     {view === 'statistics' ? <p className="ag-hint">
       依 UTC 建立時間篩選{from ? `，自 ${utcBoundary(from)}（含）` : ''}{before ? ` 至 ${utcBoundary(before)}（不含）` : ''}
       {agentId !== undefined ? <> · Agent <code>{agentId || '未指定'}</code></> : null}
@@ -237,14 +247,14 @@ function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost }
           const output = execution?.output_tokens ?? null;
           const usage = input === null && output === null ? '—' : `輸入 ${count(input)}／輸出 ${count(output)}`;
           return <tr key={task.task_id}>
-            <th scope="row"><a className="admin-row-link" href={adminHref('tasks', { id: task.task_id, query: { ...shared, cursor } })}
+            <th scope="row"><a className="admin-row-link" href={taskLinkHref(task.task_id, { ...shared, cursor })}
               ref={focusTask.current === task.task_id ? returnLink : undefined}>{taskTarget(task)}</a><code className="admin-subline">{task.task_id}</code></th>
             <td><TaskStatusBadge status={task.status} />
               {task.reason_code ? <span className="admin-subline">{reasonLabel(task.reason_code)}</span> : null}</td>
             <td><code>{task.effective_agent_id ?? '—'}</code><code className="admin-subline">{model || '—'}</code>
               {task.execution_kind ? <small className="admin-subline">{executionLabels[task.execution_kind]}</small> : null}</td>
-            <td><code>{task.workbench_scope?.project_id ?? task.project_id}</code>
-              <code className="admin-subline">{task.workbench_scope?.workspace_id ?? task.workspace_id}</code></td>
+            <td><code>{task.project_id}</code>
+              <code className="admin-subline">{task.workspace_id}</code></td>
             <td><DateTime value={task.updated_at} /></td>
             <td className="enterprise-task-metrics">
               {execution?.duration_ms == null ? '—' : `${execution.duration_ms.toLocaleString('zh-TW')} ms`}
@@ -254,43 +264,36 @@ function TaskList({ scope, resources, filters, cursor, focusTask, onAccessLost }
         })}</tbody>
       </DataTable> : result.data ? <EmptyState title={Object.values(filters).some(Boolean) ? '沒有符合條件的任務' : '此範圍尚無任務'}
         text={Object.values(filters).some(Boolean) ? '調整篩選條件或選擇其他已授權範圍。' : '宿主送出任務後，進度會在此更新。'}
-        heading="h3" action={Object.values(filters).some(Boolean) ? <a href={adminHref('tasks', { query: scopedQuery(scope) })}>清除篩選</a> : null} /> : null}
+        heading="h3" action={Object.values(filters).some(Boolean) ? <a href={adminHref(targetPage, routeOpts(embedded ? {} : scopedQuery(scope)))}>清除篩選</a> : null} /> : null}
       <CursorLinks cursor={cursor} next={result.data?.next_cursor} loading={result.loading} failure={result.failure}
-        count={result.data?.tasks.length} href={next => adminHref('tasks', { query: { ...shared, cursor: next } })} />
+        count={result.data?.tasks.length} href={next => adminHref(targetPage, routeOpts({ ...shared, cursor: next }))} />
     </Panel>
   </>;
 }
 
 function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, query, cursor, listCursor, canCompare, canReadCosts }: {
-  id: string; scope: ReportScope; resources: EnterpriseResources; session: ScopedSession; canCompare: boolean; canReadCosts: boolean;
+  id: string; scope: AdminScope; resources: EnterpriseResources; session: AdminSession; canCompare: boolean; canReadCosts: boolean;
   onAccessLost: () => void; listHref: string; query: Query; cursor?: string; listCursor?: string;
 }) {
-  const { project_id: project, workspace_id: workspace, workbench_workspace_id, workbench_project_id } = scope;
+  const { project_id: project, workspace_id: workspace } = scope;
   const read = useCallback(async (signal: AbortSignal) => {
-    const queryScope = { project_id: project, workspace_id: workspace, workbench_workspace_id, workbench_project_id };
-    let result: TaskDiagnostics | undefined;
-    if (resources.diagnostics) {
-      try {
-        result = await resources.diagnostics(id, queryScope, cursor, signal);
-      } catch (error) {
-        // E1 can authorize the older metadata endpoint on its own.
-        if (workbench_workspace_id || !(error instanceof AdminError && error.status === 404 && !error.code)) throw error;
-      }
-    }
-    result ??= { task: await resources.task(id, signal, queryScope), config: {}, events: [], attempts: [], partial: true };
-    if ((project && result.task.project_id !== project) || (workspace && result.task.workspace_id !== workspace)) {
+    const queryScope = { workspace_id: workspace, project_id: workspace ? project : undefined };
+    const result = resources.diagnostics
+      ? await resources.diagnostics(id, queryScope, cursor, signal)
+      : { task: await resources.task(id, signal, queryScope), config: {}, events: [], attempts: [], partial: true };
+    if ((workspace && result.task.workspace_id !== workspace) || (project && result.task.project_id !== project)) {
       throw new AdminError(404, 'not_found');
     }
     return result;
-  }, [resources, id, project, workspace, workbench_workspace_id, workbench_project_id, cursor]);
+  }, [resources, id, workspace, project, cursor]);
   const result = useAdminRead(read, pollMs);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const diagnostics = result.data;
   const task = diagnostics?.task;
   const queue = diagnostics?.queue;
   const reason = queue?.reason_code ?? task?.reason_code;
-  const taskWorkspace = task?.workbench_scope?.workspace_id ?? workbench_workspace_id;
-  const taskProject = task?.workbench_scope?.project_id ?? workbench_project_id;
+  const taskWorkspace = task?.workspace_id ?? workspace;
+  const taskProject = task?.project_id ?? project;
   const taskId = task?.task_id;
   const rudySource = useMemo(() => !denied && taskId ? {
     scope: { workspace_id: taskWorkspace, project_id: taskProject }, taskId,
@@ -299,7 +302,7 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
   useRudyPageContext(rudySource);
   if (denied) return null;
   const comparisonHref = (task?.effective_agent_id || task?.agent_id) && resources.taskAgentConfiguration &&
-    (canCompare || task && hasGrant(session.grants, managementRoles, task))
+    (canCompare || task && (workbenchAction(session, 'settings.read', task) || workbenchAction(session, 'agent.write', task)))
     ? adminHref('tasks', { id, detail: 'agent-configuration', query: { ...query, cursor: listCursor, trace_cursor: cursor } }) : undefined;
   return <>
     <DetailHeader focusHeading title="任務明細" id={id} idLabel="任務 ID" backHref={listHref} backLabel="返回任務清單" />
@@ -313,8 +316,8 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
             {isRudyModelReason(reason) ? <RudyEntry source={rudySource} /> : null}
           </div> : null}
           <KeyValues fields={[
-            ['任務 ID', task.task_id], ['Project', task.workbench_scope?.project_id ?? task.project_id],
-            ['Workspace', task.workbench_scope?.workspace_id ?? task.workspace_id],
+            ['任務 ID', task.task_id], ['Project', task.project_id],
+            ['Workspace', task.workspace_id],
             ['實際 Agent', task.effective_agent_id], ['執行類型', task.execution_kind && executionLabels[task.execution_kind]],
             ['發布版本', task.publication_revision],
             ['等待時間', queue?.duration_ms != null ? formatDuration(queue.duration_ms) : null],
@@ -327,8 +330,8 @@ function TaskDetail({ id, scope, resources, session, onAccessLost, listHref, que
             {task.workflow_run_id ? <a href={adminHref('workflows', { id: task.workflow_run_id, query: scopeQuery(scope) })}>
               查看工作流程{task.workflow_step ? `（步驟 ${task.workflow_step}）` : ''}
             </a> : null}
-            {hasGrant(session.grants, managementRoles, { project_id: task.project_id })
-              ? <a href={projectHref(task.project_id, 'policy')}>查看 Project 政策</a> : null}
+            {workbenchAction(session, 'settings.read', task) || workbenchAction(session, 'project.write', task)
+              ? <a href={projectHref({ workspace_id: task.workspace_id, project_id: task.project_id }, 'policy')}>查看 Project 政策</a> : null}
           </div>
         </div>
       </Panel>
@@ -362,7 +365,7 @@ function Readiness({ readiness }: { readiness: TaskReadiness }) {
   </div>;
 }
 
-function Timeline({ diagnostics, scope, canReadCosts }: { diagnostics: TaskDiagnostics; scope: ReportScope; canReadCosts: boolean }) {
+function Timeline({ diagnostics, scope, canReadCosts }: { diagnostics: TaskDiagnostics; scope: AdminScope; canReadCosts: boolean }) {
   const byAttempt = new Map<string | undefined, DiagnosticEvent[]>();
   const attempts = new Map(diagnostics.attempts.map(attempt => [attempt.attempt_id, attempt]));
   for (const event of diagnostics.events) {
@@ -382,12 +385,13 @@ function Timeline({ diagnostics, scope, canReadCosts }: { diagnostics: TaskDiagn
       {[...ids].map(id => id ? <section className="enterprise-attempt" key={id}>
         <h3>Attempt <code>{id}</code></h3>
         {attempts.get(id)?.provider_id && isRudyModelReason(attempts.get(id)?.reason_code) ? <RudyEntry source={{
-          scope: diagnostics.task.workbench_scope ?? { workspace_id: scope.workbench_workspace_id, project_id: scope.workbench_project_id },
+          scope: { workspace_id: diagnostics.task.workspace_id, project_id: diagnostics.task.project_id },
           taskId: diagnostics.task.task_id, attemptId: id, reasonCode: attempts.get(id)?.reason_code ?? undefined,
         }} /> : null}
         <AttemptSummary attempt={attempts.get(id)} current={diagnostics.task.attempt?.attempt_id === id ? diagnostics.task.attempt : undefined}
-          costHref={canReadCosts && scope.workbench_workspace_id ? requestId => adminHref('costs', { query: {
-            ...scopeQuery(scope), task_id: diagnostics.task.task_id, attempt_id: id, request_id: requestId,
+          costHref={canReadCosts && diagnostics.task.workspace_id ? requestId => adminHref('costs', { query: {
+            ...scopeQuery(scope), workspace_id: diagnostics.task.workspace_id, project_id: diagnostics.task.project_id,
+            task_id: diagnostics.task.task_id, attempt_id: id, request_id: requestId,
             execution_kind: diagnostics.task.execution_kind, from: diagnostics.task.created_at.slice(0, 10),
           } }) : undefined} />
         {byAttempt.get(id)?.length ? <EventList events={byAttempt.get(id)!} />
@@ -479,30 +483,29 @@ function auditQuery(query: URLSearchParams) {
   };
 }
 
-export function AuditSearchPage({ audit, route, scope, session, onAccessLost, legacy, exportControls }: {
-  audit: NonNullable<EnterpriseResources['audit']>; route: AdminRoute; scope: ReportScope;
-  session: ScopedSession; onAccessLost: () => void; legacy?: ReactNode;
+export function AuditSearchPage({ audit, route, scope, session, onAccessLost, exportControls }: {
+  audit: NonNullable<EnterpriseResources['audit']>; route: AdminRoute; scope: AdminScope;
+  session: AdminSession; onAccessLost: () => void;
   exportControls?: (filters: AuditExportFilters, keyword?: string) => ReactNode;
 }) {
   const filters = auditQuery(route.query);
-  return <AuditSearch key={JSON.stringify(filters)} audit={audit} scope={scope} session={session} onAccessLost={onAccessLost} legacy={legacy}
+  return <AuditSearch key={JSON.stringify(filters)} audit={audit} scope={scope} session={session} onAccessLost={onAccessLost}
     filters={filters} cursor={route.query.get('cursor') ?? undefined} exportControls={exportControls} />;
 }
 
-function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, legacy, exportControls }: {
-  audit: NonNullable<EnterpriseResources['audit']>; scope: ReportScope; session: ScopedSession;
-  filters: ReturnType<typeof auditQuery>; cursor?: string; onAccessLost: () => void; legacy?: ReactNode;
+function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, exportControls }: {
+  audit: NonNullable<EnterpriseResources['audit']>; scope: AdminScope; session: AdminSession;
+  filters: ReturnType<typeof auditQuery>; cursor?: string; onAccessLost: () => void;
   exportControls?: (filters: AuditExportFilters, keyword?: string) => ReactNode;
 }) {
-  const { project_id: project, workspace_id: workspace, workbench_workspace_id, workbench_project_id } = scope;
+  const { project_id: project, workspace_id: workspace } = scope;
   const { q, action, outcome, reason_code: reason, task_id: task, attempt_id: attempt, from, before } = filters;
   const read = useCallback((signal: AbortSignal) => audit({
-    project_id: project, workspace_id: workspace, workbench_workspace_id, workbench_project_id,
+    workspace_id: workspace, project_id: workspace ? project : undefined,
     query: q ?? '', action, outcome, reason, task, attempt, from, before, cursor, limit: pageSize,
-  }, signal), [audit, project, workspace, workbench_workspace_id, workbench_project_id, q, action, outcome, reason, task, attempt, from, before, cursor]);
+  }, signal), [audit, workspace, project, q, action, outcome, reason, task, attempt, from, before, cursor]);
   const result = useAdminRead(read);
-  const useLegacy = Boolean(legacy && result.failure instanceof AdminError && result.failure.status === 404);
-  const denied = useAccessRecovery(useLegacy ? undefined : result.failure, onAccessLost);
+  const denied = useAccessRecovery(result.failure, onAccessLost);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
@@ -518,7 +521,6 @@ function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, leg
     } });
   }
   if (denied) return null;
-  if (useLegacy) return legacy;
   const events = result.data?.events;
   return <>
     <PageHeader title="稽核紀錄" description="在授權範圍內搜尋 Gateway 事件。" />
@@ -554,8 +556,8 @@ function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, leg
           <th scope="row"><DateTime value={event.at} /><code className="admin-subline">{event.event_id}</code></th>
           <td>{actionLabels[event.action] ?? event.action}<span className="admin-subline"><Outcome value={event.outcome} /></span>
             {event.reason_code ? <code className="admin-subline">{event.reason_code}</code> : null}</td>
-          <td><code>{(event.workbench_scope ?? event.scope).project_id ?? ((event.workbench_scope ?? event.scope).workspace_id ? 'Workspace' : '全域')}</code>
-            {(event.workbench_scope ?? event.scope).workspace_id ? <code className="admin-subline">{(event.workbench_scope ?? event.scope).workspace_id}</code> : null}</td>
+          <td><code>{event.scope.project_id ?? (event.scope.workspace_id ? 'Workspace' : '全域')}</code>
+            {event.scope.workspace_id ? <code className="admin-subline">{event.scope.workspace_id}</code> : null}</td>
           <td><AuditReferences event={event} session={session} /></td>
         </tr>)}</tbody>
       </DataTable> : events ? <EmptyState title={Object.values(filters).some(Boolean) ? '沒有符合條件的稽核事件' : '此範圍尚無稽核事件'}
@@ -567,13 +569,18 @@ function AuditSearch({ audit, scope, session, filters, cursor, onAccessLost, leg
   </>;
 }
 
-function AuditReferences({ event, session }: { event: DiagnosticEvent; session: ScopedSession }) {
+function AuditReferences({ event, session }: { event: DiagnosticEvent; session: AdminSession }) {
   const lifecycle = event.lifecycle_change;
-  const taskLink = event.task_id && hasGrant(session.grants, taskRoles, event.scope)
+  const canReadTasks = event.scope.workspace_id
+    ? workbenchAction(session, 'settings.read', event.scope) || workbenchAction(session, 'statistics.read', event.scope)
+    : workbenchAction(session, 'settings.read');
+  const taskLink = event.task_id && canReadTasks
     ? <a href={adminHref('tasks', { id: event.task_id, query: scopeQuery(event.scope) })}>{event.task_id}</a> : event.task_id;
   function revisionLink(revision?: number, linked = false) {
-    if (revision == null || !event.agent_id || (event.scope.project_id && !event.scope.workspace_id) ||
-        !hasGrant(session.grants, auditRoles, event.scope)) return revision;
+    const canAudit = event.scope.workspace_id
+      ? workbenchAction(session, 'audit.read', event.scope) || workbenchAction(session, 'settings.read', event.scope)
+      : workbenchAction(session, 'audit.read') || workbenchAction(session, 'agent.write');
+    if (revision == null || !event.agent_id || (event.scope.project_id && !event.scope.workspace_id) || !canAudit) return revision;
     return <a href={adminHref('audit', { id: event.agent_id, detail: 'revision', query: {
       ...scopedQuery(event.scope), revision: String(revision), linked: linked ? '1' : undefined,
     } })}>版本 {revision}</a>;

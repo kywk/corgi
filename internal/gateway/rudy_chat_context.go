@@ -94,7 +94,7 @@ type rudyChatTargetEvidence struct {
 	ProviderVersion   int64  `json:"provider_version,omitempty"`
 }
 
-func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatContext) (rudyChatReferences, error) {
+func (op *operation) rudyChatReferences(scope Scope, source rudyChatContext) (rudyChatReferences, error) {
 	refs := rudyChatReferences{Page: source.Page}
 	switch {
 	case source.GatewayDraftID != "" || source.ResourceID != "":
@@ -142,17 +142,17 @@ func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatCon
 	return refs, nil
 }
 
-func (op *operation) reauthorizeRudyChatReferences(scope workbenchScope, source rudyChatContext) error {
+func (op *operation) reauthorizeRudyChatReferences(scope Scope, source rudyChatContext) error {
 	// Recheck access to the resource while keeping the version recorded in the turn.
 	source.DraftVersion = 0
 	_, err := op.rudyChatReferences(scope, source)
 	return err
 }
 
-func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChatContext) (*rudyChatDraftEvidence, error) {
+func (op *operation) rudyChatDraftEvidence(scope Scope, source rudyChatContext) (*rudyChatDraftEvidence, error) {
 	var draft rudyChatDraftEvidence
 	if source.GatewayDraftID != "" {
-		if scope != (workbenchScope{}) || source.GatewayDraftID != rudyGatewayDraftID {
+		if scope != (Scope{}) || source.GatewayDraftID != rudyGatewayDraftID {
 			return nil, errNotFound
 		}
 		if err := op.authorizeRudyGateway(); err != nil {
@@ -182,27 +182,11 @@ func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChat
 	return &draft, nil
 }
 
-func (op *operation) rudyChatResourceDraftProject(scope workbenchScope) (string, error) {
-	reader := *op
-	reader.gate = adminScopeRead
-	var project string
-	if scope.WorkspaceID != "" {
-		if scope.ProjectID == "" {
-			return "", errNotFound
-		}
-		if err := op.requireExistingScope(Scope{ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID}); err != nil {
-			return "", err
-		}
-		project = scope.ProjectID
-		reader.workbenchAccess = workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
-		var err error
-		reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, project)
-		if err != nil {
-			return "", err
-		}
+func (op *operation) rudyChatResourceDraftProject(scope Scope) (string, error) {
+	if scope.WorkspaceID != "" && scope.ProjectID == "" {
+		return "", errNotFound
 	}
-	_, err := reader.agentResourceGrant(project, agentResourceManagerRoles...)
-	return project, err
+	return scope.ProjectID, op.authorize(agentResourceManagerGate, scope)
 }
 
 func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatProviderEvidence, error) {
@@ -217,8 +201,8 @@ func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatPr
 	return &p, missing(err)
 }
 
-func (op *operation) rudyChatVerificationEvidence(scope workbenchScope, id string) (*rudyChatTargetEvidence, error) {
-	if scope != (workbenchScope{}) {
+func (op *operation) rudyChatVerificationEvidence(scope Scope, id string) (*rudyChatTargetEvidence, error) {
+	if scope != (Scope{}) {
 		return nil, errNotFound
 	}
 	if err := op.authorizeRudyGateway(); err != nil {
@@ -243,7 +227,7 @@ func (op *operation) rudyChatVerificationEvidence(scope workbenchScope, id strin
 		ProviderID: check.ProviderID, ModelID: check.ModelID, ProviderVersion: check.ProviderVersion}, err
 }
 
-func (op *operation) rudyChatSandboxEvidence(scope workbenchScope, id string) (*rudyChatTargetEvidence, error) {
+func (op *operation) rudyChatSandboxEvidence(scope Scope, id string) (*rudyChatTargetEvidence, error) {
 	run, err := op.readRudySandboxEvidence(scope, id)
 	if err != nil {
 		return nil, err

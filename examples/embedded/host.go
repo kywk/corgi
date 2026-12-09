@@ -47,8 +47,22 @@ func hostIdentity(req *http.Request) (gateway.Identity, error) {
 	return identity, nil
 }
 
+type adminKey struct{}
+
+// hostAdminIdentity grants the host's own setup calls a superadmin assignment.
+// Only the host sets the context value; request headers cannot assert it.
+func hostAdminIdentity(req *http.Request) (gateway.AdminIdentity, error) {
+	if admin, _ := req.Context().Value(adminKey{}).(bool); !admin {
+		return gateway.AdminIdentity{}, nil
+	}
+	return gateway.AdminIdentity{
+		Actor:       gateway.Actor{Kind: "human", ID: "embedded-host"},
+		Assignments: []gateway.RoleAssignment{{ID: "embedded-host", Role: "superadmin"}},
+	}, nil
+}
+
 func asAdmin(ctx context.Context) context.Context {
-	return context.WithValue(ctx, identityKey{}, gateway.Identity{Role: gateway.RolePlatformAdmin})
+	return context.WithValue(ctx, adminKey{}, true)
 }
 
 // This transport adapts standard HTTP requests to the embedded Gateway handler

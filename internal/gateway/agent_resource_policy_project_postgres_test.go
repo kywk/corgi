@@ -21,11 +21,11 @@ func projectResourceTestGateways(t *testing.T) (legacy, ready *Gateway) {
 	f.config.LeaseTTL = time.Minute
 	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-Project-Policy-Test-Actor")
-		grant := Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}
+		grant := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}
 		switch id {
 		case "author":
 		case "reviewer":
-			grant.Role = RolePlatformAdmin
+			grant.Role = workbenchSuperadmin
 		case "workspace":
 			grant.Scope.WorkspaceID = "qa"
 		case "beta":
@@ -33,7 +33,7 @@ func projectResourceTestGateways(t *testing.T) (legacy, ready *Gateway) {
 		default:
 			return AdminIdentity{}, nil
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{grant}}, nil
 	}}
 	legacy = openEnterprise(t, f.config, admin)
 	admin.AgentResourcePolicyEnforcementEnabled = true
@@ -135,7 +135,7 @@ func projectResourceTestPublish(t *testing.T, g *Gateway, id string, baseline ag
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	actor := Actor{Kind: "human", ID: "reviewer", Role: RolePlatformAdmin}
+	actor := Actor{Kind: "human", ID: "reviewer", Role: workbenchSuperadmin}
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g, actor: principal{AdminIdentity: AdminIdentity{Actor: actor}}}
 	before, err := op.loadAgentResourcePolicy(id)
 	if err != nil {

@@ -1,5 +1,5 @@
 import { json } from './api';
-import type { AdminRequest, WorkspaceAssignmentSettings } from './api';
+import type { AdminRequest, AdminScope, WorkspaceAssignmentSettings } from './api';
 import type { AgentResourceRef } from './agent-resource-config';
 import { policyPreviewHeaders } from './agent-resource-policy/api';
 import type { PolicyProblem, PolicySnapshot } from './agent-resource-policy/api';
@@ -57,12 +57,14 @@ export interface ResourcePreviewInput {
   assignment?: WorkspaceAssignmentSettings;
 }
 
-function collectionPath(project?: string) {
-  return project ? `/projects/${encodeURIComponent(project)}/agent-resources` : '/agent-resources';
+function collectionPath(scope?: Required<AdminScope>) {
+  return scope
+    ? `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}/agent-resources`
+    : '/agent-resources';
 }
 
-export async function readResourceInventory(request: AdminRequest, project: string | undefined, signal: AbortSignal) {
-  const path = collectionPath(project);
+export async function readResourceInventory(request: AdminRequest, scope: Required<AdminScope> | undefined, signal: AbortSignal) {
+  const path = collectionPath(scope);
   const resources: InventoryResource[] = [];
   const query = new URLSearchParams({ status: 'active', limit: '200' });
   do {
@@ -73,8 +75,8 @@ export async function readResourceInventory(request: AdminRequest, project: stri
   } while (true);
 }
 
-export async function readResourceVersions(request: AdminRequest, project: string | undefined, id: string, signal: AbortSignal) {
-  const path = `${collectionPath(project)}/${encodeURIComponent(id)}/versions`;
+export async function readResourceVersions(request: AdminRequest, scope: Required<AdminScope> | undefined, id: string, signal: AbortSignal) {
+  const path = `${collectionPath(scope)}/${encodeURIComponent(id)}/versions`;
   const options: ResourceOption[] = [];
   const query = new URLSearchParams({ limit: '200' });
   do {
@@ -94,8 +96,8 @@ export async function readResourceVersions(request: AdminRequest, project: strin
 
 export function requestResourcePreview(request: AdminRequest, { project, workspace, agent }: ResourcePreviewTarget,
   input: ResourcePreviewInput, signal: AbortSignal) {
-  const [p, w, a] = [project, workspace, agent].map(encodeURIComponent);
-  return request<ResourcePreviewResult>(`/projects/${p}/workspaces/${w}/agents/${a}/agent-resources/preview`, {
+  const [w, p, a] = [workspace, project, agent].map(encodeURIComponent);
+  return request<ResourcePreviewResult>(`/workspaces/${w}/projects/${p}/agents/${a}/agent-resources/preview`, {
     ...json('POST', input, policyPreviewHeaders), signal,
   });
 }

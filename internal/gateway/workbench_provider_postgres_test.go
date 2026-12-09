@@ -150,7 +150,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("provider catalog without credentials returned %d, %v", anonymous.code, err)
 	}
 	checkFault(t, anonymous, "unauthenticated")
-	projectAdmin := f.key("pw01-alpha", RoleProjectAdmin).Token
+	projectAdmin := f.workspaceAdmin("pw01-alpha")
 	checkFault(t, f.want(403, "GET", providerAdminPath, projectAdmin, "", nil), "forbidden")
 	checkFault(t, f.want(404, "GET", "/admin/workbench/workspaces/unknown/models", testAdmin, "", nil), "not_found")
 
@@ -292,8 +292,8 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	checkFault(t, f.want(403, "PUT", "/admin/projects/pw01-alpha/workspaces/unconfirmed/agents/pw01-summary",
 		testAdmin, "", map[string]bool{"allow_project_customization": false}), "policy_denied")
 
-	alpha := f.key("pw01-alpha", RoleProject, "qa").Token
-	beta := f.key("pw01-beta", RoleProject, "qa").Token
+	alpha := f.key("pw01-alpha", "qa").Token
+	beta := f.key("pw01-beta", "qa").Token
 	node := f.node("provider-worker", "managed", "pw01-alpha", "pw01-beta")
 	f.beatWant(200, "/nodes/provider-worker", node, map[string][]string{"ready_model_ids": {"assist", "boreal-assist"}})
 	doModelCall := func(status int, work assignment, id string) wireResponse {
@@ -324,7 +324,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+node)
 	var prepared *modelDispatch
 	var actor principal
-	_, err = g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+	_, err = g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 		actor = op.actor
 		out, dispatch, err := op.prepareModel(call)
 		prepared = dispatch

@@ -13,11 +13,11 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	key := f.key("alpha", RoleProject, "qa", "ops").Token
-	bKey := f.key("beta", RoleProject, "qa").Token
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	key := f.key("alpha", "qa", "ops").Token
+	bKey := f.key("beta", "qa").Token
+	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
-	qa := Scope{"alpha", "qa"}
+	qa := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
 	const catalog = "/admin/company-agents/" + testAgent
 	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
 	const domain = "WB02-SYNTH-DOMAIN"
@@ -77,15 +77,15 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 		t.Fatal("a task with no recorded Agent should preserve its time and have no comparison settings")
 	}
 
-	grants := map[string][]Grant{
-		"workspace-admin": {{Role: RoleProjectAdmin, Scope: qa}},
-		"operator":        {{Role: RoleOperator, Scope: qa}},
-		"auditor":         {{Role: RoleAuditor, Scope: qa}},
-		"mixed":           {{Role: RoleProjectAdmin, Scope: qa}, {Role: RoleOperator}},
+	grants := map[string][]RoleAssignment{
+		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: qa}},
+		"operator":        {{Role: workbenchWorkspaceManager, Scope: qa}},
+		"auditor":         {{Role: workbenchAudit, Scope: qa}},
+		"mixed":           {{Role: workbenchWorkspaceAdmin, Scope: qa}, {Role: workbenchWorkspaceManager}},
 	}
 	scoped, _ := ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-EA3-Actor")
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Grants: grants[id]}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: grants[id]}, nil
 	})
 	for _, actor := range []string{"workspace-admin", "mixed"} {
 		ea3Scoped(t, scoped, 200, "GET", path, actor, nil)

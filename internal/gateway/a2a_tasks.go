@@ -128,7 +128,7 @@ func (g *Gateway) a2aCall(r *http.Request, call a2aRPCRequest) (any, error) {
 		if err := decodeA2AParams(call.Params, &p); err != nil {
 			return nil, err
 		}
-		out, err := g.execute(r, RoleProject, "", p.list)
+		out, err := g.execute(r, gateConsumer, "", p.list)
 		return out.body, err
 	case "SendStreamingMessage", "SubscribeToTask", "GetExtendedAgentCard":
 		return nil, errA2AUnsupported
@@ -240,7 +240,7 @@ func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTas
 	if cancel {
 		action = "task.cancel"
 	}
-	out, err := g.execute(r, RoleProject, action, func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateConsumer, action, func(op *operation) (reply, error) {
 		project, scope, err := op.a2aScope()
 		if err != nil {
 			return reply{}, err
@@ -283,7 +283,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 	if p.Message.TaskID != "" {
 		action = "task.resume"
 	}
-	out, err := g.execute(r, RoleProject, action, func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateConsumer, action, func(op *operation) (reply, error) {
 		project, scope, err := op.a2aScope()
 		if err != nil {
 			return reply{}, err

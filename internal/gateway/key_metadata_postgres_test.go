@@ -45,18 +45,18 @@ func keyGovernanceGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
 	f.config.LeaseTTL = 3 * time.Hour
 	clock := newEventTestClock()
 	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		var grant Grant
+		var grant RoleAssignment
 		switch r.Header.Get("X-Fixture-Actor") {
 		case "platform":
-			grant.Role = RolePlatformAdmin
+			grant.Role = workbenchSuperadmin
 		case "project":
-			grant = Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}
 		case "other":
-			grant = Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "beta"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
 		default:
 			return AdminIdentity{}, nil
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: r.Header.Get("X-Fixture-Actor")}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: r.Header.Get("X-Fixture-Actor")}, Assignments: []RoleAssignment{grant}}, nil
 	}}, clock.now)
 	p := basicPolicy("qa")
 	f.project("alpha", p, p)
@@ -142,7 +142,7 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 		t.Fatal("expected one successful environment backfill audit")
 	}
 
-	adminBody := map[string]any{"name": "Legacy administrator", "role": RoleProjectAdmin}
+	adminBody := map[string]any{"name": "Legacy administrator", "role": workbenchWorkspaceAdmin}
 	admin := governanceRequest(t, app, 201, "platform", "POST", route, adminBody)
 	if governanceKeyResult(t, admin).MetadataComplete || admin.Header().Get("Deprecation") != "true" {
 		t.Fatal("legacy project_admin rule was bypassed")

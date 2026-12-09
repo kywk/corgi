@@ -17,7 +17,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	policy.ModelRequestBudget = 4
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	alpha := f.key("alpha", RoleProject, "qa").Token
+	alpha := f.key("alpha", "qa").Token
 
 	const alphaModel = "/admin/projects/alpha/models/assist"
 	const providerCredential = "synthetic-provider-credential"
@@ -233,7 +233,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	f.assignAgent("alpha", "qa", "managed-agent")
 	f.assignAgent("alpha", "qa", testAgent)
 	f.assignAgent("alpha", "ops", testAgent)
-	token := f.key("alpha", RoleProject, "qa", "ops", "other").Token
+	token := f.key("alpha", "qa", "ops", "other").Token
 	form := map[string]any{
 		"id": "external", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
 		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"}, "workspace_ids": []string{"qa", "ops"},

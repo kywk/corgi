@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { AdminForm, DateTime, field, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from './components';
 import { identityAPI } from './workbench-api';
-import type { WorkbenchAssignment, WorkbenchRole, WorkbenchScope, WorkbenchSession } from './workbench-auth';
+import type { WorkbenchAssignment, WorkbenchRole, WorkbenchWorkspace } from './workbench-auth';
 import { workbenchRoles } from './workbench-auth';
 
 type IdentityAPI = ReturnType<typeof identityAPI>;
 
-function AssignmentScope({ scope }: { scope: WorkbenchScope }) {
+function AssignmentScope({ scope }: { scope: AdminScope }) {
   return scope.workspace_id || scope.project_id
     ? <><code>{scope.workspace_id}</code>{scope.project_id ? <>／<code>{scope.project_id}</code></> : null}</>
     : <>全域</>;
@@ -20,7 +20,7 @@ function AssignmentSource({ assignment }: { assignment: WorkbenchAssignment }) {
 }
 
 export function IdentityPage({ request, projection, scope, canAssign, canRevokeSessions }: {
-  request: AdminRequest; projection: WorkbenchSession; scope: WorkbenchScope; canAssign: boolean; canRevokeSessions: boolean;
+  request: AdminRequest; projection: AdminSession; scope: AdminScope; canAssign: boolean; canRevokeSessions: boolean;
 }) {
   const api = useMemo(() => identityAPI(request), [request]);
   const [decision, setDecision] = useState<Awaited<ReturnType<IdentityAPI['effective']>>>();
@@ -52,8 +52,7 @@ export function IdentityPage({ request, projection, scope, canAssign, canRevokeS
       {decision ? <dl className="workbench-facts" aria-live="polite">
         <div><dt>動作</dt><dd><code>{decision.action}</code></dd></div>
         <div><dt>有效範圍</dt><dd><AssignmentScope scope={decision.scope} /></dd></div>
-        <div><dt>授權來源</dt><dd>{decision.reason_code === 'legacy_global_grant' ? '既有全域指派'
-          : <IdentifierList values={decision.assignment_ids} />}</dd></div>
+        <div><dt>授權來源</dt><dd><IdentifierList values={decision.assignment_ids} /></dd></div>
       </dl> : null}
     </Panel> : null}
     {canAssign ? <RoleAssignments api={api} workspaces={projection.workspaces} /> : null}
@@ -71,7 +70,7 @@ export function IdentityPage({ request, projection, scope, canAssign, canRevokeS
   </>;
 }
 
-function RoleAssignments({ api, workspaces }: { api: IdentityAPI; workspaces: WorkbenchSession['workspaces'] }) {
+function RoleAssignments({ api, workspaces }: { api: IdentityAPI; workspaces: WorkbenchWorkspace[] }) {
   const assignments = useAdminRead(api.list);
   const [creating, setCreating] = useState(false);
   const [selected, setSelected] = useState<{ id: string; action: 'revoke' | 'restore' | 'actor' }>();
@@ -132,7 +131,7 @@ function RoleAssignments({ api, workspaces }: { api: IdentityAPI; workspaces: Wo
 }
 
 function CreateAssignment({ api, workspaces, onCancel, onSaved }: {
-  api: IdentityAPI; workspaces: WorkbenchSession['workspaces']; onCancel: () => void; onSaved: () => void;
+  api: IdentityAPI; workspaces: WorkbenchWorkspace[]; onCancel: () => void; onSaved: () => void;
 }) {
   const [role, setRole] = useState<WorkbenchRole>('workspace admin');
   const [source, setSource] = useState<'actor_id' | 'subject' | 'group_id'>('actor_id');

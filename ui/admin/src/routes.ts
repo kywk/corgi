@@ -1,78 +1,108 @@
-import { useSyncExternalStore } from 'react';
-import type { AdminScope, ReportScope } from './api';
+import { useEffect, useState } from 'react';
+import type { AdminScope } from './api';
 
-const adminPages = ['workbench', 'providers', 'rudy', 'access', 'overview', 'projects', 'company-agents', 'agent-resources', 'release-inbox', 'nodes', 'tasks', 'workflows', 'audit', 'costs', 'event-subscriptions', 'key-leak-report', 'governance-settings', 'key-requests', 'key-reviews', 'scope'] as const;
+const adminPages = [
+  'overview', 'rudy', 'projects', 'tasks', 'workflows', 'costs',
+  'company-agents', 'agent-resources', 'release-inbox',
+  'providers', 'nodes', 'key-requests', 'key-reviews',
+  'access', 'governance-settings', 'audit', 'event-subscriptions', 'key-leak-report', 'scope',
+] as const;
+
 export type AdminPage = typeof adminPages[number];
+
 export interface AdminRoute {
   page: AdminPage;
+  id: string;
+  detail: string;
   isEntry: boolean;
   notFound: boolean;
-  id: string;
-  detail?: string;
-  query: URLSearchParams;
   scope: AdminScope;
   agentId?: string;
+  query: URLSearchParams;
 }
 
-export const scopeQuery = (scope: ReportScope) => ({
-  project_id: scope.project_id, workspace_id: scope.workspace_id,
-  workbench_workspace_id: scope.workbench_workspace_id, workbench_project_id: scope.workbench_project_id,
+export const scopeQuery = (scope: AdminScope) => ({
+  workspace_id: scope.workspace_id || undefined,
+  project_id: scope.workspace_id && scope.project_id ? scope.project_id : undefined,
 });
 
 export function adminHref(page: AdminPage, options: {
   id?: string; detail?: string; query?: Record<string, string | undefined>;
 } = {}) {
+  const { id, detail, query = {} } = options;
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(options.query ?? {})) {
+  for (const [key, value] of Object.entries(query)) {
     if (value) params.set(key, value);
   }
-  return `#${page}${options.id ? `/${encodeURIComponent(options.id)}` : ''}${options.detail ? `/${options.detail}` : ''}${params.size ? `?${params}` : ''}`;
+  const path = detail && id ? `${page}/${encodeURIComponent(id)}/${detail}`
+    : id ? `${page}/${encodeURIComponent(id)}` : page;
+  const search = params.toString();
+  return search ? `#${path}?${search}` : `#${path}`;
 }
 
-function subscribe(listener: () => void) {
-  window.addEventListener('hashchange', listener);
-  return () => window.removeEventListener('hashchange', listener);
-}
-const currentHash = () => window.location.hash.slice(1);
-
-export function useRoute(): AdminRoute {
-  const hash = useSyncExternalStore(subscribe, currentHash);
-  const separator = hash.indexOf('?');
-  const [page, encodedId, detail, ...rest] = (separator < 0 ? hash : hash.slice(0, separator)).split('/');
-  const knownPage = adminPages.find(item => item === page);
-  const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
-  let id = '';
-  try { id = decodeURIComponent(encodedId ?? ''); } catch { /* Malformed URL fragments have no selection. */ }
-  const invalidEventDetail = page === 'event-subscriptions' && detail && (detail !== 'deliveries' || !id);
-  const invalidLeakDetail = page === 'key-leak-report' && (id || detail);
-  const workspace = query.get('workspace_id') || undefined;
-  const selectingAgent = (page === 'company-agents' && !id) ||
-    (page === 'projects' && id && detail === 'agents' && workspace);
-  return {
-    page: knownPage ?? 'scope',
-    isEntry: hash === '', id, detail, query,
-    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id) || invalidEventDetail || invalidLeakDetail ||
-      ((page === 'governance-settings' || page === 'key-reviews') && (encodedId || detail)) || (page === 'key-requests' && detail))),
-    scope: { project_id: query.get('project_id') || undefined, workspace_id: workspace },
-    agentId: selectingAgent && query.get('agent_id') || undefined,
-  };
+export function scopedHref(page: AdminPage, scope: AdminScope, id?: string, detail?: string, query?: Record<string, string | undefined>) {
+  return adminHref(page, { id, detail, query: { ...scopeQuery(scope), ...query } });
 }
 
-export function projectHref(projectId: string, detail?: string, workspaceId?: string) {
-  return adminHref('projects', { id: projectId, detail, query: { workspace_id: workspaceId } });
+export function projectHref(scope: Required<AdminScope>, detail?: string, query?: Record<string, string | undefined>) {
+  return adminHref('projects', { id: scope.project_id, detail, query: { workspace_id: scope.workspace_id, ...query } });
 }
 
-export function agentResourcesHref(projectId?: string, query?: Record<string, string | undefined>) {
-  return projectId ? adminHref('projects', { id: projectId, detail: 'agent-resources', query }) : adminHref('agent-resources', { query });
+export function agentResourcesHref(scope?: Required<AdminScope>, query?: Record<string, string | undefined>) {
+  return scope ? projectHref(scope, 'agent-resources', query) : adminHref('agent-resources', { query });
 }
 
-// Selection keeps the existing assignment route; the catalog's path ID still opens release history.
-export function agentSelectionHref(agentId?: string, workspace?: Required<AdminScope>) {
-  return workspace
-    ? adminHref('projects', { id: workspace.project_id, detail: 'agents', query: { workspace_id: workspace.workspace_id, agent_id: agentId } })
-    : adminHref('company-agents', { query: { agent_id: agentId } });
+export function agentSelectionHref(agentId?: string, scope?: Required<AdminScope>) {
+  return scope
+    ? projectHref(scope, 'agents', { agent_id: agentId })
+    : adminHref('company-agents', { id: agentId });
 }
 
 export function agentTaskHistoryHref(agentId: string, scope: AdminScope = {}) {
   return adminHref('tasks', { query: { ...scopeQuery(scope), all: scope.project_id ? undefined : '1', agent_id: agentId } });
+}
+
+const projectDetails = new Set(['', 'keys', 'agents', 'agent-resources', 'policy', 'costs', 'tasks', 'rehearsal', 'evaluation']);
+
+export function useRoute(): AdminRoute {
+  const [hash, setHash] = useState(() => window.location.hash.slice(1));
+  useEffect(() => {
+    const sync = () => setHash(window.location.hash.slice(1));
+    window.addEventListener('hashchange', sync);
+    return () => window.removeEventListener('hashchange', sync);
+  }, []);
+
+  const separator = hash.indexOf('?');
+  const [page, encodedId = '', detail = '', ...rest] = (separator < 0 ? hash : hash.slice(0, separator)).split('/');
+  const knownPage = adminPages.find(item => item === page);
+  const query = new URLSearchParams(separator < 0 ? '' : hash.slice(separator + 1));
+  let id = '';
+  try { id = decodeURIComponent(encodedId); } catch { /* Malformed URL fragments have no selection. */ }
+
+  const workspace = query.get('workspace_id') || undefined;
+  const project = (knownPage === 'projects' && id ? id : query.get('project_id')) || undefined;
+  const selectingAgent = (page === 'company-agents' && !id) || (page === 'projects' && id && detail === 'agents' && workspace);
+
+  const invalidDetail =
+    (page === 'projects' && (detail && (!id || !projectDetails.has(detail)))) ||
+    (page === 'company-agents' && Boolean(detail && (detail !== 'evaluation' || !id))) ||
+    (page === 'tasks' && Boolean(detail && (detail !== 'agent-configuration' || !id))) ||
+    (page === 'audit' && Boolean(detail && ((detail !== 'export' && detail !== 'revision') || !id))) ||
+    (page === 'event-subscriptions' && Boolean(detail && (detail !== 'deliveries' || !id))) ||
+    (page === 'providers' && Boolean(detail && (detail !== 'edit' || !id))) ||
+    ((page === 'workflows' || page === 'key-requests' || page === 'rudy') && Boolean(detail)) ||
+    ((page === 'overview' || page === 'costs' || page === 'release-inbox' || page === 'nodes' || page === 'access' ||
+      page === 'governance-settings' || page === 'key-reviews' || page === 'key-leak-report' || page === 'agent-resources' ||
+      page === 'scope') && Boolean(encodedId || detail));
+
+  return {
+    page: knownPage ?? 'scope',
+    isEntry: hash === '',
+    id,
+    detail,
+    query,
+    notFound: Boolean(hash && (!knownPage || rest.some(Boolean) || (encodedId && !id) || invalidDetail || (project && !workspace))),
+    scope: { workspace_id: workspace, project_id: project },
+    agentId: selectingAgent && query.get('agent_id') || undefined,
+  };
 }

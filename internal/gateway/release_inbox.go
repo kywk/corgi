@@ -52,7 +52,7 @@ type releaseInbox struct {
 }
 
 func (g *Gateway) getReleaseInbox(r *http.Request) (reply, error) {
-	return g.readAdminSnapshot(r, RoleProjectAdmin, getReleaseInbox)
+	return g.readAdminSnapshot(r, workbenchWorkspaceAdmin, getReleaseInbox)
 }
 
 func getReleaseInbox(op *operation) (reply, error) {
@@ -75,7 +75,7 @@ func getReleaseInbox(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	scope, err := op.queryScope()
+	scope, err := op.queryScope(op.gate)
 	if err != nil {
 		return reply{}, err
 	}
@@ -88,8 +88,8 @@ func getReleaseInbox(op *operation) (reply, error) {
 
 func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 	args := []any{scope.ProjectID, scope.WorkspaceID}
-	visible := op.scopeFilter("d.project_id", "d.workspace_id", &args)
-	platform := op.scopeFilter("d.project_id", "d.workspace_id", &args, RolePlatformAdmin)
+	visible := op.scopeFilter(op.gate, &args, "d.workspace_id", "d.project_id")
+	platform := op.scopeFilter(workbenchPlatformPolicyWrite, &args, "d.workspace_id", "d.project_id")
 	// Match single-target draft visibility, including current delegation for
 	// Project admins. The empty catalog scope requires a global platform grant.
 	from := `FROM gateway_release_drafts d
@@ -119,7 +119,7 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, position *releaseInboxPosition) (releaseInbox, error) {
 	out := releaseInbox{Scope: scope, ObservedAt: op.now, Drafts: []releaseInboxDraft{}}
 	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID}
-	visible := op.scopeFilter("s.project_id", "s.workspace_id", &assignmentArgs)
+	visible := op.scopeFilter(op.gate, &assignmentArgs, "s.workspace_id", "s.project_id")
 	if err := op.row(`SELECT count(*) FROM gateway_workspace_agents s
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2) AND `+visible,

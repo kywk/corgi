@@ -188,7 +188,7 @@ func TestPostgresRudyChatManagerTransport(t *testing.T) {
 			f.want(200, "PUT", grant, testAdmin, "", map[string]bool{"enabled": true})
 			limit := int64(rudyChatCallLimit)
 			question := rudyChatRequest{Question: "如何確認模型連線？", HardLimitTokens: &limit,
-				Scope: workbenchScope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}}
+				Scope: Scope{WorkspaceID: "pr-notes"}}
 			turn := unpack[rudyChatTurn](t, post(turns, "manager-turn", question))
 			again := unpack[rudyChatTurn](t, chatWant(f.fixture, admin, 200, "POST", turns, "manager-turn", question))
 			if turn.Status != "answered" || turn.Answer != chatFixtureAnswer || len(turn.Attempts) != 1 ||

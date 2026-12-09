@@ -42,7 +42,7 @@ func newRudyHistoryFixture(t *testing.T, ui http.Handler) rudyDiagnosisFixture {
 		{rudyHistoryAdmin, workbenchSuperadmin, ""},
 	} {
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+assignment.subject, testAdmin, "", map[string]any{
-			"subject": assignment.subject, "role": assignment.role, "scope": workbenchScope{WorkspaceID: assignment.workspace},
+			"subject": assignment.subject, "role": assignment.role, "scope": Scope{WorkspaceID: assignment.workspace},
 			"reason": "History fixture",
 		})
 	}
@@ -60,7 +60,7 @@ func historyOperation(t *testing.T, f rudyDiagnosisFixture, client *http.Client,
 	for _, cookie := range client.Jar.Cookies(r.URL) {
 		r.AddCookie(cookie)
 	}
-	if _, err := f.app.execute(r, adminSession, action, func(op *operation) (reply, error) {
+	if _, err := f.app.execute(r, gateSession, action, func(op *operation) (reply, error) {
 		return reply{}, fn(op)
 	}); err != nil {
 		t.Fatal(err)

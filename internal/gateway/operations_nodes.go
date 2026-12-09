@@ -27,17 +27,10 @@ func listOperationsNodes(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if selection := op.workbenchReportScope; selection != nil {
-		if selection.ProjectID == "" {
-			return reply{}, invalid("Node capacity requires a Workbench Project")
-		}
-		scope = Scope{ProjectID: selection.ProjectID, WorkspaceID: selection.WorkspaceID}
-		if err := op.requireExistingScope(scope); err != nil {
-			return reply{}, err
-		}
-	} else if scope.ProjectID == "" {
+	if scope.ProjectID == "" {
 		return reply{}, invalid("Node capacity requires a Project")
-	} else if err := op.authorize(scope); err != nil {
+	}
+	if err := op.authorize(workbenchSettingsRead, scope); err != nil {
 		return reply{}, err
 	}
 	project, err := op.project(scope.WorkspaceID, scope.ProjectID)

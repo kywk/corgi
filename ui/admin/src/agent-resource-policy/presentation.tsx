@@ -21,7 +21,7 @@ const reasonLabels: Record<string, string> = {
   default_on: '沿用平台預設啟用', optional: '可由 Project 或已獲委派的 Workspace 選用',
   optional_not_selected: '繼承可選用設定，目前沒有整案啟用', selector_mismatch: 'Agent 或能力不符合適用條件',
   blocked: '平台政策未開放', resource_policy_emergency_disabled: '平台已緊急停用',
-  legacy: '沿用既有設定', legacy_delegation: '沿用既有 Agent／Workspace 委派', project_owned: '由此 Project 管理',
+  project_owned: '由此 Project 管理',
   host_incompatible: '等待符合政策能力的節點', required_step_missing: '尚缺必要步驟的有效證據',
   required_step_failed: '必要步驟驗證失敗', resource_reference_conflict: '引用的版本與固定資源版本衝突',
   resource_revoked: '資源版本已撤銷', resource_archived: '資源已封存',

@@ -48,11 +48,14 @@
 
 ## Sub-agent 啟動
 
-PM 以 herdr-core 納管 Claude Code worker（模型 Sonnet 5.5，`claude-sonnet-5-5`），每張 ticket 一個終端，第一個任務放在啟動參數：
+以 herdr-core 納管，每張 ticket 一個終端，第一個任務放在啟動參數。Claude 額度有限，依工作類型分派：
 
-```sh
-hc run --bg --name st-tNN --cwd ~/workspace/worktrees/corgi/feature/single-track-tNN -- \
-  claude --model claude-sonnet-5-5 --permission-mode auto "<任務指令>"
-```
+| 工作 | 工具與模型 | 啟動 |
+| --- | --- | --- |
+| 開發（預設） | Antigravity `gemini-4-hydrogen-xhigh` | `hc run --bg --name st-tNN --cwd <工作樹> -- agy --model gemini-4-hydrogen-xhigh --dangerously-skip-permissions -p "<任務指令>"` |
+| 測試、整合驗證 | Codex `gpt-6.2-sol`，reasoning max | `hc run --bg --name st-qa-<名稱> --cwd <工作樹> -- codex --no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="max"' --approve-for-me -c 'sandbox_workspace_write.network_access=true' --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches -C <工作樹> "<任務指令>"` |
+| 備援 | Claude Code `claude-sonnet-5-5` | `hc run --bg --name st-tNN --cwd <工作樹> -- claude --model claude-sonnet-5-5 --permission-mode auto "<任務指令>"` |
 
-不加 `--add-dir`：額外目錄會觸發信任對話框，PM 不代為確認；git 與 go 經 Bash 執行即可。worker 完成或卡住時以 `hc send <PM 終端>` 回報；`blocked` 狀態代表需要人工決定，PM 讀畫面後處理。派工時不要暫停 Dropbox 同步。
+- `agy -p` 為非互動模式：prompt 必須放在最後一個參數，否則 `-p` 會吃掉下一個旗標。非互動模式不會出現資料夾信任對話框；完成以程序結束為準（`hc wait <t>`），worker 仍以 `hc send` 回報。
+- Claude 不加 `--add-dir`：額外目錄會觸發信任對話框，PM 不代為確認。Codex 不可同時使用 `--approve-for-me` 與 `--sandbox`。
+- `blocked` 狀態代表需要人工決定，PM 讀畫面後處理。派工時不要暫停 Dropbox 同步。

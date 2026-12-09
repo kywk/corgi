@@ -82,7 +82,7 @@ func resourceDispatchFixture(t *testing.T) (fixture, string) {
 		},
 	})
 	f.assignAgent("alpha", "qa", resourceDispatchAgent)
-	return f, f.key("alpha", RoleProject, "qa").Token
+	return f, f.key("alpha", "qa").Token
 }
 
 func resourceCapabilities(size int) agentresources.Capabilities {
@@ -316,8 +316,8 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	}
 	operator, _ := ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
 		workspace := r.Header.Get("X-EA3-Actor")
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: workspace}, Grants: []Grant{
-			{Role: RoleOperator, Scope: Scope{ProjectID: "alpha", WorkspaceID: workspace}},
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: workspace}, Assignments: []RoleAssignment{
+			{Role: workbenchWorkspaceManager, Scope: Scope{ProjectID: "alpha", WorkspaceID: workspace}},
 		}}, nil
 	})
 	projected := ea3Scoped(t, operator, 200, "GET", taskPath, "qa", nil)

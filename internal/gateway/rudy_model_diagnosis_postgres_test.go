@@ -58,7 +58,7 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 		{"rudy-audit", "rudy-auditor", workbenchAudit, "ws-notes"},
 	} {
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+assignment.id, testAdmin, "", map[string]any{
-			"subject": assignment.subject, "role": assignment.role, "scope": workbenchScope{WorkspaceID: assignment.workspace}, "reason": "Rudy fixture",
+			"subject": assignment.subject, "role": assignment.role, "scope": Scope{WorkspaceID: assignment.workspace}, "reason": "Rudy fixture",
 		})
 	}
 	upstream := &providerTestSource{}

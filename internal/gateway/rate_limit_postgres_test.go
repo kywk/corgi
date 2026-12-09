@@ -20,7 +20,7 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	nodeOne := f.node("claim-one", "self_managed", "alpha")
 	nodeTwo := f.node("claim-two", "self_managed", "alpha")
 
-	old := f.key("alpha", RoleProject, "qa")
+	old := f.key("alpha", "qa")
 	path := trafficProjectPath + "/keys/" + old.Key.ID
 	f.backfillKeyForRotation(path)
 	f.want(200, "PATCH", path, testAdmin, "", map[string]int{"max_concurrency": 1})
@@ -63,7 +63,7 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 		t.Fatal("queued task did not report the Key concurrency reason")
 	}
 
-	unlimited := f.key("alpha", RoleProject, "qa")
+	unlimited := f.key("alpha", "qa")
 	otherTask := f.submit(unlimited.Token, taskInput("unlimited-lineage"))
 	availableNode, availableCredential := "claim-two", nodeTwo
 	if runningNode == availableNode {

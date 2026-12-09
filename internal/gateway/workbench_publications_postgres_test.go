@@ -34,8 +34,8 @@ func pw07Publish(t *testing.T, f fixture, d ReleaseDraft, path, author, reviewer
 func TestPostgresPW07ResourceFences(t *testing.T) {
 	f := agentResourcePolicyPostgresFixture(t)
 	ctx := context.Background()
-	legacy := Scope{"project-a", "qa"}
-	scope := Scope{"notes", "team-notes"}
+	legacy := Scope{WorkspaceID: "qa", ProjectID: "project-a"}
+	scope := Scope{WorkspaceID: "team-notes", ProjectID: "notes"}
 	pw07Map(t, f, legacy, scope)
 	path, agentID := pw07PublicationPath(scope), policyTestAgent
 	pack := pw07PublishPackage(t, f)
@@ -58,7 +58,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	if bytes.Contains(visible.body, []byte("Synthetic group-harness")) || !bytes.Contains(visible.body, []byte("workbench_group_private")) {
 		t.Fatalf("effective preview includes content or omits source: %s", visible.body)
 	}
-	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID)
+	key := f.key(legacy.ProjectID, legacy.WorkspaceID)
 	var pinnedAt time.Time
 	const pinnedTask = "pw07-group-task"
 	err := app.evaluationTx(ctx, func(op *operation) error {
@@ -188,8 +188,8 @@ func pw07PublishPackage(t *testing.T, f fixture) agentresources.Ref {
 func TestPostgresPW07Evaluation(t *testing.T) {
 	f, _, calls, companyDraft := evaluationFixture(t)
 	const author, peer = "evaluation-writer", "evaluation-peer"
-	legacy := Scope{"alpha", "evaluation"}
-	scope := Scope{"workbench-lab", "workbench-team"}
+	legacy := Scope{WorkspaceID: "evaluation", ProjectID: "alpha"}
+	scope := Scope{WorkspaceID: "workbench-team", ProjectID: "workbench-lab"}
 	pw07Map(t, f, legacy, scope)
 	path := pw07PublicationPath(scope)
 	assignmentPath := "/admin/projects/alpha/workspaces/evaluation/agents/" + evaluationAgentID

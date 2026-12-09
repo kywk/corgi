@@ -70,7 +70,7 @@ func newManagerEnv(t *testing.T, f fixture) managerEnv {
 	policy := basicPolicy("notes-ws")
 	policy.Capabilities, policy.ResourcePools, policy.MaxConcurrency = []string{"notes.summarize"}, []string{"default"}, 10
 	f.project("notes-project", policy, policy)
-	e := managerEnv{f: f, fx: readPoolFixture(t), key: f.key("notes-project", RoleProject, "notes-ws").Token}
+	e := managerEnv{f: f, fx: readPoolFixture(t), key: f.key("notes-project", "notes-ws").Token}
 	e.token = unpack[struct {
 		Token string `json:"token"`
 	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", e.fx.AdminNode.Request)).Token

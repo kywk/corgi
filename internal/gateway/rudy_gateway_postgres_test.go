@@ -98,11 +98,11 @@ func rudyFixture(t *testing.T) (fixture, *Gateway, *rudyTestUpstream, string) {
 		actor := r.Header.Get("X-Fixture-Rudy-Actor")
 		switch actor {
 		case "rudy-owner", "rudy-peer":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RolePlatformAdmin}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchSuperadmin}}}, nil
 		case "rudy-reader":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleAuditor}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchAudit}}}, nil
 		case "rudy-project":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "elsewhere"}}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "elsewhere"}}}}, nil
 		}
 		return AdminIdentity{}, nil
 	}})
@@ -389,7 +389,7 @@ func TestPostgresRudyGatewayBrowser(t *testing.T) {
 	plainBase := f.base
 	f.base += "/corgi"
 	f.want(201, "PUT", "/admin/workbench/role-assignments/rudy-browser-platform", testAdmin, "", map[string]any{
-		"group_id": "rudy-browser-admin", "role": "superadmin", "scope": workbenchScope{}, "reason": "Rudy fixture",
+		"group_id": "rudy-browser-admin", "role": "superadmin", "scope": Scope{}, "reason": "Rudy fixture",
 	})
 	idp.workbenchIdentity("rudy-browser-operator", []string{"rudy-browser-admin"})
 	source := &rudyTestUpstream{}

@@ -1,5 +1,5 @@
 import { json } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 
 export interface SandboxOption {
   id: string;
@@ -151,8 +151,8 @@ export interface EvidencePreparation {
   case_ids: string[];
 }
 
-export function rudySandboxAPI(request: AdminRequest, project: string, resource: string) {
-  const path = `/projects/${encodeURIComponent(project)}/agent-resources/${encodeURIComponent(resource)}/sandbox`;
+export function rudySandboxAPI(request: AdminRequest, scope: Required<AdminScope>, resource: string) {
+  const path = `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}/agent-resources/${encodeURIComponent(resource)}/sandbox`;
   const runPath = (id: string) => `${path}/runs/${encodeURIComponent(id)}`;
   return {
     options: (signal: AbortSignal) => request<{ workspaces: SandboxWorkspace[] }>(`${path}/options`, { signal }),

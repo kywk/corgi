@@ -1,101 +1,72 @@
 import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
-import type { AdminClient, AdminRequest, Workspace, WorkspaceAgentAssignment, WorkspaceAssignmentSettings } from './api';
+import type { AdminClient, AdminRequest, AdminScope, AdminSession, WorkspaceAgentAssignment, WorkspaceAssignmentSettings } from './api';
 import { AssignmentSources } from './enterprise/agent-inspector';
-import { hasSessionGrant, managementRoles, platformRoles } from './enterprise/model';
-import type { EnterpriseResources, ScopedSession, ScopeWorkspace } from './enterprise/model';
+import type { EnterpriseResources } from './enterprise/model';
 import { releaseTargetEnabled } from './enterprise/release-api';
 import { GovernedAssignments } from './enterprise/releases';
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { WorkspaceAssignmentForm } from './assignment-form';
 import { CompanyAgentStatus } from './company-agents';
 import { AdminForm, Panel, ReadFeedback, useAdminRead } from './components';
-import { agentTaskHistoryHref, projectHref, useRoute } from './routes';
+import { agentTaskHistoryHref, useRoute } from './routes';
 import type { AdminRoute } from './routes';
+import { workbenchAction } from './workbench-auth';
 
-export function ProjectAgents({ client, projectId, platformAdmin, enterprise, workspaceId, session, onAccessLost }: {
-  client?: AdminClient; projectId: string; platformAdmin: boolean; enterprise?: EnterpriseResources;
-  workspaceId?: string; session?: ScopedSession; onAccessLost?: () => void;
+export function ProjectAgents({ client, scope, enterprise, session, onAccessLost }: {
+  client: AdminClient; scope: Required<AdminScope>; enterprise?: EnterpriseResources;
+  session: AdminSession; onAccessLost?: () => void;
 }) {
   const route = useRoute();
-  const directRelease = Boolean(workspaceId && route.agentId && (route.query.has('draft_id') ||
+  const directRelease = Boolean(route.agentId && (route.query.has('draft_id') ||
     route.query.has('revision') || route.query.get('view') === 'release'));
-  const read = useCallback((signal: AbortSignal): Promise<ScopeWorkspace[]> =>
-    enterprise ? enterprise.workspaces(projectId, signal) : client!.workspaces(projectId, signal), [enterprise, client, projectId]);
-  const workspaces = useAdminRead(read);
-  const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(projectId, signal), [enterprise, projectId]);
-  const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled &&
-    (!session || hasSessionGrant(session, managementRoles, { project_id: projectId })));
+  const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(scope, signal), [enterprise, scope.workspace_id, scope.project_id]);
+  const canReadSettings = workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'project.write', scope);
+  const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled && canReadSettings);
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
-  const denied = useAccessRecovery(workspaces.failure, onAccessLost);
-  const [legacyWorkspace, setLegacyWorkspace] = useState('');
-  const options = workspaces.data?.filter(workspace => !session ||
-    hasSessionGrant(session, managementRoles, { project_id: projectId, workspace_id: workspace.id }));
-  const selected = workspaceId ? options?.find(workspace => workspace.id === workspaceId)
-    : options?.find(workspace => workspace.id === legacyWorkspace) ?? options?.[0];
-  const scope = selected ? { project_id: projectId, workspace_id: selected.id } : undefined;
-  const platformForWorkspace = session && scope ? hasSessionGrant(session, platformRoles, scope) : platformAdmin;
-  if (denied && onAccessLost) return null;
+  const platform = workbenchAction(session, 'roles.assign', scope);
+  const canCustomize = workbenchAction(session, 'agent.write', scope);
 
-  return <>
-    <ReadFeedback resource={workspaces} label="Workspace" />
-    {selected && !workspaces.error ? <>
-      <div className="admin-filter">
-        <Field label="Workspace">{control => <select {...control} name="workspace" value={selected.id} onChange={event => {
-          const next = event.currentTarget.value;
-          if (enterprise || workspaceId) window.location.hash = projectHref(projectId, 'agents', next);
-          else setLegacyWorkspace(next);
-        }}>
-          {options?.map(workspace => <option key={workspace.id} value={workspace.id}>
-            {workspace.name} · {workspace.id}{'enabled' in workspace && !workspace.enabled ? '（已停用）' : ''}
-          </option>)}
-        </select>}</Field>
-      </div>
-      {projectModeAvailable && mode.data === undefined ? <ReadFeedback resource={mode} label="發布治理設定" />
-        : <WorkspaceAgentSection key={selected.id} client={client} enterprise={enterprise} session={session} route={route}
-          workspace={{ ...selected, project_id: projectId }} platformAdmin={platformForWorkspace}
-          checkAssignment={!directRelease && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
-          projectMode={mode.data} onAccessLost={onAccessLost} />}
-    </> : workspaces.data && !workspaces.error ? <EmptyState title={workspaceId ? '目前無法存取這個 Workspace' : '尚無已授權的 Workspace'}
-      action={workspaceId ? <a href={projectHref(projectId, 'agents')}>返回授權 Workspace</a>
-        : platformAdmin ? <a href={projectHref(projectId, 'workspaces')}>前往 Workspace 設定</a> : undefined} /> : null}
-  </>;
+  if (projectModeAvailable && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
+  return <WorkspaceAgentSection client={client} enterprise={enterprise} session={session} route={route}
+    scope={scope} platformAdmin={platform} checkAssignment={!directRelease && Boolean(enterprise?.releaseEnabled) && !projectModeAvailable}
+    projectMode={mode.data} onAccessLost={onAccessLost} canCustomize={canCustomize} />;
 }
 
-export function WorkspaceAgentSection({ client, enterprise, session, route, workspace, platformAdmin, checkAssignment, projectMode,
+export function WorkspaceAgentSection({ client, enterprise, session, route, scope, platformAdmin, checkAssignment, projectMode,
   onAccessLost, canCustomize = true }: {
-  client?: AdminClient; enterprise?: EnterpriseResources; session?: ScopedSession;
-  route: AdminRoute;
-  workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
+  client: AdminClient; enterprise?: EnterpriseResources; session: AdminSession;
+  route: AdminRoute; scope: Required<AdminScope>; platformAdmin: boolean;
   checkAssignment: boolean; projectMode?: boolean; onAccessLost?: () => void; canCustomize?: boolean;
 }) {
-  const { project_id: project, id } = workspace;
-  const list = useCallback((signal: AbortSignal) => enterprise!.workspaceAgents!(project, id, signal), [enterprise, project, id]);
+  const { workspace_id: workspace, project_id: project } = scope;
+  const list = useCallback((signal: AbortSignal) => (enterprise?.workspaceAgents ?? client.workspaceAgents)(workspace, project, signal),
+    [enterprise, client, workspace, project]);
   const assignments = useAdminRead(list, undefined, checkAssignment);
   const denied = useAccessRecovery(assignments.failure, onAccessLost);
   const agent = route.query.get('agent_id') || assignments.data?.[0]?.agent_id;
   const inspect = useCallback((signal: AbortSignal) => releaseTargetEnabled(
-    enterprise!.governance!, { agent_id: agent!, project_id: project, workspace_id: id }, signal), [enterprise, agent, project, id]);
+    enterprise!.governance!, { agent_id: agent!, workspace_id: workspace, project_id: project }, signal), [enterprise, agent, workspace, project]);
   const mode = useAdminRead(inspect, undefined, Boolean(checkAssignment && agent));
   if (denied && onAccessLost) return null;
   if (checkAssignment && !assignments.data) return <ReadFeedback resource={assignments} label="Agent 分配" />;
   if (checkAssignment && agent && mode.data === undefined) return <ReadFeedback resource={mode} label="分配發布治理設定" />;
   const governed = checkAssignment ? (agent ? mode.data !== false : platformAdmin) : projectMode !== false;
-  return governed && enterprise?.governance && enterprise.workspaceAgents && session
-    ? <GovernedAssignments resources={enterprise} project={project} workspace={id} session={session}
+  return governed && enterprise?.governance && enterprise.workspaceAgents
+    ? <GovernedAssignments resources={enterprise} project={project} workspace={workspace} session={session}
       canCustomize={canCustomize} onAccessLost={onAccessLost} />
-    : client ? <WorkspaceAssignments client={client} workspace={workspace} platformAdmin={platformAdmin}
-      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} canCustomize={canCustomize} onAccessLost={onAccessLost} /> : null;
+    : <WorkspaceAssignments client={client} scope={scope} platformAdmin={platformAdmin}
+      showTaskHistory={Boolean(enterprise?.taskAgentConfiguration)} canCustomize={canCustomize} onAccessLost={onAccessLost} />;
 }
 
 type AssignmentEditor = { kind: 'assign' } | { kind: 'delegation' | 'customize' | 'revoke'; assignment: WorkspaceAgentAssignment };
 
-function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistory, onAccessLost, canCustomize }: {
-  client: AdminClient; workspace: ScopeWorkspace & Pick<Workspace, 'project_id'>; platformAdmin: boolean;
+function WorkspaceAssignments({ client, scope, platformAdmin, showTaskHistory, onAccessLost, canCustomize }: {
+  client: AdminClient; scope: Required<AdminScope>; platformAdmin: boolean;
   showTaskHistory: boolean; onAccessLost?: () => void; canCustomize: boolean;
 }) {
-  const { project_id: projectId, id: workspaceId } = workspace;
-  const resource = useAdminRead(useCallback(signal => client.workspaceAgents(projectId, workspaceId, signal), [client, projectId, workspaceId]));
+  const { workspace_id: workspaceId, project_id: projectId } = scope;
+  const resource = useAdminRead(useCallback(signal => client.workspaceAgents(workspaceId, projectId, signal), [client, workspaceId, projectId]));
   const denied = useAccessRecovery(resource.failure, onAccessLost);
   const [editor, setEditor] = useState<AssignmentEditor>();
   const [message, setMessage] = useState('');
@@ -106,14 +77,14 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
     setEditor(next);
   }
 
-  function finish(message: string) {
+  function finish(msg: string) {
     setEditor(undefined);
-    setMessage(message);
+    setMessage(msg);
     resource.reload();
   }
 
   async function assign(agentId: string, settings: WorkspaceAssignmentSettings) {
-    const saved = await client.assignCompanyAgent(projectId, workspaceId, agentId,
+    const saved = await client.assignCompanyAgent(workspaceId, projectId, agentId,
       settings.allow_project_customization, settings.agent_resource_delegation);
     finish(editor?.kind === 'assign' ? `已分配「${saved.agent.name}」。` : `已儲存「${saved.agent.name}」的委派設定。`);
   }
@@ -126,7 +97,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
     {resource.error || (resource.loading && !resource.data) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="Agent 分配" /></div> : null}
     {message ? <p className="admin-table-feedback admin-success" role="status">{message}</p> : null}
     {editor ? <div className="ag-panel-body admin-inline-editor">
-      {editor.kind === 'assign' ? <AssignAgentForm client={client} project={projectId} workspace={workspaceId}
+      {editor.kind === 'assign' ? <AssignAgentForm client={client} workspace={workspaceId} project={projectId}
         assignments={resource.data ?? []} onSave={assign} onCancel={() => setEditor(undefined)} /> : null}
       {editor.kind === 'delegation' || editor.kind === 'customize' ? <WorkspaceAssignmentForm
         title={editor.kind === 'delegation' ? `設定 ${editor.assignment.agent_id} 的委派` : `編輯 ${editor.assignment.agent_id} 的專案自訂`}
@@ -136,15 +107,15 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
         agent={editor.assignment.agent} assignmentRevision={editor.assignment.revision} initial={editor.assignment}
         onCancel={() => setEditor(undefined)} onSave={async settings => {
           if (editor.kind === 'delegation') return assign(editor.assignment.agent_id, settings);
-          const saved = await client.customizeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id, settings.customization);
+          const saved = await client.customizeCompanyAgent(workspaceId, projectId, editor.assignment.agent_id, settings.customization);
           finish(`已儲存「${saved.agent.name}」的專案自訂。`);
         }} /> : null}
       {editor.kind === 'revoke' ? <div className="admin-confirm">
         <AdminForm title="撤銷 Agent 分配" submit="確認撤銷分配" danger focusOnMount onCancel={() => setEditor(undefined)} onSave={async () => {
-          await client.revokeCompanyAgent(projectId, workspaceId, editor.assignment.agent_id);
+          await client.revokeCompanyAgent(workspaceId, projectId, editor.assignment.agent_id);
           finish(`已撤銷「${editor.assignment.agent.name}」的分配。`);
         }}>
-          <p>「{workspace.name}」將無法再使用「{editor.assignment.agent.name}」。</p>
+          <p>「{workspaceId}／{projectId}」將無法再使用「{editor.assignment.agent.name}」。</p>
         </AdminForm>
       </div> : null}
     </div> : null}
@@ -157,7 +128,7 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
           {assignment.allow_project_customization ? '開放自訂' : '平台設定'}
         </StatusBadge></td>
         <td><div className="ag-actions">
-          {showTaskHistory ? <a href={agentTaskHistoryHref(assignment.agent_id, { project_id: projectId, workspace_id: workspaceId })}
+          {showTaskHistory ? <a href={agentTaskHistoryHref(assignment.agent_id, scope)}
             aria-label={`查看任務快照（${assignment.agent_id}）`}>查看任務快照</a> : null}
           {canCustomize && assignment.allow_project_customization ? <Button compact disabled={locked} aria-label={`編輯 ${assignment.agent_id} 的專案自訂`}
             onClick={() => open({ kind: 'customize', assignment })}>編輯自訂</Button> : null}
@@ -174,8 +145,8 @@ function WorkspaceAssignments({ client, workspace, platformAdmin, showTaskHistor
   </Panel>;
 }
 
-function AssignAgentForm({ client, project, workspace, assignments, onSave, onCancel }: {
-  client: AdminClient; project: string; workspace: string; assignments: WorkspaceAgentAssignment[];
+function AssignAgentForm({ client, workspace, project, assignments, onSave, onCancel }: {
+  client: AdminClient; workspace: string; project: string; assignments: WorkspaceAgentAssignment[];
   onSave: (id: string, settings: WorkspaceAssignmentSettings) => Promise<void>; onCancel: () => void;
 }) {
   const catalog = useAdminRead(client.companyAgents);

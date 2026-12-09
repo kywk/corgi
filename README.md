@@ -56,7 +56,7 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 | 環境變數 | 用途 |
 | --- | --- |
 | `GATEWAY_DATABASE_URL` | PostgreSQL 連線字串 |
-| `GATEWAY_ADMIN_TOKEN` | 部署端配置的管理 Bearer，可用於取得管理 session |
+| `GATEWAY_BOOTSTRAP_TOKEN` | 部署端配置的管理 Bearer，可用於取得管理 session |
 | `GATEWAY_ENCRYPTION_KEY` | 32 bytes 的 base64 編碼，用於加密模型憑證 |
 | `GATEWAY_ADMIN_DIR` | 管理前台建置輸出目錄；設定後同一執行檔提供管理頁及 API |
 | `GATEWAY_ADDR` | 監聽地址，預設 `127.0.0.1:8080` |

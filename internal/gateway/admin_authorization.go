@@ -1,306 +1,311 @@
 package gateway
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/lib/pq"
 )
 
+// Gate is the authorization argument of g.route. It is empty (no credential),
+// gateSession (any named or bootstrap administrator), gateConsumer (Project
+// Key), gateNode (node credential) or a role action such as workbenchKeyIssue.
+// An action gate may list alternatives joined by " or ".
+type Gate string
+
 const (
-	RoleOperator Role = "operator"
-	RoleAuditor  Role = "auditor"
-
-	PermissionAuditExport        = "audit.export"
-	PermissionKeyLeakReport      = "key.leak.report"
-	PermissionWorkflowApprove    = "workflow.approve"
-	PermissionAgentLifecycleRead = "agent.lifecycle.read"
-	PermissionAgentLifecycleEdit = "agent.lifecycle.edit"
-	PermissionEvaluationRead     = "agent.evaluation.read"
-	PermissionEvaluationRun      = "agent.evaluation.run"
-
-	adminSession     Role = "admin.session"
-	adminScopeRead   Role = "admin.scope.read"
-	adminTaskRead    Role = "admin.task.read"
-	adminAuditRead   Role = "admin.audit.read"
-	adminAuditExport Role = "admin.audit.export"
-	adminCostRead    Role = "admin.cost.read"
+	gateSession  Gate = "admin.session"
+	gateConsumer Gate = "consumer"
+	gateNode     Gate = "node"
 )
+
+func (g Gate) admin() bool { return g != "" && g != gateConsumer && g != gateNode }
+
+func (g Gate) actions() []string {
+	if g == "" || g == gateSession || !g.admin() {
+		return nil
+	}
+	return strings.Split(string(g), " or ")
+}
 
 type Actor struct {
 	Kind string `json:"kind"`
 	ID   string `json:"id"`
-	Role Role   `json:"role,omitempty"`
+	Role string `json:"role,omitempty"`
 }
 
+// Scope is (workspace_id, project_id). The zero value is global and a
+// Workspace-only scope covers every Project in that Workspace.
 type Scope struct {
-	ProjectID   string `json:"project_id,omitempty"`
-	WorkspaceID string `json:"workspace_id,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
+	ProjectID   string   `json:"project_id,omitempty"`
+	_           struct{} // keyed literals only: the v1 pair was (project, workspace)
 }
 
 func (s Scope) valid() bool {
-	return (s.ProjectID == "" && s.WorkspaceID == "") ||
-		(validID(s.ProjectID) && (s.WorkspaceID == "" || validID(s.WorkspaceID)))
+	return (s.WorkspaceID == "" || validID(s.WorkspaceID)) && (s.ProjectID == "" || validID(s.ProjectID) && s.WorkspaceID != "")
 }
 
+// covers reports whether an assignment scope s contains a target scope.
 func (s Scope) covers(target Scope) bool {
-	return s.ProjectID == "" || s.ProjectID == target.ProjectID &&
-		(s.WorkspaceID == "" || s.WorkspaceID == target.WorkspaceID)
+	return s.WorkspaceID == "" || s.WorkspaceID == target.WorkspaceID && (s.ProjectID == "" || s.ProjectID == target.ProjectID)
 }
 
-type Grant struct {
-	Role        Role     `json:"role"`
-	Scope       Scope    `json:"scope"`
-	Permissions []string `json:"permissions,omitempty"`
-	workbench   bool
+// RoleAssignment is a role, its scope and any extra permissions, from a
+// stored assignment or a host-supplied admin identity.
+type RoleAssignment struct {
+	ID          string     `json:"id"`
+	Role        string     `json:"role"`
+	Scope       Scope      `json:"scope"`
+	ActorID     string     `json:"actor_id,omitempty"`
+	GroupID     string     `json:"group_id,omitempty"`
+	Issuer      string     `json:"issuer,omitempty"`
+	Permissions []string   `json:"permissions,omitempty"`
+	Revision    int64      `json:"revision"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
 }
 
 type AdminIdentity struct {
-	Actor  Actor   `json:"actor"`
-	Grants []Grant `json:"grants"`
+	Actor       Actor            `json:"actor"`
+	Assignments []RoleAssignment `json:"assignments"`
 }
 
-// AdminIdentityProvider returns a trusted actor and its current grants on each request.
-// An empty identity defers to the v1 host identity provider.
+// AdminIdentityProvider returns a trusted actor and its current role
+// assignments on each request. An empty identity defers to Gateway credentials.
 type AdminIdentityProvider func(*http.Request) (AdminIdentity, error)
 
-var adminRoles = []Role{RolePlatformAdmin, RoleProjectAdmin, RoleOperator, RoleAuditor}
-
-func rolesForGate(gate Role) []Role {
-	switch gate {
-	case adminSession, adminScopeRead:
-		return adminRoles
-	case adminTaskRead:
-		return []Role{RolePlatformAdmin, RoleProjectAdmin, RoleOperator}
-	case adminAuditRead, adminAuditExport:
-		return []Role{RolePlatformAdmin, RoleProjectAdmin, RoleAuditor}
-	case RoleProjectAdmin, adminCostRead:
-		return []Role{RolePlatformAdmin, RoleProjectAdmin}
-	case RolePlatformAdmin:
-		return []Role{RolePlatformAdmin}
-	}
-	return nil
+func (a RoleAssignment) allows(action string) bool {
+	return slices.Contains(workbenchRoleActions[a.Role], action) || slices.Contains(a.Permissions, action)
 }
 
-func validGrant(g Grant) bool {
-	if !slices.Contains(adminRoles, g.Role) || !g.Scope.valid() ||
-		g.Role == RoleProjectAdmin && g.Scope.ProjectID == "" {
+func (a RoleAssignment) allowsAny(actions []string) bool {
+	return slices.ContainsFunc(actions, a.allows)
+}
+
+func validAssignment(a RoleAssignment) bool {
+	if len(workbenchRoleActions[a.Role]) == 0 || !a.Scope.valid() || a.Scope.ProjectID != "" {
 		return false
 	}
-	for _, permission := range g.Permissions {
-		var gate Role
-		switch permission {
-		case PermissionAuditExport:
-			gate = adminAuditRead
-		case PermissionKeyLeakReport:
-			if g.Role != RoleAuditor {
-				return false
-			}
-			continue
-		case PermissionWorkflowApprove:
-			gate = RoleProjectAdmin
-		case PermissionAgentLifecycleRead:
-			if g.Role != RolePlatformAdmin && g.Role != RoleAuditor {
-				return false
-			}
-			continue
-		case PermissionAgentLifecycleEdit, PermissionEvaluationRead, PermissionEvaluationRun:
-			gate = RolePlatformAdmin
-		}
-		if !slices.Contains(rolesForGate(gate), g.Role) {
+	if a.Role == workbenchSuperadmin && a.Scope.WorkspaceID != "" ||
+		(a.Role == workbenchWorkspaceAdmin || a.Role == workbenchWorkspaceManager) && a.Scope.WorkspaceID == "" {
+		return false
+	}
+	for _, permission := range a.Permissions {
+		if a.Role != workbenchAudit || permission != PermissionAuditExport && permission != PermissionKeyLeakReport {
 			return false
 		}
 	}
 	return true
 }
 
-func mergeGrants(grants []Grant) []Grant {
-	merged := make([]Grant, 0, len(grants))
-	type grantKey struct {
-		Role
-		Scope
-	}
-	indices := make(map[grantKey]int, len(grants))
-	for _, g := range grants {
-		key := grantKey{g.Role, g.Scope}
-		i, found := indices[key]
-		if !found {
-			i = len(merged)
-			indices[key] = i
-			merged = append(merged, Grant{Role: g.Role, Scope: g.Scope})
-		}
-		for _, permission := range g.Permissions {
-			if !slices.Contains(merged[i].Permissions, permission) {
-				merged[i].Permissions = append(merged[i].Permissions, permission)
-			}
+// displayRole is the highest-ranking role of an actor, for audit and session views.
+func displayRole(assignments []RoleAssignment) string {
+	for _, role := range []string{workbenchSuperadmin, workbenchAIManager, workbenchWorkspaceAdmin,
+		workbenchWorkspaceManager, workbenchBusinessManager, workbenchAudit} {
+		if slices.ContainsFunc(assignments, func(a RoleAssignment) bool { return a.Role == role }) {
+			return role
 		}
 	}
-	slices.SortFunc(merged, func(a, b Grant) int {
-		if order := slices.Index(adminRoles, a.Role) - slices.Index(adminRoles, b.Role); order != 0 {
-			return order
-		}
-		if order := strings.Compare(a.Scope.ProjectID, b.Scope.ProjectID); order != 0 {
-			return order
-		}
-		return strings.Compare(a.Scope.WorkspaceID, b.Scope.WorkspaceID)
+	return ""
+}
+
+// bootstrapAssignment is what a bootstrap or emergency credential carries: the
+// whole superadmin action set, globally.
+func bootstrapAssignment() RoleAssignment {
+	return RoleAssignment{ID: "bootstrap", Role: workbenchSuperadmin, Revision: 1}
+}
+
+func (op *operation) hasAction(action string) bool {
+	actions := strings.Split(action, " or ")
+	return slices.ContainsFunc(op.actor.Assignments, func(a RoleAssignment) bool { return a.allowsAny(actions) })
+}
+
+// revokedAction reports a per-action revocation (grant-revocations) of any of
+// the actions covering the target scope.
+func (op *operation) revokedAction(actions []string, scope Scope) bool {
+	return slices.ContainsFunc(op.actor.actionRevocations, func(r actionRevocation) bool {
+		return slices.Contains(actions, r.Action) && r.Scope.covers(scope)
 	})
-	return merged
 }
 
-func firstAdminRole(grants []Grant) Role {
-	if len(grants) == 0 {
-		return ""
+// assignmentsFor lists the assignments granting any of the actions on the target scope.
+func (op *operation) assignmentsFor(actions []string, scope Scope) []RoleAssignment {
+	if op.revokedAction(actions, scope) {
+		return nil
 	}
-	return grants[0].Role
+	var out []RoleAssignment
+	for _, a := range op.actor.Assignments {
+		if a.allowsAny(actions) && a.Scope.covers(scope) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
-func (op *operation) adminGrants(permission string, roles ...Role) []Grant {
-	if op.gate == adminAuditExport && permission == "" {
-		permission = PermissionAuditExport
-	}
-	allowed := rolesForGate(op.gate)
-	var grants []Grant
-	add := func(g Grant) {
-		if len(roles) != 0 && !slices.Contains(roles, g.Role) {
-			return
-		}
-		if permission != "" && !slices.Contains(g.Permissions, permission) {
-			return
-		}
-		grants = append(grants, g)
-	}
-	for _, grant := range op.actor.Grants {
-		if grant.Role == RolePlatformAdmin && slices.Contains(allowed, grant.Role) {
-			add(grant)
-		}
-	}
-	if op.hasWorkbenchAction(workbenchAssign) && slices.Contains(allowed, RolePlatformAdmin) {
-		add(Grant{Role: RolePlatformAdmin, workbench: true, Permissions: []string{
-			PermissionAuditExport, PermissionWorkflowApprove, PermissionAgentLifecycleRead, PermissionAgentLifecycleEdit,
-			PermissionEvaluationRead, PermissionEvaluationRun,
-		}})
-	}
-	for _, grant := range op.actor.Grants {
-		if grant.Role != RolePlatformAdmin && slices.Contains(allowed, grant.Role) {
-			add(grant)
-		}
-	}
-	for _, grant := range op.workbenchGrants {
-		add(grant)
-	}
-	return grants
+// authorize checks the action on a target scope. A missing action is 403; an
+// action granted elsewhere, or a target that does not exist, is 404.
+func (op *operation) authorize(gate Gate, scope Scope) error {
+	_, err := op.decide(gate, scope)
+	return err
 }
 
-func (op *operation) authorize(scope Scope, roles ...Role) error {
-	return op.authorizePermission("", scope, roles...)
-}
+func (op *operation) can(gate Gate, scope Scope) bool { return op.authorize(gate, scope) == nil }
 
-func (op *operation) authorizePermission(permission string, scope Scope, roles ...Role) error {
-	grants := op.adminGrants(permission, roles...)
-	if len(grants) == 0 {
-		if len(roles) == 0 && op.hasWorkbenchRouteAction() {
-			return errNotFound
-		}
-		return errForbidden
-	}
-	if scope.ProjectID == "" && scope.WorkspaceID != "" {
-		return errNotFound
-	}
-	for _, g := range grants {
-		if g.Scope.covers(scope) {
-			return nil
-		}
-	}
-	return errNotFound
-}
-
-func (op *operation) projectVisible(id string) bool {
-	for _, g := range op.adminGrants("") {
-		if g.Scope.ProjectID == "" || g.Scope.ProjectID == id {
-			return true
-		}
-	}
-	return false
-}
-
+// authorizeAdminPath applies an action gate to the Workspace and Project in the route path.
 func (op *operation) authorizeAdminPath() error {
-	if op.gate != RolePlatformAdmin && op.gate != RoleProjectAdmin {
+	if !op.gate.admin() || op.gate == gateSession {
 		return nil
 	}
-	scope := Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")}
-	if scope.ProjectID == "" && op.gate == RoleProjectAdmin {
-		// A project-admin route using a resource ID instead of an explicit scope
-		// must authorize the stored scope in its handler.
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}
+	if scope == (Scope{}) {
 		return nil
 	}
-	if err := op.authorize(scope); err != nil {
-		if op.workbenchAccess.action == workbenchKeyIssue && slices.ContainsFunc(op.workbenchGrants, func(g Grant) bool { return g.Scope.ProjectID == scope.ProjectID }) {
-			return nil // Key handlers recheck every stored or requested allowlist member.
-		}
-		return err
-	}
-	for _, g := range op.adminGrants("") {
-		if g.Scope.covers(scope) {
-			op.actor.Role = g.Role
-			op.actor.Actor.Role = g.Role
-			break
-		}
-	}
-	return nil
+	return op.authorize(op.gate, scope)
 }
 
-// scopeFilter restricts rows before search, pagination or aggregation. Column
-// names are SQL expressions owned by the caller. Scope values are parameters.
-// An empty workspace column selects projects visible through any of their workspaces.
-func (op *operation) scopeFilter(projectColumn, workspaceColumn string, args *[]any, roles ...Role) string {
-	projects, workspaces := []string{}, []string{}
-	for _, g := range op.adminGrants("", roles...) {
-		if g.Scope.ProjectID == "" {
-			return "TRUE"
-		}
-		projects = append(projects, g.Scope.ProjectID)
-		workspaces = append(workspaces, g.Scope.WorkspaceID)
+// scopeFilter restricts rows before search, pagination or aggregation to the
+// Workspaces on which the actor holds the route action, intersected with the
+// scope chosen by reportScope. Column names are SQL expressions owned by the
+// caller; scope values are parameters. A per-action revocation limited to one
+// Project applies to direct checks only.
+func (op *operation) scopeFilter(gate Gate, args *[]any, workspaceColumn, projectColumn string) string {
+	actions := gate.actions()
+	if gate == gateSession {
+		actions = allActions
 	}
-	if len(projects) == 0 {
+	global, allowed, denied := false, []string{}, []string{}
+	for _, a := range op.actor.Assignments {
+		if !a.allowsAny(actions) {
+			continue
+		}
+		if a.Scope.WorkspaceID == "" {
+			global = true
+		} else {
+			allowed = append(allowed, a.Scope.WorkspaceID)
+		}
+	}
+	for _, r := range op.actor.actionRevocations {
+		if !slices.Contains(actions, r.Action) || r.Scope.ProjectID != "" {
+			continue
+		}
+		if r.Scope.WorkspaceID == "" {
+			return "FALSE"
+		}
+		denied = append(denied, r.Scope.WorkspaceID)
+	}
+	clauses := []string{}
+	switch {
+	case global:
+		if len(denied) != 0 {
+			*args = append(*args, pq.Array(denied))
+			clauses = append(clauses, fmt.Sprintf("%s<>ALL($%d::text[])", workspaceColumn, len(*args)))
+		}
+	case len(allowed) == 0:
 		return "FALSE"
+	default:
+		allowed = slices.DeleteFunc(allowed, func(id string) bool { return slices.Contains(denied, id) })
+		*args = append(*args, pq.Array(allowed))
+		clauses = append(clauses, fmt.Sprintf("%s=ANY($%d::text[])", workspaceColumn, len(*args)))
 	}
-	*args = append(*args, pq.Array(projects))
-	if workspaceColumn == "" {
-		return fmt.Sprintf("%s=ANY($%d::text[])", projectColumn, len(*args))
+	if sel := op.selectedScope; sel != nil {
+		if sel.WorkspaceID != "" {
+			*args = append(*args, sel.WorkspaceID)
+			clauses = append(clauses, fmt.Sprintf("%s=$%d", workspaceColumn, len(*args)))
+		}
+		if sel.ProjectID != "" {
+			*args = append(*args, sel.ProjectID)
+			clauses = append(clauses, fmt.Sprintf("%s=$%d", projectColumn, len(*args)))
+		}
 	}
-	*args = append(*args, pq.Array(workspaces))
-	return fmt.Sprintf(`EXISTS (SELECT 1 FROM unnest($%d::text[],$%d::text[]) AS grant_scope(grant_project,grant_workspace)
-		WHERE grant_project=%s AND (grant_workspace='' OR grant_workspace=%s))`,
-		len(*args)-1, len(*args), projectColumn, workspaceColumn)
+	if len(clauses) == 0 {
+		return "TRUE"
+	}
+	return strings.Join(clauses, " AND ")
 }
 
-func (op *operation) projectFilter() (string, error) {
-	id := op.request.URL.Query().Get("project_id")
-	if id == "" {
-		return "", nil
+// assignmentsWithRole lists the actor's assignments of the given roles, or
+// all of them without roles.
+func (op *operation) assignmentsWithRole(roles ...string) []RoleAssignment {
+	var out []RoleAssignment
+	for _, a := range op.actor.Assignments {
+		if len(roles) == 0 || slices.Contains(roles, a.Role) {
+			out = append(out, a)
+		}
 	}
-	if !op.projectVisible(id) {
-		return "", errNotFound
-	}
-	if !validID(id) {
-		return "", invalid("Invalid project_id")
-	}
-	return id, nil
+	return out
 }
 
-func (op *operation) queryScope() (Scope, error) {
-	project, err := op.projectFilter()
+// keyScope is the (workspace, project) scope a Key belongs to.
+func keyScope(projectID string, key ProjectKey) Scope {
+	scope := Scope{ProjectID: projectID}
+	if len(key.WorkspaceIDs) != 0 {
+		scope.WorkspaceID = key.WorkspaceIDs[0]
+	}
+	return scope
+}
+
+// allowedWorkspaces reports whether any of the actions is held globally or, if
+// not, the Workspaces on which it is held.
+func (op *operation) allowedWorkspaces(actions []string) (bool, []string) {
+	var ids []string
+	for _, a := range op.actor.Assignments {
+		if !a.allowsAny(actions) {
+			continue
+		}
+		if a.Scope.WorkspaceID == "" {
+			return true, nil
+		}
+		if !slices.Contains(ids, a.Scope.WorkspaceID) {
+			ids = append(ids, a.Scope.WorkspaceID)
+		}
+	}
+	return false, ids
+}
+
+// actorRevoked reports whether a named actor has lost any of the actions on
+// the scope through a per-action revocation. It re-reads the table so that a
+// stored review is checked against the present state.
+func (op *operation) actorRevoked(actorID string, actions []string, scope Scope) (bool, error) {
+	revocations, err := op.actionRevocations(actorID)
 	if err != nil {
-		return Scope{}, err
+		return false, err
 	}
-	scope := Scope{project, op.request.URL.Query().Get("workspace_id")}
-	if !scope.valid() {
-		return Scope{}, invalid("workspace_id requires a valid project_id")
+	return slices.ContainsFunc(revocations, func(r actionRevocation) bool {
+		return slices.Contains(actions, r.Action) && r.Scope.covers(scope)
+	}), nil
+}
+
+// reviewAuthorityActive re-verifies that a stored approver still holds the
+// action on the scope through the credential or OIDC session that approved.
+func (op *operation) reviewAuthorityActive(actorID string, action Gate, scope Scope, credentialID, clientID string, groups []string) (bool, error) {
+	revoked, err := op.actorRevoked(actorID, action.actions(), scope)
+	if err != nil || revoked {
+		return false, err
 	}
-	if scope.WorkspaceID != "" {
-		return scope, op.authorize(scope)
+	if credentialID != "" {
+		var hash []byte
+		err := op.row(`SELECT token_hash FROM gateway_bootstrap_credentials WHERE id=$1 AND actor_id=$2
+			AND purpose='emergency' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)`,
+			credentialID, actorID, op.now).Scan(&hash)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
 	}
-	return scope, nil
+	if clientID == "" {
+		return true, nil
+	}
+	oidc := op.gateway.oidc
+	if oidc == nil || clientID != oidc.oauth.ClientID {
+		return false, nil
+	}
+	assignments, err := op.currentAssignments(actorID, groups, true)
+	return slices.ContainsFunc(assignments, func(a RoleAssignment) bool {
+		return a.allowsAny(action.actions()) && a.Scope.covers(scope)
+	}), err
 }

@@ -42,8 +42,8 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 	for index := range apps {
 		app, err := gateway.OpenWithMetrics(ctx, cfg, gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
 			return gateway.AdminIdentity{
-				Actor:  gateway.Actor{Kind: "human", ID: "load-fixture-operator"},
-				Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}},
+				Actor:       gateway.Actor{Kind: "human", ID: "load-fixture-operator"},
+				Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}},
 			}, nil
 		}})
 		if err != nil {

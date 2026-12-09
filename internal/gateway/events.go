@@ -81,23 +81,23 @@ func WithEventLoopbackHTTP(ctx context.Context) context.Context {
 }
 
 func (g *Gateway) eventRoutes(allowLoopbackHTTP bool) {
-	g.route("PUT /v1/admin/event-subscriptions/{id}", adminSession, "event.subscription.write", func(op *operation) (reply, error) {
+	g.route("PUT /v1/admin/event-subscriptions/{id}", workbenchEventSubscriptionWrite, "event.subscription.write", func(op *operation) (reply, error) {
 		return putEventSubscription(op, allowLoopbackHTTP)
 	})
-	g.route("POST /v1/admin/event-subscriptions/{id}/rotate-secret", adminSession, "event.subscription.rotate_secret", rotateEventSecret)
-	g.route("GET /v1/admin/event-subscriptions/{id}/deliveries", adminSession, "", listEventDeliveries)
-	g.route("POST /v1/admin/event-deliveries/{id}/redeliver", adminSession, "event.delivery.redeliver", redeliverEvent)
+	g.route("POST /v1/admin/event-subscriptions/{id}/rotate-secret", workbenchEventSubscriptionWrite, "event.subscription.rotate_secret", rotateEventSecret)
+	g.route("GET /v1/admin/event-subscriptions/{id}/deliveries", workbenchEventSubscriptionWrite, "", listEventDeliveries)
+	g.route("POST /v1/admin/event-deliveries/{id}/redeliver", workbenchEventSubscriptionWrite, "event.delivery.redeliver", redeliverEvent)
 }
 
 func (op *operation) eventSubscriptionScopes() ([]Scope, error) {
-	if slices.ContainsFunc(op.actor.workbenchAssignments, func(assignment workbenchAssignment) bool {
-		return assignment.Role == workbenchSuperadmin && assignment.Scope == (workbenchScope{})
+	if slices.ContainsFunc(op.actor.Assignments, func(assignment RoleAssignment) bool {
+		return assignment.Role == workbenchSuperadmin && assignment.Scope == (Scope{})
 	}) {
 		return []Scope{{}}, nil
 	}
 	var scopes []Scope
-	for _, grant := range op.actor.Grants {
-		if grant.Role == RolePlatformAdmin {
+	for _, grant := range op.actor.Assignments {
+		if grant.Role == workbenchSuperadmin {
 			scopes = append(scopes, grant.Scope)
 		}
 	}

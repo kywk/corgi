@@ -133,7 +133,7 @@ func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency in
 		})
 		f.assignAgent(pw06LegacyProject, "qa", agent)
 	}
-	return f, second, db, f.key(pw06LegacyProject, RoleProject, "qa"), s
+	return f, second, db, f.key(pw06LegacyProject, "qa"), s
 }
 
 func pw06Node(f fixture, id string) string {
@@ -210,7 +210,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			policy := basicPolicy("qa")
 			a.project("beta", policy, policy)
 			pw06Mapping(t, db, "beta", Scope{WorkspaceID: pw06Scope.WorkspaceID, ProjectID: "beta-qa"})
-			b.want(404, "GET", "/workbench/tasks/"+directID, a.key("beta", RoleProject, "qa").Token, "alice", nil)
+			b.want(404, "GET", "/workbench/tasks/"+directID, a.key("beta", "qa").Token, "alice", nil)
 
 			group.Target.ID = "pw01-balanced"
 			start, replies = make(chan struct{}), make(chan response, 3)

@@ -61,7 +61,7 @@ os_start_gateway() {
   local n=$1; shift
   local port=$((OS_BASE_PORT + n)) mport=$((OS_BASE_PORT + 100 + n))
   [[ $port -ne 18081 && $mport -ne 18081 ]] || { os_log '拒絕使用 18081'; exit 2; }
-  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ADMIN_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
+  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_BOOTSTRAP_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
     GATEWAY_ADDR="127.0.0.1:$port" GATEWAY_METRICS_ADDR="127.0.0.1:$mport" GATEWAY_METRICS_TOKEN="$OS_METRICS_TOKEN" "$@" \
     "$OS_GATEWAY_BIN" >>"$OS_TMP/gateway-$n.log" 2>&1 &
   OS_PIDS[$n]=$!

@@ -7,10 +7,10 @@ import { DateTime, field, identifier, TextField, useAdminRead } from './componen
 import { RudyChatPanel } from './rudy-chat';
 import { Rudy } from './rudy-context';
 import type { RudyPageContext } from './rudy-context';
+import { scopedHref } from './routes';
 import { RudyHistory, SaveRudyEvidence } from './rudy-history';
 import type { RudyEvidenceRef } from './rudy-history-api';
-import { workbenchHref } from './workbench-auth';
-import type { WorkbenchScope, WorkbenchWorkspace } from './workbench-auth';
+import type { WorkbenchWorkspace } from './workbench-auth';
 import type { ProviderModelRef } from './workbench-api';
 import './rudy-model-diagnosis.css';
 
@@ -32,7 +32,7 @@ const blockers: Record<string, [string, string]> = {
 type RudyQuery = ProviderModelRef | { task_id: string; attempt_id?: string };
 
 export interface Diagnosis {
-  scope: Required<Pick<WorkbenchScope, 'workspace_id'>> & WorkbenchScope;
+  scope: Required<Pick<AdminScope, 'workspace_id'>> & AdminScope;
   checked_at: string;
   status: 'eligible' | 'blocked' | 'unverified';
   blockers: string[];
@@ -71,14 +71,13 @@ export interface Diagnosis {
   };
 }
 
-export function RudyAssistant({ request, workspaces, scope, address, page, pageId, allowGlobalChat, source, scopeForLegacy, canReadTasks, canUseHistory, children }: {
-  request: AdminRequest; workspaces: WorkbenchWorkspace[]; scope: WorkbenchScope; address: string; page: string;
+export function RudyAssistant({ request, workspaces, scope, address, page, pageId, allowGlobalChat, source, canReadTasks, canUseHistory, children }: {
+  request: AdminRequest; workspaces: WorkbenchWorkspace[]; scope: AdminScope; address: string; page: string;
   pageId: string; allowGlobalChat: boolean;
-  scopeForLegacy: (scope: AdminScope) => WorkbenchScope | undefined;
-  source?: RudyPageContext; canReadTasks: (scope: WorkbenchScope) => boolean; canUseHistory: boolean; children: ReactNode;
+  source?: RudyPageContext; canReadTasks: (scope: AdminScope) => boolean; canUseHistory: boolean; children: ReactNode;
 }) {
   const current = useRef<RudyPageContext | undefined>(undefined);
-  const [opening, setOpening] = useState<{ address: string; scope: WorkbenchScope; source: RudyPageContext; message?: string }>();
+  const [opening, setOpening] = useState<{ address: string; scope: AdminScope; source: RudyPageContext; message?: string }>();
   if (opening && opening.address !== address) setOpening(undefined);
   const register = useCallback((context: RudyPageContext) => {
     current.current = context;
@@ -87,12 +86,7 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
 
   function open(explicit?: RudyPageContext) {
     const context = explicit ?? current.current ?? source ?? {};
-    const mapped = context.legacyScope ? scopeForLegacy(context.legacyScope) : undefined;
-    if (context.legacyScope && !mapped) {
-      setOpening({ address, scope, source: {}, message: context.draft ? '目前無法確認此草稿對應的 Workspace 與 Project。' : '目前沒有這筆工作可用的 Workspace 對應。' });
-      return;
-    }
-    const candidate = context.scope?.workspace_id ? context.scope : mapped ?? scope;
+    const candidate = context.scope?.workspace_id ? context.scope : scope;
     const workspace = workspaces.find(item => item.id === candidate.workspace_id);
     if (candidate.workspace_id && (!workspace || candidate.project_id && !workspace.project_ids.includes(candidate.project_id) ||
       scope.workspace_id && scope.workspace_id !== candidate.workspace_id ||
@@ -113,14 +107,14 @@ export function RudyAssistant({ request, workspaces, scope, address, page, pageI
 }
 
 function RudyDialog({ request, workspaces, fixed, page, pageId, allowGlobalChat, source, canReadTasks, canUseHistory, message, onClose }: {
-  request: AdminRequest; workspaces: WorkbenchWorkspace[]; fixed: WorkbenchScope; page: string; source: RudyPageContext;
+  request: AdminRequest; workspaces: WorkbenchWorkspace[]; fixed: AdminScope; page: string; source: RudyPageContext;
   pageId: string; allowGlobalChat: boolean;
-  canReadTasks: (scope: WorkbenchScope) => boolean; canUseHistory: boolean; message?: string; onClose: () => void;
+  canReadTasks: (scope: AdminScope) => boolean; canUseHistory: boolean; message?: string; onClose: () => void;
 }) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const [selection, setSelection] = useState<WorkbenchScope>({});
+  const [selection, setSelection] = useState<AdminScope>({});
   const scope = fixed.workspace_id ? fixed : selection;
   const workspace = workspaces.find(item => item.id === scope.workspace_id);
   const globalChat = !scope.workspace_id && allowGlobalChat;
@@ -220,7 +214,7 @@ function RudyForm({ request, workspace, project, source, canReadTasks, onSaved }
     const params = new URLSearchParams();
     if (project) params.set('project_id', project);
     for (const [name, value] of Object.entries(query ?? {})) if (value) params.set(name, value);
-    return request<Diagnosis>(`/workbench/workspaces/${encodeURIComponent(workspace)}/rudy/model-diagnosis?${params}`, { signal });
+    return request<Diagnosis>(`/workspaces/${encodeURIComponent(workspace)}/rudy/model-diagnosis?${params}`, { signal });
   }, [request, workspace, project, query]);
   const result = useAdminRead(read, undefined, Boolean(query));
   const task = mode === 'task';
@@ -282,8 +276,8 @@ function RudyResult({ diagnosis }: { diagnosis: Diagnosis }) {
     {diagnosis.status === 'eligible' ? <p>依目前設定判定。實際調用結果請查閱任務紀錄。</p> : null}
     {diagnosis.status === 'unverified' ? <p>可在引用資料核對任務狀態。若已知 Provider 與模型 ID，可另外查詢目前設定。</p> : null}
     {diagnosis.actions.length ? <div className="ag-actions">
-      {diagnosis.actions.includes('workspace_provider_grants') ? <a className="button" href={workbenchHref('providers', scope)}>開啟 Workspace 使用權設定</a> : null}
-      {model && diagnosis.actions.includes('provider_settings') ? <a className="button" href={workbenchHref('providers', scope, model.provider_id)}>開啟 Provider 與模型設定</a> : null}
+      {diagnosis.actions.includes('workspace_provider_grants') ? <a className="button" href={scopedHref('providers', scope)}>開啟 Workspace 使用權設定</a> : null}
+      {model && diagnosis.actions.includes('provider_settings') ? <a className="button" href={scopedHref('providers', scope, model.provider_id)}>開啟 Provider 與模型設定</a> : null}
     </div> : null}
     <details>
       <summary>引用資料</summary>
@@ -316,7 +310,7 @@ function RudyResult({ diagnosis }: { diagnosis: Diagnosis }) {
       {task ? <>
         <h3>當次任務紀錄</h3>
         <dl className="rudy-facts">
-          <Fact label="任務 ID"><a href={workbenchHref('tasks', scope, task.task_id)}><code>{task.task_id}</code></a></Fact>
+          <Fact label="任務 ID"><a href={scopedHref('tasks', scope, task.task_id)}><code>{task.task_id}</code></a></Fact>
           {task.attempt_id ? <Fact label="Attempt ID"><code>{task.attempt_id}</code></Fact> : null}
           <Fact label="紀錄狀態"><code>{task.status}</code></Fact>
           {task.reason_code ? <Fact label="紀錄原因"><code>{task.reason_code}</code></Fact> : null}

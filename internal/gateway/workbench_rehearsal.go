@@ -71,7 +71,7 @@ func (g *Gateway) workbenchRehearsalRoutes() {
 func (g *Gateway) workbenchRehearsalEndpoint(action string, handle endpoint) http.HandlerFunc {
 	return routeHandler(func(r *http.Request) (reply, error) {
 		// Keep even opportunistic task/lease maintenance outside this transaction.
-		return g.executeOperation(r, RoleProjectAdmin, action, handle, true, workbenchWorkspaceRoute(workbenchEvaluate, RoleProjectAdmin))
+		return g.executeOperation(r, workbenchEvaluate, action, handle, true)
 	})
 }
 
@@ -112,7 +112,7 @@ func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
 	for _, route := range routes {
 		targets = append(targets, target{route.WorkbenchTaskTarget, rehearsalStrategy(route), route.Agents})
 	}
-	canRun := op.authorizePermission(PermissionEvaluationRun, legacy) == nil
+	canRun := op.authorize(workbenchEvaluate, legacy) == nil
 	if canRun {
 		_, _, err := op.workbenchReleaseProject(legacy)
 		if err != nil && !errors.Is(err, errPolicy) && !errors.Is(err, errNotFound) {

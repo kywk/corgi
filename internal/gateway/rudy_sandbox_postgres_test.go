@@ -43,11 +43,11 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 10 * time.Second
-	admin := releaseTestAdmin(map[string][]Grant{
-		sandboxWriter:   {{Role: RolePlatformAdmin}},
-		"sandbox-peer":  {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}},
-		"sandbox-view":  {{Role: RoleOperator, Scope: Scope{ProjectID: "alpha"}}},
-		"sandbox-other": {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "beta"}}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		sandboxWriter:   {{Role: workbenchSuperadmin}},
+		"sandbox-peer":  {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"sandbox-view":  {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"sandbox-other": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
 	})
 	admin.RudySandboxTestSites = sites
 	for _, id := range []string{sandboxA, sandboxB} {
@@ -293,7 +293,7 @@ func TestPostgresRudySandbox(t *testing.T) {
 	s.addAgent(testAgent, "work", routeGateway, 1)
 	s.assignAgent("alpha", "qa", testAgent)
 	production := s.node("production-node", "managed", "alpha")
-	s.submit(s.key("alpha", RoleProject, "qa").Token, taskInput("normal-job"))
+	s.submit(s.key("alpha", "qa").Token, taskInput("normal-job"))
 	s.claim(204, sandboxA, s.a, "normal-claim-forbidden")
 	a := s.claim(200, "production-node", production, "normal-claim")
 	checkFault(t, s.want(409, "POST", "/nodes/production-node/attempts/"+a.AttemptID+"/model", production, "",

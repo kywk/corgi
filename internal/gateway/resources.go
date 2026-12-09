@@ -30,12 +30,12 @@ type ResourceLease struct {
 }
 
 func (g *Gateway) resourceRoutes() {
-	g.route("GET /v1/admin/resource-pools/{pool_id}", RolePlatformAdmin, "", getPool)
-	g.route("PUT /v1/admin/resource-pools/{pool_id}", RolePlatformAdmin, "pool.put", putPool)
-	g.route("POST /v1/resources/leases", RoleProject, "resource.reserve", reserveResource)
-	g.route("GET /v1/resources/leases/{id}", RoleProject, "", getResource)
-	g.route("POST /v1/resources/leases/{id}/renew", RoleProject, "resource.renew", renewResource)
-	g.route("POST /v1/resources/leases/{id}/release", RoleProject, "resource.release", releaseResource)
+	g.route("GET /v1/admin/resource-pools/{pool_id}", workbenchPlatformPolicyWrite, "", getPool)
+	g.route("PUT /v1/admin/resource-pools/{pool_id}", workbenchPlatformPolicyWrite, "pool.put", putPool)
+	g.route("POST /v1/resources/leases", gateConsumer, "resource.reserve", reserveResource)
+	g.route("GET /v1/resources/leases/{id}", gateConsumer, "", getResource)
+	g.route("POST /v1/resources/leases/{id}/renew", gateConsumer, "resource.renew", renewResource)
+	g.route("POST /v1/resources/leases/{id}/release", gateConsumer, "resource.release", releaseResource)
 }
 
 func getPool(op *operation) (reply, error) {

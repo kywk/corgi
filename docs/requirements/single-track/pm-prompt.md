@@ -19,7 +19,7 @@ D1 Workspace ⊃ Project 為唯一模型。D2 乾淨資源路徑，刪除 /workb
 
 【派工規則】
 - 整合分支 feature/single-track；ticket 分支 feature/single-track-tNN；工作樹 ~/workspace/worktrees/corgi/<分支>。
-- 可並行的 ticket 以 worktree 並行；sub-agent 用 Claude Sonnet 5.5（claude-sonnet-5-5），由 herdr-core（hc）納管。
+- 可並行的 ticket 以 worktree 並行；開發用 Antigravity gemini-4-hydrogen-xhigh（agy -p），測試與整合驗證用 Codex gpt-6.2-sol max，Claude Sonnet 5.5 只作備援；全部由 herdr-core（hc）納管，啟動指令見 kickoff.md。
 - 每張 ticket 只做必要驗證；每波結束合併到整合分支並做整合檢查，更新驗收紀錄的失敗清單（只能下降）。
 - 沒有真正阻塞前持續推進。停下來詢問使用者的情況：決策無法實現或有明顯風險、需要變更已定案決策、需要實機環境操作、同一 ticket 退回兩次仍無法通過。
 - 全部完成後做完整驗收、更新文件、合併回 develop、清除 worktree 與分支；不要 push。

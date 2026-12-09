@@ -39,7 +39,7 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	f.gatewayModel("alpha", true)
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", testAgent)
-	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", RoleProject, "qa").Token,
+	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", "qa").Token,
 		node: f.node("n1", "managed", "alpha"), other: f.node("n2", "managed", "alpha")}
 }
 

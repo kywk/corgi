@@ -32,14 +32,14 @@ type rudyConversationExchange struct {
 const rudyConversationFields = `id,workspace_id,evidence IS NOT NULL,created_at,updated_at`
 
 func (g *Gateway) rudyHistoryRoutes() {
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", adminSession, "", listRudyConversations)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", adminSession, "", createRudyConversation)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", adminSession, "", getRudyConversation)
-	g.route("DELETE /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", adminSession, "", deleteRudyConversation)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/evidence", adminSession, "", getRudyConversationEvidence)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoff-preview", adminSession, "", previewRudyHandoff)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoffs", adminSession, "", confirmRudyHandoff)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/handoffs/{handoff_id}", adminSession, "", getRudyHandoff)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", gateSession, "", listRudyConversations)
+	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", gateSession, "", createRudyConversation)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", getRudyConversation)
+	g.route("DELETE /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", deleteRudyConversation)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/evidence", gateSession, "", getRudyConversationEvidence)
+	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoff-preview", gateSession, "", previewRudyHandoff)
+	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoffs", gateSession, "", confirmRudyHandoff)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/handoffs/{handoff_id}", gateSession, "", getRudyHandoff)
 }
 
 func (op *operation) authorizeRudyHistory(workspaceID string) error {
@@ -49,7 +49,7 @@ func (op *operation) authorizeRudyHistory(workspaceID string) error {
 	if !validID(workspaceID) {
 		return errNotFound
 	}
-	_, err := op.authorizeWorkbench(rudyDiagnoseModel, workbenchScope{WorkspaceID: workspaceID})
+	_, err := op.decide(rudyDiagnoseModel, Scope{WorkspaceID: workspaceID})
 	return err
 }
 

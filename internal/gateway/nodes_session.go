@@ -42,8 +42,8 @@ var (
 
 func (g *Gateway) nodeSessionRoutes() {
 	handler := nodeSessionHandler{g}
-	g.route("POST /v1/nodes/{node_id}/sessions", roleNode, "node.session.open", openNodeSession)
-	g.route("DELETE /v1/nodes/{node_id}/sessions/{session_id}", roleNode, "node.session.close", closeNodeSession)
+	g.route("POST /v1/nodes/{node_id}/sessions", gateNode, "node.session.open", openNodeSession)
+	g.route("DELETE /v1/nodes/{node_id}/sessions/{session_id}", gateNode, "node.session.close", closeNodeSession)
 	g.mux.HandleFunc("GET /v1/nodes/{node_id}/sessions/{session_id}/stream", func(w http.ResponseWriter, r *http.Request) {
 		g.sessions.ServeStream(w, r, handler)
 	})
@@ -242,7 +242,7 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 	if !h.g.sessionExpireDue() {
 		r = r.WithContext(context.WithValue(r.Context(), lockFreeKey{}, true))
 	}
-	_, err := h.g.execute(r, roleNode, "", func(op *operation) (reply, error) {
+	_, err := h.g.execute(r, gateNode, "", func(op *operation) (reply, error) {
 		sessionID := r.PathValue("session_id")
 		s, found, err := op.nodeSession(op.actor.nodeID)
 		if err != nil {
@@ -335,8 +335,8 @@ func (h nodeSessionHandler) runTx(ctx context.Context, ref SessionRef, body []by
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("node_id", ref.Key.ID)
-	op := operation{ctx: ctx, tx: tx, now: now, request: request, gateway: g, gate: roleNode,
-		actor: principal{Identity: Identity{Role: roleNode}, nodeID: ref.Key.ID}, lockFree: !lock}
+	op := operation{ctx: ctx, tx: tx, now: now, request: request, gateway: g, gate: gateNode,
+		actor: principal{AdminIdentity: AdminIdentity{Actor: Actor{Kind: "node", ID: ref.Key.ID, Role: "node"}}, nodeID: ref.Key.ID}, lockFree: !lock}
 	s, found, err := op.nodeSession(ref.Key.ID)
 	if err != nil {
 		return SessionOutcome{}, err

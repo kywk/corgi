@@ -38,7 +38,7 @@ func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator 
 	defer cancel()
 	admin := gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
 		return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: operator},
-			Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}}}, nil
+			Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}}}, nil
 	}}
 	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(ctx), cfg, admin)
 	if err != nil {

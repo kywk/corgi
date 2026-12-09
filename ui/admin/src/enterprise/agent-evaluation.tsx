@@ -4,28 +4,29 @@ import { DetailHeader } from '../workbench-shell';
 import { AdminError } from '../api';
 import { AdminForm, DateTime, Panel, ReadFeedback, TextAreaField, TextField, useAdminAction, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref } from '../routes';
+import type { AdminSession } from '../api';
 import type { EvaluationAPI, EvaluationCase, EvaluationQuote, EvaluationScope, EvaluationSuite, ScopedEvaluationAPI } from './evaluation-api';
 import { EvaluationHistory, EvaluationCosts, evaluationVersionLabel } from './evaluation-results';
-import type { Governance, ReleaseTarget, ScopedSession } from './model';
-import { hasSessionGrant, platformRoles } from './model';
+import type { Governance, ReleaseTarget } from './model';
+import { workbenchAction } from '../workbench-auth';
 import './agent-evaluation.css';
 
-const canRead = (session: ScopedSession) => session.actor?.kind === 'human' &&
-  hasSessionGrant(session, platformRoles, {}, 'agent.evaluation.read');
+const canRead = (session: AdminSession) => session.actor.kind === 'human' &&
+  (workbenchAction(session, 'agent.evaluation.read') || workbenchAction(session, 'evaluation.run'));
 
 const scopeKey = (scope: EvaluationScope) => `${scope.project_id}/${scope.workspace_id}`;
 const scopeLabel = (scope: EvaluationScope) => `${scope.project_name} / ${scope.workspace_name}（${scopeKey(scope)}）`;
 const denied = (failure: unknown) => failure instanceof AdminError && [401, 403, 404].includes(failure.status);
 const matchLabel = { contains: '包含指定文字', equals: '完全符合指定文字' } as const;
 
-export function CompanyEvaluationEntry({ agent, session }: { agent: string; session: ScopedSession }) {
+export function CompanyEvaluationEntry({ agent, session }: { agent: string; session: AdminSession }) {
   return canRead(session)
     ? <div><a className="button secondary" href={adminHref('company-agents', { id: agent, detail: 'evaluation' })}>開啟版本試跑</a></div>
     : <p className="ag-hint">試跑結果需由具名且有試跑讀取權限的平台管理者檢視。</p>;
 }
 
 export function CompanyEvaluation({ agent, api, governance, session }: {
-  agent: string; api?: EvaluationAPI; governance: Governance; session: ScopedSession;
+  agent: string; api?: EvaluationAPI; governance: Governance; session: AdminSession;
 }) {
   return <div className="evaluation-page ag-stack">
     <DetailHeader title="Agent 版本試跑" id={agent} idLabel="Agent ID"

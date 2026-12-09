@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
-	"slices"
 	"time"
 )
 
@@ -181,21 +180,7 @@ func updateKeyMetadata(op *operation) (reply, error) {
 }
 
 func (op *operation) authorizeKeyBackfill(key ProjectKey) error {
-	if op.authorize(Scope{ProjectID: key.ProjectID}, RolePlatformAdmin) == nil {
-		return nil
-	}
-	grants, err := op.workbenchLegacyGrants(workbenchWorkspaceRoute(workbenchKeyApprove, RoleProjectAdmin), key.ProjectID)
-	if err != nil {
-		return err
-	}
-	for _, workspaceID := range key.WorkspaceIDs {
-		if !slices.ContainsFunc(grants, func(grant Grant) bool {
-			return grant.Scope.covers(Scope{ProjectID: key.ProjectID, WorkspaceID: workspaceID})
-		}) {
-			return errForbidden
-		}
-	}
-	return nil
+	return op.authorize(workbenchKeyApprove, keyScope(key.ProjectID, key))
 }
 
 func rotateGovernedKey(op *operation) (reply, error) {

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
-import type { AdminActor, AdminGrant, AdminRequest } from './api';
+import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { DateTime, isIdentifier, Panel, useAdminRead } from './components';
-import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
+import { isSuperadmin, workbenchAction } from './workbench-auth';
 import type { ReleaseTarget } from './enterprise/model';
 import { useScopedClient } from './enterprise/scoped-client';
 import { ResourceActor, ResourceContent, ResourceReadFeedback, ReviewRecord } from './agent-resource-content';
@@ -24,8 +24,6 @@ import { RudySandbox } from './rudy-sandbox';
 import { RudyReleaseEvidence } from './rudy-resource-evidence';
 import './agent-resource-operations.css';
 
-const noGrants: AdminGrant[] = [];
-
 type ResourceVersionWithRetention = ResourceVersion & { body_purged_at?: string };
 
 export function ResourceStatusBadge({ status }: { status: ResourceStatus }) {
@@ -36,15 +34,14 @@ function VersionStatus({ status }: { status: ResourceVersion['status'] }) {
   return <StatusBadge tone={status === 'published' ? 'success' : 'danger'}>{status === 'published' ? '已發布' : '已撤銷'}</StatusBadge>;
 }
 
-export function ResourceDetail({ api, request, id, projectId, access, actor, grants = noGrants, governance, revision, before, listHref, href,
+export function ResourceDetail({ api, request, id, scope, access, session, governance, revision, before, listHref, href,
   reviewExclusions, reloadList, announce, policyView, policyHref }: {
   api: AgentResourcesAPI;
   request: AdminRequest;
   id: string;
-  projectId?: string;
+  scope?: Required<AdminScope>;
   access: ResourceAccess;
-  actor?: AdminActor;
-  grants?: AdminGrant[];
+  session: AdminSession;
   governance?: boolean;
   revision?: number;
   policyView: boolean;
@@ -56,29 +53,30 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   reloadList: () => void;
   announce: (message: string) => void;
 }) {
+  const actor = session.actor;
   const heading = useRef<HTMLHeadingElement>(null);
   const { query } = useRoute();
-  const sandboxView = Boolean(projectId && !revision && !policyView && query.get('sandbox') === '1');
+  const sandboxView = Boolean(scope && !revision && !policyView && query.get('sandbox') === '1');
   const selectedRun = query.get('sandbox_run') ?? '';
   const sandboxHref = (run?: string) => `${href()}&sandbox=1${run ? `&sandbox_run=${encodeURIComponent(run)}` : ''}`;
   const resource = useAdminRead(useCallback(signal => api.get(id, signal), [api, id]));
   const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision && !policyView && !sandboxView);
   const draft = useAdminRead(useCallback(signal => api.draft(id, signal), [api, id]), undefined, access === 'manage' && !revision && !policyView);
   const version = useAdminRead(useCallback(signal => api.version(id, revision!, signal), [api, id, revision]), undefined, Boolean(revision && !policyView));
-  const operations = useMemo(() => agentResourceOperationsAPI(request, id, projectId), [request, id, projectId]);
+  const operations = useMemo(() => agentResourceOperationsAPI(request, id, scope), [request, id, scope]);
   useEffect(() => { if (!sandboxView || !selectedRun) heading.current?.focus(); }, [before, revision, policyView, sandboxView, selectedRun]);
 
   const item = resource.data;
   const name = version.data?.name ?? item?.name;
   const title = revision && !policyView ? [name, `版本 v${revision}`].filter(Boolean).join(' · ') : item?.name ?? '資源詳情';
-  const canReadUsage = access === 'manage' || hasGrant(grants, ['auditor'], { project_id: projectId });
-  const readPolicy = !projectId && (access === 'manage' || hasGrant(grants, ['auditor'], {}));
+  const canReadUsage = access === 'manage' || workbenchAction(session, 'audit.read', scope ?? {}) || isSuperadmin(session);
+  const readPolicy = !scope && (access === 'manage' || workbenchAction(session, 'audit.read', {}) || isSuperadmin(session));
   const namedManager = access === 'manage' && actor?.kind === 'human' && Boolean(actor.id);
   const draftVersion = namedManager && item?.status === 'active' && !resource.failure && !draft.failure && !revision && !policyView &&
     (!sandboxView || !selectedRun) ? draft.data?.draft_version : undefined;
   const draftSource = useMemo<RudyPageContext | undefined>(() => draftVersion ? {
-    draft: { kind: 'resource', id, version: draftVersion }, legacyScope: projectId ? { project_id: projectId } : undefined,
-  } : undefined, [id, draftVersion, projectId]);
+    draft: { kind: 'resource', id, version: draftVersion }, scope,
+  } : undefined, [id, draftVersion, scope]);
   useRudyPageContext(draftSource);
   const metadata = item ? <div className="resource-detail-labels">
     <span>{resourceKindLabel[item.kind]}</span>
@@ -87,7 +85,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   </div> : null;
   return <article className="resource-detail">
     <header className="resource-detail-header">
-      {projectId ? <>
+      {scope ? <>
         <div className="resource-detail-title project-page-header">
           <a className="project-back" href={listHref} aria-label="返回資源清單" title="返回資源清單"><NavIcon name="back" /></a>
           <h2 ref={heading} tabIndex={-1}>{title}</h2>
@@ -100,7 +98,7 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
           ...(item.latest_revision || revision ? [{ label: '資源內容', icon: 'agent-resources' as const,
             href: href(revision ?? item.latest_revision, before), current: Boolean(revision && !policyView) }] : []),
           { label: '版本與管理', icon: 'audit', href: href(undefined, before), current: !revision && !policyView && !sandboxView },
-          ...(projectId ? [{ label: '隔離試跑', icon: 'tasks' as const, href: sandboxHref(), current: sandboxView }] : []),
+          ...(scope ? [{ label: '隔離試跑', icon: 'tasks' as const, href: sandboxHref(), current: sandboxView }] : []),
           ...(readPolicy ? [{ label: '適用 Project', icon: 'shield' as const, href: policyHref, current: policyView }] : []),
         ]} />
         {draftSource ? <div className="ag-actions"><RudyEntry source={draftSource} label="用 Rudy 詢問草稿" /></div> : null}
@@ -114,9 +112,9 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
       <ResourceReadFeedback read={version} label="版本詳情" />
       {version.data ? <>
         <VersionDetail key={revision} api={api} version={version.data} canReadSettings={access === 'manage'}
-          sandboxHref={projectId ? sandboxHref : undefined} />
+          sandboxHref={scope ? sandboxHref : undefined} />
         {canReadUsage ? <VersionOperations key={`operations-${revision}`} library={api} request={request} resource={item} version={version.data}
-          projectId={projectId} grants={grants} namedManager={namedManager}
+          scope={scope} session={session} namedManager={namedManager}
           fresh={!resource.loading && !resource.failure && !version.loading && !version.failure} reload={version.reload}
           onRevoked={saved => {
             version.replace(saved);
@@ -129,23 +127,23 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
 
       </> : null}
     </> : null}
-    {item && projectId && sandboxView && !resource.failure ? <>
+    {item && scope && sandboxView && !resource.failure ? <>
       {namedManager ? <ResourceReadFeedback read={draft} label="資源草稿" /> : null}
       {selectedRun && !isIdentifier(selectedRun) ? <p className="ag-hint">試跑編號格式有誤。</p> : null}
-      <RudySandbox request={request} project={projectId} resource={id} actorId={namedManager ? actor?.id : undefined}
+      <RudySandbox request={request} scope={scope} resource={id} actorId={namedManager ? actor?.id : undefined}
         draft={item.status === 'active' && !draft.failure ? draft.data ?? undefined : undefined}
         runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} releaseHref={href()} reloadDraft={draft.reload} />
     </> : null}
     {item && !revision && !policyView && !sandboxView ? <>
       <dl className="resource-facts">
-        {projectId ? <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div> : null}
+        {scope ? <div><dt>Slug</dt><dd><code>{item.slug}</code></dd></div> : null}
         <div><dt>最新發布</dt><dd>{item.latest_revision ? <a className="resource-action-link" href={href(item.latest_revision, before)}>v{item.latest_revision}</a> : '尚未發布'}</dd></div>
         <div><dt>建立時間</dt><dd><DateTime value={item.created_at} /></dd></div>
       </dl>
       {item.archive ? <p className="ag-hint">封存於 <DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
         {' · '}<code>{item.archive.change_reason_code}</code></p> : null}
       {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
-        sandboxHref={projectId ? sandboxHref : undefined}
+        sandboxHref={scope ? sandboxHref : undefined}
         reviewExclusions={reviewExclusions}
         fresh={!resource.loading && !resource.failure}
         reload={() => { resource.reload(); draft.reload(); versions.reload(); }}
@@ -190,13 +188,13 @@ export function ResourceDetail({ api, request, id, projectId, access, actor, gra
   </article>;
 }
 
-function VersionOperations({ library, request, resource, version, projectId, grants, namedManager, fresh, reload, onRevoked }: {
+function VersionOperations({ library, request, resource, version, scope, session, namedManager, fresh, reload, onRevoked }: {
   library: AgentResourcesAPI;
   request: AdminRequest;
   resource: AgentResource;
   version: ResourceVersion;
-  projectId?: string;
-  grants: AdminGrant[];
+  scope?: Required<AdminScope>;
+  session: AdminSession;
   namedManager: boolean;
   fresh: boolean;
   reload: () => void;
@@ -204,18 +202,19 @@ function VersionOperations({ library, request, resource, version, projectId, gra
 }) {
   const { request: scoped } = useScopedClient({ request });
   const id = resource.resource_id;
-  const api = useMemo(() => agentResourceOperationsAPI(scoped, id, projectId), [scoped, id, projectId]);
+  const api = useMemo(() => agentResourceOperationsAPI(scoped, id, scope), [scoped, id, scope]);
   const usage = useResourceUsage(api, version.revision);
   const canUpgrade = namedManager && resource.status === 'active' && resource.latest_revision > 1;
   function canSelect(target: ReleaseTarget) {
-    if (projectId && target.project_id !== projectId) return false;
-    return hasGrant(grants, target.project_id ? managementRoles : platformRoles, target);
+    if (scope && (target.workspace_id !== scope.workspace_id || target.project_id !== scope.project_id)) return false;
+    const action = target.project_id ? 'release.publish' : 'agent.write';
+    return workbenchAction(session, action, { workspace_id: target.workspace_id, project_id: target.project_id }) || isSuperadmin(session);
   }
 
   return <>
     {canUpgrade ? <ResourceUpgrade library={library} api={api} version={version} usage={usage} fresh={fresh} canSelect={canSelect} />
       : <ResourceUsagePanel usage={usage} />}
-    {namedManager && version.status === 'published' ? <ResourceRevoke api={api} version={version} projectId={projectId}
+    {namedManager && version.status === 'published' ? <ResourceRevoke api={api} version={version} scope={scope}
       usageTotal={usage.read.data?.total} disabled={!fresh || !usage.fresh} reload={reload}
       onRevoked={saved => { usage.read.reload(); onRevoked(saved); }} /> : null}
   </>;

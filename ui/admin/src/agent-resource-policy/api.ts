@@ -1,5 +1,5 @@
 import { AdminError, describeAdminError, json } from '../api';
-import type { AdminActor, AdminRequest } from '../api';
+import type { AdminActor, AdminRequest, AdminScope } from '../api';
 import type { ResourceKind } from '../agent-resources-api';
 import type { AgentResourceDelivery, AgentResourceEntryMetadata } from '../agent-resource-metadata';
 import type { ProjectOption } from '../enterprise/model';
@@ -159,9 +159,10 @@ export interface EffectiveResource {
 }
 
 export interface EffectiveResourcePage {
+  workspace_id?: string;
+  project_id?: string;
   resources: EffectiveResource[];
   next_cursor?: string;
-  mode: 'legacy' | 'enforced';
 }
 
 export interface PolicyLayer {
@@ -219,8 +220,13 @@ export interface PolicyDelivery extends AgentResourceDelivery {
 
 export const policyPreviewHeaders = { 'X-Corgi-Agent-Resource-Policy': '2' };
 
-export const readPolicyProjects = async (request: AdminRequest, signal: AbortSignal) =>
-  (await request<{ projects: ProjectOption[] }>('/projects?view=menu', { signal })).projects;
+export async function readPolicyProjects(request: AdminRequest, signal: AbortSignal): Promise<ProjectOption[]> {
+  const { workspaces } = await request<{ workspaces: { id: string }[] }>('/workspaces?view=menu', { signal });
+  const pages = await Promise.all(workspaces.map(ws =>
+    request<{ projects: ProjectOption[] }>(`/workspaces/${encodeURIComponent(ws.id)}/projects?view=menu`, { signal }),
+  ));
+  return pages.flatMap(page => page.projects);
+}
 
 export function resourcePolicyAPI(request: AdminRequest, resourceId: string) {
   const path = `/agent-resources/${encodeURIComponent(resourceId)}/policy`;
@@ -257,8 +263,8 @@ export function resourcePolicyAPI(request: AdminRequest, resourceId: string) {
 
 export type ResourcePolicyAPI = ReturnType<typeof resourcePolicyAPI>;
 
-export function projectResourcePolicyAPI(request: AdminRequest, project: string) {
-  const path = `/projects/${encodeURIComponent(project)}/effective-agent-resources`;
+export function projectResourcePolicyAPI(request: AdminRequest, scope: Required<AdminScope>) {
+  const path = `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}/effective-agent-resources`;
   return {
     list(filters: { kind?: string; q?: string; cursor?: string }, signal: AbortSignal) {
       return request<EffectiveResourcePage>(paginated(path, filters), { signal });

@@ -17,9 +17,9 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	const approvedNode = "approved-runner"
 	const project = "project-a"
 	capabilities := []string{agentresources.GatewayToolsOnly, agentresources.GatewayVerifiedFinish, agentresources.LayeredLoad}
-	admin := releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
 	admin.AgentResourcePolicyEnforcementEnabled = true
 	admin.AgentResourcePolicyHostApprovals = []AgentResourcePolicyHostApproval{{
@@ -36,8 +36,8 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent(project, "qa", testAgent)
 	f.assignAgent("project-b", "qa", testAgent)
-	consumer := f.key(project, RoleProject, "qa").Token
-	otherConsumer := f.key("project-b", RoleProject, "qa").Token
+	consumer := f.key(project, "qa").Token
+	otherConsumer := f.key("project-b", "qa").Token
 	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "verified", "Protect the final output.")
 	literals := []string{"fixture-account", "fixture-account 903"}
 	profile, ok := newRedactionProfile(literals)

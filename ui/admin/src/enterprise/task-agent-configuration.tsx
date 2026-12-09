@@ -7,7 +7,7 @@ import { PackageContent } from '../agent-resource-content';
 import { resourceKindLabel, resourceProblemText } from '../agent-resources-api';
 import type { ResourceProblem } from '../agent-resources-api';
 import { AdminError } from '../api';
-import type { ReportScope } from '../api';
+import type { AdminScope } from '../api';
 import { modelRoutes } from '../company-agents';
 import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
@@ -30,14 +30,14 @@ export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
 }
 
 export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAccessLost, taskHref }: {
-  id: string; scope: ReportScope;
-  readConfiguration?: (id: string, scope: ReportScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
+  id: string; scope: AdminScope;
+  readConfiguration?: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
   onAccessLost?: () => void; taskHref: string;
 }) {
-  const { project_id, workspace_id, workbench_project_id, workbench_workspace_id } = scope;
+  const { project_id, workspace_id } = scope;
   const read = useCallback((signal: AbortSignal) => readConfiguration!(id,
-    { project_id, workspace_id, workbench_project_id, workbench_workspace_id }, signal),
-  [readConfiguration, id, project_id, workspace_id, workbench_project_id, workbench_workspace_id]);
+    { workspace_id, project_id: workspace_id ? project_id : undefined }, signal),
+  [readConfiguration, id, workspace_id, project_id]);
   const result = useAdminRead(read, undefined, Boolean(readConfiguration));
   const unsupported = !readConfiguration || result.failure instanceof AdminError && result.failure.status === 404 && !result.failure.code;
   const denied = useAccessRecovery(unsupported ? undefined : result.failure, onAccessLost);

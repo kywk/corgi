@@ -21607,6 +21607,61 @@
           }
         }
       }
+    },
+    "/v1/admin/actors/{actor_id}/grant-revocations": {
+      "put": {
+        "tags": [
+          "工作台身分與授權"
+        ],
+        "summary": "以動作為單位撤銷或恢復具名 actor 在某範圍的單一動作",
+        "operationId": "setActorGrantRevocation",
+        "security": [
+          {
+            "BootstrapBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AdminOrigin"
+          },
+          {
+            "$ref": "#/components/parameters/ActorId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActorGrantRevocation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "動作撤銷狀態已儲存。"
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -21641,7 +21696,7 @@
       "BootstrapBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "部署時設定的 bootstrap 憑證（GATEWAY_ADMIN_TOKEN 及 bootstrap_tokens），僅供建立第一位 superadmin 與自動化。"
+        "description": "部署時設定的 bootstrap 憑證（GATEWAY_BOOTSTRAP_TOKEN 及 bootstrap_tokens），僅供建立第一位 superadmin 與自動化。"
       }
     },
     "parameters": {
@@ -45357,6 +45412,43 @@
           "$ref": "#/components/schemas/NodeProjectScope"
         },
         "uniqueItems": true
+      },
+      "ActorGrantRevocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "permission",
+          "scope",
+          "revoked",
+          "reason"
+        ],
+        "properties": {
+          "permission": {
+            "type": "string",
+            "description": "角色動作表中的動作，例如 audit.export。"
+          },
+          "scope": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "workspace_id": {
+                "type": "string"
+              },
+              "project_id": {
+                "type": "string"
+              }
+            },
+            "description": "空物件代表整個平台；撤銷涵蓋其下所有範圍。"
+          },
+          "revoked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          }
+        }
       }
     }
   },

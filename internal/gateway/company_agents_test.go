@@ -59,9 +59,9 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
-	otherAdmin := f.key("beta", RoleProjectAdmin).Token
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	projectAdmin := f.workspaceAdmin("alpha")
+	otherAdmin := f.workspaceAdmin("beta")
+	consumer := f.key("alpha", "qa").Token
 	a := testCompanyAgent()
 	agentPath := companyAgentCatalogPath + "/" + a.ID
 	const collection = "/admin/projects/alpha/workspaces/qa/agents"
@@ -140,8 +140,8 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	policy := basicPolicy("qa", "ops")
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy)
-	key := f.key("alpha", RoleProject, "qa", "ops").Token
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	key := f.key("alpha", "qa", "ops").Token
+	admin := f.workspaceAdmin("alpha")
 	a := testCompanyAgent()
 	const collection = "/admin/projects/alpha/workspaces/qa/agents"
 	assignmentPath := collection + "/" + a.ID
@@ -158,7 +158,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.Header.Set("Authorization", "Bearer "+key)
 		r.Header.Set("X-Gateway-User-ID", "alice")
-		return g.execute(r, RoleProject, "", func(op *operation) (reply, error) {
+		return g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
 			p, err := op.workspace(workspace, false)
 			if err != nil {
 				return reply{}, err

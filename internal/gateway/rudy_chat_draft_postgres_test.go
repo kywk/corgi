@@ -65,14 +65,14 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 	gatewayQuestion := question
 	gatewayQuestion.Context = rudyChatContext{Page: "rudy", GatewayDraftID: gateway.ID, DraftVersion: gateway.Version}
 	projectQuestion := question
-	projectQuestion.Scope = workbenchScope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}
+	projectQuestion.Scope = Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}
 	projectQuestion.Context = rudyChatContext{Page: "agent-resources", ResourceID: skill.Resource.ResourceID, DraftVersion: skill.Draft.DraftVersion}
 	companyQuestion := question
 	companyQuestion.Context = rudyChatContext{Page: "agent-resources", ResourceID: harness.Resource.ResourceID, DraftVersion: harness.Draft.DraftVersion}
 
 	chatWant(f.fixture, reader, 403, "POST", turns, "read-only-draft", projectQuestion)
 	wrongScope := projectQuestion
-	wrongScope.Scope = workbenchScope{WorkspaceID: "ws-records", ProjectID: "pr-records"}
+	wrongScope.Scope = Scope{WorkspaceID: "ws-records", ProjectID: "pr-records"}
 	chatWant(f.fixture, admin, 404, "POST", turns, "other-project-draft", wrongScope)
 	wrongScope = gatewayQuestion
 	wrongScope.Scope = projectQuestion.Scope
@@ -83,7 +83,7 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 
 	assignment := "/admin/workbench/role-assignments/q10-draft-manager"
 	f.want(201, "PUT", assignment, testAdmin, "", map[string]any{"subject": "rudy-reader", "role": workbenchWorkspaceManager,
-		"scope": workbenchScope{WorkspaceID: "ws-notes"}, "reason": "Draft context fixture"})
+		"scope": Scope{WorkspaceID: "ws-notes"}, "reason": "Draft context fixture"})
 	answer := func(actor *http.Client, key string, q rudyChatRequest, expected rudyChatDraftEvidence) rudyChatTurn {
 		t.Helper()
 		wire := chatWant(f.fixture, actor, 201, "POST", turns, key, q)

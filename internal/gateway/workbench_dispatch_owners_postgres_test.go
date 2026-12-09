@@ -13,9 +13,9 @@ import (
 func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	base := newPostgresFixture(t)
 	base.config.LeaseTTL = 2 * time.Minute
-	admin := releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
 	// Independent Gateways use the owners installed by Open and share the schema.
 	f, other := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
@@ -85,7 +85,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		return pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer).Revision
 	}
 	firstRevision := publish(0)
-	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID).Token
+	key := f.key(legacy.ProjectID, legacy.WorkspaceID).Token
 	checkTargets := func(revision int64, ids ...string) {
 		t.Helper()
 		out := unpack[struct {

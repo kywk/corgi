@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,50 +68,51 @@ type AgentResourceVersionLookup struct {
 	Archive   *AgentResourceLifecycleRecord
 }
 
-var agentResourceManagerRoles = []Role{RolePlatformAdmin, RoleProjectAdmin}
+// agentResourceManagerGate is the action pair that manages the resource library.
+const agentResourceManagerGate Gate = workbenchHarnessWrite + " or " + workbenchSkillWrite
 
 type agentResourceEndpoint func(*operation, string) (reply, error)
 
 func (g *Gateway) agentResourceRoutes() {
 	g.agentResourcePolicyRoutes()
-	g.agentResourceRoute("GET /v1/admin/agent-resources", nil, "", listAgentResources)
-	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", nil, "", getAgentResource)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
+	g.agentResourceRoute("GET /v1/admin/agent-resources", gateSession, "", listAgentResources)
+	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerGate, "agent_resource.create", createAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", gateSession, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerGate, "", previewAgentResourceUpgrade)
 	g.mux.HandleFunc("POST /v1/admin/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
-	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/approve", agentResourceManagerRoles, "agent_resource.draft.approve", approveAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/reject", agentResourceManagerRoles, "agent_resource.draft.reject", rejectAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/publish", agentResourceManagerRoles, "agent_resource.publish", publishAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerGate, "", getAgentResourceDraft)
+	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerGate, "agent_resource.draft.update", putAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/preflight", agentResourceManagerGate, "", preflightAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/approve", agentResourceManagerGate, "agent_resource.draft.approve", approveAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/reject", agentResourceManagerGate, "agent_resource.draft.reject", rejectAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/publish", agentResourceManagerGate, "agent_resource.publish", publishAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", gateSession, "", listAgentResourceVersions)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", gateSession, "", getAgentResourceVersion)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerGate, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/usage", workbenchAuditRead, "", listAgentResourceUsage)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerGate, "agent_resource.revoke", revokeAgentResourceVersion)
 
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", nil, "", listAgentResources)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}", nil, "", getAgentResource)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", gateSession, "", listAgentResources)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerGate, "agent_resource.create", createAgentResource)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}", gateSession, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerGate, "", previewAgentResourceUpgrade)
 	g.mux.HandleFunc("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
-	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/approve", agentResourceManagerRoles, "agent_resource.draft.approve", approveAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/reject", agentResourceManagerRoles, "agent_resource.draft.reject", rejectAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/publish", agentResourceManagerRoles, "agent_resource.publish", publishAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerGate, "", getAgentResourceDraft)
+	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerGate, "agent_resource.draft.update", putAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/preflight", agentResourceManagerGate, "", preflightAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/approve", agentResourceManagerGate, "agent_resource.draft.approve", approveAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/reject", agentResourceManagerGate, "agent_resource.draft.reject", rejectAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/publish", agentResourceManagerGate, "agent_resource.publish", publishAgentResource)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions", gateSession, "", listAgentResourceVersions)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", gateSession, "", getAgentResourceVersion)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerGate, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/usage", workbenchAuditRead, "", listAgentResourceUsage)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerGate, "agent_resource.revoke", revokeAgentResourceVersion)
 }
 
-func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string, handle agentResourceEndpoint) {
+func (g *Gateway) agentResourceRoute(pattern string, gate Gate, action string, handle agentResourceEndpoint) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-		out, err := g.executeAgentResource(r, roles, action, handle)
+		out, err := g.executeAgentResource(r, gate, action, handle)
 		var detail *agentResourceError
 		if errors.As(err, &detail) {
 			return respond(detail.status, map[string]*agentResourceError{"error": detail}), nil
@@ -121,54 +121,21 @@ func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string
 	}))
 }
 
-func (g *Gateway) executeAgentResource(r *http.Request, roles []Role, action string, handle agentResourceEndpoint) (reply, error) {
-	var workbench []workbenchRouteAccess
-	if r.PathValue("project_id") != "" {
-		// Both library kinds share the same Workspace roles. The catalog
-		// and its attachments stay behind the global platform gate.
-		workbench = append(workbench, workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin))
-	}
-	return g.execute(r, adminScopeRead, action, func(op *operation) (reply, error) {
+func (g *Gateway) executeAgentResource(r *http.Request, gate Gate, action string, handle agentResourceEndpoint) (reply, error) {
+	return g.execute(r, gate, action, func(op *operation) (reply, error) {
 		projectID := r.PathValue("project_id")
-		grant, err := op.agentResourceGrant(projectID, roles...)
-		if err != nil {
-			return reply{}, err
-		}
-		scope := Scope{ProjectID: projectID}
+		// The platform catalog needs a global assignment; a Project library
+		// needs one covering its Workspace.
+		scope := Scope{WorkspaceID: r.PathValue("workspace_id"), ProjectID: projectID}
 		if !scope.valid() {
-			return reply{}, invalid("Invalid project_id")
+			return reply{}, invalid("Invalid workspace_id or project_id")
 		}
-		if err := op.requireExistingScope(scope); err != nil {
+		if err := op.authorize(gate, scope); err != nil {
 			return reply{}, err
 		}
-		op.event.ProjectID = projectID
-		op.actor.Role = grant.Role
-		op.actor.Actor.Role = grant.Role
-		if op.event.Actor != nil {
-			op.event.Actor.Role = grant.Role
-		}
+		op.event.WorkspaceID, op.event.ProjectID = scope.WorkspaceID, projectID
 		return handle(op, projectID)
-	}, workbench...)
-}
-
-// agentResourceGrant selects an actual grant covering the entire library.
-// A Workspace grant can authorize a reference target outside this API.
-func (op *operation) agentResourceGrant(projectID string, roles ...Role) (Grant, error) {
-	target := Scope{ProjectID: projectID}
-	var allowedRole bool
-	for _, grant := range op.adminGrants("", roles...) {
-		if projectID == "" && grant.Role == RoleProjectAdmin {
-			continue
-		}
-		allowedRole = true
-		if grant.Scope.covers(target) {
-			return grant, nil
-		}
-	}
-	if allowedRole || op.hasWorkbenchRouteAction() && (len(roles) == 0 || slices.Contains(roles, RoleProjectAdmin)) {
-		return Grant{}, errNotFound
-	}
-	return Grant{}, errForbidden
+	})
 }
 
 func agentResourceScope(projectID string) string {
@@ -370,7 +337,7 @@ func getAgentResourceVersion(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	_, manageErr := op.agentResourceGrant(projectID, agentResourceManagerRoles...)
+	manageErr := op.authorize(agentResourceManagerGate, Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID})
 	v, err := op.lookupAgentResourceVersion(projectID, AgentResourceReference{r.ResourceID, revision}, false, manageErr == nil)
 	return respond(http.StatusOK, v.AgentResourceVersion), err
 }

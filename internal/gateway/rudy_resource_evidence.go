@@ -59,9 +59,9 @@ type rudyResourceReleaseEvidence struct {
 }
 
 func (g *Gateway) rudyResourceEvidenceRoutes() {
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerRoles, "", getRudyResourceEvidence)
-	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerRoles, "rudy.resource.plan.save", putRudyResourcePlan)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs", agentResourceManagerRoles, "sandbox.preflight", prepareRudyResourceEvidence)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "", getRudyResourceEvidence)
+	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "rudy.resource.plan.save", putRudyResourcePlan)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs", agentResourceManagerGate, "sandbox.preflight", prepareRudyResourceEvidence)
 }
 
 func (op *operation) rudyResourcePlan(r storedAgentResource) (*rudyResourcePlan, error) {
@@ -72,7 +72,7 @@ func (op *operation) rudyResourcePlan(r storedAgentResource) (*rudyResourcePlan,
 	if err != nil || plan == nil {
 		return plan, err
 	}
-	return plan, op.authorize(Scope{r.ProjectID, plan.Request.WorkspaceID}, agentResourceManagerRoles...)
+	return plan, op.authorize(workbenchAgentWrite, Scope{WorkspaceID: plan.Request.WorkspaceID, ProjectID: r.ProjectID})
 }
 
 func (op *operation) loadRudyResourcePlan(resourceID string) (*rudyResourcePlan, error) {
@@ -121,8 +121,8 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 	if body.Settings.WorkerID == "" || body.Settings.ModelID == "" {
 		return reply{}, invalid("A release evidence plan requires a Worker and model")
 	}
-	scope := Scope{projectID, body.Settings.WorkspaceID}
-	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
+	scope := Scope{WorkspaceID: body.Settings.WorkspaceID, ProjectID: projectID}
+	if err := op.authorize(workbenchAgentWrite, scope); err != nil {
 		return reply{}, err
 	}
 	if err := op.requireExistingScope(scope); err != nil {
@@ -255,7 +255,7 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		}
 		var site *sandboxTestSite
 		if slices.ContainsFunc(req.Cases, func(c rudysandbox.Case) bool { return c.CreateTicket }) {
-			site, err = op.requestedSandboxTestSite(Scope{projectID, req.WorkspaceID}, req.TestSiteID)
+			site, err = op.requestedSandboxTestSite(Scope{WorkspaceID: req.WorkspaceID, ProjectID: projectID}, req.TestSiteID)
 			if err != nil {
 				return reply{}, err
 			}
@@ -334,7 +334,7 @@ type rudyCaseReceipt struct {
 func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline storedAgentResourceDraft, plan rudyResourcePlan,
 	compare bool) ([]rudyRequiredCase, error) {
 	req := plan.Request
-	target := rudySandboxRun{Scope: Scope{r.ProjectID, req.WorkspaceID}, WorkerID: req.WorkerID, ModelID: req.ModelID}
+	target := rudySandboxRun{Scope: Scope{WorkspaceID: req.WorkspaceID, ProjectID: r.ProjectID}, WorkerID: req.WorkerID, ModelID: req.ModelID}
 	binding, reason, err := op.rudySandboxBinding(target.Scope, req.ModelID)
 	if err != nil {
 		return nil, err

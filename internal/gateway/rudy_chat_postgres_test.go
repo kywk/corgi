@@ -102,7 +102,7 @@ func rudyChatRegisterProvider(f fixture, id, endpoint string) {
 func rudyChatFixtureAdmin(f rudyDiagnosisFixture) *http.Client {
 	f.t.Helper()
 	f.want(201, "PUT", "/admin/workbench/role-assignments/rudy-chat-owner", testAdmin, "", map[string]any{
-		"subject": "chat-owner", "role": workbenchSuperadmin, "scope": workbenchScope{}, "reason": "fixture",
+		"subject": "chat-owner", "role": workbenchSuperadmin, "scope": Scope{}, "reason": "fixture",
 	})
 	return f.login(f.t, "chat-owner")
 }
@@ -232,7 +232,7 @@ func TestPostgresRudyChat(t *testing.T) {
 		t.Fatalf("support answer changed target evidence: %+v", currentTarget)
 	}
 
-	scoped := rudyChatRequest{Scope: workbenchScope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, HardLimitTokens: &limit,
+	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "pr-notes"}, HardLimitTokens: &limit,
 		Question: "這個 Attempt 為何失敗？", Context: rudyChatContext{Page: "tasks", TaskID: "rudy-task", AttemptID: f.attempt}}
 	type result struct {
 		wire wireResponse
@@ -360,7 +360,7 @@ func TestPostgresRudyChatHistoryIntegration(t *testing.T) {
 	}
 	path := conversations + "/" + history.ID
 	limit := int64(rudyChatCallLimit)
-	input := rudyChatRequest{Scope: workbenchScope{WorkspaceID: "ws-notes"}, ConversationID: history.ID, HardLimitTokens: &limit,
+	input := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes"}, ConversationID: history.ID, HardLimitTokens: &limit,
 		Question: "Workspace 目前有哪些設定？", Context: rudyChatContext{Page: "workbench"}}
 	chatWant(f.fixture, admin, 404, "POST", turns, "foreign-conversation", input)
 	upstream.pause <- struct{}{}

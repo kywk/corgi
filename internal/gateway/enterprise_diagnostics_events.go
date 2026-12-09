@@ -46,7 +46,7 @@ type telemetryEvent struct {
 
 type enterpriseEvent struct {
 	telemetryEvent
-	WorkbenchScope       *workbenchScope       `json:"workbench_scope,omitempty"`
+	WorkbenchScope       *Scope                `json:"workbench_scope,omitempty"`
 	Actor                *eventActor           `json:"actor,omitempty"`
 	CredentialID         string                `json:"credential_id,omitempty"`
 	ModelRoute           string                `json:"model_route,omitempty"`
@@ -108,7 +108,7 @@ func scanEnterpriseEvent(row scanner) (storedEvent, error) {
 		e.Actor = &actor
 	}
 	if e.Scope.ProjectID == "" && e.Scope.WorkspaceID != "" {
-		e.WorkbenchScope = &workbenchScope{WorkspaceID: e.Scope.WorkspaceID}
+		e.WorkbenchScope = &Scope{WorkspaceID: e.Scope.WorkspaceID}
 		e.Scope = Scope{}
 	}
 	asUTC(&e.At)

@@ -16,7 +16,7 @@ export function KeyHandoverDialog({ entry, request, onClaimed, onDismiss, onRelo
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, failure, run } = useAdminAction();
-  const claimPath = `/projects/${encodeURIComponent(entry.project_id)}/keys/${encodeURIComponent(entry.id)}/claim`;
+  const claimPath = `/workspaces/${encodeURIComponent(entry.workspace_id)}/projects/${encodeURIComponent(entry.project_id)}/keys/${encodeURIComponent(entry.id)}/claim`;
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();
