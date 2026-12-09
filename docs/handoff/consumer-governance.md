@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–10、13–16 已合併；11、12 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–10、12–16 已合併；11 整合中。
 
 ## 為什麼做
 
@@ -62,7 +62,7 @@
 | 06 | done | 4ac295f | 遷移 053；credential_suspended，共用暫停函式供 11–13 |
 | 07 | done | 4acc49b、b1d0d4e | 遷移 054；project_suspended、封存撤銷全部 Key |
 | 11 | in-progress | feature/consumer-governance-t11 | 遷移 057 |
-| 12 | in-progress | feature/consumer-governance-t12 | 遷移 058 |
+| 12 | done | a64a4d9、bee6ac3 | 遷移 058；review.due／review.overdue，稽核匯出 action=key_review |
 | 13 | done | fb99060 | 遷移 059（獨立去重表）；排程預設關閉，先跑 `cmd/consumer-key-idle-report` dry-run，再以 `GATEWAY_KEY_LIFECYCLE_SWEEP=true` 啟用 |
 | 16 | done | aabc7cb | 遷移 056；429 rate_limited、key_concurrency_exhausted；部署須設定 `GATEWAY_INSTANCE_COUNT`；指標 {project}／{project,reason}（使用者核准） |
 | 09 | done | 8dcd7ff、53c9511 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
