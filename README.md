@@ -51,7 +51,7 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 
 ## 啟動獨立服務
 
-準備 Go 1.23 與一個專用 PostgreSQL 資料庫。先以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
+準備 Go 1.21 以上（`go.mod` 以 `toolchain go1.27.5` 固定版本，`GOTOOLCHAIN=auto` 時會自動切換到該版本）與一個專用 PostgreSQL 資料庫。先以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
 
 | 環境變數 | 用途 |
 | --- | --- |

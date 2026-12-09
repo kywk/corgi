@@ -2,6 +2,8 @@ module github.com/whippet/corgi
 
 go 1.23.0
 
+toolchain go1.27.5
+
 require (
 	github.com/coder/websocket v1.8.13
 	github.com/coreos/go-oidc/v3 v3.15.0
