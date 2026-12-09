@@ -25,7 +25,7 @@ func scanWorkbenchRehearsal(row scanner) (workbenchRehearsalRun, error) {
 }
 
 func getWorkbenchRehearsal(op *operation) (reply, error) {
-	scope, _, err := op.workbenchRehearsalScope(false)
+	scope, err := op.workbenchRehearsalScope(false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -42,7 +42,7 @@ func getWorkbenchRehearsal(op *operation) (reply, error) {
 }
 
 func listWorkbenchRehearsals(op *operation) (reply, error) {
-	scope, _, err := op.workbenchRehearsalScope(false)
+	scope, err := op.workbenchRehearsalScope(false)
 	if err != nil {
 		return reply{}, err
 	}

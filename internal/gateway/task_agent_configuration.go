@@ -79,8 +79,7 @@ func agentResourceDeliveryView(attemptID, nodeID string, dispatchedAt time.Time,
 }
 
 func getTaskAgentConfiguration(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -221,9 +220,9 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 		PolicyVersion:  p.PolicyVersion,
 	}
 	err = op.row(`SELECT
-		(SELECT published_at FROM gateway_release_revisions WHERE project_id='' AND workspace_id='' AND agent_id=$3 AND revision=$4),
-		(SELECT published_at FROM gateway_release_revisions WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND revision=$5)`,
-		scope.ProjectID, scope.WorkspaceID, agentID, assignment.Agent.Revision, assignment.Revision).
+		(SELECT published_at FROM gateway_release_revisions WHERE workspace_id IS NULL AND project_id IS NULL AND agent_id=$3 AND revision=$4),
+		(SELECT published_at FROM gateway_release_revisions WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 AND revision=$5)`,
+		scope.WorkspaceID, scope.ProjectID, agentID, assignment.Agent.Revision, assignment.Revision).
 		Scan(&current.AgentPublishedAt, &current.AssignmentPublishedAt)
 	if err != nil {
 		return nil, err

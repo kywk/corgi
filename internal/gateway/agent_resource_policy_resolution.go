@@ -38,16 +38,9 @@ func (op *operation) loadResourcePolicyResolution(projectID string, agent Compan
 	if projectID == "" {
 		return nil, nil
 	}
-	var mode string
 	var policy resourcePolicyResolution
-	err := op.row(`SELECT COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
-		FROM (SELECT $1::text AS id) p LEFT JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=p.id`, projectID).
-		Scan(&mode, &policy.migrationVersion)
-	if err != nil {
-		return nil, err
-	}
-	policy.enforced = mode == "enforced"
-	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),COALESCE(c.legacy_resource,false),
+	policy.enforced = op.gateway.agentResourcePolicyEnforcementEnabled
+	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),false,
 		COALESCE(s.selection,'inherit'),COALESCE(s.selection_version,0),
 		ARRAY(SELECT DISTINCT COALESCE(e.policy_revision,0)
 			FROM gateway_agent_resource_policy_emergency_blocks b

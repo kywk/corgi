@@ -58,41 +58,42 @@ type workbenchRehearsalSnapshot struct {
 }
 
 func (g *Gateway) workbenchRehearsalRoutes() {
-	g.mux.HandleFunc("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/targets",
-		g.workbenchRehearsalEndpoint("", listWorkbenchRehearsalTargets))
-	g.mux.HandleFunc("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/runs",
-		g.workbenchRehearsalEndpoint("", listWorkbenchRehearsals))
-	g.mux.HandleFunc("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/runs",
-		g.workbenchRehearsalEndpoint("evaluation.rehearsal.run", createWorkbenchRehearsal))
-	g.mux.HandleFunc("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/rehearsals/runs/{run_id}",
-		g.workbenchRehearsalEndpoint("", getWorkbenchRehearsal))
+	const readGate Gate = workbenchSettingsRead + " or " + workbenchEvaluate
+	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/targets",
+		g.workbenchRehearsalEndpoint(readGate, "", listWorkbenchRehearsalTargets))
+	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs",
+		g.workbenchRehearsalEndpoint(readGate, "", listWorkbenchRehearsals))
+	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs",
+		g.workbenchRehearsalEndpoint(workbenchEvaluate, "evaluation.rehearsal.run", createWorkbenchRehearsal))
+	g.mux.HandleFunc("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/rehearsals/runs/{run_id}",
+		g.workbenchRehearsalEndpoint(readGate, "", getWorkbenchRehearsal))
 }
 
-func (g *Gateway) workbenchRehearsalEndpoint(action string, handle endpoint) http.HandlerFunc {
+func (g *Gateway) workbenchRehearsalEndpoint(gate Gate, action string, handle endpoint) http.HandlerFunc {
 	return routeHandler(func(r *http.Request) (reply, error) {
 		// Keep even opportunistic task/lease maintenance outside this transaction.
-		return g.executeOperation(r, workbenchEvaluate, action, handle, true)
+		return g.executeOperation(r, gate, action, handle, true)
 	})
 }
 
-func (op *operation) workbenchRehearsalScope(write bool) (Scope, Scope, error) {
-	scope := op.workbenchPathScope()
+func (op *operation) workbenchRehearsalScope(write bool) (Scope, error) {
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}
 	if !validWorkbenchScope(scope) {
-		return scope, Scope{}, invalid("Invalid Workbench scope")
+		return scope, invalid("Invalid Workbench scope")
 	}
-	legacy, err := op.workbenchLegacyScope(scope)
+	if err := op.authorizeEvaluationScope(scope, write); err != nil {
+		return scope, err
+	}
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
-		return scope, Scope{}, err
+		return scope, err
 	}
-	if err := op.authorizeEvaluationScope(legacy, write); err != nil {
-		return scope, Scope{}, err
-	}
-	op.event.ProjectID, op.event.WorkspaceID = legacy.ProjectID, legacy.WorkspaceID
-	return scope, legacy, nil
+	op.event.ProjectID, op.event.WorkspaceID, op.event.PolicyVersion = p.ID, p.WorkspaceID, p.PolicyVersion
+	return scope, nil
 }
 
 func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
-	scope, legacy, err := op.workbenchRehearsalScope(false)
+	scope, err := op.workbenchRehearsalScope(false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -112,9 +113,9 @@ func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
 	for _, route := range routes {
 		targets = append(targets, target{route.WorkbenchTaskTarget, rehearsalStrategy(route), route.Agents})
 	}
-	canRun := op.authorize(workbenchEvaluate, legacy) == nil
+	canRun := op.authorize(workbenchEvaluate, scope) == nil
 	if canRun {
-		_, _, err := op.workbenchReleaseProject(legacy)
+		_, _, err := op.workbenchReleaseProject(scope)
 		if err != nil && !errors.Is(err, errPolicy) && !errors.Is(err, errNotFound) {
 			return reply{}, err
 		}
@@ -128,7 +129,7 @@ func listWorkbenchRehearsalTargets(op *operation) (reply, error) {
 }
 
 func createWorkbenchRehearsal(op *operation) (reply, error) {
-	scope, legacy, err := op.workbenchRehearsalScope(true)
+	scope, err := op.workbenchRehearsalScope(true)
 	if err != nil {
 		return reply{}, err
 	}
@@ -169,7 +170,7 @@ func createWorkbenchRehearsal(op *operation) (reply, error) {
 	if revision != body.PublicationRevision {
 		return reply{}, errVersion
 	}
-	project, _, err := op.workbenchReleaseProject(legacy)
+	project, _, err := op.workbenchReleaseProject(scope)
 	if err != nil {
 		return reply{}, err
 	}

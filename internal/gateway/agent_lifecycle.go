@@ -75,7 +75,7 @@ func lifecycleChanges(before, after AgentLifecycle) []ReleaseChange {
 }
 
 func (op *operation) canReadAgentLifecycle() bool {
-	return op.authorize(workbenchAgentWrite+" or "+workbenchAuditRead, Scope{}) == nil
+	return op.authorize(workbenchAgentWrite, Scope{}) == nil
 }
 
 func (op *operation) requireAgentLifecycleEdit(target ReleaseTarget) error {

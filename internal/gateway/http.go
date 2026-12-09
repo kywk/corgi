@@ -152,7 +152,7 @@ func (g *Gateway) routes() {
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
 	g.workbenchPublicationRoutes()
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", workbenchAgentWrite, "", previewAgentResourcesWithPolicyVisibility)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-resources/preview", workbenchAgentWrite, "", previewAgentResourcesWithPolicyVisibility)
 	g.evaluationRoutes()
 	g.workbenchRehearsalRoutes()
 	g.rudySandboxRoutes()

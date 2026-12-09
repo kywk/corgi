@@ -50,24 +50,19 @@ type evaluationSuite struct {
 }
 
 func (g *Gateway) evaluationRoutes() {
+	const readGate Gate = workbenchSettingsRead + " or " + workbenchEvaluate
 	g.route("GET /v1/admin/company-agents/{agent_id}/evaluation", workbenchPlatformPolicyWrite, "", evaluationOptions)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.read", readEvaluationSuite)
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.save", saveEvaluationSuite)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/quotes", workbenchEvaluate, "", quoteEvaluation)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "", listEvaluations)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "evaluation.run.submit", submitEvaluation)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs/{run_id}", workbenchEvaluate, "evaluation.run.read", getEvaluation)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.read", readEvaluationSuite)
-	g.route("PUT /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.save", saveEvaluationSuite)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/quotes", workbenchEvaluate, "", quoteEvaluation)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "", listEvaluations)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "evaluation.run.submit", submitEvaluation)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}", workbenchEvaluate, "evaluation.run.read", getEvaluation)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/suite", readGate, "evaluation.suite.read", readEvaluationSuite)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.save", saveEvaluationSuite)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/quotes", workbenchEvaluate, "", quoteEvaluation)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/runs", readGate, "", listEvaluations)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "evaluation.run.submit", submitEvaluation)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}", readGate, "evaluation.run.read", getEvaluation)
 }
 
 func (op *operation) evaluationCatalog() (string, error) {
 	if !op.namedReleaseActor() || op.authorize(workbenchPlatformPolicyWrite, Scope{}) != nil ||
-		!op.hasAction(workbenchEvaluate) {
+		(!op.hasAction(workbenchEvaluate) && !op.hasAction(workbenchSettingsRead)) {
 		return "", errForbidden
 	}
 	return op.companyAgentPathID()
@@ -75,19 +70,10 @@ func (op *operation) evaluationCatalog() (string, error) {
 
 func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 	t := ReleaseTarget{Scope: Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}}
-	if canonical := op.workbenchPathScope(); canonical != (Scope{}) {
-		if !validWorkbenchScope(canonical) {
-			return t, invalid("Invalid Workbench scope")
-		}
-		legacy, err := op.workbenchLegacyScope(canonical)
-		if err != nil {
-			return t, err
-		}
-		t.Scope = legacy
+	if !validWorkbenchScope(t.Scope) {
+		return t, invalid("Invalid evaluation scope")
 	}
-	scoped := op.can(workbenchEvaluate, t.Scope)
-	legacyPlatform := op.authorize(workbenchPlatformPolicyWrite, Scope{}) == nil
-	if !op.namedReleaseActor() || !scoped && !legacyPlatform && op.workbenchPathScope() == (Scope{}) {
+	if !op.namedReleaseActor() {
 		return t, errForbidden
 	}
 	var err error
@@ -95,10 +81,11 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 	if err != nil {
 		return t, err
 	}
-	if !t.Scope.valid() || t.WorkspaceID == "" {
-		return t, invalid("Invalid evaluation scope")
-	}
 	if err := op.authorizeEvaluationScope(t.Scope, write); err != nil {
+		return t, err
+	}
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
+	if err != nil {
 		return t, err
 	}
 	if write {
@@ -106,11 +93,9 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 			return t, err
 		}
 	}
-	op.event.ProjectID, op.event.WorkspaceID = t.ProjectID, t.WorkspaceID
+	op.event.ProjectID, op.event.WorkspaceID, op.event.PolicyVersion = t.ProjectID, t.WorkspaceID, p.PolicyVersion
 	var exists bool
-	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents WHERE id=$1) AND EXISTS
-		(SELECT 1 FROM gateway_workspaces WHERE project_id=$2 AND id=$3)`,
-		t.AgentID, t.ProjectID, t.WorkspaceID).Scan(&exists)
+	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents WHERE id=$1)`, t.AgentID).Scan(&exists)
 	if err == nil && !exists {
 		err = errNotFound
 	}
@@ -118,13 +103,12 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 }
 
 func (op *operation) authorizeEvaluationScope(scope Scope, write bool) error {
-	if err := op.authorize(workbenchEvaluate, scope); err != nil {
-		return err
+	var gate Gate = workbenchEvaluate
+	if !write {
+		gate = workbenchSettingsRead + " or " + workbenchEvaluate
 	}
-	if write {
-		if err := op.authorize(workbenchEvaluate, scope); err != nil {
-			return err
-		}
+	if err := op.authorize(gate, scope); err != nil {
+		return err
 	}
 	if !slices.Contains(op.gateway.evaluationScopes, scope) {
 		return errNotFound
@@ -151,13 +135,13 @@ func evaluationOptions(op *operation) (reply, error) {
 		Scopes  []option `json:"scopes"`
 	}{Enabled: len(op.gateway.evaluationScopes) > 0, Scopes: []option{}}
 	for _, scope := range op.gateway.evaluationScopes {
-		if op.authorize(workbenchEvaluate, scope) != nil {
+		if op.authorize(workbenchSettingsRead+" or "+workbenchEvaluate, scope) != nil {
 			continue
 		}
 		item := option{Scope: scope}
 		var enabled bool
-		err := op.row(`SELECT p.name,w.name,w.enabled FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
-			WHERE w.project_id=$1 AND w.id=$2`, scope.ProjectID, scope.WorkspaceID).
+		err := op.row(`SELECT p.name,w.name,p.status='active' AND w.status='active' FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
+			WHERE p.workspace_id=$1 AND p.id=$2`, scope.WorkspaceID, scope.ProjectID).
 			Scan(&item.ProjectName, &item.WorkspaceName, &enabled)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -296,30 +280,23 @@ func quoteEvaluation(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	var request evaluationRequest
-	var workbenchTarget *WorkbenchTarget
-	if op.workbenchPathScope().ProjectID != "" {
-		var body struct {
-			evaluationRequest
-			WorkbenchTarget *WorkbenchTarget `json:"workbench_target"`
-		}
-		if err := decode(op.request, &body, false); err != nil {
-			return reply{}, err
-		}
-		if body.WorkbenchTarget == nil || !body.WorkbenchTarget.valid() {
-			return reply{}, invalid("A Workbench quote requires a valid workbench_target")
-		}
-		request, workbenchTarget = body.evaluationRequest, body.WorkbenchTarget
-	} else if err := decode(op.request, &request, false); err != nil {
+	var body struct {
+		evaluationRequest
+		WorkbenchTarget *WorkbenchTarget `json:"workbench_target"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	plan, err := op.planEvaluation(target, request, workbenchTarget)
+	if body.WorkbenchTarget != nil && !body.WorkbenchTarget.valid() {
+		return reply{}, invalid("A Workbench quote requires a valid workbench_target")
+	}
+	plan, err := op.planEvaluation(target, body.evaluationRequest, body.WorkbenchTarget)
 	if err != nil {
 		return reply{}, err
 	}
 	ticket := evaluationTicket{
-		Target: target, Actor: op.actor.Actor.ID, ExpiresAt: op.now.Add(evaluationQuoteTTL), Request: request,
-		Fingerprint: plan.fingerprint(), WorkbenchTarget: workbenchTarget,
+		Target: target, Actor: op.actor.Actor.ID, ExpiresAt: op.now.Add(evaluationQuoteTTL), Request: body.evaluationRequest,
+		Fingerprint: plan.fingerprint(), WorkbenchTarget: body.WorkbenchTarget,
 	}
 	encrypted, err := op.gateway.sealEvaluation("quote", "", ticket)
 	if err != nil {
@@ -347,8 +324,7 @@ func submitEvaluation(op *operation) (reply, error) {
 	encrypted, err := base64.RawURLEncoding.Strict().DecodeString(body.Token)
 	if len(body.Token) > 4096 || err != nil || base64.RawURLEncoding.EncodeToString(encrypted) != body.Token ||
 		op.gateway.openEvaluation("quote", "", encrypted, &ticket) != nil ||
-		ticket.Target != target || ticket.Actor != op.actor.Actor.ID ||
-		(ticket.WorkbenchTarget != nil) != (op.workbenchPathScope().ProjectID != "") {
+		ticket.Target != target || ticket.Actor != op.actor.Actor.ID {
 		return reply{}, errEvaluationQuote
 	}
 	return op.acceptEvaluation(ticket, tokenHash(body.Token))

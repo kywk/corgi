@@ -106,7 +106,7 @@ func (op *operation) evaluationAgent(agentID string, v evaluationVersion) (*Comp
 	var settings json.RawMessage
 	if v.Revision > 0 {
 		var raw []byte
-		err := op.row(`SELECT settings FROM gateway_release_revisions WHERE project_id='' AND workspace_id=''
+		err := op.row(`SELECT settings FROM gateway_release_revisions WHERE workspace_id IS NULL AND project_id IS NULL
 			AND agent_id=$1 AND revision=$2`, agentID, v.Revision).Scan(&raw)
 		if err != nil {
 			return nil, missing(err)
@@ -155,12 +155,11 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	if err != nil {
 		return plan, err
 	}
-	var enabled bool
-	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`,
-		target.ProjectID, target.WorkspaceID).Scan(&enabled); err != nil {
-		return plan, missing(err)
+	w, err := op.workspaceRecord(target.WorkspaceID)
+	if err != nil {
+		return plan, err
 	}
-	if !enabled || !slices.Contains(project.Policy.WorkspaceIDs, target.WorkspaceID) {
+	if project.Status != projectActive || w.Status != workspaceActive {
 		return plan, errPolicy
 	}
 	def := &plan.Definition
@@ -199,8 +198,13 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		plan.Execution.ResourceManifests[side] = manifest
 		var version int64
 		var model string
-		err = op.row(`SELECT version,model FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled
-			AND 'gateway'=ANY(routes) AND credential IS NOT NULL`, project.ID, agent.ModelID).Scan(&version, &model)
+		err = op.row(`SELECT wp.version,e.model_id FROM gateway_workbench_eligible_models e
+			JOIN gateway_workbench_providers wp ON wp.id=e.provider_id
+			WHERE e.workspace_id=$1 AND e.model_id=$2
+				AND (e.available_until IS NULL OR e.available_until>$3)
+				AND wp.kind='openai_compatible' AND wp.credential IS NOT NULL
+			ORDER BY wp.version DESC,wp.id LIMIT 1`,
+			target.WorkspaceID, agent.ModelID, op.now).Scan(&version, &model)
 		if missing(err) == errNotFound {
 			return plan, errEvaluationRoute
 		}

@@ -264,7 +264,7 @@ func (op *operation) recordPublishedRevision(v ReleaseRevision) error {
 	}
 	_, err = op.exec(`INSERT INTO gateway_release_revisions
 		(project_id,workspace_id,agent_id,revision,published_at,published_by,change_reason_code,settings,
-		draft_id,draft_version,restored_from_revision,preflight,review) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		draft_id,draft_version,restored_from_revision,preflight,review) VALUES (NULLIF($1,''),NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		v.Target.ProjectID, v.Target.WorkspaceID, v.Target.AgentID, v.Revision, v.PublishedAt, v.PublishedBy,
 		v.ChangeReasonCode, nullableReleaseJSON(v.Settings), v.DraftID, v.DraftVersion, v.RestoredFromRevision,
 		preflight, nullableReleaseJSON(review))
@@ -276,7 +276,7 @@ func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after relea
 	if t.AgentID == workbenchPublicationSubject {
 		return nil
 	}
-	key, _ := json.Marshal([3]string{t.ProjectID, t.WorkspaceID, t.AgentID})
+	key, _ := json.Marshal([3]string{t.WorkspaceID, t.ProjectID, t.AgentID})
 	if _, err := op.exec(`SELECT set_config('gateway.release_target',$1,true),set_config('gateway.release_actor',$2,true)`,
 		string(key), v.PublishedBy); err != nil {
 		return err

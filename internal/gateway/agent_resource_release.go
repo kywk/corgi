@@ -45,9 +45,9 @@ func (op *operation) agentResourceGovernance(projectID string) (agentResourceGov
 	// The same global and project switches as releaseGovernance also supply
 	// generations here, so toggling a switch back still invalidates preflight.
 	err := op.row(`SELECT COALESCE(bool_or(enabled),false),
-		COALESCE(max(version) FILTER (WHERE project_id=''),0),
-		COALESCE(max(version) FILTER (WHERE project_id<>''),0)
-		FROM gateway_release_governance WHERE project_id IN ('',$1)`, projectID).
+		COALESCE(max(version) FILTER (WHERE workspace_id IS NULL AND project_id IS NULL),0),
+		COALESCE(max(version) FILTER (WHERE project_id=$1),0)
+		FROM gateway_release_governance WHERE (workspace_id IS NULL AND project_id IS NULL) OR project_id=$1`, projectID).
 		Scan(&g.Enabled, &g.GlobalVersion, &g.ProjectVersion)
 	return g, err
 }

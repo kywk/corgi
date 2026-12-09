@@ -1782,8 +1782,8 @@ CREATE TABLE gateway_company_agents (
 );
 
 CREATE TABLE gateway_project_agents (
-    project_id text NOT NULL,
     workspace_id text NOT NULL,
+    project_id text NOT NULL,
     agent_id text NOT NULL,
     allow_project_customization boolean NOT NULL,
     domain_instructions text DEFAULT ''::text NOT NULL,
@@ -1864,16 +1864,16 @@ CREATE TABLE gateway_evaluation_suites (
 );
 
 CREATE TABLE gateway_release_catalog_scopes (
-    project_id text NOT NULL,
     workspace_id text NOT NULL,
+    project_id text NOT NULL,
     agent_id text NOT NULL,
     revision bigint NOT NULL
 );
 
 CREATE TABLE gateway_release_drafts (
     id text NOT NULL,
-    project_id text NOT NULL,
-    workspace_id text NOT NULL,
+    workspace_id text,
+    project_id text,
     agent_id text NOT NULL,
     version bigint DEFAULT 1 NOT NULL,
     base_revision bigint NOT NULL,
@@ -1888,15 +1888,17 @@ CREATE TABLE gateway_release_drafts (
     preflight jsonb,
     dependency_hash bytea,
     CONSTRAINT gateway_release_drafts_base_revision_check CHECK ((base_revision >= 0)),
-    CONSTRAINT gateway_release_drafts_check CHECK (((project_id = ''::text) = (workspace_id = ''::text))),
+    CONSTRAINT gateway_release_drafts_scope_check CHECK (((workspace_id IS NULL) = (project_id IS NULL))),
     CONSTRAINT gateway_release_drafts_settings_check CHECK ((jsonb_typeof(settings) = 'object'::text))
 );
 
 CREATE TABLE gateway_release_governance (
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    workspace_id text,
+    project_id text,
     enabled boolean NOT NULL,
-    version bigint DEFAULT 1 NOT NULL
+    version bigint DEFAULT 1 NOT NULL,
+    CONSTRAINT gateway_release_governance_scope_check CHECK (((workspace_id IS NULL) = (project_id IS NULL)))
 );
 
 CREATE TABLE gateway_release_reviews (
@@ -1910,8 +1912,9 @@ CREATE TABLE gateway_release_reviews (
 );
 
 CREATE TABLE gateway_release_revisions (
-    project_id text NOT NULL,
-    workspace_id text NOT NULL,
+    id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
+    workspace_id text,
+    project_id text,
     agent_id text NOT NULL,
     revision bigint NOT NULL,
     published_at timestamp with time zone NOT NULL,
@@ -1923,8 +1926,8 @@ CREATE TABLE gateway_release_revisions (
     restored_from_revision bigint DEFAULT 0 NOT NULL,
     preflight jsonb,
     review jsonb,
-    CONSTRAINT gateway_release_revisions_check CHECK (((project_id = ''::text) = (workspace_id = ''::text))),
     CONSTRAINT gateway_release_revisions_revision_check CHECK ((revision > 0)),
+    CONSTRAINT gateway_release_revisions_scope_check CHECK (((workspace_id IS NULL) = (project_id IS NULL))),
     CONSTRAINT gateway_release_revisions_settings_check CHECK ((jsonb_typeof(settings) = 'object'::text))
 );
 
@@ -1983,19 +1986,25 @@ ALTER TABLE ONLY gateway_evaluation_suites
     ADD CONSTRAINT gateway_evaluation_suites_suite_id_revision_key UNIQUE (suite_id, revision);
 
 ALTER TABLE ONLY gateway_release_catalog_scopes
-    ADD CONSTRAINT gateway_release_catalog_scopes_pkey PRIMARY KEY (project_id, workspace_id, agent_id, revision);
+    ADD CONSTRAINT gateway_release_catalog_scopes_pkey PRIMARY KEY (workspace_id, project_id, agent_id, revision);
 
 ALTER TABLE ONLY gateway_release_drafts
     ADD CONSTRAINT gateway_release_drafts_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_release_governance
-    ADD CONSTRAINT gateway_release_governance_pkey PRIMARY KEY (workspace_id, project_id);
+    ADD CONSTRAINT gateway_release_governance_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY gateway_release_governance
+    ADD CONSTRAINT gateway_release_governance_scope_key UNIQUE NULLS NOT DISTINCT (workspace_id, project_id);
 
 ALTER TABLE ONLY gateway_release_reviews
     ADD CONSTRAINT gateway_release_reviews_pkey PRIMARY KEY (draft_id, draft_version, preflight_id, rejected);
 
 ALTER TABLE ONLY gateway_release_revisions
-    ADD CONSTRAINT gateway_release_revisions_pkey PRIMARY KEY (project_id, workspace_id, agent_id, revision);
+    ADD CONSTRAINT gateway_release_revisions_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY gateway_release_revisions
+    ADD CONSTRAINT gateway_release_revisions_scope_agent_revision_key UNIQUE NULLS NOT DISTINCT (workspace_id, project_id, agent_id, revision);
 
 ALTER TABLE ONLY gateway_workbench_rehearsal_runs
     ADD CONSTRAINT gateway_workbench_rehearsal_r_workspace_id_project_id_reque_key UNIQUE (workspace_id, project_id, requested_by, idempotency_key);
@@ -2007,7 +2016,7 @@ ALTER TABLE ONLY gateway_workbench_rehearsal_runs
     ADD CONSTRAINT gateway_workbench_rehearsal_runs_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_project_agents
-    ADD CONSTRAINT gateway_project_agents_pkey PRIMARY KEY (project_id, workspace_id, agent_id);
+    ADD CONSTRAINT gateway_project_agents_pkey PRIMARY KEY (workspace_id, project_id, agent_id);
 
 CREATE INDEX gateway_company_agents_resources ON gateway_company_agents USING gin (agent_resources jsonb_path_ops) WHERE ((agent_resources IS NOT NULL) AND (deleted_at IS NULL));
 
@@ -2023,7 +2032,7 @@ CREATE INDEX gateway_evaluation_runs_queue ON gateway_evaluation_runs USING btre
 
 CREATE INDEX gateway_evaluation_suites_expiring ON gateway_evaluation_suites USING btree (expires_at) WHERE ((cases_ciphertext IS NOT NULL) AND (expires_at IS NOT NULL));
 
-CREATE INDEX gateway_release_draft_order ON gateway_release_drafts USING btree (project_id, workspace_id, agent_id, updated_at DESC, id DESC);
+CREATE INDEX gateway_release_draft_order ON gateway_release_drafts USING btree (workspace_id, project_id, agent_id, updated_at DESC, id DESC);
 
 CREATE INDEX gateway_workbench_rehearsal_history ON gateway_workbench_rehearsal_runs USING btree (workspace_id, project_id, created_at DESC, id DESC);
 
@@ -2044,14 +2053,14 @@ CREATE FUNCTION gateway_link_catalog_revision() RETURNS trigger
     SET search_path TO '$user', 'public'
     AS $$
 BEGIN
-    IF NEW.project_id = '' THEN
-        INSERT INTO gateway_release_catalog_scopes (project_id, workspace_id, agent_id, revision)
-            SELECT s.project_id, s.workspace_id, NEW.agent_id, NEW.revision
+    IF NEW.workspace_id IS NULL THEN
+        INSERT INTO gateway_release_catalog_scopes (workspace_id, project_id, agent_id, revision)
+            SELECT s.workspace_id, s.project_id, NEW.agent_id, NEW.revision
             FROM gateway_project_agents s WHERE s.agent_id = NEW.agent_id ON CONFLICT DO NOTHING;
     ELSIF NEW.settings IS NOT NULL THEN
-        INSERT INTO gateway_release_catalog_scopes (project_id, workspace_id, agent_id, revision)
-            SELECT NEW.project_id, NEW.workspace_id, NEW.agent_id, r.revision
-            FROM gateway_release_revisions r WHERE r.project_id = '' AND r.workspace_id = '' AND r.agent_id = NEW.agent_id
+        INSERT INTO gateway_release_catalog_scopes (workspace_id, project_id, agent_id, revision)
+            SELECT NEW.workspace_id, NEW.project_id, NEW.agent_id, r.revision
+            FROM gateway_release_revisions r WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id = NEW.agent_id
             ORDER BY r.revision DESC LIMIT 1 ON CONFLICT DO NOTHING;
     END IF;
     RETURN NULL;
@@ -2067,7 +2076,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION gateway_preserve_legacy_agent_lifecycle() RETURNS trigger
+CREATE FUNCTION gateway_preserve_direct_write_agent_lifecycle() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO '$user', 'public'
     AS $$
@@ -2076,7 +2085,7 @@ DECLARE
 BEGIN
     SELECT r.settings->'lifecycle' INTO lifecycle
     FROM gateway_release_revisions r
-    WHERE r.project_id = '' AND r.workspace_id = '' AND r.agent_id = NEW.agent_id
+    WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id = NEW.agent_id
         AND r.revision = NEW.revision - 1;
 
     IF lifecycle IS NOT NULL THEN
@@ -2115,13 +2124,15 @@ CREATE FUNCTION gateway_release_assignment_settings(s gateway_project_agents) RE
             ELSE jsonb_build_object('agent_resource_delegation', s.agent_resource_delegation) END
 $$;
 
-CREATE FUNCTION gateway_release_enforced(target_project text, target_agent text) RETURNS boolean
+CREATE FUNCTION gateway_release_enforced(target_workspace text, target_project text, target_agent text) RETURNS boolean
     LANGUAGE sql STABLE
     SET search_path TO '$user', 'public'
     AS $$
     SELECT EXISTS (SELECT 1 FROM gateway_release_governance g WHERE g.enabled AND (
-        g.project_id = '' OR g.project_id = target_project OR (target_project = '' AND EXISTS (
-            SELECT 1 FROM gateway_project_agents s WHERE s.agent_id = target_agent AND s.project_id = g.project_id
+        (g.workspace_id IS NULL AND g.project_id IS NULL)
+        OR (g.workspace_id = target_workspace AND g.project_id = target_project)
+        OR (target_workspace IS NULL AND target_project IS NULL AND EXISTS (
+            SELECT 1 FROM gateway_project_agents s WHERE s.agent_id = target_agent AND s.workspace_id = g.workspace_id AND s.project_id = g.project_id
         ))
     ))
 $$;
@@ -2131,8 +2142,8 @@ CREATE FUNCTION gateway_track_release() RETURNS trigger
     SET search_path TO '$user', 'public'
     AS $$
 DECLARE
-    target_project text := '';
-    target_workspace text := '';
+    target_workspace text;
+    target_project text;
     target_agent text;
     before_settings jsonb;
     after_settings jsonb;
@@ -2146,38 +2157,38 @@ BEGIN
         IF TG_OP <> 'DELETE' THEN after_settings := gateway_release_agent_settings(NEW); END IF;
     ELSE
         IF TG_OP = 'DELETE' THEN
-            target_project := OLD.project_id;
             target_workspace := OLD.workspace_id;
+            target_project := OLD.project_id;
             target_agent := OLD.agent_id;
         ELSE
-            target_project := NEW.project_id;
             target_workspace := NEW.workspace_id;
+            target_project := NEW.project_id;
             target_agent := NEW.agent_id;
         END IF;
         IF TG_OP <> 'INSERT' THEN before_settings := gateway_release_assignment_settings(OLD); END IF;
         IF TG_OP <> 'DELETE' THEN after_settings := gateway_release_assignment_settings(NEW); END IF;
     END IF;
 
-    IF release_target = jsonb_build_array(target_project, target_workspace, target_agent) THEN
+    IF release_target = jsonb_build_array(COALESCE(target_workspace, ''), COALESCE(target_project, ''), target_agent) THEN
         RETURN NULL;
     END IF;
-    catalog_side_effect := target_project <> '' AND COALESCE(release_target = jsonb_build_array('', '', target_agent), false);
-    IF NOT catalog_side_effect AND gateway_release_enforced(target_project, target_agent) THEN
+    catalog_side_effect := target_workspace IS NOT NULL AND COALESCE(release_target = jsonb_build_array('', '', target_agent), false);
+    IF NOT catalog_side_effect AND gateway_release_enforced(target_workspace, target_project, target_agent) THEN
         RAISE EXCEPTION 'Release governance requires a draft' USING ERRCODE = 'check_violation';
     END IF;
     IF before_settings IS DISTINCT FROM after_settings THEN
         INSERT INTO gateway_release_revisions
-            (project_id, workspace_id, agent_id, revision, published_at, published_by, change_reason_code, settings)
-        SELECT target_project, target_workspace, target_agent, COALESCE(max(r.revision), 0) + 1, clock_timestamp(), publisher,
-            CASE WHEN catalog_side_effect THEN 'catalog_release' ELSE 'legacy_write' END, after_settings
-        FROM gateway_release_revisions r WHERE r.project_id = target_project
-            AND r.workspace_id = target_workspace AND r.agent_id = target_agent;
+            (workspace_id, project_id, agent_id, revision, published_at, published_by, change_reason_code, settings)
+        SELECT target_workspace, target_project, target_agent, COALESCE(max(r.revision), 0) + 1, clock_timestamp(), publisher,
+            CASE WHEN catalog_side_effect THEN 'catalog_release' ELSE 'direct_write' END, after_settings
+        FROM gateway_release_revisions r WHERE r.workspace_id IS NOT DISTINCT FROM target_workspace
+            AND r.project_id IS NOT DISTINCT FROM target_project AND r.agent_id = target_agent;
     END IF;
     RETURN NULL;
 END;
 $$;
 
-CREATE FUNCTION gateway_version_legacy_submission() RETURNS trigger
+CREATE FUNCTION gateway_version_direct_write_submission() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO '$user', 'public'
     AS $$
@@ -2185,11 +2196,11 @@ DECLARE
     catalog_revision bigint;
     assignment_revision bigint;
 BEGIN
-    SELECT max(r.revision) FILTER (WHERE r.project_id = ''), max(r.revision) FILTER (WHERE r.project_id <> '')
+    SELECT max(r.revision) FILTER (WHERE r.workspace_id IS NULL), max(r.revision) FILTER (WHERE r.workspace_id IS NOT NULL)
     INTO catalog_revision, assignment_revision
     FROM gateway_release_revisions r
-    WHERE r.agent_id = NEW.agent_id AND ((r.project_id = '' AND r.workspace_id = '')
-        OR (r.project_id = NEW.project_id AND r.workspace_id = NEW.workspace_id));
+    WHERE r.agent_id = NEW.agent_id AND ((r.workspace_id IS NULL AND r.project_id IS NULL)
+        OR (r.workspace_id = NEW.workspace_id AND r.project_id = NEW.project_id));
     IF catalog_revision IS NOT NULL AND assignment_revision IS NOT NULL THEN
         NEW.agent_snapshot := NEW.agent_snapshot || jsonb_build_object(
             'agent_revision', catalog_revision, 'assignment_revision', assignment_revision, 'policy_version', NEW.policy_version);
@@ -3122,7 +3133,7 @@ ALTER TABLE ONLY gateway_workflow_steps
 
 CREATE TRIGGER gateway_external_attempt_cost_key BEFORE INSERT ON gateway_attempts FOR EACH ROW WHEN ((new.model_route = 'external'::text)) EXECUTE FUNCTION gateway_capture_task_cost_key();
 
-CREATE TRIGGER gateway_legacy_submission_revision BEFORE INSERT ON gateway_tasks FOR EACH ROW WHEN (((new.agent_snapshot IS NOT NULL) AND (NOT (new.agent_snapshot ? 'agent_revision'::text)))) EXECUTE FUNCTION gateway_version_legacy_submission();
+CREATE TRIGGER gateway_direct_write_submission_revision BEFORE INSERT ON gateway_tasks FOR EACH ROW WHEN (((new.agent_snapshot IS NOT NULL) AND (NOT (new.agent_snapshot ? 'agent_revision'::text)))) EXECUTE FUNCTION gateway_version_direct_write_submission();
 
 CREATE TRIGGER gateway_task_agent_resource_index AFTER INSERT ON gateway_tasks FOR EACH ROW WHEN ((new.agent_snapshot IS NOT NULL)) EXECUTE FUNCTION gateway_index_task_agent_resources();
 
@@ -3216,8 +3227,23 @@ ALTER TABLE ONLY gateway_evaluation_suites
 ALTER TABLE ONLY gateway_evaluation_suites
     ADD CONSTRAINT gateway_evaluation_suites_project_id_workspace_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
+ALTER TABLE ONLY gateway_release_catalog_scopes
+    ADD CONSTRAINT gateway_release_catalog_scopes_agent_id_fkey FOREIGN KEY (agent_id) REFERENCES gateway_company_agents(id);
+
+ALTER TABLE ONLY gateway_release_catalog_scopes
+    ADD CONSTRAINT gateway_release_catalog_scopes_workspace_id_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+
+ALTER TABLE ONLY gateway_release_drafts
+    ADD CONSTRAINT gateway_release_drafts_workspace_id_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+
+ALTER TABLE ONLY gateway_release_governance
+    ADD CONSTRAINT gateway_release_governance_workspace_id_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+
 ALTER TABLE ONLY gateway_release_reviews
     ADD CONSTRAINT gateway_release_reviews_draft_id_fkey FOREIGN KEY (draft_id) REFERENCES gateway_release_drafts(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_release_revisions
+    ADD CONSTRAINT gateway_release_revisions_workspace_id_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
 ALTER TABLE ONLY gateway_workbench_rehearsal_round_robin
     ADD CONSTRAINT gateway_workbench_rehearsal_round__workspace_id_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
@@ -3235,18 +3261,18 @@ CREATE TRIGGER gateway_company_agent_release AFTER INSERT OR DELETE OR UPDATE ON
 
 CREATE TRIGGER gateway_release_link_catalog AFTER INSERT ON gateway_release_revisions FOR EACH ROW EXECUTE FUNCTION gateway_link_catalog_revision();
 
-CREATE TRIGGER gateway_release_preserve_legacy_agent_lifecycle BEFORE INSERT ON gateway_release_revisions FOR EACH ROW WHEN (((new.project_id = ''::text) AND (new.draft_id = ''::text))) EXECUTE FUNCTION gateway_preserve_legacy_agent_lifecycle();
+CREATE TRIGGER gateway_release_preserve_direct_write_agent_lifecycle BEFORE INSERT ON gateway_release_revisions FOR EACH ROW WHEN (((new.workspace_id IS NULL) AND (new.project_id IS NULL) AND (new.draft_id = ''::text))) EXECUTE FUNCTION gateway_preserve_direct_write_agent_lifecycle();
 
-CREATE TRIGGER gateway_workspace_agent_release AFTER INSERT OR DELETE OR UPDATE ON gateway_project_agents FOR EACH ROW EXECUTE FUNCTION gateway_track_release();
+CREATE TRIGGER gateway_project_agent_release AFTER INSERT OR DELETE OR UPDATE ON gateway_project_agents FOR EACH ROW EXECUTE FUNCTION gateway_track_release();
 
 CREATE VIEW gateway_workbench_live_resource_settings AS
  WITH current_publications AS (
-         SELECT DISTINCT ON (gateway_release_revisions.project_id, gateway_release_revisions.workspace_id) gateway_release_revisions.project_id,
+         SELECT DISTINCT ON (gateway_release_revisions.workspace_id, gateway_release_revisions.project_id) gateway_release_revisions.project_id,
             gateway_release_revisions.workspace_id,
             gateway_release_revisions.settings
            FROM gateway_release_revisions
           WHERE (gateway_release_revisions.agent_id = '@workbench-publication'::text)
-          ORDER BY gateway_release_revisions.project_id, gateway_release_revisions.workspace_id, gateway_release_revisions.revision DESC
+          ORDER BY gateway_release_revisions.workspace_id, gateway_release_revisions.project_id, gateway_release_revisions.revision DESC
         ), candidates AS (
          SELECT current_publications.project_id,
             current_publications.workspace_id,
@@ -3271,7 +3297,7 @@ CREATE VIEW gateway_workbench_live_resource_settings AS
 UNION ALL
  SELECT r.settings
    FROM (agents a
-     JOIN gateway_release_revisions r ON (((r.agent_id = a.agent_id) AND (((r.project_id = ''::text) AND (r.workspace_id = ''::text) AND (r.revision = ((a.value ->> 'company_revision'::text))::bigint)) OR ((r.project_id = a.project_id) AND (r.workspace_id = a.workspace_id) AND (r.revision = ((a.value ->> 'assignment_revision'::text))::bigint))))));
+     JOIN gateway_release_revisions r ON (((r.agent_id = a.agent_id) AND (((r.workspace_id IS NULL) AND (r.project_id IS NULL) AND (r.revision = ((a.value ->> 'company_revision'::text))::bigint)) OR ((r.workspace_id = a.workspace_id) AND (r.project_id = a.project_id) AND (r.revision = ((a.value ->> 'assignment_revision'::text))::bigint))))));
 
 CREATE VIEW gateway_workbench_publications AS
  SELECT workspace_id,

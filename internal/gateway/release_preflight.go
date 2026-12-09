@@ -451,20 +451,20 @@ func (op *operation) releaseResourceDependencies(before, after releaseSettings, 
 }
 
 func (op *operation) releaseWorkspaces(target ReleaseTarget) ([]releaseWorkspaceDependency, error) {
-	query := `SELECT w.project_id,w.id,w.enabled,w.release_version,p.policy_version,COALESCE(g.version,0),
+	query := `SELECT p.id,p.workspace_id,p.status='active' AND w.status='active',p.release_version,p.policy_version,COALESCE(g.version,0),
 			COALESCE((SELECT max(revision) FROM gateway_release_revisions r
-				WHERE r.project_id=w.project_id AND r.workspace_id=w.id AND r.agent_id=$1),0),s.agent_resources
-		FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
-		LEFT JOIN gateway_release_governance g ON g.project_id=w.project_id`
+				WHERE r.workspace_id=p.workspace_id AND r.project_id=p.id AND r.agent_id=$1),0),s.agent_resources
+		FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
+		LEFT JOIN gateway_release_governance g ON g.workspace_id=p.workspace_id AND g.project_id=p.id`
 	args := []any{target.AgentID}
 	if target.ProjectID == "" {
-		query += ` JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1`
+		query += ` JOIN gateway_project_agents s ON s.workspace_id=p.workspace_id AND s.project_id=p.id AND s.agent_id=$1`
 	} else {
-		query += ` LEFT JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1
-			WHERE w.project_id=$2 AND w.id=$3`
-		args = append(args, target.ProjectID, target.WorkspaceID)
+		query += ` LEFT JOIN gateway_project_agents s ON s.workspace_id=p.workspace_id AND s.project_id=p.id AND s.agent_id=$1
+			WHERE p.workspace_id=$2 AND p.id=$3`
+		args = append(args, target.WorkspaceID, target.ProjectID)
 	}
-	rows, err := op.rows(query+" ORDER BY w.project_id,w.id", args...)
+	rows, err := op.rows(query+" ORDER BY p.workspace_id,p.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -489,7 +489,7 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 		out.ReasonCode = "agent_disabled"
 	case !w.Enabled:
 		out.ReasonCode = "workspace_disabled"
-	case !slices.Contains(p.Policy.WorkspaceIDs, w.WorkspaceID) || !agent.allowedBy(p.Policy):
+	case !agent.allowedBy(p.Policy):
 		out.ReasonCode = "policy_denied"
 	case agent.ModelID != "" && !model.readyOn(agent.ModelRoute):
 		out.ReasonCode = "model_not_ready"
@@ -543,7 +543,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		}
 		out.Changes = append(out.Changes, releaseChanges(inheritedReleaseResourceRefs(before.assignment), inheritedReleaseResourceRefs(after.assignment))...)
 	}
-	if err := op.row(`SELECT COALESCE((SELECT version FROM gateway_release_governance WHERE project_id=''),0)`).
+	if err := op.row(`SELECT COALESCE((SELECT version FROM gateway_release_governance WHERE workspace_id IS NULL AND project_id IS NULL),0)`).
 		Scan(&deps.GlobalGovernanceVersion); err != nil {
 		return out, nil, err
 	}
@@ -560,7 +560,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 			if err != nil {
 				return out, nil, err
 			}
-			models, err = op.schedulingModels(p)
+			models, err = op.projectSchedulingModels(w.WorkspaceID, p)
 			if err != nil {
 				return out, nil, err
 			}

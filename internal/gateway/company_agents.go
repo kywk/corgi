@@ -193,10 +193,11 @@ func (g *Gateway) companyAgentRoutes() {
 	g.route("GET /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "", getCompanyAgent)
 	g.route("PATCH /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.update", updateCompanyAgent)
 	g.route("DELETE /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.delete", deleteCompanyAgent)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchSettingsRead+" or "+workbenchAgentWrite, "", getWorkspaceAgent)
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
-	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
-	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents", workbenchSettingsRead+" or "+workbenchAgentWrite, "", listWorkspaceAgents)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchSettingsRead+" or "+workbenchAgentWrite, "", getWorkspaceAgent)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
+	g.route("PATCH /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
+	g.route("DELETE /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
 	g.releaseRoutes()
 }
 
@@ -258,7 +259,7 @@ func (a *CompanyAgent) normalize() error {
 const companyAgentFields = `a.id,a.name,a.enabled,a.capability,a.model_id,a.model_route,a.model_requests,
 	a.tools,a.harness,a.skills,a.pricing_kind,a.price_amount_minor,a.price_currency,a.agent_resources,a.external_models,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
-		WHERE r.project_id='' AND r.workspace_id='' AND r.agent_id=a.id),0)`
+		WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id=a.id),0)`
 
 func (a *CompanyAgent) scanFields() []any {
 	return []any{&a.ID, &a.Name, &a.Enabled, &a.Capability, &a.ModelID, &a.ModelRoute, &a.ModelRequests,
@@ -347,7 +348,7 @@ func createCompanyAgent(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.AgentID = a.ID
-	if err := op.requireLegacyReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
+	if err := op.requireDirectReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
 	var err error
@@ -398,7 +399,7 @@ func updateCompanyAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.requireLegacyReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
+	if err := op.requireDirectReleaseWrite(ReleaseTarget{AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
 	before := a
@@ -438,20 +439,6 @@ func updateCompanyAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) error {
-	if a.ModelID != "" {
-		var denied bool
-		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents a
-			JOIN gateway_workspace_agents s ON s.agent_id=a.id
-			JOIN gateway_models m ON m.project_id=s.project_id AND m.id=$2 AND m.provider_id IS NOT NULL
-			WHERE a.id=$1 AND a.model_id<>$2
-			AND NOT gateway_workbench_provider_allows_legacy(s.project_id,s.workspace_id,m.provider_id,m.provider_model_id,$3))`,
-			a.ID, a.ModelID, op.now).Scan(&denied); err != nil {
-			return err
-		}
-		if denied {
-			return errPolicy
-		}
-	}
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
 		name=$2,enabled=$3,capability=$4,model_id=$5,model_route=$6,model_requests=$7,tools=$8,harness=$9,
 		skills=$10,pricing_kind=$11,price_amount_minor=$12,price_currency=$13,agent_resources=$14,external_models=COALESCE($15::text[],'{}'),deleted_at=NULL WHERE id=$1`, a.values()...); err != nil {
@@ -459,7 +446,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	}
 	if !subset(previousSkills, a.Skills) {
 		// Remove revoked selections so approving a skill again does not restore an override.
-		_, err := op.exec(`UPDATE gateway_workspace_agents s
+		_, err := op.exec(`UPDATE gateway_project_agents s
 			SET skills=ARRAY(SELECT skill FROM unnest(s.skills) AS selected(skill) WHERE skill=ANY($2))
 			WHERE s.agent_id=$1 AND NOT (s.skills <@ $2)`, a.ID, pq.Array(a.Skills))
 		return err
@@ -473,7 +460,7 @@ func deleteCompanyAgent(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	target := ReleaseTarget{AgentID: a.ID}
-	if err := op.requireLegacyReleaseWrite(target); err != nil {
+	if err := op.requireDirectReleaseWrite(target); err != nil {
 		return reply{}, err
 	}
 	revision, err := op.latestReleaseRevision(target)
@@ -494,6 +481,6 @@ func (op *operation) removeCompanyAgent(id string) error {
 	if _, err := op.exec(`UPDATE gateway_company_agents SET enabled=false,deleted_at=$2 WHERE id=$1`, id, op.now); err != nil {
 		return err
 	}
-	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE agent_id=$1`, id)
+	_, err := op.exec(`DELETE FROM gateway_project_agents WHERE agent_id=$1`, id)
 	return err
 }

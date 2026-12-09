@@ -56,8 +56,8 @@ type agentResourcePolicyConfiguredRef struct {
 
 func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (agentResourcePolicyImpactInputs, error) {
 	var input agentResourcePolicyImpactInputs
-	rows, err := op.rows(`SELECT p.id,p.policy_version,p.policy,COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
-		FROM gateway_projects p LEFT JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=p.id ORDER BY p.id`)
+	rows, err := op.rows(`SELECT p.id,p.policy_version,p.policy,'enforced'::text,1::bigint
+		FROM gateway_projects p ORDER BY p.id`)
 	if err != nil {
 		return input, err
 	}
@@ -80,16 +80,17 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 		projects[p.ID] = p
 	}
 	rows, err = op.rows(`SELECT s.project_id,s.workspace_id,s.agent_id,a.capability,a.tools,a.model_route,
-		a.enabled AND w.enabled,w.release_version,s.allow_project_customization,
+		a.enabled AND p.status='active' AND w.status='active',p.release_version,s.allow_project_customization,
 		COALESCE((SELECT max(v.revision) FROM gateway_release_revisions v WHERE
-			v.project_id='' AND v.workspace_id='' AND v.agent_id=a.id),0),
+			v.workspace_id IS NULL AND v.project_id IS NULL AND v.agent_id=a.id),0),
 		COALESCE((SELECT max(v.revision) FROM gateway_release_revisions v WHERE
-			v.project_id=s.project_id AND v.workspace_id=s.workspace_id AND v.agent_id=s.agent_id),0),
+			v.workspace_id=s.workspace_id AND v.project_id=s.project_id AND v.agent_id=s.agent_id),0),
 		a.agent_resources-'manual_skills',s.agent_resources-ARRAY['manual_harness','manual_skills'],
 		jsonb_path_query_array(a.agent_resources,'$.manual_skills[*].required_tools[*]'),
 		jsonb_path_query_array(s.agent_resources,'$.manual_skills[*].required_tools[*]')
-		FROM gateway_workspace_agents s
-		JOIN gateway_workspaces w ON w.project_id=s.project_id AND w.id=s.workspace_id
+		FROM gateway_project_agents s
+		JOIN gateway_projects p ON p.workspace_id=s.workspace_id AND p.id=s.project_id
+		JOIN gateway_workspaces w ON w.id=p.workspace_id
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		ORDER BY s.project_id,s.workspace_id,s.agent_id`)
 	if err != nil {
@@ -101,7 +102,7 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	}
 	for _, a := range assignments {
 		p := projects[a.ProjectID]
-		a.Active = a.Active && slices.Contains(p.Policy.WorkspaceIDs, a.WorkspaceID) && slices.Contains(p.Policy.Capabilities, a.Capability)
+		a.Active = a.Active && slices.Contains(p.Policy.Capabilities, a.Capability)
 		p.Assignments = append(p.Assignments, a)
 	}
 	rows, err = op.rows(`SELECT project_id,selection,selection_version,policy_revision,resource_id

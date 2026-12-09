@@ -17,7 +17,7 @@ type resourceUsagePosition struct {
 const resourceUsageTargets = `WITH targets AS (
 	SELECT ''::text AS project_id,''::text AS workspace_id,a.id AS agent_id,a.agent_resources,
 		(SELECT max(r.revision) FROM gateway_release_revisions r
-		 WHERE r.project_id='' AND r.workspace_id='' AND r.agent_id=a.id) AS target_revision
+		 WHERE r.workspace_id IS NULL AND r.project_id IS NULL AND r.agent_id=a.id) AS target_revision
 	FROM gateway_company_agents a
 	WHERE a.deleted_at IS NULL AND
 		(a.agent_resources @> jsonb_build_object('harness_refs',$3::jsonb) OR
@@ -28,8 +28,8 @@ const resourceUsageTargets = `WITH targets AS (
 	UNION ALL
 	SELECT a.project_id,a.workspace_id,a.agent_id,a.agent_resources,
 		(SELECT max(r.revision) FROM gateway_release_revisions r
-		 WHERE r.project_id=a.project_id AND r.workspace_id=a.workspace_id AND r.agent_id=a.agent_id)
-	FROM gateway_workspace_agents a
+		 WHERE r.workspace_id=a.workspace_id AND r.project_id=a.project_id AND r.agent_id=a.agent_id)
+	FROM gateway_project_agents a
 	WHERE (a.agent_resources @> jsonb_build_object('harness_refs',$3::jsonb) OR
 		a.agent_resources @> jsonb_build_object('platform_skill_refs',$3::jsonb) OR
 		a.agent_resources @> jsonb_build_object('project_skill_refs',$3::jsonb))

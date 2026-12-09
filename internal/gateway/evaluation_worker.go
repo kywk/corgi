@@ -314,23 +314,28 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var model string
+		var providerID, model string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT m.endpoint,m.model,m.credential FROM gateway_models m
-			JOIN gateway_projects p ON p.id=m.project_id
-			JOIN gateway_workspaces w ON w.project_id=p.id
-			WHERE m.project_id=$1 AND w.id=$2 AND w.enabled AND p.policy_version=$3 AND m.id=$4 AND m.version=$5
-				AND m.enabled AND 'gateway'=ANY(m.routes) AND m.credential IS NOT NULL`,
-			t.ProjectID, t.WorkspaceID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion).
-			Scan(&dispatch.endpoint, &model, &encrypted)
+		err := op.row(`SELECT wp.id,wp.endpoint,e.model_id,wp.credential FROM gateway_workbench_eligible_models e
+			JOIN gateway_workbench_providers wp ON wp.id=e.provider_id
+			JOIN gateway_projects gp ON gp.workspace_id=$1 AND gp.id=$2
+			JOIN gateway_workspaces w ON w.id=gp.workspace_id
+			WHERE e.workspace_id=$1 AND e.model_id=$4
+				AND (e.available_until IS NULL OR e.available_until>$6)
+				AND wp.kind='openai_compatible' AND wp.credential IS NOT NULL AND wp.version=$5
+				AND gp.status='active' AND w.status='active' AND gp.policy_version=$3
+			ORDER BY wp.id LIMIT 1`,
+			t.WorkspaceID, t.ProjectID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion, op.now).
+			Scan(&providerID, &dispatch.endpoint, &model, &encrypted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
 		if err != nil {
 			return err
 		}
-		credential, err := g.openCredential(t.ProjectID, job.binding.ModelID, encrypted)
+		dispatch.endpoint = strings.TrimRight(dispatch.endpoint, "/") + "/chat/completions"
+		credential, err := g.openCredential(providerCredentialScope, providerID, encrypted)
 		if err != nil {
 			return err
 		}
