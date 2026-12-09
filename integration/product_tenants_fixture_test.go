@@ -29,6 +29,8 @@ type ptFixture struct {
 		Skill   string `json:"skill_id"`
 	} `json:"upgrade"`
 	Tenants []ptTenantConfig `json:"tenants"`
+
+	preLineageKeys bool
 }
 
 type ptTenantConfig struct {
@@ -128,7 +130,11 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 	}](t, admin.want(t, 201, "POST", p.projectPath()+"/keys", object{
 		"name": "pt-fixture-consumer", "workspace_ids": []string{f.Workspace},
 	}))
-	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID != issued.Key.ID ||
+	wantLineage := issued.Key.ID
+	if f.preLineageKeys {
+		wantLineage = ""
+	}
+	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID != wantLineage ||
 		issued.Key.ProjectID != p.Project || issued.Key.Purpose != "consumer" ||
 		!slices.Equal(issued.Key.WorkspaceIDs, []string{f.Workspace}) {
 		t.Fatal("issued consumer key has the wrong Project or Workspace scope")

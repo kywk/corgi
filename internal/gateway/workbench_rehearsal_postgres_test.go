@@ -7,10 +7,13 @@ import (
 	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	base := newPostgresFixture(t)
+	// Keep background maintenance out of the production-state snapshot comparison.
+	base.config.HeartbeatInterval, base.config.LeaseTTL = time.Hour, 3*time.Hour
 	legacy := Scope{ProjectID: "pw09-legacy", WorkspaceID: "lab"}
 	otherLegacy := Scope{ProjectID: "pw09-legacy", WorkspaceID: "other-lab"}
 	production := Scope{ProjectID: "pw09-legacy", WorkspaceID: "production"}

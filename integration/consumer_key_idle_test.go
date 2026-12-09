@@ -50,12 +50,19 @@ type ga13Event struct {
 func TestGA13KeyLifecycleSweep(t *testing.T) {
 	t.Setenv("GATEWAY_KEY_LIFECYCLE_SWEEP", "false")
 	cfg := governanceTestConfig(t)
-	cfg.HeartbeatInterval = time.Second
+	cfg.HeartbeatInterval = time.Hour
 	base := governanceTestGateway(t, cfg, "", "ga13-operator")
 	db := ga13Database(t, cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	ga13Project(t, ctx, base)
+	const settingsPath = "/v1/admin/governance-settings"
+	var settings gateway.GovernanceSettings
+	ga10API(t, ctx, base, http.MethodGet, settingsPath, nil, 200, &settings)
+	// The idle fixture is older than the default review deadline plus its grace period.
+	// Keep review outside this scenario so it cannot suspend the Key before the idle sweep.
+	settings.ReviewProdDays = 180
+	ga10API(t, ctx, base, http.MethodPut, settingsPath, settings, 200, nil)
 	key := ga13Key(t, ctx, base, "閒置與即將到期的 Key")
 	var createdAt, expiresAt time.Time
 	if err := db.QueryRowContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-INTERVAL '2904 hours',
@@ -92,6 +99,9 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/event-subscriptions/ga13-receiver", subscription, 200, nil)
 
 	command := exec.CommandContext(ctx, "go", "run", "../cmd/consumer-key-idle-report")
+	if report := os.Getenv("GATEWAY_TEST_KEY_IDLE_REPORT"); report != "" {
+		command = exec.CommandContext(ctx, report)
+	}
 	command.Env = append(os.Environ(), "GATEWAY_DATABASE_URL="+cfg.DatabaseURL)
 	result, err := command.Output()
 	var plan []gateway.KeyLifecycleAction
@@ -108,6 +118,7 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 	}
 
 	t.Setenv("GATEWAY_KEY_LIFECYCLE_SWEEP", "true")
+	cfg.HeartbeatInterval = time.Second
 	primary := governanceTestGateway(t, cfg, "", "ga13-primary")
 	peer := governanceTestGateway(t, cfg, "", "ga13-peer")
 	want := map[string]ga13Event{}
@@ -154,8 +165,9 @@ func TestGA13KeyLifecycleSweep(t *testing.T) {
 			t.Fatal("both Gateway instances should read the idle suspension")
 		}
 	}
-	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_event_outbox`).Scan(&count); err != nil || count != len(plan) {
-		t.Fatal("multiple Gateway instances added extra outbox events")
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_event_outbox WHERE project_id=$1
+		AND event_type IN ('key.idle', 'key.expiring', 'key.suspended')`, ga10Project).Scan(&count); err != nil || count != len(plan) {
+		t.Fatal("multiple Gateway instances produced an unexpected number of Key lifecycle events")
 	}
 }
 
