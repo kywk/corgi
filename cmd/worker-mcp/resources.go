@@ -36,17 +36,8 @@ func parseResourceOffer(raw json.RawMessage) (*agentresources.Capabilities, bool
 		string(fields["package_hosts"]) == "null" || len(offer.PackageHosts) > 32 {
 		return nil, false
 	}
-	switch {
-	case slices.Equal(offer.ManifestVersions, []int{agentresources.Version}):
-		if fields["runtime_capabilities"] != nil {
-			return nil, false
-		}
-	case slices.Equal(offer.ManifestVersions, []int{agentresources.PolicyVersion}),
-		slices.Equal(offer.ManifestVersions, []int{agentresources.Version, agentresources.PolicyVersion}):
-		if !slices.Contains(offer.RuntimeCapabilities, agentresources.LayeredLoad) || !validRuntimeOffer(offer.RuntimeCapabilities) {
-			return nil, false
-		}
-	default:
+	if !slices.Equal(offer.ManifestVersions, []int{agentresources.PolicyVersion}) ||
+		!slices.Contains(offer.RuntimeCapabilities, agentresources.LayeredLoad) || !validRuntimeOffer(offer.RuntimeCapabilities) {
 		return nil, false
 	}
 	hosts := make(map[string]bool, len(offer.PackageHosts))
@@ -78,43 +69,7 @@ func sameResourceOffer(a, b *agentresources.Capabilities) bool {
 		slices.Equal(a.ManifestVersions, b.ManifestVersions) && slices.Equal(a.RuntimeCapabilities, b.RuntimeCapabilities)
 }
 
-func (b *bridge) negotiateResources(ctx context.Context, requested *agentresources.Capabilities) (*agentresources.Capabilities, fault) {
-	resourceProtocol, policyProtocol := b.resourceProtocol, b.policyProtocol
-	offer := b.resourceCapabilityOffer(ctx, requested)
-	if code := b.pulseWithResources(ctx, offer); code != "" {
-		return nil, code
-	}
-	if requested != nil && (b.resourceProtocol && !resourceProtocol || b.policyProtocol && !policyProtocol) {
-		offer = b.resourceCapabilityOffer(ctx, requested)
-		if code := b.pulseWithResources(ctx, offer); code != "" {
-			return nil, code
-		}
-	}
-	return runtime.IntersectResourceCapabilities(b.protocolResourceOffer(offer), b.gatewayResourceCapabilities), ""
-}
-
-func legacyResourceOffer(offer *agentresources.Capabilities) *agentresources.Capabilities {
-	if offer == nil || !slices.Contains(offer.ManifestVersions, agentresources.Version) {
-		return nil
-	}
-	legacy := *offer
-	legacy.ManifestVersions = []int{agentresources.Version}
-	legacy.RuntimeCapabilities = nil
-	return &legacy
-}
-
-func (b *bridge) protocolResourceOffer(offer *agentresources.Capabilities) *agentresources.Capabilities {
-	if !b.resourceProtocol {
-		return nil
-	}
-	if !b.policyProtocol {
-		return legacyResourceOffer(offer)
-	}
-	return offer
-}
-
-func (b *bridge) resourceCapabilityOffer(ctx context.Context, requested *agentresources.Capabilities) *agentresources.Capabilities {
-	requested = b.protocolResourceOffer(requested)
+func (cfg config) resourceOffer(ctx context.Context, requested *agentresources.Capabilities) *agentresources.Capabilities {
 	if requested == nil {
 		return nil
 	}
@@ -129,7 +84,7 @@ func (b *bridge) resourceCapabilityOffer(ctx context.Context, requested *agentre
 		}
 	}
 	readyHosts := make(map[string]bool, len(requested.PackageHosts))
-	for _, p := range b.cfg.PackageInstallations {
+	for _, p := range cfg.PackageInstallations {
 		if !slices.Contains(requested.PackageHosts, p.HostType) {
 			continue
 		}
@@ -147,7 +102,7 @@ func (b *bridge) resourceCapabilityOffer(ctx context.Context, requested *agentre
 }
 
 func (b *bridge) effectiveResources() *agentresources.Capabilities {
-	return runtime.IntersectResourceCapabilities(b.protocolResourceOffer(b.resourceCapabilities), b.gatewayResourceCapabilities)
+	return runtime.IntersectResourceCapabilities(b.resourceCapabilities, b.gatewayResourceCapabilities)
 }
 
 func (a assignment) hasPackages() bool {
@@ -157,56 +112,33 @@ func (a assignment) hasPackages() bool {
 }
 
 func (a assignment) resourceEntries() []agentresources.Entry {
-	if a.PolicyResources != nil {
-		var entries []agentresources.Entry
-		for _, layer := range a.PolicyResources.InstructionLayers {
-			for _, entry := range layer.Entries {
-				entries = append(entries, entry.Entry)
-			}
+	if a.PolicyResources == nil {
+		return nil
+	}
+	var entries []agentresources.Entry
+	for _, layer := range a.PolicyResources.InstructionLayers {
+		for _, entry := range layer.Entries {
+			entries = append(entries, entry.Entry)
 		}
-		return entries
 	}
-	if a.AgentResources != nil {
-		return a.AgentResources.Entries
-	}
-	return nil
+	return entries
 }
 
 func (a assignment) resourcesSupported(caps *agentresources.Capabilities) bool {
-	if a.PolicyResources != nil {
-		return caps.SupportsPolicy(a.ProjectID, a.PolicyResources)
-	}
-	return caps.Supports(a.ProjectID, a.AgentResources)
+	return caps.SupportsPolicy(a.ProjectID, a.PolicyResources)
 }
 
 func (a assignment) resourceLoadError(capabilities *agentresources.Capabilities) string {
-	if a.PolicyResources != nil {
-		if code := a.PolicyResourceLoadError(capabilities); code != "" {
-			return code
-		}
-		return a.packageLoadError(a.PolicyResources.AttachmentsSizeBytes)
-	}
-	if !a.hasPackages() {
-		return a.Assignment.AgentResourceLoadError(capabilities)
-	}
-	m := a.AgentResources
-	if m.ManifestVersion != agentresources.Version || m.ResolverVersion != agentresources.Version ||
-		slices.ContainsFunc(m.Entries, func(e agentresources.Entry) bool { return e.ContentFormat != agentresources.TextFormat }) {
+	if a.AgentResources != nil {
 		return "unsupported_format"
 	}
-	if !m.VerifyText() {
-		return "digest_mismatch"
+	if a.PolicyResources == nil {
+		return ""
 	}
-	if code := a.packageLoadError(m.AttachmentsSizeBytes); code != "" {
+	if code := a.PolicyResourceLoadError(capabilities); code != "" {
 		return code
 	}
-	if capabilities == nil || m.ResolvedTextSizeBytes > capabilities.MaxResolvedTextBytes {
-		return "unsupported_format"
-	}
-	if !a.resourcesSupported(capabilities) {
-		return "package_not_ready"
-	}
-	return ""
+	return a.packageLoadError(a.PolicyResources.AttachmentsSizeBytes)
 }
 
 func (a assignment) packageLoadError(attachmentsSize int) string {
@@ -240,35 +172,24 @@ func (a assignment) packageLoadError(attachmentsSize int) string {
 }
 
 func (b *bridge) resourceReadyFault() fault {
-	if !b.assignment.HasAgentResources() || b.resourceReceipt != nil && b.resourceReceipt.Status == "loaded" {
+	if b.assignment.PolicyResources == nil || b.resourceReceipt != nil && b.resourceReceipt.Status == "loaded" {
 		return ""
 	}
-	if b.assignment.PolicyResources != nil {
-		return resourcePolicyLoadRequired
-	}
-	return invalidState
+	return resourcePolicyLoadRequired
 }
 
 func parseLoadEvent(args map[string]json.RawMessage) (agentresources.LoadEvent, bool) {
 	id, _ := stringField(args["event_id"])
 	digest, _ := stringField(args["manifest_sha256"])
+	policy, _ := stringField(args["policy_snapshot_digest"])
 	status, _ := stringField(args["status"])
 	code, _ := stringField(args["error_code"])
-	event := agentresources.LoadEvent{EventID: id, ManifestSHA256: digest, Status: status, ErrorCode: code}
-	fieldCount := len(args)
-	if raw, exists := args["policy_snapshot_digest"]; exists {
-		policyDigest, _ := stringField(raw)
-		if !sha256Digest.MatchString(policyDigest) {
-			return event, false
-		}
-		event.PolicySnapshotDigest = policyDigest
-		fieldCount--
-	}
-	if !identifier.MatchString(id) || !sha256Digest.MatchString(digest) {
+	event := agentresources.LoadEvent{EventID: id, ManifestSHA256: digest, PolicySnapshotDigest: policy, Status: status, ErrorCode: code}
+	if !identifier.MatchString(id) || !sha256Digest.MatchString(digest) || !sha256Digest.MatchString(policy) {
 		return event, false
 	}
-	return event, (status == "loaded" && fieldCount == 4 && args["error_code"] == nil) ||
-		(status == "failed" && fieldCount == 5 && slices.Contains(loadErrorCodes, code))
+	return event, (status == "loaded" && len(args) == 5 && args["error_code"] == nil) ||
+		(status == "failed" && len(args) == 6 && slices.Contains(loadErrorCodes, code))
 }
 
 func (b *bridge) resourcesLoaded(ctx context.Context, attemptID string, event agentresources.LoadEvent) (any, fault) {
@@ -286,13 +207,10 @@ func (b *bridge) resourcesLoaded(ctx context.Context, attemptID string, event ag
 	if !b.active() {
 		return nil, b.inactiveFault()
 	}
-	if !b.assignment.HasAgentResources() {
+	if b.assignment.PolicyResources == nil {
 		return nil, invalidState
 	}
 	manifest, policy := b.assignment.AgentResourceDigests()
-	if (event.PolicySnapshotDigest == "") != (policy == "") {
-		return nil, invalidRequest
-	}
 	if event.ManifestSHA256 != manifest || event.PolicySnapshotDigest != policy {
 		return nil, resourceDigestMismatch
 	}
@@ -325,7 +243,7 @@ func (b *bridge) rejectResources(ctx context.Context) fault {
 	if !b.done() {
 		if b.state.Finish == nil && b.active() {
 			manifest, policy := b.assignment.AgentResourceDigests()
-			if sha256Digest.MatchString(manifest) && (b.assignment.PolicyResources == nil || sha256Digest.MatchString(policy)) {
+			if sha256Digest.MatchString(manifest) && sha256Digest.MatchString(policy) {
 				b.resourceReportAttempts++
 				_, code := b.reportResources(ctx, agentresources.LoadEvent{
 					EventID: "resources-load", ManifestSHA256: manifest, PolicySnapshotDigest: policy,
