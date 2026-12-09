@@ -3,14 +3,15 @@ import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agen
 import type { AdminClient, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project, Workspace } from './api';
 import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
+import { canReadGovernanceSettings } from './governance-settings';
 import { KeyCostAlertDialog } from './key-cost-alerts';
+import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLifecycleFilter } from './key-lifecycle';
 import { keyRequestsHref } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
 const environments = { prod: '正式環境', non_prod: '非正式環境' } satisfies Record<KeyEnvironment, string>;
 const keyStatuses = { active: '有效', suspended: '已暫停', expired: '已過期', revoked: '已撤銷' } as const;
-const millisecondsPerDay = 24 * 60 * 60 * 1000;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
 export function ProjectKeys({ client, project, platformAdmin, workspaceId, session, canWriteBudget = true, canApproveKey }: {
@@ -25,6 +26,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const [issuing, setIssuing] = useState(false);
   const [editTarget, setEditTarget] = useState<KeyEntry>();
   const [metadataFilter, setMetadataFilter] = useState('');
+  const [lifecycleFilter, setLifecycleFilter] = useState<KeyLifecycleFilter>('');
   const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
   const [suspensionTarget, setSuspensionTarget] = useState<KeyEntry>();
   const [revokeTarget, setRevokeTarget] = useState<KeyEntry>();
@@ -33,9 +35,15 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const [message, setMessage] = useState('');
   const { busy, error, reset, run } = useAdminAction();
   const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget || resource.loading || resource.error);
+  const canReadIdlePolicy = session ? canReadGovernanceSettings(session) : platformAdmin;
+  const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
+  const loadingIdlePolicy = settings.loading && !settings.data;
+  const now = Date.now();
   const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
-  const filtered = keys?.filter(key => !metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete'));
+  const filtered = keys?.filter(key => (!metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete')) &&
+    matchesKeyLifecycle(key, lifecycleFilter, now, settings.data));
   const heading = useRef<HTMLHeadingElement>(null);
+  const lifecycleSelect = useRef<HTMLSelectElement>(null);
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const returnFocus = useRef<HTMLButtonElement | null>(null);
 
@@ -67,7 +75,17 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           <option value="incomplete">未指定</option>
           <option value="complete">已補齊</option>
         </select>}</Field>
+        <Field label="生命週期">{control => <select {...control} name="lifecycle" ref={lifecycleSelect}
+          value={lifecycleFilter} onChange={event => setLifecycleFilter(event.currentTarget.value as KeyLifecycleFilter)}>
+          <option value="">全部</option>
+          <option value="idle">閒置</option>
+          <option value="expiring">即將到期（30 天內）</option>
+        </select>}</Field>
       </search> : null}
+      {lifecycleFilter === 'idle' && !canReadIdlePolicy ? <p className="ag-hint">目前可篩選因閒置而暫停的 Key。</p> : null}
+      <ReadFeedback resource={settings} label="閒置門檻" />
+      <span role="status" className="ag-sr-only">{(metadataFilter || lifecycleFilter) && !loadingIdlePolicy && filtered
+        ? `符合篩選條件的 Key 共 ${filtered.length} 支` : ''}</span>
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
       {issuing ? <>
@@ -127,8 +145,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
     {filtered?.length ? <DataTable caption="已核發的 API Keys" className="admin-keys-table">
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{filtered.map(key => {
-        const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
-        const status = key.status ?? (key.revoked_at ? 'revoked' : expired ? 'expired' : 'active');
+        const status = projectKeyStatus(key, now);
         const canSuspend = !archived && (status === 'active' || status === 'suspended') &&
           (session ? canSuspendProjectKey(session, key) : platformAdmin);
         const suspensionLabel = status === 'suspended' ? '恢復' : '暫停';
@@ -194,9 +211,13 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           </div> : <span className="ag-hint">—</span>}</td>
         </tr>;
       })}</tbody>
-    </DataTable> : keys?.length ? <div className="ag-panel-body">
+    </DataTable> : loadingIdlePolicy ? null : keys?.length ? <div className="ag-panel-body">
       <EmptyState title="沒有符合篩選條件的 API Keys" heading="h3" />
-      <Button compact onClick={() => setMetadataFilter('')}>清除篩選</Button>
+      <Button compact onClick={() => {
+        setMetadataFilter('');
+        setLifecycleFilter('');
+        lifecycleSelect.current?.focus();
+      }}>清除篩選</Button>
     </div> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
   </Panel>;
 }

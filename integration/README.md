@@ -25,6 +25,28 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## 消費端 Key 閒置與到期提醒（GA13）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。Gateway 的 GA13 案例以注入時鐘核對不同環境、再次使用、30／7／1 天、多實例去重、交易回滾與遷移 059 重跑。跨元件案例重播唯讀指令、兩個 Gateway 排程與本機收端，使用凍結事件信封與訂閱範例。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresKeyLifecycleGA13'
+go test -race -count=1 ./integration -run '^TestGA13KeyLifecycleSweep$'
+```
+
+瀏覽器使用同一個隔離 PostgreSQL 與實際管理台，驗證鍵盤選擇與清除閒置、即將到期篩選，並在 390px 核對焦點、觸控目標與頁面寬度。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_KEY_LIFECYCLE_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 ./integration -run '^TestGA13KeyLifecycleBrowser$'
+```
+
+若使用已安裝的相容 Chromium，可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`。 [唯讀報表與訂閱範例](../examples/event-receiver/README.md#試跑閒置處理與到期提醒)
+
 ## 消費端 Key 外洩通報（GA9）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離測試資料庫。Gateway 測試驗證權限、撤銷與執行中工作的取消流程，並掃描儲存資料及日誌。整合案例讓兩個 Gateway 實例共用資料庫，由本機收端驗證 `key.leaked` 簽章及 v1 信封。
