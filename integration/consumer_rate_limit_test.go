@@ -16,7 +16,7 @@ import (
 )
 
 const trafficProject = governanceProjectPath
-const trafficAgentList = "/v1/agents?workspace_id=reports"
+const trafficTargetList = "/v1/targets"
 
 type rateLimitProbe struct {
 	retryAfter chan int
@@ -84,7 +84,7 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		for range requests {
 			go func() {
 				<-begin
-				result, err := caller.request(ctx, http.MethodGet, trafficAgentList, nil)
+				result, err := caller.request(ctx, http.MethodGet, trafficTargetList, nil)
 				results <- completedRequest{index, result, err}
 			}()
 		}
@@ -135,7 +135,7 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 
 	ga10API(t, ctx, servers[1].URL, http.MethodPost, keyPath+"/suspend", object{"reason": "GA17 fixture"}, 200, nil)
 	caller := api{base: servers[0].URL, client: http.DefaultClient, token: key.Token, user: "load-fixture-user"}
-	ptError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficAgentList, nil)
+	ptError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficTargetList, nil)
 	for index, app := range apps {
 		checkTrafficMetrics(t, app, denied[index])
 	}

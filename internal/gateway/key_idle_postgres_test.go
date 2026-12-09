@@ -35,8 +35,7 @@ func keyLifecycleGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
 
 func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	f, app, clock := keyLifecycleGateway(t)
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha")
 	frozen := loadKeyGovernanceFixture(t)
 	settings := frozen.Settings
 	settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays = 2, 4

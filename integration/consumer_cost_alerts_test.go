@@ -188,7 +188,7 @@ func TestGA15CostAlerts(t *testing.T) {
 	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+projectID+"/cost-reconciliations", reconciliation)
 	admin.want(t, 200, "POST", projectPath+"/cost-reconciliations", reconciliation)
 	consumer := api{base: base, client: peer.client, token: issued.Token, user: owner}
-	consumer.want(t, 200, "GET", trafficAgentList, nil)
+	consumer.want(t, 200, "GET", trafficTargetList, nil)
 
 	expected := map[string]string{"budget.warning": "1200", "budget.exhausted": "1500", "key.cost_warning": "1000900"}
 	ids := map[string]bool{}

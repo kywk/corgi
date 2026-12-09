@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type pw06TestPublications struct {
@@ -77,7 +79,7 @@ func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := OpenWithAdmin(ctx, f.config, AdminConfig{Identity: testAdminIdentity})
+	app, err := OpenWithAdmin(ctx, f.config, f.adminConfig())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -97,8 +99,9 @@ func pw06Setup(f fixture, concurrency int, requestBudget int64) (fixture, fixtur
 	t.Helper()
 	f.config.LeaseTTL = 30 * time.Second
 	s := &pw06TestPublications{fixture: readPW06Fixture(t)}
-	f, second := pw06Start(f, s), pw06Start(f, s)
 	scope := s.fixture.Scope
+	f = f.withResourceHosts(routeGateway, []Scope{scope}, "worker", "worker-0", "worker-1")
+	f, second := pw06Start(f, s), pw06Start(f, s)
 	policy := basicPolicy()
 	policy.ModelIDs = []string{"summary-v1"}
 	policy.MaxConcurrency, policy.ModelRequestBudget = concurrency, requestBudget
@@ -124,6 +127,7 @@ func pw06Node(f fixture, scope Scope, id string) string {
 	token := f.node(id, "managed", scope.WorkspaceID)
 	f.want(200, "POST", "/nodes/"+id+"/register", token, "", map[string]any{
 		"capabilities": []string{"work"}, "ready_model_ids": []string{"summary-v1"},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	return token
 }
@@ -289,7 +293,9 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	token := pw06Node(f, scope, "worker")
 	claim := func(g fixture, id, requestID string) assignment {
 		r := g.want(200, "POST", "/nodes/worker/claim", token, "", map[string]string{"request_id": requestID, "task_id": id})
-		return unpack[map[string]assignment](t, r)["assignment"]
+		a := unpack[map[string]assignment](t, r)["assignment"]
+		g.loadTaskResources("worker", token, a)
+		return a
 	}
 	model := func(g fixture, a assignment, code int) wireResponse {
 		return g.want(code, "POST", "/nodes/worker/attempts/"+a.AttemptID+"/model", token, "", modelCall{

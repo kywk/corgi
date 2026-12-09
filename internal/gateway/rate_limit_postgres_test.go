@@ -18,9 +18,7 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 	f.project("alpha", policy, policy, "qa")
 	otherPolicy := basicPolicy()
 	f.project("beta", otherPolicy, otherPolicy, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
-	seedGovernanceAgent(t, app.db, "beta", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha", "beta")
 	nodeOne := f.node("claim-one", "self_managed", "alpha")
 	nodeTwo := f.node("claim-two", "self_managed", "alpha")
 

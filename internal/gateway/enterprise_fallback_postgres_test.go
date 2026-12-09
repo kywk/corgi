@@ -108,7 +108,8 @@ func ea6MakeProbeDue(t *testing.T, f fixture, providerID, route string) {
 }
 
 func TestPostgresEA6GatewayFallback(t *testing.T) {
-	f, other, g1, _, db := ea5Fixtures(t)
+	f, other, g1, _, db := ea5Fixtures(newPostgresFixture(t).
+		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "ws-alpha", ProjectID: "alpha"}}, "ea6-gateway"))
 	const backupSecret = "synthetic-ea6-gateway-backup"
 	var backupCalls, primaryCalls atomic.Int64
 	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -174,14 +175,14 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	ea6Price(f, model, routeGateway, "tw-backup", "", 3)
 	ea5Budget(f, "ws-alpha", "alpha", "TWD", "month", "hard", "1000", "2000")
 
-	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-ea6-gw")
+	consumer := f.key("ws-alpha", "alpha").Key
 	node := stNodeWithReady(f, "ea6-gateway", routeGateway, []string{"assist"}, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"})
-	task, err := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, testAgent, "work", "assist", routeGateway, 8,
+	task, err := stSubmitTask(t, g1, consumer, testAgent, "work", model.ProviderModelRef, routeGateway, 8,
 		AgentPricing{Kind: "free"}, "ea6-gateway")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := f.claim(200, "ea6-gateway", node, "ea6-claim")
+	a := f.claimLoaded("ea6-gateway", node, "ea6-claim")
 	path := "/nodes/ea6-gateway/attempts/" + a.AttemptID + "/model"
 	request := func(id string) modelCall {
 		return modelCall{Version: a.LeaseVersion, RequestID: id,
@@ -284,7 +285,8 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 }
 
 func TestPostgresEA6NodeDirectFallback(t *testing.T) {
-	f, other, g1, _, db := ea5Fixtures(t)
+	f, other, g1, _, _ := ea5Fixtures(newPostgresFixture(t).
+		withResourceHosts(routeNodeDirect, []Scope{{WorkspaceID: "ws-alpha", ProjectID: "alpha"}}, "ea6-direct"))
 	const directSecret = "synthetic-ea6-direct-backup"
 	t.Setenv("EA6_DIRECT_PRIMARY", "synthetic-ea6-direct-primary")
 	t.Setenv("EA6_DIRECT_BACKUP", directSecret)
@@ -333,7 +335,7 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	ea6Price(f, model, routeNodeDirect, primaryModelRoute, primaryBinding, 5)
 	ea6Price(f, model, routeNodeDirect, "local-backup", backupBinding, 3)
 
-	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-ea6-direct")
+	consumer := f.key("ws-alpha", "alpha").Key
 	const node = "ea6-direct"
 	issued := unpack[struct{ Token string }](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect,
@@ -350,13 +352,6 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounting := func(r *http.Request) { r.Header.Set(modelmeter.AccountingHeader, "1") }
-	registered, err := f.exchange("POST", "/nodes/"+node+"/register", issued.Token, "", map[string]any{
-		"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"work"}, "ready_models": models.ReadyModels(),
-	}, accounting)
-	if err != nil || registered.code != 200 {
-		t.Fatalf("register direct node returned %d: %s (%v)", registered.code, registered.body, err)
-	}
 	client, err := runtime.NewNodeClient(other.base, node, issued.Token, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -367,31 +362,30 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(id string) (runtime.Assignment, string, error) {
+	received := startFixtureRuntime(t, client, runtime.ManagerConfig{
+		Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: models.ReadyModels(),
+	})
+	run := func(id string) (fixtureRuntimeWork, runtime.Outcome, string, error) {
 		t.Helper()
-		task, submitErr := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, testAgent, "work", "assist", routeNodeDirect, 4,
+		task, err := stSubmitTask(t, g1, consumer, testAgent, "work", model.ProviderModelRef, routeNodeDirect, 4,
 			AgentPricing{Kind: "free"}, id)
-		if submitErr != nil {
-			t.Fatal(submitErr)
+		if err != nil {
+			t.Fatal(err)
 		}
-		claim, err := f.exchange("POST", "/nodes/"+node+"/claim", issued.Token, "", map[string]string{"request_id": id}, accounting)
-		if err != nil || claim.code != 200 {
-			t.Fatalf("claim direct task returned %d: %s (%v)", claim.code, claim.body, err)
-		}
-		a := unpack[map[string]runtime.Assignment](t, claim)["assignment"]
-		out, err := worker(context.Background(), a)
+		work := f.awaitRuntimeWork(received, task)
+		out, err := worker(work.ctx, work.assignment)
 		if err == nil && out.Status != runtime.Succeeded {
 			t.Fatalf("unexpected direct result: %+v", out)
 		}
-		return a, task, err
+		return work, out, task, err
 	}
-	a, task, err := run("direct-unreachable")
+	work, out, task, err := run("direct-unreachable")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/finish", issued.Token, "", map[string]any{
-		"lease_version": a.LeaseVersion, "status": "succeeded", "reclaimed": true, "result_ref": "fixture-ea6",
-	})
+	work.finish <- out
+	f.awaitTaskStatus(task, "succeeded")
+	a := work.assignment
 	page := ea5Costs(t, f, "workspace_id=ws-alpha&project_id=alpha&task_id="+task)
 	first := ea6Attempt(t, page, a.AttemptID, "model-0", 1, 2)
 	second := ea6Attempt(t, page, a.AttemptID, "model-0", 2, 2)
@@ -411,7 +405,8 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		_ = conn.Close()
 	})
 	ea6MakeProbeDue(t, f, alphaProvider, routeNodeDirect)
-	a, task, err = run("direct-disconnected-after-write")
+	work, _, task, err = run("direct-disconnected-after-write")
+	a = work.assignment
 	if err == nil || !strings.Contains(err.Error(), modelmeter.ProviderTransportError) || strings.Contains(err.Error(), primaryURL) ||
 		strings.Contains(err.Error(), directSecret) || backupCalls.Load() != 1 || disconnects.Load() != 1 || gatewayCalls.Load() != 0 {
 		t.Fatalf("direct disconnect was replayed or not classified: error=%v local=%d disconnected=%d gateway=%d",
@@ -501,4 +496,6 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	if backupCalls.Load() != 1 || disconnects.Load() != 1 || gatewayCalls.Load() != 0 {
 		t.Fatal("control calls caused unexpected provider dispatches")
 	}
+	work.finish <- runtime.Outcome{Status: runtime.Failed}
+	f.awaitTaskStatus(task, "failed")
 }

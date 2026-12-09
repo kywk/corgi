@@ -58,10 +58,8 @@
     ]
   },
   "company_agent": {
-    "external_models": [
-      "gpt-6.2-sol"
-    ],
-    "empty_means": "any_model"
+    "provider_id": "fixture-manager",
+    "model_id": "gpt-6.2-sol"
   },
   "node_capacity": 5,
   "register": {
@@ -292,7 +290,7 @@
   },
   "placement": [
     {
-      "name": "six_any_model_tasks",
+      "name": "six_model_bound_tasks",
       "pools": [
         {
           "pool_id": "claude",
@@ -310,27 +308,27 @@
       "tasks": [
         {
           "task_id": "task-1",
-          "external_models": []
+          "model_id": "claude-opus-5-5"
         },
         {
           "task_id": "task-2",
-          "external_models": []
+          "model_id": "gpt-6.2-sol"
         },
         {
           "task_id": "task-3",
-          "external_models": []
+          "model_id": "claude-opus-5-5"
         },
         {
           "task_id": "task-4",
-          "external_models": []
+          "model_id": "gpt-6.2-sol"
         },
         {
           "task_id": "task-5",
-          "external_models": []
+          "model_id": "claude-opus-5-5"
         },
         {
           "task_id": "task-6",
-          "external_models": []
+          "model_id": "claude-opus-5-5"
         }
       ],
       "expected": {
@@ -361,21 +359,15 @@
       "tasks": [
         {
           "task_id": "task-a",
-          "external_models": [
-            "gpt-6.2-sol"
-          ]
+          "model_id": "gpt-6.2-sol"
         },
         {
           "task_id": "task-b",
-          "external_models": [
-            "gpt-6.2-sol"
-          ]
+          "model_id": "gpt-6.2-sol"
         },
         {
           "task_id": "task-c",
-          "external_models": [
-            "gpt-6.2-sol"
-          ]
+          "model_id": "gpt-6.2-sol"
         }
       ],
       "expected": {
@@ -406,19 +398,15 @@
       "tasks": [
         {
           "task_id": "task-m1",
-          "external_models": [
-            "gpt-6.2-sol"
-          ]
+          "model_id": "gpt-6.2-sol"
         },
         {
           "task_id": "task-m2",
-          "external_models": []
+          "model_id": "claude-opus-5-5"
         },
         {
           "task_id": "task-m3",
-          "external_models": [
-            "claude-opus-5-5"
-          ]
+          "model_id": "claude-opus-5-5"
         }
       ],
       "expected": {

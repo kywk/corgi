@@ -9,10 +9,10 @@ import (
 )
 
 func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
-	f := newPostgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "original-worker")
 	f.config.LeaseTTL = 30 * time.Second
 	f.base = f.start()
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, "qa", "ops")
@@ -31,7 +31,6 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	seedConsumerAgent(t, db, scope, testAgent)
 	publication := consumerFixturePublication{scope: {initial}}
 	f, other := pw06Start(f, publication), pw06Start(f, publication)
-	f.want(404, "GET", "/agents?workspace_id=qa", key, "alice", nil)
 	checkFault(t, f.want(400, "POST", "/tasks", key, "alice", map[string]any{
 		"workspace_id": "qa", "agent_id": testAgent, "input": "old", "idempotency_key": "old-format",
 	}), "invalid_request")
@@ -53,18 +52,35 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 			t.Fatalf("task %s charge rows %d, amount %d, currency %q, error %v", id, gotCount, amount, currency, err)
 		}
 	}
+	checkInstructions := func(work assignment, snapshot CompanyAgentSnapshot) {
+		t.Helper()
+		if work.PolicyAgentResources == nil || !work.PolicyAgentResources.VerifyText() {
+			t.Fatal("assignment lacks a valid v2 resource manifest")
+		}
+		var text []string
+		for _, layer := range work.PolicyAgentResources.InstructionLayers {
+			for _, entry := range layer.Entries {
+				text = append(text, entry.TextBody)
+			}
+		}
+		for _, want := range []string{snapshot.Harness, snapshot.DomainInstructions} {
+			if !slices.Contains(text, want) {
+				t.Fatalf("expected instructions missing from the v2 manifest: %q", want)
+			}
+		}
+	}
 	checkOriginalWork := func(work assignment, taskID string) {
 		t.Helper()
 		if work.TaskID != taskID || work.AgentID != testAgent || work.ModelRoute != routeGateway || work.ModelID != initial.ModelID ||
-			work.Harness != "Original platform instructions." || work.DomainInstructions != "Use local terminology." ||
 			!slices.Equal(work.Tools, []string{"records.read"}) || !slices.Equal(work.Skills, []string{"screen"}) {
 			t.Fatalf("original configuration changed: %+v", work.AssignmentWork)
 		}
+		checkInstructions(work, initial)
 	}
 	const originalNode = "original-worker"
 	originalToken := f.node(originalNode, "managed", "alpha")
 	id := f.submit(key, input)
-	first := f.claim(200, originalNode, originalToken, "first")
+	first := f.claimLoaded(originalNode, originalToken, "first")
 	checkOriginalWork(first, id)
 	checkCharge(id, 0, AgentPricing{})
 	rotationPath := "/admin/workspaces/alpha/projects/qa/keys/" + issued.Key.ID + "/rotate"
@@ -89,7 +105,7 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	f.finish(200, originalNode, originalToken, first, "waiting_input", "ref:prompt")
 	checkCharge(id, 0, AgentPricing{})
 	f.want(202, "POST", "/tasks/"+id+"/resume", key, "alice", map[string]any{"input": "answer", "idempotency_key": "answer"})
-	second := f.claim(200, originalNode, originalToken, "second")
+	second := f.claimLoaded(originalNode, originalToken, "second")
 	checkOriginalWork(second, id)
 
 	var replies [2]wireResponse
@@ -119,12 +135,12 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	newer := pw06Start(f, consumerFixturePublication{scope: {updatedSnapshot}})
 	input.IdempotencyKey = "after-update"
 	newID := newer.submit(key, input)
-	updated := newer.claim(200, originalNode, originalToken, "new-publication")
+	updated := newer.claimLoaded(originalNode, originalToken, "new-publication")
 	if updated.TaskID != newID || updated.ModelRoute != routeGateway || updated.ModelID != "assist" || updated.ModelRequests != 2 ||
-		updated.Harness != "New platform instructions." || updated.DomainInstructions != "Use updated terminology." ||
 		len(updated.Tools) != 0 || !slices.Equal(updated.Skills, []string{"summarize"}) {
 		t.Fatalf("fresh submission did not use the edited agent: %+v", updated.AssignmentWork)
 	}
+	checkInstructions(updated, updatedSnapshot)
 	newer.finish(200, originalNode, originalToken, updated, "failed", "")
 	checkCharge(newID, 0, AgentPricing{})
 	withdrawn := pw06Start(f, consumerFixturePublication{})

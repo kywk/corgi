@@ -27,7 +27,8 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 20 * time.Second
-	f.base = f.start()
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "n1", "n2"), consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}})
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
@@ -77,11 +78,21 @@ func (e nodeSessionEnv) poll(node, token, sid string, body any) (int, map[string
 
 // beatWant sends one heartbeat through a fresh long-poll session of the node
 // and expects the given status for the heartbeat. A nil body is an empty heartbeat.
-func (f fixture) beatWant(code int, nodePath, token string, body any) wireResponse {
+func (f fixture) beatWant(code int, nodePath, token string, body any, configure ...func(*http.Request)) wireResponse {
 	f.t.Helper()
-	opened := unpack[sessionInfo](f.t, f.want(200, "POST", nodePath+"/sessions", token, "", map[string]any{
+	openedWire, err := f.exchange("POST", nodePath+"/sessions", token, "", map[string]any{
 		"protocol_version": 1, "client_name": "test", "client_version": "1",
-	}))
+	}, configure...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if openedWire.code != 200 {
+		if openedWire.code != code {
+			f.t.Fatalf("open session: got %d, want %d: %s", openedWire.code, code, openedWire.body)
+		}
+		return openedWire
+	}
+	opened := unpack[sessionInfo](f.t, openedWire)
 	message := map[string]any{"wait_seconds": 1}
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -95,7 +106,11 @@ func (f fixture) beatWant(code int, nodePath, token string, body any) wireRespon
 			message["wait_seconds"] = 1
 		}
 	}
-	return f.want(code, "POST", nodePath+"/sessions/"+opened.SessionID+"/poll", token, "", message)
+	got, err := f.exchange("POST", nodePath+"/sessions/"+opened.SessionID+"/poll", token, "", message, configure...)
+	if err != nil || got.code != code {
+		f.t.Fatalf("session poll: got %d, want %d: %v %s", got.code, code, err, got.body)
+	}
+	return got
 }
 
 func (f fixture) beat(nodePath, token string, body any) wireResponse {
@@ -225,7 +240,7 @@ func TestPostgresNodeSessionOpenAndRejections(t *testing.T) {
 
 	// A node that has not registered cannot open a session.
 	fresh := unpack[map[string]json.RawMessage](t, e.f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
+		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}},
 	}))
 	var token string
 	_ = json.Unmarshal(fresh["token"], &token)
@@ -480,7 +495,7 @@ func TestPostgresNodeSessionNotifications(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	e.f.want(200, "PUT", "/admin/nodes/n1", testAdmin, "", map[string]any{
 		"id": "n1", "name": "renamed", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1,
-		"project_ids": []string{"alpha"}, "enabled": false,
+		"projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}}, "enabled": false,
 	})
 	if state := nsAwait(t, hanging, 3*time.Second); wakeReason(state) != "policy" {
 		t.Fatalf("policy wake = %v", state)

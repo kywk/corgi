@@ -44,7 +44,9 @@ func ea7AdminConfig() AdminConfig {
 
 func startEA7(f fixture) (string, func()) {
 	f.t.Helper()
-	app, err := OpenWithAdmin(context.Background(), f.config, ea7AdminConfig())
+	admin := ea7AdminConfig()
+	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
+	app, err := OpenWithAdmin(context.Background(), f.config, admin)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -66,7 +68,7 @@ func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 
 func setupEA7(t *testing.T, endpoint string) (fixture, func(), string, string) {
 	t.Helper()
-	f := newPostgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}}, "workflow-fixture-node")
 	f.config.LeaseTTL = time.Minute
 	base, close := startEA7(f)
 	f.base = base
@@ -136,7 +138,9 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 	if code != 200 {
 		return assignment{}
 	}
-	return unpack[map[string]assignment](f.t, out)["assignment"]
+	a := unpack[map[string]assignment](f.t, out)["assignment"]
+	f.loadTaskResources("workflow-fixture-node", node, a)
+	return a
 }
 
 func TestPostgresConsumerLineageWorkflow(t *testing.T) {

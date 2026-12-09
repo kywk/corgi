@@ -157,7 +157,7 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 			t.Fatal("overdue Key is not suspended pending handover")
 		}
 	}
-	if task := f.task("", waitingTask); task.Status != "queued" {
+	if task := f.adminTask(waitingTask); task.Status != "queued" {
 		t.Fatal("suspension cancelled the existing task")
 	}
 	frozen := governanceLineageFixture(t)["resume-handover-overdue"]
@@ -182,7 +182,7 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	if got.Status != "revoked" || got.RevokedAt == nil || !got.RevokedAt.Equal(revokeAt) {
 		t.Fatal("abandoned Key was not revoked at the configured grace cutoff")
 	}
-	if task := f.task("", waitingTask); task.Status != "cancelled" || task.ReasonCode != "policy_revoked" {
+	if task := f.adminTask(waitingTask); task.Status != "cancelled" || task.ReasonCode != "policy_revoked" {
 		t.Fatal("handover revocation did not cancel the existing task")
 	}
 	expectSuspensionView(t, listedRotationKey(f, claimed.Key.ID), "active", "")

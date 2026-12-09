@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,8 +18,6 @@ import (
 
 // Manager mode against a real Gateway and PostgreSQL. The hosts are this test
 // binary (TestManagerHost), steered by files in MGR_DIR, so no model is called.
-
-var attemptInReply = regexp.MustCompile(`attempt_id\\?":\\?"([A-Za-z0-9._:-]+)`)
 
 // TestManagerHost is the host the daemon launches. Its working directory name
 // is the seat (<pool>-<slot>); it records that and waits for the test to steer it.
@@ -52,15 +49,18 @@ func TestManagerHost(t *testing.T) {
 	tool := func(name string, args any) string {
 		return call("tools/call", map[string]any{"name": name, "arguments": args})
 	}
-	if !strings.Contains(tool(checkInName, map[string]any{}), "ready") {
+	if !strings.Contains(tool(checkInName, map[string]any{"agent_resource_capabilities": liveResourceOffer()}), "ready") {
 		os.Exit(3)
 	}
-	claimed := tool(claimName, map[string]any{})
-	match := attemptInReply.FindStringSubmatch(claimed)
-	if match == nil {
-		os.Exit(4)
+	var reply testReply
+	if err := json.Unmarshal([]byte(tool(claimName, map[string]any{})), &reply); err != nil {
+		t.Fatal("claim response was not valid JSON")
 	}
-	attempt := match[1]
+	assigned := liveAssignment(t, reply)
+	if !strings.Contains(tool(resourcesLoadedName, liveLoadEvent(t, assigned)), "loaded") {
+		t.Fatal("manager host could not report the resource load")
+	}
+	attempt := assigned.AttemptID
 	cwd, _ := os.Getwd()
 	_ = os.WriteFile(filepath.Join(dir, attempt+".started"), []byte(filepath.Base(cwd)), 0600)
 	finish := func() {
@@ -72,6 +72,9 @@ func TestManagerHost(t *testing.T) {
 		for end := time.Now().Add(3 * time.Minute); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 			tokens, _ := filepath.Glob(filepath.Join(dir, "release-*"))
 			for _, token := range tokens {
+				if seat, targeted := strings.CutPrefix(filepath.Base(token), "release-for-"); targeted && seat != filepath.Base(cwd) {
+					continue
+				}
 				if os.Remove(token) == nil {
 					finish()
 					return
@@ -115,7 +118,8 @@ func hostPool(id, model, hostType string, capacity int, mode, dir string, runtim
 	return map[string]any{"pool_id": id, "model": model, "capacity": capacity, "host": map[string]any{
 		"type": hostType, "command": []string{os.Args[0], "-test.run=^TestManagerHost$"},
 		"working_dir": dir, "env_allowlist": []string{"MGR_MODE", "MGR_DIR", "PATH"},
-		"max_runtime_seconds": runtimeSeconds, "stop_grace_seconds": grace}}
+		"max_runtime_seconds": runtimeSeconds, "stop_grace_seconds": grace,
+		"agent_resource_capabilities": liveResourceOffer()}}
 }
 
 func (m *managerRun) writeConfig(cfg map[string]any) string {
@@ -202,19 +206,19 @@ func (g *liveGateway) taskSeat(id string) string {
 	return fmt.Sprintf("worker_pool=%s worker_slot=%d worker_model=%s", pool, slot, model)
 }
 
-// SA8: claude 3 + codex 2 seats; six tasks of any model run 5 and queue 1;
+// SA8: claude 3 + codex 2 seats; six model-bound tasks run 5 and queue 1;
 // a finished seat takes the queued one; codex-only tasks never reach claude seats.
 func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	g := newLiveGateway(t)
 	dir := shortDir(t)
 	token, cfg := g.managerNode("mgr", 5, []map[string]any{
-		hostPool("claude", "m-claude", "claude_code", 3, "gate", dir, 300, 5),
-		hostPool("codex", "m-codex", "codex", 2, "gate", dir, 300, 5)})
+		hostPool("claude", liveClaude, "claude_code", 3, "gate", dir, 300, 5),
+		hostPool("codex", liveCodex, "codex", 2, "gate", dir, 300, 5)})
 	m := g.startInProcess(token, cfg, "gate")
 
 	var tasks []string
-	for i := 0; i < 6; i++ {
-		tasks = append(tasks, g.submitTo("any-model", fmt.Sprintf("any-%d", i), nil))
+	for i, model := range []string{liveClaude, liveCodex, liveClaude, liveCodex, liveClaude, liveClaude} {
+		tasks = append(tasks, g.submitTo("summary-"+model, fmt.Sprintf("seat-%d", i), model))
 	}
 	eventuallyFor(t, 30*time.Second, "five seats running", func() bool { return len(m.started()) == 5 })
 	time.Sleep(3 * time.Second) // the sixth must not start anywhere
@@ -228,9 +232,16 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	if len(m.started()) != 5 || by["claude"] != 3 || by["codex"] != 2 || queued != 1 {
 		t.Fatalf("running %d by pool %v, queued %d", len(m.started()), by, queued)
 	}
-	t.Logf("six any-model tasks: running=%d by_pool=%v queued=%d", len(m.started()), by, queued)
+	t.Logf("six model-bound tasks: running=%d by_pool=%v queued=%d", len(m.started()), by, queued)
 
-	m.release(1)
+	for _, seat := range m.started() {
+		if strings.HasPrefix(seat, "claude-") {
+			if err := os.WriteFile(filepath.Join(m.dir, "release-for-"+seat), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
 	eventuallyFor(t, 30*time.Second, "the queued task to be taken", func() bool { return len(m.started()) == 6 })
 	m.release(5)
 	for _, id := range tasks {
@@ -246,7 +257,7 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	before := len(m.started())
 	var codex []string
 	for i := 0; i < 3; i++ {
-		codex = append(codex, g.submitTo("codex-only", fmt.Sprintf("codex-%d", i), []string{"m-codex"}))
+		codex = append(codex, g.submitTo("codex-only", fmt.Sprintf("codex-%d", i), liveCodex))
 	}
 	eventuallyFor(t, 30*time.Second, "codex seats running", func() bool { return len(m.started()) == before+2 })
 	time.Sleep(3 * time.Second)
@@ -262,7 +273,7 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	}
 	claudeNow, codexNow := m.seatsByPool()["claude"], m.seatsByPool()["codex"]
 	t.Logf("codex-only tasks: started=%d claude_total=%d codex_total=%d", len(m.started())-before, claudeNow, codexNow)
-	if claudeNow != by["claude"]+1 /* the sixth any-model task may have run on claude */ && claudeNow != by["claude"] {
+	if claudeNow != by["claude"]+1 {
 		t.Fatalf("a codex-only task reached a claude seat: claude seats started %d", claudeNow)
 	}
 	m.release(3)
@@ -281,7 +292,7 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 func TestLiveManagerHostKilledThenNextTaskRuns(t *testing.T) {
 	g := newLiveGateway(t)
 	dir := shortDir(t)
-	token, cfg := g.managerNode("mgr-kill", 1, []map[string]any{hostPool("claude", "m-claude", "claude_code", 1, "kill_first", dir, 120, 5)})
+	token, cfg := g.managerNode("mgr-kill", 1, []map[string]any{hostPool("claude", liveClaude, "claude_code", 1, "kill_first", dir, 120, 5)})
 	m := g.startInProcess(token, cfg, "kill_first")
 	first := g.submit("kill-1")
 	eventuallyFor(t, 30*time.Second, "the killed attempt to fail", func() bool { return g.taskStatus(first) == "failed" })
@@ -299,7 +310,7 @@ func TestLiveManagerHostKilledThenNextTaskRuns(t *testing.T) {
 func TestLiveManagerCancelReclaimsGroup(t *testing.T) {
 	g := newLiveGateway(t)
 	dir := shortDir(t)
-	token, cfg := g.managerNode("mgr-cancel", 1, []map[string]any{hostPool("claude", "m-claude", "claude_code", 1, "stubborn", dir, 300, 2)})
+	token, cfg := g.managerNode("mgr-cancel", 1, []map[string]any{hostPool("claude", liveClaude, "claude_code", 1, "stubborn", dir, 300, 2)})
 	m := g.startInProcess(token, cfg, "stubborn")
 	id := g.submit("cancel-1")
 	var record childRecord
@@ -326,7 +337,7 @@ func TestLiveManagerCancelReclaimsGroup(t *testing.T) {
 func TestLiveManagerDaemonKilledAndRestarted(t *testing.T) {
 	g := newLiveGateway(t)
 	dir, state := shortDir(t), filepath.Join(shortDir(t), "s")
-	token, cfg := g.managerNode("mgr-restart", 1, []map[string]any{hostPool("claude", "m-claude", "claude_code", 1, "gate", dir, 300, 2)})
+	token, cfg := g.managerNode("mgr-restart", 1, []map[string]any{hostPool("claude", liveClaude, "claude_code", 1, "gate", dir, 300, 2)})
 	cfg["state_dir"] = state
 	data, _ := json.Marshal(cfg)
 	path := filepath.Join(shortDir(t), "node.json")

@@ -93,8 +93,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	_, second := startConsumerLineageFixture(f, AdminConfig{}, clock.now)
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha")
 
 	prodOne := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
 	prodTwo := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
@@ -201,7 +200,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("review-blocked")), "credential_suspended")
 	}
 	f.finish(200, "review-worker", worker, work, "succeeded", "result/review")
-	if got := f.task("", taskID); got.Status != "succeeded" {
+	if got := f.adminTask(taskID); got.Status != "succeeded" {
 		t.Fatal("periodic review suspension stopped the running task")
 	}
 
@@ -215,7 +214,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 			t.Fatal("revoke did not revoke both members of the lineage")
 		}
 	}
-	if got := f.task("", queued); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
+	if got := f.adminTask(queued); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
 		t.Fatal("revocation did not cancel outstanding work")
 	}
 	sweepReviewsTogether(t, app, second)

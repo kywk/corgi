@@ -23,8 +23,7 @@ func keyRotationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Ti
 	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: testAdminIdentity}, func() time.Time { return time.Unix(clock.Load(), 0) })
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha")
 	return f, app, clock, start
 }
 

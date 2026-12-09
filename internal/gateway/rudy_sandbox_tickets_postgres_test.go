@@ -268,7 +268,8 @@ func TestPostgresRudySandboxTestSite(t *testing.T) {
 	if err := s.g.evaluationTx(context.Background(), func(op *operation) error {
 		var count int
 		err := op.row(`SELECT count(*) FROM gateway_audit WHERE request_id=$1 AND action='sandbox.ticket.cleanup.result'
-			AND actor_id='sandbox-peer' AND workspace_id='qa' AND tool_id='tickets.create'`, run.ID).Scan(&count)
+			AND actor_id='sandbox-peer' AND workspace_id=$2 AND project_id=$3 AND tool_id='tickets.create'`,
+			run.ID, sandboxWorkspace, sandboxProject).Scan(&count)
 		if err == nil && count != 2 {
 			t.Errorf("missing named cleanup audit results: %d", count)
 		}

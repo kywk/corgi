@@ -41,9 +41,7 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		"expected_version": 1, "policy": policy, "limits": policy,
 	})
 	f.project("beta", policy, policy, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
-	seedGovernanceAgent(t, app.db, "beta", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha", "beta")
 	primary := f.key("alpha", "qa")
 	secondary := f.key("alpha", "qa")
 	scopedAdmin := f.workspaceAdmin("alpha")

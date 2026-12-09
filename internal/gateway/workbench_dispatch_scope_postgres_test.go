@@ -57,11 +57,16 @@ func (s consumerFixturePublication) catalog(_ *operation, scope Scope) (int64, [
 	return 1, routes, nil
 }
 
-func (s consumerFixturePublication) resolve(_ *operation, scope Scope, target WorkbenchTaskTarget, agent string,
+func (s consumerFixturePublication) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agent string,
 	_ int64, _ time.Time) (WorkbenchAttemptConfiguration, error) {
 	for _, snapshot := range s[scope] {
 		if target.Type == "agent" && snapshot.AgentID == agent && target.ID == agent {
-			return WorkbenchAttemptConfiguration{PublicationRevision: 1, Target: target, scope: scope, Snapshot: snapshot}, nil
+			project, err := op.project(scope.WorkspaceID, scope.ProjectID)
+			if err != nil {
+				return WorkbenchAttemptConfiguration{}, err
+			}
+			snapshot, err = fixtureResourceSnapshot(op, project, snapshot)
+			return WorkbenchAttemptConfiguration{PublicationRevision: 1, Target: target, scope: scope, Snapshot: snapshot}, err
 		}
 	}
 	return WorkbenchAttemptConfiguration{}, errNotFound
@@ -72,7 +77,7 @@ func (consumerFixturePublication) binding(op *operation, scope Scope, ref Provid
 }
 
 func consumerFixtureSnapshot(agent, capability string, requests int64) CompanyAgentSnapshot {
-	return CompanyAgentSnapshot{AgentID: agent, Capability: capability, ProviderID: "fixture-provider", ModelID: "assist",
+	return CompanyAgentSnapshot{AgentID: agent, Capability: capability, ProviderID: testProvider, ModelID: testModel,
 		ModelRoute: routeGateway, ModelRequests: requests, AgentRevision: 1, AssignmentRevision: 1, PolicyVersion: 1,
 		Tools: []string{}, Skills: []string{}, Pricing: AgentPricing{Kind: "free"}}
 }

@@ -43,8 +43,7 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa")
 	f.project("other-workspace", p, p, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha")
 
 	issued := f.scopeKey("alpha", "qa")
 	secondKey := f.scopeKey("alpha", "qa")

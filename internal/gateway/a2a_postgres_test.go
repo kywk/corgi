@@ -64,7 +64,8 @@ func checkA2AReply(t *testing.T, res wireResponse, status, code int) wireRespons
 }
 
 func TestPostgresA2A(t *testing.T) {
-	f := newPostgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "private-worker")
 	f.config.LeaseTTL = 30 * time.Second
 	f.base = f.start()
 	if res, err := f.exchangeAt("GET", "/.well-known/agent-card.json", "", "", nil); err != nil || res.code != 404 {
@@ -74,7 +75,6 @@ func TestPostgresA2A(t *testing.T) {
 	policy.ModelRequestBudget = 20
 	f.project("alpha", policy, policy, "qa", "other")
 	f.project("beta", policy, policy, "qa")
-	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	db := f.releaseDB()
 	const httpAgent = "published-http-agent"
 	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
@@ -284,8 +284,10 @@ func TestPostgresA2A(t *testing.T) {
 
 	claim := func(id, request string) assignment {
 		t.Helper()
-		return unpack[map[string]assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", worker, "",
+		a := unpack[map[string]assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", worker, "",
 			map[string]string{"task_id": id, "request_id": request}))["assignment"]
+		f.loadTaskResources(node, worker, a)
+		return a
 	}
 	initial := claim(first.ID, "initial")
 	if initial.TaskID != first.ID || initial.AgentID != testAgent || initial.Capability != "work" || len(initial.Tools) != 1 || initial.Tools[0] != "records.read" ||
