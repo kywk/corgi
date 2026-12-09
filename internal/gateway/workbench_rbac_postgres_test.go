@@ -36,14 +36,10 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 		}
 		f.project(id, policy, policy)
 	}
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ws-notes'),('ws-records');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES
-			('pr-notes','ws-notes'),('pr-intake','ws-notes'),('pr-records','ws-records');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by) VALUES
-			('notes-project','qa','pr-notes','ws-notes','fixture','validation'),
-			('intake-project','qa','pr-intake','ws-notes','fixture','validation'),
-			('records-project','qa','pr-records','ws-records','fixture','validation');
-		INSERT INTO gateway_audit (` + auditFields + `) VALUES
+	seedScope(t, app.db, "ws-notes", "pr-notes")
+	seedScope(t, app.db, "ws-notes", "pr-intake")
+	seedScope(t, app.db, "ws-records", "pr-records")
+	if _, err := app.db.Exec(`INSERT INTO gateway_audit (` + auditFields + `) VALUES
 			(now(),'workbench.fixture','ok','notes-project','qa','','note-event','','','',0),
 			(now(),'workbench.fixture','ok','intake-project','qa','','intake-event','','','',0),
 			(now(),'workbench.fixture','ok','records-project','qa','','record-event','','','',0),
@@ -174,10 +170,8 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	// The v1 pair has the same IDs as the canonical selection, but maps elsewhere.
 	aliasPolicy := basicPolicy("ws-notes")
 	f.project("pr-notes", aliasPolicy, aliasPolicy)
-	ea3Exec(t, app.db, `INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('pr-alias','ws-records');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ('pr-notes','ws-notes','pr-alias','ws-records','fixture','validation');
-		INSERT INTO gateway_audit (`+auditFields+`) VALUES
+	seedScope(t, app.db, "ws-records", "pr-alias")
+	ea3Exec(t, app.db, `INSERT INTO gateway_audit (`+auditFields+`) VALUES
 		(now(),'workbench.fixture','ok','pr-notes','ws-notes','','alias-event','','','',0);`)
 	at := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
 	for _, task := range []Task{

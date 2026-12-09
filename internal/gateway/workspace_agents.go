@@ -55,21 +55,23 @@ func (op *operation) workspaceAgents(projectID, workspaceID string) ([]Workspace
 	return collect(rows, scanWorkspaceAgent)
 }
 
+// managedAgentWorkspace adapts the pre-rebuild agent routes, whose path names
+// the Workspace as {project_id} and the Project as {workspace_id}. Ticket 08
+// moves these routes under /workspaces/{workspace_id}/projects/{project_id}.
 func (op *operation) managedAgentWorkspace() (Workspace, error) {
-	p, err := op.managedProject()
+	workspaceID, projectID := op.request.PathValue("project_id"), op.request.PathValue("workspace_id")
+	if !validID(projectID) {
+		return Workspace{}, invalid("Invalid workspace_id")
+	}
+	p, err := op.project(workspaceID, projectID)
 	if err != nil {
 		return Workspace{}, err
 	}
-	id := op.request.PathValue("workspace_id")
-	if !validID(id) {
-		return Workspace{}, invalid("Invalid workspace_id")
+	op.event.ProjectID, op.event.WorkspaceID, op.event.PolicyVersion = p.WorkspaceID, p.ID, p.PolicyVersion
+	if err := op.checkProjectManagement(p); err != nil {
+		return Workspace{}, err
 	}
-	w, err := scanWorkspace(op.row(`SELECT id,project_id,name,enabled FROM gateway_workspaces
-		WHERE project_id=$1 AND id=$2`, p.ID, id))
-	if err == nil {
-		op.event.WorkspaceID = w.ID
-	}
-	return w, err
+	return Workspace{ID: p.ID, ProjectID: p.WorkspaceID, Name: p.Name, Enabled: p.Status == projectActive}, nil
 }
 
 func (op *operation) managedWorkspaceAgent() (WorkspaceAgentAssignment, error) {

@@ -152,7 +152,7 @@ func putWorkbenchAssignment(op *operation) (reply, error) {
 		body.Subject != "" && !validLabel(body.Subject, 255) {
 		return reply{}, invalid("Provide exactly one actor_id, OIDC subject or group_id")
 	}
-	if _, err := op.resolveWorkbenchScope(*body.Scope); err != nil {
+	if _, err := op.resolveScope(*body.Scope); err != nil {
 		return reply{}, err
 	}
 	if op.gateway.oidc == nil {

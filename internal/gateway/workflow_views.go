@@ -140,7 +140,7 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
 		return run, err
 	}
-	p, err := op.project(run.view.Scope.ProjectID)
+	p, err := op.project(run.view.Scope.WorkspaceID, run.view.Scope.ProjectID)
 	if err != nil {
 		return run, err
 	}

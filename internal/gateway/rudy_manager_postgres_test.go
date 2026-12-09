@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -235,12 +234,7 @@ func TestPostgresRudySandboxManagerTransport(t *testing.T) {
 			s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
 				"expected_version": 1, "policy": policy, "limits": policy,
 			})
-			if _, err := BackfillWorkbenchScopes(context.Background(), s.g.db, []WorkbenchScopeMapping{{
-				LegacyScope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "sandbox", WorkspaceID: "ws-sandbox"},
-				Source: "fixture", ConfirmedBy: "test",
-			}}, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			seedScope(t, s.g.db, "ws-sandbox", "sandbox")
 			const alias = "/admin/projects/alpha/models/manager-assist"
 			s.want(200, "PUT", alias, testAdmin, "", map[string]any{"name": "Fixture Manager alias", "enabled": true,
 				"provider_model": ProviderModelRef{ProviderID: rudyManagerID, ModelID: "fixture-model"}})

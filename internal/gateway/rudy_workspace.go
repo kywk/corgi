@@ -40,7 +40,7 @@ func (op *operation) authorizeRudyWorkspace() error {
 
 func (op *operation) rudyWorkspaceChecks(id string, ceiling int64) (rudyWorkspaceChecks, error) {
 	var checks rudyWorkspaceChecks
-	if err := op.row(`SELECT NOT EXISTS (SELECT 1 FROM gateway_workbench_workspaces WHERE id=$1)`, id).
+	if err := op.row(`SELECT NOT EXISTS (SELECT 1 FROM gateway_workspaces WHERE id=$1)`, id).
 		Scan(&checks.ScopeAvailable); err != nil {
 		return checks, err
 	}
@@ -147,7 +147,7 @@ func applyRudyWorkspace(op *operation) (reply, error) {
 	if quota.RemainingTokens < p.Checks.TokenCeiling {
 		return reply{}, errRudyQuota
 	}
-	result, err := op.exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ($1) ON CONFLICT DO NOTHING`, p.WorkspaceID)
+	result, err := op.exec(`INSERT INTO gateway_workspaces (id,name) VALUES ($1,$1) ON CONFLICT DO NOTHING`, p.WorkspaceID)
 	if err != nil {
 		return reply{}, err
 	}

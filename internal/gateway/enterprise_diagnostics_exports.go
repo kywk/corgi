@@ -69,8 +69,8 @@ func (op *operation) workbenchAuditSelection(scope workbenchScope) (workbenchAud
 	if selection.Global {
 		return selection, nil
 	}
-	rows, err := op.rows(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-		WHERE workspace_id=$1 AND ($2='' OR project_id=$2) ORDER BY legacy_project_id,legacy_workspace_id`, scope.WorkspaceID, scope.ProjectID)
+	rows, err := op.rows(`SELECT id,workspace_id FROM gateway_projects
+		WHERE workspace_id=$1 AND ($2='' OR id=$2) ORDER BY id,workspace_id`, scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return selection, err
 	}

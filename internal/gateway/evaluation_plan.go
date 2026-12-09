@@ -151,7 +151,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	if len(suite.Cases) == 0 {
 		return plan, invalid("The evaluation suite has no cases")
 	}
-	project, err := op.project(target.ProjectID)
+	project, err := op.project(target.WorkspaceID, target.ProjectID)
 	if err != nil {
 		return plan, err
 	}

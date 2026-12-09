@@ -211,7 +211,7 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 	if err != nil {
 		return nil, err
 	}
-	p, err := op.project(scope.ProjectID)
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return nil, err
 	}
