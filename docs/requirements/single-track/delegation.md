@@ -14,7 +14,7 @@
 | 06 | `tasks.go`、`a2a*.go`、`workflows.go`、`workflow_views.go`、`resources.go`、`tool_grants*.go`、`workbench_dispatch*.go` | Key 核發與治理 |
 | 07 | `models.go`、`model_*.go`、`workbench_providers.go`、`costs.go`、`nodes.go` 中的模型判斷 | 節點 session |
 | 08 | `workspace_agents.go`、`company_agents.go`、`workbench_publication*.go`、`evaluation*.go`、`releases.go` | 資源政策解析 |
-| 09 | `agent_resource_policy*.go`、`agent_resources_resolution.go`、`contracts/agent-resource*.md` | 發布流程 |
+| 09 | `agent_resource*.go`、`agent_resources*.go`、Gateway 節點下發與 runtime assignment 中的資源專用分支、`contracts/agent-resource*.md` | 發布流程 |
 | 10 | `runtime/`、`node_readiness.go`、`nodes.go` 中的協定與清單判斷、`cmd/node`、`cmd/worker-mcp`、`integration/outbound-sessions/` | 模型判斷 |
 | 11 | `rudy_*.go`、`cmd/rudy-sandbox-worker`、`contracts/rudy-*.md` | Workspace 建立邏輯（使用 04 的入口） |
 | 12 | `admin_tasks.go`、`task_operations.go`、`enterprise_diagnostics_*.go`、`audit.go`、`events.go`、`event_delivery.go` | Key 治理 |

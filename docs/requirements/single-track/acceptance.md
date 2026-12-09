@@ -89,6 +89,8 @@
 | 管理台公司 Agent 表單、評估、任務比較的新欄位（t08 回報） | 第二階段對接 | 13 |
 | 節點群組測試與 `manager-pools` fixture 的舊外部模型陣列（t08 回報） | 改為固定 Provider／Model 組合 | 15 |
 | Host 身分回呼共用切片可能競態（t08 回報） | 回呼結果在 Gateway 端複製後再填值 | 12 |
+| Rudy Workspace 預檢與套用（t11 提問） | 修正第 6 項：保留配額預檢與確認收據；apply 呼叫 04 的同一 Workspace 建立邏輯（同授權、稽核、驗證），不直接寫表、不新增 Project 套用 | 11 |
+| 政策 `project_overrides`、緊急封鎖 `scope.project_ids` 只帶 Project ID（t09 提問） | 改為 `{workspace_id, project_id}` 完整目標；09 直接修正契約、OpenAPI 與 fixture（含 `ready_packages.workspace_id`） | 09 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
