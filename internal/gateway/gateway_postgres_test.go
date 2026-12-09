@@ -136,13 +136,16 @@ func checkFault(t *testing.T, r wireResponse, code string) {
 	}
 }
 
+// project creates Workspace id and, in it, one Project for each workspace ID
+// in limits. It is a transitional helper: 05–12 rewrite fixtures to name a
+// Workspace and Project explicitly.
 func (f fixture) project(id string, policy, limits Policy) {
 	f.t.Helper()
-	f.want(201, "POST", "/admin/projects", testAdmin, "", map[string]any{
-		"id": id, "name": id, "background": "frozen context", "policy": policy, "limits": limits,
-	})
-	for _, workspace := range limits.WorkspaceIDs {
-		f.want(200, "PUT", "/admin/projects/"+id+"/workspaces/"+workspace, testAdmin, "", map[string]any{"name": workspace, "enabled": true})
+	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]any{"id": id, "name": id})
+	for _, project := range limits.WorkspaceIDs {
+		f.want(201, "POST", "/admin/workspaces/"+id+"/projects", testAdmin, "", map[string]any{
+			"id": project, "name": project, "background": "frozen context", "policy": policy, "limits": limits,
+		})
 	}
 }
 

@@ -190,10 +190,10 @@ func (op *operation) rudyChatResourceDraftProject(scope workbenchScope) (string,
 		if scope.ProjectID == "" {
 			return "", errNotFound
 		}
-		if err := op.row(`SELECT legacy_project_id FROM gateway_workbench_scope_mappings WHERE workspace_id=$1 AND project_id=$2`,
-			scope.WorkspaceID, scope.ProjectID).Scan(&project); err != nil {
-			return "", missing(err)
+		if err := op.requireExistingScope(Scope{ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID}); err != nil {
+			return "", err
 		}
+		project = scope.ProjectID
 		reader.workbenchAccess = workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
 		var err error
 		reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, project)

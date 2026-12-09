@@ -31,18 +31,16 @@ func listOperationsNodes(op *operation) (reply, error) {
 		if selection.ProjectID == "" {
 			return reply{}, invalid("Node capacity requires a Workbench Project")
 		}
-		err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-			WHERE project_id=$1 AND workspace_id=$2`, selection.ProjectID, selection.WorkspaceID).
-			Scan(&scope.ProjectID, &scope.WorkspaceID)
-		if err != nil {
-			return reply{}, missing(err)
+		scope = Scope{ProjectID: selection.ProjectID, WorkspaceID: selection.WorkspaceID}
+		if err := op.requireExistingScope(scope); err != nil {
+			return reply{}, err
 		}
 	} else if scope.ProjectID == "" {
 		return reply{}, invalid("Node capacity requires a Project")
 	} else if err := op.authorize(scope); err != nil {
 		return reply{}, err
 	}
-	project, err := op.project(scope.ProjectID)
+	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}

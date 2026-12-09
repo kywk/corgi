@@ -829,7 +829,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			}
 			view := projects[c.projectID]
 			if view == nil {
-				p, err := op.project(c.projectID)
+				p, err := op.project(c.workspaceID, c.projectID)
 				if err != nil {
 					return "", 0, err
 				}

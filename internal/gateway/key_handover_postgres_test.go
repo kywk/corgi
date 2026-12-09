@@ -15,12 +15,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 	p := basicPolicy("qa", "demo")
 	f.project(project, p, p)
 	f.project("other-project", basicPolicy("qa"), basicPolicy("qa"))
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ga11-workspace');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('ga11-canonical','ga11-workspace');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ('notes-project','qa','ga11-canonical','ga11-workspace','fixture','validation');`); err != nil {
-		t.Fatal("prepare the GA11 Workbench scope")
-	}
+	seedScope(t, app.db, "ga11-workspace", "ga11-canonical")
 	assign := func(id, field, value string) {
 		t.Helper()
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+id, testAdmin, "", map[string]any{

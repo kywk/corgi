@@ -152,10 +152,7 @@ func (op *operation) workbenchPathScope() Scope {
 }
 
 func (op *operation) workbenchLegacyScope(scope Scope) (Scope, error) {
-	var legacy Scope
-	err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-		WHERE project_id=$1 AND workspace_id=$2`, scope.ProjectID, scope.WorkspaceID).Scan(&legacy.ProjectID, &legacy.WorkspaceID)
-	return legacy, missing(err)
+	return scope, op.requireExistingScope(scope)
 }
 
 func (op *operation) workbenchReleaseTarget(roles ...Role) (ReleaseTarget, error) {
@@ -365,7 +362,7 @@ func getWorkbenchEffectiveResources(op *operation) (reply, error) {
 }
 
 func (op *operation) workbenchReleaseProject(legacy Scope) (Project, int64, error) {
-	p, err := op.project(legacy.ProjectID)
+	p, err := op.project(legacy.WorkspaceID, legacy.ProjectID)
 	if err != nil {
 		return p, 0, err
 	}

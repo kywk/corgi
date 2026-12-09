@@ -555,8 +555,8 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 	var models map[string]schedulingModel
 	for i := range workspaces {
 		w := &workspaces[i]
-		if p.ID != w.ProjectID {
-			p, err = op.project(w.ProjectID)
+		if p.ID != w.ProjectID || p.WorkspaceID != w.WorkspaceID {
+			p, err = op.project(w.WorkspaceID, w.ProjectID)
 			if err != nil {
 				return out, nil, err
 			}

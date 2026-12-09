@@ -211,7 +211,7 @@ func previewAgentResources(op *operation) (reply, error) {
 	if assignmentResourceSettings(&next).PlatformSkillRefs != nil {
 		out.PlatformSkillSelection = "explicit"
 	}
-	p, err := op.project(target.ProjectID)
+	p, err := op.project(target.WorkspaceID, target.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}

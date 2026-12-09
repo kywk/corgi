@@ -72,13 +72,12 @@ const (
 		CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END)`
 )
 
-const taskOperationsColumns = `, m.project_id AS workbench_project_id,m.workspace_id AS workbench_workspace_id,
+const taskOperationsColumns = `, t.project_id AS workbench_project_id,t.workspace_id AS workbench_workspace_id,
 	` + taskTargetType + ` AS target_type,` + taskTargetID + ` AS target_id,
 	` + taskEffectiveAgent + ` AS effective_agent_id,` + taskExecutionKind + ` AS execution_kind,d.publication_revision,
 	COALESCE(wr.id,ws.run_id) AS workflow_run_id,ws.step AS workflow_step`
 
 const taskOperationsJoins = `
-	LEFT JOIN gateway_workbench_scope_mappings m ON m.legacy_project_id=t.project_id AND m.legacy_workspace_id=t.workspace_id
 	LEFT JOIN gateway_workflow_runs wr ON wr.parent_task_id=t.id AND wr.project_id=t.project_id AND wr.workspace_id=t.workspace_id
 	LEFT JOIN (gateway_workflow_steps ws JOIN gateway_workflow_runs sr ON sr.id=ws.run_id)
 		ON ws.task_id=t.id AND sr.project_id=t.project_id AND sr.workspace_id=t.workspace_id`

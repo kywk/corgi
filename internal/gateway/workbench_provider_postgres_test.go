@@ -140,14 +140,8 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	for _, project := range []string{"pw01-alpha", "pw01-beta"} {
 		f.project(project, policy, policy)
 	}
-	if _, err := BackfillWorkbenchScopes(ctx, db, []WorkbenchScopeMapping{
-		{LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"},
-			Source: "pw01/dispatch", ConfirmedBy: "fixture"},
-		{LegacyScope: Scope{ProjectID: "pw01-beta", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-beta", WorkspaceID: "pw01-team-b"},
-			Source: "pw01/dispatch", ConfirmedBy: "fixture"},
-	}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	seedScope(t, db, "pw01-team-a", "pw01-alpha")
+	seedScope(t, db, "pw01-team-b", "pw01-beta")
 
 	anonymous, err := f.exchange("GET", providerAdminPath, "", "", nil, func(r *http.Request) {
 		r.Header.Del("X-Test-Host-Session")

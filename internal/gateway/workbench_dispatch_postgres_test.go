@@ -57,7 +57,7 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 	}) {
 		return WorkbenchAttemptConfiguration{}, errNotFound
 	}
-	p, err := op.project(pw06LegacyProject)
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
@@ -103,11 +103,7 @@ func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
 
 func pw06Mapping(t *testing.T, db *sql.DB, legacyProject string, scope Scope) {
 	t.Helper()
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_workspaces (id) VALUES ($1) ON CONFLICT DO NOTHING`, scope.WorkspaceID)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ($1,$2)`, scope.ProjectID, scope.WorkspaceID)
-	ea3Exec(t, db, `INSERT INTO gateway_workbench_scope_mappings
-		(legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ($1,'qa',$2,$3,'fixture','fixture-owner')`, legacyProject, scope.ProjectID, scope.WorkspaceID)
+	seedScope(t, db, scope.WorkspaceID, scope.ProjectID)
 }
 
 func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency int, requestBudget int64) (fixture, fixture, *sql.DB, issuedKey, *pw06TestPublications) {

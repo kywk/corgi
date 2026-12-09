@@ -43,7 +43,7 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 	if _, err := op.requestedAgentResource(projectID, false); err != nil {
 		return reply{}, err
 	}
-	p, err := op.project(projectID)
+	p, err := op.project(op.request.PathValue("workspace_id"), projectID)
 	if err != nil {
 		return reply{}, err
 	}

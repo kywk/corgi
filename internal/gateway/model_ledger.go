@@ -136,7 +136,7 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 		return modelLedgerEntry{}, false, err
 	}
 	if newRequest {
-		if err := op.checkModelBudget(a, t.ProjectID); err != nil {
+		if err := op.checkModelBudget(a, t.WorkspaceID, t.ProjectID); err != nil {
 			return modelLedgerEntry{}, false, err
 		}
 	}
