@@ -261,13 +261,15 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 		}
 		return reply{}, errState
 	}
-	reviewScope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
-	if err := op.authorize(agentResourceManagerGate, reviewScope); err != nil {
-		return reply{}, err
+	grants := op.assignmentsFor(agentResourceManagerGate.actions(), r.ownerScope())
+	if len(grants) == 0 {
+		return reply{}, errForbidden
 	}
+	actor := op.actor.Actor
+	actor.Role = grants[0].Role
 	review := AgentResourceReview{
 		ResourceID: r.ResourceID, DraftVersion: d.DraftVersion, PreflightID: body.PreflightID,
-		Actor: op.actor.Actor, Scope: reviewScope, At: op.now, Decision: decision, ChangeReasonCode: d.ChangeReasonCode,
+		Actor: actor, Scope: grants[0].Scope, At: op.now, Decision: decision, ChangeReasonCode: d.ChangeReasonCode,
 	}
 	data, err := json.Marshal(review)
 	if err != nil {
@@ -302,8 +304,12 @@ func (op *operation) agentResourceReviewValid(r storedAgentResource, d storedAge
 	if review == nil || d.Preflight == nil || review.Decision != "approved" || review.Actor.Kind != "human" ||
 		review.Actor.ID == "" || d.editedBy(review.Actor.ID) || review.ResourceID != r.ResourceID ||
 		review.DraftVersion != d.DraftVersion || review.PreflightID != d.Preflight.PreflightID ||
-		!slices.Contains([]string{workbenchSuperadmin, workbenchWorkspaceAdmin, workbenchWorkspaceManager}, review.Actor.Role) || !review.Scope.covers(Scope{ProjectID: r.ProjectID}) {
+		!slices.Contains([]string{workbenchSuperadmin, workbenchWorkspaceAdmin, workbenchWorkspaceManager}, review.Actor.Role) || !review.Scope.covers(r.ownerScope()) {
 		return false, nil
+	}
+	revoked, err := op.actorRevoked(review.Actor.ID, agentResourceManagerGate.actions(), r.ownerScope())
+	if err != nil || revoked {
+		return false, err
 	}
 	if d.reviewCredentialID != "" {
 		var hash []byte
@@ -450,7 +456,7 @@ func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedA
 	if _, err := op.exec(`DELETE FROM gateway_agent_resource_drafts WHERE resource_id=$1`, r.ResourceID); err != nil {
 		return reply{}, err
 	}
-	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, revision}, false, true)
+	v, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, revision}, true)
 	op.event.ReasonCode, op.event.Revision, op.event.PreviousRevision = "published", revision, r.LatestRevision
 	return respond(http.StatusOK, v.AgentResourceVersion), err
 }

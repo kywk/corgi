@@ -404,12 +404,11 @@ func (op *operation) projectOccupied(scope Scope) (int, error) {
 	return occupied, err
 }
 
-func (op *operation) expire(incompatibleResourceAttempts ...string) error {
+func (op *operation) expire() error {
 	incompatible, err := op.incompatibleResourcePolicyLeases()
 	if err != nil {
 		return err
 	}
-	incompatible = append(incompatible, incompatibleResourceAttempts...)
 	var expired uint64
 	var stoppedNodes []string
 	// Revoking the submitting Key stops its work. Credential expiry applies to
@@ -444,11 +443,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR (n.model_route='external' AND EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard'))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
-				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'
-					THEN a.agent_resource_policy_snapshot_digest IS NULL OR a.agent_resource_policy_snapshot_digest
-						IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resource_policy,policy_snapshot_digest}')
-					ELSE a.agent_resource_policy_snapshot_digest IS NOT NULL OR a.agent_resource_manifest_sha256
-						IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resources,manifest_sha256}') END
+				OR a.agent_resource_policy_snapshot_digest IS DISTINCT FROM (t.agent_snapshot #>> '{agent_resource_policy,policy_snapshot_digest}')
 				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))

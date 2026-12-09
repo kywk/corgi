@@ -156,7 +156,7 @@ func (op *operation) workbenchConfiguration(p Project, scope Scope, settings *wo
 	if !mounts.empty() {
 		overlay = &mounts
 	}
-	resources, err := op.resolveResourceConfigurationWithMounts(p, s, policy, nil, false, overlay)
+	resources, err := op.resolveResourceConfigurationWithMounts(p, s, policy, nil, overlay)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}

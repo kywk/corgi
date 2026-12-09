@@ -388,7 +388,7 @@ func (op *operation) snapshotCompanyAgentUnderParent(p Project, s WorkspaceAgent
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
 	}
-	resolved, err := op.resolveResourceConfiguration(p, s, policy, parent, false)
+	resolved, err := op.resolveResourceConfiguration(p, s, policy, parent)
 	if err != nil {
 		return CompanyAgentSnapshot{}, err
 	}

@@ -146,7 +146,7 @@ type localAttempt struct {
 	missing         bool
 	orphan          bool
 	policy          *agentresources.PolicyManifest
-	project         string
+	scope           ProjectKey
 	expires         time.Time
 	dispatchNotSent bool
 }
@@ -256,7 +256,7 @@ func (s *nodeSession) claim(ctx context.Context) error {
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
 	done := make(chan workerCompletion, 1)
 	s.attempts[assignment.Lease] = &localAttempt{
-		guard: guard, done: done, policy: assignment.PolicyResources, project: assignment.ProjectID, expires: assignment.ExpiresAt,
+		guard: guard, done: done, policy: assignment.PolicyResources, scope: ProjectKey{assignment.WorkspaceID, assignment.ProjectID}, expires: assignment.ExpiresAt,
 	}
 	capabilities := s.resourceCapabilities
 	go func() {
@@ -371,7 +371,7 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	for lease, attempt := range s.attempts {
 		a, tracked := remote[lease]
 		attempt.missing = !tracked
-		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.project, attempt.policy) {
+		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.scope.WorkspaceID, attempt.scope.ProjectID, attempt.policy) {
 			attempt.cancel()
 		} else {
 			attempt.expires = a.ExpiresAt

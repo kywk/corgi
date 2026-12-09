@@ -66,7 +66,7 @@ func (op *operation) deliverySteps(t taskState) ([]pinnedRedactionStep, error) {
 			!validID(step.ResourceID) || step.PolicyRevision < 1 || !agentResourceDigestPattern.MatchString(step.ProfileSHA256) {
 			return nil, errResourcePolicyStepFailed
 		}
-		profile, err := op.approvedRedactionProfile(t.ProjectID, step.ProfileID, step.ProfileRevision)
+		profile, err := op.approvedRedactionProfile(Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}, step.ProfileID, step.ProfileRevision)
 		if err != nil {
 			return nil, err
 		}

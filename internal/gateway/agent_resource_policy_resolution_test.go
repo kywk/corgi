@@ -30,16 +30,17 @@ func TestAgentResourcePolicyResolutionSelectionFixture(t *testing.T) {
 			Settings   agentresources.PlatformPolicyRules
 		}
 		Cases []struct {
-			Name       string
-			ResourceID string `json:"resource_id"`
-			ProjectID  string `json:"project_id"`
-			AgentID    string `json:"agent_id"`
-			Capability string
-			Revision   int64 `json:"policy_revision"`
-			Selection  string
-			Delegated  bool
-			State      agentresources.PlatformPolicyState `json:"expected_state"`
-			Included   bool                               `json:"expected_included"`
+			Name        string
+			ResourceID  string `json:"resource_id"`
+			WorkspaceID string `json:"workspace_id"`
+			ProjectID   string `json:"project_id"`
+			AgentID     string `json:"agent_id"`
+			Capability  string
+			Revision    int64 `json:"policy_revision"`
+			Selection   string
+			Delegated   bool
+			State       agentresources.PlatformPolicyState `json:"expected_state"`
+			Included    bool                               `json:"expected_included"`
 		} `json:"resolution_cases"`
 	}
 	readResourcePolicyFixture(t, "scenario", &fixture)
@@ -52,12 +53,12 @@ func TestAgentResourcePolicyResolutionSelectionFixture(t *testing.T) {
 				if published.ResourceID != test.ResourceID || published.Revision != test.Revision {
 					continue
 				}
-				rule := published.Settings.RuleForProject(test.ProjectID)
+				rule := published.Settings.RuleForProject(test.WorkspaceID, test.ProjectID)
 				item := resolutionPolicyRule{
 					rule: rule, id: test.ResourceID, selection: test.Selection, kind: "harness",
 					applicable: policyRuleApplies(rule, CompanyAgent{ID: test.AgentID, companyAgentConfig: companyAgentConfig{Capability: test.Capability}}),
 				}
-				policy := &resourcePolicyResolution{enforced: true, rules: map[string]resolutionPolicyRule{item.id: item}}
+				policy := &resourcePolicyResolution{rules: map[string]resolutionPolicyRule{item.id: item}}
 				state := agentresources.PlatformPolicyBlocked
 				if item.applicable {
 					state = rule.State
@@ -97,36 +98,36 @@ func TestAgentResourcePolicyResolutionRuntimeFixture(t *testing.T) {
 	if hash, err := manifest.Hash(); err != nil || hash != manifest.ManifestSHA256 {
 		t.Fatalf("manifest hash = %q (%v), want %q", hash, err, manifest.ManifestSHA256)
 	}
-	v1 := agentresources.Manifest{
-		ManifestVersion: agentresources.Version, ResolverVersion: agentresources.Version,
+	contents := agentresources.Manifest{
+		ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
 		AgentRevision: manifest.AgentRevision, AssignmentRevision: manifest.AssignmentRevision,
 		ResolvedTextSizeBytes: manifest.ResolvedTextSizeBytes, AttachmentsSizeBytes: manifest.AttachmentsSizeBytes,
 	}
 	for _, layer := range manifest.InstructionLayers {
 		for _, entry := range layer.Entries {
-			v1.Entries = append(v1.Entries, entry.Entry)
+			contents.Entries = append(contents.Entries, entry.Entry)
 		}
 	}
-	v1.ManifestSHA256 = v1.Hash()
-	before, err := json.Marshal(v1)
+	contents.ManifestSHA256 = contents.Hash()
+	before, err := json.Marshal(contents)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire, err := policy.WorkerManifest(&v1)
+	wire, err := policy.WorkerManifest(&contents)
 	if err != nil || wire.ManifestSHA256 != manifest.ManifestSHA256 ||
 		wire.InstructionLayers[0].Entries[0].TextBody != manifest.InstructionLayers[0].Entries[0].TextBody {
 		t.Fatalf("unexpected worker projection: %s (%v)", wire.ManifestSHA256, err)
 	}
-	after, err := json.Marshal(v1)
+	after, err := json.Marshal(contents)
 	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("v2 hydration changed the v1 bytes (%v)", err)
+		t.Fatalf("manifest hydration changed the pinned contents (%v)", err)
 	}
 	wire.InstructionLayers[0].Entries[0].Name = "另一個展示名稱"
 	if hash, err := wire.Hash(); err != nil || hash != wire.ManifestSHA256 {
 		t.Fatalf("display name affected hash: %q (%v)", hash, err)
 	}
-	v1.Entries[0].TextBody += " altered"
-	if _, err := policy.WorkerManifest(&v1); err == nil {
+	contents.Entries[0].TextBody += " altered"
+	if _, err := policy.WorkerManifest(&contents); err == nil {
 		t.Fatal("accepted changed text")
 	}
 }
@@ -136,10 +137,10 @@ func TestAgentResourcePolicyResolutionFixedVersionAndProjectOff(t *testing.T) {
 	fixed := agentresources.Ref{ResourceID: "mask", Revision: 7}
 	older := agentresources.Ref{ResourceID: "mask", Revision: 6}
 	rule := resolutionPolicyRule{
-		id: fixed.ResourceID, kind: "skill", selection: "inherit", applicable: true, legacy: true,
+		id: fixed.ResourceID, kind: "skill", selection: "inherit", applicable: true,
 		rule: agentresources.PlatformPolicyRule{State: agentresources.PlatformPolicyRequired, ResourceRevision: fixed.Revision},
 	}
-	policy := &resourcePolicyResolution{enforced: true, rules: map[string]resolutionPolicyRule{rule.id: rule}}
+	policy := &resourcePolicyResolution{rules: map[string]resolutionPolicyRule{rule.id: rule}}
 	_, _, err := policy.inspectReference(older, field, "skill", "platform")
 	assertResourcePolicyProblem(t, err, "resource_reference_conflict", field)
 	var preview agentResourcePreview
@@ -168,14 +169,7 @@ func TestAgentResourcePolicyResolutionFixedVersionAndProjectOff(t *testing.T) {
 	if policy.visibleOption(fixed) {
 		t.Fatal("an off resource is selectable")
 	}
-	policy.enforced = false
-	if _, skip, err := policy.inspectReference(older, field, "skill", "platform"); err != nil || skip || !policy.visibleOption(older) {
-		t.Fatalf("legacy resource has changed: skip=%t err=%v", skip, err)
-	}
-	rule.legacy = false
-	policy.rules[rule.id] = rule
-	_, _, err = policy.inspectReference(older, field, "skill", "platform")
-	assertResourcePolicyProblem(t, err, "not_found", field)
+
 }
 
 func TestAgentResourcePolicyResolutionOffKeepsControls(t *testing.T) {
@@ -187,7 +181,7 @@ func TestAgentResourcePolicyResolutionOffKeepsControls(t *testing.T) {
 			RequiredHostCapabilities: []string{"egress_isolation"},
 		},
 	}
-	policy := &resourcePolicyResolution{enforced: true, migrationVersion: 1, applicable: []resolutionPolicyRule{rule}}
+	policy := &resourcePolicyResolution{applicable: []resolutionPolicyRule{rule}}
 	p := Project{ID: "alpha", Policy: Policy{Tools: []string{"record.read", "record.write", "outside"}}}
 	s := WorkspaceAgentAssignment{
 		ProjectID: p.ID, WorkspaceID: "qa",
@@ -197,7 +191,7 @@ func TestAgentResourcePolicyResolutionOffKeepsControls(t *testing.T) {
 	}
 	parent := &CompanyAgentSnapshot{Tools: []string{"record.read", "record.write"}}
 	var op operation
-	out, err := op.resolveResourceConfiguration(p, s, policy, parent, false)
+	out, err := op.resolveResourceConfiguration(p, s, policy, parent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,10 +212,10 @@ func TestAgentResourcePolicyResolutionOffKeepsControls(t *testing.T) {
 	}}}
 	s.AllowProjectCustomization = true
 	s.ResourceDelegation = &agentresources.Delegation{WriteManualSkills: true}
-	_, err = op.resolveResourceConfiguration(p, s, policy, parent, false)
+	_, err = op.resolveResourceConfiguration(p, s, policy, parent)
 	assertResourcePolicyProblem(t, err, "policy_denied", "/customization/agent_resources/manual_skills/0/required_tools")
 	policy.emergencyFence = true
-	_, err = op.resolveResourceConfiguration(p, s, policy, nil, false)
+	_, err = op.resolveResourceConfiguration(p, s, policy, nil)
 	assertResourcePolicyProblem(t, err, "resource_policy_emergency_disabled", "/resolution")
 }
 
@@ -237,7 +231,7 @@ func TestAgentResourcePolicyResolutionRequiredWorkflowInheritance(t *testing.T) 
 		id: ref.ResourceID, kind: "skill", source: "project_override", revision: 3, applicable: true, selection: "inherit",
 		rule: agentresources.PlatformPolicyRule{State: agentresources.PlatformPolicyOptional, ResourceRevision: ref.Revision},
 	}
-	policy := &resourcePolicyResolution{enforced: true, rules: map[string]resolutionPolicyRule{item.id: item}}
+	policy := &resourcePolicyResolution{rules: map[string]resolutionPolicyRule{item.id: item}}
 	controls := resourcePolicyControls{parent: parent}
 	if err := controls.inherit(policy); err != nil {
 		t.Fatal(err)

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -81,120 +79,56 @@ type agentResourceFixturePackage struct {
 	Attachments []agentResourceFixtureAttachment `json:"attachments"`
 }
 
-type agentResourceFixtureManifest struct {
-	SHA256             string `json:"manifest_sha256"`
-	ResolverVersion    int    `json:"resolver_version"`
-	AgentRevision      int    `json:"agent_revision"`
-	AssignmentRevision int    `json:"assignment_revision"`
-	TextBytes          int    `json:"resolved_text_size_bytes"`
-	AttachmentBytes    int    `json:"attachments_size_bytes"`
-	Entries            []struct {
-		Kind     string `json:"kind"`
-		Source   string `json:"source"`
-		Trust    string `json:"trust"`
-		Required bool   `json:"required"`
-		Ref      struct {
-			ResourceID string `json:"resource_id"`
-			Revision   int    `json:"revision"`
-		} `json:"ref"`
-		ManualID      string                       `json:"manual_id"`
-		TextBody      string                       `json:"text_body"`
-		TextSHA256    string                       `json:"text_sha256"`
-		TextBytes     int                          `json:"text_size_bytes"`
-		RequiredTools []string                     `json:"required_tools"`
-		Package       *agentResourceFixturePackage `json:"package"`
-	} `json:"entries"`
-}
-
 func agentResourceFixtureDigest(body string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 }
 
-func verifyAgentResourceManifest(t *testing.T, manifest agentResourceFixtureManifest) {
-	t.Helper()
-	var wire strings.Builder
-	fmt.Fprintf(&wire, "corgi-agent-resource-manifest-v1\n%d\t%d\t%d\t%d\n", manifest.ResolverVersion,
-		manifest.AgentRevision, manifest.AssignmentRevision, len(manifest.Entries))
-	var textBytes, attachmentBytes int
-	for _, entry := range manifest.Entries {
-		if len(entry.TextBody) != entry.TextBytes || agentResourceFixtureDigest(entry.TextBody) != entry.TextSHA256 {
-			t.Fatalf("invalid UTF-8 byte count or digest for %s", entry.Source)
-		}
-		textBytes += entry.TextBytes
-		required, revision, packageSHA256 := "0", "", ""
-		if entry.Required {
-			required = "1"
-		}
-		if entry.Ref.ResourceID != "" {
-			revision = strconv.Itoa(entry.Ref.Revision)
-		}
-		if entry.Package != nil {
-			p := entry.Package
-			var encoded strings.Builder
-			fmt.Fprintf(&encoded, "corgi-agent-resource-package-v1\n%s\t%s\t%s\t%s\ntools\t%d\n",
-				p.HostType, p.Entrypoint, p.Version, entry.TextSHA256, len(entry.RequiredTools))
-			for _, tool := range entry.RequiredTools {
-				fmt.Fprintln(&encoded, tool)
-			}
-			fmt.Fprintf(&encoded, "attachments\t%d\n", len(p.Attachments))
-			for _, attachment := range p.Attachments {
-				fmt.Fprintf(&encoded, "%s\t%d\t%s\n", attachment.Path, attachment.Bytes, attachment.SHA256)
-				attachmentBytes += attachment.Bytes
-			}
-			packageSHA256 = agentResourceFixtureDigest(encoded.String())
-			if packageSHA256 != p.SHA256 {
-				t.Fatalf("package SHA-256 = %s, want %s", packageSHA256, p.SHA256)
-			}
-		}
-		fmt.Fprintf(&wire, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%d", entry.Kind, entry.Source, entry.Trust,
-			required, entry.Ref.ResourceID, revision, entry.ManualID, entry.TextBytes, entry.TextSHA256, packageSHA256, len(entry.RequiredTools))
-		for _, tool := range entry.RequiredTools {
-			fmt.Fprintf(&wire, "\t%s", tool)
-		}
-		wire.WriteByte('\n')
-	}
-	if digest := agentResourceFixtureDigest(wire.String()); digest != manifest.SHA256 {
-		t.Errorf("manifest SHA-256 = %s, want %s", digest, manifest.SHA256)
-	}
-	if textBytes != manifest.TextBytes || attachmentBytes != manifest.AttachmentBytes {
-		t.Errorf("manifest byte totals = (%d, %d), want (%d, %d)", textBytes, attachmentBytes, manifest.TextBytes, manifest.AttachmentBytes)
-	}
-}
-
-func TestAgentResourceManifestFixtures(t *testing.T) {
-	type claim struct {
-		Assignment struct {
-			Manifest agentResourceFixtureManifest `json:"agent_resources"`
-		} `json:"assignment"`
-	}
-	var dispatch struct {
-		Preview struct {
-			Resolution agentResourceFixtureManifest `json:"resolution"`
-		} `json:"preview"`
-		HTTPClaim     claim `json:"http_claim"`
-		MCPClaim      claim `json:"mcp_claim"`
-		LoadedReceipt struct {
-			SHA256 string `json:"manifest_sha256"`
-		} `json:"loaded_receipt"`
-	}
-	readAgentResourceJSON(t, agentResourceFixtureDir+"dispatch.json", &dispatch)
-	manifest := dispatch.Preview.Resolution
-	verifyAgentResourceManifest(t, manifest)
-	if !reflect.DeepEqual(manifest, dispatch.HTTPClaim.Assignment.Manifest) ||
-		!reflect.DeepEqual(manifest, dispatch.MCPClaim.Assignment.Manifest) || manifest.SHA256 != dispatch.LoadedReceipt.SHA256 {
-		t.Error("preview, HTTP, MCP and the loaded receipt must refer to the same manifest")
-	}
-
+func TestAgentResourcePackageFixture(t *testing.T) {
 	var packaged struct {
-		Manifest agentResourceFixtureManifest `json:"manifest"`
+		Manifest json.RawMessage `json:"manifest"`
+		Ready    json.RawMessage `json:"ready_package"`
 		Upload   struct {
 			Body   string `json:"body_utf8"`
 			SHA256 string `json:"sha256"`
 		} `json:"upload"`
 	}
 	readAgentResourceJSON(t, agentResourceFixtureDir+"package.json", &packaged)
-	verifyAgentResourceManifest(t, packaged.Manifest)
-	asset := packaged.Manifest.Entries[0].Package.Attachments[0]
+	var spec policyOpenAPI
+	readAgentResourceJSON(t, "openapi-v1.json", &spec)
+	spec.schemaFields(t, spec.Components.Schemas["AgentResourceReadyPackage"], packaged.Ready)
+	spec.schemaFields(t, spec.Components.Schemas["AgentResourcePolicyManifestV2"], packaged.Manifest)
+	if got, want := policyProjectionDigest(t, packaged.Manifest, "manifest"); got != want {
+		t.Fatalf("manifest digest = %s, want %s", got, want)
+	}
+	var manifest struct {
+		Layers []struct {
+			Entries []struct {
+				Text    string                      `json:"text_body"`
+				TextSHA string                      `json:"text_sha256"`
+				Tools   []string                    `json:"required_tools"`
+				Package agentResourceFixturePackage `json:"package"`
+			}
+		} `json:"instruction_layers"`
+	}
+	if err := json.Unmarshal(packaged.Manifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	entry := manifest.Layers[1].Entries[0]
+	pkg := entry.Package
+	var encoded strings.Builder
+	fmt.Fprintf(&encoded, "corgi-agent-resource-package-v1\n%s\t%s\t%s\t%s\ntools\t%d\n",
+		pkg.HostType, pkg.Entrypoint, pkg.Version, entry.TextSHA, len(entry.Tools))
+	for _, tool := range entry.Tools {
+		fmt.Fprintln(&encoded, tool)
+	}
+	fmt.Fprintf(&encoded, "attachments\t%d\n", len(pkg.Attachments))
+	for _, attachment := range pkg.Attachments {
+		fmt.Fprintf(&encoded, "%s\t%d\t%s\n", attachment.Path, attachment.Bytes, attachment.SHA256)
+	}
+	if agentResourceFixtureDigest(entry.Text) != entry.TextSHA || agentResourceFixtureDigest(encoded.String()) != pkg.SHA256 {
+		t.Fatal("package metadata does not match the declared digest")
+	}
+	asset := pkg.Attachments[0]
 	if len(packaged.Upload.Body) != asset.Bytes || packaged.Upload.SHA256 != asset.SHA256 ||
 		agentResourceFixtureDigest(packaged.Upload.Body) != asset.SHA256 {
 		t.Error("upload bytes, size and digest must refer to the same attachment")

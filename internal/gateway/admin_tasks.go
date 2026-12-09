@@ -69,7 +69,7 @@ type adminTaskQuery struct {
 }
 
 var adminQueueReasons = []string{
-	reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, reasonAgentResourcesNotReady, errCostRoute.Code,
+	reasonProjectConcurrency, reasonModelBudget, reasonNoNode, reasonModelNotReady, reasonCapacity, reasonResourcePolicyHostNotReady, errCostRoute.Code,
 	reasonResourcePolicyHostNotReady,
 }
 

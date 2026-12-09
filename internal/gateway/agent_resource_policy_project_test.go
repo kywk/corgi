@@ -43,14 +43,14 @@ func TestProjectAgentResourcePolicyScopeAndState(t *testing.T) {
 
 func TestProjectAgentResourcePolicyMutationJSON(t *testing.T) {
 	for _, body := range []string{
-		`{"expected_migration_version":null}`,
-		`{"expected_migration_version":0,"expected_migration_version":1}`,
-		`{"EXPECTED_MIGRATION_VERSION":0}`,
+		`{"expected_selection_version":null}`,
+		`{"expected_selection_version":0,"expected_selection_version":1}`,
+		`{"EXPECTED_SELECTION_VERSION":0}`,
 		`{}`,
 	} {
 		req := httptest.NewRequest("POST", "/", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
-		if _, err := decodeProjectResourcePolicyInput[map[string]int](req, "expected_migration_version"); err == nil {
+		if _, err := decodeProjectResourcePolicyInput[map[string]int](req, "expected_selection_version"); err == nil {
 			t.Fatalf("accepted %s", body)
 		}
 	}

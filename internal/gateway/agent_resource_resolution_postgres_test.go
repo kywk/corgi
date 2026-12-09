@@ -21,27 +21,36 @@ func publishTestAgentResource(f fixture, collection, kind, body string) (string,
 }
 
 func TestAgentResourceResolutionPostgres(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+		"alpha": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+	}))
 	policy := basicPolicy()
+	policy.ModelRequestBudget = 100
 	f.project("alpha", policy, policy, "qa")
 	f.project("beta", policy, policy, "qa")
-	admin := f.workspaceAdmin("alpha")
+	admin := "alpha"
 	consumer := f.key("alpha", "qa").Token
 	const agentID = "resource-resolution"
 	const company = "/admin/company-agents/" + agentID
-	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + agentID
-	_, harness := publishTestAgentResource(f, platformAgentResourcesPath, "harness", "Use approved summary rules.")
+	const assignment = "/admin/workspaces/alpha/projects/qa/agents/" + agentID
+	policyPath, harness := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "harness", "policy", "Use approved summary rules.")
+	rule := agentResourcePolicyTestOverride("qa", agentresources.PlatformPolicyOptional, 1)
+	rule.WorkspaceID = "alpha"
+	agentResourcePolicyTestPublish(f, policyPath, f.releaseWant(200, "PUT", policyPath+"/draft", policyTestAuthor,
+		agentResourcePolicyTestDraft(0, 0, rule)), "publish-harness-policy")
 	projectPath, skill := publishTestAgentResource(f, alphaAgentResourcesPath, "skill", "Summarize in three fields.")
 	_, foreign := publishTestAgentResource(f, betaAgentResourcesPath, "skill", "Other tenant content.")
 
-	f.addAgent(agentID, "work", routeNone, 0)
+	seedResourceGatewayModel(t, f, "alpha")
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", resourceGatewayAgent(agentID))
 	catalog := agentresources.Catalog{
 		HarnessRefs: []agentresources.Ref{harness}, AllowedHarnessRefs: []agentresources.Ref{},
 		RequiredSkillRefs: []agentresources.Ref{}, AllowedSkillRefs: []agentresources.Ref{},
 		DefaultSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
 	}
 	f.want(200, "PATCH", company, testAdmin, "", map[string]any{
-		"harness": "Manual catalog Harness.", "skills": []string{"legacy.notice"}, "agent_resources": catalog,
+		"harness": "Manual catalog Harness.", "skills": []string{"notes.notice"}, "agent_resources": catalog,
 	})
 	a := unpack[CompanyAgent](t, f.want(200, "GET", company, testAdmin, "", nil))
 	f.want(200, "PUT", assignment, testAdmin, "", map[string]any{
@@ -53,46 +62,47 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 		ProjectSkillRefs: []agentresources.Ref{foreign}, ManualSkills: []agentresources.ManualSkill{},
 	}
 	patch := map[string]any{"agent_resources": selection}
-	checkFault(t, f.want(404, "PATCH", assignment, admin, "", patch), "not_found")
+	checkFault(t, f.releaseWant(404, "PATCH", assignment, admin, patch), "not_found")
 	selection.ProjectSkillRefs = []agentresources.Ref{skill}
 	patch["agent_resources"] = selection
-	s := unpack[WorkspaceAgentAssignment](t, f.want(200, "PATCH", assignment, admin, "", patch))
-	preview := func(revision int64) agentresources.Manifest {
+	s := unpack[WorkspaceAgentAssignment](t, f.releaseWant(200, "PATCH", assignment, admin, patch))
+	preview := func(revision int64) *agentresources.PolicySnapshot {
 		t.Helper()
-		preflight := unpack[agentResourcePreview](t, f.want(200, "POST", assignment+"/agent-resources/preview", admin, "", map[string]int64{
+		preflight := unpack[agentResourcePreview](t, f.releaseWant(200, "POST", assignment+"/agent-resources/preview", admin, map[string]int64{
 			"agent_revision": a.Revision, "assignment_revision": revision,
 		}))
-		if preflight.Resolution == nil || len(preflight.Blockers) != 0 || !preflight.Resolution.VerifyText() {
+		if preflight.PolicyResolution == nil || len(preflight.Blockers) != 0 {
 			t.Fatalf("unexpected preview: %+v", preflight)
 		}
-		return *preflight.Resolution
+		return preflight.PolicyResolution
 	}
 	m := preview(s.Revision)
-	if len(m.Entries) != 4 || m.Entries[0].Ref == nil || *m.Entries[0].Ref != harness ||
-		m.Entries[1].Source != "catalog_harness" || m.Entries[2].Source != "assignment_harness" ||
-		m.Entries[3].Ref == nil || *m.Entries[3].Ref != skill || m.Entries[3].Trust != "project" {
-		t.Fatalf("unexpected composition: %+v", m.Entries)
+	entries := m.Resolution.InstructionLayers[1].Entries
+	if len(entries) != 4 || entries[0].Ref == nil || *entries[0].Ref != harness ||
+		entries[1].Source != "catalog_harness" || entries[2].Source != "assignment_harness" ||
+		entries[3].Ref == nil || *entries[3].Ref != skill || entries[3].Trust != "project" {
+		t.Fatalf("unexpected composition: %+v", entries)
 	}
-	usage := unpack[agentResourceUsagePage](t, f.want(200, "GET", projectPath+"/usage?revision=1", admin, "", nil))
+	usage := unpack[agentResourceUsagePage](t, f.want(200, "GET", projectPath+"/usage?revision=1", testAdmin, "", nil))
 	if usage.Total != 1 || len(usage.Usage) != 1 || usage.Usage[0].Target.AgentID != a.ID ||
 		len(usage.Usage[0].Fields) != 1 || usage.Usage[0].Fields[0] != "/customization/agent_resources/project_skill_refs/0" {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
 
-	submitted := taskInput("resource-snapshot-one")
-	submitted.Target.ID = a.ID
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
+	submitted := resourceTaskInput("resource-snapshot-one", a.ID)
 	id := f.submit(consumer, submitted)
 	settings := agentResourceTestSettings("Summarize in four fields.")
 	settings.RequiredTools = []string{}
-	f.want(200, "PUT", projectPath+"/draft", admin, "", agentResourceTestPut(1, 0, settings))
-	v2 := unpack[AgentResourceVersion](t, f.want(200, "POST", projectPath+"/publish", admin, "", agentResourceTestPublish(2, "publish-two")))
-	if preview(s.Revision).ManifestSHA256 != m.ManifestSHA256 {
-		t.Fatal("publishing v2 silently changed the pinned v1")
+	f.releaseWant(200, "PUT", projectPath+"/draft", admin, agentResourceTestPut(1, 0, settings))
+	v2 := unpack[AgentResourceVersion](t, f.releaseWant(200, "POST", projectPath+"/publish", admin, agentResourceTestPublish(2, "publish-two")))
+	if preview(s.Revision).PolicySnapshotDigest != m.PolicySnapshotDigest {
+		t.Fatal("publishing a resource revision changed an existing pin")
 	}
 	selection.ProjectSkillRefs = []agentresources.Ref{{ResourceID: skill.ResourceID, Revision: v2.Revision}}
 	patch["agent_resources"] = selection
-	s = unpack[WorkspaceAgentAssignment](t, f.want(200, "PATCH", assignment, admin, "", patch))
-	if updated := preview(s.Revision); updated.Entries[3].Ref.Revision != 2 || updated.ManifestSHA256 == m.ManifestSHA256 {
+	s = unpack[WorkspaceAgentAssignment](t, f.releaseWant(200, "PATCH", assignment, admin, patch))
+	if updated := preview(s.Revision); updated.Resolution.InstructionLayers[1].Entries[3].Ref.Revision != 2 || updated.PolicySnapshotDigest == m.PolicySnapshotDigest {
 		t.Fatalf("unexpected upgraded selection: %+v", updated)
 	}
 	if replay := f.submit(consumer, submitted); replay != id {
@@ -111,8 +121,8 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	if err := json.Unmarshal(raw, &original); err != nil {
 		t.Fatal(err)
 	}
-	if original.Resources == nil || original.Resources.ManifestSHA256 != m.ManifestSHA256 ||
-		original.Resources.Entries[3].TextBody != m.Entries[3].TextBody || len(original.Skills) != 1 {
+	if original.ResourcePolicy == nil || original.ResourcePolicy.PolicySnapshotDigest != m.PolicySnapshotDigest ||
+		original.Resources.Entries[3].TextBody != "Summarize in three fields." || len(original.Skills) != 1 {
 		t.Fatalf("stored snapshot changed: %+v", original)
 	}
 }

@@ -12,23 +12,23 @@ import (
 )
 
 func TestAgentResourceLibraryPostgres(t *testing.T) {
-	alpha := Scope{ProjectID: "alpha"}
+	alpha := Scope{WorkspaceID: "alpha"}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"root":            {{Role: workbenchSuperadmin}},
 		"author":          {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
 		"editor":          {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
 		"reviewer":        {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
-		"second-reviewer": {{Role: workbenchSuperadmin, Scope: alpha}},
+		"second-reviewer": {{Role: workbenchSuperadmin}},
 		"audit":           {{Role: workbenchAudit, Scope: alpha}},
 		"operator":        {{Role: workbenchWorkspaceManager, Scope: alpha}},
-		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
 	}))
 	p := Policy{}
 	f.project("alpha", p, p, "qa")
 	f.project("beta", p, p, "qa")
-	t.Run("scoped legacy library", func(t *testing.T) {
+	t.Run("scoped resource library", func(t *testing.T) {
 		f.t = t
-		testLegacyAgentResourceLibrary(t, f)
+		testScopedAgentResourceLibrary(t, f)
 	})
 	t.Run("governed publication", func(t *testing.T) {
 		f.t = t
@@ -36,8 +36,8 @@ func TestAgentResourceLibraryPostgres(t *testing.T) {
 	})
 }
 
-const alphaAgentResourcesPath = "/admin/projects/alpha/agent-resources"
-const betaAgentResourcesPath = "/admin/projects/beta/agent-resources"
+const alphaAgentResourcesPath = "/admin/workspaces/alpha/projects/qa/agent-resources"
+const betaAgentResourcesPath = "/admin/workspaces/beta/projects/qa/agent-resources"
 const platformAgentResourcesPath = "/admin/agent-resources"
 
 func agentResourceTestSettings(body string) AgentResourceSettings {
@@ -59,55 +59,55 @@ func agentResourceTestPublish(expected int64, key string) map[string]any {
 	return map[string]any{"expected_draft_version": expected, "idempotency_key": key}
 }
 
-func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
-	key := f.workspaceAdmin("alpha")
+func testScopedAgentResourceLibrary(t *testing.T, f fixture) {
+	const author = "author"
 	checkFault(t, f.want(401, "GET", alphaAgentResourcesPath, "bad-key", "", nil), "unauthenticated")
 	checkFault(t, f.releaseWant(404, "GET", alphaAgentResourcesPath, "workspace-admin", nil), "not_found")
 	settings := agentResourceTestSettings(strings.Repeat("界", 10922) + "\r\n")
 	create := agentResourceTestCreate("create-one", settings)
-	issued := f.want(201, "POST", alphaAgentResourcesPath, key, "", create)
+	issued := f.releaseWant(201, "POST", alphaAgentResourcesPath, author, create)
 	created := unpack[createdAgentResource](t, issued)
 	id := created.Resource.ResourceID
 	path := alphaAgentResourcesPath + "/" + id
 	digest := sha256.Sum256([]byte(settings.TextBody))
-	if !validID(id) || created.Resource.Scope != "project" || created.Resource.ProjectID != "alpha" ||
+	if !validID(id) || created.Resource.Scope != "project" || created.Resource.ProjectID != "qa" ||
 		created.Resource.LatestRevision != 0 || created.Draft.DraftVersion != 1 || created.Draft.ReviewRequired ||
 		created.Draft.TextSizeBytes != 32768 || created.Draft.TextSHA256 != hex.EncodeToString(digest[:]) ||
 		created.Draft.Settings.TextBody != settings.TextBody {
 		t.Fatal("initial resource, draft or UTF-8 fingerprint differs from the create request")
 	}
-	if replay := f.want(201, "POST", alphaAgentResourcesPath, key, "", create); !bytes.Equal(issued.body, replay.body) {
+	if replay := f.releaseWant(201, "POST", alphaAgentResourcesPath, author, create); !bytes.Equal(issued.body, replay.body) {
 		t.Fatal("create replay changed the response")
 	}
 	reordered := settings
 	reordered.RequiredTools = []string{"notes.search", "notes.read"}
-	checkFault(t, f.want(409, "POST", alphaAgentResourcesPath, key, "", agentResourceTestCreate("create-one", reordered)), "idempotency_conflict")
+	checkFault(t, f.releaseWant(409, "POST", alphaAgentResourcesPath, author, agentResourceTestCreate("create-one", reordered)), "idempotency_conflict")
 	tooLarge := settings
 	tooLarge.TextBody += "!"
-	overflow := unpack[map[string]AgentResourceProblem](t, f.want(413, "POST", alphaAgentResourcesPath, key, "", agentResourceTestCreate("large", tooLarge)))["error"]
+	overflow := unpack[map[string]AgentResourceProblem](t, f.releaseWant(413, "POST", alphaAgentResourcesPath, author, agentResourceTestCreate("large", tooLarge)))["error"]
 	if overflow.Code != "resource_content_too_large" || overflow.Field != "/settings/text_body" ||
 		overflow.LimitBytes != 32768 || overflow.ActualBytes == nil || *overflow.ActualBytes != 32769 {
 		t.Fatalf("unexpected size error: %+v", overflow)
 	}
 	invalidText := agentResourceTestSettings("NUL\x00here")
-	checkFault(t, f.want(400, "POST", alphaAgentResourcesPath, key, "", agentResourceTestCreate("nul", invalidText)), "invalid_request")
+	checkFault(t, f.releaseWant(400, "POST", alphaAgentResourcesPath, author, agentResourceTestCreate("nul", invalidText)), "invalid_request")
 	short := agentResourceTestSettings("Same slug in each scope.\n")
 	short.RequiredTools = []string{}
 	invalidUnicode := agentResourceTestCreate("invalid-unicode", short)
 	invalidUnicode["settings"] = json.RawMessage(`{"slug":"summary","name":"Summary","description":"","content_format":"text/plain","text_body":"\ud800","required_tools":[]}`)
-	checkFault(t, f.want(400, "POST", alphaAgentResourcesPath, key, "", invalidUnicode), "invalid_request")
-	f.want(201, "POST", alphaAgentResourcesPath, key, "", agentResourceTestCreate("create-two", short))
+	checkFault(t, f.releaseWant(400, "POST", alphaAgentResourcesPath, author, invalidUnicode), "invalid_request")
+	f.releaseWant(201, "POST", alphaAgentResourcesPath, author, agentResourceTestCreate("create-two", short))
 	f.want(201, "POST", betaAgentResourcesPath, testAdmin, "", agentResourceTestCreate("create-one", short))
 	platform := unpack[createdAgentResource](t, f.want(201, "POST", platformAgentResourcesPath, testAdmin, "", agentResourceTestCreate("create-one", short)))
 	if platform.Resource.Scope != "platform" || platform.Resource.ProjectID != "" {
 		t.Fatalf("unexpected platform scope: %+v", platform.Resource)
 	}
 	checkFault(t, f.want(404, "GET", betaAgentResourcesPath+"/"+id+"/versions/invalid", testAdmin, "", nil), "not_found")
-	checkFault(t, f.want(404, "GET", alphaAgentResourcesPath+"/"+platform.Resource.ResourceID, key, "", nil), "not_found")
+	checkFault(t, f.releaseWant(404, "GET", alphaAgentResourcesPath+"/"+platform.Resource.ResourceID, author, nil), "not_found")
 	checkFault(t, f.releaseWant(403, "GET", path+"/draft", "audit", nil), "forbidden")
 	query := "?limit=1&q=+SuMMaRy+"
 	page := unpack[agentResourcePage](t, f.releaseWant(200, "GET", alphaAgentResourcesPath+query, "audit", nil))
-	if len(page.Resources) != 1 || page.NextCursor == "" || page.Resources[0].ProjectID != "alpha" {
+	if len(page.Resources) != 1 || page.NextCursor == "" || page.Resources[0].ProjectID != "qa" {
 		t.Fatalf("unexpected first page: %+v", page)
 	}
 	cursor := "&cursor=" + url.QueryEscape(page.NextCursor)
@@ -116,7 +116,7 @@ func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
 		t.Fatalf("unexpected second page: %+v", next)
 	}
 	checkFault(t, f.want(400, "GET", betaAgentResourcesPath+query+cursor, testAdmin, "", nil), "invalid_request")
-	checkFault(t, f.want(400, "GET", alphaAgentResourcesPath+query+cursor+"&status=active", key, "", nil), "invalid_request")
+	checkFault(t, f.releaseWant(400, "GET", alphaAgentResourcesPath+query+cursor+"&status=active", author, nil), "invalid_request")
 
 	start := make(chan struct{})
 	results := make(chan wireResponse, 2)
@@ -125,7 +125,7 @@ func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
 		candidate.Name = name
 		go func() {
 			<-start
-			response, err := f.exchange("PUT", path+"/draft", key, "", agentResourceTestPut(0, 1, candidate))
+			response, err := f.exchange("PUT", path+"/draft", "", "", agentResourceTestPut(0, 1, candidate), releaseTestActor(author))
 			if err != nil {
 				response.body = []byte(err.Error())
 			}
@@ -149,53 +149,53 @@ func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
 		t.Fatalf("draft CAS accepted %d updates, want one", saved)
 	}
 	publish := agentResourceTestPublish(2, "publish-one")
-	first := f.want(200, "POST", path+"/publish", key, "", publish)
+	first := f.releaseWant(200, "POST", path+"/publish", author, publish)
 	version := unpack[AgentResourceVersion](t, first)
 	if version.Revision != 1 || version.PreviousRevision != 0 || version.DraftVersion != 2 || version.Settings == nil ||
 		version.Settings.TextBody != settings.TextBody || version.Status != "published" {
 		t.Fatal("published revision did not preserve the draft")
 	}
-	checkFault(t, f.want(404, "GET", path+"/draft", key, "", nil), "not_found")
-	checkFault(t, f.releaseWant(409, "POST", path+"/publish", "author", publish), "version_conflict")
-	checkFault(t, f.want(409, "POST", path+"/publish", key, "", agentResourceTestPublish(1, "publish-one")), "idempotency_conflict")
-	for _, actor := range []string{"audit", "operator"} {
+	checkFault(t, f.releaseWant(404, "GET", path+"/draft", author, nil), "not_found")
+	checkFault(t, f.releaseWant(409, "POST", path+"/publish", "editor", publish), "version_conflict")
+	checkFault(t, f.releaseWant(409, "POST", path+"/publish", author, agentResourceTestPublish(1, "publish-one")), "idempotency_conflict")
+	for _, actor := range []string{"audit"} {
 		metadata := unpack[AgentResourceVersion](t, f.releaseWant(200, "GET", path+"/versions/1", actor, nil))
 		if metadata.Settings != nil || metadata.TextSHA256 != version.TextSHA256 {
 			t.Fatalf("version projection for %s exposed settings or lost metadata", actor)
 		}
 	}
-	checkFault(t, f.want(409, "PUT", path+"/draft", key, "", agentResourceTestPut(0, 0, short)), "version_conflict")
-	draft := unpack[AgentResourceDraft](t, f.want(200, "PUT", path+"/draft", key, "", agentResourceTestPut(1, 0, short)))
-	current := unpack[AgentResource](t, f.want(200, "GET", path, key, "", nil))
+	checkFault(t, f.releaseWant(409, "PUT", path+"/draft", author, agentResourceTestPut(0, 0, short)), "version_conflict")
+	draft := unpack[AgentResourceDraft](t, f.releaseWant(200, "PUT", path+"/draft", author, agentResourceTestPut(1, 0, short)))
+	current := unpack[AgentResource](t, f.releaseWant(200, "GET", path, author, nil))
 	if draft.DraftVersion != 3 || draft.BaseRevision != 1 || current.Name != version.Name {
 		t.Fatal("closed draft counter or published display metadata changed unexpectedly")
 	}
-	f.want(200, "POST", path+"/publish", key, "", agentResourceTestPublish(3, "publish-two"))
-	history := unpack[agentResourceVersionPage](t, f.want(200, "GET", path+"/versions?limit=1", key, "", nil))
+	f.releaseWant(200, "POST", path+"/publish", author, agentResourceTestPublish(3, "publish-two"))
+	history := unpack[agentResourceVersionPage](t, f.releaseWant(200, "GET", path+"/versions?limit=1", author, nil))
 	if len(history.Versions) != 1 || history.Versions[0].Revision != 2 || history.Versions[0].Settings != nil || history.NextBeforeRevision != 2 {
 		t.Fatalf("unexpected version history: %+v", history)
 	}
-	previous := unpack[agentResourceVersionPage](t, f.want(200, "GET", path+"/versions?before_revision=2", key, "", nil))
+	previous := unpack[agentResourceVersionPage](t, f.releaseWant(200, "GET", path+"/versions?before_revision=2", author, nil))
 	if len(previous.Versions) != 1 || previous.Versions[0].Revision != 1 || previous.NextBeforeRevision != 0 {
 		t.Fatalf("unexpected previous revision page: %+v", previous)
 	}
 	archive := map[string]string{"change_reason_code": "retired", "idempotency_key": "archive-one"}
-	archived := f.want(200, "POST", path+"/archive", key, "", archive)
+	archived := f.releaseWant(200, "POST", path+"/archive", author, archive)
 	archivedResource := unpack[AgentResource](t, archived)
 	if archivedResource.Archive == nil || archivedResource.Status != "archived" || archivedResource.LatestRevision != 2 {
 		t.Fatalf("unexpected archived resource: %+v", archivedResource)
 	}
-	if replay := f.want(200, "POST", path+"/archive", key, "", archive); !bytes.Equal(archived.body, replay.body) {
+	if replay := f.releaseWant(200, "POST", path+"/archive", author, archive); !bytes.Equal(archived.body, replay.body) {
 		t.Fatal("archive replay changed the response")
 	}
-	if replay := f.want(200, "POST", path+"/publish", key, "", publish); !bytes.Equal(first.body, replay.body) {
+	if replay := f.releaseWant(200, "POST", path+"/publish", author, publish); !bytes.Equal(first.body, replay.body) {
 		t.Fatal("publish replay changed the response after a second publication and archive")
 	}
-	checkFault(t, f.want(409, "PUT", path+"/draft", key, "", agentResourceTestPut(2, 0, short)), "resource_archived")
-	checkFault(t, f.want(409, "POST", path+"/publish", key, "", agentResourceTestPublish(3, "publish-new")), "resource_archived")
-	checkFault(t, f.want(409, "POST", path+"/archive", key, "", map[string]string{"change_reason_code": "retired", "idempotency_key": "new-archive"}), "resource_archived")
+	checkFault(t, f.releaseWant(409, "PUT", path+"/draft", author, agentResourceTestPut(2, 0, short)), "resource_archived")
+	checkFault(t, f.releaseWant(409, "POST", path+"/publish", author, agentResourceTestPublish(3, "publish-new")), "resource_archived")
+	checkFault(t, f.releaseWant(409, "POST", path+"/archive", author, map[string]string{"change_reason_code": "retired", "idempotency_key": "new-archive"}), "resource_archived")
 	checkAgentResourceLookup(t, f, id, version)
-	audit := f.want(200, "GET", "/admin/audit?project_id=alpha&limit=200", testAdmin, "", nil)
+	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa&limit=200", testAdmin, "", nil)
 	counts := map[string]int{}
 	for _, e := range unpack[map[string][]AuditEvent](t, audit)["events"] {
 		if e.ResourceID == id && e.Outcome == "ok" {
@@ -209,7 +209,7 @@ func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
 		bytes.Contains(audit.body, []byte("text_body")) {
 		t.Fatalf("unexpected resource audit events: %v", counts)
 	}
-	events := unpack[auditEventPage](t, f.releaseWant(200, "GET", "/admin/audit/events?project_id=alpha&action=agent_resource.publish&outcome=ok&q="+
+	events := unpack[auditEventPage](t, f.releaseWant(200, "GET", "/admin/audit/events?workspace_id=alpha&project_id=qa&action=agent_resource.publish&outcome=ok&q="+
 		url.QueryEscape(id), "audit", nil))
 	if len(events.Events) != 2 || events.Events[0].ResourceID != id || events.Events[1].ResourceID != id {
 		t.Fatalf("enterprise audit did not expose the resource metadata: %+v", events.Events)
@@ -230,11 +230,11 @@ func checkAgentResourceLookup(t *testing.T, f fixture, id string, published Agen
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx}
 	ref := AgentResourceReference{ResourceID: id, Revision: 1}
-	if _, err := op.resolveAgentResourceVersion(Scope{ProjectID: "beta", WorkspaceID: "qa"}, ref); err != errNotFound {
+	if _, err := op.resolveAgentResourceVersion(Scope{ProjectID: "qa", WorkspaceID: "beta"}, ref); err != errNotFound {
 		t.Fatalf("cross-Project reference returned %v", err)
 	}
-	v, err := op.resolveAgentResourceVersion(Scope{ProjectID: "alpha", WorkspaceID: "qa"}, ref)
-	if err != nil || v.Settings == nil || v.Settings.TextBody != published.Settings.TextBody || v.ProjectID != "alpha" ||
+	v, err := op.resolveAgentResourceVersion(Scope{ProjectID: "qa", WorkspaceID: "alpha"}, ref)
+	if err != nil || v.Settings == nil || v.Settings.TextBody != published.Settings.TextBody || v.ProjectID != "qa" ||
 		v.Scope != "project" || v.Archive == nil || v.Revocation != nil || v.Kind != "harness" || v.Status != "published" {
 		t.Fatalf("unexpected B2 lookup scope or lifecycle: scope=%s owner=%s status=%s err=%v", v.Scope, v.ProjectID, v.Status, err)
 	}
@@ -243,7 +243,7 @@ func checkAgentResourceLookup(t *testing.T, f fixture, id string, published Agen
 		VALUES ($1,1,$2)`, id, `{"actor":{"kind":"human","id":"root"},"at":"2026-01-01T00:00:00Z","change_reason_code":"emergency"}`); err != nil {
 		t.Fatal(err)
 	}
-	v, err = op.resolveAgentResourceVersion(Scope{ProjectID: "alpha"}, ref)
+	v, err = op.resolveAgentResourceVersion(Scope{ProjectID: "qa", WorkspaceID: "alpha"}, ref)
 	if err != nil || v.Archive == nil || v.Revocation == nil || v.Status != "revoked" || v.Settings == nil || v.TextSHA256 != published.TextSHA256 {
 		t.Fatalf("B2 lookup lost immutable metadata or revocation: status=%s err=%v", v.Status, err)
 	}
@@ -254,9 +254,9 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 	create := agentResourceTestCreate("before-governance", settings)
 	created := unpack[createdAgentResource](t, f.want(201, "POST", alphaAgentResourcesPath, testAdmin, "", create))
 	path := alphaAgentResourcesPath + "/" + created.Resource.ResourceID
-	f.releaseWant(200, "PUT", "/admin/projects/alpha/release-governance", "root", map[string]bool{"enabled": true})
+	f.releaseWant(200, "PUT", "/admin/workspaces/alpha/projects/qa/release-governance", "root", map[string]bool{"enabled": true})
 	checkFault(t, f.want(403, "POST", alphaAgentResourcesPath, testAdmin, "", create), "forbidden")
-	f.want(201, "POST", platformAgentResourcesPath, testAdmin, "", agentResourceTestCreate("platform-remains-legacy", settings))
+	f.want(201, "POST", platformAgentResourcesPath, testAdmin, "", agentResourceTestCreate("platform-governance-independent", settings))
 	checkFault(t, f.want(403, "POST", path+"/publish", testAdmin, "", agentResourceTestPublish(1, "governed")), "forbidden")
 	expected := func(version int64) map[string]int64 { return map[string]int64{"expected_draft_version": version} }
 	checkFault(t, f.releaseWant(409, "POST", path+"/draft/preflight", "author", expected(1)), "invalid_state")
@@ -300,7 +300,7 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 		t.Fatal(err)
 	}
 	f.releaseWant(204, "PUT", "/admin/actors/reviewer/grant-revocations", "root", map[string]any{
-		"role": workbenchWorkspaceAdmin, "scope": alpha, "revoked": true,
+		"permission": workbenchHarnessWrite, "scope": alpha, "revoked": true, "reason": "fixture-revocation",
 	})
 	checkFault(t, f.releaseWant(409, "POST", path+"/publish", "author", agentResourceTestPublish(4, "governed")), "invalid_state")
 	refreshed := unpack[AgentResourcePreflight](t, f.releaseWant(200, "POST", path+"/draft/preflight", "author", expected(4)))
@@ -311,7 +311,7 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 	f.releaseWant(200, "POST", path+"/draft/approve", "second-reviewer", review(refreshed))
 	published := unpack[AgentResourceVersion](t, f.releaseWant(200, "POST", path+"/publish", "second-reviewer", agentResourceTestPublish(5, "governed")))
 	if published.Revision != 1 || published.Author.ID != "author" || published.PublishedBy.ID != "second-reviewer" ||
-		published.Review == nil || published.Review.Scope != alpha || published.Review.Actor.Role != workbenchSuperadmin ||
+		published.Review == nil || published.Review.Scope != (Scope{}) || published.Review.Actor.Role != workbenchSuperadmin ||
 		published.Settings == nil || published.Settings.TextBody != settings.TextBody {
 		t.Fatalf("governed publication lost actor, review or settings for resource %s", published.ResourceID)
 	}

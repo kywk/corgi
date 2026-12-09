@@ -78,8 +78,8 @@ func (op *operation) purgeRetention(report *retentionReport, limit int) error {
 		case "task_payload":
 			result, err = op.exec(purgeTaskPayloadSQL, append(args, op.now)...)
 		case "agent_resource_body":
-			if report.Scope.WorkspaceID != "" {
-				return invalid("Agent resource body retention requires a platform or entire Project scope")
+			if report.Scope.WorkspaceID != "" && report.Scope.ProjectID == "" {
+				return invalid("Agent resource body retention requires the platform or a complete Workspace and Project target")
 			}
 			result, err = op.exec(purgeAgentResourceBodySQL, append(args, op.now)...)
 			if err == nil {

@@ -8,13 +8,15 @@ import (
 )
 
 func TestAgentResourceUpgradesPostgres(t *testing.T) {
-	scope := Scope{ProjectID: "alpha", WorkspaceID: "qa"}
-	manager := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{ProjectID: scope.ProjectID}}
+	scope := Scope{ProjectID: "qa", WorkspaceID: "alpha"}
+	manager := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"author": {manager}, "another-author": {manager},
 	}))
 	policy := basicPolicy()
-	f.project(scope.ProjectID, policy, policy, scope.WorkspaceID)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
+	f.project("beta", policy, policy, scope.ProjectID)
+	seedReleaseFixtureModel(t, f.releaseDB(), scope.WorkspaceID, "beta")
 	settings := agentResourceTestSettings("Summarize in three fields.")
 	settings.RequiredTools = []string{}
 	create := agentResourceTestCreate("create-upgrade-skill", settings)
@@ -31,10 +33,10 @@ func TestAgentResourceUpgradesPostgres(t *testing.T) {
 		HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{oldRef}, ManualSkills: []agentresources.ManualSkill{},
 	}
 	delegation := agentresources.Delegation{UseProjectSkills: true}
-	assignmentPath := func(agentID string) string { return "/admin/projects/alpha/workspaces/qa/agents/" + agentID }
+	assignmentPath := func(agentID string) string { return releaseProjectPath(scope) + "/agents/" + agentID }
 	var targets []agentResourceUpgradeTarget
 	for _, agentID := range []string{"upgrade-first", "upgrade-stale", "upgrade-last"} {
-		f.addAgent(agentID, "work", routeNone, 0)
+		f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", releaseFixtureAgent(agentID))
 		f.want(200, "PUT", assignmentPath(agentID), testAdmin, "", map[string]any{
 			"allow_project_customization": true, "agent_resource_delegation": delegation,
 		})
@@ -44,7 +46,7 @@ func TestAgentResourceUpgradesPostgres(t *testing.T) {
 		assignment := unpack[WorkspaceAgentAssignment](t, response)
 		targets = append(targets, agentResourceUpgradeTarget{assignment.releaseTarget(), assignment.Revision})
 	}
-	targets = append(targets, agentResourceUpgradeTarget{ReleaseTarget{Scope{ProjectID: "beta", WorkspaceID: "qa"}, "upgrade-first"}, 2})
+	targets = append(targets, agentResourceUpgradeTarget{ReleaseTarget{Scope{ProjectID: "qa", WorkspaceID: "beta"}, "upgrade-first"}, 2})
 	db := f.releaseDB()
 	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_revocations(resource_id,revision,revocation) VALUES ($1,1,$2)`,
 		resource.ResourceID, `{"actor":{"kind":"human","id":"author"},"at":"2026-01-01T00:00:00Z","change_reason_code":"emergency"}`); err != nil {

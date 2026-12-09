@@ -3,21 +3,24 @@ package gateway
 import (
 	"database/sql"
 	"encoding/json"
-	"net/http"
 	"testing"
 
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
 func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+		"alpha": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+	}))
 	basePolicy := basicPolicy()
+	basePolicy.ModelRequestBudget = 100
 	f.project("alpha", basePolicy, basePolicy, "qa")
 	consumer := f.key("alpha", "qa").Token
-	admin := f.workspaceAdmin("alpha")
+	admin := "alpha"
 	const agentID = "policy-resolution"
 	const company = "/admin/company-agents/" + agentID
-	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + agentID
+	const assignment = "/admin/workspaces/alpha/projects/qa/agents/" + agentID
 	platform, oldRef := publishTestAgentResource(f, platformAgentResourcesPath, "harness", "Earlier instructions.")
 	upgrade := agentResourceTestSettings("Pinned mandatory instructions.")
 	upgrade.RequiredTools = []string{}
@@ -26,7 +29,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	fixedRef := agentresources.Ref{ResourceID: oldRef.ResourceID, Revision: version.Revision}
 	_, projectSkill := publishTestAgentResource(f, alphaAgentResourcesPath, "skill", "Project vocabulary.")
 
-	f.addAgent(agentID, "work", routeNone, 0, "records.read")
+	seedResourceGatewayModel(t, f, "alpha")
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", resourceGatewayAgent(agentID))
 	catalog := agentresources.Catalog{
 		HarnessRefs: []agentresources.Ref{}, AllowedHarnessRefs: []agentresources.Ref{oldRef, fixedRef},
 		RequiredSkillRefs: []agentresources.Ref{}, AllowedSkillRefs: []agentresources.Ref{},
@@ -42,34 +46,21 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{projectSkill},
 		ManualSkills: []agentresources.ManualSkill{},
 	}
-	assigned := unpack[WorkspaceAgentAssignment](t, f.want(200, "PATCH", assignment, admin, "", map[string]any{"agent_resources": custom}))
+	assigned := unpack[WorkspaceAgentAssignment](t, f.releaseWant(200, "PATCH", assignment, admin, map[string]any{"agent_resources": custom}))
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	noTools := []string{}
-	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 1, "alpha", agentresources.PlatformPolicyRule{
+	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 1, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, agentresources.PlatformPolicyRule{
 		State: agentresources.PlatformPolicyRequired, ResourceRevision: fixedRef.Revision, ToolAllowlist: &noTools,
 	})
-	ea3Exec(t, db, `INSERT INTO gateway_agent_resource_policy_project_modes
-		(project_id,mode,version,actor,reason,updated_at) VALUES ('alpha','enforced',1,'{}','test',clock_timestamp())
-		ON CONFLICT(project_id) DO UPDATE SET mode='enforced'`)
 	previewBody := map[string]any{"agent_revision": agent.Revision, "assignment_revision": assigned.Revision}
 	previewPath := assignment + "/agent-resources/preview"
-	legacy := unpack[agentResourcePreview](t, f.want(200, "POST", previewPath, admin, "", previewBody))
-	if len(legacy.Blockers) != 1 || legacy.Blockers[0].Code != "policy_denied" || legacy.Resolution != nil || legacy.PolicyResolution != nil {
-		t.Fatalf("old preview must report the v2 requirement: %+v", legacy)
-	}
-	got, err := f.exchange("POST", previewPath, admin, "", previewBody, func(r *http.Request) {
-		r.Header.Set(agentresources.PolicyProtocolHeader, "2")
-	})
-	if err != nil || got.code != http.StatusOK {
-		t.Fatalf("preview: %d %s (%v)", got.code, got.body, err)
-	}
-	preview := unpack[agentResourcePreview](t, got)
+	preview := unpack[agentResourcePreview](t, f.releaseWant(200, "POST", previewPath, admin, previewBody))
 	policy := preview.PolicyResolution
-	if len(preview.Blockers) != 0 || policy == nil || !policy.RequiresV2() || preview.Resolution != nil {
+	if len(preview.Blockers) != 0 || policy == nil || !policy.RequiresV2() {
 		t.Fatalf("unexpected policy preview: %+v", preview)
 	}
 	allowed := preview.PlatformOptions["allowed_harness_refs"]
@@ -82,8 +73,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		*layers[1].Entries[0].Ref != projectSkill {
 		t.Fatalf("required and Project resources did not resolve separately: %+v", layers)
 	}
-	in := taskInput("managed-policy-task")
-	in.Target.ID = agentID
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
+	in := resourceTaskInput("managed-policy-task", agentID)
 	taskID := f.submit(consumer, in)
 	readSnapshot := func() CompanyAgentSnapshot {
 		t.Helper()
@@ -99,7 +90,7 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		t.Fatalf("task snapshot differs from preview: %+v", snapshot)
 	}
 	custom.HarnessRefs = []agentresources.Ref{oldRef}
-	conflict := f.want(409, "PATCH", assignment, admin, "", map[string]any{"agent_resources": custom})
+	conflict := f.releaseWant(409, "PATCH", assignment, admin, map[string]any{"agent_resources": custom})
 	problem := unpack[map[string]AgentResourceProblem](t, conflict)["error"]
 	if problem.Code != "resource_reference_conflict" || problem.Field != "/customization/agent_resources/harness_refs/0" {
 		t.Fatalf("unexpected fixed version conflict: %s", conflict.body)
@@ -109,8 +100,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 		(id,resource_id,policy_revision,actor,reason,created_at)
 		VALUES ('resolution-block',$1,1,'{}','test',clock_timestamp())`, fixedRef.ResourceID)
 	ea3Exec(t, db, `INSERT INTO gateway_agent_resource_policy_emergency_blocks
-		(operation_id,resource_id,project_id) VALUES ('resolution-block',$1,'alpha')`, fixedRef.ResourceID)
-	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 2, "", agentresources.PlatformPolicyRule{})
+		(operation_id,resource_id,workspace_id,project_id) VALUES ('resolution-block',$1,'alpha','qa')`, fixedRef.ResourceID)
+	writeResourcePolicyResolutionFixture(t, db, fixedRef.ResourceID, 2, Scope{}, agentresources.PlatformPolicyRule{})
 	newInput := in
 	newInput.IdempotencyKey = "managed-policy-after-block"
 	checkFault(t, f.want(409, "POST", "/tasks", consumer, "alice", newInput), "resource_policy_emergency_disabled")
@@ -120,20 +111,20 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	}
 }
 
-func writeResourcePolicyResolutionFixture(t *testing.T, db *sql.DB, resourceID string, revision int64, projectID string, rule agentresources.PlatformPolicyRule) {
+func writeResourcePolicyResolutionFixture(t *testing.T, db *sql.DB, resourceID string, revision int64, scope Scope, rule agentresources.PlatformPolicyRule) {
 	t.Helper()
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if projectID != "" {
+	if scope.ProjectID != "" {
 		raw, err := json.Marshal(rule)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tx.Exec(`INSERT INTO gateway_agent_resource_policy_project_overrides
-			(resource_id,policy_revision,project_id,rule) VALUES ($1,$2,$3,$4)`, resourceID, revision, projectID, string(raw)); err != nil {
+			(resource_id,policy_revision,workspace_id,project_id,rule) VALUES ($1,$2,$3,$4,$5)`, resourceID, revision, scope.WorkspaceID, scope.ProjectID, string(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}

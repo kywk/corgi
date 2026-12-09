@@ -348,8 +348,8 @@ func createAgentResource(op *operation, projectID string) (reply, error) {
 			ResourceID: id, ProjectID: projectID, Scope: agentResourceScope(projectID), Kind: body.Kind,
 			Slug: settings.Slug, Name: settings.Name, Description: settings.Description, Status: "active", CreatedAt: op.now,
 		}
-		if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,project_id,kind,created_at,rudy_evidence_required)
-			VALUES ($1,$2,$3,$4,$5)`, id, nilID(projectID), body.Kind, op.now, body.RudyEvidence); err != nil {
+		if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,workspace_id,project_id,kind,created_at,rudy_evidence_required)
+			VALUES ($1,$2,$3,$4,$5,$6)`, id, nilID(op.event.WorkspaceID), nilID(projectID), body.Kind, op.now, body.RudyEvidence); err != nil {
 			return reply{}, err
 		}
 		d := storedAgentResourceDraft{AgentResourceDraft: AgentResourceDraft{

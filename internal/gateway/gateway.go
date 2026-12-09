@@ -71,10 +71,9 @@ type AdminConfig struct {
 	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
 	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
 
-	// Enable only after every entry point and worker gate can honor enforced Projects.
-	AgentResourcePolicyEnforcementEnabled bool                              `json:"agent_resource_policy_enforcement_enabled,omitempty"`
-	AgentResourcePolicyHostApprovals      []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
-	RudySandboxTestSites                  []RudySandboxTestSite             `json:"rudy_sandbox_test_sites,omitempty"`
+	// Deployment-approved resource capabilities for each node and Project scope.
+	AgentResourcePolicyHostApprovals []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
+	RudySandboxTestSites             []RudySandboxTestSite             `json:"rudy_sandbox_test_sites,omitempty"`
 }
 
 type Gateway struct {
@@ -106,10 +105,9 @@ type Gateway struct {
 
 	workbenchDispatch workbenchDispatchSource
 
-	agentResourcePolicyEnforcementEnabled bool
-	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
-	sandboxTestSites                      map[sandboxTestSiteKey]sandboxTestSite
-	sandboxTicketHTTP                     *http.Client
+	resourcePolicyHosts map[resourcePolicyHostKey][]string
+	sandboxTestSites    map[sandboxTestSiteKey]sandboxTestSite
+	sandboxTicketHTTP   *http.Client
 }
 
 // defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
@@ -231,8 +229,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		modelHTTP: &http.Client{Timeout: cfg.ModelCallTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
-		workbenchDispatch:                     workbenchDispatchOwners{},
+		workbenchDispatch: workbenchDispatchOwners{},
 	}
 	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
 	g.keyRateLimits = newKeyRateLimiter()

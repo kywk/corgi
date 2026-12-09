@@ -285,7 +285,7 @@ func (op *operation) rudySandboxVersion(r storedAgentResource, baseline int64) (
 	if baseline != r.LatestRevision {
 		return storedAgentResourceDraft{}, sql.ErrNoRows
 	}
-	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, baseline}, false, true)
+	v, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, baseline}, true)
 	if err != nil {
 		return storedAgentResourceDraft{}, err
 	}
@@ -522,7 +522,7 @@ func (op *operation) rudyResourceExpandsTools(r storedAgentResource, settings Ag
 	if r.LatestRevision == 0 {
 		return true, nil
 	}
-	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, r.LatestRevision}, false, true)
+	v, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, r.LatestRevision}, true)
 	if err != nil {
 		return false, err
 	}

@@ -70,8 +70,7 @@ type Assignment struct {
 	Harness            string                         `json:"harness,omitempty"`
 	DomainInstructions string                         `json:"domain_instructions,omitempty"`
 	Skills             []string                       `json:"skills,omitempty"`
-	AgentResources     *agentresources.Manifest       `json:"agent_resources,omitempty"`
-	PolicyResources    *agentresources.PolicyManifest `json:"-"`
+	PolicyResources    *agentresources.PolicyManifest `json:"agent_resources,omitempty"`
 	preparedRequest    *agentchat.Request
 }
 
