@@ -43,7 +43,7 @@ def verify_fixture(path):
         body = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
         candidate = PREFIX + body + "_" + vector["checksum"]
         replacement = "1" if candidate[-1] == "0" else "0"
-        if not valid_v2(candidate) or valid_v2(candidate[:-1] + replacement):
+        if not valid_v2(candidate) or valid_v2(candidate[:-1] + replacement) or valid_v2(PREFIX + body):
             raise ValueError("checksum vector failed")
     return len(vectors)
 
@@ -58,7 +58,7 @@ def main():
         except (KeyError, OSError, TypeError, ValueError):
             print("Synthetic vector validation failed", file=sys.stderr)
             return 1
-        print(f"Validated {count} synthetic vectors and their modified checksums")
+        print(f"Validated {count} synthetic vectors and rejected missing or modified checksums")
         return 0
 
     candidate = sys.stdin.read(64).removesuffix("\n").removesuffix("\r")

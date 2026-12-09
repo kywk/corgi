@@ -1,8 +1,8 @@
 {
   "expected_plan_version": 0,
   "settings": {
-    "workspace_id": "qa",
     "worker_id": "sandbox-a",
+    "provider_id": "sample-provider",
     "model_id": "assist",
     "draft_version": 3,
     "cost_cap_micros": "200000",

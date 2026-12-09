@@ -1,16 +1,15 @@
 # 自治內嵌範例
 
-範例宿主從 Go 程式呼叫 `gateway.OpenWithAdmin`，用 `AdminConfig.Identity` 提供平台管理者。管理流程建立免費的 `embedded-notes` Agent，為它設定受管模型與 `notes.read` 工具，並將 Agent 分配到 `notes` Workspace。宿主以該 Workspace 的 Project key 與原使用者 `local-owner` 送件、查詢與消費 grant。節點用自己的 token 報到及領件。`notes.read` 只允許讀取本機 `welcome` 筆記。
+範例宿主從 Go 程式呼叫 `gateway.OpenWithAdmin`，用 `AdminConfig.Identity` 提供兩個具名範例身分，分別提案及覆核。宿主在 `notes` Workspace 建立 `embedded-example` Project，同步 OpenAI 相容 Provider 的模型清冊並授權給 Workspace。接著將免費的 `embedded-notes` Agent 分配到 Project，經草稿、預檢及覆核後發布。宿主以該 Project 的 Key 與原使用者 `local-owner` 呼叫 `GET /v1/targets`，透過 `POST /v1/tasks` 提交型別為 `agent` 的目標，並以相同身分查詢任務及消費工具 grant。Worker 以獨立節點憑證領件並載入 v2 資源。`notes.read` 只允許讀取本機 `welcome` 筆記。
 
-從 `corgi/` 在 Linux 或 macOS 執行。指定一個本機 PostgreSQL 資料庫及一個專用狀態目錄。先對該資料庫執行 `scripts/flyway.sh migrate`。狀態目錄保存加密金鑰、宿主憑證與任務輸出，資料庫保存任務、租約與配額。
+從儲存庫根目錄在 Linux 或 macOS 執行。使用專供此範例、已執行 `scripts/flyway.sh migrate` 的隔離 PostgreSQL 資料庫，並在 `GATEWAY_DATABASE_URL` 設定該資料庫連線資訊。專用狀態目錄保存加密金鑰、宿主憑證與任務輸出，資料庫保存任務、租約與配額。
 
 ```sh
-export GATEWAY_DATABASE_URL='postgres://postgres@127.0.0.1:54330/postgres?sslmode=disable'
 demo_state=$(mktemp -d)
 go run ./examples/embedded -state "$demo_state" -demo run first-note
 ```
 
-`-demo` 啟動只監聽 loopback 的 Chat Completions fixture。它檢查模型 Bearer，請求 `read_note` 並用工具回傳的資料產生結果。輸出 JSON 包含 `task_id`、`status`、`result_ref` 與 `output`。程式結束後可用同一個資料庫及狀態目錄查詢原任務。
+`-demo` 啟動只監聽 loopback 的模型 fixture，提供模型清冊及 Chat Completions。模型會要求執行 `read_note`，再用工具回傳的資料產生結果。輸出 JSON 包含 `task_id`、`status`、`result_ref` 與 `output`。程式結束後可用同一個資料庫及狀態目錄查詢原任務。
 
 ```sh
 go run ./examples/embedded -state "$demo_state" status TASK_ID
@@ -23,11 +22,11 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 Key 過期後，宿主送件或查詢會收到 401 `unauthenticated`。換用同譜系的有效 Key 後，以原使用者及 `task_id` 查詢既有任務，或用原冪等鍵重送相同請求。持有有效租約的 Worker 可在 Key 過期後提交結果。Key 撤銷時，執行中的任務進入取消流程，原因為 `policy_revoked`。
 
-使用自己的 Chat Completions 端點時，設定 `GATEWAY_MODEL_ENDPOINT`、`GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY`，並省略 `-demo`。宿主會在管理流程更新模型與憑證，消費端沿用同一個 Agent ID。`-input` 可替換任務內容。
+使用自己的 OpenAI 相容 Provider 時，將 `GATEWAY_MODEL_ENDPOINT` 設成 API 基底 URL，例如 `https://models.example.invalid/v1`，另設定 `GATEWAY_MODEL_NAME` 與 `GATEWAY_MODEL_API_KEY` 並省略 `-demo`。模型 ID 須出現在 Provider 的 `/models` 清冊中，並符合 Project 政策的識別碼格式。使用不同模型 ID 時，另建隔離資料庫及專用狀態目錄。`-input` 可替換任務內容。
 
 ## 輪替 Project Key
 
-核發非正式環境 Key 時，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys`。以實際的 Workspace、負責人 ID、團隊與用途取代範例值。省略期限時使用平台的 `non_prod_max_days`。管理者可用 `GET /v1/admin/governance-settings` 讀取目前值，修改後用 `PUT` 送回整份設定。 [核發範例](key-issue.json)
+核發非正式環境 Key 時，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys`。以實際的 Workspace、Project、負責人 ID、團隊與用途取代範例值。省略期限時使用平台的 `non_prod_max_days`。管理者可用 `GET /v1/admin/governance-settings` 讀取目前值，修改後用 `PUT` 送回整份設定。 [核發範例](key-issue.json)
 
 使用具核發權限的管理身分，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate`。`overlap_days` 可省略以套用治理預設。初始預設為 14 天，初始上限為 90 天。管理台可預覽指定天數的撤銷時間，Key 清單的 `revoke_after` 欄位會顯示舊 Key 實際排定的 UTC 時間。 [7 天重疊期範例](key-rotation.json)
 

@@ -17,12 +17,21 @@ func startFixture() (modelConfig, func(), error) {
 		return modelConfig{}, nil, err
 	}
 	model := modelConfig{
-		Name: "Local model fixture", Endpoint: "http://" + listener.Addr().String() + "/v1/chat/completions",
-		Model: "local-notes", Enabled: true, Credential: key,
+		Endpoint: "http://" + listener.Addr().String() + "/v1",
+		Model:    "local-notes", Credential: key,
 	}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer "+key {
+		if r.Header.Get("Authorization") != "Bearer "+key {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+			_ = json.NewEncoder(w).Encode(map[string][]map[string]string{"data": {{"id": model.Model}}})
+			return
+		}
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		var request struct {
@@ -71,7 +80,6 @@ func startFixture() (modelConfig, func(), error) {
 				"function": map[string]string{"name": noteName, "arguments": `{"note_id":"welcome"}`},
 			}}
 		}
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": message, "finish_reason": reason}}})
 	})}
 	go server.Serve(listener)

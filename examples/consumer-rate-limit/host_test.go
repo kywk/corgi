@@ -39,12 +39,16 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 	if err != nil || seconds < 1 {
 		t.Fatal("expected a positive Retry-After fixture")
 	}
-	payload := []byte(`{"workspace_id":"reports","agent_id":"summary","input":{"report":"monthly"},"idempotency_key":"monthly-example"}`)
+	payload := []byte(`{"target":{"type":"agent","id":"summary"},"input":{"report":"monthly"},"idempotency_key":"monthly-example"}`)
 	attempts := make(chan time.Time, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || !bytes.Equal(body, payload) || r.Method != http.MethodPost || r.URL.Path != "/v1/tasks" {
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if r.Header.Get("X-Gateway-User-ID") != "example-user" || r.Header.Get("Authorization") != "Bearer example-key" {
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		if len(attempts) == 0 {
@@ -62,6 +66,8 @@ func TestSubmitHonorsRetryAfter(t *testing.T) {
 		t.Fatal("construct task request")
 	}
 	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Authorization", "Bearer example-key")
+	request.Header.Set("X-Gateway-User-ID", "example-user")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds+5)*time.Second)
 	defer cancel()
 	response, err := Submit(ctx, server.Client(), request)
