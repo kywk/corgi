@@ -12,19 +12,19 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 	f, app := oidc.fixture, oidc.g
 	const workspace, otherWorkspace = "ga11-workspace", "other-workspace"
 	const departing, sharedGroup = "departing-operator", "ga11-operators"
-	p := basicPolicy("qa", "demo")
-	f.project(workspace, p, p)
-	f.project(otherWorkspace, basicPolicy("qa"), basicPolicy("qa"))
-	f.project("notes-project", basicPolicy("qa"), basicPolicy("qa"))
+	p := basicPolicy()
+	f.project(workspace, p, p, "qa", "demo")
+	f.project(otherWorkspace, basicPolicy(), basicPolicy(), "qa")
+	f.project("notes-project", basicPolicy(), basicPolicy(), "qa")
 	assign := func(id, field, value string, scope Scope) {
 		t.Helper()
-		f.want(201, "PUT", "/admin/workbench/role-assignments/"+id, testAdmin, "", map[string]any{
+		f.want(201, "PUT", "/admin/role-assignments/"+id, testAdmin, "", map[string]any{
 			"role": workbenchWorkspaceAdmin, "scope": scope,
 			"reason": "GA11 fixture", field: value,
 		})
 	}
 	assign("ga11-direct", "subject", departing, Scope{WorkspaceID: workspace})
-	assign("ga11-group", "group_id", sharedGroup, Scope{WorkspaceID: workspace, ProjectID: "qa"})
+	assign("ga11-group", "group_id", sharedGroup, Scope{WorkspaceID: workspace})
 
 	login := func(subject string, groups []string, status int) (*http.Client, string) {
 		t.Helper()
@@ -37,8 +37,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 		_, wire := enterpriseRequest(t, client, "GET", f.base+"/v1/admin/session", nil, 200)
 		return client, unpack[adminSessionView](t, wire).Actor.ID
 	}
-	// The older session carries a legacy role that the latest group observation dropped.
-	oldSession, owner := login(departing, []string{sharedGroup, "notes-demo"}, 303)
+	oldSession, owner := login(departing, []string{sharedGroup}, 303)
 	recentSession, _ := login(departing, []string{sharedGroup}, 303)
 	claimant, claimantID := login("ga11-recipient", []string{sharedGroup}, 303)
 
@@ -64,13 +63,13 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 	enterpriseRequest(t, claimant, "POST", f.base+"/v1"+offboard, reason, 403)
 	checkFault(t, rotationRequest(f, 404, "POST", "/admin/actors/unknown-actor/offboard", testAdmin, reason), "not_found")
 	result := unpack[actorOffboarding](t, rotationRequest(f, 200, "POST", offboard, testAdmin, reason))
-	if result != (actorOffboarding{RevokedSessions: 2, RevokedAssignments: 3, HandoverKeys: 3}) {
+	if result != (actorOffboarding{RevokedSessions: 2, RevokedAssignments: 2, HandoverKeys: 3}) {
 		t.Fatalf("offboarding counts differ: %+v", result)
 	}
 	for _, client := range []*http.Client{oldSession, recentSession} {
 		enterpriseRequest(t, client, "GET", f.base+"/v1/admin/session", nil, 401)
 	}
-	login(departing, []string{sharedGroup, "notes-demo"}, 403)
+	login(departing, []string{sharedGroup}, 403)
 	enterpriseRequest(t, claimant, "GET", f.base+"/v1/admin/session", nil, 200)
 
 	claim := func(key ProjectKey, status int, body any) wireResponse {
@@ -80,6 +79,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 		return result
 	}
 	frozen := governanceLineageFixture(t)["claim-outside-project"]
+	outsideProject.ProjectID = "qa"
 	for _, key := range []ProjectKey{outsideProject, outsideWorkspace} {
 		denied := unpack[map[string]apiError](t, claim(key, frozen.Status, nil))
 		if denied["error"] != frozen.Error {
@@ -133,7 +133,7 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	keyPath := func(key ProjectKey) string { return rotationKeysPath + "/" + key.ID }
 	reason := map[string]string{"reason": "GA11 deadline fixture"}
 	rotationRequest(f, 200, "POST", "/admin/actors/"+owner+"/offboard", testAdmin, reason)
-	waitingTask := f.submit(abandoned.Token, taskInput("awaiting-handover"))
+	waitingTask := seedGovernedTask(t, app, abandoned.Key, governedTask("awaiting-handover"), nil)
 	sweepAt := func(at time.Time) {
 		t.Helper()
 		clock.Store(at.Unix())

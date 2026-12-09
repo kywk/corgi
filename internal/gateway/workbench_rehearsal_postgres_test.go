@@ -33,9 +33,9 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	const primary, backup = "pw09-primary", "pw09-backup"
 	const primaryAlias, backupAlias = "assist", "assist-backup"
-	policy := basicPolicy(legacy.WorkspaceID, otherLegacy.WorkspaceID, production.WorkspaceID)
+	policy := basicPolicy()
 	policy.ModelIDs, policy.ModelRequestBudget = []string{primaryAlias, backupAlias}, 8
-	f.project(legacy.ProjectID, policy, policy)
+	f.project(legacy.ProjectID, policy, policy, legacy.WorkspaceID, otherLegacy.WorkspaceID, production.WorkspaceID)
 	pw07Map(t, f, legacy, scope)
 	pw07Map(t, f, otherLegacy, otherScope)
 	pw07Map(t, f, production, productionScope)

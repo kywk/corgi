@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -21,32 +20,6 @@ func (g *Gateway) keySuspensionRoutes() {
 	const key = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}"
 	g.route("POST "+key+"/suspend", workbenchKeySuspend, workbenchKeySuspend, suspendKey)
 	g.route("POST "+key+"/resume", workbenchKeySuspend, "key.resume", resumeKey)
-}
-
-func (key ProjectKey) MarshalJSON() ([]byte, error) {
-	// The shared governance projection has already resolved revocation and expiry.
-	if key.Status == "active" && key.suspendedAt != nil {
-		key.Status = "suspended"
-	}
-	type projectKeyWire ProjectKey
-	return json.Marshal(projectKeyWire(key))
-}
-
-func (op *operation) authorizedKeyForSuspension() (ProjectKey, error) {
-	p, err := op.pathProject(workbenchKeySuspend)
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	key, err := op.scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE workspace_id=$1 AND project_id=$2 AND id=$3",
-		p.WorkspaceID, p.ID, op.request.PathValue("key_id")))
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	if err := p.checkWritable(); err != nil {
-		return ProjectKey{}, err
-	}
-	op.event.CredentialID = key.ID
-	return key, nil
 }
 
 func keySuspensionReason(r *http.Request) (string, error) {
@@ -73,7 +46,7 @@ func (op *operation) suspendProjectKey(workspaceID, projectID, keyID, reasonCode
 	}
 	key, err := op.scanKey(op.row(`UPDATE gateway_keys
 		SET suspended_at=$4,suspended_reason_code=$5,suspended_reason=$6
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$4)
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
 		AND suspended_at IS NULL RETURNING `+keyFields, workspaceID, projectID, keyID, op.now, reasonCode, reason))
 	if err == errNotFound {
 		return ProjectKey{}, false, nil
@@ -88,7 +61,7 @@ func (op *operation) suspendProjectKey(workspaceID, projectID, keyID, reasonCode
 }
 
 func suspendKey(op *operation) (reply, error) {
-	key, err := op.authorizedKeyForSuspension()
+	_, key, err := op.manageKey(workbenchKeySuspend)
 	if err != nil {
 		return reply{}, err
 	}
@@ -108,7 +81,7 @@ func suspendKey(op *operation) (reply, error) {
 }
 
 func resumeKey(op *operation) (reply, error) {
-	key, err := op.authorizedKeyForSuspension()
+	_, key, err := op.manageKey(workbenchKeySuspend)
 	if err != nil {
 		return reply{}, err
 	}
@@ -118,7 +91,7 @@ func resumeKey(op *operation) (reply, error) {
 	}
 	key, err = op.scanKey(op.row(`UPDATE gateway_keys
 		SET suspended_at=NULL,suspended_reason_code=NULL,suspended_reason=NULL
-		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$4)
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND revoked_at IS NULL AND expires_at>$4
 		AND suspended_at IS NOT NULL AND handover_state<>'suspended_pending' RETURNING `+keyFields,
 		key.WorkspaceID, key.ProjectID, key.ID, op.now))
 	if err == errNotFound {

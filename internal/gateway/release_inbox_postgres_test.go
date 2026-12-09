@@ -24,9 +24,9 @@ func TestPostgresReleaseInbox(t *testing.T) {
 		"no-grants": {},
 	}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))
-	f.project("alpha", basicPolicy("qa", "ops"), basicPolicy("qa", "ops"))
-	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
-	f.project("empty", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "ops")
+	f.project("beta", basicPolicy(), basicPolicy(), "qa")
+	f.project("empty", basicPolicy(), basicPolicy(), "qa")
 
 	catalog := companyAgentCatalogPath + "/agent-a"
 	config := companyAgentConfig{

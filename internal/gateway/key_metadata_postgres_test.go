@@ -43,12 +43,12 @@ func keyGovernanceGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
 		case "other":
 			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
 		default:
-			return AdminIdentity{}, nil
+			return testAdminIdentity(r)
 		}
 		return AdminIdentity{Actor: Actor{Kind: "human", ID: r.Header.Get("X-Fixture-Actor")}, Assignments: []RoleAssignment{grant}}, nil
 	}}, clock.now)
-	p := basicPolicy("qa")
-	f.project("alpha", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa")
 	return f, app, clock
 }
 

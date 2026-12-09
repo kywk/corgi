@@ -44,7 +44,7 @@ const keyReviewFields = `r.id,r.workspace_id,r.project_id,r.lineage_id,r.due_at,
 	r.attested_by,r.attested_at,r.outcome,r.note`
 
 // A paused key is still eligible for review and can be explicitly revoked.
-const reviewLiveKey = `k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$1)`
+const reviewLiveKey = `k.revoked_at IS NULL AND k.expires_at>$1`
 const reviewLineageKey = `k.workspace_id=r.workspace_id AND k.project_id=r.project_id AND k.lineage_id=r.lineage_id`
 const reviewLiveLineage = `EXISTS (SELECT 1 FROM gateway_keys k WHERE ` + reviewLiveKey + ` AND ` + reviewLineageKey + `)`
 
@@ -91,6 +91,9 @@ func attestKeyReview(op *operation) (reply, error) {
 		WHERE r.workspace_id=$2 AND r.project_id=$3 AND r.id=$4`,
 		op.now, p.WorkspaceID, p.ID, op.request.PathValue("review_id")))
 	if err != nil {
+		return reply{}, err
+	}
+	if err := p.checkWritable(); err != nil {
 		return reply{}, err
 	}
 	op.event.ResourceID, op.event.CredentialID = review.ID, review.LineageID
@@ -294,7 +297,7 @@ func (op *operation) advanceKeyReview(review keyReview) error {
 		return err
 	}
 	if err := op.emit(governanceEvent{
-		Type: typ, ProjectID: review.ProjectID, WorkspaceIDs: []string{review.WorkspaceID},
+		Type: typ, Scope: Scope{WorkspaceID: review.WorkspaceID, ProjectID: review.ProjectID},
 		Subject: eventSubject{Kind: auditKeyReview, ID: review.ID, LineageID: review.LineageID},
 		Data:    map[string]string{"review_id": review.ID, "due_at": review.DueAt.Format(time.RFC3339Nano)},
 	}); err != nil {

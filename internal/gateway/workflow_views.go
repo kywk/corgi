@@ -135,18 +135,10 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	}
 	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.project_id=$2
 		AND r.user_id=$3 AND r.workspace_id=$4`, id, op.actor.ProjectID, op.actor.UserID, op.actor.WorkspaceID))
-	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
-		return run, err
-	}
-	p, err := op.project(run.view.Scope.WorkspaceID, run.view.Scope.ProjectID)
 	if err != nil {
 		return run, err
 	}
-	return run, op.authorizeWorkflowLineage(p, run)
-}
-
-func (op *operation) authorizeWorkflowLineage(_ Project, run storedWorkflow) error {
-	return op.authorizeConsumerLineage(run.keyLineageID)
+	return run, op.authorizeConsumerLineage(run.keyLineageID)
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {

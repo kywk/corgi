@@ -28,8 +28,8 @@ func TestPostgresSweepUsesInjectedClock(t *testing.T) {
 	defer server.Close()
 	f.base = server.URL
 
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
 	f.node("resource-fixture", "self_managed", "alpha")
 	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", "", "", map[string]string{
 		"workspace_id": "qa", "node_id": "resource-fixture", "idempotency_key": "clock-fixture",
@@ -186,9 +186,9 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	defer server.Close()
 	f.base = server.URL
 
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.MaxConcurrency = 2
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
 	token := f.key("alpha", "qa").Token

@@ -60,8 +60,8 @@ func (g *Gateway) keyRequestRoutes() {
 	const requests = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests"
 	g.route("POST "+requests, workbenchKeyIssue, "key.request.submit", submitKeyRequest)
 	g.route("GET /v1/admin/key-requests", workbenchKeyIssue+" or "+workbenchKeyApprove, "", listKeyRequests)
-	g.route("POST "+requests+"/{request_id}/approve", gateSession, "key.request.approve", approveKeyRequest)
-	g.route("POST "+requests+"/{request_id}/reject", gateSession, "key.request.reject", rejectKeyRequest)
+	g.route("POST "+requests+"/{request_id}/approve", workbenchKeyApprove, "key.request.approve", approveKeyRequest)
+	g.route("POST "+requests+"/{request_id}/reject", workbenchKeyApprove, "key.request.reject", rejectKeyRequest)
 	g.route("POST "+requests+"/{request_id}/issue", workbenchKeyIssue, "key.request.issue", issueRequestedKey)
 }
 
@@ -186,18 +186,6 @@ func rejectKeyRequest(op *operation) (reply, error) {
 
 func (op *operation) decideKeyRequest(status string) (reply, error) {
 	p, err := op.pathProject(workbenchKeyApprove)
-	if err == errForbidden {
-		var self bool
-		if queryErr := op.row(`SELECT EXISTS(SELECT 1 FROM gateway_key_requests
-			WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND requested_by=$4)`,
-			op.request.PathValue("workspace_id"), op.request.PathValue("project_id"),
-			op.request.PathValue("request_id"), op.actor.Actor.ID).Scan(&self); queryErr != nil {
-			return reply{}, queryErr
-		}
-		if self {
-			return reply{}, errSelfKeyApproval
-		}
-	}
 	if err != nil {
 		return reply{}, err
 	}
@@ -295,7 +283,7 @@ func (r keyRequest) auditScope(event *AuditEvent) {
 }
 
 func (op *operation) emitKeyRequest(r keyRequest, eventType string) error {
-	return op.emit(governanceEvent{Type: eventType, ProjectID: r.ProjectID, WorkspaceIDs: []string{r.WorkspaceID},
+	return op.emit(governanceEvent{Type: eventType, Scope: Scope{WorkspaceID: r.WorkspaceID, ProjectID: r.ProjectID},
 		Subject: eventSubject{Kind: "key_request", ID: r.ID},
 		Data:    map[string]string{"request_id": r.ID, "status": r.Status}})
 }

@@ -35,7 +35,7 @@ try:
             for width in (1440, 390):
                 step = f"{width}px load Key list"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys", wait_until="networkidle")
+                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports", wait_until="networkidle")
                 control = page.get_by_role("combobox", name="生命週期", exact=True)
                 metadata = page.get_by_role("combobox", name="中繼資料", exact=True)
                 rows_match(page, [idle, expiring, active])

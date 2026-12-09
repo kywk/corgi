@@ -150,19 +150,15 @@ func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []by
 }
 
 func (op *operation) taskSubmission(workspaceID, projectID, key string) (string, []byte, error) {
-	var id, lineageID string
+	var id string
 	var hash []byte
-	err := op.row(`SELECT t.id,t.request_hash,COALESCE(t.key_lineage_id,'')
+	err := op.row(`SELECT t.id,t.request_hash
 		FROM gateway_tasks t
 		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.idempotency_key=$3
 			AND (t.key_lineage_id=$4 OR $4='')
 		ORDER BY t.created_at,t.id LIMIT 1`, workspaceID, projectID, key, op.actor.keyLineageID).
-		Scan(&id, &hash, &lineageID)
-	if err != nil {
-		return "", nil, err
-	}
-	// The caller checks the request hash and policy before committing this read.
-	return id, hash, op.authorizeConsumerLineage(lineageID)
+		Scan(&id, &hash)
+	return id, hash, err
 }
 
 func createTask(op *operation) (reply, error) {
@@ -272,7 +268,7 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
 		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,
-			(SELECT COALESCE(lineage_id,id) FROM gateway_keys WHERE id=$5))`,
+			(SELECT lineage_id FROM gateway_keys WHERE id=$5))`,
 		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
 		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
@@ -305,16 +301,12 @@ func (op *operation) ownedTask() (taskState, Project, error) {
 	}
 	p, err := op.workspace(t.WorkspaceID, false)
 	if err == nil {
-		err = op.authorizeTaskLineage(t, p)
+		err = op.authorizeConsumerLineage(t.keyLineageID)
 	}
 	if err == nil {
 		op.setTaskScope(t)
 	}
 	return t, p, err
-}
-
-func (op *operation) authorizeTaskLineage(t taskState, _ Project) error {
-	return op.authorizeConsumerLineage(t.keyLineageID)
 }
 
 func (op *operation) setTaskScope(t taskState) {
@@ -337,7 +329,7 @@ func getTask(op *operation) (reply, error) {
 }
 
 func (op *operation) consumerTaskView(t taskState, p Project) (Task, error) {
-	if err := op.authorizeTaskLineage(t, p); err != nil {
+	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
 		return Task{}, err
 	}
 	return op.taskWithResult(t, p)
@@ -504,14 +496,14 @@ func budgetFits(p Project, requests int64) bool {
 	return left >= p.ModelRequestsReserved && requests <= left-p.ModelRequestsReserved
 }
 
-func (op *operation) projectOccupied(id string) (int, error) {
+func (op *operation) projectOccupied(scope Scope) (int, error) {
 	var occupied int
 	err := op.row(`SELECT
 		(SELECT count(*) FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
-			WHERE t.project_id=$1 AND a.reclaimed_at IS NULL)
-		+ (SELECT count(*) FROM gateway_resource_leases WHERE project_id=$1 AND status IN ('active','cancelling'))
-		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE project_id=$1 AND status IN ('queued','running'))`,
-		id).Scan(&occupied)
+			WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL)
+		+ (SELECT count(*) FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND status IN ('active','cancelling'))
+		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE workspace_id=$1 AND project_id=$2 AND status IN ('queued','running'))`,
+		scope.WorkspaceID, scope.ProjectID).Scan(&occupied)
 	return occupied, err
 }
 

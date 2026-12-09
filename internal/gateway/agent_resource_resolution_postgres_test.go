@@ -22,9 +22,9 @@ func publishTestAgentResource(f fixture, collection, kind, body string) (string,
 
 func TestAgentResourceResolutionPostgres(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	admin := f.workspaceAdmin("alpha")
 	consumer := f.key("alpha", "qa").Token
 	const agentID = "resource-resolution"

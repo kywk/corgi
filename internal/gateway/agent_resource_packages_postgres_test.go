@@ -27,9 +27,9 @@ func testAgentResourcePackageFixture(t *testing.T) fixture {
 		"workspace-only": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 		"root":           {{Role: workbenchSuperadmin}},
 	}))
-	p := basicPolicy("qa", "other")
-	f.project("alpha", p, p)
-	f.project("beta", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa", "other")
+	f.project("beta", p, p, "qa", "other")
 	return f
 }
 

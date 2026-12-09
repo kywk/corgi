@@ -13,10 +13,10 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f := postgresFixture(t)
 	other := f
 	other.base = other.start()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 4
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	alpha := f.key("alpha", "qa").Token
 
 	const providerCredential = "synthetic-provider-credential"
@@ -205,16 +205,16 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 
 func TestPostgresExternalNodeScope(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops", "other")
+	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 1
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa", "ops", "other")
 	f.gatewayModel("alpha", true)
 	f.addAgent("managed-agent", "work", routeGateway, 1)
 	f.addAgent(testAgent, "work", routeExternal, 0, "records.read")
 	f.assignAgent("alpha", "qa", "managed-agent")
 	f.assignAgent("alpha", "qa", testAgent)
 	f.assignAgent("alpha", "ops", testAgent)
-	token := f.key("alpha", "qa", "ops", "other").Token
+	token := f.key("alpha", "qa").Token
 	form := map[string]any{
 		"id": "external", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
 		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"}, "workspace_ids": []string{"qa", "ops"},

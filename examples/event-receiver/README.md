@@ -17,13 +17,13 @@ go test ./examples/event-receiver/...
 
 ## 試跑閒置處理與到期提醒
 
-先套用 Gateway 遷移，再以 [訂閱範例](key-lifecycle-subscription.json) 建立要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的訂閱。用已設定 `GATEWAY_DATABASE_URL` 的環境執行唯讀報表。回應中的 `action` 是預計產生的事件，`days_before_expiry` 只在到期提醒列中出現。
+先以 Flyway 建立資料庫 schema，再以 [訂閱範例](key-lifecycle-subscription.json) 建立要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的訂閱。用已設定 `GATEWAY_DATABASE_URL` 的環境執行唯讀報表。回應中的 `action` 是預計產生的事件，`days_before_expiry` 只在到期提醒列中出現。
 
 ```sh
 go run ./cmd/consumer-key-idle-report
 ```
 
-確認清單後，在要執行排程的 Gateway 設定 `GATEWAY_KEY_LIFECYCLE_SWEEP=true` 並重新啟動。排程預設關閉，啟用後依既有心跳週期執行。閒置門檻由治理設定決定，環境未指定的 Key 採正式環境門檻。到期提醒使用 30、7、1 天各區間，短效 Key 或停機後恢復會從當下所在的區間開始。
+確認清單後，在要執行排程的 Gateway 設定 `GATEWAY_KEY_LIFECYCLE_SWEEP=true` 並重新啟動。排程預設關閉，啟用後依既有心跳週期執行。閒置門檻依 Key 的環境與治理設定判定。到期提醒使用 30、7、1 天各區間，短效 Key 或停機後恢復會從當下所在的區間開始。
 
 管理台 Project 的「API Keys」可用「生命週期」篩選閒置或 30 天內到期的 Key。具平台治理設定讀取權限的使用者可依目前閒置門檻篩選有效 Key。
 

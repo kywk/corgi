@@ -37,10 +37,10 @@ func ga11OwnedKey(t *testing.T, ctx context.Context, base string) (gateway.Proje
 		t.Fatal("load GA11 example requests")
 	}
 	// The first Key gives the UI a row that the pending filter must hide.
-	issueConsumerEventKey(t, ctx, base)
+	setupGovernanceKey(t, ctx, base)
 	var issued struct{ Key gateway.ProjectKey }
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects/"+ga10Project+"/keys", object{
-		"name": "跨團隊報表與營運資料彙整", "workspace_ids": []string{"reports"},
+	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", object{
+		"name": "跨團隊報表與營運資料彙整", "environment": "non_prod",
 		"owner_actor_id": example.OwnerActorID, "owning_team": "reporting", "description": "GA11 sample reports",
 	}, 201, &issued)
 	return issued.Key, example
@@ -82,14 +82,14 @@ func TestGA11ConsumerKeyHandoverEvent(t *testing.T) {
 	t.Cleanup(receiver.Close)
 	subscription := "/v1/admin/event-subscriptions/ga11-receiver"
 	ga10API(t, ctx, base, http.MethodPut, subscription, object{
-		"url": receiver.URL, "event_types": []string{want.Type}, "project_id": key.ProjectID, "enabled": true,
+		"url": receiver.URL, "event_types": []string{want.Type}, "enabled": true,
 	}, 200, nil)
 
 	offboard := "/v1/admin/actors/" + example.OwnerActorID + "/offboard"
 	var original, replay ga11Receipt
 	ga10API(t, ctx, base, http.MethodPost, offboard, example.Offboard, 200, &original)
 	var claimed gateway.ProjectKey
-	claim := "/v1/admin/projects/" + key.ProjectID + "/keys/" + key.ID + "/claim"
+	claim := governanceProjectPath + "/keys/" + key.ID + "/claim"
 	ga10API(t, ctx, peer, http.MethodPost, claim, example.Claim, 200, &claimed)
 	ga10API(t, ctx, peer, http.MethodPost, offboard, example.Offboard, 200, &replay)
 	if original != (ga11Receipt{HandoverKeys: 1}) || replay != original ||
@@ -105,7 +105,7 @@ func TestGA11ConsumerKeyHandoverEvent(t *testing.T) {
 		due, err := time.Parse(time.RFC3339Nano, event.Data["due_at"])
 		if event.Type != want.Type || event.Version != want.Version || event.ID == "" ||
 			event.OccurredAt.IsZero() || event.ProjectID != want.ProjectID ||
-			!slices.Equal(event.WorkspaceIDs, want.WorkspaceIDs) || event.Subject.Kind != want.Subject.Kind ||
+			event.WorkspaceID != key.WorkspaceID || event.Subject.Kind != want.Subject.Kind ||
 			event.Subject.ID != key.ID || event.Subject.LineageID != key.LineageID ||
 			len(event.Data) != len(want.Data) || event.Data["previous_owner_actor_id"] != example.OwnerActorID ||
 			err != nil || !due.Equal(event.OccurredAt.AddDate(0, 0, settings.HandoverSuspendDays)) {

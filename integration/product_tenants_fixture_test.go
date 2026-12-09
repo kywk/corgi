@@ -163,13 +163,13 @@ func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig, pri
 	t.Helper()
 	p := ptTenant{ptTenantConfig: config}
 	policy := gateway.Policy{
-		WorkspaceIDs: []string{f.Workspace, f.Ungranted}, Capabilities: []string{p.Capability}, Tools: []string{f.Tool},
+		Capabilities: []string{p.Capability}, Tools: []string{f.Tool},
 		ResourcePools: []string{p.Pool}, ModelIDs: []string{p.Model}, MaxConcurrency: 1, ModelRequestBudget: p.ModelBudget,
 	}
 	h.admin.want(t, 201, "POST", "/v1/admin/projects", object{
 		"id": p.Project, "name": p.Product + " (synthetic)", "policy": policy, "limits": policy,
 	})
-	for _, ws := range policy.WorkspaceIDs {
+	for _, ws := range []string{f.Workspace, f.Ungranted} {
 		h.admin.want(t, 200, "PUT", p.projectPath()+"/workspaces/"+ws, object{"name": ws, "enabled": true})
 	}
 	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.Pool, object{"capacity": 1})

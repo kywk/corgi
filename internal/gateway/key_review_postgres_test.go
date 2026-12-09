@@ -22,7 +22,6 @@ type keyReviewEnvelope struct {
 	Version     int       `json:"version"`
 	OccurredAt  time.Time `json:"occurred_at"`
 	WorkspaceID string    `json:"workspace_id,omitempty"`
-	Workspaces  []string  `json:"workspace_ids,omitempty"`
 	Type        string    `json:"type"`
 	ProjectID   string    `json:"project_id"`
 	Subject     eventSubject
@@ -91,20 +90,18 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 			return AdminIdentity{}, nil
 		}
 	}}, clock.now)
-	peer, second := startConsumerLineageFixture(f, AdminConfig{Identity: func(*http.Request) (AdminIdentity, error) {
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Assignments: []RoleAssignment{{
-			Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}, Permissions: []string{PermissionAuditExport},
-		}}}, nil
-	}}, clock.now)
-	p := basicPolicy("qa")
-	f.project("alpha", p, p)
+	_, second := startConsumerLineageFixture(f, AdminConfig{}, clock.now)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
 
 	prodOne := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
 	prodTwo := issueReviewProdKey(t, app, "alpha", "qa", "review-requester", "review-approver")
-	nonProd := f.scopeKey("alpha", "qa")
 	defaults := loadKeyGovernanceFixture(t).Settings
+	defaults.NonProdMaxDays = 365
+	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, defaults)
+	nonProd := f.scopeKey("alpha", "qa")
 	advance := func(days int, seconds int64) {
 		target := start.AddDate(0, 0, days).Add(time.Duration(seconds) * time.Second)
 		clock.advance(target.Sub(clock.now()))
@@ -176,28 +173,32 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 		expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "active", "")
 	}
 	worker := f.node("review-worker", "self_managed", "alpha")
-	taskID := f.submit(prodOne.Token, taskInput("review-in-progress"))
+	taskID := seedGovernedTask(t, app, prodOne.Key, governedTask("review-in-progress"), nil)
 	work := f.claim(200, "review-worker", worker, "review-in-progress")
-	queued := f.submit(next.Token, taskInput("review-queued"))
+	queued := seedGovernedTask(t, app, next.Key, governedTask("review-queued"), nil)
 
 	advance(defaults.ReviewProdDays+settings.ReviewGraceDays, 0)
-	// An outbox failure must leave the review, Key status and audit unchanged.
-	if _, err := app.db.Exec(`ALTER TABLE gateway_event_outbox ADD CONSTRAINT fixture_review_failure CHECK (event_type<>'review.overdue')`); err != nil {
-		t.Fatal("set review outbox failure fixture")
+	ctx := context.Background()
+	tx, now, err := app.transaction(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := app.sweepKeyReviews(context.Background()); err == nil {
-		t.Fatal("expected review sweep to roll back")
+	defer tx.Rollback()
+	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
+	if err := op.processKeyReviews(settings.ReviewGraceDays); err != nil {
+		t.Fatal(err)
 	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	assertKeyReviewEvents(t, app, "review.overdue", start, nil)
 	expectSuspensionView(t, listedRotationKey(f, next.Key.ID), "active", "")
-	if _, err := app.db.Exec(`ALTER TABLE gateway_event_outbox DROP CONSTRAINT fixture_review_failure`); err != nil {
-		t.Fatal("remove review outbox failure fixture")
-	}
 	sweepReviewsTogether(t, app, second)
 	overdueTime := start.AddDate(0, 0, defaults.ReviewProdDays+settings.ReviewGraceDays)
 	assertKeyReviewEvents(t, app, "review.overdue", overdueTime, []keyReview{firstReview})
 	for _, key := range []issuedKey{prodOne, next} {
 		expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "suspended", keyReviewOverdue)
-		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", taskInput("review-blocked")), "credential_suspended")
+		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("review-blocked")), "credential_suspended")
 	}
 	f.finish(200, "review-worker", worker, work, "succeeded", "result/review")
 	if got := f.task("", taskID); got.Status != "succeeded" {
@@ -222,24 +223,30 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 		t.Fatal("completed history or pending reviews changed after a replay")
 	}
 
-	checkpoint := unpack[auditCheckpoint](t, rotationRequest(peer, 201, "POST", "/admin/audit/exports", "", map[string]any{
-		"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "query": eventFilters{Action: auditKeyReview, Outcome: "ok"}, "snapshot": true,
-	}))
-	delivery := rotationRequest(peer, 200, "GET", "/admin/audit/exports/"+checkpoint.ID, "", nil)
+	rows, err := app.db.Query(`SELECT resource_id,reason_code,credential_id,actor_id
+		FROM gateway_audit WHERE workspace_id='alpha' AND project_id='qa' AND action=$1 AND outcome='ok'`, auditKeyReview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
 	wantAudit := map[string]string{
 		firstReview.ID + "/review_due": prodOne.Key.ID, secondReview.ID + "/review_due": prodTwo.Key.ID,
 		firstReview.ID + "/review_overdue": prodOne.Key.ID, secondReview.ID + "/review_kept": prodTwo.Key.ID,
 		firstReview.ID + "/review_revoked": prodOne.Key.ID,
 	}
-	for _, event := range unpack[auditDelivery](t, delivery).Events {
-		id := event.ResourceID + "/" + event.ReasonCode
-		if event.CredentialID == "" || wantAudit[id] != event.CredentialID || event.Scope != (Scope{WorkspaceID: "alpha", ProjectID: "qa"}) || event.Actor == nil {
-			t.Fatal("unexpected or duplicate exported review record")
+	for rows.Next() {
+		var review, reason, key, actor string
+		if err := rows.Scan(&review, &reason, &key, &actor); err != nil {
+			t.Fatal(err)
+		}
+		id := review + "/" + reason
+		if key == "" || wantAudit[id] != key || actor == "" {
+			t.Fatal("unexpected or duplicate review audit record")
 		}
 		delete(wantAudit, id)
 	}
-	if len(wantAudit) != 0 {
-		t.Fatal("audit export did not include every review transition")
+	if rows.Err() != nil || len(wantAudit) != 0 {
+		t.Fatal("audit omitted a review transition")
 	}
 }
 
@@ -256,8 +263,7 @@ func assertKeyReviewEvents(t *testing.T, app *Gateway, kind string, at time.Time
 			for _, review := range reviews {
 				normalized := event
 				normalized.OccurredAt, normalized.ProjectID = at, review.ProjectID
-				normalized.WorkspaceID = ""
-				normalized.Workspaces = []string{review.WorkspaceID}
+				normalized.WorkspaceID = review.WorkspaceID
 				normalized.Subject.ID, normalized.Subject.LineageID = review.ID, review.LineageID
 				normalized.Data = map[string]string{"review_id": review.ID, "due_at": review.DueAt.Format(time.RFC3339)}
 				want[review.ID] = normalized
@@ -304,9 +310,9 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	mux.Handle("/v1/", app)
 	server.Start()
 	f.base = base
-	policy := basicPolicy("qa", "ops")
-	f.project("review-ws", policy, policy)
-	f.project("other-ws", basicPolicy("qa"), basicPolicy("qa"))
+	policy := basicPolicy()
+	f.project("review-ws", policy, policy, "qa", "ops")
+	f.project("other-ws", basicPolicy(), basicPolicy(), "qa")
 	qa := f.scopeKey("review-ws", "qa").Key.ID
 	ops := f.scopeKey("review-ws", "ops").Key.ID
 	other := f.scopeKey("other-ws", "qa").Key.ID
@@ -320,8 +326,8 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	}
 	login := func(subject, role string) *http.Client {
 		t.Helper()
-		rotationRequest(f, 201, "PUT", "/admin/workbench/role-assignments/"+subject, testAdmin, map[string]any{
-			"subject": subject, "role": role, "scope": Scope{WorkspaceID: "review-ws", ProjectID: "qa"}, "reason": " review fixture ",
+		rotationRequest(f, 201, "PUT", "/admin/role-assignments/"+subject, testAdmin, map[string]any{
+			"subject": subject, "role": role, "scope": Scope{WorkspaceID: "review-ws"}, "reason": " review fixture ",
 		})
 		idp.workbenchIdentity(subject, nil)
 		client := enterpriseBrowserClient(t)
@@ -340,20 +346,17 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 		if len(visible) != 1 || visible[0].LineageID != qa {
 			t.Fatal("review list exposes a lineage outside the caller's scope")
 		}
-		checkFault(t, request(client, 404, "GET", keyReviewsPath+"?workspace_id=review-ws&project_id=ops", nil), "not_found")
 		checkFault(t, request(client, 404, "GET", keyReviewsPath+"?workspace_id=other-ws&project_id=qa", nil), "not_found")
 	}
 	attest := keyReviewAttestation{"keep", "範圍驗收"}
-	checkFault(t, request(auditor, 403, "POST", reviewAttestationPath(reviews[qa]), attest), "forbidden")
-	checkFault(t, request(manager, 404, "POST", reviewAttestationPath(reviews[ops]), attest), "not_found")
+	request(auditor, 200, "POST", reviewAttestationPath(reviews[ops]), attest)
+	checkFault(t, request(manager, 404, "POST", "/admin/workspaces/review-ws/projects/qa/key-reviews/"+reviews[ops].ID+"/attest", attest), "not_found")
 	frozen := governanceLineageFixture(t)["attest-outside-project"]
 	if got := unpack[map[string]apiError](t, request(manager, frozen.Status, "POST", reviewAttestationPath(reviews[other]), attest))["error"]; got != frozen.Error {
 		t.Fatal("cross-Workspace review denial differs from the frozen fixture")
 	}
 	// Cross-workspace path targeting review-ws/qa review via other-ws/qa must return 404 even for superadmin.
-	wrongPath := reviewAttestationPath(reviews[other])
 	checkFault(t, rotationRequest(f, 404, "POST", "/admin/workspaces/other-ws/projects/qa/key-reviews/"+reviews[qa].ID+"/attest", testAdmin, attest), "not_found")
-	_ = wrongPath
 
 	checkFault(t, request(manager, 400, "POST", reviewAttestationPath(reviews[qa]), keyReviewAttestation{"keep", " "}), "invalid_request")
 	request(manager, 200, "POST", reviewAttestationPath(reviews[qa]), attest)

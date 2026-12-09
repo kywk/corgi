@@ -20,11 +20,11 @@ func keyRotationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Ti
 	start := time.Now().UTC().Truncate(time.Second)
 	clock := new(atomic.Int64)
 	clock.Store(start.Unix())
-	f, app := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	p := basicPolicy("qa")
-	f.project("alpha", p, p)
+	f, app := startConsumerLineageFixture(f, AdminConfig{Identity: testAdminIdentity}, func() time.Time { return time.Unix(clock.Load(), 0) })
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
 	return f, app, clock, start
 }
 
@@ -94,10 +94,11 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 	}
 	workerID := "rotation-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
-	inFlight := f.submit(old.Token, taskInput("old-during-overlap"))
+	inFlight := seedGovernedTask(t, app, old.Key, governedTask("old-during-overlap"), nil)
+	f.task(old.Token, inFlight)
 	attempt := f.claim(200, workerID, worker, "rotation-overlap-claim")
-	queued := peer.submit(next.Token, taskInput("new-during-overlap"))
-	if inFlight == queued {
+	queued := seedGovernedTask(t, app, next.Key, governedTask("new-during-overlap"), nil)
+	if inFlight == queued || peer.submit(next.Token, governedTask("new-during-overlap")) != queued {
 		t.Fatal("both Keys did not produce independent submissions")
 	}
 	clock.Store(until.Unix())
@@ -115,8 +116,8 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	checkFault(t, f.want(401, "POST", "/tasks", old.Token, "alice", taskInput("after-revocation")), "unauthenticated")
-	peer.submit(next.Token, taskInput("next-after-revocation"))
+	checkFault(t, f.want(401, "POST", "/tasks", old.Token, "alice", governedTask("after-revocation")), "unauthenticated")
+	peer.submit(next.Token, governedTask("new-during-overlap"))
 	if got := peer.task(next.Token, inFlight); got.Status != "cancelling" || got.ReasonCode != "policy_revoked" {
 		t.Fatal("automatic revocation did not begin cancellation of the old Key's attempt")
 	}
@@ -192,7 +193,7 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 		}
 		t.Fatalf("missing HTTP fixture %s", name)
 	}
-	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("beta", basicPolicy(), basicPolicy(), "qa")
 	admin := f.workspaceAdmin("beta")
 	checkFault(t, rotationRequest(f, 404, "POST", path, admin, nil), "not_found")
 	// Same project ID in another Workspace must reject addressing alpha/qa's key even as superadmin.

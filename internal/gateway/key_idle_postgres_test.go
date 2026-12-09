@@ -28,15 +28,15 @@ func keyLifecycleGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
 			return AdminIdentity{}, nil
 		}
 	}}, clock.now)
-	p := basicPolicy("qa")
-	f.project("alpha", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa")
 	return f, app, clock
 }
 
 func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	f, app, clock := keyLifecycleGateway(t)
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
 	frozen := loadKeyGovernanceFixture(t)
 	settings := frozen.Settings
 	settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays = 2, 4
@@ -62,7 +62,8 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 
 	advance(3 * keyLifecycleTestDay)
 	usedAt := clock.now()
-	taskID := f.submit(idle.Token, taskInput("reused-after-idle-notice"))
+	taskID := seedGovernedTask(t, app, idle.Key, governedTask("reused-after-idle-notice"), nil)
+	f.task(idle.Token, taskID)
 	advance(4 * keyLifecycleTestDay)
 	keyLifecycleEvents(t, app, idle.Key.ID, "key.idle", 1)
 	keyLifecycleEvents(t, app, idle.Key.ID, "key.suspended", 0)

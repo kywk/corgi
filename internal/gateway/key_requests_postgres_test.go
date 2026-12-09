@@ -30,9 +30,9 @@ func ga8Gateway(t *testing.T, heartbeat time.Duration) (fixture, *Gateway, *even
 		case "approver":
 			grant.Role = workbenchSuperadmin
 		case "scoped":
-			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha", ProjectID: "ops"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
 		case "other":
-			grant = RoleAssignment{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "beta"}}
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}
 		case "audit":
 			grant.Role = workbenchAudit
 		default:
@@ -40,9 +40,9 @@ func ga8Gateway(t *testing.T, heartbeat time.Duration) (fixture, *Gateway, *even
 		}
 		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{grant}}, nil
 	}}, clock.now)
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	return f, app, clock
 }
 
@@ -240,7 +240,7 @@ func TestPostgresKeyRequestsArchivedProject(t *testing.T) {
 }
 
 func TestPostgresKeyRequestExpiryGA8(t *testing.T) {
-	_, app, clock := ga8Gateway(t, 25*time.Millisecond)
+	_, app, clock := ga8Gateway(t, time.Second)
 	examples := keyRequestFixture(t)
 	body := requestBody(examples[0])
 	pending := governanceResult[keyRequest](t, governanceRequest(t, app, 201, "requester", http.MethodPost, keyRequestBase, body))
@@ -298,12 +298,12 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	mux.Handle("/v1/", app)
 	server.Start()
 	f.base = origin
-	policy := basicPolicy("qa")
-	f.project("ga8-qa", policy, policy)
-	f.project("ga8-ops", policy, policy)
+	policy := basicPolicy()
+	f.project("ga8-qa", policy, policy, "qa")
+	f.project("ga8-ops", policy, policy, "qa")
 	assign := func(workspace string) {
 		t.Helper()
-		f.want(201, http.MethodPut, "/admin/workbench/role-assignments/"+workspace, testAdmin, "", map[string]any{
+		f.want(201, http.MethodPut, "/admin/role-assignments/"+workspace, testAdmin, "", map[string]any{
 			"role": workbenchWorkspaceAdmin, "scope": Scope{WorkspaceID: workspace}, "group_id": "reviewers", "reason": "GA8 fixture",
 		})
 	}

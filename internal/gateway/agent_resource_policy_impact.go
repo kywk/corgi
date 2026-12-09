@@ -101,7 +101,7 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	}
 	for _, a := range assignments {
 		p := projects[a.ProjectID]
-		a.Active = a.Active && slices.Contains(p.Policy.WorkspaceIDs, a.WorkspaceID) && slices.Contains(p.Policy.Capabilities, a.Capability)
+		a.Active = a.Active && slices.Contains(p.Policy.Capabilities, a.Capability)
 		p.Assignments = append(p.Assignments, a)
 	}
 	rows, err = op.rows(`SELECT project_id,selection,selection_version,policy_revision,resource_id

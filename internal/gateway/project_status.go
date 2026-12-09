@@ -38,10 +38,6 @@ func (op *operation) checkProjectManagement(p Project) error {
 	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
 		return nil
 	}
-	if op.gate == workbenchKeyIssue || op.gate == workbenchKeySuspend {
-		// Key handlers authorize the Key's scope before checking whether the change is allowed.
-		return nil
-	}
 	return p.checkWritable()
 }
 
@@ -89,7 +85,7 @@ func setProjectStatus(op *operation) (reply, error) {
 	}
 	op.event.ReasonCode, op.event.Reason = p.Status, body.Reason
 	err = op.emit(governanceEvent{
-		Type: "project.status_changed", ProjectID: p.ID,
+		Type: "project.status_changed", Scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID},
 		Subject: eventSubject{Kind: "project", ID: p.ID},
 		Data:    map[string]string{"status": p.Status, "reason": body.Reason},
 	})

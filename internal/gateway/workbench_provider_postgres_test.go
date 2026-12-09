@@ -208,7 +208,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	defer upstream.Close()
 
 	policy := Policy{
-		WorkspaceIDs: []string{"ws"}, Capabilities: []string{"work"}, Tools: []string{"records.read"},
+		Capabilities: []string{"work"}, Tools: []string{"records.read"},
 		ResourcePools: []string{"shared"}, MaxConcurrency: 2, ModelRequestBudget: 20, ModelIDs: []string{"summary-v1"},
 	}
 	for wsID, projectIDs := range frozen.Workspaces {

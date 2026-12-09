@@ -2,7 +2,9 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"sync/atomic"
@@ -35,11 +37,55 @@ func lineageFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) 
 	clock := new(atomic.Int64)
 	clock.Store(start.Unix())
 	f, app := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	p := basicPolicy("qa", "ops")
-	f.project("alpha", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa", "ops")
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
 	return f, app, clock, start
+}
+
+func seedGovernanceAgent(t *testing.T, db *sql.DB, workspaceID, projectID, agentID string) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,allow_project_customization)
+		VALUES ($1,$2,$3,false)`, workspaceID, projectID, agentID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func governedTask(key string) submitTask {
+	body := taskInput(key)
+	body.WorkspaceID = "alpha"
+	return body
+}
+
+// Seed the accepted task at the consumer boundary without resolving Agent resources.
+func seedGovernedTask(t *testing.T, app *Gateway, key ProjectKey, body submitTask, a2aContext *string) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, now, err := app.transaction(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
+	op.actor.UserID = "alice"
+	p, err := op.project(key.WorkspaceID, key.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := randomID("task-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := CompanyAgentSnapshot{AgentID: body.AgentID, Capability: "work", ModelRoute: routeNone,
+		Tools: []string{}, Pricing: AgentPricing{Kind: "free"}}
+	if err := op.insertTask(id, p, body, snapshot, key.ID, taskSubmissionHash(op.actor.UserID, body, a2aContext), a2aContext); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 type lineageFixtureFailure struct {
@@ -69,8 +115,8 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 	return failures
 }
 
-func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
-	f, _, _, _ := lineageFixture(t)
+func TestPostgresConsumerLineageGA1(t *testing.T) {
+	f, app, _, _ := lineageFixture(t)
 	frozen := governanceLineageFixture(t)
 	root := f.scopeKey("alpha", "qa")
 	other := f.scopeKey("alpha", "qa")
@@ -79,11 +125,11 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 		t.Fatal("newly issued keys must begin their own lineages")
 	}
 	rotate := "/admin/workspaces/alpha/projects/qa/keys/" + root.Key.ID + "/rotate"
-	request := taskInput("shared-request")
-	id := f.submit(root.Token, request)
+	request := governedTask("shared-request")
+	id := seedGovernedTask(t, app, root.Key, request, nil)
 	worker := f.node("lineage-worker", "self_managed", "alpha")
 	f.finish(200, "lineage-worker", worker, f.claim(200, "lineage-worker", worker, "first-attempt"), "succeeded", "result/first")
-	reserve := map[string]any{"node_id": "lineage-worker", "idempotency_key": "first-lease"}
+	reserve := map[string]any{"workspace_id": "alpha", "node_id": "lineage-worker", "idempotency_key": "first-lease"}
 	lease := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", root.Token, "alice", reserve))
 	leasePath := "/resources/leases/" + lease.ID
 	rotated := unpack[issuedKey](t, f.want(201, "POST", rotate, testAdmin, "", nil))
@@ -130,31 +176,38 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 	}
 	f.want(404, "POST", "/resources/leases", other.Token, "alice", reserve)
 	f.want(404, "GET", taskPath, otherProject.Token, "alice", nil)
-	otherID := f.submit(other.Token, request)
+	otherID := seedGovernedTask(t, app, other.Key, request, nil)
 	if otherID == id || f.submit(other.Token, request) != otherID {
 		t.Fatal("different lineages must have independent task receipts")
 	}
 	f.want(409, "POST", "/tasks", rotated.Token, "bob", request)
 
 	// Embedded host keyless tasks are not visible to consumer keys.
-	hostID := f.submit("", taskInput("host-only-request"))
+	hostOnly := governedTask("host-only-request")
+	hostID := seedGovernedTask(t, app, ProjectKey{WorkspaceID: "alpha", ProjectID: "qa"}, hostOnly, nil)
 	f.want(404, "GET", "/tasks/"+hostID, root.Token, "alice", nil)
-	if f.submit(root.Token, taskInput("host-only-request")) == hostID {
-		t.Fatal("consumer key replayed a keyless embedded host task")
+	tx, now, err := app.transaction(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := operation{ctx: context.Background(), tx: tx, now: now, gateway: app}
+	op.actor.keyLineageID = root.Key.LineageID
+	_, _, err = op.taskSubmission("alpha", "qa", hostOnly.IdempotencyKey)
+	if rollbackErr := tx.Rollback(); rollbackErr != nil || !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("consumer key matched a keyless embedded host task: %v", err)
 	}
 
 	t.Run("A2A", func(t *testing.T) {
 		f := f
 		f.t = t
-		message := a2aTestMessage("lineage-message", "", "", `[{"text":"fixture"}]`)
-		type result struct{ Task a2aTask }
-		task := unpack[result](t, f.a2aResult(200, 0, root.Token, "alice", "SendMessage", message)).Task
-		get := map[string]string{"id": task.ID}
+		contextID := "lineage-context"
+		taskID := seedGovernedTask(t, app, root.Key, governedTask("lineage-message"), &contextID)
+		get := map[string]string{"id": taskID}
 		f.a2aResult(200, 0, rotated.Token, "alice", "GetTask", get)
 		f.a2aResult(200, 0, "", "", "GetTask", get)
 		f.a2aResult(200, -32001, other.Token, "alice", "GetTask", get)
 		f.a2aResult(200, -32001, other.Token, "alice", "CancelTask", get)
-		resume := a2aTestMessage("lineage-resume", task.ID, "", `[{"text":"fixture"}]`)
+		resume := a2aTestMessage("lineage-resume", taskID, "", `[{"text":"fixture"}]`)
 		f.a2aResult(200, -32001, other.Token, "alice", "SendMessage", resume)
 		list := unpack[a2aListResponse](t, f.a2aResult(200, 0, other.Token, "alice", "ListTasks", struct{}{}))
 		if list.TotalSize != 0 || len(list.Tasks) != 0 {
@@ -177,23 +230,23 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 }
 
 func TestPostgresConsumerLineageD7(t *testing.T) {
-	f, _, clock, start := lineageFixture(t)
+	f, app, clock, start := lineageFixture(t)
 	key := f.scopeKey("alpha", "qa", func(m map[string]any) {
 		m["name"] = "Short expiry"
 		m["expires_at"] = start.Add(time.Second)
 	})
 	const workerID = "lineage-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
-	id := f.submit(key.Token, taskInput("in-flight-at-expiry"))
+	id := seedGovernedTask(t, app, key.Key, governedTask("in-flight-at-expiry"), nil)
 	attempt := f.claim(200, workerID, worker, "expire-claim")
 	clock.Store(start.Add(time.Second).Unix())
-	f.want(401, "POST", "/tasks", key.Token, "alice", taskInput("after-expiry"))
+	f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("after-expiry"))
 	f.finish(200, workerID, worker, attempt, "succeeded", "result/finished")
 	if task := f.task("", id); task.Status != "succeeded" || task.ResultRef != "result/finished" {
 		t.Fatal("credential expiry interrupted an active attempt")
 	}
 	key = f.scopeKey("alpha", "qa")
-	id = f.submit(key.Token, taskInput("in-flight-at-revoke"))
+	id = seedGovernedTask(t, app, key.Key, governedTask("in-flight-at-revoke"), nil)
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
 	f.want(204, "DELETE", "/admin/workspaces/alpha/projects/qa/keys/"+key.Key.ID, testAdmin, "", nil)
 	task := f.task("", id)

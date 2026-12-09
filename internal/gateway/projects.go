@@ -6,7 +6,6 @@ import (
 )
 
 type Policy struct {
-	WorkspaceIDs       []string `json:"workspace_ids,omitempty"`
 	Capabilities       []string `json:"capabilities"`
 	Tools              []string `json:"tools"`
 	ResourcePools      []string `json:"resource_pools"`
@@ -58,12 +57,12 @@ type ProjectKey struct {
 func (g *Gateway) projectRoutes() {
 	g.scopeRoutes()
 	const project = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
-	g.route("PUT "+project+"/status", gateSession, "project.status.update", setProjectStatus)
-	g.route("PUT "+project+"/policy", gateSession, "policy.update", updatePolicy)
+	g.route("PUT "+project+"/status", workbenchProjectWrite, "project.status.update", setProjectStatus)
+	g.route("PUT "+project+"/policy", workbenchProjectWrite, "policy.update", updatePolicy)
 	g.route("GET "+project+"/keys", workbenchKeyIssue, "", listKeys)
 	g.route("POST "+project+"/keys", workbenchKeyIssue, "key.issue", issueKey)
 	g.route("PATCH "+project+"/keys/{key_id}", workbenchKeyIssue, "key.metadata.update", updateKeyMetadata)
-	g.route("POST "+project+"/keys/{key_id}/rotate", workbenchKeyIssue, "key.rotate", rotateGovernedKey)
+	g.route("POST "+project+"/keys/{key_id}/rotate", workbenchKeyIssue, "key.rotate", rotateKey)
 	g.route("DELETE "+project+"/keys/{key_id}", workbenchKeyIssue, "key.revoke", revokeKey)
 	g.keySuspensionRoutes()
 	g.keyReviewRoutes()
@@ -77,7 +76,7 @@ func normalizePolicy(p *Policy) error {
 	if p.MaxConcurrency < 0 || p.ModelRequestBudget < 0 || projectRateLimit(*p) < 0 {
 		return invalid("Policy quotas must be non-negative")
 	}
-	for _, values := range []*[]string{&p.WorkspaceIDs, &p.Capabilities, &p.Tools, &p.ResourcePools, &p.ModelIDs} {
+	for _, values := range []*[]string{&p.Capabilities, &p.Tools, &p.ResourcePools, &p.ModelIDs} {
 		normalized, err := ids(*values)
 		if err != nil {
 			return err
@@ -88,7 +87,7 @@ func normalizePolicy(p *Policy) error {
 }
 
 func (p Policy) within(ceiling Policy) bool {
-	return subset(p.WorkspaceIDs, ceiling.WorkspaceIDs) && subset(p.Capabilities, ceiling.Capabilities) &&
+	return subset(p.Capabilities, ceiling.Capabilities) &&
 		subset(p.Tools, ceiling.Tools) && subset(p.ResourcePools, ceiling.ResourcePools) &&
 		subset(p.ModelIDs, ceiling.ModelIDs) && p.MaxConcurrency <= ceiling.MaxConcurrency &&
 		p.ModelRequestBudget <= ceiling.ModelRequestBudget
@@ -97,6 +96,9 @@ func (p Policy) within(ceiling Policy) bool {
 func updatePolicy(op *operation) (reply, error) {
 	p, err := op.pathProject(workbenchProjectWrite)
 	if err != nil {
+		return reply{}, err
+	}
+	if err := p.checkWritable(); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -117,8 +119,8 @@ func updatePolicy(op *operation) (reply, error) {
 		return reply{}, errVersion
 	}
 	if body.Limits != nil {
-		if op.actor.Actor.Role != workbenchSuperadmin {
-			return reply{}, errForbidden
+		if err := op.authorizeScope(workbenchPlatformPolicyWrite, p.WorkspaceID, p.ID); err != nil {
+			return reply{}, err
 		}
 		if body.Limits.RateLimitRPS == nil {
 			body.Limits.RateLimitRPS = p.Limits.RateLimitRPS
@@ -138,8 +140,8 @@ func updatePolicy(op *operation) (reply, error) {
 	p.PolicyVersion++
 	limits, _ := json.Marshal(p.Limits)
 	policy, _ := json.Marshal(p.Policy)
-	if _, err := op.exec(`UPDATE gateway_projects SET policy_version=$3,limits=$4,policy=$5 WHERE workspace_id=$1 AND id=$2`,
-		p.WorkspaceID, p.ID, p.PolicyVersion, limits, policy); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET policy_version=$3,limits=$4,policy=$5,rps_limit=$6 WHERE workspace_id=$1 AND id=$2`,
+		p.WorkspaceID, p.ID, p.PolicyVersion, limits, policy, projectRateLimit(p.Limits)); err != nil {
 		return reply{}, err
 	}
 	op.event.PolicyVersion = p.PolicyVersion
@@ -149,11 +151,9 @@ func updatePolicy(op *operation) (reply, error) {
 	return respond(200, p), op.expire()
 }
 
-// workspace resolves the Project that the consumer identity addresses. The
-// caller names the Project it targets; only the Key's own Project matches.
-// Tickets 05 and 06 move callers to the Key's (workspace_id, project_id).
+// workspace verifies the caller's Workspace and loads the Project fixed by its identity.
 func (op *operation) workspace(id string, _ bool) (Project, error) {
-	if op.actor.ProjectID != id {
+	if op.actor.WorkspaceID != id {
 		return Project{}, errNotFound
 	}
 	p, err := op.project(op.actor.WorkspaceID, op.actor.ProjectID)
@@ -210,12 +210,11 @@ func issueKey(op *operation) (reply, error) {
 	if !validLabel(body.Name, 256) {
 		return reply{}, invalid("Invalid key name")
 	}
-	key := ProjectKey{WorkspaceID: p.WorkspaceID, ProjectID: p.ID, Name: body.Name}
-	return op.issueKeyWithMetadata(p, key, body.keyMetadataInput, body.ExpiresAt)
+	return op.issueKeyWithMetadata(p, ProjectKey{Name: body.Name}, body.keyMetadataInput, body.ExpiresAt)
 }
 
-func (op *operation) manageKey() (Project, ProjectKey, error) {
-	p, err := op.pathProject(workbenchKeyIssue)
+func (op *operation) manageKey(action string) (Project, ProjectKey, error) {
+	p, err := op.pathProject(action)
 	if err != nil {
 		return p, ProjectKey{}, err
 	}
@@ -223,6 +222,9 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 		p.WorkspaceID, p.ID, op.request.PathValue("key_id")))
 	if err == nil {
 		err = p.checkWritable()
+	}
+	if err == nil {
+		op.event.CredentialID = key.ID
 	}
 	return p, key, err
 }
@@ -264,7 +266,7 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 }
 
 func revokeKey(op *operation) (reply, error) {
-	_, key, err := op.manageKey()
+	_, key, err := op.manageKey(workbenchKeyIssue)
 	if err != nil {
 		return reply{}, err
 	}

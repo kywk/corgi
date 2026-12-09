@@ -161,7 +161,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		target.ProjectID, target.WorkspaceID).Scan(&enabled); err != nil {
 		return plan, missing(err)
 	}
-	if !enabled || !slices.Contains(project.Policy.WorkspaceIDs, target.WorkspaceID) {
+	if !enabled || project.WorkspaceID != target.WorkspaceID {
 		return plan, errPolicy
 	}
 	def := &plan.Definition

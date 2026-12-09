@@ -8,8 +8,6 @@ import (
 	"log"
 	"net/http"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 const (
@@ -31,6 +29,9 @@ func (g *Gateway) keyHandoverRoutes() {
 }
 
 func offboardActor(op *operation) (reply, error) {
+	if err := op.authorizeScope(workbenchAssign, "", ""); err != nil {
+		return reply{}, err
+	}
 	actorID := op.request.PathValue("actor_id")
 	if !validID(actorID) {
 		return reply{}, invalid("Invalid actor_id")
@@ -63,11 +64,15 @@ func offboardActor(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 
-	groups, err := op.revokeOffboardSessions(actorID, &result)
+	sessions, err := op.exec(`DELETE FROM gateway_sessions WHERE actor_id=$1`, actorID)
 	if err != nil {
 		return reply{}, err
 	}
-	result.RevokedAssignments, err = op.revokeOffboardAssignments(actorID, groups)
+	result.RevokedSessions, err = sessions.RowsAffected()
+	if err != nil {
+		return reply{}, err
+	}
+	result.RevokedAssignments, err = op.revokeOffboardAssignments(actorID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -83,21 +88,7 @@ func offboardActor(op *operation) (reply, error) {
 	return respond(http.StatusOK, result), nil
 }
 
-func (op *operation) revokeOffboardSessions(actorID string, result *actorOffboarding) ([]string, error) {
-	var clientID string
-	if op.gateway.oidc != nil {
-		clientID = op.gateway.oidc.oauth.ClientID
-	}
-	var groups []string
-	err := op.row(`WITH revoked AS (
-		DELETE FROM gateway_sessions WHERE actor_id=$1 RETURNING approved_groups,oidc_client_id
-	)
-	SELECT count(*),ARRAY(SELECT DISTINCT unnest(approved_groups) FROM revoked WHERE oidc_client_id=$2)
-	FROM revoked`, actorID, clientID).Scan(&result.RevokedSessions, pq.Array(&groups))
-	return groups, err
-}
-
-func (op *operation) revokeOffboardAssignments(actorID string, groups []string) (int64, error) {
+func (op *operation) revokeOffboardAssignments(actorID string) (int64, error) {
 	var count int64
 	// Revoke direct assignments and only this actor's membership in shared
 	// group assignments. Bump Workbench revisions as the individual APIs do.
@@ -128,7 +119,7 @@ func (op *operation) markKeyHandovers(actorID string) (int, error) {
 	}
 	rows, err := op.rows(`UPDATE gateway_keys SET handover_state='pending',handover_due_at=$2
 		WHERE owner_actor_id=$1 AND handover_state='none' AND revoked_at IS NULL
-		AND (expires_at IS NULL OR expires_at>$3) RETURNING `+keyFields, actorID, due, op.now)
+		AND expires_at>$3 RETURNING `+keyFields, actorID, due, op.now)
 	if err != nil {
 		return 0, err
 	}
@@ -148,7 +139,7 @@ func (op *operation) markKeyHandovers(actorID string) (int, error) {
 }
 
 func claimProjectKey(op *operation) (reply, error) {
-	_, key, err := op.manageKey()
+	_, key, err := op.manageKey(workbenchKeyIssue)
 	if err != nil {
 		return reply{}, err
 	}
@@ -165,7 +156,7 @@ func claimProjectKey(op *operation) (reply, error) {
 	updated, err := op.scanKey(op.row(`UPDATE gateway_keys SET owner_actor_id=$4,owning_team=COALESCE(NULLIF($5,''),owning_team),
 		handover_state='none',handover_due_at=NULL,handover_suspended_at=NULL
 		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND handover_state IN ('pending','suspended_pending')
-		AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$6) RETURNING `+keyFields,
+		AND revoked_at IS NULL AND expires_at>$6 RETURNING `+keyFields,
 		key.WorkspaceID, key.ProjectID, key.ID, op.actor.Actor.ID, metadata.OwningTeam, op.now))
 	if err == errNotFound {
 		return reply{}, errKeySuspensionState
@@ -229,7 +220,7 @@ func (op *operation) advanceKeyHandovers() error {
 	// subtraction so very large configured day counts do not overflow.
 	cutoff := op.now.AddDate(0, 0, -min(settings.HandoverRevokeDays, op.now.Year()*366))
 	rows, err := op.rows(`SELECT `+keyFields+` FROM gateway_keys WHERE revoked_at IS NULL AND (
-		(handover_state='pending' AND handover_due_at<=$1 AND (expires_at IS NULL OR expires_at>$1)) OR
+		(handover_state='pending' AND handover_due_at<=$1 AND expires_at>$1) OR
 		(handover_state='suspended_pending' AND handover_suspended_at<=$2)
 	) ORDER BY id`, op.now, cutoff)
 	if err != nil {

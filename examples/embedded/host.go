@@ -20,17 +20,18 @@ import (
 )
 
 const (
-	projectID   = "embedded-example"
-	workspaceID = "notes"
-	ownerID     = "local-owner"
-	poolID      = "local"
-	capability  = "notes.summarize"
-	toolID      = "notes.read"
-	noteName    = "read_note"
-	modelID     = "assistant"
-	agentID     = "embedded-notes"
-	localURL    = "http://gateway.local"
-	projectPath = "/v1/admin/projects/" + projectID
+	projectID     = "embedded-example"
+	workspaceID   = "notes"
+	ownerID       = "local-owner"
+	poolID        = "local"
+	capability    = "notes.summarize"
+	toolID        = "notes.read"
+	noteName      = "read_note"
+	modelID       = "assistant"
+	agentID       = "embedded-notes"
+	localURL      = "http://gateway.local"
+	workspacePath = "/v1/admin/workspaces/" + workspaceID
+	projectPath   = workspacePath + "/projects/" + projectID
 )
 
 var notesTool = runtime.ToolDefinition{
@@ -105,11 +106,19 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 		if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
 			return err
 		}
+		if err := h.call(admin, http.MethodGet, workspacePath, nil, nil, ""); err != nil {
+			if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
+				return err
+			}
+			if err := h.call(admin, http.MethodPost, "/v1/admin/workspaces", map[string]string{"id": workspaceID, "name": "Notes"}, nil, ""); err != nil {
+				return err
+			}
+		}
 		policy := gateway.Policy{
-			WorkspaceIDs: []string{workspaceID}, Capabilities: []string{capability}, Tools: []string{toolID},
+			Capabilities: []string{capability}, Tools: []string{toolID},
 			ResourcePools: []string{poolID}, ModelIDs: []string{modelID}, MaxConcurrency: 1, ModelRequestBudget: 1000,
 		}
-		if err := h.call(admin, http.MethodPost, "/v1/admin/projects", map[string]any{
+		if err := h.call(admin, http.MethodPost, workspacePath+"/projects", map[string]any{
 			"id": projectID, "name": "Embedded notes", "background": "The host owns a read-only collection of notes.",
 			"limits": policy, "policy": policy,
 		}, nil, ""); err != nil {
@@ -117,16 +126,11 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 		}
 	}
 	if h.local.ProjectToken == "" {
-		if err := h.call(admin, http.MethodPut, projectPath+"/workspaces/"+workspaceID, map[string]any{
-			"name": "Notes", "enabled": true,
-		}, nil, ""); err != nil {
-			return err
-		}
 		var issued struct {
 			Token string `json:"token"`
 		}
 		if err := h.call(admin, http.MethodPost, projectPath+"/keys", map[string]any{
-			"name": "Notes consumer and tools", "workspace_ids": []string{workspaceID},
+			"name": "Notes consumer and tools", "environment": "non_prod", "owner_actor_id": ownerID, "owning_team": "notes",
 		}, &issued, ""); err != nil {
 			return err
 		}
@@ -135,7 +139,7 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 			return err
 		}
 	}
-	if err := h.call(admin, http.MethodPut, projectPath+"/models/"+modelID, model, nil, ""); err != nil {
+	if err := h.call(admin, http.MethodPut, "/v1/admin/projects/"+projectID+"/models/"+modelID, model, nil, ""); err != nil {
 		return err
 	}
 	if err := h.ensureAgent(admin); err != nil {
@@ -178,7 +182,7 @@ func (h *host) ensureAgent(admin context.Context) error {
 			return err
 		}
 	}
-	return h.call(admin, http.MethodPut, projectPath+"/workspaces/"+workspaceID+"/agents/"+agentID,
+	return h.call(admin, http.MethodPut, "/v1/admin/projects/"+projectID+"/workspaces/"+workspaceID+"/agents/"+agentID,
 		map[string]bool{"allow_project_customization": false}, nil, "")
 }
 

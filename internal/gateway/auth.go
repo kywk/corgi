@@ -160,14 +160,11 @@ func (op *operation) bearer(token string) (principal, error) {
 	}
 	var actor principal
 	switch {
-	case strings.HasPrefix(token, projectKeyPrefix):
-		if !validProjectKeyV2(token) {
-			return principal{}, errUnauthenticated
-		}
+	case validProjectKeyV2(token):
 		var suspended bool
 		err := op.row(`WITH matched AS (
 			SELECT id,lineage_id,workspace_id,project_id,suspended_at,rate_limit_rps
-			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2) FOR UPDATE
+			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>$2 FOR UPDATE
 		), used AS (
 			UPDATE gateway_keys SET last_used_at=$2 FROM matched
 			WHERE gateway_keys.id=matched.id AND matched.suspended_at IS NULL

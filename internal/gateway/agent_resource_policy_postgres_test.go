@@ -28,9 +28,9 @@ func agentResourcePolicyPostgresFixture(t *testing.T) fixture {
 		"project-admin":    {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "project-c"}}},
 		"scoped-platform":  {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "project-c"}}},
 	}))
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	for _, projectID := range []string{"project-a", "project-b", "project-c"} {
-		f.project(projectID, policy, policy)
+		f.project(projectID, policy, policy, "qa")
 	}
 	f.addAgent(policyTestAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent("project-a", "qa", policyTestAgent)

@@ -72,9 +72,9 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	f.base = f.start()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 10
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa")
 	f.gatewayModel("alpha", true)
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", testAgent)
@@ -122,10 +122,10 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 
 func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget, policy.MaxConcurrency = 12, 3
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	alpha := f.key("alpha", "qa").Token
 	beta := f.key("beta", "qa").Token
 	db := adminTaskFixtureDB(t, f)
@@ -373,9 +373,9 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 
 func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	targetAt := at.Add(-time.Minute)
@@ -541,9 +541,9 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 		otherAuditor: {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "beta"}}},
 		operator:     {{Role: workbenchWorkspaceManager, Scope: scope}},
 	}))
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
 	target := "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
 	for _, project := range []string{"alpha", "beta"} {

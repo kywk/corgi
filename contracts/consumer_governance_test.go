@@ -105,6 +105,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 		Keys            []json.RawMessage
 		KeyRequests     []json.RawMessage `json:"key_requests"`
+		KeyReviews      []json.RawMessage `json:"key_reviews"`
 		ProjectStatuses []json.RawMessage `json:"project_statuses"`
 		LeakReports     []json.RawMessage `json:"leak_reports"`
 		CostEntries     []json.RawMessage `json:"cost_entries"`
@@ -158,6 +159,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 
 	checkGovernanceStates(t, spec, spec.Components.Schemas["ProjectKey"], fixture.Keys)
 	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyRequest"], fixture.KeyRequests)
+	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyReview"], fixture.KeyReviews)
 	checkGovernanceStates(t, spec, objProjection(spec.Components.Schemas["Project"], "status", "status_reason", "status_changed_at"), fixture.ProjectStatuses)
 	for _, entry := range fixture.CostEntries {
 		spec.schemaFields(t, objProjection(spec.Components.Schemas["AdminCostEntry"], "key_id", "key_lineage_id"), entry)

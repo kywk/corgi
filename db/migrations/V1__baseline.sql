@@ -268,7 +268,7 @@ CREATE TABLE gateway_keys (
     token_hash bytea NOT NULL,
     created_at timestamp with time zone NOT NULL,
     revoked_at timestamp with time zone,
-    expires_at timestamp with time zone,
+    expires_at timestamp with time zone NOT NULL,
     last_used_at timestamp with time zone,
     lineage_id text NOT NULL,
     supersedes_key_id text,
@@ -288,6 +288,7 @@ CREATE TABLE gateway_keys (
     CONSTRAINT gateway_keys_environment_check CHECK ((environment = ANY (ARRAY['prod'::text, 'non_prod'::text]))),
     CONSTRAINT gateway_keys_handover_state_check CHECK ((handover_state = ANY (ARRAY['none'::text, 'pending'::text, 'suspended_pending'::text]))),
     CONSTRAINT gateway_keys_max_concurrency_check CHECK ((max_concurrency >= 0)),
+    CONSTRAINT gateway_keys_metadata_check CHECK (owner_actor_id <> '' AND owning_team <> ''),
     CONSTRAINT gateway_keys_rate_limit_rps_check CHECK ((rate_limit_rps >= 0))
 );
 
@@ -325,6 +326,9 @@ ALTER TABLE ONLY gateway_key_reviews
 
 ALTER TABLE ONLY gateway_keys
     ADD CONSTRAINT gateway_keys_pkey PRIMARY KEY (id);
+
+ALTER TABLE ONLY gateway_keys
+    ADD CONSTRAINT gateway_keys_scope_id_key UNIQUE (workspace_id, project_id, id);
 
 ALTER TABLE ONLY gateway_keys
     ADD CONSTRAINT gateway_keys_token_hash_key UNIQUE (token_hash);
@@ -2875,20 +2879,23 @@ ALTER TABLE ONLY gateway_cost_budgets
 ALTER TABLE ONLY gateway_key_cost_alerts
     ADD CONSTRAINT gateway_key_cost_alerts_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
+ALTER TABLE ONLY gateway_key_cost_alerts
+    ADD CONSTRAINT gateway_key_cost_alerts_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
+
 ALTER TABLE ONLY gateway_key_lifecycle_actions
     ADD CONSTRAINT gateway_key_lifecycle_actions_key_id_fkey FOREIGN KEY (key_id) REFERENCES gateway_keys(id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY gateway_key_requests
-    ADD CONSTRAINT gateway_key_requests_key_id_fkey FOREIGN KEY (key_id) REFERENCES gateway_keys(id);
+    ADD CONSTRAINT gateway_key_requests_key_id_fkey FOREIGN KEY (workspace_id, project_id, key_id) REFERENCES gateway_keys(workspace_id, project_id, id);
 
 ALTER TABLE ONLY gateway_key_requests
     ADD CONSTRAINT gateway_key_requests_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
 ALTER TABLE ONLY gateway_key_requests
-    ADD CONSTRAINT gateway_key_requests_replaces_lineage_id_fkey FOREIGN KEY (replaces_lineage_id) REFERENCES gateway_keys(id);
+    ADD CONSTRAINT gateway_key_requests_replaces_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, replaces_lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
 
 ALTER TABLE ONLY gateway_key_reviews
-    ADD CONSTRAINT gateway_key_reviews_lineage_id_fkey FOREIGN KEY (lineage_id) REFERENCES gateway_keys(id);
+    ADD CONSTRAINT gateway_key_reviews_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
 
 ALTER TABLE ONLY gateway_key_reviews
     ADD CONSTRAINT gateway_key_reviews_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
@@ -2897,7 +2904,10 @@ ALTER TABLE ONLY gateway_keys
     ADD CONSTRAINT gateway_keys_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
 ALTER TABLE ONLY gateway_keys
-    ADD CONSTRAINT gateway_keys_supersedes_key_id_fkey FOREIGN KEY (supersedes_key_id) REFERENCES gateway_keys(id);
+    ADD CONSTRAINT gateway_keys_supersedes_key_id_fkey FOREIGN KEY (workspace_id, project_id, supersedes_key_id) REFERENCES gateway_keys(workspace_id, project_id, id);
+
+ALTER TABLE ONLY gateway_keys
+    ADD CONSTRAINT gateway_keys_lineage_id_fkey FOREIGN KEY (workspace_id, project_id, lineage_id) REFERENCES gateway_keys(workspace_id, project_id, id);
 
 ALTER TABLE ONLY gateway_policy_versions
     ADD CONSTRAINT gateway_policy_versions_project_id_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);

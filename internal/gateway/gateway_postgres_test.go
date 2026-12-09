@@ -140,13 +140,10 @@ func checkFault(t *testing.T, r wireResponse, code string) {
 	}
 }
 
-// project creates Workspace id and, in it, one Project for each workspace ID
-// in limits. It is a transitional helper: 05–12 rewrite fixtures to name a
-// Workspace and Project explicitly.
-func (f fixture) project(id string, policy, limits Policy) {
+func (f fixture) project(id string, policy, limits Policy, projects ...string) {
 	f.t.Helper()
 	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]any{"id": id, "name": id})
-	for _, project := range limits.WorkspaceIDs {
+	for _, project := range projects {
 		f.want(201, "POST", "/admin/workspaces/"+id+"/projects", testAdmin, "", map[string]any{
 			"id": project, "name": project, "background": "frozen context", "policy": policy, "limits": limits,
 		})
@@ -205,12 +202,8 @@ func (f fixture) workspaceAdmin(workspace string) string {
 	return testAdminPrefix + workbenchWorkspaceAdmin + "|" + workspace
 }
 
-func (f fixture) key(workspace string, projects ...string) issuedKey {
+func (f fixture) key(workspace, project string) issuedKey {
 	f.t.Helper()
-	project := "default"
-	if len(projects) > 0 && projects[0] != "" {
-		project = projects[0]
-	}
 	return f.scopeKey(workspace, project)
 }
 
@@ -284,9 +277,9 @@ func (f fixture) finish(code int, node, token string, a assignment, status, ref 
 	})
 }
 
-func basicPolicy(workspaces ...string) Policy {
+func basicPolicy() Policy {
 	return Policy{
-		WorkspaceIDs: workspaces, Capabilities: []string{"work"}, Tools: []string{"records.read"},
+		Capabilities: []string{"work"}, Tools: []string{"records.read"},
 		ResourcePools: []string{"shared"}, MaxConcurrency: 1, ModelIDs: []string{"assist"},
 	}
 }
@@ -374,9 +367,9 @@ func TestPostgresAdminPutCreateOnly(t *testing.T) {
 
 func TestPostgresProjectBoundary(t *testing.T) {
 	f := postgresFixture(t)
-	aPolicy, bPolicy := basicPolicy("qa", "ops"), basicPolicy("qa")
-	f.project("alpha", aPolicy, aPolicy)
-	f.project("beta", bPolicy, bPolicy)
+	aPolicy, bPolicy := basicPolicy(), basicPolicy()
+	f.project("alpha", aPolicy, aPolicy, "qa", "ops")
+	f.project("beta", bPolicy, bPolicy, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent("alpha", "qa", testAgent)
 	aKey := f.key("alpha", "qa")
@@ -486,10 +479,10 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	f := postgresFixture(t)
 	other := f
 	other.base = other.start()
-	policy, limits := basicPolicy("qa"), basicPolicy("qa")
+	policy, limits := basicPolicy(), basicPolicy()
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 3, 6
-	f.project("alpha", policy, limits)
-	f.project("beta", policy, limits)
+	f.project("alpha", policy, limits, "qa")
+	f.project("beta", policy, limits, "qa")
 	f.gatewayModel("alpha", true)
 	f.gatewayModel("beta", true)
 	f.addAgent("metered", "work", routeGateway, 2)
@@ -679,9 +672,9 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	}
 	for i := range parties {
 		p := &parties[i]
-		policy := basicPolicy("qa")
+		policy := basicPolicy()
 		policy.Capabilities = []string{p.capability}
-		f.project(p.project, policy, policy)
+		f.project(p.project, policy, policy, "qa")
 		f.addAgent(p.capability, p.capability, routeNone, 0)
 		f.assignAgent(p.project, "qa", p.capability)
 		p.projectKey = f.key(p.project, "qa").Token
@@ -794,9 +787,9 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 
 func TestPostgresClaimScansLaterPage(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa")
 	f.gatewayModel("alpha", true)
 	f.addAgent("over-budget", "work", routeGateway, 2)
 	f.addAgent(testAgent, "work", routeGateway, 1)
@@ -820,18 +813,18 @@ func TestPostgresClaimByTask(t *testing.T) {
 	f := postgresFixture(t)
 	other := f
 	other.base = other.start()
-	alpha := basicPolicy("qa", "ops")
+	alpha := basicPolicy()
 	alpha.Capabilities = append(alpha.Capabilities, "other-capability")
-	beta := basicPolicy("qa")
-	f.project("alpha", alpha, alpha)
-	f.project("beta", beta, beta)
+	beta := basicPolicy()
+	f.project("alpha", alpha, alpha, "qa", "ops")
+	f.project("beta", beta, beta, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.addAgent("other-agent", "other-capability", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
 	f.assignAgent("alpha", "ops", testAgent)
 	f.assignAgent("beta", "qa", testAgent)
 	f.assignAgent("alpha", "qa", "other-agent")
-	alphaKey := f.key("alpha", "qa", "ops").Token
+	alphaKey := f.key("alpha", "qa").Token
 	betaKey := f.key("beta", "qa").Token
 	alphaNode := f.node("alpha-node", "self_managed", "alpha")
 	f.node("beta-node", "self_managed", "beta")

@@ -128,7 +128,7 @@ func reserveResource(op *operation) (reply, error) {
 		}
 		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
 		if err == nil {
-			err = op.authorizeResourceLineage(lease, p)
+			err = op.authorizeConsumerLineage(lease.keyLineageID)
 		}
 		return respond(201, lease), err
 	}
@@ -143,7 +143,7 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
-	occupied, err := op.projectOccupied(p.ID)
+	occupied, err := op.projectOccupied(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID})
 	if err != nil {
 		return reply{}, err
 	}
@@ -174,18 +174,14 @@ func (op *operation) resource(cleanup bool) (ResourceLease, error) {
 	if err != nil {
 		return lease, err
 	}
-	p, err := op.workspace(lease.WorkspaceID, cleanup)
+	_, err = op.workspace(lease.WorkspaceID, cleanup)
 	if err == nil {
-		err = op.authorizeResourceLineage(lease, p)
+		err = op.authorizeConsumerLineage(lease.keyLineageID)
 	}
 	if err == nil {
 		op.event.NodeID = lease.NodeID
 	}
 	return lease, err
-}
-
-func (op *operation) authorizeResourceLineage(lease ResourceLease, _ Project) error {
-	return op.authorizeConsumerLineage(lease.keyLineageID)
 }
 
 func getResource(op *operation) (reply, error) {

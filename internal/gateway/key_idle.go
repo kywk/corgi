@@ -119,7 +119,7 @@ func (op *operation) planKeyLifecycle() ([]dueKeyLifecycleAction, error) {
 				WHEN k.expires_at <= $1 + INTERVAL '168 hours' THEN 7
 				WHEN k.expires_at <= $1 + INTERVAL '720 hours' THEN 30 END AS expiry_milestone
 		FROM gateway_keys k JOIN gateway_projects p ON p.workspace_id=k.workspace_id AND p.id=k.project_id
-		WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > $1)
+		WHERE k.revoked_at IS NULL AND k.expires_at > $1
 			AND (k.revoke_after IS NULL OR k.revoke_after > $1)
 	)
 	SELECT k.workspace_id,k.project_id,k.id,a.action,a.milestone,k.lineage_id,k.last_used_at,

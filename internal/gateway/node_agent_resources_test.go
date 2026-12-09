@@ -66,8 +66,8 @@ func resourceDispatchFixture(t *testing.T) (fixture, string) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	f.base = f.start()
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
 	f.want(200, "PATCH", "/admin/company-agents/"+testAgent, testAdmin, "", map[string]any{

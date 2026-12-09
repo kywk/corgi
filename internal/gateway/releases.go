@@ -129,6 +129,9 @@ func (op *operation) releaseGovernanceScope() (Scope, error) {
 		return Scope{}, nil
 	}
 	p, err := op.pathProject(workbenchPlatformPolicyWrite)
+	if err == nil && op.request.Method == http.MethodPut {
+		err = p.checkWritable()
+	}
 	return Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, err
 }
 

@@ -1,18 +1,11 @@
 package gateway
 
-import (
-	"encoding/json"
-	"time"
-)
+import "encoding/json"
 
-const (
-	rotationOverlapDefaultDays = 14
-	rotationOverlapMaxDays     = 90
-	rotationCompleted          = "rotation_completed"
-)
+const rotationCompleted = "rotation_completed"
 
 func rotateKey(op *operation) (reply, error) {
-	p, key, err := op.manageKey()
+	p, key, err := op.manageKey(workbenchKeyIssue)
 	if err != nil {
 		return reply{}, err
 	}
@@ -23,22 +16,27 @@ func rotateKey(op *operation) (reply, error) {
 	if err := decode(op.request, &body, true); err != nil {
 		return reply{}, err
 	}
-	days := rotationOverlapDefaultDays
+	settings, err := op.loadGovernanceSettings()
+	if err != nil {
+		return reply{}, err
+	}
+	days := settings.RotationOverlapDefaultDays
 	if body.OverlapDays != nil {
 		// The field is optional, but an explicit value must be a positive integer.
 		days = 0
-		if err := json.Unmarshal(body.OverlapDays, &days); err != nil || days < 1 || days > rotationOverlapMaxDays {
+		if err := json.Unmarshal(body.OverlapDays, &days); err != nil || days < 1 || days > settings.RotationOverlapMaxDays {
 			return reply{}, invalid("Invalid request")
 		}
 	}
-	if key.RevokedAt != nil && key.RevokeAfter == nil {
-		return reply{}, errState
+	until, err := governanceDeadline(op.now, days)
+	if err != nil {
+		return reply{}, err
 	}
 	// Updates and issuance share a transaction. A failed issue leaves the old Key unchanged.
 	result, err := op.exec(`UPDATE gateway_keys SET revoke_after=$4
 		WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND revoked_at IS NULL AND revoke_after IS NULL
 		AND NOT EXISTS (SELECT 1 FROM gateway_keys WHERE supersedes_key_id=$1)`,
-		key.ID, key.WorkspaceID, key.ProjectID, op.now.Add(time.Duration(days)*24*time.Hour))
+		key.ID, key.WorkspaceID, key.ProjectID, until)
 	if err != nil {
 		return reply{}, err
 	}
@@ -55,7 +53,7 @@ func rotateKey(op *operation) (reply, error) {
 }
 
 func (key ProjectKey) governanceEvent(eventType string, data map[string]string) governanceEvent {
-	return governanceEvent{Type: eventType, ProjectID: key.ProjectID, WorkspaceIDs: []string{key.WorkspaceID},
+	return governanceEvent{Type: eventType, Scope: Scope{WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID},
 		Subject: eventSubject{Kind: "key", ID: key.ID, LineageID: key.LineageID}, Data: data}
 }
 

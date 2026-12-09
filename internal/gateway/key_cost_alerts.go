@@ -20,12 +20,7 @@ func (g *Gateway) keyCostAlertRoutes() {
 }
 
 func (op *operation) costAlertKey() (ProjectKey, error) {
-	p, err := op.pathProject(workbenchBudgetWrite)
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	key, err := scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE workspace_id=$1 AND project_id=$2 AND id=$3",
-		p.WorkspaceID, p.ID, op.request.PathValue("key_id")))
+	_, key, err := op.manageKey(workbenchBudgetWrite)
 	if err != nil {
 		return ProjectKey{}, err
 	}

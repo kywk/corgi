@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json"
-	"io"
 	"time"
 )
 
@@ -38,14 +36,13 @@ func (op *operation) scanKey(row scanner) (ProjectKey, error) {
 }
 
 func (key *ProjectKey) projectGovernance(now time.Time) {
-	if key.HandoverState == "" {
-		key.HandoverState = "none"
-	}
 	switch {
 	case key.RevokedAt != nil:
 		key.Status = "revoked"
 	case key.ExpiresAt != nil && !key.ExpiresAt.After(now):
 		key.Status = "expired"
+	case key.suspendedAt != nil:
+		key.Status = "suspended"
 	default:
 		key.Status = "active"
 	}
@@ -120,7 +117,7 @@ func (op *operation) issueKeyWithMetadata(p Project, key ProjectKey, metadata ke
 }
 
 func updateKeyMetadata(op *operation) (reply, error) {
-	project, key, err := op.manageKey()
+	project, key, err := op.manageKey(workbenchKeyIssue)
 	if err != nil {
 		return reply{}, err
 	}
@@ -156,55 +153,5 @@ func updateKeyMetadata(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	op.event.CredentialID = key.ID
 	return respond(200, updated), nil
-}
-
-func rotateGovernedKey(op *operation) (reply, error) {
-	settings, err := op.loadGovernanceSettings()
-	if err != nil {
-		return reply{}, err
-	}
-	if settings.RotationOverlapDefaultDays == rotationOverlapDefaultDays && settings.RotationOverlapMaxDays == rotationOverlapMaxDays {
-		return rotateKey(op)
-	}
-	var body struct {
-		credentialLifetime
-		OverlapDays json.RawMessage `json:"overlap_days"`
-	}
-	if err := decode(op.request, &body, true); err != nil {
-		return reply{}, err
-	}
-	days := settings.RotationOverlapDefaultDays
-	if body.OverlapDays != nil {
-		days = 0
-		if json.Unmarshal(body.OverlapDays, &days) != nil || days < 1 || days > settings.RotationOverlapMaxDays {
-			return reply{}, invalid("Invalid request")
-		}
-	}
-	until, err := governanceDeadline(op.now, days)
-	if err != nil {
-		return reply{}, err
-	}
-	// Reuse the existing rotation transaction and its state checks. Its input
-	// accepts up to the initial limit; a larger configured value is persisted
-	// below, in the same transaction as the successful rotation.
-	raw, err := json.Marshal(struct {
-		credentialLifetime
-		OverlapDays int `json:"overlap_days"`
-	}{body.credentialLifetime, min(days, rotationOverlapMaxDays)})
-	if err != nil {
-		return reply{}, err
-	}
-	request := op.request.Clone(op.ctx)
-	request.Header.Set("Content-Type", "application/json")
-	request.Body = io.NopCloser(bytes.NewReader(raw))
-	op.request = request
-	out, err := rotateKey(op)
-	if err != nil || days <= rotationOverlapMaxDays {
-		return out, err
-	}
-	_, err = op.exec(`UPDATE gateway_keys SET revoke_after=$1 WHERE workspace_id=$2 AND project_id=$3 AND id=$4`,
-		until, request.PathValue("workspace_id"), request.PathValue("project_id"), request.PathValue("key_id"))
-	return out, err
 }
