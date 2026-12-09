@@ -1,21 +1,23 @@
 # 企業 Agent Gateway E0 契約
 
-本契約供 E1 身分、E2 發布、E3 營運資料與 U1 管理台共用。現行路由以 `ecbd571` 的 HTTP v1 為基線，企業角色、發布操作與事件格式供後續階段實作。所有 fixture 均為合成資料。[企業規格](../docs/requirements/enterprise-agent-gateway/spec.md) · [實作追蹤](../docs/tracking/implementation.md#企業-agent-gateway) · [資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
+本契約供 E1 身分、E2 發布、E3 營運資料與 U1 管理台共用。定義企業角色、發布操作與事件格式。所有 fixture 均為合成資料。[企業規格](../docs/requirements/enterprise-agent-gateway/spec.md) · [實作追蹤](../docs/tracking/implementation.md#企業-agent-gateway) · [資料保存表](../docs/requirements/enterprise-agent-gateway/retention.md)
 
 ## 身分與範圍矩陣
 
-以 `(project_id, workspace_id)` 識別 Workspace。同名或同 ID 的 Workspace 可分屬不同 Project。一筆授權同時綁定角色和範圍。Project 授權可及該 Project 的 Workspace，Workspace 授權限列出的組合，且只有明確的全域授權可讀取全域資料。缺少授權範圍時預設拒絕。
+範圍為 `(workspace_id, project_id)`，Workspace 擁有多個 Project，Project ID 在 Workspace 內唯一。一筆指派同時綁定角色和範圍：Workspace 指派涵蓋其下所有 Project，只有明確的全域指派可讀取全域資料。缺少授權範圍時預設拒絕。
 
 | 身分 | 管理與操作權限 | 範圍 |
 | --- | --- | --- |
-| `platform_admin` | 維護 Project、政策上限、公司 Agent 目錄與分配、模型、節點及資源池。可操作專案管理功能。 | 平台或該操作所選的授權範圍。 |
-| `project_admin` | 維護 Project、Workspace、有效政策及消費端 Key。可讀取分配及其任務、稽核資料，僅能異動已委派的指示和 Skill。核發、輪替及撤銷 Project 管理 Key 需平台角色。 | 專案層級設定需整個 Project 的授權。僅有 Workspace 授權時，依明確委派管理該 Workspace 及其分配。 |
-| `operator` | 讀取授權範圍選項、任務清單、明細與調查所需的 attempt、就緒狀態、政策判定、模型收據及工具事件摘要。 | 授權的 Project／Workspace。節點就緒資訊限該範圍的投影。 |
-| `auditor` | 讀取授權範圍選項、稽核事件與發布歷程的中繼資料。匯出須另外授予 `audit.export`。 | 授權的 Project／Workspace。全域目錄的異動需全域授權，Project 可查與自身分配關聯的生效版本。 |
-| `project` | 以用途限定的消費端 Key 或可信宿主身分送件、讀取、補件、取消與取用資源。 | Key 的 Project／Workspace 及宿主驗證的原使用者。 |
-| `node` | 報到、續租、領件，以及對自身的 attempt 申請工具、使用受管模型與提交。 | 綁定的 `node_id` 與仍有效的租約。 |
+| `superadmin` | 建立 Workspace，維護 Provider、模型、節點、資源池、公司 Agent 目錄、角色指派、治理設定、事件出口，並可操作所有 Workspace 內的功能。 | 全域。 |
+| `ai manager` | 檢視 Provider 與模型，授權 Workspace 使用 Provider。 | 全域。 |
+| `workspace admin` | 管理 Workspace 內所有 Project：政策、消費端 Key、治理、預算、Agent 配置與任務檢視。 | 指派的 Workspace。 |
+| `workspace manager` | 管理 Agent、Group、資源、發布與演練。Key 寫入拒絕。 | 指派的 Workspace。 |
+| `business manager` | 唯讀統計、成本與設定，密鑰遮蔽。 | 全域。 |
+| `audit` | 讀取稽核事件與發布歷程的中繼資料。匯出須另外授予 `audit.export`，外洩通報另需 `key.leak.report`。 | 指派範圍。 |
+| 消費端（Project Key） | 以消費端 Key 或可信宿主身分送件、讀取、補件、取消與取用資源。不具管理權限。 | Key 的 Workspace／Project 及宿主驗證的原使用者。 |
+| 節點 | 報到、續租、領件，以及對自身的 attempt 申請工具、使用受管模型與提交。 | 綁定的 `node_id` 與仍有效的租約。 |
 
-34 條現有管理路由的完整矩陣在 `admin_routes`。`v1_role` 表示現行最低角色，`project_admin` 路由同時接受平台管理者。`enterprise_roles` 表示後續准入角色，還須通過資源範圍與業務條件。`bootstrap` 表示 `POST /v1/admin/session` 目前在 handler 驗證憑證。[身分矩陣與案例](fixtures/enterprise-e0/identity.json) · [HTTP v1](http-v1.md#管理登入與設定)
+角色 × 動作 × 範圍的完整矩陣見 [RBAC fixture](fixtures/project-workbench/rbac/workbench.json) 與 [HTTP v1](http-v1.md#角色與動作)。
 
 - 值班與稽核可讀取及結束自己的 session。Project／Workspace 選單只投影名稱及識別碼。值班的任務明細使用調查用投影，稽核查詢使用事件投影。兩種角色皆拒絕設定寫入、完整組態與憑證存取。匯出須在請求範圍內同時有稽核讀取與 `audit.export` 權限。
 - Project 管理者更新政策受平台上限約束。Workspace 寫入須落在可管理範圍。既有 Key 管理路由需 Project 層級授權，簽發範圍受平台上限與 Workspace 綁定約束。Project 模型設定、全域節點、資源池與公司 Agent 目錄由平台管理。
@@ -25,14 +27,14 @@
 
 ## 配置版本與發布
 
-公司 Agent 沿用穩定 `agent_id`，發布版本 `revision` 在各目標內遞增。目錄目標以 `agent_id` 識別。Workspace 分配目標以 `(project_id, workspace_id, agent_id)` 識別。E2 將現有目錄及分配初始化為各自的第 1 版，舊任務沿用實際保存的快照，可辨識的 `policy_version` 與 attempt 資料也按原值保留。
+公司 Agent 沿用穩定 `agent_id`，發布版本 `revision` 在各目標內遞增。目錄目標以 `agent_id` 識別。Project Agent 目標以 `(workspace_id, project_id, agent_id)` 識別。任務沿用送件時保存的快照。
 
 | 操作 | 契約 |
 | --- | --- |
 | 建立與編輯 | 草稿以 `draft_id`、`draft_version` 及目標的 `base_revision` 識別。編輯提供 `expected_draft_version`，成功後遞增並使舊的審查決定失效。重設基準也產生新草稿版本。 |
 | 預檢 | 記錄草稿版本、基準版本、變更原因 `change_reason_code`、受影響的 Project／Workspace 與結構化差異，涵蓋模型出口、工具與費率。正式環境擴權或改價須取得不同具名管理者的核准。 |
 | 核准與駁回 | 審查綁定目標、`draft_id` 與 `draft_version`，記錄審查人、時間及審查結果。作者無法自核。駁回的版本禁止發布，可編輯成新草稿版本再送審。 |
-| 發布 | 在同一交易重查範圍、草稿版本、核准、目前生效版本與預檢所依賴的版本。相符才寫入不可變的新版本及發布事件。已啟用治理的範圍，同樣檢查直接 API 與舊寫入入口。 |
+| 發布 | 在同一交易重查範圍、草稿版本、核准、目前生效版本與預檢所依賴的版本。相符才寫入不可變的新版本及發布事件。已啟用治理的範圍，直接寫入 API 同樣被拒絕。 |
 | 回復 | 取指定舊版內容建立新草稿並重新預檢，依同一規則審查、發布。結果有新的 `revision`、`previous_revision` 與 `restored_from_revision`。 |
 
 | 條件 | HTTP | `error.code` |
@@ -44,11 +46,11 @@
 
 錯誤沿用 v1 的 `error.code` 和 `error.message`。遇到版本衝突時，在授權範圍內重讀草稿、生效設定及差異，再以目前版本重試。版本 fixture 的 `operation` 是核心與 UI 共用的操作名稱，實際路徑由 E2 定義。[版本、錯誤與快照案例](fixtures/enterprise-e0/versions.json)
 
-送件時凍結 Agent 及分配的 `agent_revision`、`assignment_revision`、有效執行設定、費率與 `policy_version`。`model_version` 是 attempt 所用的模型設定版本，`lease_version` 用於租約並行控制。發布及回復只影響新送件，原請求重送沿用原任務及其快照。暫停或撤銷授權仍在現有檢查點即時生效。成功任務依快照結算一次。[公司 Agent 契約](http-v1.md#公司-agent-目錄與-workspace-分配)
+送件時凍結 Agent 及分配的 `agent_revision`、`assignment_revision`、有效執行設定、費率與 `policy_version`。`model_version` 是 attempt 所用的模型設定版本，`lease_version` 用於租約並行控制。發布及回復只影響新送件，原請求重送沿用原任務及其快照。暫停或撤銷授權仍在現有檢查點即時生效。成功任務依快照結算一次。[公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent)
 
 ## 事件與匯出
 
-E3 事件採 `schema_version: 1`、穩定且在部署內唯一的 `event_id`、UTC `at`、`action`、`outcome`、`reason_code`、`actor` 與 `scope`。`actor` 包含 `kind`、內部 `id` 及適用時的 `role`。行為人種類為 `human`、`consumer`、`node`、`system`。無法辨識的行為人省略。`scope` 以 Project 及適用時的 Workspace 表示，空物件代表全域。舊稽核資料只投影能確認的欄位，缺少 actor 或版本時省略。同一筆舊稽核 ID 在 E3 重送時沿用同一個 `event_id`。[現行 AuditEvent](../internal/gateway/audit.go)
+E3 事件採 `schema_version: 1`、穩定且在部署內唯一的 `event_id`、UTC `at`、`action`、`outcome`、`reason_code`、`actor` 與 `scope`。`actor` 包含 `kind`、內部 `id` 及適用時的 `role`。行為人種類為 `human`、`consumer`、`node`、`system`。無法辨識的行為人省略。`scope` 以 Project 及適用時的 Workspace 表示，空物件代表全域。稽核資料缺少 actor 或版本時省略該欄位。同一筆舊稽核 ID 在 E3 重送時沿用同一個 `event_id`。[現行 AuditEvent](../internal/gateway/audit.go)
 
 依事件帶入相關的 `agent_id`、`task_id`、`attempt_id`、`node_id`、`tool_id`、`request_id`、`draft_id` 和版本。模型收據依 `(attempt_id, request_id)` 關聯。同時有送件快照與即時判定時，以 `policy_version` 表示快照，以 `decision_policy_version` 表示判定當下版本。排隊尚未領件時省略 `attempt_id`，只有已確認造成等待的節點才帶入 `node_id`。`outcome` 使用 `ok`、`blocked`、`denied`、`failed` 或 `unknown`，`reason_code` 使用固定代碼。
 

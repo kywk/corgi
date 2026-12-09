@@ -38,7 +38,7 @@ Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 
 - `project_key_env` 指定 Gateway Project key 的環境變數名稱。請發給轉接器需要的 Workspace 範圍，並使用 `project` 角色。這組 key 只送到 `gateway_url` 的 grant 消費端點。
 - `mcp.token_env` 選填，指定送到 MCP 端點的 Bearer token。伺服器依賴下方的身分中繼資料時，須驗證轉接器身分，例如使用專用 Bearer token。結果 callback 使用 Project 上層的 `token_env`。
 - `mcp.tools` 以 Gateway 工具 ID 為鍵。`name` 精確比對伺服器工具名稱，最長 128 個字元。`function_name` 只接受 1–64 個英數、底線或連字號。省略時沿用符合這個格式的 `name`。同一任務內的 function 名稱需唯一。
-- Project 的 `tool_urls` 可繼續指定其他工具的舊式 callback。這些工具仍使用節點頂層的 `tools` 定義。同一 Project 的工具 ID 只能配置一種執行方式。結果 callback 沿用既有格式。
+- Project 的 `tool_urls` 可指定其他工具的 callback。這些工具仍使用節點頂層的 `tools` 定義。同一 Project 的工具 ID 只能配置一種執行方式。結果 callback 沿用既有格式。
 
 自治宿主可使用 `runtime.NewMCPChatWorker`，按 Project ID 傳入 `runtime.MCPConfig`，並沿用 `ToolExecutor` 與 `ResultStore`。程式級 MCP 綁定優先於該 Project 採用的同 ID 靜態工具。平台在公司 Agent 設定核准的工具 ID，Gateway 以任務快照及目前授權簽發 grant。消費端以已分配的公司 Agent ID 送件。[HTTP v1 契約](http-v1.md#節點與租約) · [獨立節點設定](../runtime/README.md)
 

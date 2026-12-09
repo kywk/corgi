@@ -1,29 +1,20 @@
 {
   "projects": [
     {
-      "project_id": "project-a",
-      "mode": "enforced",
-      "migration_version": 1
+      "workspace_id": "workspace-a",
+      "project_id": "project-a"
     },
     {
-      "project_id": "project-b",
-      "mode": "enforced",
-      "migration_version": 1
+      "workspace_id": "workspace-a",
+      "project_id": "project-b"
     },
     {
-      "project_id": "project-c",
-      "mode": "enforced",
-      "migration_version": 1
+      "workspace_id": "workspace-a",
+      "project_id": "project-c"
     },
     {
-      "project_id": "project-new",
-      "mode": "enforced",
-      "migration_version": 1
-    },
-    {
-      "project_id": "project-legacy",
-      "mode": "legacy",
-      "migration_version": 0
+      "workspace_id": "workspace-a",
+      "project_id": "project-new"
     }
   ],
   "resources": [
@@ -163,46 +154,6 @@
           },
           {
             "project_id": "project-b",
-            "rule": {
-              "state": "optional",
-              "resource_revision": 2,
-              "agent_ids": [],
-              "capabilities": []
-            }
-          }
-        ],
-        "clear_emergency_disable_ids": []
-      }
-    },
-    {
-      "resource_id": "arp-summary",
-      "revision": 5,
-      "settings": {
-        "baseline": {
-          "state": "blocked"
-        },
-        "project_overrides": [
-          {
-            "project_id": "project-a",
-            "rule": {
-              "state": "required",
-              "resource_revision": 3,
-              "agent_ids": [],
-              "capabilities": [],
-              "order": 10
-            }
-          },
-          {
-            "project_id": "project-b",
-            "rule": {
-              "state": "default_on",
-              "resource_revision": 2,
-              "agent_ids": [],
-              "capabilities": []
-            }
-          },
-          {
-            "project_id": "project-legacy",
             "rule": {
               "state": "optional",
               "resource_revision": 2,

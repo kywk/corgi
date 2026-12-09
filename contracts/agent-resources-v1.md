@@ -2,13 +2,13 @@
 
 本契約說明平台與 Project 的 Agent 資源介面。[HTTP v1 OpenAPI](openapi-v1.json) 收錄路由、資料結構及 MCP 欄位。管理身分、時間、識別碼及 HTTP 共用格式沿用 [HTTP v1](http-v1.md#通用格式與身分)。
 
-平台資源的 Project 適用政策、選擇及遷移見 [Agent 資源政策](agent-resource-policy.md)。受管 Project 的資源解析套用該契約，需新執行保證的任務另協商 [runtime manifest v2](agent-resource-runtime-v2.md)。資源正文與套件的版本發布仍走 B1–B5。
+平台資源的 Project 適用政策、選擇見 [Agent 資源政策](agent-resource-policy.md)。受管 Project 的資源解析套用該契約，需新執行保證的任務另協商 [runtime manifest v2](agent-resource-runtime-v2.md)。資源正文與套件的版本發布仍走 B1–B5。
 
 ## B1 資源庫
 
 ### 身分與版本
 
-- 集合 `C` 為 `/v1/admin/agent-resources` 或 `/v1/admin/projects/{project_id}/agent-resources`。單筆 `R` 為 `C/{resource_id}`。Gateway 依路徑定出 `scope`（`platform` 或 `project`）、`project_id` 與授權範圍。平台物件省略 `project_id`，Project 物件必帶該 Project ID。請求本文不接受這兩個欄位。
+- 集合 `C` 為 `/v1/admin/agent-resources` 或 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources`。單筆 `R` 為 `C/{resource_id}`。Gateway 依路徑定出 `scope`（`platform` 或 `project`）、`project_id` 與授權範圍。平台物件省略 `project_id`，Project 物件必帶該 Project ID。請求本文不接受這兩個欄位。
 - `resource_id` 由 Gateway 建立，符合 v1 `Identifier`，在所有範圍全域唯一、不可重用且不透明。`scope`、`project_id` 與 `kind`（`harness` 或 `skill`）建立後固定。`slug`、`name` 與 `description` 為顯示欄位，可透過草稿修改並發布。同名同 slug 可以並存。永久引用為 `{resource_id,revision}`，其中 `revision` 為正整數 JSON number。
 - `revision` 每個資源從 1 依序增加，只在發布成功時配置。`latest_revision` 為最近一次發布的版號，從未發布為 `0`，撤銷後仍保留該版號。`draft_version` 為每個資源獨立、單調遞增的正整數，建立為 1。每個資源最多一份開啟的草稿，發布後關閉。下一份草稿沿用計數器；`expected_draft_version:0` 只用於建立當下不存在的草稿，`base_revision` 必須等於 `latest_revision`。草稿完整更新用目前的 `draft_version`，競爭失敗時重讀後重送。
 
@@ -67,13 +67,13 @@
 
 | 操作 | 可用身分與條件 |
 | --- | --- |
-| 平台資源管理 | 全域 `platform_admin`。 |
-| Project 資源管理 | 涵蓋整個目標 Project 的 `platform_admin` 或 `project_admin`。單一 Workspace grant 無法管理 Project 資源庫。 |
-| 唯讀稽核與維運 | `auditor`、`operator` 依相同資源範圍讀取集合、單筆及版本中繼資料。`auditor` 可查授權內的使用位置。`operator` 由任務查詢取得其範圍內的下發與載入資訊。草稿、正文與附件限具資源管理權的呼叫者。Workspace 內使用了平台資源時，授權管理者從 B2 的 Workspace 預覽查閱可選用版本，平台庫路徑仍需全域管理或唯讀 grant。 |
+| 平台資源管理 | 全域 `superadmin`。 |
+| Project 資源管理 | 涵蓋整個目標 Project 的 `superadmin` 或 `workspace admin`。單一 Workspace grant 無法管理 Project 資源庫。 |
+| 唯讀稽核與維運 | `audit`、`business manager` 依相同資源範圍讀取集合、單筆及版本中繼資料。`audit` 可查授權內的使用位置。`business manager` 由任務查詢取得其範圍內的下發與載入資訊。草稿、正文與附件限具資源管理權的呼叫者。Project 使用了平台資源時，授權管理者從 Project Agent 預覽查閱可選用版本，平台庫路徑仍需全域管理或唯讀指派。 |
 
-授權以本次經驗證的 grant 判斷，涵蓋列表、查詢、使用位置與附件。先驗角色及目標範圍，再驗資源、版號與附屬物件。憑證無效回 `401 unauthenticated`，角色不允許回 `403 forbidden`，角色可用但範圍不符或查無目標回 `404 not_found`。在 Project 路徑查別的 Project 或平台 ID 的回應與查無資源相同。
+授權以本次經驗證的角色指派判斷，涵蓋列表、查詢、使用位置與附件。先驗角色及目標範圍，再驗資源、版號與附屬物件。憑證無效回 `401 unauthenticated`，角色不允許回 `403 forbidden`，角色可用但範圍不符或查無目標回 `404 not_found`。在 Project 路徑查別的 Project 或平台 ID 的回應與查無資源相同。
 
-沿用既有 [發布治理](http-v1.md#配置治理與版本) 的有效開關及具名管理者判定。平台資源採全域 `enabled`，Project 資源採全域或該 Project 任一 `enabled`。治理生效的草稿建立、更新、預檢、覆核及發布需要具名管理者。所有套件草稿與發布也適用具名雙人覆核。舊草稿若在治理啟用前由非具名憑證建立，具名管理者須以 `PUT` 建立新的草稿版本並成為該受治理候選的作者。既有具名作者及該開啟草稿的所有具名編輯者均不可覆核。審查者須為具有該資源管理權的不同具名人員，Gateway 記錄實際使用的 grant，發布時重驗其有效性。發布者可為作者或有效審查者。
+沿用既有 [發布治理](http-v1.md#配置治理與版本) 的有效開關及具名管理者判定。平台資源採全域 `enabled`，Project 資源採全域或該 Project 任一 `enabled`。治理生效的草稿建立、更新、預檢、覆核及發布需要具名管理者。所有套件草稿與發布也適用具名雙人覆核。草稿若在治理啟用前由非具名憑證建立，具名管理者須以 `PUT` 建立新的草稿版本並成為該受治理候選的作者。既有具名作者及該開啟草稿的所有具名編輯者均不可覆核。審查者須為具有該資源管理權的不同具名人員，Gateway 記錄實際使用的指派，發布時重驗其有效性。發布者可為作者或有效審查者。
 
 預檢綁定 `resource_id`、`base_revision`、`draft_version` 與有效治理和資產依賴。第一次預檢維持草稿版號。同一預檢重送可取回原結果。依賴或既有核准的有效性改變時，重跑預檢產生新的 `preflight_id`、遞增 `draft_version` 並清除舊覆核。覆核以目前的 `draft_version` 和 `preflight_id` 送出，僅接受一個決定，同一審查者重送相同決定回原結果。遭駁回須更新草稿。治理或套件發布需要當版無阻擋預檢與有效核准。適用 Rudy 門檻的純文字資源發布須附 `preflight_id` 且重驗必要案例，增加必要工具時也須有效核准。採原發布方式的其他純文字資源可直接發布，Gateway 仍驗證候選、依賴與既有核准。 [Rudy 發布必要案例](rudy-apply-v1.md#預檢覆核與發布)
 
@@ -105,7 +105,7 @@
 
 ### 配置擴充
 
-以下例子定義公司 Agent 的選項與分配的自訂格式。每個設定物件的欄位均必填，引用及手寫 Skill 清單每欄最多 64 筆。寫入時提供整個物件。歷史與舊式寫入可省略擴充物件，更新保留當前的擴充配置。欄位本身不可為 `null`，可用所列的空值清除內容。現行 `harness`、`domain_instructions`、`skills` 的格式、授權及 `null` 語意照舊。舊 Skill 字串保留為識別碼。
+以下例子定義公司 Agent 的選項與分配的自訂格式。每個設定物件的欄位均必填，引用及手寫 Skill 清單每欄最多 64 筆。寫入時提供整個物件。寫入可省略擴充物件，更新保留當前的擴充配置。欄位本身不可為 `null`，可用所列的空值清除內容。現行 `harness`、`domain_instructions`、`skills` 的格式、授權及 `null` 語意照舊。Skill 字串為識別碼。
 
 公司 Agent 與其發布設定都在 `agent_resources` 使用以下物件。
 
@@ -121,7 +121,7 @@
 ```
 
 - 公司 Agent 的所有引用都指向平台資源。`harness_refs` 直接生效。`allowed_harness_refs` 供分配選取。`required_skill_refs` 固定啟用。`allowed_skill_refs` 只授權選用，`default_skill_refs` 是允許清單的精確 `{resource_id,revision}` 子集，並依自身順序當作繼承值。相同的必要 Skill 無需列入允許或預設清單。公司 `manual_skills` 是固定套用的手寫文字。
-- 分配在 `customization.agent_resources` 保存自訂，在分配頂層保存平台設定的 `agent_resource_delegation`。四個分項開關預設皆為 `false`，另受既有 `allow_project_customization` 總開關約束。`harness_supplement` 管 `harness_refs` 及 `manual_harness`，`select_approved_skills` 管 `platform_skill_refs`，`use_project_skills` 管 `project_skill_refs`，`write_manual_skills` 管 `manual_skills`。有分項權限才可新增、替換或重新排序該項自訂。平台管理者可依現有 scope 設定開關，Project 管理者只能改獲委派的內容。分配配置生效時亦檢查同一組開關。
+- 分配在 `customization.agent_resources` 保存自訂，在分配頂層保存平台設定的 `agent_resource_delegation`。四個分項開關預設皆為 `false`，另受既有 `allow_project_customization` 總開關約束。`harness_supplement` 管 `harness_refs` 及 `manual_harness`，`select_approved_skills` 管 `platform_skill_refs`，`use_project_skills` 管 `project_skill_refs`，`write_manual_skills` 管 `manual_skills`。有分項權限才可新增、替換或重新排序該項自訂。superadmin可依現有 scope 設定開關，Project 管理者只能改獲委派的內容。分配配置生效時亦檢查同一組開關。
 - 分配的 `harness_refs` 只可選公司 Agent 明列允許的同版平台 Harness 或本 Project 的 Harness。`platform_skill_refs:null` 繼承公司 Agent 的 `default_skill_refs`，`[]` 明確選擇零個選用平台引用，非空清單須是 `allowed_skill_refs` 的精確子集。`project_skill_refs` 只可選本 Project Skill，另行加在平台選用項目後。`manual_harness:""` 代表無新增的手寫補充。分配的明確零項不移除必要 Skill、公司手寫 Skill、Project 欄位或傳統 Skill ID。
 - 手寫 Skill 為 `{manual_id,name,text_body,required_tools}`。`manual_id` 由呼叫者提供，符合 `Identifier` 且在同一份 `manual_skills` 內唯一。名稱沿用 `Label`。文字與工具欄位沿用資源本文約束，格式固定為 `text/plain`。正文隨設定 revision 保存，只有新建資源並改寫引用後，才取得跨設定可重用的資源 ID。
 
@@ -150,13 +150,13 @@
 }
 ```
 
-公司 Agent `POST`、`PATCH` 與 `CatalogReleaseSettingsInput` 接收頂層 `agent_resources`。分配 `PUT` 接收頂層 `agent_resource_delegation`，分配 `PATCH` 接收與傳統自訂欄位同層的 `agent_resources`。分配發布設定接收頂層 `agent_resource_delegation` 與 `customization.agent_resources`。公司 Agent、分配及其版本的讀取投影在同一位置回傳已保存的欄位。舊配置省略擴充欄位，解析的預設值為空清單、空字串、`platform_skill_refs:null` 及關閉的分項開關。
+公司 Agent `POST`、`PATCH` 與 `CatalogReleaseSettingsInput` 接收頂層 `agent_resources`。分配 `PUT` 接收頂層 `agent_resource_delegation`，分配 `PATCH` 接收與傳統自訂欄位同層的 `agent_resources`。分配發布設定接收頂層 `agent_resource_delegation` 與 `customization.agent_resources`。公司 Agent、分配及其版本的讀取投影在同一位置回傳已保存的欄位。配置省略擴充欄位，解析的預設值為空清單、空字串、`platform_skill_refs:null` 及關閉的分項開關。
 
-既有發布流程的基準 revision、預檢、具名作者與審查規則同樣套用。預檢列出新增的能力委派、有效引用、額外手寫項目，以及撤回會清除的欄位。開啟分項委派、新增或更換有效的引用、擴大允許清單或加入手寫 Skill 視為需核准的配置變更。關閉總開關時清除舊、新自訂並關閉四個分項，分項從 `true` 轉為 `false` 時清除對應的自訂。撤回平台 Skill 選擇權使該欄恢復 `null`（由平台設定預設）。省略擴充欄位的舊直接寫入若會無法表達地清除既有擴充設定，回 `409 version_conflict`。新版可明確送出 `agent_resource_delegation`，受治理的撤回走草稿並由預檢呈現影響。受管目標如既有契約仍須走發布流程。
+既有發布流程的基準 revision、預檢、具名作者與審查規則同樣套用。預檢列出新增的能力委派、有效引用、額外手寫項目，以及撤回會清除的欄位。開啟分項委派、新增或更換有效的引用、擴大允許清單或加入手寫 Skill 視為需核准的配置變更。關閉總開關時清除舊、新自訂並關閉四個分項，分項從 `true` 轉為 `false` 時清除對應的自訂。撤回平台 Skill 選擇權使該欄恢復 `null`（由平台設定預設）。省略擴充欄位的直接寫入若會無法表達地清除既有擴充設定，回 `409 version_conflict`。可明確送出 `agent_resource_delegation`，受治理的撤回走草稿並由預檢呈現影響。受管目標如既有契約仍須走發布流程。
 
 ### 解析與預覽
 
-`POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview` 接收 `{agent_revision,assignment_revision,catalog?,assignment?}`。兩個修訂版欄位指定目前基準，`assignment_revision:0` 表示目標尚未分配，須附 `assignment`。`catalog`、`assignment` 分別使用擴充的兩種發布設定，兩者皆省略時預覽目前配置。候選設定不可為 `null`。修改候選需符合該欄位的發布權限，`catalog` 只供全域平台管理者。已知目標的授權與基準在解析前判斷，基準不符回 `409 version_conflict`。
+`POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-resources/preview` 接收 `{agent_revision,assignment_revision,catalog?,assignment?}`。兩個修訂版欄位指定目前基準，`assignment_revision:0` 表示目標尚未分配，須附 `assignment`。`catalog`、`assignment` 分別使用擴充的兩種發布設定，兩者皆省略時預覽目前配置。候選設定不可為 `null`。修改候選需符合該欄位的發布權限，`catalog` 只供全域superadmin。已知目標的授權與基準在解析前判斷，基準不符回 `409 version_conflict`。
 
 結果為 `200 {platform_options,platform_skill_selection,blockers,resolution?,requirements?}`。`platform_options` 包含四個清單 `allowed_harness_refs`、`required_skill_refs`、`allowed_skill_refs`、`default_skill_refs`，項目為 `{ref,slug,name,status}`，`status` 為 `published`、`archived` 或 `revoked`，同時封存且撤銷時使用 `revoked`。`platform_skill_selection` 為 `inherit` 或 `explicit`。有語意錯誤時回可見的 `blockers` 而省略 `resolution` 與 `requirements`。不可見的引用只以 `not_found` 與該欄位置回報。有效時回空 `blockers` 及解析結果。範圍內有配置管理權可讀取正文，唯讀任務或稽核投影依後述規則。
 
@@ -164,7 +164,7 @@
 
 1. 依序合成平台 `harness_refs`、公司 `harness`、分配 `harness_refs`、分配 `domain_instructions`、分配 `manual_harness`。空的傳統文字及手寫補充省略。
 2. 接續放入必要 Skill、平台繼承或明確選用的 Skill、Project Skill、公司 `manual_skills`、分配 `manual_skills`。各欄按陣列順序。傳統 Skill ID 依原規則在 `skills` 欄下發。相同的固定引用出現多次時使用第一次；有效配置內同一資源選到不同版本時回報 `resource_reference_conflict`，不自動選版。必要性與信任層級由第一次出現的位置決定。允許清單可保存同一資源的多個可選版本，未生效的選項不占執行大小。
-3. 每筆來源記錄 `trust:platform` 或 `trust:project`。公司目錄、必要引用及繼承的預設為 `platform`。Workspace 設定、明確選項與手寫補充為 `project`，即使明確選項的來源資源屬平台。共同使用現行設定與當前權限驗證引用、工具與大小。`required_tools` 只能核對既有 Agent 核准與 Project 當前政策的交集。新增引用時連同選用清單檢查版號，新增分配繼承舊來源也算新增引用。封存後可保留同一目標、同一配置欄位與相同版號。撤銷版禁止生效。
+3. 每筆來源記錄 `trust:platform` 或 `trust:project`。公司目錄、必要引用及繼承的預設為 `platform`。Project 設定、明確選項與手寫補充為 `project`，即使明確選項的來源資源屬平台。共同使用現行設定與當前權限驗證引用、工具與大小。`required_tools` 只能核對既有 Agent 核准與 Project 當前政策的交集。新增引用時連同選用清單檢查版號，新增分配繼承舊來源也算新增引用。封存後可保留同一目標、同一配置欄位與相同版號。撤銷版禁止生效。
 
 `AgentResourceResolution` 為 `{manifest_version:1,resolver_version:1,agent_revision,assignment_revision,manifest_sha256,resolved_text_size_bytes,attachments_size_bytes,entries}`。`entries` 是整份配置的合成順序，每筆 `AgentResourceEntry` 如下。解析最多 128 筆，超過回 `invalid_request`，文字或資產超量按前述錯誤處理。`requirements` 為 `{manifest_version:1,content_formats:["text/plain"],min_resolved_text_bytes,packages}`，`packages` 依解析順序列 `{ref,host_type,package_sha256}`。有效的純舊配置在預覽仍可有解析結果，送件維持原快照、派工及欄位格式。
 
@@ -187,9 +187,9 @@
 
 ### 能力與派工
 
-HTTP 原有 `register` 及 `heartbeat` 的成功回應可附 `X-Corgi-Agent-Resources: 1`。升級的節點可先以舊格式註冊，收到此標頭後才在下次心跳提供新欄位；部署已知 Gateway 支援時可在註冊直接帶入。新欄位 `agent_resource_capabilities` 為 `{manifest_versions:[1],content_formats:["text/plain"],max_resolved_text_bytes,package_hosts?,ready_packages?}`。`max_resolved_text_bytes` 是 1–131,072 的整數。B3 文字節點省略或使用空的 B4 陣列。`register` 省略或傳 `null` 表示未協商，`heartbeat` 省略沿用、`null` 清除。能力以 `NodeHeartbeat.agent.agent_resource_capabilities` 回報 Gateway 接受的值，未協商時省略。節點仍需符合已核發的 Project／Workspace、路由、能力與既有政策。管理端 `Node` 可回同一欄位供維運。
+`register` 的成功回應可附 `X-Corgi-Agent-Resources: 1`。節點收到此標頭後，可在 session 心跳或註冊時提供新欄位。新欄位 `agent_resource_capabilities` 為 `{manifest_versions:[1],content_formats:["text/plain"],max_resolved_text_bytes,package_hosts?,ready_packages?}`。`max_resolved_text_bytes` 是 1–131,072 的整數。B3 文字節點省略或使用空的 B4 陣列。`register` 省略或傳 `null` 表示未協商，`heartbeat` 省略沿用、`null` 清除。能力以 `NodeHeartbeat.agent.agent_resource_capabilities` 回報 Gateway 接受的值，未協商時省略。節點仍需符合已核發的 Project／Workspace、路由、能力與既有政策。管理端 `Node` 可回同一欄位供維運。
 
-只有需要新內容的工作回傳 `WorkAssignment.agent_resources`，且只派發給已協商正確 manifest 版號、支援格式及至少所需文字容量的節點。套件亦須有該範圍、固定版號與摘要的就緒紀錄。符合傳統派工條件的節點若都缺相符的新能力或套件，任務在佇列回 `agent_resources_not_ready` 原因，指定領件沿用 `204`。純舊任務維持原形狀，可由任一原本合格的節點執行。已協商能力降低導致原租約不再相容時，沿用既有取消及回收流程，原因為 `policy_revoked`。取消訊息保持原精簡形狀。
+只有需要新內容的工作回傳 `WorkAssignment.agent_resources`，且只派發給已協商正確 manifest 版號、支援格式及至少所需文字容量的節點。套件亦須有該範圍、固定版號與摘要的就緒紀錄。符合傳統派工條件的節點若都缺相符的新能力或套件，任務在佇列回 `agent_resources_not_ready` 原因，指定領件沿用 `204`。不需新內容的任務維持原形狀，可由任一合格的節點執行。已協商能力降低導致原租約不再相容時，沿用既有取消及回收流程，原因為 `policy_revoked`。取消訊息保持原精簡形狀。
 
 `WorkAssignment.agent_resources` 為 `AgentResourceManifest`，與前述解析結果同形，所有有效正文內嵌，附件另附租約範圍的 `asset_id`。接收端依清單順序與 `trust` 套用。清單已有傳統指示的區塊，因此接收端只從清單套用這些區塊一次，傳統 `skills` 繼續作為識別碼。接收端按實際 HTTP／stdio 編碼處理 JSON 長度，131,072 位元組限制的是解碼後的生效正文。能力及摘要也用於 register／heartbeat 對帳，同一 attempt 和租約回同一組 manifest 與資產識別碼。
 
@@ -248,11 +248,11 @@ Gateway 先驗證 node 憑證、attempt 歸屬、當前租約及存取政策。�
 
 資源撤銷在同一交易保存版號狀態與稽核紀錄。佇列顯示 `resource_revoked`，禁止新送件、重試及領件。執行中沿用精簡取消信封，`reason_code` 為 `resource_revoked`。任務的原快照保留來源與當時摘要。正文與資產依保留政策清理前，需確認沒有有效引用、仍須重現的任務快照及未到期的稽核保留需求。清理保存資源、版本、下發及載入中繼資料，且不回收 ID 或 revision。版號詳情已清理時回 `content_purged:true`，省略 `settings`，附件回 `404 not_found`。若冪等重送的原收據包含已清理的內容，回 `409 invalid_state`，該鍵仍占用。
 
-平台管理者可在 `POST /v1/admin/retention/purge` 提供 `agent_resource_before`，作用域為平台或完整 Project。清理後，版本詳情帶 `body_purged_at`，保留名稱、正文大小與摘要。成功操作的冪等回執在內容清理後保留所需的中繼資料。
+superadmin可在 `POST /v1/admin/retention/purge` 提供 `agent_resource_before`，作用域為平台或完整 Project。清理後，版本詳情帶 `body_purged_at`，保留名稱、正文大小與摘要。成功操作的冪等回執在內容清理後保留所需的中繼資料。
 
 ## 契約範例
 
-- 舊公司 Agent、繼承與明確零項分配、任務快照、註冊、領件及 MCP 報到。[舊格式](fixtures/agent-resources-v1/legacy.json)
+- 公司 Agent、繼承與明確零項分配、任務快照、註冊、領件及 MCP 報到。
 - 資源建立、草稿競爭、具名覆核、發布及跨範圍拒絕。[資源庫](fixtures/agent-resources-v1/library.json)
 - 預覽、HTTP 與 MCP 的相同 manifest 摘要、載入收據及過期租約。[派工](fixtures/agent-resources-v1/dispatch.json)
 - 套件 manifest、附件上傳、就緒、租約下載與摘要錯誤。[套件](fixtures/agent-resources-v1/package.json)

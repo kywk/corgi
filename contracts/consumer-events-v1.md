@@ -1,6 +1,6 @@
 # Corgi 消費端事件 v1
 
-本契約於 G0 凍結。票 08 啟用事件出口，後續治理及預算功能依下表新增事件。管理路由使用 [HTTP v1](http-v1.md#消費端治理管理路由) 的身分、作用域與錯誤格式。機器可讀定義及合成案例見 [OpenAPI](openapi-v1.json) 和[契約 fixture](fixtures/consumer-governance/README.md)。
+本契約定義消費端治理與預算事件的信封與目錄。管理路由使用 [HTTP v1](http-v1.md#消費端治理管理路由) 的身分、作用域與錯誤格式。機器可讀定義及合成案例見 [OpenAPI](openapi-v1.json) 和[契約 fixture](fixtures/consumer-governance/README.md)。
 
 ## 信封
 
@@ -13,13 +13,13 @@ Gateway 以 JSON POST 投遞事件，`Content-Type` 為 `application/json`。時
   "version": 1,
   "occurred_at": "2026-12-08T00:00:00Z",
   "project_id": "sample-project",
-  "workspace_ids": ["reports"],
+  "workspace_id": "reports",
   "subject": {"kind": "key", "id": "key-sample", "lineage_id": "key-sample-root"},
   "data": {"reason_code": "idle"}
 }
 ```
 
-`workspace_ids` 是受影響的 Workspace，Project 層級事件可為空陣列。`subject.kind` 與 `subject.id` 識別事件主體，有譜系時附上 `subject.lineage_id`。接收端依 `type` 和 `version` 解讀 `data`。信封及資料只含治理中繼資料。
+`workspace_id` 與 `project_id` 標示事件所屬範圍；Workspace 層級事件省略 `project_id`。`subject.kind` 與 `subject.id` 識別事件主體，有譜系時附上 `subject.lineage_id`。接收端依 `type` 和 `version` 解讀 `data`。信封及資料只含治理中繼資料。
 
 ## 事件目錄
 

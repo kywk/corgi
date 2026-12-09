@@ -126,10 +126,6 @@ func TestNodeSessionsEndpointsAreDocumented(t *testing.T) {
 			OperationID string `json:"operation_id"`
 			Owner       string `json:"owner"`
 		} `json:"endpoints"`
-		ReservedMigrations []struct {
-			Number string `json:"number"`
-			Owner  string `json:"owner"`
-		} `json:"reserved_migrations"`
 	}
 	loadSessionFixture(t, "endpoints", &fixture)
 
@@ -138,8 +134,7 @@ func TestNodeSessionsEndpointsAreDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	var spec struct {
-		Paths   map[string]map[string]json.RawMessage `json:"paths"`
-		Planned map[string]map[string]json.RawMessage `json:"x-corgi-planned-paths"`
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
 	}
 	if err := json.Unmarshal(data, &spec); err != nil {
 		t.Fatal(err)
@@ -158,7 +153,7 @@ func TestNodeSessionsEndpointsAreDocumented(t *testing.T) {
 		return op.ID, true
 	}
 
-	routes := registeredV1Routes(t)
+	// 路由是否已註冊由 TestOpenAPIV1MatchesRoutes 負責（ticket 16 恢復嚴格比對）。
 	seen := make(map[string]bool)
 	for _, endpoint := range fixture.Endpoints {
 		method, path, _ := strings.Cut(endpoint.Route, " ")
@@ -166,56 +161,27 @@ func TestNodeSessionsEndpointsAreDocumented(t *testing.T) {
 			t.Errorf("duplicate endpoint %s", endpoint.Route)
 		}
 		seen[endpoint.Route] = true
-		live, liveOK := operationID(spec.Paths[path], method)
-		planned, plannedOK := operationID(spec.Planned[path], method)
+		id, ok := operationID(spec.Paths[path], method)
 		switch {
-		case liveOK && plannedOK:
-			t.Errorf("%s is in both paths and x-corgi-planned-paths", endpoint.Route)
-		case !liveOK && !plannedOK:
+		case !ok:
 			t.Errorf("%s is not described in OpenAPI", endpoint.Route)
-		case liveOK:
-			if _, registered := routes[endpoint.Route]; !registered {
-				t.Errorf("%s is in paths but not registered", endpoint.Route)
-			}
-			if live != endpoint.OperationID {
-				t.Errorf("%s operationId %q, want %q", endpoint.Route, live, endpoint.OperationID)
-			}
-		case plannedOK:
-			if _, registered := routes[endpoint.Route]; registered {
-				t.Errorf("%s is registered; move it from x-corgi-planned-paths to paths", endpoint.Route)
-			}
-			if planned != endpoint.OperationID {
-				t.Errorf("%s planned operationId %q, want %q", endpoint.Route, planned, endpoint.OperationID)
-			}
+		case id != endpoint.OperationID:
+			t.Errorf("%s operationId %q, want %q", endpoint.Route, id, endpoint.OperationID)
 		}
 	}
-	// 沿用節點連線契約 fixture 驗證所屬端點，operationId 唯一性由共用測試驗證。
-	for path, item := range spec.Planned {
-		for method, raw := range item {
+	// 契約內的 session 端點必須全部出現在 fixture。
+	for path, item := range spec.Paths {
+		if !strings.HasPrefix(path, "/v1/nodes/{node_id}/sessions") && !strings.HasPrefix(path, "/v1/model-providers/") {
+			continue
+		}
+		for method := range item {
 			if method == "parameters" {
 				continue
 			}
-			var op struct {
-				Contract string `json:"x-corgi-contract"`
-			}
-			if err := json.Unmarshal(raw, &op); err != nil {
-				t.Fatal(err)
-			}
-			route := strings.ToUpper(method) + " " + path
-			if (op.Contract == "" || op.Contract == "node-sessions-v1") && !seen[route] {
-				t.Errorf("node-sessions planned route %s is missing from endpoints.json", route)
+			if route := strings.ToUpper(method) + " " + path; !seen[route] {
+				t.Errorf("session route %s is missing from endpoints.json", route)
 			}
 		}
-	}
-
-	contract := readText(t, "node-sessions-v1.md")
-	for _, migration := range fixture.ReservedMigrations {
-		if !strings.Contains(contract, "`"+migration.Number+".sql` | "+migration.Owner) {
-			t.Errorf("contract does not reserve %s.sql for %s", migration.Number, migration.Owner)
-		}
-	}
-	if len(fixture.ReservedMigrations) != 3 {
-		t.Errorf("reserved migrations = %d, want 035, 036, 037", len(fixture.ReservedMigrations))
 	}
 }
 
@@ -236,7 +202,7 @@ func TestNodeSessionsFreezeMarkersAndDependency(t *testing.T) {
 		}
 	}
 	contract := readText(t, "node-sessions-v1.md")
-	for _, want := range []string{"已凍結", "github.com/coder/websocket", "v1.8.13", "ISC", "### 變更流程", "x-corgi-planned-paths"} {
+	for _, want := range []string{"已凍結", "github.com/coder/websocket", "v1.8.13", "ISC", "### 變更流程"} {
 		if !strings.Contains(contract, want) {
 			t.Errorf("node-sessions-v1.md is missing %q", want)
 		}
@@ -941,19 +907,21 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 	loadSessionFixture(t, "manager-pools", &fixture)
 
 	var admin struct {
-		ID           string   `json:"id"`
-		Name         string   `json:"name"`
-		Kind         string   `json:"kind"`
-		Mode         string   `json:"mode"`
-		ModelRoute   string   `json:"model_route"`
-		PoolID       string   `json:"pool_id"`
-		Capacity     int      `json:"capacity"`
-		ProjectIDs   []string `json:"project_ids"`
-		WorkspaceIDs []string `json:"workspace_ids"`
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Kind       string `json:"kind"`
+		Mode       string `json:"mode"`
+		ModelRoute string `json:"model_route"`
+		PoolID     string `json:"pool_id"`
+		Capacity   int    `json:"capacity"`
+		Projects   []struct {
+			WorkspaceID string `json:"workspace_id"`
+			ProjectID   string `json:"project_id"`
+		} `json:"projects"`
 	}
 	strictDecode(t, "admin node", fixture.AdminNode.Request, &admin)
 	if admin.Kind != "manager" || admin.Mode != "self_managed" || admin.ModelRoute != "external" ||
-		admin.Capacity != fixture.NodeCapacity || len(admin.ProjectIDs) != 1 || len(admin.WorkspaceIDs) == 0 || fixture.AdminNode.Status != 201 {
+		admin.Capacity != fixture.NodeCapacity || len(admin.Projects) != 1 || fixture.AdminNode.Status != 201 {
 		t.Errorf("unexpected manager admin request %+v", admin)
 	}
 	for _, c := range fixture.AdminNode.Invalid {
@@ -1440,7 +1408,7 @@ func TestNodeSessionsLongModelCall(t *testing.T) {
 			Other    bool   `json:"retry_hits_other_instance"`
 			Delivery string `json:"result_delivery"`
 		} `json:"cross_instance"`
-		Legacy struct {
+		Synchronous struct {
 			Headers map[string]string `json:"request_headers"`
 			Formula string            `json:"wait_limit_formula"`
 			Cases   []struct {
@@ -1451,7 +1419,7 @@ func TestNodeSessionsLongModelCall(t *testing.T) {
 				Status int    `json:"status"`
 				Code   string `json:"code"`
 			} `json:"in_flight_retry"`
-		} `json:"legacy"`
+		} `json:"synchronous"`
 		Proxy struct {
 			ReadTimeout int `json:"proxy_read_timeout_seconds"`
 			Inference   int `json:"inference_seconds"`
@@ -1534,15 +1502,15 @@ func TestNodeSessionsLongModelCall(t *testing.T) {
 		t.Error("cross-instance retry must be delivered through NOTIFY")
 	}
 
-	if len(fixture.Legacy.Headers) != 0 || fixture.Legacy.Formula != "min(GATEWAY_MODEL_CALL_TIMEOUT, 60)" {
-		t.Errorf("unexpected legacy contract %+v", fixture.Legacy)
+	if len(fixture.Synchronous.Headers) != 0 || fixture.Synchronous.Formula != "min(GATEWAY_MODEL_CALL_TIMEOUT, 60)" {
+		t.Errorf("unexpected synchronous contract %+v", fixture.Synchronous)
 	}
-	for _, lc := range fixture.Legacy.Cases {
+	for _, lc := range fixture.Synchronous.Cases {
 		if want := min(lc.Timeout, 60); lc.Limit != want {
-			t.Errorf("legacy timeout %d: limit %d, want %d", lc.Timeout, lc.Limit, want)
+			t.Errorf("synchronous timeout %d: limit %d, want %d", lc.Timeout, lc.Limit, want)
 		}
 	}
-	checkErrorCase(t, "legacy in-flight retry", fixture.Legacy.InFlight.Status, fixture.Legacy.InFlight.Code)
+	checkErrorCase(t, "synchronous in-flight retry", fixture.Synchronous.InFlight.Status, fixture.Synchronous.InFlight.Code)
 
 	p := fixture.Proxy
 	if p.MaxRequest > w.MaxHold || p.MaxRequest >= p.ReadTimeout || p.Inference <= p.ReadTimeout ||

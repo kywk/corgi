@@ -1,0 +1,198 @@
+{
+  "contract": "single-track-v1",
+  "scope": {
+    "workspace_id": "ws-notes",
+    "project_id": "pr-notes"
+  },
+  "workspaces": {
+    "ws-notes": [
+      "pr-notes",
+      "pr-intake"
+    ],
+    "ws-records": [
+      "pr-records"
+    ]
+  },
+  "providers": {
+    "atlas": {
+      "kind": "openai_compatible",
+      "enabled": true,
+      "models": {
+        "summary-v1": true,
+        "summary-preview": false
+      }
+    },
+    "boreal": {
+      "kind": "mcp_manager",
+      "enabled": true,
+      "models": {
+        "summary-v1": true
+      }
+    }
+  },
+  "grants": {
+    "ws-notes": [
+      "atlas",
+      "boreal"
+    ],
+    "ws-records": [
+      "atlas"
+    ]
+  },
+  "revoke": {
+    "workspace_id": "ws-notes",
+    "provider_id": "atlas"
+  },
+  "eligible_models": {
+    "before": {
+      "ws-notes": [
+        [
+          "atlas",
+          "summary-v1"
+        ],
+        [
+          "boreal",
+          "summary-v1"
+        ]
+      ],
+      "ws-records": [
+        [
+          "atlas",
+          "summary-v1"
+        ]
+      ]
+    },
+    "after": {
+      "ws-notes": [
+        [
+          "boreal",
+          "summary-v1"
+        ]
+      ],
+      "ws-records": [
+        [
+          "atlas",
+          "summary-v1"
+        ]
+      ]
+    }
+  },
+  "bindings": {
+    "summary": {
+      "provider_id": "atlas",
+      "model_id": "summary-v1"
+    },
+    "backup": {
+      "provider_id": "boreal",
+      "model_id": "summary-v1"
+    }
+  },
+  "publication": {
+    "revision": 4,
+    "direct_agent_ids": [
+      "summary"
+    ],
+    "groups": {
+      "chain": {
+        "strategy": "ordered",
+        "agent_ids": [
+          "summary",
+          "backup"
+        ]
+      },
+      "balanced": {
+        "strategy": "round_robin",
+        "agent_ids": [
+          "summary",
+          "backup"
+        ]
+      }
+    }
+  },
+  "submissions": {
+    "direct-not-sent": {
+      "request": {
+        "target": {
+          "type": "agent",
+          "id": "summary"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "direct"
+      },
+      "attempts": [
+        {
+          "agent_id": "summary",
+          "outcome": "not_sent"
+        }
+      ],
+      "fallback": false
+    },
+    "group-fallback": {
+      "request": {
+        "target": {
+          "type": "group",
+          "id": "chain"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "chain-first"
+      },
+      "attempts": [
+        {
+          "agent_id": "summary",
+          "outcome": "not_sent"
+        },
+        {
+          "agent_id": "backup",
+          "outcome": "succeeded"
+        }
+      ],
+      "fallback": true
+    },
+    "group-unknown": {
+      "request": {
+        "target": {
+          "type": "group",
+          "id": "chain"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "chain-unknown"
+      },
+      "attempts": [
+        {
+          "agent_id": "summary",
+          "outcome": "unknown"
+        }
+      ],
+      "fallback": false,
+      "pending_reconciliation": true
+    },
+    "group-after-revocation": {
+      "request": {
+        "target": {
+          "type": "group",
+          "id": "chain"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "chain-revoked"
+      },
+      "skipped_agent_ids": [
+        "summary"
+      ],
+      "attempts": [
+        {
+          "agent_id": "backup",
+          "outcome": "succeeded"
+        }
+      ],
+      "fallback": false
+    }
+  }
+}

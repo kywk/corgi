@@ -125,7 +125,7 @@
     "retry_hits_other_instance": true,
     "result_delivery": "NOTIFY"
   },
-  "legacy": {
+  "synchronous": {
     "request_headers": {},
     "wait_limit_formula": "min(GATEWAY_MODEL_CALL_TIMEOUT, 60)",
     "cases": [

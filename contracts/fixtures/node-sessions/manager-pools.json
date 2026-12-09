@@ -10,11 +10,11 @@
       "model_route": "external",
       "pool_id": "default",
       "capacity": 5,
-      "project_ids": [
-        "notes-project"
-      ],
-      "workspace_ids": [
-        "notes-ws"
+      "projects": [
+        {
+          "workspace_id": "notes-ws",
+          "project_id": "notes-project"
+        }
       ]
     },
     "status": 201,
@@ -27,11 +27,11 @@
           "mode": "self_managed",
           "model_route": "external",
           "capacity": 2,
-          "project_ids": [
-            "notes-project"
-          ],
-          "workspace_ids": [
-            "notes-ws"
+          "projects": [
+            {
+              "workspace_id": "notes-ws",
+              "project_id": "notes-project"
+            }
           ]
         },
         "status": 400,
@@ -45,11 +45,11 @@
           "mode": "self_managed",
           "model_route": "external",
           "capacity": 65,
-          "project_ids": [
-            "notes-project"
-          ],
-          "workspace_ids": [
-            "notes-ws"
+          "projects": [
+            {
+              "workspace_id": "notes-ws",
+              "project_id": "notes-project"
+            }
           ]
         },
         "status": 400,

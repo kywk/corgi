@@ -7,7 +7,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [],
       "subject": {
         "kind": "project",
         "id": "sample-project"
@@ -17,7 +16,8 @@
         "period_start": "2026-12-08T00:00:00Z",
         "estimated_micros": "1200",
         "limit_micros": "1500"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-budget-exhausted",
@@ -25,7 +25,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [],
       "subject": {
         "kind": "project",
         "id": "sample-project"
@@ -35,7 +34,8 @@
         "period_start": "2026-12-08T00:00:00Z",
         "estimated_micros": "1200",
         "limit_micros": "1200"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-cost_warning",
@@ -43,9 +43,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -56,7 +53,8 @@
         "period_start": "2026-12-08T00:00:00Z",
         "estimated_micros": "1200",
         "warning_micros": "1000"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-expiring",
@@ -64,9 +62,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -74,7 +69,8 @@
       },
       "data": {
         "expires_at": "2027-01-01T00:00:00Z"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-idle",
@@ -82,9 +78,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -93,7 +86,8 @@
       "data": {
         "last_used_at": null,
         "suspend_at": "2027-01-01T00:00:00Z"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-suspension",
@@ -101,9 +95,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -111,7 +102,8 @@
       },
       "data": {
         "reason_code": "idle"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-resumed",
@@ -119,9 +111,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -129,7 +118,8 @@
       },
       "data": {
         "reason_code": "operator_resumed"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-revoked",
@@ -137,9 +127,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -147,7 +134,8 @@
       },
       "data": {
         "reason_code": "revoked"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-rotation_completed",
@@ -155,9 +143,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -165,7 +150,8 @@
       },
       "data": {
         "successor_key_id": "key-sample-next"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-leaked",
@@ -173,9 +159,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -183,7 +166,8 @@
       },
       "data": {
         "source": "synthetic-scan"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-pending_approval",
@@ -191,9 +175,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key_request",
         "id": "request-sample"
@@ -201,7 +182,8 @@
       "data": {
         "request_id": "request-sample",
         "status": "pending"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-request_decided",
@@ -209,9 +191,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key_request",
         "id": "request-sample"
@@ -219,7 +198,8 @@
       "data": {
         "request_id": "request-sample",
         "status": "approved"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-key-handover_pending",
@@ -227,9 +207,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key",
         "id": "key-sample",
@@ -238,7 +215,8 @@
       "data": {
         "previous_owner_actor_id": "oidc:reporter",
         "due_at": "2027-01-01T00:00:00Z"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-review-due",
@@ -246,9 +224,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key_review",
         "id": "review-sample",
@@ -257,7 +232,8 @@
       "data": {
         "review_id": "review-sample",
         "due_at": "2027-01-01T00:00:00Z"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-review-overdue",
@@ -265,9 +241,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "subject": {
         "kind": "key_review",
         "id": "review-sample",
@@ -276,7 +249,8 @@
       "data": {
         "review_id": "review-sample",
         "due_at": "2027-01-01T00:00:00Z"
-      }
+      },
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "evt-project-status_changed",
@@ -284,7 +258,6 @@
       "version": 1,
       "occurred_at": "2026-12-08T00:00:00Z",
       "project_id": "sample-project",
-      "workspace_ids": [],
       "subject": {
         "kind": "project",
         "id": "sample-project"
@@ -292,7 +265,8 @@
       "data": {
         "status": "suspended",
         "reason": "Maintenance"
-      }
+      },
+      "workspace_id": "sample-workspace"
     }
   ],
   "verification": {
@@ -303,8 +277,8 @@
       "consumer-event-fixture-previous"
     ],
     "signatures": [
-      "v1=ee88ce3c8170e717b8b05d2e25a856484635cfa9a053789a057183116fdedbc1",
-      "v1=3e38b79ff0b3b77d024781c9230922fa89d9bcfe02e9ffc660d7a2d09453a82b"
+      "v1=911dfd99e49a0147b4ac14ed3718882ee77cb04033bac19e435481118d7ba917",
+      "v1=b0fd414826596023d4d43a4fec23092f644411d3d9f6247794e5a9f52f4c02c2"
     ]
   }
 }

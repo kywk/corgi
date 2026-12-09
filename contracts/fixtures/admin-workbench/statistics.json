@@ -46,7 +46,7 @@
         "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 1
       },
       {
-        "source": "legacy_model", "at_basis": "task_created", "entry_count": 1, "currency": null,
+        "source": "external", "at_basis": "task_created", "entry_count": 1, "currency": null,
         "successful_task_fees_minor": null, "input_tokens": null, "output_tokens": null,
         "estimated_cost_micros": null, "held_micros": null,
         "unresolved_model_attempts": 0, "incomplete_usage_attempts": 1, "external_attempts": 0

@@ -1,76 +1,657 @@
 {
   "schema_version": 1,
   "workspaces": {
-    "ws-notes": {"name": "QA", "project_ids": ["pr-notes", "pr-intake"]},
-    "ws-records": {"name": "QA", "project_ids": ["pr-records"]}
+    "ws-notes": {
+      "name": "QA",
+      "project_ids": [
+        "pr-notes",
+        "pr-intake"
+      ]
+    },
+    "ws-records": {
+      "name": "QA",
+      "project_ids": [
+        "pr-records"
+      ]
+    }
   },
-  "legacy_scopes": [
-    {"legacy": {"project_id": "notes-project", "workspace_id": "qa"}, "target": {"workspace_id": "ws-notes", "project_id": "pr-notes"}},
-    {"legacy": {"project_id": "records-project", "workspace_id": "qa"}, "target": {"workspace_id": "ws-records", "project_id": "pr-records"}}
-  ],
   "groups_by_actor": {
-    "pw01-owner": ["platform-admins"],
-    "pw01-provider": ["provider-managers"],
-    "pw01-admin": ["notes-admins"],
-    "pw01-builder": ["finance"],
-    "pw01-finance": ["finance"],
-    "pw01-reviewer": ["audit-readers"],
-    "pw01-audit-only": ["audit-readers"]
+    "pw01-owner": [
+      "platform-admins"
+    ],
+    "pw01-provider": [
+      "provider-managers"
+    ],
+    "pw01-admin": [
+      "notes-admins"
+    ],
+    "pw01-builder": [
+      "finance"
+    ],
+    "pw01-finance": [
+      "finance"
+    ],
+    "pw01-reviewer": [
+      "audit-readers"
+    ],
+    "pw01-audit-only": [
+      "audit-readers"
+    ]
   },
   "role_actions": {
-    "superadmin": ["roles.assign", "session.revoke", "platform.policy.write", "provider.read", "provider.settings.write", "provider.grant.write", "project.write", "agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "key.issue", "budget.write", "model.price.write", "statistics.read", "cost.read", "settings.read", "audit.read", "audit.export", "rudy.model.diagnose", "key.leak.report"],
-    "ai manager": ["provider.read", "provider.grant.write", "rudy.model.diagnose"],
-    "workspace admin": ["project.write", "agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "key.issue", "budget.write", "statistics.read", "cost.read", "settings.read", "rudy.model.diagnose"],
-    "workspace manager": ["agent.write", "group.write", "harness.write", "skill.write", "release.publish", "evaluation.run", "rudy.model.diagnose"],
-    "business manager": ["statistics.read", "cost.read", "settings.read", "rudy.model.diagnose"],
-    "audit": ["audit.read"]
+    "superadmin": [
+      "roles.assign",
+      "session.revoke",
+      "platform.policy.write",
+      "provider.read",
+      "provider.settings.write",
+      "provider.grant.write",
+      "project.write",
+      "agent.write",
+      "group.write",
+      "harness.write",
+      "skill.write",
+      "release.publish",
+      "evaluation.run",
+      "key.issue",
+      "budget.write",
+      "model.price.write",
+      "statistics.read",
+      "cost.read",
+      "settings.read",
+      "audit.read",
+      "audit.export",
+      "rudy.model.diagnose",
+      "key.leak.report",
+      "workspace.write",
+      "key.approve",
+      "key.suspend",
+      "key.review",
+      "event.subscription.write",
+      "governance.settings.write",
+      "workflow.approve"
+    ],
+    "ai manager": [
+      "provider.read",
+      "provider.grant.write",
+      "rudy.model.diagnose"
+    ],
+    "workspace admin": [
+      "project.write",
+      "agent.write",
+      "group.write",
+      "harness.write",
+      "skill.write",
+      "release.publish",
+      "evaluation.run",
+      "key.issue",
+      "budget.write",
+      "statistics.read",
+      "cost.read",
+      "settings.read",
+      "rudy.model.diagnose",
+      "key.approve",
+      "key.suspend",
+      "key.review",
+      "workflow.approve"
+    ],
+    "workspace manager": [
+      "agent.write",
+      "group.write",
+      "harness.write",
+      "skill.write",
+      "release.publish",
+      "evaluation.run",
+      "rudy.model.diagnose"
+    ],
+    "business manager": [
+      "statistics.read",
+      "cost.read",
+      "settings.read",
+      "rudy.model.diagnose"
+    ],
+    "audit": [
+      "audit.read",
+      "key.review"
+    ]
   },
   "assignments": [
-    {"id": "platform", "group_id": "platform-admins", "role": "superadmin", "scope": {}},
-    {"id": "provider", "group_id": "provider-managers", "role": "ai manager", "scope": {}},
-    {"id": "notes-admin", "group_id": "notes-admins", "role": "workspace admin", "scope": {"workspace_id": "ws-notes"}},
-    {"id": "notes-builder", "actor_id": "pw01-builder", "role": "workspace manager", "scope": {"workspace_id": "ws-notes"}},
-    {"id": "finance", "group_id": "finance", "role": "business manager", "scope": {}},
-    {"id": "audit-notes", "group_id": "audit-readers", "role": "audit", "scope": {"workspace_id": "ws-notes"}},
-    {"id": "audit-records", "group_id": "audit-readers", "role": "audit", "scope": {"workspace_id": "ws-records"}},
-    {"id": "reviewer-export", "actor_id": "pw01-reviewer", "role": "audit", "scope": {"workspace_id": "ws-notes"}, "permissions": ["audit.export"]}
+    {
+      "id": "platform",
+      "group_id": "platform-admins",
+      "role": "superadmin",
+      "scope": {}
+    },
+    {
+      "id": "provider",
+      "group_id": "provider-managers",
+      "role": "ai manager",
+      "scope": {}
+    },
+    {
+      "id": "notes-admin",
+      "group_id": "notes-admins",
+      "role": "workspace admin",
+      "scope": {
+        "workspace_id": "ws-notes"
+      }
+    },
+    {
+      "id": "notes-builder",
+      "actor_id": "pw01-builder",
+      "role": "workspace manager",
+      "scope": {
+        "workspace_id": "ws-notes"
+      }
+    },
+    {
+      "id": "finance",
+      "group_id": "finance",
+      "role": "business manager",
+      "scope": {}
+    },
+    {
+      "id": "audit-notes",
+      "group_id": "audit-readers",
+      "role": "audit",
+      "scope": {
+        "workspace_id": "ws-notes"
+      }
+    },
+    {
+      "id": "audit-records",
+      "group_id": "audit-readers",
+      "role": "audit",
+      "scope": {
+        "workspace_id": "ws-records"
+      }
+    },
+    {
+      "id": "reviewer-export",
+      "actor_id": "pw01-reviewer",
+      "role": "audit",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "permissions": [
+        "audit.export"
+      ]
+    }
   ],
   "cases": [
-    {"id": "anonymous", "actor_id": "", "action": "roles.assign", "scope": {}, "expect": {"decision": "unauthenticated"}},
-    {"id": "superadmin-assign", "actor_id": "pw01-owner", "action": "roles.assign", "scope": {}, "expect": {"decision": "allow", "assignment_ids": ["platform"]}},
-    {"id": "superadmin-export-global", "actor_id": "pw01-owner", "action": "audit.export", "scope": {}, "expect": {"decision": "allow", "assignment_ids": ["platform"]}},
-    {"id": "ai-catalog-read", "actor_id": "pw01-provider", "action": "provider.read", "scope": {}, "expect": {"decision": "allow", "assignment_ids": ["provider"]}},
-    {"id": "ai-grant-workspace", "actor_id": "pw01-provider", "action": "provider.grant.write", "scope": {"workspace_id": "ws-records"}, "expect": {"decision": "allow", "assignment_ids": ["provider"]}},
-    {"id": "ai-provider-settings-denied", "actor_id": "pw01-provider", "action": "provider.settings.write", "scope": {}, "expect": {"decision": "forbidden"}},
-    {"id": "ai-credential-denied", "actor_id": "pw01-provider", "action": "provider.credential.read", "scope": {}, "expect": {"decision": "forbidden"}},
-    {"id": "admin-issue-key", "actor_id": "pw01-admin", "action": "key.issue", "scope": {"workspace_id": "ws-notes", "project_id": "pr-notes"}, "expect": {"decision": "allow", "assignment_ids": ["notes-admin"]}},
-    {"id": "admin-manage-second-project", "actor_id": "pw01-admin", "action": "project.write", "scope": {"workspace_id": "ws-notes", "project_id": "pr-intake"}, "expect": {"decision": "allow", "assignment_ids": ["notes-admin"]}},
-    {"id": "admin-cross-workspace", "actor_id": "pw01-admin", "action": "key.issue", "scope": {"workspace_id": "ws-records", "project_id": "pr-records"}, "expect": {"decision": "not_found"}},
-    {"id": "admin-mismatched-project-parent", "actor_id": "pw01-admin", "action": "key.issue", "scope": {"workspace_id": "ws-notes", "project_id": "pr-records"}, "expect": {"decision": "not_found"}},
-    {"id": "manager-configure-agent", "actor_id": "pw01-builder", "action": "agent.write", "scope": {"workspace_id": "ws-notes", "project_id": "pr-notes"}, "expect": {"decision": "allow", "assignment_ids": ["notes-builder"]}},
-    {"id": "manager-publish", "actor_id": "pw01-builder", "action": "release.publish", "scope": {"workspace_id": "ws-notes", "project_id": "pr-intake"}, "expect": {"decision": "allow", "assignment_ids": ["notes-builder"]}},
-    {"id": "manager-run-evaluation", "actor_id": "pw01-builder", "action": "evaluation.run", "scope": {"workspace_id": "ws-notes", "project_id": "pr-intake"}, "expect": {"decision": "allow", "assignment_ids": ["notes-builder"]}},
-    {"id": "manager-key-denied", "actor_id": "pw01-builder", "action": "key.issue", "scope": {"workspace_id": "ws-notes", "project_id": "pr-notes"}, "expect": {"decision": "forbidden"}},
-    {"id": "manager-price-denied", "actor_id": "pw01-builder", "action": "model.price.write", "scope": {"workspace_id": "ws-notes", "project_id": "pr-notes"}, "expect": {"decision": "forbidden"}},
-    {"id": "mixed-roles-read-other", "actor_id": "pw01-builder", "action": "settings.read", "scope": {"workspace_id": "ws-records", "project_id": "pr-records"}, "expect": {"decision": "allow", "assignment_ids": ["finance"]}},
-    {"id": "mixed-roles-write-other", "actor_id": "pw01-builder", "action": "agent.write", "scope": {"workspace_id": "ws-records", "project_id": "pr-records"}, "expect": {"decision": "not_found"}},
-    {"id": "business-statistics", "actor_id": "pw01-finance", "action": "statistics.read", "scope": {"workspace_id": "ws-notes"}, "expect": {"decision": "allow", "assignment_ids": ["finance"]}},
-    {"id": "business-costs", "actor_id": "pw01-finance", "action": "cost.read", "scope": {"workspace_id": "ws-records"}, "expect": {"decision": "allow", "assignment_ids": ["finance"]}},
-    {"id": "business-write-denied", "actor_id": "pw01-finance", "action": "project.write", "scope": {"workspace_id": "ws-records", "project_id": "pr-records"}, "expect": {"decision": "forbidden"}},
-    {"id": "business-credential-denied", "actor_id": "pw01-finance", "action": "provider.credential.read", "scope": {}, "expect": {"decision": "forbidden"}},
-    {"id": "audit-read-notes", "actor_id": "pw01-reviewer", "action": "audit.read", "scope": {"workspace_id": "ws-notes"}, "expect": {"decision": "allow", "assignment_ids": ["audit-notes", "reviewer-export"]}},
-    {"id": "audit-read-other", "actor_id": "pw01-reviewer", "action": "audit.read", "scope": {"workspace_id": "ws-records"}, "expect": {"decision": "allow", "assignment_ids": ["audit-records"]}},
-    {"id": "audit-global-read-denied", "actor_id": "pw01-reviewer", "action": "audit.read", "scope": {}, "expect": {"decision": "not_found"}},
-    {"id": "audit-export-notes", "actor_id": "pw01-reviewer", "action": "audit.export", "scope": {"workspace_id": "ws-notes"}, "expect": {"decision": "allow", "assignment_ids": ["reviewer-export"]}},
-    {"id": "audit-export-other", "actor_id": "pw01-reviewer", "action": "audit.export", "scope": {"workspace_id": "ws-records"}, "expect": {"decision": "not_found"}},
-    {"id": "audit-readonly-no-export", "actor_id": "pw01-audit-only", "action": "audit.export", "scope": {"workspace_id": "ws-notes"}, "expect": {"decision": "forbidden"}}
+    {
+      "id": "anonymous",
+      "actor_id": "",
+      "action": "roles.assign",
+      "scope": {},
+      "expect": {
+        "decision": "unauthenticated"
+      }
+    },
+    {
+      "id": "superadmin-assign",
+      "actor_id": "pw01-owner",
+      "action": "roles.assign",
+      "scope": {},
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "id": "superadmin-export-global",
+      "actor_id": "pw01-owner",
+      "action": "audit.export",
+      "scope": {},
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "id": "ai-catalog-read",
+      "actor_id": "pw01-provider",
+      "action": "provider.read",
+      "scope": {},
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "provider"
+        ]
+      }
+    },
+    {
+      "id": "ai-grant-workspace",
+      "actor_id": "pw01-provider",
+      "action": "provider.grant.write",
+      "scope": {
+        "workspace_id": "ws-records"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "provider"
+        ]
+      }
+    },
+    {
+      "id": "ai-provider-settings-denied",
+      "actor_id": "pw01-provider",
+      "action": "provider.settings.write",
+      "scope": {},
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "ai-credential-denied",
+      "actor_id": "pw01-provider",
+      "action": "provider.credential.read",
+      "scope": {},
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "admin-issue-key",
+      "actor_id": "pw01-admin",
+      "action": "key.issue",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-admin"
+        ]
+      }
+    },
+    {
+      "id": "admin-manage-second-project",
+      "actor_id": "pw01-admin",
+      "action": "project.write",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-intake"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-admin"
+        ]
+      }
+    },
+    {
+      "id": "admin-cross-workspace",
+      "actor_id": "pw01-admin",
+      "action": "key.issue",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "admin-mismatched-project-parent",
+      "actor_id": "pw01-admin",
+      "action": "key.issue",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "manager-configure-agent",
+      "actor_id": "pw01-builder",
+      "action": "agent.write",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-builder"
+        ]
+      }
+    },
+    {
+      "id": "manager-publish",
+      "actor_id": "pw01-builder",
+      "action": "release.publish",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-intake"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-builder"
+        ]
+      }
+    },
+    {
+      "id": "manager-run-evaluation",
+      "actor_id": "pw01-builder",
+      "action": "evaluation.run",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-intake"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-builder"
+        ]
+      }
+    },
+    {
+      "id": "manager-key-denied",
+      "actor_id": "pw01-builder",
+      "action": "key.issue",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "manager-price-denied",
+      "actor_id": "pw01-builder",
+      "action": "model.price.write",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "mixed-roles-read-other",
+      "actor_id": "pw01-builder",
+      "action": "settings.read",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "finance"
+        ]
+      }
+    },
+    {
+      "id": "mixed-roles-write-other",
+      "actor_id": "pw01-builder",
+      "action": "agent.write",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "business-statistics",
+      "actor_id": "pw01-finance",
+      "action": "statistics.read",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "finance"
+        ]
+      }
+    },
+    {
+      "id": "business-costs",
+      "actor_id": "pw01-finance",
+      "action": "cost.read",
+      "scope": {
+        "workspace_id": "ws-records"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "finance"
+        ]
+      }
+    },
+    {
+      "id": "business-write-denied",
+      "actor_id": "pw01-finance",
+      "action": "project.write",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "business-credential-denied",
+      "actor_id": "pw01-finance",
+      "action": "provider.credential.read",
+      "scope": {},
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "audit-read-notes",
+      "actor_id": "pw01-reviewer",
+      "action": "audit.read",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "audit-notes",
+          "reviewer-export"
+        ]
+      }
+    },
+    {
+      "id": "audit-read-other",
+      "actor_id": "pw01-reviewer",
+      "action": "audit.read",
+      "scope": {
+        "workspace_id": "ws-records"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "audit-records"
+        ]
+      }
+    },
+    {
+      "id": "audit-global-read-denied",
+      "actor_id": "pw01-reviewer",
+      "action": "audit.read",
+      "scope": {},
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "audit-export-notes",
+      "actor_id": "pw01-reviewer",
+      "action": "audit.export",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "reviewer-export"
+        ]
+      }
+    },
+    {
+      "id": "audit-export-other",
+      "actor_id": "pw01-reviewer",
+      "action": "audit.export",
+      "scope": {
+        "workspace_id": "ws-records"
+      },
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "audit-readonly-no-export",
+      "actor_id": "pw01-audit-only",
+      "action": "audit.export",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "superadmin-create-workspace",
+      "actor_id": "pw01-owner",
+      "action": "workspace.write",
+      "scope": {},
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "platform"
+        ]
+      }
+    },
+    {
+      "id": "admin-create-workspace-denied",
+      "actor_id": "pw01-admin",
+      "action": "workspace.write",
+      "scope": {
+        "workspace_id": "ws-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "admin-approve-key-request",
+      "actor_id": "pw01-admin",
+      "action": "key.approve",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "notes-admin"
+        ]
+      }
+    },
+    {
+      "id": "admin-approve-key-other-workspace",
+      "actor_id": "pw01-admin",
+      "action": "key.approve",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "not_found"
+      }
+    },
+    {
+      "id": "manager-suspend-key-denied",
+      "actor_id": "pw01-builder",
+      "action": "key.suspend",
+      "scope": {
+        "workspace_id": "ws-notes",
+        "project_id": "pr-notes"
+      },
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "audit-key-review-other",
+      "actor_id": "pw01-reviewer",
+      "action": "key.review",
+      "scope": {
+        "workspace_id": "ws-records",
+        "project_id": "pr-records"
+      },
+      "expect": {
+        "decision": "allow",
+        "assignment_ids": [
+          "audit-records"
+        ]
+      }
+    },
+    {
+      "id": "business-governance-settings-write-denied",
+      "actor_id": "pw01-finance",
+      "action": "governance.settings.write",
+      "scope": {},
+      "expect": {
+        "decision": "forbidden"
+      }
+    },
+    {
+      "id": "admin-event-subscription-denied",
+      "actor_id": "pw01-admin",
+      "action": "event.subscription.write",
+      "scope": {},
+      "expect": {
+        "decision": "forbidden"
+      }
+    }
   ],
   "revoke": {
     "assignment_id": "reviewer-export",
     "retries": [
-      {"case_id": "audit-export-notes", "expect": {"decision": "forbidden"}},
-      {"case_id": "audit-read-notes", "expect": {"decision": "allow", "assignment_ids": ["audit-notes"]}},
-      {"case_id": "audit-read-other", "expect": {"decision": "allow", "assignment_ids": ["audit-records"]}}
+      {
+        "case_id": "audit-export-notes",
+        "expect": {
+          "decision": "forbidden"
+        }
+      },
+      {
+        "case_id": "audit-read-notes",
+        "expect": {
+          "decision": "allow",
+          "assignment_ids": [
+            "audit-notes"
+          ]
+        }
+      },
+      {
+        "case_id": "audit-read-other",
+        "expect": {
+          "decision": "allow",
+          "assignment_ids": [
+            "audit-records"
+          ]
+        }
+      }
     ]
   }
 }
