@@ -55,7 +55,7 @@ try:
                 first_link = summary.get_by_role("link", name=first, exact=True)
                 expect(first_link).to_be_visible()
                 expect(summary.get_by_role("link", name=second, exact=True)).to_be_visible()
-                expect(summary.get_by_role("rowheader", name="未歸屬譜系")).to_be_visible()
+                expect(summary.get_by_role("row")).to_have_count(3)
                 if width == 390:
                     assert first_link.bounding_box()["height"] >= 44
 
@@ -67,9 +67,9 @@ try:
                     page.keyboard.press("Enter")
                 assert filtered.value.ok
                 expect(summary.get_by_role("row")).to_have_count(2)
-                expect(summary.get_by_text("TWD 125", exact=True)).to_be_visible()
+                expect(summary.get_by_text("TWD 250", exact=True)).to_be_visible()
                 details = page.get_by_role("table", name="逐筆成本明細")
-                expect(details.get_by_role("row")).to_have_count(2)
+                expect(details.get_by_role("row")).to_have_count(3)
                 expect(details.get_by_text(f"Key ID {first}")).to_be_visible()
                 expect(lineage).to_have_value(first)
 

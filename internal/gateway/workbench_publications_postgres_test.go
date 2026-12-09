@@ -19,7 +19,8 @@ func pw07Publish(t *testing.T, f fixture, d ReleaseDraft, path, author, reviewer
 	path += "/drafts/" + d.DraftID
 	p := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", path+"/preflight", author, releaseExpected(d.DraftVersion)))
 	if p.Blocked || !p.ApprovalRequired {
-		t.Fatalf("expected reviewable draft: %+v", p)
+		t.Fatalf("expected reviewable draft: blocked=%t approval_required=%t target_checks=%+v workspace_checks=%+v",
+			p.Blocked, p.ApprovalRequired, p.TargetChecks, p.WorkspaceChecks)
 	}
 	f.releaseWant(200, "POST", path+"/approve", reviewer, releaseExpected(p.DraftVersion))
 	return unpack[ReleaseRevision](t, f.releaseWant(200, "POST", path+"/publish", author, releaseExpected(p.DraftVersion)))
@@ -41,6 +42,13 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", releaseFixtureAgent(agentID))
 	f.want(200, "PUT", releaseProjectPath(scope)+"/agents/"+agentID, testAdmin, "", map[string]bool{"allow_project_customization": true})
 	pack := pw07PublishPackage(t, f)
+	policyPath := platformAgentResourcesPath + "/" + pack.ResourceID + "/policy"
+	rule := agentresources.PlatformPolicyProjectOverride{
+		WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID,
+		Rule: agentresources.PlatformPolicyRule{State: agentresources.PlatformPolicyOptional, ResourceRevision: pack.Revision},
+	}
+	agentResourcePolicyTestPublish(f, policyPath, f.releaseWant(200, "PUT", policyPath+"/draft", policyTestAuthor,
+		agentResourcePolicyTestDraft(0, 0, rule)), "pw07-package-policy")
 	private, duplicate, groupHarness := pw07Private("owned-skill"), pw07Private("owned-skill"), pw07Private("group-harness")
 	duplicate.Private.TextBody = "Shadowed Group Skill"
 	settings := workbenchPublicationSettings{
@@ -130,10 +138,10 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 			errResourcePolicyResolutionEmergency.Code)
 	}
 	releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_versions
-		(resource_id,revision,draft_version,baseline,author,published_by,published_at,reason,clear_emergency_disable_ids,preflight,review)
-		VALUES ($1,1,1,'{"state":"optional","resource_revision":1}','{}','{}',clock_timestamp(),'fixture restore',ARRAY[$2],'{}','{}')`,
+		(resource_id,revision,previous_revision,draft_version,baseline,author,published_by,published_at,reason,clear_emergency_disable_ids,preflight,review)
+		VALUES ($1,2,1,2,'{"state":"optional","resource_revision":1}','{}','{}',clock_timestamp(),'fixture restore',ARRAY[$2],'{}','{}')`,
 		pack.ResourceID, incident)
-	releaseExec(t, db, `UPDATE gateway_agent_resource_policy_emergency_blocks SET restored_by_revision=1 WHERE operation_id=$1`, incident)
+	releaseExec(t, db, `UPDATE gateway_agent_resource_policy_emergency_blocks SET restored_by_revision=2 WHERE operation_id=$1`, incident)
 	f.releaseWant(200, "POST", path+"/effective-resources", policyTestAuthor, groupRequest)
 	f.releaseWant(200, "POST", path+"/effective-resources", policyTestAuthor, map[string]any{"target": direct})
 	recovered := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", draftPath+"/preflight", policyTestAuthor, releaseExpected(2)))

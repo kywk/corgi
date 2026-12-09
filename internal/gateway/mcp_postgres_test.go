@@ -21,7 +21,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
 	snapshot.Tools = []string{"records.read"}
-	f = pw06Start(f, consumerFixturePublication{scope: {snapshot}})
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "mcp-worker"), consumerFixturePublication{scope: {snapshot}})
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
 	f.project("alpha", policy, policy, "qa", "ops")
@@ -246,13 +246,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			f.t = t
 			input := taskInput(tc.name)
 			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
-			f.submit(qaKey, input)
-			a := f.claim(200, nodeID, nodeToken, tc.name)
-			var assignment runtime.Assignment
-			wire, err := json.Marshal(a)
-			if err != nil || json.Unmarshal(wire, &assignment) != nil {
-				t.Fatal("could not decode runtime assignment")
-			}
+			taskID := f.submit(qaKey, input)
 			var gatewayHTTP *http.Client
 			if tc.arguments != "" || tc.user != "" {
 				gatewayHTTP = &http.Client{Transport: alterMCPConsume{arguments: tc.arguments, user: tc.user}}
@@ -279,8 +273,12 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			received := startFixtureRuntime(t, node, runtime.ManagerConfig{
+				Kind: "worker", ModelRoute: runtime.ModelRouteGateway, ReadyModelIDs: []string{testModel},
+			})
+			work := f.awaitRuntimeWork(received, taskID)
 			before := calls.Load()
-			outcome, err := worker(context.Background(), assignment)
+			outcome, err := worker(work.ctx, work.assignment)
 			var api *runtime.APIError
 			status, ref := "failed", ""
 			switch {
@@ -302,15 +300,16 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 				}
 				if tc.name == "allowed-with-replay" {
 					stored = ""
-					_, err = worker(context.Background(), assignment)
+					_, err = worker(work.ctx, work.assignment)
 					if !errors.As(err, &api) || api.Code != "invalid_state" || calls.Load() != before+1 || stored != "" {
 						t.Fatalf("grant replay was not fenced, calls %d, result %q, error %v", calls.Load()-before, stored, err)
 					}
 				}
 				status, ref = string(outcome.Status), outcome.ResultRef
 			}
-			f.finish(200, nodeID, nodeToken, a, status, ref)
-			if task := f.task(qaKey, a.TaskID); task.Status != status || task.ResultRef != ref {
+			work.finish <- runtime.Outcome{Status: runtime.Status(status), ResultRef: ref}
+			f.awaitTaskStatus(taskID, status)
+			if task := f.task(qaKey, taskID); task.Status != status || task.ResultRef != ref {
 				t.Fatalf("unexpected finished task: %+v", task)
 			}
 		})

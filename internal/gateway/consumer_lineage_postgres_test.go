@@ -41,15 +41,20 @@ func lineageFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) 
 	f, app := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
 	p := basicPolicy()
 	f.project("alpha", p, p, "qa", "ops")
-	seedConsumerModel(t, app.db, "alpha", ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
-	f.addConsumerAgent(consumerFixtureSnapshot(testAgent, "work", 1))
-	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	f.seedGovernanceAgent(app.db, "alpha")
 	return f, app, clock, start
 }
 
-func seedGovernanceAgent(t *testing.T, db *sql.DB, workspaceID, projectID, agentID string) {
-	t.Helper()
-	seedConsumerAgent(t, db, Scope{WorkspaceID: workspaceID, ProjectID: projectID}, agentID)
+func (f fixture) seedGovernanceAgent(db *sql.DB, workspaces ...string) {
+	f.t.Helper()
+	ref := ProviderModelRef{ProviderID: testProvider, ModelID: testModel}
+	for _, workspace := range workspaces {
+		seedConsumerModel(f.t, db, workspace, ref)
+	}
+	f.addAgent(testAgent, "work", routeGateway, 1)
+	for _, workspace := range workspaces {
+		seedConsumerAgent(f.t, db, Scope{WorkspaceID: workspace, ProjectID: "qa"}, testAgent)
+	}
 }
 
 func governedTask(key string) WorkbenchTaskSubmission {

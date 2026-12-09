@@ -65,9 +65,9 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 		system, _ := payload.Messages[0]["content"].(string)
 		user, _ := payload.Messages[1]["content"].(string)
 		if payload.Model != evaluationModelID || strings.Contains(user, "frozen context") || !strings.Contains(user, "synthetic input") ||
-			!strings.Contains(user, "evaluation-skill") ||
-			(candidate && !strings.Contains(system, "candidate harness")) ||
-			(!candidate && (r.URL.Path != "/baseline/chat/completions" || !strings.Contains(system, "baseline harness"))) {
+			!strings.Contains(user, "evaluation-skill") || !strings.Contains(system, "standard_resources") ||
+			(candidate && !strings.Contains(user, "candidate harness")) ||
+			(!candidate && (r.URL.Path != "/baseline/chat/completions" || !strings.Contains(user, "baseline harness"))) {
 			t.Error("isolated provider saw the wrong Agent configuration or test input")
 		}
 		w.Header().Set("Content-Type", "application/json")

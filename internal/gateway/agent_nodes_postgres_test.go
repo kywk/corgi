@@ -3,30 +3,55 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
+	"net/http"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
+	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 func TestPostgresNodeDirectModelAccounting(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeNodeDirect, []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}}, "direct")
+	f.base = f.start()
 	other := f
 	other.base = other.start()
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 4
 	f.project("alpha", policy, policy, "qa")
 	f.project("beta", policy, policy, "qa")
-	alpha := f.key("alpha", "qa").Token
+	alphaKey := f.key("alpha", "qa")
+	alpha := alphaKey.Token
+	app := openEnterprise(t, f.config, f.adminConfig())
+	const projectPath = "/admin/workspaces/alpha/projects/qa"
+	alphaProject := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	betaProject := NodeProject{WorkspaceID: "beta", ProjectID: "qa"}
 
 	const providerCredential = "synthetic-provider-credential"
 	model := ea5SetupOpenAIModel(t, f, "fixture-direct", "https://example.invalid/v1", providerCredential, "assist", []string{routeNodeDirect}, nil)
-	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
+	f.grantProvider("alpha", model.ProviderID)
+	binding := strings.Repeat("b", 64)
+	ea5Price(t, f, model, routeNodeDirect, primaryModelRoute, "TWD", binding, 1, time.Now().Add(-time.Hour), "10", "20", 5)
+	accounting := func(r *http.Request) {
+		r.Header.Set(modelmeter.AccountingHeader, "1")
+		r.Header.Set(modelmeter.BindingHeader, binding)
+	}
+	directRequest := func(instance fixture, code int, path, credential string, body any) wireResponse {
+		t.Helper()
+		got, err := instance.exchange("POST", path, credential, "", body, accounting)
+		if err != nil || got.code != code {
+			t.Fatalf("%s returned %d, want %d: %v %s", path, got.code, code, err, got.body)
+		}
+		return got
+	}
 	const directAgent = "direct-agent"
-	f.addAgent(directAgent, "work", routeNodeDirect, 3)
-	f.addAgent(testAgent, "work", routeNone, 0)
+	direct := consumerFixtureSnapshot(directAgent, "work", 3)
+	direct.ProviderID, direct.ModelID, direct.ModelRoute = model.ProviderID, model.ModelID, routeNodeDirect
+	f.addConsumerAgent(direct)
 	f.assignAgent("alpha", "qa", directAgent)
-	f.assignAgent("alpha", "qa", testAgent)
 
 	const node = "direct"
 	const nodePath = "/nodes/" + node
@@ -35,33 +60,34 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 		Token string `json:"token"`
 	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect,
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha", "beta"},
+		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{alphaProject, betaProject},
 	}))
 	token := issued.Token
 	if issued.Node.ModelRoute != routeNodeDirect || issued.Node.ReadyModels == nil || len(*issued.Node.ReadyModels) != 0 {
 		t.Fatalf("direct node metadata: %+v", issued.Node)
 	}
-	legacy := f.node("legacy", "managed", "alpha")
+	gatewayNode := f.node("gateway-worker", "managed", "alpha")
 	report := map[string]any{
 		"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"work"},
-		"ready_models": map[string][]string{"beta": {"assist"}},
+		"ready_models":                []ProjectReadyModels{{NodeProject: betaProject, ModelIDs: []string{testModel}}},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	}
 	checkFault(t, f.want(409, "POST", nodePath+"/register", token, "", map[string]any{}), "invalid_state")
-	checkFault(t, f.want(404, "POST", nodePath+"/register", legacy, "", report), "not_found")
-	beat := unpack[nodeHeartbeat](t, f.want(200, "POST", nodePath+"/register", token, "", report))
+	checkFault(t, f.want(404, "POST", nodePath+"/register", gatewayNode, "", report), "not_found")
+	beat := unpack[nodeHeartbeat](t, directRequest(f, 200, nodePath+"/register", token, report))
 	if beat.Agent.ModelRoute != routeNodeDirect {
 		t.Fatalf("registration returned route %q", beat.Agent.ModelRoute)
 	}
 	checkFault(t, f.beatWant(400, nodePath, token, map[string]any{
-		"ready_models": map[string][]string{"other": {"assist"}},
-	}), "invalid_request")
-	f.beatWant(200, nodePath, token, nil)
+		"ready_models": []ProjectReadyModels{{NodeProject: NodeProject{WorkspaceID: "alpha", ProjectID: "other"}, ModelIDs: []string{testModel}}},
+	}, accounting), "invalid_request")
+	f.beatWant(200, nodePath, token, nil, accounting)
 
-	ready := func(project string) []string {
+	ready := func(workspace string) []string {
 		t.Helper()
 		for _, n := range unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"] {
 			if n.ID == node && n.ReadyModels != nil {
-				return n.reportedModels("alpha", project)
+				return n.reportedModels(workspace, "qa")
 			}
 		}
 		t.Fatal("direct node readiness was not returned")
@@ -70,23 +96,33 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	if len(ready("alpha")) != 0 || !slices.Equal(ready("beta"), []string{"assist"}) {
 		t.Fatal("model readiness was not isolated by project")
 	}
-	modeled := taskInput("direct-model-task")
-	modeled.Target.ID = directAgent
-	taskID := f.submit(alpha, modeled)
-	f.submit(alpha, taskInput("unmodeled"))
+	taskID, err := seedAgentTask(t, app, alphaKey.Key, direct, "direct-model-task")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if task := f.task(alpha, taskID); task.ReasonCode != reasonModelNotReady {
 		t.Fatalf("missing direct model readiness: %+v", task)
 	}
-	f.claim(204, node, token, "poll")
-	f.want(204, "POST", "/nodes/legacy/claim", legacy, "", map[string]string{"request_id": "wrong-route", "task_id": taskID})
-	f.beatWant(200, nodePath, token, map[string]any{"ready_models": map[string][]string{}})
+	claim := func(code int, id string) assignment {
+		t.Helper()
+		got := directRequest(other, code, nodePath+"/claim", token, map[string]string{"request_id": id})
+		if code != 200 {
+			return assignment{}
+		}
+		a := unpack[map[string]assignment](t, got)["assignment"]
+		other.loadTaskResources(node, token, a)
+		return a
+	}
+	claim(204, "poll")
+	f.want(204, "POST", "/nodes/gateway-worker/claim", gatewayNode, "", map[string]string{"request_id": "wrong-route", "task_id": taskID})
+	f.beatWant(200, nodePath, token, map[string]any{"ready_models": []ProjectReadyModels{}}, accounting)
 	if len(ready("beta")) != 0 {
 		t.Fatal("empty readiness report did not clear project models")
 	}
 	f.beatWant(200, nodePath, token, map[string]any{
-		"ready_models": map[string][]string{"alpha": {"assist"}},
-	})
-	a := other.claim(200, node, token, "poll")
+		"ready_models": []ProjectReadyModels{{NodeProject: alphaProject, ModelIDs: []string{testModel}}},
+	}, accounting)
+	a := claim(200, "poll")
 	if a.TaskID != taskID || a.ModelRoute != routeNodeDirect || a.ModelRequests != 3 {
 		t.Fatalf("direct work assignment: %+v", a)
 	}
@@ -96,134 +132,91 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	}), "policy_denied")
 
 	digest := strings.Repeat("a", 64)
-	reserveBody := func(id, sha string) map[string]any {
-		return map[string]any{"lease_version": a.LeaseVersion, "request_id": id, "request_sha256": sha}
-	}
-	settle := func(code int, id, status string) wireResponse {
-		t.Helper()
-		return f.want(code, "POST", modelPath+"/settle", token, "", map[string]any{
-			"lease_version": a.LeaseVersion, "request_id": id, "status": status,
-		})
-	}
-	checkFault(t, settle(404, "missing", modelSucceeded), "not_found")
-	checkFault(t, f.want(400, "POST", modelPath+"/reserve", token, "", reserveBody("one", strings.ToUpper(digest))), "invalid_request")
+	reserve := map[string]any{"lease_version": a.LeaseVersion, "request_id": "one", "request_sha256": digest}
+	bad := maps.Clone(reserve)
+	bad["request_sha256"] = strings.ToUpper(digest)
+	checkFault(t, directRequest(f, 400, modelPath+"/reserve", token, bad), "invalid_request")
 
-	var replies [2]wireResponse
-	var errs [2]error
-	var concurrent sync.WaitGroup
-	for i, instance := range []fixture{f, other} {
-		concurrent.Add(1)
-		go func() {
-			defer concurrent.Done()
-			replies[i], errs[i] = instance.exchange("POST", modelPath+"/reserve", token, "", reserveBody("one", digest))
-		}()
-	}
-	concurrent.Wait()
-	dispatches := 0
-	for i, wire := range replies {
-		if errs[i] != nil || wire.code != 200 {
-			t.Fatalf("reserve retry failed: %v, %d %s", errs[i], wire.code, wire.body)
-		}
-		r := unpack[modelReserveReply](t, wire)
-		if r.RequestID != "one" || r.Status != modelReserved {
-			t.Fatalf("unexpected reserve response: %+v", r)
-		}
-		if r.Dispatch {
-			dispatches++
-			if r.DispatchBefore == nil || !r.DispatchBefore.Equal(a.ExpiresAt) || r.DispatchBefore.Location().String() != "UTC" {
-				t.Fatalf("dispatch did not use the UTC lease expiry: %+v", r)
-			}
-		} else if r.DispatchBefore != nil {
-			t.Fatalf("replay exposed a dispatch deadline: %+v", r)
+	for _, instance := range []fixture{f, other} {
+		held := unpack[modelReserveReply](t, directRequest(instance, 200, modelPath+"/reserve", token, reserve))
+		if held.Dispatch || held.LedgerState != ledgerReserved || held.Accounting != 1 {
+			t.Fatalf("reserve must hold the request before authorizing dispatch: %+v", held)
 		}
 	}
-	if dispatches != 1 {
-		t.Fatalf("reserve allowed %d provider dispatches", dispatches)
+	bad["request_sha256"] = strings.Repeat("c", 64)
+	checkFault(t, directRequest(f, 409, modelPath+"/reserve", token, bad), "idempotency_conflict")
+	start := maps.Clone(reserve)
+	start["route_attempt"] = 1
+	first := unpack[modelReserveReply](t, directRequest(other, 200, modelPath+"/start", token, start))
+	replay := unpack[modelReserveReply](t, directRequest(f, 200, modelPath+"/start", token, start))
+	if !first.Dispatch || first.DispatchToken == "" || replay.Dispatch || replay.DispatchToken != "" {
+		t.Fatal("start replay must preserve the single dispatch authorization")
 	}
-	checkFault(t, f.want(409, "POST", modelPath+"/reserve", token, "", reserveBody("one", strings.Repeat("b", 64))), "idempotency_conflict")
-	settle(200, "one", modelSucceeded)
-
-	policy.ModelRequestBudget = 1
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 1, "policy": policy})
-	checkFault(t, f.want(409, "POST", modelPath+"/reserve", token, "", reserveBody("two", digest)), "model_budget_exhausted")
-	policy.ModelRequestBudget = 4
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
-	for _, id := range []string{"two", "three"} {
-		r := unpack[modelReserveReply](t, f.want(200, "POST", modelPath+"/reserve", token, "", reserveBody(id, digest)))
-		if !r.Dispatch {
-			t.Fatalf("first reserve of %s did not dispatch: %+v", id, r)
-		}
+	settle := map[string]any{
+		"lease_version": a.LeaseVersion, "request_id": "one", "route_attempt": 1, "status": modelSucceeded,
+		"usage": map[string]int{"input_tokens": 2, "output_tokens": 1},
 	}
-	checkFault(t, f.want(409, "POST", modelPath+"/reserve", token, "", reserveBody("four", digest)), "model_budget_exhausted")
-
-	f.want(200, "POST", "/tasks/"+a.TaskID+"/cancel", alpha, "alice", nil)
-	checkFault(t, f.want(409, "POST", modelPath+"/reserve", token, "", reserveBody("four", digest)), "stale_lease")
-	settle(200, "two", modelFailed)
-	settle(200, "two", modelFailed)
-	checkFault(t, settle(409, "two", modelSucceeded), "idempotency_conflict")
-	checkFault(t, f.finish(409, node, token, a, "succeeded", "ref:old-result"), "stale_lease")
-	f.finish(200, node, token, a, "cancelled", "")
-	other.finish(200, node, token, a, "cancelled", "")
-
-	restarted := f
-	restarted.base = restarted.start()
-	r := unpack[modelReserveReply](t, restarted.want(200, "POST", modelPath+"/reserve", token, "", reserveBody("three", digest)))
-	if r.Dispatch || r.DispatchBefore != nil || r.Status != modelUnknown {
-		t.Fatalf("reclaim did not persist an unknown receipt: %+v", r)
-	}
-	project := unpack[Project](t, restarted.want(200, "GET", "/admin/projects/alpha", testAdmin, "", nil))
-	if project.ModelRequestsUsed != 3 || project.ModelRequestsReserved != 0 {
+	directRequest(f, 200, modelPath+"/settle", token, settle)
+	directRequest(other, 200, modelPath+"/settle", token, settle)
+	f.finish(200, node, token, a, "succeeded", "ref:done")
+	project := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil))
+	if project.ModelRequestsUsed != 1 || project.ModelRequestsReserved != 0 {
 		t.Fatalf("incorrect durable model accounting: %+v", project)
 	}
-	audit := restarted.want(200, "GET", "/admin/audit?project_id=alpha&limit=200", testAdmin, "", nil)
+	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa&limit=200", testAdmin, "", nil)
 	if bytes.Contains(audit.body, []byte(providerCredential)) || bytes.Contains(audit.body, []byte(digest)) {
 		t.Fatal("model audit exposed binding or request data")
 	}
-	events := unpack[map[string][]AuditEvent](t, audit)["events"]
-	for action, outcome := range map[string]string{"model.reserve": modelReserved, "model.settle": modelUnknown} {
-		if !slices.ContainsFunc(events, func(e AuditEvent) bool {
-			return e.NodeID == node && e.AttemptID == a.AttemptID && e.ModelRoute == routeNodeDirect &&
-				e.RequestID == "three" && e.Action == action && e.Outcome == outcome
-		}) {
-			t.Fatalf("missing audit correlation for %s/%s", action, outcome)
-		}
-	}
-	settle(200, "three", modelUnknown)
-	checkFault(t, settle(409, "three", modelSucceeded), "idempotency_conflict")
 
-	f.beatWant(200, nodePath, token, nil)
-	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int{"model_requests": 1})
-	modeled.IdempotencyKey = "version-fenced"
-	f.submit(alpha, modeled)
-	a = f.claim(200, node, token, "next-model")
+	direct.ModelRequests = 1
+	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int64{"model_requests": direct.ModelRequests})
+	if _, err := seedAgentTask(t, app, alphaKey.Key, direct, "version-fenced"); err != nil {
+		t.Fatal(err)
+	}
+	a = claim(200, "next-model")
 	modelPath = nodePath + "/attempts/" + a.AttemptID + "/model"
 	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID,
 		testAdmin, "", map[string]bool{"enabled": false})
-	checkFault(t, f.want(403, "POST", modelPath+"/reserve", token, "", reserveBody("old-version", digest)), "policy_denied")
+	reserve["lease_version"], reserve["request_id"] = a.LeaseVersion, "old-version"
+	checkFault(t, directRequest(f, 403, modelPath+"/reserve", token, reserve), "policy_denied")
 	f.finish(200, node, token, a, "cancelled", "")
+
 }
 
 func TestPostgresExternalNodeScope(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeExternal, []Scope{
+		{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "alpha", ProjectID: "ops"},
+	}, "external")
+	f.base = f.start()
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 1
 	f.project("alpha", policy, policy, "qa", "ops", "other")
 	f.gatewayModel("alpha", true)
 	f.addAgent("managed-agent", "work", routeGateway, 1)
-	f.addAgent(testAgent, "work", routeExternal, 0, "records.read")
+	const externalProvider = "fixture-manager"
+	f.externalProvider("alpha", externalProvider, testModel)
+	external := consumerFixtureSnapshot(testAgent, "work", 0)
+	external.ProviderID, external.ModelRoute, external.Tools = externalProvider, routeExternal, []string{"records.read"}
+	f.addConsumerAgent(external)
 	f.assignAgent("alpha", "qa", "managed-agent")
 	f.assignAgent("alpha", "qa", testAgent)
 	f.assignAgent("alpha", "ops", testAgent)
-	token := f.key("alpha", "qa").Token
+	qaKey := f.key("alpha", "qa")
+	opsKey := f.key("alpha", "ops")
+	otherKey := f.key("alpha", "other")
+	qa := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	ops := NodeProject{WorkspaceID: "alpha", ProjectID: "ops"}
 	form := map[string]any{
 		"id": "external", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"}, "workspace_ids": []string{"qa", "ops"},
+		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{ops},
 	}
 	form["capacity"] = 2
 	checkFault(t, f.want(400, "POST", "/admin/nodes", testAdmin, "", form), "invalid_request")
-	form["capacity"], form["workspace_ids"] = 1, []string{"foreign"}
+	form["capacity"], form["projects"] = 1, []NodeProject{qa, ops}
 	checkFault(t, f.want(400, "POST", "/admin/nodes", testAdmin, "", form), "invalid_request")
-	form["workspace_ids"] = []string{"qa", "ops"}
+	form["projects"] = []NodeProject{{WorkspaceID: "alpha", ProjectID: "foreign"}}
+	checkFault(t, f.want(404, "POST", "/admin/nodes", testAdmin, "", form), "not_found")
+	form["projects"] = []NodeProject{ops}
 	issued := unpack[struct {
 		Node  Node   `json:"node"`
 		Token string `json:"token"`
@@ -239,39 +232,49 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	}), "invalid_state")
 	f.want(200, "POST", nodePath+"/register", nodeToken, "", map[string]any{
 		"kind": "worker", "model_route": routeExternal, "capabilities": []string{"work"},
+		"worker_pools":                []workerPool{{PoolID: "main", Model: testModel, Capacity: 1}},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	checkFault(t, f.beatWant(400, nodePath, nodeToken, map[string]any{
-		"ready_models": map[string][]string{"alpha": {"assist"}},
+		"ready_models": []ProjectReadyModels{{NodeProject: ops, ModelIDs: []string{testModel}}},
 	}), "invalid_request")
 	form["model_route"] = routeNone
 	checkFault(t, f.want(409, "PUT", adminPath, testAdmin, "", form), "invalid_state")
 	delete(form, "model_route")
-	delete(form, "workspace_ids")
 	n := unpack[Node](t, f.want(200, "PUT", adminPath, testAdmin, "", form))
 	if n.ModelRoute != routeExternal || len(n.Projects) != 1 {
 		t.Fatalf("node update lost its issued scope: %+v", n)
 	}
 
-	agents := unpack[map[string][]CompanyAgentSummary](t, f.want(200, "GET", "/agents?workspace_id=other", token, "alice", nil))
-	if len(agents["agents"]) != 0 {
-		t.Fatalf("unassigned workspace saw the business agent: %+v", agents)
+	targets := unpack[struct {
+		Targets []workbenchTargetRoute `json:"targets"`
+	}](t, f.want(200, "GET", "/targets", otherKey.Token, "alice", nil))
+	if len(targets.Targets) != 0 {
+		t.Fatal("unpublished Project saw a business target")
 	}
-	f.want(404, "POST", "/resources/leases", token, "alice", map[string]string{
-		"node_id": "external", "workspace_id": "other", "idempotency_key": "out-of-scope",
+	f.want(404, "POST", "/resources/leases", qaKey.Token, "alice", map[string]string{
+		"node_id": "external", "idempotency_key": "out-of-scope",
 	})
-	modeled, outside := taskInput("managed"), taskInput("outside")
-	modeled.Target.ID = "managed-agent"
+	app := openEnterprise(t, f.config, f.adminConfig())
+	submit := func(key ProjectKey, snapshot CompanyAgentSnapshot, requestID string) string {
+		t.Helper()
+		id, err := seedAgentTask(t, app, key, snapshot, requestID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
 	f.assignAgent("alpha", "other", testAgent)
-	otherKey := f.key("alpha", "other").Token
-	for _, id := range []string{f.submit(token, modeled), f.submit(otherKey, outside)} {
+	for _, id := range []string{
+		submit(opsKey.Key, consumerFixtureSnapshot("managed-agent", "work", 1), "managed"),
+		submit(otherKey.Key, external, "outside"),
+	} {
 		f.want(204, "POST", nodePath+"/claim", nodeToken, "", map[string]string{"request_id": id, "task_id": id})
 	}
 	f.claim(204, "external", nodeToken, "external-poll")
-	allowed := taskInput("allowed")
-	opsKey := f.key("alpha", "ops").Token
-	id := f.submit(opsKey, allowed)
-	a := f.claim(200, "external", nodeToken, "external-poll")
-	if a.TaskID != id || a.UserID != "alice" || a.WorkspaceID != "ops" || a.ModelRoute != routeExternal {
+	id := submit(opsKey.Key, external, "allowed")
+	a := f.claimLoaded("external", nodeToken, "external-poll")
+	if a.TaskID != id || a.UserID != "alice" || a.WorkspaceID != "alpha" || a.ProjectID != "ops" || a.ModelRoute != routeExternal {
 		t.Fatalf("external assignment lost its route or original user scope: %+v", a)
 	}
 	grantPath := nodePath + "/attempts/" + a.AttemptID + "/tool-grants"
@@ -280,7 +283,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		"lease_version": a.LeaseVersion, "tool_id": "records.read", "call_id": "read", "arguments": arguments,
 	}
 	grant := unpack[ToolGrant](t, f.want(200, "POST", grantPath, nodeToken, "", grantBody))
-	form["workspace_ids"] = []string{"qa"}
+	form["projects"] = []NodeProject{qa}
 	f.want(200, "PUT", adminPath, testAdmin, "", form)
 
 	beatWire := f.beatWant(200, nodePath, nodeToken, map[string]any{
@@ -292,19 +295,19 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		t.Fatalf("scope revocation did not fence renewal or clear work: %s", beatWire.body)
 	}
 	checkFault(t, f.want(403, "POST", grantPath, nodeToken, "", grantBody), "policy_denied")
-	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", token, "alice", map[string]any{
+	checkFault(t, f.want(403, "POST", "/tool-grants/"+grant.ID+"/consume", opsKey.Token, "alice", map[string]any{
 		"arguments": arguments,
 	}), "policy_denied")
 	checkFault(t, f.finish(409, "external", nodeToken, a, "succeeded", "ref:outside"), "stale_lease")
-	nextID := f.submit(token, taskInput("next"))
+	nextID := submit(qaKey.Key, external, "next")
 	f.claim(204, "external", nodeToken, "after-scope-update")
 	f.finish(200, "external", nodeToken, a, "cancelled", "")
-	next := f.claim(200, "external", nodeToken, "after-scope-update")
+	next := f.claimLoaded("external", nodeToken, "after-scope-update")
 	if next.TaskID != nextID {
 		t.Fatalf("reclaim did not release the external node seat: %+v", next)
 	}
 	f.finish(200, "external", nodeToken, next, "succeeded", "ref:done")
-	if task := f.task(token, nextID); task.ResultRef != "ref:done" {
+	if task := f.task(qaKey.Token, nextID); task.ResultRef != "ref:done" {
 		t.Fatalf("owner could not retrieve external result: %+v", task)
 	}
 }

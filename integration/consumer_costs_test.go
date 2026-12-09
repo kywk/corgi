@@ -26,15 +26,20 @@ func TestGA14CostLineage(t *testing.T) {
 	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", governanceKeyBody("other-lineage"), 201, &second)
 	db := ga13Database(t, cfg)
 	scopeKey := gateway.Scope{WorkspaceID: governanceWorkspace, ProjectID: ga10Project}
-	var taskIDs []string
-	for i, keyID := range []string{first.Key.ID, second.Key.ID, ""} {
+	var rotated consumerEventKey
+	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys/"+first.Key.ID+"/rotate", nil, 201, &rotated)
+	if rotated.Key.LineageID != first.Key.LineageID {
+		t.Fatal("rotation changed the cost lineage")
+	}
+	expected := make(map[string]consumerEventKey)
+	for i, key := range []consumerEventKey{first, rotated, second} {
 		taskID := "sample-task-" + strconv.Itoa(i)
-		seedConsumerGovernanceTask(t, db, taskID, scopeKey, keyID, "succeeded")
+		seedConsumerGovernanceTask(t, db, taskID, scopeKey, key.Key.ID, "succeeded")
 		if _, err := db.Exec(`INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
 			VALUES ($1,125,'TWD',clock_timestamp())`, taskID); err != nil {
 			t.Fatal(err)
 		}
-		taskIDs = append(taskIDs, taskID)
+		expected[taskID] = key
 	}
 
 	type costReport struct {
@@ -51,50 +56,38 @@ func TestGA14CostLineage(t *testing.T) {
 	scope := "workspace_id=" + governanceWorkspace + "&project_id=" + ga10Project + "&currency=TWD"
 	projectCosts := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope, nil))
 	if len(projectCosts.Totals) != 1 || projectCosts.Totals[0].Fees != "375" {
-		t.Fatal("Project costs must include both consumer Keys and the embedded charge")
+		t.Fatal("Project costs must include charges from all three consumer Keys")
 	}
 	grouped := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope+"&group_by=key_lineage", nil))
-	if len(grouped.Entries) != 3 || len(grouped.Totals) != 3 {
-		t.Fatal("expected one charge and total for each Key lineage and the embedded identity")
+	if len(grouped.Entries) != len(expected) || len(grouped.Totals) != 2 {
+		t.Fatal("expected three charges grouped under two Key lineages")
 	}
-	byTask := make(map[string]string)
 	for _, entry := range grouped.Entries {
-		if entry.TaskID == taskIDs[2] {
-			if entry.KeyID != nil || entry.Lineage != nil {
-				t.Fatal("embedded charge must have null Key attribution")
-			}
-			continue
+		want, ok := expected[entry.TaskID]
+		if !ok || entry.KeyID == nil || entry.Lineage == nil || *entry.KeyID != want.Key.ID || *entry.Lineage != want.Key.LineageID {
+			t.Fatal("a task charge was assigned to the wrong Key or lineage")
 		}
-		if entry.KeyID == nil || entry.Lineage == nil || *entry.KeyID != *entry.Lineage {
-			t.Fatal("each newly issued consumer Key starts its own cost lineage")
-		}
-		byTask[entry.TaskID] = *entry.Lineage
+		delete(expected, entry.TaskID)
 	}
-	if byTask[taskIDs[0]] == "" || byTask[taskIDs[1]] == "" || byTask[taskIDs[0]] == byTask[taskIDs[1]] {
-		t.Fatal("costs must distinguish the lineages that submitted the tasks")
-	}
-	lineageFees, unassignedFees := 0, 0
+	wantFees := map[string]string{first.Key.LineageID: "250", second.Key.LineageID: "125"}
 	for _, total := range grouped.Totals {
-		amount, err := strconv.Atoi(total.Fees)
-		if err != nil || amount != 125 {
-			t.Fatal("unexpected total for a lineage and currency")
+		if total.Lineage == nil || wantFees[*total.Lineage] != total.Fees {
+			t.Fatal("lineage totals did not reconcile with the Project total")
 		}
-		if total.Lineage == nil {
-			unassignedFees += amount
-		} else {
-			lineageFees += amount
+		count := 1
+		if *total.Lineage == first.Key.LineageID {
+			count = 2
 		}
-	}
-	projectFees, _ := strconv.Atoi(projectCosts.Totals[0].Fees)
-	if lineageFees != 250 || lineageFees != projectFees-unassignedFees {
-		t.Fatal("lineage totals do not reconcile with the Project total")
-	}
-	for taskID, lineage := range byTask {
-		filtered := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope+"&key_lineage_id="+url.QueryEscape(lineage), nil))
-		if len(filtered.Entries) != 1 || filtered.Entries[0].TaskID != taskID ||
-			len(filtered.Totals) != 1 || filtered.Totals[0].Fees != "125" {
+		filtered := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope+"&key_lineage_id="+url.QueryEscape(*total.Lineage), nil))
+		if len(filtered.Entries) != count || len(filtered.Totals) != 1 || filtered.Totals[0].Fees != total.Fees {
 			t.Fatal("the exact lineage filter must apply to both details and totals")
 		}
+		for _, entry := range filtered.Entries {
+			if entry.Lineage == nil || *entry.Lineage != *total.Lineage {
+				t.Fatal("the lineage filter returned another lineage's charge")
+			}
+		}
+		delete(wantFees, *total.Lineage)
 	}
 
 	t.Run("browser", func(t *testing.T) {
@@ -105,7 +98,7 @@ func TestGA14CostLineage(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-costs-browser.py",
-			base, ga10Project, byTask[taskIDs[0]], byTask[taskIDs[1]])
+			base, ga10Project, first.Key.LineageID, second.Key.LineageID)
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("GA14 browser failed at %s", strings.TrimSpace(string(output)))

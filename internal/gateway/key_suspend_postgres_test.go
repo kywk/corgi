@@ -50,7 +50,7 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 		t.Fatal("a rejected request changed the Key's last-used time")
 	}
 	f.finish(200, workerID, worker, work, "succeeded", "result/suspension")
-	if task := f.task("", taskID); task.Status != "succeeded" || task.ResultRef != "result/suspension" {
+	if task := f.adminTask(taskID); task.Status != "succeeded" {
 		t.Fatal("Key suspension interrupted the leased task")
 	}
 
@@ -59,7 +59,7 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 	expectSuspensionView(t, resumed, "active", "")
 	expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "active", "")
 	f.submit(key.Token, governedTask("before-suspension"))
-	if task := f.task(key.Token, taskID); task.Status != "succeeded" {
+	if task := f.task(key.Token, taskID); task.Status != "succeeded" || task.ResultRef != "result/suspension" {
 		t.Fatal("the resumed Key could not read its original task")
 	}
 

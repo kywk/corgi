@@ -21,9 +21,11 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 	seedReleaseFixtureModel(t, db)
 	releaseExec(t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,'https://fixture.invalid','employee')`, owner)
 	releaseExec(t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,'https://fixture.invalid','limited-admin')`, admin)
-	f.want(204, "PUT", "/admin/actors/"+admin+"/grant-revocations", testAdmin, "", map[string]any{
-		"permission": workbenchAgentWrite, "scope": Scope{}, "revoked": true, "reason": "fixture lifecycle access",
-	})
+	for _, permission := range []string{workbenchAgentWrite, PermissionAuditExport} {
+		f.want(204, "PUT", "/admin/actors/"+admin+"/grant-revocations", testAdmin, "", map[string]any{
+			"permission": permission, "scope": Scope{}, "revoked": true, "reason": "fixture lifecycle access",
+		})
+	}
 	path := companyAgentCatalogPath + "/" + testAgent
 	baseConfig := map[string]any{"name": "Fixture notes", "enabled": true, "capability": "notes", "model_route": routeNodeDirect,
 		"provider_id": releaseFixtureProvider, "model_id": "assist", "model_requests": 1,

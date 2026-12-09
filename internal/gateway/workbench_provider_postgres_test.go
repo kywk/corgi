@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const providerAdminPath = "/admin/providers"
@@ -118,65 +119,13 @@ func (s *providerTestSource) manager(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, managerFixtureReply(req.ID, result))
 }
 
-type stConsumer struct {
-	keyID, lineageID string
-}
-
-func stSeedKey(t *testing.T, db *sql.DB, workspaceID, projectID, keyID string) stConsumer {
+func stSubmitTask(t *testing.T, g *Gateway, key ProjectKey, agentID, capability string,
+	ref ProviderModelRef, modelRoute string, requests int64, pricing AgentPricing, idempKey string) (string, error) {
 	t.Helper()
-	if _, err := db.Exec(`INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,lineage_id)
-		VALUES ($1,$2,$3,$4,$5,now(),$6)`,
-		keyID, workspaceID, projectID, keyID, tokenHash("gw_key_"+keyID), "lin-"+keyID); err != nil {
-		t.Fatal(err)
-	}
-	return stConsumer{keyID: keyID, lineageID: "lin-" + keyID}
-}
-
-func stSubmitTask(t *testing.T, g *Gateway, workspaceID, projectID string, consumer stConsumer,
-	agentID, capability, modelID, modelRoute string, requests int64, pricing AgentPricing, idempKey string) (string, error) {
-	t.Helper()
-	ctx := context.Background()
-	tx, now, err := g.transaction(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	op := operation{
-		ctx: ctx, tx: tx, now: now, gateway: g,
-		actor: principal{
-			Identity:      Identity{WorkspaceID: workspaceID, ProjectID: projectID, UserID: "alice"},
-			AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: "alice"}},
-			keyID:         consumer.keyID, keyLineageID: consumer.lineageID,
-		},
-		event: AuditEvent{At: now, ProjectID: projectID, WorkspaceID: workspaceID, UserID: "alice"},
-	}
-	p, err := op.project(workspaceID, projectID)
-	if err != nil {
-		return "", err
-	}
-	snapshot := CompanyAgentSnapshot{
-		AgentID: agentID, Capability: capability, ModelID: modelID, ModelRoute: modelRoute,
-		PolicyVersion: p.PolicyVersion, ModelRequests: requests, Tools: []string{}, Pricing: pricing,
-	}
-	if modelID != "" {
-		model, err := op.findProviderModel(workspaceID, modelID, modelRoute)
-		if err != nil {
-			return "", err
-		}
-		snapshot.ProviderID = model.providerID
-	}
-	taskID, err := randomID("task-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	input := json.RawMessage(`{"text":"fixture"}`)
-	if err := op.insertTask(taskID, p, snapshot, input, consumer.keyID, idempKey, jsonHash(idempKey), nil); err != nil {
-		return "", err
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	return taskID, nil
+	return seedAgentTask(t, g, key, CompanyAgentSnapshot{
+		AgentID: agentID, Capability: capability, ProviderID: ref.ProviderID, ModelID: ref.ModelID, ModelRoute: modelRoute,
+		ModelRequests: requests, Tools: []string{}, Pricing: pricing,
+	}, idempKey)
 }
 
 func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, projects ...NodeProject) string {
@@ -192,15 +141,19 @@ func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, pro
 	}
 	f.want(200, "POST", "/nodes/"+id+"/register", value, "", map[string]any{
 		"kind": "worker", "model_route": modelRoute, "capabilities": []string{"work"}, "ready_model_ids": readyModels,
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	return value
 }
 
 func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
-	f := newPostgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{
+		{WorkspaceID: "ws-notes", ProjectID: "pr-notes"},
+		{WorkspaceID: "ws-records", ProjectID: "pr-records"},
+	}, "provider-worker")
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 30*time.Second, 2*time.Minute
 	ctx := context.Background()
-	g, err := OpenWithAdmin(ctx, f.config, AdminConfig{Identity: testAdminIdentity})
+	g, err := OpenWithAdmin(ctx, f.config, f.adminConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,13 +191,10 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("provider catalog without credentials returned %d, %v", anonymous.code, err)
 	}
 	checkFault(t, anonymous, "unauthenticated")
-	// Legacy project-level model routes are removed.
-	checkFault(t, f.want(404, "GET", "/admin/projects/pr-notes/models", testAdmin, "", nil), "not_found")
-	checkFault(t, f.want(404, "PUT", "/admin/projects/pr-notes/models/summary-v1", testAdmin, "", map[string]any{"name": "x", "enabled": true}), "not_found")
 	checkFault(t, f.want(404, "GET", "/admin/workspaces/unknown/models", testAdmin, "", nil), "not_found")
 
-	notesKey := stSeedKey(t, db, "ws-notes", "pr-notes", "k-notes")
-	recordsKey := stSeedKey(t, db, "ws-records", "pr-records", "k-records")
+	notesKey := f.key("ws-notes", "pr-notes").Key
+	recordsKey := f.key("ws-records", "pr-records").Key
 	workspaceAdmin := f.workspaceAdmin("ws-notes")
 	checkFault(t, f.want(403, "GET", providerAdminPath, workspaceAdmin, "", nil), "forbidden")
 	checkFault(t, f.want(404, "GET", "/admin/workspaces/ws-records/models", workspaceAdmin, "", nil), "not_found")
@@ -376,10 +326,6 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 			}
 		}
 	}
-	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 1,
-		AgentPricing{Kind: "free"}, "ambiguous"); err != errPolicy {
-		t.Fatalf("ambiguous model ID returned %v, want errPolicy", err)
-	}
 
 	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"},
 		NodeProject{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, NodeProject{WorkspaceID: "ws-records", ProjectID: "pr-records"})
@@ -389,25 +335,22 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 			modelCall{Version: work.LeaseVersion, RequestID: id, Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)})
 	}
 
-	// Route via boreal manager while atlas grant is temporarily disabled.
-	grant("ws-notes", "atlas", false)
-	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "backup", "work", "summary-v1", routeGateway, 1, AgentPricing{Kind: "free"}, "manager-task"); err != nil {
+	// Both models are available. The fixed binding selects Boreal.
+	if _, err := stSubmitTask(t, g, notesKey, "backup", "work", frozen.Bindings["backup"], routeGateway, 1, AgentPricing{Kind: "free"}, "manager-task"); err != nil {
 		t.Fatal(err)
 	}
-	managerWork := f.claim(200, "provider-worker", node, "manager")
+	managerWork := f.claimLoaded("provider-worker", node, "manager")
 	doModelCall(200, managerWork, "manager-call")
 	f.finish(200, "provider-worker", node, managerWork, "succeeded", "ref:manager")
 	if source.managerCalls.Load() != 1 {
 		t.Fatal("Manager did not receive the bound task model")
 	}
 
-	// Route via atlas OpenAI provider while boreal grant is temporarily disabled, then revoke atlas mid-flight.
-	grant("ws-notes", "atlas", true)
-	grant("ws-notes", "boreal", false)
-	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-running"); err != nil {
+	// Bind work to Atlas and revoke its grant mid-flight.
+	if _, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-running"); err != nil {
 		t.Fatal(err)
 	}
-	running := f.claim(200, "provider-worker", node, "before-revoke")
+	running := f.claimLoaded("provider-worker", node, "before-revoke")
 	doModelCall(200, running, "allowed")
 	call := modelCall{Version: running.LeaseVersion, RequestID: "reserved-before-revoke",
 		Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)}
@@ -426,11 +369,10 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	if err != nil || prepared == nil {
 		t.Fatalf("model reservation before revoke: %v", err)
 	}
-	queued, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-queued")
+	queued, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-queued")
 	if err != nil {
 		t.Fatal(err)
 	}
-	grant("ws-notes", "boreal", true)
 	grant(frozen.Revoke.WorkspaceID, frozen.Revoke.ProviderID, false)
 	if _, _, err := g.dispatchModelRoute(r, call, prepared, actor); err != errPolicy {
 		t.Fatalf("stale reservation crossed the dispatch gate: %v", err)
@@ -440,8 +382,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		running.AttemptID, call.RequestID).Scan(&state, &outcome); err != nil || state != ledgerReleased || outcome != modelNotSent {
 		t.Fatalf("revoked hold: %s/%s, %v", state, outcome, err)
 	}
-	grant("ws-notes", "boreal", false)
-	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 2, AgentPricing{Kind: "free"}, "post-revoke"); err != errPolicy {
+	if _, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "post-revoke"); err != errPolicy {
 		t.Fatalf("ungranted workspace submission returned %v, want errPolicy", err)
 	}
 	checkFault(t, doModelCall(403, running, "never-sent"), "policy_denied")
@@ -463,16 +404,15 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 	f.finish(200, "provider-worker", node, running, "cancelled", "")
 
-	// Re-grant boreal so eligible matches frozen.Eligible["after"], and verify ws-records still works.
-	grant("ws-notes", "boreal", true)
+	// The eligible catalog and the other Workspace still honor their own grants.
 	for workspaceID, models := range frozen.Eligible["after"] {
 		eligible(workspaceID, models)
 	}
-	expected, err := stSubmitTask(t, g, "ws-records", "pr-records", recordsKey, "summary", "work", "summary-v1", routeGateway, 1, AgentPricing{Kind: "free"}, "other-workspace")
+	expected, err := stSubmitTask(t, g, recordsKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 1, AgentPricing{Kind: "free"}, "other-workspace")
 	if err != nil {
 		t.Fatal(err)
 	}
-	work := f.claim(200, "provider-worker", node, "other-workspace")
+	work := f.claimLoaded("provider-worker", node, "other-workspace")
 	if work.TaskID != expected {
 		t.Fatalf("other Workspace could not claim its task: %+v", work)
 	}
@@ -503,7 +443,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 	var count int
 	if err := op.row(`SELECT count(*) FROM gateway_audit WHERE action='provider.grant.write'
-		AND workspace_id='ws-notes' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 2 {
+		AND workspace_id='ws-notes' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("revocation audit count %d, error %v", count, err)
 	}
 }

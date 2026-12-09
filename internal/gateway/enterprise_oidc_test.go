@@ -248,10 +248,14 @@ type oidcTestGateway struct {
 func seedGroupAssignments(t *testing.T, g *Gateway, grants map[string][]RoleAssignment) {
 	t.Helper()
 	for group, assignments := range grants {
-		for i, a := range assignments {
-			_, err := g.db.Exec(`INSERT INTO gateway_role_assignments
+		for _, a := range assignments {
+			id, err := randomID("group-assignment-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = g.db.Exec(`INSERT INTO gateway_role_assignments
 				(id,role,issuer,group_id,workspace_id,audit_export,key_leak_report) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-				fmt.Sprintf("grp-%s-%d", group, i+1), a.Role, g.oidc.issuer, group, a.Scope.WorkspaceID,
+				id, a.Role, g.oidc.issuer, group, a.Scope.WorkspaceID,
 				slices.Contains(a.Permissions, PermissionAuditExport), slices.Contains(a.Permissions, PermissionKeyLeakReport))
 			if err != nil {
 				t.Fatal(err)

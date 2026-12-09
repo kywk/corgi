@@ -118,11 +118,11 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 	request(200, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
 	request(404, "PATCH", "/admin/workspaces/alpha/projects/missing", body)
 	request(404, "PATCH", "/admin/workspaces/beta/projects/qa", body)
-	request(403, "GET", "/admin/workspaces/beta", nil)
+	request(404, "GET", "/admin/workspaces/beta", nil)
 	request(200, "GET", "/admin/workspaces/alpha", nil)
 	request(403, "PATCH", "/admin/workspaces/alpha", body)
 	revoked.Store(true)
-	request(404, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
+	request(403, "PATCH", "/admin/workspaces/alpha/projects/qa", body)
 }
 
 func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
@@ -138,11 +138,11 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != "qa" || key.Key.ExpiresAt == nil {
 			t.Fatalf("invalid issued key: %+v", key.Key)
 		}
-		f.want(200, "GET", "/agents?workspace_id=qa", key.Token, "alice", nil)
+		f.want(200, "GET", "/targets", key.Token, "alice", nil)
 	}
 	f.want(204, "DELETE", keyPath, testAdmin, "", nil)
-	checkFault(t, f.want(401, "GET", "/agents?workspace_id=qa", oldKey.Token, "alice", nil), "unauthenticated")
-	f.want(200, "GET", "/agents?workspace_id=qa", newKey.Token, "alice", nil)
+	checkFault(t, f.want(401, "GET", "/targets", oldKey.Token, "alice", nil), "unauthenticated")
+	f.want(200, "GET", "/targets", newKey.Token, "alice", nil)
 
 	oldNode := f.node("node-one", "self_managed", "alpha")
 	f.node("node-two", "self_managed", "beta")
@@ -181,20 +181,27 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	if _, err := db.Exec(`UPDATE gateway_node_credentials SET expires_at=clock_timestamp() WHERE id=$1`, newNode.Credential.ID); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, f.want(401, "GET", "/agents?workspace_id=qa", newKey.Token, "alice", nil), "unauthenticated")
+	checkFault(t, f.want(401, "GET", "/targets", newKey.Token, "alice", nil), "unauthenticated")
 	checkFault(t, f.beatWant(401, "/nodes/node-one", newNode.Token, nil), "unauthenticated")
 }
 
 func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 30*time.Second
-	f.base = f.start()
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	snapshot.Tools = []string{"records.read"}
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "model-node"), consumerFixturePublication{scope: {snapshot}})
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
 	f.project("alpha", policy, policy, "qa")
 	called, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/models" {
+			writeReply(w, respond(200, map[string]any{"data": []map[string]string{{"id": testModel}}}))
+			return
+		}
 		if invocations.Add(1) == 1 {
 			called <- struct{}{}
 			select {
@@ -207,14 +214,13 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	}))
 	defer provider.Close()
 	defer close(release)
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "endpoint": provider.URL, "model": "fixture", "enabled": true, "credential": "fixture",
-	})
-	f.addAgent(testAgent, "work", routeGateway, 1, "records.read")
+	model := ea5SetupOpenAIModel(t, f, testProvider, provider.URL, "fixture", testModel, []string{routeGateway}, nil)
+	f.grantProvider(scope.WorkspaceID, model.ProviderID)
+	f.addConsumerAgent(snapshot)
 	f.assignAgent("alpha", "qa", testAgent)
 	token := f.node("model-node", "managed", "alpha")
 	f.submit(f.key("alpha", "qa").Token, taskInput("node-rotate-in-flight"))
-	attempt := f.claim(200, "model-node", token, "rotation-claim")
+	attempt := f.claimLoaded("model-node", token, "rotation-claim")
 	path := "/nodes/model-node/attempts/" + attempt.AttemptID + "/model"
 	call := modelCall{Version: attempt.LeaseVersion, RequestID: "rotation-model",
 		Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)}

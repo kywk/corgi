@@ -131,7 +131,7 @@ func seedConsumerGovernanceTask(t *testing.T, db *sql.DB, id string, scope gatew
 	if _, err := db.Exec(`INSERT INTO gateway_tasks
 		(id,workspace_id,project_id,user_id,key_id,capability,tools,model_id,model_requests,input,background,
 		policy_version,status,idempotency_key,request_hash,created_at,updated_at,key_lineage_id)
-		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,ARRAY[]::text[],'',0,$7,'',1,$8,$1,$7,clock_timestamp(),clock_timestamp(),
+		VALUES ($1,$2,$3,$4,$5,$6,ARRAY[]::text[],'',0,$7,'',1,$8,$1,$7,clock_timestamp(),clock_timestamp(),
 			(SELECT lineage_id FROM gateway_keys WHERE id=$5 AND workspace_id=$2 AND project_id=$3))`,
 		id, scope.WorkspaceID, scope.ProjectID, owner, keyID, capability, []byte("{}"), status); err != nil {
 		t.Fatal(err)

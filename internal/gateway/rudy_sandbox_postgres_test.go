@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +62,10 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 			RuntimeCapabilities: []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly, "egress_isolation"},
 		})
 	}
+	admin.AgentResourcePolicyHostApprovals = append(admin.AgentResourcePolicyHostApprovals, AgentResourcePolicyHostApproval{
+		NodeID: "production-node", ProjectID: sandboxProject, WorkspaceID: sandboxWorkspace, ModelRoute: routeGateway,
+		RuntimeCapabilities: []string{agentresources.LayeredLoad},
+	})
 	g := openEnterprise(t, f.config, admin)
 	ui := http.NewServeMux()
 	ui.Handle("/v1/", g.Handler())
@@ -110,8 +115,18 @@ func (s *sandboxFixture) configureProvider(version int64, credential string) {
 
 func (s *sandboxFixture) setModelPrice(provider, model string, version int64, inputRate string) {
 	s.t.Helper()
-	s.want(200, "PUT", providerAdminPath+"/"+provider+"/models/"+model+"/prices", testAdmin, "", map[string]any{
-		"model_version": 1, "model_route": routeGateway, "version": version, "effective_at": time.Now().Add(-time.Hour).UTC(),
+	path := providerAdminPath + "/" + provider + "/models"
+	listed := unpack[struct {
+		Models []workbenchProviderModel `json:"models"`
+	}](s.t, s.want(200, "GET", path, testAdmin, "", nil))
+	index := slices.IndexFunc(listed.Models, func(item workbenchProviderModel) bool {
+		return item.ModelID == model
+	})
+	if index < 0 {
+		s.t.Fatal("the fixture Provider did not declare the model")
+	}
+	s.want(200, "PUT", path+"/"+model+"/prices", testAdmin, "", map[string]any{
+		"model_version": listed.Models[index].Version, "model_route": routeGateway, "version": version, "effective_at": time.Now().Add(-time.Hour).UTC(),
 		"currency": "TWD", "input_micros_per_token": inputRate, "output_micros_per_token": "30",
 		"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
 	})
@@ -178,12 +193,11 @@ func sandboxNodePath(node string) string { return "/nodes/" + node + "/rudy-sand
 
 func (s *sandboxFixture) register(id, token string, extraCapabilities ...string) {
 	s.t.Helper()
+	resources := resourceCapabilities(agentresources.MaxResolveBytes)
+	resources.RuntimeCapabilities = append(resources.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
 	s.want(200, "POST", "/nodes/"+id+"/register", token, "", map[string]any{
 		"kind": "worker", "model_route": "gateway", "capabilities": append([]string{rudysandbox.Capability}, extraCapabilities...),
-		"agent_resource_capabilities": agentresources.Capabilities{
-			ManifestVersions: []int{1, 2}, ContentFormats: []string{agentresources.TextFormat}, MaxResolvedTextBytes: agentresources.MaxResolveBytes,
-			RuntimeCapabilities: []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly, "egress_isolation"},
-		},
+		"agent_resource_capabilities": resources,
 	})
 }
 
@@ -322,12 +336,15 @@ func TestPostgresRudySandbox(t *testing.T) {
 	seedConsumerAgent(t, s.g.db, scope, snapshot.AgentID)
 	s.g.workbenchDispatch = consumerFixturePublication{scope: {snapshot}}
 	production := s.provision("production-node")
-	s.want(200, "POST", "/nodes/production-node/register", production, "", map[string]any{"capabilities": []string{"work"}})
+	s.want(200, "POST", "/nodes/production-node/register", production, "", map[string]any{
+		"capabilities": []string{"work"}, "ready_model_ids": []string{sandboxModelID},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
+	})
 	s.submit(s.key(scope.WorkspaceID, scope.ProjectID).Token, WorkbenchTaskSubmission{
 		Target: WorkbenchTaskTarget{Type: "agent", ID: snapshot.AgentID}, Input: json.RawMessage(`{}`), IdempotencyKey: "normal-job",
 	})
 	s.claim(204, sandboxA, s.a, "normal-claim-forbidden")
-	a := s.claim(200, "production-node", production, "normal-claim")
+	a := s.claimLoaded("production-node", production, "normal-claim")
 	checkFault(t, s.want(409, "POST", "/nodes/production-node/attempts/"+a.AttemptID+"/model", production, "",
 		map[string]any{"lease_version": a.LeaseVersion, "request_id": "normal-model", "request": json.RawMessage(`{"messages":[{"role":"user","content":"normal"}]}`)}), errCostBudget.Code)
 	s.finish(200, "production-node", production, a, "failed", "")
@@ -445,7 +462,7 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 	if staleQuote.Status != "prepared" || staleQuote.WorkerID != sandboxA {
 		t.Fatalf("new preflight did not select the first eligible Worker: %+v", staleQuote)
 	}
-	s.want(200, "POST", "/nodes/"+sandboxA+"/heartbeat", s.a, "", map[string]bool{"draining": true})
+	s.beat("/nodes/"+sandboxA, s.a, map[string]bool{"draining": true})
 	blocked := unpack[rudySandboxRun](t, s.releaseWant(202, "POST", s.path+"/runs/"+staleQuote.ID+"/start", sandboxWriter, nil))
 	if blocked.Status != "not_verified" || blocked.Reason != "worker_draining" || blocked.WorkerID != sandboxA || blocked.ActualWorkerID != "" {
 		t.Fatalf("confirmation changed the selected target: %+v", blocked)

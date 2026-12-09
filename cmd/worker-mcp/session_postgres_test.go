@@ -21,6 +21,7 @@ import (
 	_ "github.com/lib/pq"
 
 	gateway "github.com/whippet/corgi"
+	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/testdb"
 )
 
@@ -32,6 +33,8 @@ type liveGateway struct {
 	results string
 	db      *sql.DB
 	admin   string
+	keyID   string
+	lineage string
 
 	mu     sync.Mutex
 	seen   map[string]int // "METHOD last-path-segment"
@@ -41,6 +44,9 @@ type liveGateway struct {
 const (
 	liveWorkspace = "qa"
 	liveProject   = "notes"
+	liveProvider  = "fixture-manager"
+	liveClaude    = "m-claude"
+	liveCodex     = "m-codex"
 )
 
 func newLiveGateway(t *testing.T) *liveGateway {
@@ -53,10 +59,17 @@ func newLiveGateway(t *testing.T) *liveGateway {
 	t.Cleanup(func() { db.Close() })
 
 	g := &liveGateway{t: t, db: db, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
+	var hosts []gateway.AgentResourcePolicyHostApproval
+	for _, node := range []string{"mgr", "mgr-kill", "mgr-cancel", "mgr-restart", "ws-node", "poll-node", "twin-node"} {
+		hosts = append(hosts, gateway.AgentResourcePolicyHostApproval{
+			NodeID: node, WorkspaceID: liveWorkspace, ProjectID: liveProject, ModelRoute: "external",
+			RuntimeCapabilities: []string{agentresources.LayeredLoad},
+		})
+	}
 	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
 		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
-	}, gateway.AdminConfig{})
+	}, gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,11 +104,25 @@ func newLiveGateway(t *testing.T) *liveGateway {
 	}
 
 	policy := map[string]any{"capabilities": []string{"notes.summarize"},
-		"resource_pools": []string{"local"}, "model_ids": []string{"m"}, "max_concurrency": 10, "model_request_budget": 20}
+		"resource_pools": []string{"local"}, "model_ids": []string{liveClaude, liveCodex}, "max_concurrency": 10, "model_request_budget": 20}
 	g.api(201, "POST", "/v1/admin/workspaces", g.admin, map[string]any{"id": liveWorkspace, "name": liveWorkspace})
 	g.api(201, "POST", "/v1/admin/workspaces/"+liveWorkspace+"/projects", g.admin, map[string]any{
 		"id": liveProject, "name": liveProject, "limits": policy, "policy": policy,
 	})
+	key := g.api(201, "POST", "/v1/admin/workspaces/"+liveWorkspace+"/projects/"+liveProject+"/keys", g.admin, map[string]any{
+		"name": "fixture", "environment": "non_prod", "owner_actor_id": "fixture-owner", "owning_team": "fixture-team",
+	})["key"].(map[string]any)
+	g.keyID, g.lineage = key["id"].(string), key["lineage_id"].(string)
+	provider := "/v1/admin/providers/" + liveProvider
+	g.api(200, "PUT", provider, g.admin, map[string]any{
+		"kind": "mcp_manager", "name": liveProvider, "connection_mode": "outbound", "enabled": true, "expected_version": 0,
+	})
+	credential := g.api(201, "POST", provider+"/credentials", g.admin, map[string]any{})["token"].(string)
+	g.api(200, "POST", "/v1/model-providers/"+liveProvider+"/sessions", credential, map[string]any{
+		"protocol_version": 1, "client_name": "test", "client_version": "1",
+		"manager_id": liveProvider, "revision": 1, "models": []string{liveClaude, liveCodex}, "max_workers": 5, "busy_workers": 0,
+	})
+	g.api(200, "PUT", "/v1/admin/workspaces/"+liveWorkspace+"/provider-grants/"+liveProvider, g.admin, map[string]bool{"enabled": true})
 	return g
 }
 
@@ -126,43 +153,70 @@ func (g *liveGateway) count(key string) int {
 
 func (g *liveGateway) submit(key string) string {
 	g.t.Helper()
-	return g.submitTo("summary", key, nil)
+	return g.submitTo("summary", key, liveClaude)
 }
 
 // Seed queued work at the scheduler boundary. These tests drive the real
 // node API independently of the consumer submission and publication fixtures.
-func (g *liveGateway) submitTo(agent, key string, models []string) string {
+func (g *liveGateway) submitTo(agent, key, model string) string {
 	g.t.Helper()
 	id := "task-" + key
 	snapshot := map[string]any{"agent_id": agent, "agent_revision": 1,
-		"assignment_revision": 1, "capability": "notes.summarize", "model_route": "external"}
-	if len(models) != 0 {
-		snapshot["external_models"] = models
+		"assignment_revision": 1, "capability": "notes.summarize", "model_route": "external",
+		"provider_id": liveProvider, "model_id": model}
+	pinned := agentresources.Manifest{
+		ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
+		AgentRevision: 1, AssignmentRevision: 1, Entries: []agentresources.Entry{},
 	}
+	pinned.ManifestSHA256 = pinned.Hash()
+	policy := agentresources.PolicySnapshot{
+		PolicyFormatVersion: agentresources.PolicyVersion, WorkspaceID: liveWorkspace, ProjectID: liveProject,
+		AgentID: agent, Capability: "notes.summarize", Decisions: []agentresources.PolicyDecision{},
+		Resolution: agentresources.PolicyResolution{
+			ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
+			AgentRevision: 1, AssignmentRevision: 1,
+			InstructionLayers: []agentresources.InstructionLayer{
+				{Layer: agentresources.PlatformRequired, Entries: []agentresources.PolicyEntry{}},
+				{Layer: agentresources.StandardInstructions, Entries: []agentresources.PolicyEntry{}},
+			},
+			ToolAllowlist: []string{}, RequiredSteps: []agentresources.PolicyStep{},
+			RequiredHostCapabilities: []string{agentresources.LayeredLoad}, ResultMode: agentresources.HostReference,
+		},
+	}
+	var err error
+	policy.PolicySnapshotDigest, err = policy.Hash()
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	snapshot["agent_resources"], snapshot["agent_resource_policy"] = pinned, policy
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	_, err = g.db.Exec(`WITH catalog AS (
-		INSERT INTO gateway_company_agents (id, name, enabled, capability, model_id, model_route,
+		INSERT INTO gateway_company_agents (id, name, enabled, capability, provider_id, model_id, model_route,
 			model_requests, tools, harness, skills, pricing_kind, price_amount_minor, price_currency)
-		VALUES ($6, $6, true, 'notes.summarize', '', 'external', 0, '{}', '', '{}', 'free', 0, '')
+		VALUES ($6, $6, true, 'notes.summarize', $8, $9, 'external', 0, '{}', '', '{}', 'free', 0, '')
 		ON CONFLICT DO NOTHING
 	), assigned AS (
-		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, allow_project_customization)
-		VALUES ($2, $3, $6, false)
+		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, provider_id, model_id, allow_project_customization)
+		VALUES ($2, $3, $6, $8, $9, false)
 		ON CONFLICT DO NOTHING
 	), task AS (
 		INSERT INTO gateway_tasks (id, workspace_id, project_id, user_id, capability, tools,
 			model_id, model_requests, input, background, policy_version, status, idempotency_key,
-			request_hash, created_at, updated_at, agent_id, agent_snapshot)
+			request_hash, created_at, updated_at, agent_id, agent_snapshot, key_id, key_lineage_id)
 		VALUES ($1, $2, $3, 'alice', 'notes.summarize', '{}', '', 0, $4, '', 1, 'queued', $1,
-			$5, now(), now(), $6, $7::jsonb)
-		RETURNING workspace_id, project_id
+			$5, now(), now(), $6, $7::jsonb, $10, $11)
+		RETURNING id, workspace_id, project_id
+	), binding AS (
+		INSERT INTO gateway_task_model_bindings (task_id, provider_id, model_id)
+		SELECT id, $8, $9 FROM task
 	)
 	SELECT pg_notify('corgi_session', json_build_object('k', 'node', 'i', n.node_id, 'r', 'work')::text)
 	FROM task JOIN gateway_node_projects n USING (workspace_id, project_id)`,
-		id, liveWorkspace, liveProject, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw))
+		id, liveWorkspace, liveProject, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw),
+		liveProvider, model, g.keyID, g.lineage)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -275,10 +329,50 @@ func (w *liveWorker) call(name, arguments string) testReply {
 
 func (w *liveWorker) claim() (attempt string) {
 	w.t.Helper()
-	w.call(checkInName, `{}`).wantValue(w.t, "status", "ready")
-	assigned := w.call(claimName, `{}`).wantValue(w.t, "status", "assigned")
-	attempt, _ = assigned["assignment"].(map[string]any)["attempt_id"].(string)
-	return attempt
+	w.checkIn()
+	claim := w.call(claimName, `{}`)
+	claim.wantValue(w.t, "status", "assigned")
+	assigned := liveAssignment(w.t, claim)
+	w.rpc("tools/call", map[string]any{"name": resourcesLoadedName, "arguments": liveLoadEvent(w.t, assigned)}).
+		wantValue(w.t, "status", "loaded")
+	return assigned.AttemptID
+}
+
+func liveResourceOffer() agentresources.Capabilities {
+	return agentresources.Capabilities{
+		ManifestVersions: []int{agentresources.PolicyVersion}, ContentFormats: []string{agentresources.TextFormat},
+		MaxResolvedTextBytes: agentresources.MaxResolveBytes, RuntimeCapabilities: []string{agentresources.LayeredLoad},
+	}
+}
+
+func (w *liveWorker) checkIn() {
+	w.t.Helper()
+	w.rpc("tools/call", map[string]any{"name": checkInName, "arguments": map[string]any{
+		"agent_resource_capabilities": liveResourceOffer(),
+	}}).wantValue(w.t, "status", "ready")
+}
+
+func liveAssignment(t *testing.T, reply testReply) publicAssignment {
+	t.Helper()
+	var out struct {
+		Status     string           `json:"status"`
+		Assignment publicAssignment `json:"assignment"`
+	}
+	if err := json.Unmarshal(reply.Result["structuredContent"], &out); err != nil || out.Status != "assigned" || out.Assignment.AgentResources == nil {
+		t.Fatal("worker did not receive an assignment with a v2 resource manifest")
+	}
+	return out.Assignment
+}
+
+func liveLoadEvent(t *testing.T, a publicAssignment) map[string]string {
+	t.Helper()
+	if !a.AgentResources.VerifyText() {
+		t.Fatal("worker received an invalid v2 resource manifest")
+	}
+	return map[string]string{
+		"attempt_id": a.AttemptID, "event_id": "fixture-load", "status": "loaded",
+		"manifest_sha256": a.AgentResources.ManifestSHA256, "policy_snapshot_digest": a.AgentResources.PolicySnapshotDigest,
+	}
 }
 
 func (w *liveWorker) journalHas(text string) bool {
@@ -361,14 +455,16 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		g.mu.Lock()
 		g.refuse["stream"] = http.StatusForbidden
 		g.mu.Unlock()
+		t.Cleanup(func() {
+			g.mu.Lock()
+			delete(g.refuse, "stream")
+			g.mu.Unlock()
+		})
 		task := g.submit("long-poll")
 		w := g.start(g.node("poll-node"))
 		attempt := w.claim()
 		g.hold(task, "POST poll")
 		succeed(w, task, attempt)
-		g.mu.Lock()
-		delete(g.refuse, "stream")
-		g.mu.Unlock()
 	})
 
 	t.Run("superseded", func(t *testing.T) {
@@ -376,9 +472,9 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		token, cfg := g.node("twin-node")
 		streams := g.count("GET stream")
 		first := g.start(token, cfg)
-		first.call(checkInName, `{}`).wantValue(t, "status", "ready")
+		first.checkIn()
 		second := g.start(token, cfg)
-		second.call(checkInName, `{}`).wantValue(t, "status", "ready")
+		second.checkIn()
 		g.submit("twin")
 		// The superseded process stops claiming and ends instead of staying half alive.
 		exited := make(chan error, 1)
