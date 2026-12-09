@@ -254,6 +254,27 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
   go test -count=1 -v ./integration -run '^TestGA11ConsumerKeyHandoverBrowser$'
 ```
 
+## Key 定期複核（GA12）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例用注入時鐘核對環境週期、通知邊界、寬限期、輪替中的譜系撤銷、跨範圍 404、稽核匯出與 058 遷移重跑。跨元件案例讓兩個 Gateway 共用資料庫，核對本機收端收到 `review.due` 和 `review.overdue`，另一個 Gateway 也能讀到同一筆複核。 [凍結事件 fixture](../contracts/fixtures/consumer-governance/events.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresGA12KeyReview|TestPostgresKeyReviewMigration058)'
+go test -race -count=1 ./integration -run '^TestGA12PeriodicKeyReview$'
+```
+
+設定管理台目錄與 Playwright 後，同一案例會檢查 1280px 清單，並在 390px 用鍵盤操作到期、逾期、已完成三種清單，驗證備註必填、Esc 取消、焦點返回及[保留與撤銷範例](../examples/embedded/key-review.json)。可用 `GATEWAY_TEST_KEY_REVIEW_SCREENSHOTS` 指定已有的本機目錄保存畫面。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_REVIEW_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA12PeriodicKeyReview$'
+```
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)

@@ -1,0 +1,4 @@
+{
+  "keep": { "outcome": "keep", "note": "報表服務持續使用此譜系" },
+  "revoke": { "outcome": "revoke", "note": "範例服務已停止使用" }
+}

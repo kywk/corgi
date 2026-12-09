@@ -61,9 +61,9 @@ func TestPW03WorkbenchRBACFixture(t *testing.T) {
 		// Compare the PW03 baseline and the governance role additions together.
 		switch role {
 		case workbenchSuperadmin:
-			actions = append(actions, "governance.settings.write", "key.approve", "key.suspend")
+			actions = append(actions, "governance.settings.write", "key.approve", "key.suspend", "key.review")
 		case workbenchWorkspaceAdmin:
-			actions = append(actions, "key.approve", "key.suspend")
+			actions = append(actions, "key.approve", "key.suspend", "key.review")
 		}
 		if !slices.Equal(actions, workbenchRoleActions[role]) {
 			t.Fatalf("role %q actions = %v; want %v", role, workbenchRoleActions[role], actions)

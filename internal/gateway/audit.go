@@ -43,6 +43,9 @@ const auditEventFields = modelAuditFields + `,agent_id`
 const identityAuditFields = auditEventFields + `,actor_kind,actor_id,actor_role,credential_id,target_actor_id,reason_code,reason`
 const auditRecordFields = identityAuditFields + `,draft_id,draft_version,change_reason_code,revision,previous_revision,restored_from_revision,lifecycle_change,resource_id`
 
+// The existing audit export projects this action, resource ID and reason code.
+const auditKeyReview = "key_review"
+
 func (op *operation) audit(e AuditEvent) error {
 	var actor Actor
 	if e.Actor != nil {

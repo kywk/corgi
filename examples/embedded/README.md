@@ -59,6 +59,14 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 初始治理設定為 14 天未接手則以 `handover_overdue` 暫停，暫停後再 30 天未接手則以 `handover_abandoned` 撤銷。交接逾期暫停的 Key 須先接手，再由具權限的操作者恢復。
 
+## 確認 Project Key 複核
+
+在管理台開啟「Key 複核」，依「到期」「逾期」「已完成」查閱譜系。透過 API 查詢時，使用 `GET /v1/admin/key-reviews?project_id=sample-project&workspace_id=reports&status=due`。查詢需要 `key.review` 或 `audit.read`。確認需要涵蓋該譜系的 `key.review`。
+
+以清單中的 `project_id` 與 `id` 組成 `POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest`，送出[複核範例](key-review.json)中的單筆 JSON。`keep` 會從確認時間起排定下次複核。`revoke` 請在可捨棄的範例譜系試用，會撤銷同一譜系的有效 Key 並取消相關工作。完成後可在「已完成」查看紀錄，或以 `action=key_review` 篩選稽核匯出。
+
+逾期滿寬限期會以 `review_overdue` 暫停。取得 `401 credential_suspended` 時可沿用上方的暫停與恢復流程。複核、事件與瀏覽器案例的重跑入口見[GA12 驗收](../../integration/README.md#key-定期複核ga12)。
+
 ## 變更 Project 狀態
 
 使用平台管理者身分，將[狀態範例](project-status.json)中的單筆物件送至 `PUT /v1/admin/projects/{project_id}/status`。依序選用 `suspend` 與 `resume`，可先停止接收新任務與租約，再恢復接收。暫停期間，新建請求回 `403 project_suspended`，原呼叫者仍可查閱既有任務。
