@@ -60,129 +60,145 @@ func (g *Gateway) openCredential(project, id string, encrypted []byte) (string, 
 }
 
 type schedulingModel struct {
-	providerID string
-	version    int64
-	routes     []string
-	enabled    bool
-	credential bool
+	providerID, modelID string
+	version             int64
+	routes              []string
+	enabled             bool
+	credential          bool
 }
 
 func (m schedulingModel) readyOn(route string) bool {
 	return m.enabled && slices.Contains(m.routes, route) && (route != routeGateway || m.credential)
 }
 
-func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, error) {
-	rows, err := op.rows(`SELECT m.provider_id,m.model_id,m.version,m.routes,
-		(g.enabled AND p.enabled AND m.enabled AND m.present),
-		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))
-		FROM gateway_workbench_provider_grants g
-		JOIN gateway_workbench_providers p ON p.id=g.provider_id
-		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
-		WHERE g.workspace_id=$1 AND m.model_id=ANY($3)
-		ORDER BY (g.enabled AND p.enabled AND m.enabled AND m.present) DESC, m.provider_id`,
-		p.WorkspaceID, op.now, pq.Array(p.Policy.ModelIDs))
+const schedulingModelFields = `m.provider_id,m.model_id,m.version,m.routes,
+	(m.present AND a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))`
+
+const grantedProviderModels = ` FROM gateway_provider_models m
+	JOIN gateway_providers p ON p.id=m.provider_id
+	JOIN gateway_provider_grants g ON g.provider_id=m.provider_id
+	LEFT JOIN gateway_provider_availability a ON a.provider_id=p.id
+	WHERE g.workspace_id=$1 AND g.enabled AND p.enabled AND m.enabled`
+
+func scanSchedulingModel(row scanner) (schedulingModel, error) {
+	var m schedulingModel
+	err := row.Scan(&m.providerID, &m.modelID, &m.version, pq.Array(&m.routes), &m.credential)
+	m.enabled = err == nil
+	return m, err
+}
+
+func (op *operation) selectableProviderModels(workspaceID string, modelIDs []string) ([]schedulingModel, error) {
+	rows, err := op.rows(`SELECT `+schedulingModelFields+grantedProviderModels+`
+		AND ($3::text[] IS NULL OR m.model_id=ANY($3))
+		ORDER BY m.provider_id,m.model_id`, workspaceID, op.now, pq.Array(modelIDs))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	models := make(map[string]schedulingModel)
-	for rows.Next() {
-		var id string
-		var m schedulingModel
-		if err := rows.Scan(&m.providerID, &id, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential); err != nil {
-			return nil, err
-		}
-		if _, exists := models[id]; !exists {
-			models[id] = m
-		}
-	}
-	return models, rows.Err()
+	return collect(rows, scanSchedulingModel)
 }
 
-func (op *operation) schedulingDispatchModel(workspaceID, providerID, modelID string) (schedulingModel, error) {
-	var m schedulingModel
-	err := op.row(`SELECT m.provider_id,m.version,m.routes,(g.enabled AND p.enabled AND m.enabled AND m.present),
-		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$4))
-		FROM gateway_workbench_provider_models m
-		JOIN gateway_workbench_providers p ON p.id=m.provider_id
-		JOIN gateway_workbench_provider_grants g ON g.provider_id=m.provider_id AND g.workspace_id=$3
-		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
-		WHERE m.provider_id=$1 AND m.model_id=$2`,
-		providerID, modelID, workspaceID, op.now).
-		Scan(&m.providerID, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential)
-	if errors.Is(err, sql.ErrNoRows) {
+func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, error) {
+	models := make(map[string]schedulingModel)
+	if len(p.Policy.ModelIDs) == 0 {
+		return models, nil
+	}
+	all, err := op.selectableProviderModels(p.WorkspaceID, p.Policy.ModelIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range all {
+		if !m.readyOn(routeGateway) && !m.readyOn(routeNodeDirect) {
+			continue
+		}
+		if _, duplicate := models[m.modelID]; duplicate {
+			models[m.modelID] = schedulingModel{}
+		} else {
+			models[m.modelID] = m
+		}
+	}
+	return models, nil
+}
+
+func (m schedulingModel) ref() ProviderModelRef {
+	return ProviderModelRef{ProviderID: m.providerID, ModelID: m.modelID}
+}
+
+func (op *operation) findProviderModel(workspaceID, modelID, route string) (schedulingModel, error) {
+	all, err := op.selectableProviderModels(workspaceID, []string{modelID})
+	if err != nil {
+		return schedulingModel{}, err
+	}
+	var match schedulingModel
+	for _, m := range all {
+		if !(m.readyOn(route) || route == "" && (m.readyOn(routeGateway) || m.readyOn(routeNodeDirect))) {
+			continue
+		}
+		if match.enabled {
+			return schedulingModel{}, errPolicy
+		}
+		match = m
+	}
+	if !match.enabled {
+		return schedulingModel{}, errPolicy
+	}
+	return match, nil
+}
+
+func (op *operation) schedulingProviderModel(workspaceID string, ref ProviderModelRef) (schedulingModel, error) {
+	return scanSchedulingModel(op.row(`SELECT `+schedulingModelFields+grantedProviderModels+`
+		AND m.provider_id=$3 AND m.model_id=$4`, workspaceID, op.now, ref.ProviderID, ref.ModelID))
+}
+
+func (op *operation) claimProviderModel(workspaceID, taskID, modelID, route string, workbench bool) (schedulingModel, error) {
+	if modelID == "" {
 		return schedulingModel{}, nil
+	}
+	var ref ProviderModelRef
+	var version int64
+	err := op.row(`SELECT COALESCE(d.provider_id,b.provider_id),COALESCE(d.provider_model_id,b.model_id),COALESCE(d.model_version,0)
+		FROM gateway_tasks t
+		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
+		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+		WHERE t.id=$1 AND (b.task_id IS NOT NULL OR d.task_id IS NOT NULL)`, taskID).Scan(&ref.ProviderID, &ref.ModelID, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return schedulingModel{}, errPolicy
+	}
+	if err != nil {
+		return schedulingModel{}, err
+	}
+	m, err := op.schedulingProviderModel(workspaceID, ref)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!m.readyOn(route) || workbench && m.version != version) {
+		return schedulingModel{}, errPolicy
 	}
 	return m, err
 }
 
-func (op *operation) taskProviderModel(t taskState) (ProviderModelRef, int64, error) {
-	if t.ModelID == "" {
-		return ProviderModelRef{}, 0, nil
+func (op *operation) attemptProviderModel(attemptID string) (ProviderModelRef, error) {
+	var ref ProviderModelRef
+	err := op.row(`SELECT COALESCE(d.provider_id,b.provider_id),COALESCE(d.provider_model_id,b.model_id)
+		FROM gateway_attempts a LEFT JOIN gateway_task_model_bindings b ON b.task_id=a.task_id
+		LEFT JOIN gateway_workbench_dispatch_attempts d ON d.attempt_id=a.id
+		WHERE a.id=$1 AND (b.task_id IS NOT NULL OR d.attempt_id IS NOT NULL)`, attemptID).
+		Scan(&ref.ProviderID, &ref.ModelID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ref, errPolicy
 	}
-	if t.workbench {
-		var ref ProviderModelRef
-		var version int64
-		err := op.row(`SELECT provider_id,provider_model_id,model_version FROM gateway_workbench_dispatches WHERE task_id=$1`,
-			t.ID).Scan(&ref.ProviderID, &ref.ModelID, &version)
-		return ref, version, missing(err)
-	}
-	rows, err := op.rows(`SELECT m.provider_id,m.version,m.routes,
-		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$3))
-		FROM gateway_workbench_provider_grants g
-		JOIN gateway_workbench_providers p ON p.id=g.provider_id
-		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
-		WHERE g.workspace_id=$1 AND g.enabled AND p.enabled AND m.model_id=$2 AND m.enabled AND m.present
-		ORDER BY m.provider_id`,
-		t.WorkspaceID, t.ModelID, op.now)
-	if err != nil {
-		return ProviderModelRef{}, 0, err
-	}
-	defer rows.Close()
-	type match struct {
-		providerID string
-		version    int64
-	}
-	var matches []match
-	for rows.Next() {
-		var item match
-		var routes []string
-		var available bool
-		if err := rows.Scan(&item.providerID, &item.version, pq.Array(&routes), &available); err != nil {
-			return ProviderModelRef{}, 0, err
-		}
-		if t.AttemptModelRoute != "" {
-			if !slices.Contains(routes, t.AttemptModelRoute) || t.AttemptModelRoute == routeGateway && !available {
-				continue
-			}
-		} else if !slices.Contains(routes, routeNodeDirect) && (!slices.Contains(routes, routeGateway) || !available) {
-			continue
-		}
-		matches = append(matches, item)
-	}
-	if err := rows.Err(); err != nil {
-		return ProviderModelRef{}, 0, err
-	}
-	if len(matches) != 1 {
-		return ProviderModelRef{}, 0, errPolicy
-	}
-	return ProviderModelRef{ProviderID: matches[0].providerID, ModelID: t.ModelID}, matches[0].version, nil
+	return ref, err
 }
 
-func (op *operation) requireTaskModel(t taskState, modelVersion int64) error {
-	if t.ModelID == "" || t.workbench {
+func (op *operation) requireAttemptModel(a attemptState, t taskState) error {
+	if t.ModelID == "" {
 		return nil
 	}
-	_, currentVersion, err := op.taskProviderModel(t)
+	ref, err := op.attemptProviderModel(a.ID)
 	if err != nil {
 		return err
 	}
-	if modelVersion > 0 && currentVersion != modelVersion {
+	m, err := op.schedulingProviderModel(t.WorkspaceID, ref)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (!m.readyOn(a.ModelRoute) || m.version != a.ModelVersion) {
 		return errPolicy
 	}
-	return nil
+	return err
 }
 
 var (
@@ -412,16 +428,13 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 		if err != nil {
 			return reply{}, err
 		}
-		if dispatch.providerID != "" {
-			// expire has rechecked the binding under the dispatch transaction's lock.
-			if err := op.runningAttempt(a, t); err != nil {
-				return reply{}, err
-			}
+		if err := op.runningAttempt(a, t); err != nil {
+			return reply{}, err
 		}
 		var entry modelLedgerEntry
 		entry, token, err = op.startRoutedModel(a, t, dispatch.key, tokenHash(string(dispatch.body)))
 		if err == nil && token != "" && dispatch.providerKind == providerManager {
-			err = op.row(`SELECT manager_revision FROM gateway_workbench_providers WHERE id=$1`, dispatch.providerID).
+			err = op.row(`SELECT manager_revision FROM gateway_providers WHERE id=$1`, dispatch.providerID).
 				Scan(&dispatch.managerRevision)
 		}
 		dispatchBefore = a.ExpiresAt
@@ -552,11 +565,11 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, nil, err
 	}
-	ref, _, err := op.taskProviderModel(t)
+	ref, err := op.attemptProviderModel(a.ID)
 	if err != nil {
 		return reply{}, nil, err
 	}
-	fallback, err := op.attemptFallback(ref.ProviderID, a, t)
+	fallback, err := op.attemptFallback(ref, a)
 	if err != nil {
 		return reply{}, nil, err
 	}
@@ -580,7 +593,7 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return nil, err
 	}
-	ref, _, err := op.taskProviderModel(t)
+	ref, err := op.attemptProviderModel(a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -591,8 +604,8 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	if key.RouteKey == primaryModelRoute {
 		var providerID, kind, mode string
 		if err := op.row(`SELECT p.endpoint,m.model_id,p.credential,p.id,p.kind,p.connection_mode
-			FROM gateway_workbench_provider_models m
-			JOIN gateway_workbench_providers p ON p.id=m.provider_id
+			FROM gateway_provider_models m
+			JOIN gateway_providers p ON p.id=m.provider_id
 			WHERE m.provider_id=$1 AND m.model_id=$2 AND m.enabled AND m.present AND m.version=$3
 				AND p.enabled AND 'gateway'=ANY(m.routes)`,
 			ref.ProviderID, ref.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind, &mode); err != nil {
@@ -620,7 +633,7 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	}
 	maxOutput, bounded := modelmeter.BoundedChat(payload)
 	entry, created, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
-		providerID: ref.ProviderID, requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded, routeDeadline: deadline,
+		ref: ref, requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded, routeDeadline: deadline,
 	})
 	if err != nil {
 		return nil, err

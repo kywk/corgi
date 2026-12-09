@@ -38,9 +38,9 @@ const (
 var errManagerRevision = &apiError{409, "manager_revision_conflict", "Manager catalog revision conflicts with the stored catalog"}
 
 func (g *Gateway) outboundProviderRoutes() {
-	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials", gateSession, "provider.credential.issue", issueProviderCredential)
-	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate", gateSession, "provider.credential.rotate", rotateProviderCredential)
-	g.route("DELETE /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}", gateSession, "provider.credential.revoke", revokeProviderCredential)
+	g.route("POST /v1/admin/providers/{provider_id}/credentials", gateSession, "provider.credential.issue", issueProviderCredential)
+	g.route("POST /v1/admin/providers/{provider_id}/credentials/{credential_id}/rotate", gateSession, "provider.credential.rotate", rotateProviderCredential)
+	g.route("DELETE /v1/admin/providers/{provider_id}/credentials/{credential_id}", gateSession, "provider.credential.revoke", revokeProviderCredential)
 	g.mux.HandleFunc("POST /v1/model-providers/{provider_id}/sessions", routeHandler(g.openProviderSession))
 	g.mux.HandleFunc("GET /v1/model-providers/{provider_id}/sessions/{session_id}/stream", func(w http.ResponseWriter, r *http.Request) {
 		g.sessions.ServeStream(w, r, providerSessions{g})
@@ -247,7 +247,7 @@ func revokeProviderCredential(op *operation) (reply, error) {
 // calls made meanwhile find no open session and end as not_sent.
 func (op *operation) sessionEnded(providerID string, sessions []string, reason string) error {
 	if reason == "session_revoked" {
-		if _, err := op.exec(`UPDATE gateway_workbench_providers SET available_until=LEAST(COALESCE(available_until,$2),$2)
+		if _, err := op.exec(`UPDATE gateway_providers SET available_until=LEAST(COALESCE(available_until,$2),$2)
 			WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM gateway_model_provider_sessions WHERE provider_id=$1 AND closed_at IS NULL)`,
 			providerID, op.now); err != nil {
 			return err
@@ -418,7 +418,7 @@ func (g *Gateway) openProviderSession(r *http.Request) (reply, error) {
 		slices.Sort(models)
 		models = slices.Compact(models)
 		var prior *int64
-		if err := op.row(`SELECT manager_revision FROM gateway_workbench_providers WHERE id=$1`, providerID).Scan(&prior); err != nil {
+		if err := op.row(`SELECT manager_revision FROM gateway_providers WHERE id=$1`, providerID).Scan(&prior); err != nil {
 			return reply{}, err
 		}
 		if prior != nil && body.Revision <= *prior {
@@ -458,7 +458,7 @@ func (g *Gateway) openProviderSession(r *http.Request) (reply, error) {
 			return reply{}, err
 		}
 		var epoch int64
-		if err := op.row(`UPDATE gateway_workbench_providers SET session_epoch=COALESCE(session_epoch,0)+1,last_seen_at=$2,
+		if err := op.row(`UPDATE gateway_providers SET session_epoch=COALESCE(session_epoch,0)+1,last_seen_at=$2,
 			available_until=$3 WHERE id=$1 RETURNING session_epoch`, providerID, op.now, op.now.Add(providerAvailableFor)).Scan(&epoch); err != nil {
 			return reply{}, err
 		}
@@ -643,7 +643,7 @@ func (h providerSessions) Heartbeat(ctx context.Context, ref SessionRef, body js
 			busy_workers=$5,free_slots=$6 WHERE session_id=$1`, s.id, op.now, transport, hb.MaxWorkers, *hb.BusyWorkers, free); err != nil {
 			return err
 		}
-		if _, err := op.exec(`UPDATE gateway_workbench_providers SET last_seen_at=$2,session_transport=$3,available_until=$4,
+		if _, err := op.exec(`UPDATE gateway_providers SET last_seen_at=$2,session_transport=$3,available_until=$4,
 			max_workers=$5,busy_workers=$6 WHERE id=$1`, s.providerID, op.now, transport, op.now.Add(providerAvailableFor),
 			hb.MaxWorkers, *hb.BusyWorkers); err != nil {
 			return err

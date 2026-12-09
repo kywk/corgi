@@ -42,33 +42,33 @@ func primaryRouteAttempt(requestID string) modelRouteAttempt {
 }
 
 type modelReservationOptions struct {
-	providerID      string
+	ref             ProviderModelRef
 	requestHash     []byte
 	requestedOutput int64
 	unbounded       bool
-	nodeAccounting  bool
 	bindingDigest   string
 	routeDeadline   *time.Time
 }
 
 type modelLedgerEntry struct {
-	ProviderID, State, Outcome, Reason, RouteKey string
-	Price                                        *modelPrice
-	ReservedAt                                   time.Time
-	Usage                                        modelmeter.Usage
-	WireHash, DispatchTokenHash                  []byte
-	RouteDeadline                                *time.Time
-	RouteBinding                                 string
-	changed                                      bool
+	ProviderModelRef
+	State, Outcome, Reason, RouteKey string
+	Price                            *modelPrice
+	ReservedAt                       time.Time
+	Usage                            modelmeter.Usage
+	WireHash, DispatchTokenHash      []byte
+	RouteDeadline                    *time.Time
+	RouteBinding                     string
+	changed                          bool
 }
 
 func (op *operation) modelLedger(attemptID string, key modelRouteAttempt) (modelLedgerEntry, error) {
 	var entry modelLedgerEntry
 	var price []byte
-	err := op.row(`SELECT provider_id,state,COALESCE(outcome,''),reason_code,route_key,price_snapshot,reserved_at,input_tokens,output_tokens,
+	err := op.row(`SELECT provider_id,model_id,state,COALESCE(outcome,''),reason_code,route_key,price_snapshot,reserved_at,input_tokens,output_tokens,
 		wire_hash,dispatch_token_hash,route_deadline,route_binding_sha256
 		FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2 AND route_attempt=$3`,
-		attemptID, key.RequestID, key.Sequence).Scan(&entry.ProviderID, &entry.State, &entry.Outcome, &entry.Reason, &entry.RouteKey,
+		attemptID, key.RequestID, key.Sequence).Scan(&entry.ProviderID, &entry.ModelID, &entry.State, &entry.Outcome, &entry.Reason, &entry.RouteKey,
 		&price, &entry.ReservedAt, &entry.Usage.InputTokens, &entry.Usage.OutputTokens, &entry.WireHash, &entry.DispatchTokenHash,
 		&entry.RouteDeadline, &entry.RouteBinding)
 	if err != nil {
@@ -125,8 +125,7 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 			ORDER BY route_attempt DESC LIMIT 1`, a.ID, key.RequestID).Scan(&sequence, &state, &outcome)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			// An old v1 receipt has no dispatch ledger. Its request ID stays taken.
-			return modelLedgerEntry{}, false, nil
+			return modelLedgerEntry{}, false, errState
 		case err != nil:
 			return modelLedgerEntry{}, false, err
 		case sequence != key.Sequence-1 || state != ledgerReleased || outcome != modelNotSent:
@@ -141,26 +140,19 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 			return modelLedgerEntry{}, false, err
 		}
 	}
-	providerID := opts.providerID
-	if providerID == "" {
-		ref, _, err := op.taskProviderModel(t)
-		if err != nil {
-			return modelLedgerEntry{}, false, err
-		}
-		providerID = ref.ProviderID
-	}
 	hard, err := op.hasHardCostBudget(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
-	price, err := op.modelPrice(providerID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey)
+	ref := opts.ref
+	price, err := op.modelPrice(ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
-	if opts.unbounded || a.ModelRoute == routeNodeDirect && (!opts.nodeAccounting || price != nil && opts.bindingDigest != price.BindingDigest) {
+	if opts.unbounded || a.ModelRoute == routeNodeDirect && price != nil && opts.bindingDigest != price.BindingDigest {
 		price = nil
 	}
-	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, providerID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, price, hard)
+	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, price, hard)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
@@ -196,9 +188,9 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,
 		 reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,reason_code,route_deadline,route_binding_sha256)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'reserved','awaiting_dispatch',$17,$18)`,
-		a.ID, key.RequestID, key.Sequence, key.RouteKey, t.WorkspaceID, t.ProjectID, providerID, t.ModelID, a.ModelVersion, a.ModelRoute,
+		a.ID, key.RequestID, key.Sequence, key.RouteKey, t.WorkspaceID, t.ProjectID, ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute,
 		op.now, start, end, currency, snapshot, cost, opts.routeDeadline, routeBinding)
-	entry := modelLedgerEntry{ProviderID: providerID, State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now,
+	entry := modelLedgerEntry{ProviderModelRef: ref, State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now,
 		RouteKey: key.RouteKey, RouteDeadline: opts.routeDeadline, RouteBinding: routeBinding}
 	return entry, err == nil, err
 }
@@ -227,7 +219,7 @@ func (op *operation) startManagedModel(a attemptState, t taskState, key modelRou
 	if err != nil {
 		return entry, "", err
 	}
-	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, entry.ProviderID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, entry.Price, hard)
+	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, entry.ProviderID, entry.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, entry.Price, hard)
 	if err != nil {
 		return entry, "", err
 	}

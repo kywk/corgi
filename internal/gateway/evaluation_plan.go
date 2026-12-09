@@ -74,6 +74,7 @@ type evaluationDefinition struct {
 type evaluationExecution struct {
 	Cases              []evaluationCase
 	Agents             [2]CompanyAgent
+	Providers          [2]string
 	Prices             [2]modelPrice
 	ResourceManifests  [2]*agentresources.Manifest        `json:",omitempty"`
 	ResourcePolicies   *[2]*agentresources.PolicySnapshot `json:",omitempty"`
@@ -197,22 +198,21 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			return plan, errEvaluationRoute
 		}
 		plan.Execution.ResourceManifests[side] = manifest
-		var version int64
-		var providerID, model string
-		err = op.row(`SELECT m.version,m.model_id,p.id
-			FROM gateway_workbench_provider_grants g
-			JOIN gateway_workbench_providers p ON p.id=g.provider_id
-			JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-			WHERE g.workspace_id=$1 AND m.model_id=$2 AND g.enabled AND p.enabled AND m.enabled AND m.present
-				AND 'gateway'=ANY(m.routes) AND p.credential IS NOT NULL
-			ORDER BY p.id LIMIT 1`, project.WorkspaceID, agent.ModelID).Scan(&version, &model, &providerID)
-		if missing(err) == errNotFound {
+		model, err := op.findProviderModel(project.WorkspaceID, agent.ModelID, routeGateway)
+		if err == errPolicy {
 			return plan, errEvaluationRoute
 		}
 		if err != nil {
 			return plan, err
 		}
-		price, err := op.modelPrice(providerID, agent.ModelID, version, routeGateway, primaryModelRoute)
+		var kind string
+		if err := op.row(`SELECT kind FROM gateway_providers WHERE id=$1`, model.providerID).Scan(&kind); err != nil {
+			return plan, err
+		}
+		if kind != providerOpenAI {
+			return plan, errEvaluationRoute
+		}
+		price, err := op.modelPrice(model.providerID, model.modelID, model.version, routeGateway, primaryModelRoute)
 		if err != nil {
 			return plan, err
 		}
@@ -225,7 +225,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			if err != nil {
 				return plan, err
 			}
-			_, inputBound, err := evaluationWire(initial, model, *price)
+			_, inputBound, err := evaluationWire(initial, model.modelID, *price)
 			if err != nil {
 				return plan, err
 			}
@@ -233,7 +233,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			addEvaluationCost(ceiling, price.Currency, perRequest, agent.ModelRequests)
 		}
 		binding := evaluationBinding{
-			evaluationVersion: ref, ModelID: agent.ModelID, ModelVersion: version, PriceVersion: price.Version,
+			evaluationVersion: ref, ModelID: model.modelID, ModelVersion: model.version, PriceVersion: price.Version,
 			Currency: price.Currency, MaxRequests: agent.ModelRequests, Tools: append([]string{}, agent.Tools...),
 		}
 		if side == 0 {
@@ -242,6 +242,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			def.Candidate = binding
 		}
 		plan.Execution.Agents[side], plan.Execution.Prices[side] = *agent, *price
+		plan.Execution.Providers[side] = model.providerID
 	}
 	def.EstimatedCost, def.CostCeiling = evaluationCosts(estimate), evaluationCosts(ceiling)
 	return plan, nil

@@ -541,7 +541,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 		body["route_attempt"] = 1
 		return body
 	}
-	checkFault(t, request(f, 403, path("reserve"), reserve("v1")), errCostRoute.Code)
+	checkFault(t, request(f, 400, path("reserve"), reserve("missing-accounting")), "invalid_request")
 	checkFault(t, request(f, 403, path("reserve"), reserve("wrong-binding"), func(r *http.Request) {
 		r.Header.Set(modelmeter.AccountingHeader, "1")
 		r.Header.Set(modelmeter.BindingHeader, strings.Repeat("b", 64))
@@ -551,7 +551,14 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 	if held.Accounting != 1 || held.Dispatch || held.Limits == nil || held.Limits.OutputTokens != 5 {
 		t.Fatalf("reserve granted early dispatch or omitted the enforced bound: %+v", held)
 	}
-	if _, err := db.Exec(`UPDATE gateway_tasks SET status='cancelling',reason_code='user_cancelled' WHERE id=$1`, task); err != nil {
+	if err := g1.providerTx(context.Background(), func(op *operation) error {
+		state, err := op.task(task)
+		if err != nil {
+			return err
+		}
+		_, err = op.cancel(state.Task)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	startReply := unpack[modelReserveReply](t, request(other, 200, path("start"), start("undispatched"), setHeaders))
@@ -595,7 +602,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := primaryRouteAttempt("old-period")
-	opts := modelReservationOptions{ref: model.ProviderModelRef, requestHash: bytes.Repeat([]byte{0xaa}, 32), nodeAccounting: true, bindingDigest: binding}
+	opts := modelReservationOptions{ref: model.ProviderModelRef, requestHash: bytes.Repeat([]byte{0xaa}, 32), bindingDigest: binding}
 	if _, created, err := op.reserveManagedModel(state, current, key, opts); err != nil || !created {
 		t.Fatalf("reserve before period boundary: %v", err)
 	}

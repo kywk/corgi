@@ -57,14 +57,17 @@ type rudySandboxBudget struct {
 
 func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandboxBinding, string, error) {
 	var b rudySandboxBinding
+	m, err := op.findProviderModel(scope.WorkspaceID, modelID, routeGateway)
+	if errors.Is(err, errPolicy) {
+		return b, "model_unavailable", nil
+	}
+	if err != nil {
+		return b, "", err
+	}
+	b.Provider, b.Name, b.Version = m.providerID, m.modelID, m.version
 	var mode string
-	err := op.row(`SELECT m.version,m.model_id,p.id,p.endpoint,p.credential,p.kind,p.connection_mode,COALESCE(p.manager_revision,0)
-		FROM gateway_workbench_provider_grants g
-		JOIN gateway_workbench_providers p ON p.id=g.provider_id
-		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-		WHERE g.workspace_id=$1 AND g.enabled AND p.enabled AND m.model_id=$2 AND m.enabled AND m.present AND 'gateway'=ANY(m.routes)
-		ORDER BY p.id LIMIT 1`, scope.WorkspaceID, modelID).
-		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
+	err = op.row(`SELECT endpoint,credential,kind,connection_mode,COALESCE(manager_revision,0) FROM gateway_providers WHERE id=$1`,
+		b.Provider).Scan(&b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, "model_unavailable", nil
 	}
@@ -83,14 +86,14 @@ func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandbo
 	if !b.providerOutbound && (b.endpoint == "" || len(b.encrypted) == 0) {
 		return b, "sandbox_model_unsupported", nil
 	}
-	b.price, err = op.modelPrice(b.Provider, modelID, b.Version, routeGateway, primaryModelRoute)
+	b.price, err = op.modelPrice(b.Provider, b.Name, b.Version, routeGateway, primaryModelRoute)
 	if err != nil {
 		return b, "", err
 	}
 	if b.price == nil {
 		return b, "priced_model_required", nil
 	}
-	b.budget, err = op.costPriceUsable(scope.WorkspaceID, scope.ProjectID, b.Provider, modelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
+	b.budget, err = op.costPriceUsable(scope.WorkspaceID, scope.ProjectID, b.Provider, b.Name, b.Version, routeGateway, primaryModelRoute, b.price, true)
 	if err == errCostRoute {
 		return b, "priced_model_required", nil
 	}

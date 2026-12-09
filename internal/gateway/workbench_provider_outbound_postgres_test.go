@@ -133,7 +133,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	if got := s.provider.open(1, 4, 0, "summary-v1"); got.code != 200 {
 		t.Fatalf("open session: %d %s", got.code, got.body)
 	}
-	f.want(200, "PUT", "/admin/workbench/workspaces/pw01-team-a/provider-grants/boreal", testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PUT", "/admin/workspaces/pw01-team-a/provider-grants/boreal", testAdmin, "", map[string]bool{"enabled": true})
 	f.want(200, "PUT", "/admin/projects/pw01-alpha/models/boreal-assist", testAdmin, "", map[string]any{
 		"name": "boreal-assist", "enabled": true, "provider_model": ProviderModelRef{ProviderID: "boreal", ModelID: "summary-v1"}})
 	f.addAgent("pw01-backup", "work", routeGateway, 8)

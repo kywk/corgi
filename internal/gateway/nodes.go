@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
@@ -809,13 +810,13 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 		workerModel = worker.model
 	}
 	// The transaction's scheduling lock keeps these values valid across pages.
-	projects := make(map[string]*schedulingProject)
+	projects := make(map[Scope]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
 			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
-			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
+			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
 			WHERE t.status='queued' AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
@@ -836,8 +837,6 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			return "", 0, err
 		}
 		for _, c := range candidates {
-			var dispatchedModel schedulingModel
-			var hasDispatchModel bool
 			if c.workbench {
 				t, err := op.task(c.id)
 				if err != nil {
@@ -851,29 +850,19 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 					continue
 				}
 				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
-				ref, _, err := op.taskProviderModel(t)
-				if err != nil {
-					return "", 0, err
-				}
-				if ref.ModelID != "" {
-					dispatchedModel, err = op.schedulingDispatchModel(t.WorkspaceID, ref.ProviderID, ref.ModelID)
-					if err != nil {
-						return "", 0, err
-					}
-					hasDispatchModel = true
-				}
 			}
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
-			view := projects[c.projectID]
+			scope := Scope{WorkspaceID: c.workspaceID, ProjectID: c.projectID}
+			view := projects[scope]
 			if view == nil {
 				p, err := op.project(c.workspaceID, c.projectID)
 				if err != nil {
 					return "", 0, err
 				}
 				view = &schedulingProject{project: p}
-				projects[c.projectID] = view
+				projects[scope] = view
 			}
 			if !slices.Contains(view.project.Policy.ResourcePools, node.PoolID) {
 				continue
@@ -885,19 +874,19 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if reason != "" {
 				continue
 			}
-			if hasDispatchModel {
-				reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, dispatchedModel, c.resources)
-			} else {
-				reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, c.resources)
+			model, err := op.claimProviderModel(c.workspaceID, c.id, c.modelID, node.ModelRoute, c.workbench)
+			if errors.Is(err, errPolicy) {
+				continue
 			}
 			if err != nil {
 				return "", 0, err
 			}
+			reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, model, c.resources)
+			if err != nil {
+				return "", 0, err
+			}
 			if reason == "" {
-				if hasDispatchModel {
-					return c.id, dispatchedModel.version, nil
-				}
-				return c.id, view.models[c.modelID].version, nil
+				return c.id, model.version, nil
 			}
 		}
 		if len(candidates) < claimCandidatePageSize {
@@ -919,13 +908,12 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
-	if err := op.requireTaskModel(taskState{
-		Task:              Task{ID: t.ID, WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID},
-		ModelID:           t.ModelID,
-		workbench:         t.workbench,
-		AttemptModelRoute: node.ModelRoute,
-	}, modelVersion); err != nil {
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, node.ModelRoute, t.workbench)
+	if err != nil {
 		return reply{}, err
+	}
+	if model.version != modelVersion {
+		return reply{}, errPolicy
 	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return reply{}, err

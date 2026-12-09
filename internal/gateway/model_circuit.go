@@ -12,12 +12,12 @@ import (
 
 const modelCircuitScope = "workspace_id=$1 AND project_id=$2 AND provider_id=$3 AND model_id=$4 AND model_version=$5 AND model_route=$6 AND route_key=$7 AND node_id=$8"
 
-func modelCircuitArgs(providerID string, a attemptState, t taskState, key modelRouteAttempt) []any {
+func modelCircuitArgs(ref ProviderModelRef, a attemptState, t taskState, key modelRouteAttempt) []any {
 	var nodeID string
 	if a.ModelRoute == routeNodeDirect {
 		nodeID = a.NodeID
 	}
-	return []any{t.WorkspaceID, t.ProjectID, providerID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, nodeID}
+	return []any{t.WorkspaceID, t.ProjectID, ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, nodeID}
 }
 
 func modelProbeID(a attemptState, key modelRouteAttempt) string {
@@ -27,8 +27,8 @@ func modelProbeID(a attemptState, key modelRouteAttempt) string {
 // The dispatch transaction claims the due probe across Gateway instances.
 // If the probe disappears, its deadline plus one cooldown makes it eligible
 // for a new request without redispatching the lost logical request.
-func (op *operation) admitModelProbe(providerID string, a attemptState, t taskState, key modelRouteAttempt, until time.Time) (bool, error) {
-	args := modelCircuitArgs(providerID, a, t, key)
+func (op *operation) admitModelProbe(ref ProviderModelRef, a attemptState, t taskState, key modelRouteAttempt, until time.Time) (bool, error) {
+	args := modelCircuitArgs(ref, a, t, key)
 	var retryAfter time.Time
 	err := op.row("SELECT retry_after FROM gateway_model_circuits WHERE "+modelCircuitScope, args...).Scan(&retryAfter)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -47,14 +47,14 @@ func (op *operation) startRoutedModel(a attemptState, t taskState, key modelRout
 	if err != nil || token == "" || entry.RouteDeadline == nil {
 		return entry, token, err
 	}
-	policy, err := op.attemptFallback(entry.ProviderID, a, t)
+	policy, err := op.attemptFallback(entry.ProviderModelRef, a)
 	if err != nil {
 		return entry, "", err
 	}
 	if policy == nil {
 		return entry, "", errPolicy
 	}
-	admitted, err := op.admitModelProbe(entry.ProviderID, a, t, key, entry.RouteDeadline.Add(policy.cooldown()))
+	admitted, err := op.admitModelProbe(entry.ProviderModelRef, a, t, key, entry.RouteDeadline.Add(policy.cooldown()))
 	if err != nil || admitted {
 		return entry, token, err
 	}
@@ -71,11 +71,11 @@ func (op *operation) reconcileRoutedModel(a attemptState, t taskState, key model
 	if err != nil || entry.RouteDeadline == nil || !entry.changed {
 		return entry, err
 	}
-	args := modelCircuitArgs(entry.ProviderID, a, t, key)
+	args := modelCircuitArgs(entry.ProviderModelRef, a, t, key)
 	probe := modelProbeID(a, key)
 	switch {
 	case observation.Failure == modelmeter.ProviderConnectFailed:
-		policy, err := op.attemptFallback(entry.ProviderID, a, t)
+		policy, err := op.attemptFallback(entry.ProviderModelRef, a)
 		if err != nil || policy == nil {
 			return entry, err
 		}

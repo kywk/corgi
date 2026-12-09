@@ -156,7 +156,7 @@ func stSubmitTask(t *testing.T, g *Gateway, workspaceID, projectID string, consu
 	}
 	snapshot := CompanyAgentSnapshot{
 		AgentID: agentID, Capability: capability, ModelID: modelID, ModelRoute: modelRoute,
-		PolicyVersion: p.PolicyVersion, ModelRequests: requests, Tools: []string{"records.read"}, Pricing: pricing,
+		PolicyVersion: p.PolicyVersion, ModelRequests: requests, Tools: []string{}, Pricing: pricing,
 	}
 	taskID, err := randomID("task-")
 	if err != nil {
@@ -362,6 +362,17 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	eligible("ws-notes", [][2]string{{"atlas", "summary-v1"}})
 	syncProvider("boreal")
 	eligible("ws-notes", frozen.Eligible["before"]["ws-notes"])
+	for provider, rate := range map[string]string{"atlas": "2", "boreal": "3"} {
+		for _, model := range listProviderModels(provider) {
+			if model.ModelID == "summary-v1" {
+				ea5Price(t, f, model, routeGateway, primaryModelRoute, "TWD", "", 1, time.Now().Add(-time.Hour), rate, rate, 5)
+			}
+		}
+	}
+	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 1,
+		AgentPricing{Kind: "free"}, "ambiguous"); err != errPolicy {
+		t.Fatalf("ambiguous model ID returned %v, want errPolicy", err)
+	}
 
 	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"},
 		NodeProject{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, NodeProject{WorkspaceID: "ws-records", ProjectID: "pr-records"})
@@ -412,6 +423,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	grant("ws-notes", "boreal", true)
 	grant(frozen.Revoke.WorkspaceID, frozen.Revoke.ProviderID, false)
 	if _, _, err := g.dispatchModelRoute(r, call, prepared, actor); err != errPolicy {
 		t.Fatalf("stale reservation crossed the dispatch gate: %v", err)
@@ -421,6 +433,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		running.AttemptID, call.RequestID).Scan(&state, &outcome); err != nil || state != ledgerReleased || outcome != modelNotSent {
 		t.Fatalf("revoked hold: %s/%s, %v", state, outcome, err)
 	}
+	grant("ws-notes", "boreal", false)
 	if _, err := stSubmitTask(t, g, "ws-notes", "pr-notes", notesKey, "summary", "work", "summary-v1", routeGateway, 2, AgentPricing{Kind: "free"}, "post-revoke"); err != errPolicy {
 		t.Fatalf("ungranted workspace submission returned %v, want errPolicy", err)
 	}
@@ -429,6 +442,13 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("revocation allowed an additional provider send: %d", source.modelCalls.Load())
 	}
 	f.claim(204, "provider-worker", node, "after-revoke")
+	modelCosts := ea5Costs(t, f, "workspace_id=ws-notes&project_id=pr-notes&source=managed_model")
+	if len(modelCosts.ByPriceVersion) != 2 || modelCosts.ByPriceVersion[0].ProviderID != "atlas" ||
+		modelCosts.ByPriceVersion[1].ProviderID != "boreal" {
+		t.Fatalf("same-name Provider models shared a price aggregate: %+v", modelCosts.ByPriceVersion)
+	}
+	ea5Value(t, modelCosts.ByPriceVersion[0].EstimatedCost, "6")
+	ea5Value(t, modelCosts.ByPriceVersion[1].EstimatedCost, "9")
 	var qStatus, qReason string
 	if err := db.QueryRow(`SELECT status,reason_code FROM gateway_tasks WHERE id=$1`, queued).Scan(&qStatus, &qReason); err != nil ||
 		qStatus != "cancelled" || qReason != "policy_revoked" {
@@ -476,7 +496,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 	var count int
 	if err := op.row(`SELECT count(*) FROM gateway_audit WHERE action='provider.grant.write'
-		AND workspace_id='ws-notes' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 1 {
+		AND workspace_id='ws-notes' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("revocation audit count %d, error %v", count, err)
 	}
 }

@@ -192,14 +192,11 @@ func (op *operation) providerFallbackForPut(providerID, modelID, endpoint string
 	return string(raw), err
 }
 
-func (op *operation) attemptFallback(providerID string, a attemptState, t taskState) (*modelFallback, error) {
-	if providerID == "" {
-		return nil, nil
-	}
+func (op *operation) attemptFallback(ref ProviderModelRef, a attemptState) (*modelFallback, error) {
 	var raw []byte
-	err := op.row(`SELECT `+currentModelFallback+` FROM gateway_workbench_provider_models
-		WHERE provider_id=$1 AND model_id=$2 AND version=$3 AND enabled AND present AND $4=ANY(routes)`,
-		providerID, t.ModelID, a.ModelVersion, a.ModelRoute).Scan(&raw)
+	err := op.row(`SELECT `+currentModelFallback+` FROM gateway_provider_models
+		WHERE provider_id=$1 AND model_id=$2 AND version=$3 AND enabled AND $4=ANY(routes)`,
+		ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && raw == nil {
 		return nil, nil
 	}

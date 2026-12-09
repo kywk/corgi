@@ -166,7 +166,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	modelWire := f.want(200, "PUT", modelPath, testAdmin, "", modelConfig)
 	model := unpack[workbenchProviderModel](t, modelWire)
 	if model.Fallback == nil || len(model.Fallback.Targets) != 1 || model.Fallback.Targets[0].Key != "tw-backup" ||
-		model.Version != 3 || !slices.Equal(model.Routes, []string{routeGateway}) {
+		model.Version != 4 || !slices.Equal(model.Routes, []string{routeGateway}) {
 		t.Fatalf("unexpected fallback metadata: %s (%+v)", modelWire.body, model)
 	}
 	f.want(200, "PUT", "/admin/workspaces/ws-alpha/provider-grants/"+pID, testAdmin, "", map[string]bool{"enabled": true})
@@ -302,7 +302,11 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		_, _ = io.WriteString(w, ea6Completion)
 	}))
 	defer backup.Close()
-	gatewayProvider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	gatewayProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		gatewayCalls.Add(1)
 	}))
 	defer gatewayProvider.Close()
@@ -346,9 +350,13 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.want(200, "POST", "/nodes/"+node+"/register", issued.Token, "", map[string]any{
+	accounting := func(r *http.Request) { r.Header.Set(modelmeter.AccountingHeader, "1") }
+	registered, err := f.exchange("POST", "/nodes/"+node+"/register", issued.Token, "", map[string]any{
 		"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"work"}, "ready_models": models.ReadyModels(),
-	})
+	}, accounting)
+	if err != nil || registered.code != 200 {
+		t.Fatalf("register direct node returned %d: %s (%v)", registered.code, registered.body, err)
+	}
 	client, err := runtime.NewNodeClient(other.base, node, issued.Token, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -366,8 +374,11 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		if submitErr != nil {
 			t.Fatal(submitErr)
 		}
-		a := unpack[map[string]runtime.Assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", issued.Token, "",
-			map[string]string{"request_id": id}))["assignment"]
+		claim, err := f.exchange("POST", "/nodes/"+node+"/claim", issued.Token, "", map[string]string{"request_id": id}, accounting)
+		if err != nil || claim.code != 200 {
+			t.Fatalf("claim direct task returned %d: %s (%v)", claim.code, claim.body, err)
+		}
+		a := unpack[map[string]runtime.Assignment](t, claim)["assignment"]
 		out, err := worker(context.Background(), a)
 		if err == nil && out.Status != runtime.Succeeded {
 			t.Fatalf("unexpected direct result: %+v", out)
@@ -487,15 +498,6 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		t.Fatalf("primary replay returned the later route's outcome: %+v", released)
 	}
 
-	legacy := maps.Clone(logical)
-	legacy["request_id"] = "ea6-v1"
-	v1 := unpack[modelReserveReply](t, f.want(200, "POST", path+"/reserve", issued.Token, "", legacy))
-	if !v1.Dispatch || v1.Accounting != 0 || v1.RouteKey != "" || v1.RouteDeadline != nil {
-		t.Fatalf("v1 node did not receive its original primary-only permit: %+v", v1)
-	}
-	f.want(200, "POST", path+"/settle", issued.Token, "", map[string]any{
-		"lease_version": a.LeaseVersion, "request_id": "ea6-v1", "status": modelUnknown,
-	})
 	if backupCalls.Load() != 1 || disconnects.Load() != 1 || gatewayCalls.Load() != 0 {
 		t.Fatal("control calls caused unexpected provider dispatches")
 	}

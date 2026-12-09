@@ -36,12 +36,12 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, legacyProjectID, modelID string) (workbenchDispatchModel, error) {
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, _ string, modelID string) (workbenchDispatchModel, error) {
 	rows, err := op.rows(`SELECT m.provider_id,m.model_id,m.version,m.routes,`+currentModelFallback+`
-		FROM gateway_workbench_eligible_models e
-		JOIN gateway_workbench_provider_models m USING (provider_id,model_id)
+		FROM gateway_provider_eligible_models e
+		JOIN gateway_provider_models m USING (provider_id,model_id)
 		WHERE e.workspace_id=$1 AND e.model_id=$2 AND (e.available_until IS NULL OR e.available_until>$3)
-		ORDER BY m.provider_id`, scope.WorkspaceID, modelID, op.now)
+		ORDER BY m.provider_id LIMIT 2`, scope.WorkspaceID, modelID, op.now)
 	if err != nil {
 		return workbenchDispatchModel{}, err
 	}

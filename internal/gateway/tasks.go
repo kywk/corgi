@@ -262,8 +262,11 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	if err := p.checkCreation(); err != nil {
 		return err
 	}
+	var model schedulingModel
 	if snapshot.ModelID != "" {
-		if _, err := op.findProviderModel(body.WorkspaceID, snapshot.ModelID, snapshot.ModelRoute); err != nil {
+		var err error
+		model, err = op.findProviderModel(body.WorkspaceID, snapshot.ModelID, snapshot.ModelRoute)
+		if err != nil {
 			return err
 		}
 	}
@@ -281,6 +284,12 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
 	if err != nil {
 		return err
+	}
+	if model.enabled {
+		if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
+			id, model.providerID, model.modelID); err != nil {
+			return err
+		}
 	}
 	if err := op.checkTaskResourcePolicyByID(id); err != nil {
 		return err
@@ -541,7 +550,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 						JOIN gateway_provider_models m ON m.provider_id=g.provider_id
 						LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
 						WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled
-							AND m.model_id=t.model_id AND m.enabled
+							AND m.provider_id=b.provider_id AND m.model_id=b.model_id AND m.enabled
 							AND ('node_direct'=ANY(m.routes) OR ('gateway'=ANY(m.routes) AND m.present
 								AND avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$1)))))
 					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
@@ -586,7 +595,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
 		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
 		LEFT JOIN gateway_workbench_dispatch_attempts da ON da.attempt_id=a.id
-		LEFT JOIN gateway_model_attempt_bindings b ON b.attempt_id=a.id
+		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (

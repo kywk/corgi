@@ -186,7 +186,7 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 			` + taskOriginalAgent + ` AS submitted_agent_id,
 			e.model_id AS billed_model_id,
 			COALESCE(NULLIF(e.provider_id,''), da.provider_id) AS resolved_provider_id,
-			COALESCE(NULLIF(da.provider_model_id,''), CASE WHEN NULLIF(e.provider_id,'') IS NOT NULL THEN NULLIF(e.model_id,'') END) AS resolved_provider_model_id,
+			COALESCE(NULLIF(e.model_id,''), da.provider_model_id) AS resolved_provider_model_id,
 			(da.agent_snapshot->>'agent_revision')::bigint AS effective_agent_revision,
 			(da.agent_snapshot->>'assignment_revision')::bigint AS effective_assignment_revision
 		FROM entries e JOIN scoped_tasks t ON t.id=e.task_id

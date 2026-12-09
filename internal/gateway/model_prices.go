@@ -53,7 +53,7 @@ func (op *operation) modelPrice(providerID, modelID string, version int64, route
 }
 
 func createModelPrice(op *operation) (reply, error) {
-	if err := op.authorizeScope("model.price.write", "", ""); err != nil {
+	if err := op.authorizeScope(workbenchModelPriceWrite, "", ""); err != nil {
 		return reply{}, err
 	}
 	providerID := op.request.PathValue("provider_id")
@@ -104,7 +104,7 @@ func createModelPrice(op *operation) (reply, error) {
 	}
 	var current, routeEnabled bool
 	var fallback []byte
-	err := op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_workbench_provider_models
+	err := op.row(`SELECT version=$3,$4=ANY(routes),`+currentModelFallback+` FROM gateway_provider_models
 		WHERE provider_id=$1 AND model_id=$2`,
 		providerID, model, body.ModelVersion, body.Route).Scan(&current, &routeEnabled, &fallback)
 	if err != nil {
@@ -257,7 +257,8 @@ func (op *operation) costPriceUsable(workspaceID, projectID, providerID, modelID
 		AND model_route=$4 AND route_key=$5 AND reason_code IN ('usage_out_of_bounds','usage_invalid'))
 		OR ($4='gateway' AND $5='primary' AND EXISTS (SELECT 1 FROM gateway_rudy_sandbox_runs r
 			JOIN gateway_rudy_sandbox_calls c ON c.run_id=r.id WHERE r.workspace_id=$6 AND r.project_id=$7
-			AND r.model_id=$2 AND r.model_version=$3 AND c.reason_code IN ('usage_out_of_bounds','usage_invalid')))`,
+			AND r.definition #>> '{model,provider_id}'=$1 AND r.model_id=$2 AND r.model_version=$3
+			AND c.reason_code IN ('usage_out_of_bounds','usage_invalid')))`,
 		providerID, modelID, version, route, routeKey, workspaceID, projectID).Scan(&violation)
 	if err == nil && violation {
 		return b, errCostRoute
@@ -266,10 +267,13 @@ func (op *operation) costPriceUsable(workspaceID, projectID, providerID, modelID
 }
 
 func (op *operation) costRouteEligible(workspaceID, projectID, providerID, modelID string, version int64, node Node, hard bool) (bool, error) {
+	if node.ModelRoute == routeNodeDirect && !node.modelAccounting {
+		return false, nil
+	}
 	if !hard {
 		return true, nil
 	}
-	if node.ModelRoute == routeExternal || node.ModelRoute == routeNodeDirect && !node.modelAccounting {
+	if node.ModelRoute == routeExternal {
 		return false, nil
 	}
 	if modelID == "" {

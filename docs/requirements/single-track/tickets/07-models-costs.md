@@ -8,11 +8,11 @@
 
 **另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 2 項。
 
-**Status:** todo
+**Status:** done
 
-- [ ] 刪除 Project 層級 v1 模型登錄（`/v1/admin/projects/{p}/models...`、`gateway_models` 的舊語意）、`legacyProviderModelAllowed`、`requireLegacyProviderModel`、`modelLegacyWait`。
-- [ ] Provider 路由改為 `/v1/admin/providers/...`，新增 `PUT /v1/admin/providers/{provider_id}/models/{model_id}/prices`；`model_prices.go` 改以 Provider 模型為鍵。
-- [ ] `costs.go` 刪除 `legacy_model` 來源與對應表 JOIN；成本依 Workspace、Project、Key 譜系、Agent、期間查詢。
-- [ ] Workspace Provider 授權與 `/v1/admin/workspaces/{ws}/models` 改到新路徑。
-- [ ] 同一 Project 的成本、帳本、統計對帳測試；不同幣別分列。
-- [ ] 基線 schema 的「模型與成本」分區定稿。
+- [x] 刪除 Project 層級 v1 模型登錄（`/v1/admin/projects/{p}/models...`、`gateway_models` 的舊語意）、`legacyProviderModelAllowed`、`requireLegacyProviderModel`、`modelLegacyWait`。
+- [x] Provider 路由改為 `/v1/admin/providers/...`，新增 `PUT /v1/admin/providers/{provider_id}/models/{model_id}/prices`；`model_prices.go` 改以 Provider 模型為鍵。
+- [x] `costs.go` 刪除 `legacy_model` 來源與對應表 JOIN；成本依 Workspace、Project、Key 譜系、Agent、期間查詢。
+- [x] Workspace Provider 授權與 `/v1/admin/workspaces/{ws}/models` 改到新路徑。
+- [x] 同一 Project 的成本、帳本、統計對帳測試；不同幣別分列。
+- [x] 基線 schema 的「模型與成本」分區定稿。

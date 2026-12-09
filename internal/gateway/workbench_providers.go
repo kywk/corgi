@@ -333,8 +333,8 @@ func putWorkbenchProviderModel(op *operation) (reply, error) {
 			version++
 		}
 		m, err = scanWorkbenchProviderModel(op.row(`UPDATE gateway_provider_models
-			SET enabled=$3,version=$6,routes=$4,fallback=$5,
-				fallback_version=CASE WHEN $5::jsonb IS NULL THEN 0 ELSE $6 END
+			SET enabled=$3,version=$6::bigint,routes=$4,fallback=$5,
+				fallback_version=CASE WHEN $5::jsonb IS NULL THEN 0::bigint ELSE $6::bigint END
 			WHERE provider_id=$1 AND model_id=$2 RETURNING `+workbenchProviderModelFields,
 			id, modelID, *body.Enabled, pq.Array(routes), fallback, version))
 	} else {
