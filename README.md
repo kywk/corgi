@@ -6,14 +6,14 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 
 - Gateway 管理與節點整合：[HTTP v1 契約](contracts/http-v1.md) · [OpenAPI 3.1](contracts/openapi-v1.json)
 - 跨服務互通：[A2A 任務](contracts/a2a.md) · [MCP 工具](contracts/mcp.md)
-- 公司 Agent 上線與回復：[消費端切換指南](docs/company-agent-cutover.md)
+- Schema 與遷移：只由 Flyway 管理，見 [AGENTS.md](AGENTS.md#資料庫-schemaflyway) 與 `db/migrations/`
 
 ## 原始碼導覽
 
 | 目錄或檔案 | 內容 |
 | --- | --- |
 | `gateway.go` | 宿主內嵌用的公開 Go API |
-| `internal/gateway/` | Gateway HTTP 路由、排程、資料存取、套件測試及 `migrations/` SQL 遷移 |
+| `internal/gateway/` | Gateway HTTP 路由、排程、資料存取、與套件測試；不含 DDL，schema 在 `db/migrations/` |
 | `cmd/` | 可執行程式入口：`gateway`、`node`、`worker-mcp` |
 | `runtime/` | 節點、Manager、Worker 與 MCP 用戶端共用的 Go 套件 |
 | `ui/` | 管理前台、Starter 與共用設計元件 |
@@ -25,9 +25,9 @@ Corgi 是可獨立部署或內嵌的 Agent Gateway。平台管理者在公司 Ag
 
 ## 消費端快速入門
 
-先由平台管理者建立 `notes-summary`、分配給目標 Project 的 `qa` Workspace，並為該 Workspace 核發 Project key。受管 Agent 另需完成 Project 模型設定及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-workspace-分配)
+先由平台管理者建立 Workspace 與 Project，建立 `notes-summary` 並發布到該 Project，再為 Project 核發 Project key。受管 Agent 另需完成 Provider 模型授權及節點報到。[目錄與分配範例](contracts/http-v1.md#公司-agent-目錄與-project-agent)
 
-在宿主後端設定 `CORGI_PROJECT_KEY` 與已驗證的原使用者 `CORGI_USER_ID`。從探索回應的 `agents[].id` 取得送件用的 `agent_id`。
+在宿主後端設定 `CORGI_PROJECT_KEY` 與已驗證的原使用者 `CORGI_USER_ID`。從探索回應的 `targets[]` 取得送件用的目標。
 
 ```sh
 CORGI_URL='http://127.0.0.1:8080'
@@ -36,9 +36,9 @@ corgi_api() {
     -H "X-Gateway-User-ID: $CORGI_USER_ID" "$@"
 }
 
-corgi_api "$CORGI_URL/v1/agents?workspace_id=qa"
+corgi_api "$CORGI_URL/v1/targets"
 corgi_api "$CORGI_URL/v1/tasks" -H 'Content-Type: application/json' \
-  --data '{"workspace_id":"qa","agent_id":"notes-summary","input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}'
+  --data '{"target":{"type":"agent","id":"notes-summary"},"input":{"text":"請摘要這則筆記。"},"idempotency_key":"notes-1"}'
 ```
 
 從 `202 Accepted` 回應取得 `task_id`，代入下列指令。送件回應若遺失，以同一使用者和原內容重送即可取回原 `task_id`。每筆新工作使用新的 `idempotency_key`。平台可以在維持同一 Agent ID 的情況下更換模型或節點。
@@ -51,7 +51,7 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 
 ## 啟動獨立服務
 
-準備 Go 1.23 與一個專用 PostgreSQL 資料庫。Gateway 在啟動時套用遷移，連線帳號須能在其 schema 建立資料表。
+準備 Go 1.23 與一個專用 PostgreSQL 資料庫。先以 `scripts/flyway.sh migrate` 建立 schema（連線設定見 `db/flyway.toml`）；Gateway 不執行 DDL，啟動時只檢查 Flyway 版本與預期一致。
 
 | 環境變數 | 用途 |
 | --- | --- |
@@ -66,15 +66,15 @@ corgi_api "$CORGI_URL/v1/tasks/TASK_ID"
 
 安裝時可用 `openssl rand -hex 32` 產生管理憑證，並用 `openssl rand -base64 32` 產生加密金鑰。重啟使用原資料庫與加密金鑰。更換管理憑證會使舊的管理 session 失效。
 
-以管理 API 建立 Project、綁定 Workspace、套用政策、分配公司 Agent，再核發消費端及節點各自的憑證。節點報到後可領取能力、模型及資源池均符合的任務。`gateway` 路由的模型設定包含指定的 Chat Completions URL、供應商模型名與憑證。管理 API 回傳憑證設定狀態。
+以管理 API 建立 Workspace 與 Project、套用政策、授權 Provider 並分配公司 Agent，再核發消費端 Key 及節點各自的憑證。節點報到後可領取能力、模型及資源池均符合的任務。`gateway` 路由的模型設定包含指定的 Chat Completions URL、供應商模型名與憑證。管理 API 回傳憑證設定狀態。
 
 ## 自治宿主
 
-宿主使用 `gateway.Open(ctx, gateway.Config{...})` 開啟資料庫與遷移，將 `app.Handler()` 掛到 `/v1/`，並於關閉時呼叫 `app.Close()`。宿主可透過 `gateway.IdentityProvider` 傳入驗證後的身分。內嵌範例透過平台管理身分完成本地初始化，再以 Workspace 的 Project key 與原使用者送件並查詢。[自治範例](examples/embedded/README.md)
+宿主使用 `gateway.Open(ctx, gateway.Config{...})` 開啟資料庫（schema 須已由 Flyway 建立），將 `app.Handler()` 掛到 `/v1/`，並於關閉時呼叫 `app.Close()`。宿主可透過 `gateway.IdentityProvider` 傳入驗證後的身分。內嵌範例透過平台管理身分完成本地初始化，再以 Workspace 的 Project key 與原使用者送件並查詢。[自治範例](examples/embedded/README.md)
 
 ## 驗證
 
-提供 `GATEWAY_TEST_DATABASE_URL` 後執行 `go test -race ./...`。測試會在 PostgreSQL 建立與清理各自的測試 schema，透過 HTTP 驗證 Project 隔離、最新授權、節點對帳、配額結算及跨實例最後一席的競爭。
+提供 `GATEWAY_TEST_DATABASE_URL`（專用測試資料庫）後執行 `go test -race -p 1 ./...`。測試資料庫由 Flyway 建立的範本複製並於結束後清理，透過 HTTP 驗證 Project 隔離、最新授權、節點對帳、配額結算及跨實例最後一席的競爭。
 
 Bloodhound、Charlotte 與 LADDI 的合成租戶驗收可用 `./integration/run.sh PT` 重播。 [合成配置、驗收與站點交接](docs/guides/product-tenant-acceptance.md)
 
@@ -82,7 +82,7 @@ Rudy 的模型排錯、首個 Gateway 接入與首版 Skill 試跑可用 `./inte
 
 ## 同源管理台與節點
 
-在 `ui/` 執行 `npm ci` 與 `npm run build`，再從 Gateway 專案根目錄以 `GATEWAY_ADMIN_DIR=ui/admin/dist go run ./cmd/gateway` 啟動。開啟 Gateway 監聽網址即可登入管理台。正式部署可將建置好的前台目錄與 Go 執行檔一併搬移，啟動時指定該目錄。建立 Project 及節點後，依[獨立節點設定](runtime/README.md)啟動節點。若由宿主完全自主管理，可直接執行[自治範例](examples/embedded/README.md)。
+在 `ui/` 執行 `npm ci` 與 `npm run build`，再從 Gateway 專案根目錄以 `GATEWAY_ADMIN_DIR=ui/admin/dist go run ./cmd/gateway` 啟動。開啟 Gateway 監聽網址即可登入管理台。正式部署可將建置好的前台目錄與 Go 執行檔一併搬移，啟動時指定該目錄。建立 Workspace、Project 及節點後，依[獨立節點設定](runtime/README.md)啟動節點。若由宿主完全自主管理，可直接執行[自治範例](examples/embedded/README.md)。
 
 ## 選擇執行方式
 

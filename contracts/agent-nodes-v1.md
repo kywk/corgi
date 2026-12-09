@@ -13,7 +13,7 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 | `manager` 或 `worker` | `self_managed` | `none` | 沿用既有 `self_managed` 節點行為，領取未指定受管模型的任務。 |
 | `worker` | `self_managed` | `external` | 領取未指定受管模型的任務。互動 Agent 使用自己的模型，Gateway 無法逐次計量。 |
 
-superadmin為公司 Agent 指定 `model_route`。`gateway` 和 `node_direct` 另需模型 ID 與正整數 `model_requests`，`none` 和 `external` 採空模型 ID 與零額度。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由superadmin在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent) · [受管模型備援](http-v1.md#受管模型備援)
+superadmin為公司 Agent 指定 `model_route`。路由有 `gateway`、`node_direct` 與 `external`，三者都必填 `provider_id` 與 `model_id`：`gateway` 和 `node_direct` 另需正整數 `model_requests`；`external` 的 `provider_id` 指向外部 MCP AI Manager Provider、`model_id` 為其宣告的模型，`model_requests` 為 `0`，領件以 `worker_model` 識別。外部 Worker Pool 只宣告模型名稱，同一 Project 兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位（已知限制）。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由superadmin在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent) · [受管模型備援](http-v1.md#受管模型備援)
 
 ## Gateway 配置與報到
 
@@ -25,7 +25,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 - `POST /v1/nodes/{node_id}/register` 對 `node_direct` 與 `external` 要求提供 `kind` 和 `model_route`。若提供這兩欄，必須符合核發身分。`node_direct` 以 `ready_models` 回報各 Project 的就緒 model ID 陣列，每項含 `workspace_id`、`project_id`。session 心跳可更新同一欄，省略則沿用，空陣列清空。Project 必須在節點的 `projects` 內。註冊時省略 `ready_models` 等同空陣列。`node_direct` 與 `external` 只接受省略或空的 `ready_model_ids`，`external` 也只接受省略或空的 `ready_models`。報到不傳 provider 設定或憑證。
 - 管理端模型回應以 `routes` 表示路由，省略即為 `["gateway"]`。從 `GET /v1/admin/nodes` 可查節點的 `model_route` 與 `ready_model_ids`，直連節點另帶 `ready_models`，節點另帶 `projects`。節點透過 `register` 回應的 `agent.model_route` 確認路由。公司 Agent 的工作 Assignment 帶有快照中的 `model_route`，取消指示使用精簡格式。
 
-以下為直連 `assistant` 的配置。管理者先建立 `notes-project` 與 `qa` Workspace，允許 `notes.summarize` 能力、`assistant` 模型與 `local` 資源池。建立 `notes-summary` 公司 Agent 時指定 `model_id: "assistant"`、`model_route: "node_direct"` 和 `model_requests: 2`，再將它分配給 `qa`。節點報到後，消費端以 `agent_id: "notes-summary"` 送件。符合派工條件時 `/claim` 回 `200`，`assignment` 含 `model_route: "node_direct"`。[Agent 建立與分配](http-v1.md#公司-agent-目錄與-project-agent)
+以下為直連 `assistant` 的配置。管理者先建立 Workspace `ws-notes` 與 Project `pr-notes`，建立 Provider `notes-provider` 並授權給 `ws-notes`，再允許 `notes.summarize` 能力、`assistant` 模型與 `local` 資源池。建立 `notes-summary` 公司 Agent 時指定 `provider_id: "notes-provider"`、`model_id: "assistant"`、`model_route: "node_direct"` 和 `model_requests: 2`，再將它分配給 `pr-notes`。節點報到後，消費端以 `agent_id: "notes-summary"` 送件。符合派工條件時 `/claim` 回 `200`，`assignment` 含 `model_route: "node_direct"`。[Agent 建立與分配](http-v1.md#公司-agent-目錄與-project-agent)
 
 `POST /v1/admin/nodes`
 
@@ -33,7 +33,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 {"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"projects":[{"workspace_id":"ws-notes","project_id":"pr-notes"}]}
 ```
 
-`PUT /v1/admin/projects/notes-project/models/assistant`
+`PUT /v1/admin/providers/notes-provider/models/assistant`
 
 ```json
 {"name":"Assistant","enabled":true,"routes":["node_direct"]}
@@ -42,7 +42,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 `POST /v1/nodes/notes-local-worker/register`
 
 ```json
-{"kind":"worker","model_route":"node_direct","capabilities":["notes.summarize"],"ready_models":[{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}]}
+{"kind":"worker","model_route":"node_direct","capabilities":["notes.summarize"],"ready_models":[{"workspace_id":"ws-notes","project_id":"pr-notes","model_ids":["assistant"]}]}
 ```
 
 不支援的欄位組合回 `400 invalid_request`，報到身分或路由與核發值不符回 `409 invalid_state`。其他 node ID 的有效 token 回 `404 not_found`。

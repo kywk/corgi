@@ -16,7 +16,6 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 - Gateway 與其他 Go 程式不執行 DDL，也不內嵌遷移；Gateway 只檢查 Flyway 版本與預期一致。
 - 不寫資料轉換或回填遷移；需要重建時清空資料庫後重跑 `migrate`。`flyway clean` 只能在本地或測試資料庫執行。
 - 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。
-- 單軌重建（`feature/single-track`）合併回 `develop` 前，`V1__baseline.sql` 依[分工任務](docs/requirements/single-track/delegation.md)的分區修改；合併後依上列規則。
 
 ## 本地部署
 
@@ -29,7 +28,7 @@ Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/fl
 | 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
 | 對接端點、憑證、角色或排程 | [HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
-| 單軌重建、移除舊軌、Flyway 基線 | [單軌重建規格](docs/requirements/single-track/spec.md)、[開工說明](docs/requirements/single-track/kickoff.md)、[ticket](docs/requirements/single-track/tickets/README.md) |
+| 單軌重建的決策、驗收結果與已知限制 | [單軌重建交接](docs/handoff/single-track.md)、[驗收紀錄](docs/requirements/single-track/acceptance.md) |
 | 修改節點連線、session、WebSocket／長輪詢、Manager／Worker 常駐服務或推論供應服務 | [對外常駐連線規格](docs/requirements/outbound-sessions/spec.md)、[介面設計](docs/requirements/outbound-sessions/interfaces.md)、[開工說明](docs/requirements/outbound-sessions/kickoff.md) |
 | 修改消費端 Key 的歸屬、核發審核、輪替、暫停、離職交接、複核、外洩通報、Key 層級成本或流量、事件出口 | [消費端治理規格](docs/requirements/consumer-governance/spec.md)、[介面設計](docs/requirements/consumer-governance/interfaces.md)、[開工說明](docs/requirements/consumer-governance/kickoff.md) |
 | 拆工、選擇可並行任務或回報進度 | [實作計畫](docs/requirements/project-workbench/plan.md)、[分工任務](docs/requirements/project-workbench/tasks.md)。先確認相依契約及檔案所有權，再依領域分工。 |

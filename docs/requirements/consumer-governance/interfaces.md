@@ -4,7 +4,7 @@
 
 ## 共通規則
 
-- 所有變更都是 v1 的**新增**。既有欄位、路徑與錯誤碼的語意不變，例外只有「可見範圍」與「強制欄位」兩項，見[相容性](#相容性)。
+- 範圍為 Workspace ⊃ Project，Key 掛在 Project 之下；路徑為 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}/…`，下文省略前綴。
 - 管理路徑皆以 `/v1/admin` 開頭，沿用既有錯誤形狀、作用域判定（角色不足回 403，超出範圍回 404）與稽核欄位。
 - 時間一律 UTC RFC 3339。天數設定為正整數。
 - 簽發的原始憑證僅供認證、核發與輪替時一次性回傳，以及外洩通報的當次比對。事件訂閱的簽章金鑰僅在建立或輪替時一次性回傳。稽核、事件與日誌均排除這些原值。
@@ -21,19 +21,15 @@
 
 CG01 凍結更正了憑證傳輸的共通敘述，使其與核發、輪替、外洩通報及訂閱的必要欄位一致。正式形狀與可攜的驗證規則見 [HTTP v1](../../../contracts/http-v1.md#消費端治理的身分與錯誤)及[消費端事件 v1](../../../contracts/consumer-events-v1.md)。
 
-## 資料與遷移
+## 資料
 
-下表依批次說明遷移內容。實際號碼改由 PM 在派工時依合併順序分配（記於驗收紀錄的遷移分配表），一張 ticket 一支遷移，可能把下表一列拆成多支；045 起算。
+Schema 由 Flyway 的 `db/migrations/V1__baseline.sql` 定義，此處只列治理相關的資料。
 
-| 遷移 | 批次 | 內容 |
-| --- | --- | --- |
-| 045 | G1 | `gateway_keys`：`lineage_id`（既有 Key 回填為自身 `id`）、`supersedes_key_id`、`revoke_after`（輪替重疊期結束時間）。`gateway_tasks` 與外部資源租約：`key_lineage_id`（既有資料為 `NULL`）。`gateway_projects`：`legacy_visibility_until`。把有效且 `expires_at IS NULL` 的 Key 設為 `now() + 設定天數`。 |
-| 046 | G2 | `gateway_keys`：`environment`（`prod`／`non_prod`，既有資料 `NULL` 表示未指定）、`owner_actor_id`、`owning_team`、`description`、`suspended_at`、`suspended_reason`、`handover_state`、`handover_due_at`、`token_format`。`gateway_projects`：`status`（預設 `active`）、`status_reason`、`status_changed_at`。新表 `gateway_key_requests`、`gateway_governance_settings`。 |
-| 047 | G2 | `gateway_event_outbox`、`gateway_event_subscriptions`、`gateway_event_deliveries`。 |
-| 048 | G2 | `gateway_key_reviews`（譜系、到期時間、確認者、確認時間、結果）。 |
-| 049 | G3 | `gateway_keys`：`rate_limit_rps`、`max_concurrency`。成本帳本與任務費用：`key_id`、`key_lineage_id`。新表 `gateway_key_cost_alerts`（譜系、幣別、週期、`warning_micros`、本週期已發送狀態）。 |
-
-所有遷移可重跑，且舊版 Gateway 在同一資料庫上仍可運作：新欄位皆可為空或有預設值，舊版忽略新欄位。
+| 批次 | 內容 |
+| --- | --- |
+| G1 | `gateway_keys`：`lineage_id`、`supersedes_key_id`、`revoke_after`（輪替重疊期結束時間）。`gateway_tasks` 與外部資源租約：`key_lineage_id`。 |
+| G2 | `gateway_keys`：`environment`（`prod`／`non_prod`）、`owner_actor_id`、`owning_team`、`description`、`suspended_at`、`suspended_reason`、`handover_state`、`handover_due_at`。`gateway_projects`：`status`（`active`／`suspended`／`archived`）、`status_reason`、`status_changed_at`。表 `gateway_key_requests`、`gateway_governance_settings`、`gateway_event_outbox`、`gateway_event_subscriptions`、`gateway_event_deliveries`、`gateway_key_reviews`（譜系、到期時間、確認者、確認時間、結果）。 |
+| G3 | `gateway_keys`：`rate_limit_rps`、`max_concurrency`。成本帳本與任務費用：`key_id`、`key_lineage_id`。表 `gateway_key_cost_alerts`（譜系、幣別、週期、`warning_micros`、本週期已發送狀態）。 |
 
 ## Key 物件
 
@@ -53,14 +49,12 @@ v1 Key 新增欄位，皆出現在列表與單筆回應：
   "suspended_reason": null,
   "handover_state": "none",
   "rate_limit_rps": 0,
-  "max_concurrency": 0,
-  "metadata_complete": true
+  "max_concurrency": 0
 }
 ```
 
 - `status`：`active`、`suspended`、`expired`、`revoked`，依欄位推導。判斷順序：撤銷、過期、暫停、有效。
 - `handover_state`：`none`、`pending`、`suspended_pending`。
-- `metadata_complete`：負責人、所屬團隊與環境皆有值。
 - `rate_limit_rps`、`max_concurrency`：`0` 表示不限。
 
 ## 認證行為
@@ -73,24 +67,17 @@ v1 Key 新增欄位，皆出現在列表與單筆回應：
 | Project `archived` | 所有 Key 已撤銷，回 401 `unauthenticated` |
 | 超過 Key 每秒請求數 | 429 `rate_limited`，`Retry-After` 為整數秒 |
 
-## 可見範圍（CG-01、CG-02）
+## 可見範圍（CG-01）
 
 消費端讀取任務、結果參照、續行、取消、外部資源租約時，條件為：
 
 ```
 task.project_id = actor.project_id
 AND task.user_id = actor.user_id
-AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
-     OR project.legacy_visibility_until > now())
+AND task.key_lineage_id = actor.key_lineage_id
 ```
 
-- 宿主內嵌身分沒有譜系，略過第三個條件。
-- 透過過渡旗標的跨譜系讀取，寫入稽核，原因碼 `legacy_visibility`。
-- 建立任務的冪等範圍由 Project 改為「Project ∧ 譜系」，避免不同應用的冪等鍵互相命中。過渡旗標開啟時維持 Project 範圍。
-
-| 方法與路徑 | Body | 回應 | 權限 |
-| --- | --- | --- | --- |
-| PUT `/projects/{project_id}/legacy-visibility` | `{"until":"…"}`，最多 180 天；`{"until":null}` 關閉 | 200 Project | 平台管理者 |
+- 建立任務的冪等範圍為「Project ∧ 譜系」，避免不同應用的冪等鍵互相命中。
 
 ## 輪替與期限（CG-03–CG-05）
 
@@ -99,7 +86,6 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 - 新 Key 繼承 `lineage_id`、範圍、環境、負責人、所屬團隊、說明與流量設定；`supersedes_key_id` 指向舊 Key。
 - 舊 Key 設 `revoke_after = now + overlap_days`。背景工作到期時撤銷舊 Key，原因碼 `rotation_completed`，發出 `key.rotation_completed`。
 - 對已有後繼者的舊 Key 再輪替回 409 `invalid_state`，避免譜系分岔。
-- `metadata_complete:false` 的 Key 輪替回 409 `metadata_required`（G2 起生效）。
 
 過期、暫停讓執行中任務照常完成；撤銷（手動、輪替完成、外洩、封存、交接逾期）在背景工作中取消執行中任務，原因碼 `policy_revoked`。G1 以契約測試鎖定此語意，不改變現行程式行為。
 
@@ -109,7 +95,7 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 
 - `environment:"prod"` 回 403 `approval_required`，須改用申請單。
 - `environment:"non_prod"` 的 `expires_at` 不得超過 30 天，省略時為 30 天。
-- 缺少任一中繼資料：強制日期前成功，回應帶 `Deprecation: true` 與 `Warning: 299 - "metadata_required"`；強制日期後回 400 `invalid_request`。`project_admin` 角色的 Key 同樣適用。
+- `name`、`environment`、`owner_actor_id`、`owning_team` 必填，缺少任一回 400 `invalid_request`。
 
 | 方法與路徑 | Body | 回應 | 權限 |
 | --- | --- | --- | --- |
@@ -163,7 +149,7 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 
 - 也接受節點 token 前綴的格式，但本規格只處理 Project Key；其他前綴回 `matched:false`。
 - 稽核保存 token 的雜湊前 8 碼、來源與結果，不保存原始 token。
-- 新格式：`gw_project_` + base64url(32 bytes) + `_` + base62(CRC32(body))，長度固定。`token_format` 記錄 `v1` 或 `v2`；雜湊與比對方式不變。
+- Token 格式：`gw_project_` + base64url(32 bytes) + `_` + base62(CRC32(body))，長度固定；檢查碼不符者視為未知。
 - 提供檢查碼驗證的正規表示式與範例給 secret scanning 規則使用，放在契約附錄。
 
 ## 成本與流量（CG-16–CG-18）
@@ -223,26 +209,16 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 | --- | --- |
 | `non_prod_max_days` | 30 |
 | `rotation_overlap_default_days`、`rotation_overlap_max_days` | 14、90 |
-| `legacy_expiry_backfill_days` | 90 |
 | `request_ttl_days` | 7 |
 | `handover_suspend_days`、`handover_revoke_days` | 14、30 |
 | `review_prod_days`、`review_non_prod_days`、`review_grace_days` | 90、180、14 |
 | `idle_prod_notify_days`、`idle_prod_suspend_days` | 90、120 |
 | `idle_non_prod_notify_days`、`idle_non_prod_suspend_days` | 30、45 |
-| `metadata_required_from` | `null`（未啟用） |
 
 ## 指標（CG-22）
 
 新增 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{project,reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。暫停 Key 數按 Project 與暫停原因碼彙總。不得使用 `key_id` 或 `lineage_id` 作為標籤。
 
-## 相容性
+## 錯誤碼與排隊原因
 
-| 變更 | 影響 | 處理 |
-| --- | --- | --- |
-| 可見範圍加上譜系 | 同 Project 不同 Key 之間，相同使用者的新任務不再互相可見；冪等範圍縮小到譜系 | G1 上線即生效。需要舊行為的 Project 由平台管理者開啟過渡旗標，最長 180 天。遷移前任務不受影響。 |
-| 中繼資料必填 | v1 建立 Key 未帶新欄位時，在強制日期後回 400 | 強制日期前以 `Deprecation` 標頭警示；日期由平台公告並寫入治理設定。 |
-| `prod` Key 必須申請 | 直接核發 `prod` Key 回 403 | 只影響帶 `environment:"prod"` 的新請求；未帶環境的請求在強制日期前照舊。 |
-| 新錯誤碼與排隊原因 | `credential_suspended`、`project_suspended`、`rate_limited`、`approval_required`、`self_approval_forbidden`、`metadata_required`、`key_concurrency_exhausted` | 純新增。客戶端應把未知錯誤碼視同同狀態碼的通用錯誤。 |
-| 舊 Key 補期限 | 原本永久有效的 Key 在 90 天後失效 | 部署前通知 credential custodian；G2 起排程發出 `key.expiring`；交接指南列出輪替步驟。 |
-
-升級順序：先讓所有 Gateway 實例升到能讀新欄位的版本，再開啟會寫入新狀態的功能（暫停、申請單、流量限制）。退回時新欄位保留，舊版忽略；已暫停的 Key 在舊版上會恢復可用，退回前須評估。
+治理新增的錯誤碼與原因：`credential_suspended`、`project_suspended`、`rate_limited`、`approval_required`、`self_approval_forbidden`、`key_concurrency_exhausted`。客戶端應把未知錯誤碼視同同狀態碼的通用錯誤。直接核發 `prod` Key 回 403 `approval_required`，須改走申請單。

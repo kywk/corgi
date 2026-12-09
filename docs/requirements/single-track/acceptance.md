@@ -129,23 +129,38 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 | 允許命中 | 原因 |
 | --- | --- |
-| `runtime/mcp_http.go` 的 MCP 協定版本常數 | 外部 MCP 伺服器互通（規格 D9） |
-| 已完成需求目錄中的歷史紀錄 | 歷史文件，不描述現行行為 |
+| `runtime/mcp_http.go`、`cmd/worker-mcp/domain_mcp.go`、`stdio.go`、MCP 相關測試的 `legacy` 識別字 | MCP 協定版本協商（規格 D9），指舊版協定修訂，非本產品相容層 |
+| `internal/modelmeter/chat.go`、`internal/gateway/key_idle.go` 註解、測試內的 `legacy` 變數或字串 | 中性命名（例如 Chat Completions 舊參數 `max_tokens`、通知「不回補」），非相容行為 |
+| `a2a_postgres_test.go`（`/workbench/targets` 回 404）、`single-track.test.tsx`、`enterprise_costs_postgres_test.go`（`legacy_model` 被拒）、`contracts/openapi_test.go`（禁用字首與 `x-corgi-planned` 斷言） | 斷言舊形式不存在的測試 |
+| `docs/requirements/{admin-workbench,agent-resource-policy,outbound-sessions}` 的驗收與證據紀錄、`docs/tracking/` | 歷史紀錄，不描述現行行為 |
+| `examples/stem-demo/site/vendor/markdown-it.min.js` | 第三方壓縮檔 |
+
+### 檢查結果（16，2026-12-10）
+
+- `internal/gateway/migrations` 不存在；`db/migrations` 只有 `V1__baseline.sql`。
+- 上列 `rg` 的命中全部落在允許清單內；活文件（`README.md`、`contracts/`、`deploy/`、`docs/guides/`、`docs/handoff/`、`docs/architecture/`、需求 spec／interfaces）無命中。
+- 同步另查舊路徑 `/v1/admin/projects`、`/v1/admin/workbench`、`/v1/agents`：活文件、測試資料（`internal/gateway/testdata`）與範例已無引用。`ui/scripts/*.py` 的 `#projects/.../agents?workspace_id=` 是管理台前端網址片段，非 API 路徑，交驗收 worker 隨 smoke 一併確認。
+
+### 已知限制（契約與驗收皆註明）
+
+- 外部 Worker Pool 只宣告模型名稱：同一 Project 兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。合併後另開票讓宣告帶 `provider_id`（已寫入 `contracts/agent-nodes-v1.md`）。
+- 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`；Group 換 Agent 需執行端回報。
+- GA12、GA13 以 SQL 調整 API 核發 Key 的建立時間（測試限制；產品不提供時間注入）。
 
 ## 驗收案例
 
 | 編號 | 案例 | 對應需求 | 結果 |
 | --- | --- | --- | --- |
-| ST-A1 | 空資料庫 `scripts/flyway.sh migrate`、`validate` 成功；版本不符時 Gateway 拒絕啟動 | ST-10 | |
-| ST-A2 | 只用 API：建 Workspace → 建 Project → 授權 Provider → 分配與發布 Agent → 發 Key → `/v1/tasks` 送件 → 查成本與稽核 | ST-01、ST-02、ST-04、ST-06 | |
-| ST-A3 | 同 Workspace 兩個 Project、跨 Workspace 的 Key 與管理操作皆 404 | ST-02、ST-05 | |
-| ST-A4 | OpenAPI `paths` 與註冊路由嚴格一致；舊字首不存在 | ST-03 | |
-| ST-A5 | `/v1/tasks` 與 A2A 任務互相可見；跨 Project 404 | ST-04 | |
-| ST-A6 | 消費端治理整合案例以新範圍通過（事件、雙實例流量、暫停、申請單、外洩） | ST-09 | |
-| ST-A7 | 節點回報 v1 清單被拒；WebSocket 被拒時長輪詢可運作 | ST-07、ST-08 | |
-| ST-A8 | 管理台建置、單元測試、smoke、390px、鍵盤 | ST-11 | |
-| ST-A9 | `go test -race -p 1 ./...` 全部通過 | 全部 | |
-| ST-A10 | 殘留檢查只剩允許命中 | ST-12 | |
+| ST-A1 | 空資料庫 `scripts/flyway.sh migrate`、`validate` 成功；版本不符時 Gateway 拒絕啟動 | ST-10 | 通過（T16：另建空庫遷移至 v1、`validate` 成功後刪除；`TestOpenChecksFlywayVersion` 通過） |
+| ST-A2 | 只用 API：建 Workspace → 建 Project → 授權 Provider → 分配與發布 Agent → 發 Key → `/v1/tasks` 送件 → 查成本與稽核 | ST-01、ST-02、ST-04、ST-06 | 通過（T16：`run.sh all` 的 `TestWorkbench` 通過） |
+| ST-A3 | 同 Workspace 兩個 Project、跨 Workspace 的 Key 與管理操作皆 404 | ST-02、ST-05 | 通過（T16：`TestPostgresProjectBoundary` 聚焦通過；`internal/gateway` 全過） |
+| ST-A4 | OpenAPI `paths` 與註冊路由嚴格一致；舊字首不存在 | ST-03 | 通過（T16：`TestOpenAPIV1MatchesRoutes` 嚴格比對通過） |
+| ST-A5 | `/v1/tasks` 與 A2A 任務互相可見；跨 Project 404 | ST-04 | 通過（T16：`run.sh all` 的 `TestA2`＋7 拒絕子案例通過） |
+| ST-A6 | 消費端治理整合案例以新範圍通過（事件、雙實例流量、暫停、申請單、外洩） | ST-09 | 通過（T16：`run.sh all` 的 GA5／GA8／GA9／GA10／GA11／GA12／GA13／GA14／GA15／GA16 事件與非瀏覽器部分全過；14 瀏覽器子案例略過，缺管理台目錄與瀏覽器環境變數） |
+| ST-A7 | 節點回報 v1 清單被拒；WebSocket 被拒時長輪詢可運作 | ST-07、ST-08 | 通過（T16：`TestPostgresNodeSessionOpenAndRejections`、`TestPostgresNodeSessionTransportReplaced`、`TestPostgresEA6NodeDirectFallback` 聚焦通過） |
+| ST-A8 | 管理台建置、單元測試、smoke、390px、鍵盤 | ST-11 | 尚待環境驗證（T16：建置通過、單元 30／30 通過、隔離 Gateway 可正常提供管理台；`smoke.py` 因缺 playwright 模組、`ui/.venv` 與 Chromium／Chrome 而無法啟動瀏覽器。靜態確認：Key 清單無「中繼資料未指定」、輪替按鈕僅依鎖定停用、中繼資料編輯環境為唯讀） |
+| ST-A9 | `go test -race -p 1 ./...` 全部通過 | 全部 | 通過（PM 於 `08545da` 重跑 `go test -race -count=1 -p 1 ./...` 13 套件全過；`integration` 整包含 `-race` 另重跑 4 次皆過。T16 測試 worker 曾兩次觀察到 `integration/TestManagerPools` 第二次領件回空池（`manager_pools_test.go:63`），無法重現，列為偶發失敗另行追蹤） |
+| ST-A10 | 殘留檢查只剩允許命中 | ST-12 | 通過（T16：重跑驗收指令，98 命中皆屬允許類別，活文件無命中） |
 
 ## 批次結果
 
@@ -156,3 +171,5 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | W2 | 03、04、10、13（第一階段） | 各自合併後 `go build`／`go vet` 通過 | 10 拆出 10b |
 | W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；完整測試 114 失敗（W1 為 174），派 W3-fix | Gemini 額度用盡，改由 Codex 接手 |
 | W4 | 09、11、12 | 各自合併後 `go build`／`go vet` 通過；Rudy 9 項資源測試因測試節點仍送 v1 能力宣告而失敗，併入 W3-fix | 使用者指示：進行中的 sub-agent 完成後暫停派工 |
+| T16 完整驗收 | `382caa1`（文件與契約對齊；本輪未改程式） | `go test -race -count=1 -p 1 ./...`：14 個含測試套件中 13 通過，唯一失敗 `integration/TestManagerPools`（兩次重現）；`integration/run.sh all`：14 通過、1 失敗（同案）、14 瀏覽器子案例略過；管理台建置通過、單元 30／30 通過，smoke 瀏覽器尚待環境驗證 | ST-A9 未通過（失敗交 PM 判定）；ST-A8 瀏覽器部分尚待環境驗證；其餘依上表 |
+| T16 PM 重跑 | `08545da` | `go test -race -count=1 -p 1 ./...` 13 套件全部通過；`TestManagerPools` 單獨、整包、含／不含 `-race` 共 6 次皆通過 | ST-A9 改判通過；偶發失敗另行追蹤 |

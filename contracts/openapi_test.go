@@ -89,11 +89,8 @@ func TestOpenAPIV1Document(t *testing.T) {
 	}
 }
 
-// TestOpenAPIV1MatchesRoutes 比對 OpenAPI paths 與 Gateway 註冊的路由。
-// 契約先行：Gateway 尚在依本契約改寫，路由比對由 ticket 16 恢復為嚴格模式
-// （移除下方的 t.Skip 即可）。
+// TestOpenAPIV1MatchesRoutes 嚴格比對 OpenAPI paths 與 Gateway 註冊的路由。
 func TestOpenAPIV1MatchesRoutes(t *testing.T) {
-	t.Skip("契約先行：Gateway 路由尚未依單軌契約改寫，由 ticket 16 恢復嚴格比對")
 	operations, _ := openAPIOperations(t)
 	routes := registeredV1Routes(t)
 	for route := range operations {
@@ -121,24 +118,111 @@ func registeredV1Routes(t *testing.T) map[string]string {
 		t.Fatal("could not find gateway source files")
 	}
 
+	// 路由常以區域 const 前綴串接（"PUT "+project+"/status"），先收集套件層與函式層的字串常數。
+	globals := make(map[string]string)
+	for _, file := range gateway.Files {
+		for _, decl := range file.Decls {
+			if gen, ok := decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
+				collectStringConsts(t, gen, globals, globals)
+			}
+		}
+	}
 	routes := make(map[string]string)
 	for _, file := range gateway.Files {
-		ast.Inspect(file, func(node ast.Node) bool {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			scope := make(map[string]string)
+			ast.Inspect(fn.Body, func(node ast.Node) bool {
+				if stmt, ok := node.(*ast.DeclStmt); ok {
+					if gen, ok := stmt.Decl.(*ast.GenDecl); ok && gen.Tok == token.CONST {
+						collectStringConsts(t, gen, scope, globals)
+					}
+				}
+				return true
+			})
+			collectRoutes(t, fn.Body, scope, globals, routes)
+		}
+	}
+	if len(routes) == 0 {
+		t.Fatal("could not find any registered v1 routes")
+	}
+	return routes
+}
+
+// collectStringConsts 把 const 區塊中可求值為字串的常數寫入 into；into 可與 globals 相同。
+func collectStringConsts(t *testing.T, gen *ast.GenDecl, into, globals map[string]string) {
+	t.Helper()
+	for _, spec := range gen.Specs {
+		value, ok := spec.(*ast.ValueSpec)
+		if !ok || len(value.Names) != len(value.Values) {
+			continue
+		}
+		for i, name := range value.Names {
+			if text, ok := constString(t, value.Values[i], into, globals); ok {
+				into[name.Name] = text
+			}
+		}
+	}
+}
+
+// constString 求值字串字面值、已知常數與 + 串接；其餘回傳 false。
+func constString(t *testing.T, expr ast.Expr, scope, globals map[string]string) (string, bool) {
+	t.Helper()
+	switch value := expr.(type) {
+	case *ast.BasicLit:
+		if value.Kind != token.STRING {
+			return "", false
+		}
+		text, err := strconv.Unquote(value.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text, true
+	case *ast.Ident:
+		if text, ok := scope[value.Name]; ok {
+			return text, true
+		}
+		text, ok := globals[value.Name]
+		return text, ok
+	case *ast.ParenExpr:
+		return constString(t, value.X, scope, globals)
+	case *ast.BinaryExpr:
+		if value.Op != token.ADD {
+			return "", false
+		}
+		left, ok := constString(t, value.X, scope, globals)
+		if !ok {
+			return "", false
+		}
+		right, ok := constString(t, value.Y, scope, globals)
+		return left + right, ok
+	}
+	return "", false
+}
+
+func collectRoutes(t *testing.T, body ast.Node, scope, globals map[string]string, routes map[string]string) {
+	t.Helper()
+	{
+		ast.Inspect(body, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok || len(call.Args) == 0 {
 				return true
 			}
 			selector, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok || (selector.Sel.Name != "route" && selector.Sel.Name != "HandleFunc" && selector.Sel.Name != "Handle" && selector.Sel.Name != "agentResourceRoute") {
+			if !ok {
 				return true
 			}
-			literal, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING {
+			switch selector.Sel.Name {
+			case "route", "HandleFunc", "Handle", "agentResourceRoute", "isolatedEvaluationRoute":
+			default:
 				return true
 			}
-			pattern, err := strconv.Unquote(literal.Value)
-			if err != nil {
-				t.Fatal(err)
+			pattern, ok := constString(t, call.Args[0], scope, globals)
+			if !ok {
+				return true
 			}
 			if _, path, ok := strings.Cut(pattern, " "); ok && strings.HasPrefix(path, "/v1/") {
 				var role string
@@ -155,8 +239,4 @@ func registeredV1Routes(t *testing.T) map[string]string {
 			return true
 		})
 	}
-	if len(routes) == 0 {
-		t.Fatal("could not find any registered v1 routes")
-	}
-	return routes
 }

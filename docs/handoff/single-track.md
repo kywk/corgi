@@ -1,73 +1,53 @@
 # 單軌重建交接
 
-## 現況（2026-12-09）
+## 現況（2026-12-10）
 
-- 整合分支 `feature/single-track`，以 `develop` 的 `97832e1` 為基準，領先約 95 個提交，尚未合併回 `develop`，也沒有 push。主工作樹以外沒有其他 worktree，也沒有其他 ticket 分支。
-- 已合併：01–12、10b、13 第一階段，以及修正票 W3-fix（共用測試 fixture 收斂）。
-- Schema 只剩 `db/migrations/V1__baseline.sql`，由 Flyway 管理，映像為 `flyway/flyway:13.13.0`。Gateway 不再自行遷移，只在啟動時檢查版本。
-- 依使用者指示，**暫停派工**：各 sub-agent 額度不足，進行中的工作已全部收尾，沒有在執行的 worker。
+- 單軌重建已完成並合併回 `develop`，整合分支與 ticket 分支都已刪除，沒有 push。
+- 平台只剩 Workspace ⊃ Project 一種範圍模型。legacy 模式、舊版基線、升級重播、退回演練與轉移工具都已刪除。
+- Schema 只有 `db/migrations/V1__baseline.sql`，由 Flyway 管理。**合併回 `develop` 後 V1 凍結**，之後的 schema 變更只新增 `V2__…` 起的版本檔（見 `AGENTS.md`）。
+- 已完成的 ticket：01–16、03b、06b、10b、10c，狀態以各 ticket 檔案為準。
 
 ## 驗證結果
 
-在 `164ada4` 以 `go test -count=1 -p 1 ./...` 全 repo 跑完，使用隔離 PostgreSQL。
-
-| 套件 | 結果 |
+| 項目 | 結果 |
 | --- | --- |
-| `contracts`、`integration`、`runtime`、`cmd/gateway`、`cmd/node`、`examples/*`（4 個）、`osctl`、`a2aparams` | 通過 |
-| `internal/gateway` | 2 項失敗：`TestPostgresEA6NodeDirectFallback`、`TestPostgresManagedMCPTool` |
-| `cmd/worker-mcp` | 1 項失敗：`TestLiveGatewayNodeSessions` |
+| 空資料庫 `scripts/flyway.sh migrate`／`validate` | 通過，只套用 V1 |
+| `go test -race -count=1 -p 1 ./...` | 13 套件全部通過 |
+| `TestOpenAPIV1MatchesRoutes` 嚴格比對 | 通過 |
+| 管理台 build、30 項單元測試 | 通過 |
+| `integration/run.sh all` | 端到端與消費端治理案例通過，瀏覽器子案例略過 |
+| 殘留檢查 | 只剩允許命中 |
 
-- 失敗數變化：W1 174 → W3 114 → W4 3。
-- 這 3 項都是節點 session 的產品回歸，已開 ticket 10c。
-- 略過的測試是瀏覽器與部署環境案例，屬於尚待環境驗證。
-- `TestOpenAPIV1MatchesRoutes` 依計畫暫時跳過，由 16 恢復嚴格比對。
+失敗數變化：W1 174 → W3 114 → W4 3 → W5–W7 0。ST-A1～ST-A10 的逐項結果見[驗收紀錄](../requirements/single-track/acceptance.md)。
 
-## 進度
+## 尚待環境驗證
 
-| Ticket | 狀態 |
+- **ST-A8 管理台瀏覽器**：`ui/scripts/smoke.py`、390px 與鍵盤檢查需要 Playwright 與 Chromium。13 第二階段已在具瀏覽器的環境通過，之後 Key 頁移除 `metadata_complete`（`382caa1`），這部分尚未以瀏覽器重驗。
+- integration、Gateway、Rudy 的瀏覽器子案例。
+- Compose 啟動獨立服務的全流程、網路故障注入、長時間負載。
+- 企業身分登入、正式節點、事件接收服務、真實模型與外部 Worker 的部署環境流程。
+
+## 已知限制與後續票
+
+| 項目 | 說明 |
 | --- | --- |
-| 01–09、10b、11、12 | done |
-| 10 | done（剩餘的回歸歸 10c） |
-| 13 | done（第二階段 `92925cc`） |
-| 03b 共用範圍過濾統一套用 Project 層撤銷 | done（`2a2b7ca`） |
-| 10c 節點 session 回歸 | done（`c5da566`） |
-| 14 examples | done（`63f2e16`） |
-| 15 integration | done（`22cac91`） |
-| 06b 消費端調度支援全部模型路由 | done（`caf1e98`） |
-| 16 文件與完整驗收 | in-progress（`feature/single-track-t16`） |
-
-## 下一步（恢復派工後）
-
-1. ~~先派 03b 與 10c~~：已於 W5 合併（`c5da566`、`2a2b7ca`），全 repo 測試 0 失敗。
-2. 同時派 13 第二階段、14、15。這三張與上面兩張的寫入範圍不重疊，可以並行。
-3. 01–15、03b、10c 全部完成後派 16：
-   - 文件清理、契約對齊清單、恢復 OpenAPI 嚴格比對、殘留檢查。
-   - 完整驗收，合併回 `develop`，清理分支。
-   - 合併回 `develop` 後，`V1__baseline.sql` 就凍結。
-
-各 ticket 的跨票後續項目已逐條記在[驗收紀錄](../requirements/single-track/acceptance.md)的裁決表，「落實 ticket」欄標明負責的 ticket。給 16 的契約對齊項目最多，16 開工前先篩出標記 16 的列。
+| 外部同名模型席位 | 外部 Worker Pool 只宣告模型名稱。同一 Project 有兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。使用者裁決記為已知限制，後續開票讓宣告帶 `provider_id`（新增 schema 走 V2+）。 |
+| 直連未送出自動回報 | 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`，Group 換 Agent 需要執行端回報。 |
+| `TestManagerPools` 偶發失敗 | T16 測試 worker 兩次觀察到第二次領件回空池（`integration/manager_pools_test.go:63`）。PM 在含與不含 `-race`、單獨與整包的情況下重跑 6 次皆通過，無法重現，待追蹤。 |
+| GA12、GA13 測試時間 | 以 SQL 調整 API 核發 Key 的建立時間；Gateway 不提供跨元件時間注入入口。 |
 
 ## 派工慣例（本輪實測）
 
-- **工具分派**：
-  - 開發：Codex `gpt-6.2-sol` max。
-  - 測試：OpenCode `opencode-go/muse-spark-1.3-contributor#xhigh`。
-  - 備援：`agy -p` Gemini 4 Hydrogen、Claude Sonnet 5.5。
-  - 啟動指令見[開工說明](../requirements/single-track/kickoff.md)。
-  - 本輪 Claude、Gemini、OpenCode Go 先後碰到額度上限；恢復前先確認使用者指定的工具。
-- **純測試不必派 agent**：用 `hc run --bg` 直接跑 `go test`，再由 PM 整理失敗清單。這樣可以省下 agent 額度。
-- **合併順序與共用介面**：worker 互相改到對方檔案時，以後合併者解衝突為原則。ticket 合併後，PM 要通知仍在進行的 worker 執行 `git merge feature/single-track`。
-- **共用測試 fixture**：多張 ticket 並行時，共用的測試輔助函式容易沒人負責，導致合併後大量失敗。下一輪有並行 ticket 時，指定一人負責共用 fixture。
-- **互動式工具**：互動式 `agy`、`claude` 進入新資料夾時會跳出信任確認，PM 不代為按下；改用 `agy -p`，或 Claude 不加 `--add-dir`。
+- **工具分派**：開發用 Codex `gpt-6.2-sol`（本輪 xhigh），測試用 OpenCode `opencode-go/muse-spark-1.3-contributor#xhigh`，備援用 Claude Sonnet 5.5、`agy -p` Gemini 4 Hydrogen。啟動指令見[開工說明](../requirements/single-track/kickoff.md)。開工前先確認使用者指定的工具與額度。
+- **開發與測試分開**：開發 worker 只做必要驗證；完整驗收交給測試 worker，失敗時只記錄不修正，再由 PM 判定退回對象。
+- **純測試不必派 agent**：每波結束由 PM 直接跑 `go test -count=1 -p 1 ./...`。
+- **合併後通知**：ticket 合併後，通知仍在進行的 worker 執行 `git merge feature/single-track`。並行時指定一人負責共用測試 fixture。
+- **`pm-report.md`**：根目錄有一個已追蹤的同名檔。worker 整份覆寫、不提交，PM 讀完後還原。
+- **等待 worker**：`hc wait` 一次只能等一個終端，而且可能在 worker 仍在工作時返回；改用輪詢 `hc get` 的狀態。
+- **互動式工具**：資料夾信任確認不代為按下。Claude worker 不加 `--add-dir`，並以 Edit／Write 修改檔案（macOS 的 `sed -i` 會失敗）。
 
 ## 環境
 
-- 隔離測試資料庫在 OrbStack 容器 `corgi-st-testdb`（`127.0.0.1:55432`，資料庫 `corgi_test`，具 CREATEDB 權限）。連線字串見[開工說明](../requirements/single-track/kickoff.md)的任務範本。
-- 測試範本資料庫 `corgi_tpl_<hash>` 會留在容器裡；遷移檔內容變更後會產生新的範本，舊範本可以手動刪除。
+- 隔離測試資料庫在 OrbStack 容器 `corgi-st-testdb`（`127.0.0.1:55432`，資料庫 `corgi_test`，具 CREATEDB 權限）。測試範本資料庫 `corgi_tpl_<hash>` 會留在容器裡，可手動刪除。
+- `local/` 的本地環境資料庫需要清空再以 Flyway 重建；實機操作前依 `local/AGENTS.md` 確認。
 - 不暫停 Dropbox 同步。
-
-## 風險
-
-- **A4 驗收 fixture**：10c 回報 A4 建立 Agent 時仍用舊欄位與路徑，由 15 在 integration 範圍內修正並執行。
-- **管理台**：13 第二階段未完成，管理台尚未對接真實 API。`ui/scripts` 等瀏覽器腳本仍有舊路徑。
-- **本地環境**：`local/` 的本地環境資料庫需要清空，再以 Flyway 重建；實機操作前依 `local/AGENTS.md` 確認。

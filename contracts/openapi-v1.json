@@ -6516,7 +6516,7 @@
           "$ref": "#/components/parameters/ModelId"
         }
       ],
-      "post": {
+      "put": {
         "tags": [
           "Project 管理"
         ],
@@ -28126,7 +28126,6 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "workspace_id",
           "workflow_id",
           "workflow_version",
           "parent_agent_id",
@@ -28138,9 +28137,6 @@
           "idempotency_key"
         ],
         "properties": {
-          "workspace_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
           "workflow_id": {
             "$ref": "#/components/schemas/Identifier"
           },

@@ -1,6 +1,6 @@
-# 企業 Gateway E4 維運與本機演練
+# 企業 Gateway E4 維運
 
-使用 E0 的[容量基線](../docs/guides/enterprise-capacity-baseline.md)比對單／雙實例。E4 演練重用同一套送件與對帳工具，加入雙版本切換、監控檢查與隔離還原。[企業版驗收條件](../docs/requirements/enterprise-agent-gateway/spec.md#驗收條件)
+涵蓋監控、告警與正式上線前的簽認項目。[企業版驗收條件](../docs/requirements/enterprise-agent-gateway/spec.md#驗收條件)
 
 ## 監控與告警
 
@@ -37,32 +37,13 @@ scrape_configs:
 
 ```sh
 promtool check rules deploy/enterprise-e4-alerts.example.yml
-promtool test rules integration/baseline/alerts.test.yml
+promtool test rules integration/monitoring/alerts.test.yml
 ```
 
-## 本機雙實例升級與隔離還原
-
-從儲存庫根目錄執行。需有 `ecbd571` 的本機 Git 物件、Docker Engine、支援 build additional contexts 與 `up --wait` 的 Docker Compose。指定新報告目錄。快速演練參數如下，參數省略時沿用 E0 負載。
-
-```sh
-reports=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
-./integration/baseline/run.sh ea4 "$reports/rehearsal" \
-  -duration 20s -large-rate 12 -small-rate 2 -workers 2 \
-  -work-time 150ms -drain-timeout 25s
-```
-
-1. 建置兩台運行 `ecbd571` 的 Gateway、目前工作樹的候選版與使用同一舊提交的節點 runtime。舊節點與本輪的合成 Worker 共用資源池處理大小 Project 任務。先寫入一筆已完成且已結算的受管模型任務。
-2. 持續送件時從 runner 的路由移除第二台入口，待這台的在途 HTTP 請求結束後，以同一服務位置換上候選版。第一台持續處理流量。候選版健康且通過監控讀取後加回。兩台以原 Project key 查閱舊版與候選版各自完成的歷史，核對大 Project 積壓時小 Project 仍有領件。對同一租約跨兩台重送完成並對帳。
-3. 清空負載後，用 `pg_dump` 保留合成資料。送出一筆備份後檢查點並記下模擬故障時間，停止來源容器。將備份在另一個內部網路用 `pg_restore` 還原到新 PostgreSQL cluster 與 volume。
-4. 使用與備份對應的合成加密金鑰開啟還原後的 Gateway。經 HTTP 讀取兩筆已結算歷史，再執行新的受管模型請求，由內部合成 provider 驗證解密取得的憑證。驗證備份後檢查點未出現在還原庫。所有資源、備份暫存檔與本次映像隨流程清理。
-
-查閱 `upgrade.json` 的來源／候選 SHA、`workload`、`upgrade.http` 各階段 p95、`upgrade.mixed_small_claims_while_large_queued`、`upgrade.export_backlog_events`、`probe_settlement_verified` 與 `issues`。積壓驗證使用隔離測試庫中一筆限域 checkpoint。命令失敗時查 `upgrade.log` 及 stderr。`restore.json` 記錄最後一筆可復原的合成檢查點與模擬故障時間差（RPO），以及從模擬故障到歷史與模型驗證完成的時間（RTO）。時間包含受控停止及還原環境啟動。保存報告和實際指令，以同規格主機及 Docker 資源重跑。
-
-## 正式演練待簽認
+## 正式上線待簽認
 
 | 項目 | 簽認內容 |
 | --- | --- |
 | 容量與告警 | 平台與 SRE 確認負載、服務目標、樣本視窗、各項門檻及通知對象。 |
-| 雙版本升級 | 以待上線版本核對遷移向後相容。舊實例退出後，再另案移除舊欄位。先摘除單台入口，等待在途 HTTP 完成。驗證仍在運作的 Worker 可由剩餘實例續租、領件與結算。 |
 | 備份與還原 | 資安、平台與 SRE 簽認備份、對應加密金鑰與實測 RPO／RTO。核對可復原的歷史、模型及帳務。 |
-| 站點主機 | 由獲授權的操作者安排變更時段、入口調整、分批升級及復原步驟。 |
+| 站點主機 | 由獲授權的操作者安排變更時段與入口調整。 |
