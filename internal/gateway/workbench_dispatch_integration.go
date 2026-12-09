@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"database/sql"
-	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -36,18 +34,26 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
-	if err := op.requireProviderModel(scope, ref); err != nil {
-		return workbenchDispatchModel{}, err
-	}
-	var version int64
-	err := op.row(`SELECT m.version
-		FROM gateway_provider_models m
-		WHERE m.provider_id=$1 AND m.model_id=$2
-			AND m.routes=ARRAY['gateway']::text[] AND m.fallback IS NULL`,
-		ref.ProviderID, ref.ModelID).Scan(&version)
-	if errors.Is(err, sql.ErrNoRows) {
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
+	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if !ref.valid() {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: version}, err
+	switch snapshot.ModelRoute {
+	case routeGateway, routeNodeDirect:
+		if snapshot.ModelRequests < 1 {
+			return workbenchDispatchModel{}, errPolicy
+		}
+	case routeExternal:
+		if snapshot.ModelRequests != 0 {
+			return workbenchDispatchModel{}, errPolicy
+		}
+	default:
+		return workbenchDispatchModel{}, errPolicy
+	}
+	model, err := op.readyProviderModel(scope.WorkspaceID, ref, snapshot.ModelRoute)
+	if err != nil {
+		return workbenchDispatchModel{}, err
+	}
+	return workbenchDispatchModel{ProviderID: model.providerID, ModelID: model.modelID, Version: model.version}, nil
 }

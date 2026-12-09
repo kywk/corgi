@@ -110,6 +110,14 @@ func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 	}
 }
 
+// The host model remains in the snapshot. Only managed routes request model calls.
+func (s CompanyAgentSnapshot) managedModelID() string {
+	if s.ModelRoute == routeExternal {
+		return ""
+	}
+	return s.ModelID
+}
+
 func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/targets", gateConsumer, "", listTargets)
 	g.route("POST /v1/tasks", gateConsumer, "task.create", createTask)
@@ -160,20 +168,8 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 	if !ref.valid() {
 		return errPolicy
 	}
-	modelID := ref.ModelID
-	if snapshot.ModelRoute == routeExternal {
-		if err := op.requireProviderModel(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, ref); err != nil {
-			return err
-		}
-		modelID = ""
-	} else {
-		model, err := op.schedulingProviderModel(p.WorkspaceID, ref)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && !model.readyOn(snapshot.ModelRoute) {
-			return errPolicy
-		}
-		if err != nil {
-			return err
-		}
+	if _, err := op.readyProviderModel(p.WorkspaceID, ref, snapshot.ModelRoute); err != nil {
+		return err
 	}
 	storedSnapshot, err := json.Marshal(snapshot)
 	if err != nil {
@@ -184,7 +180,7 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,$19)`,
 		id, p.ID, p.WorkspaceID, op.actor.UserID, keyID, snapshot.Capability, pq.Array(snapshot.Tools),
-		modelID, snapshot.ModelRequests, []byte(input), p.Background, p.PolicyVersion,
+		snapshot.managedModelID(), snapshot.ModelRequests, []byte(input), p.Background, p.PolicyVersion,
 		idempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot, op.actor.keyLineageID)
 	if err != nil {
 		return err
@@ -422,7 +418,7 @@ func (op *operation) expire() error {
 			WHEN w.status<>'active' OR p.status='archived' OR k.revoked_at IS NOT NULL
 				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
-					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+					OR NOT (p.policy->'model_ids' ? COALESCE(t.agent_snapshot->>'model_id',NULLIF(t.model_id,'')))
 					OR (d.task_id IS NULL AND t.model_id<>'' AND NOT EXISTS (
 						SELECT 1 FROM gateway_provider_grants g
 						JOIN gateway_providers pr ON pr.id=g.provider_id
@@ -447,16 +443,17 @@ func (op *operation) expire() error {
 				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
-				OR (t.model_id<>'' AND (n.model_route<>a.model_route OR NOT EXISTS (
+				OR ((t.model_id<>'' OR (d.task_id IS NOT NULL AND a.model_route='external')) AND (n.model_route<>a.model_route OR NOT EXISTS (
 					SELECT 1 FROM gateway_provider_grants g
 					JOIN gateway_providers pr ON pr.id=g.provider_id
 					JOIN gateway_provider_models m ON m.provider_id=g.provider_id
 					LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
 					WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled AND m.enabled
-						AND m.version=a.model_version AND a.model_route=ANY(m.routes)
+						AND m.version=a.model_version
 						AND m.provider_id=COALESCE(da.provider_id,b.provider_id)
 						AND m.model_id=COALESCE(da.provider_model_id,b.model_id)
-						AND (a.model_route<>'gateway'
+						AND (CASE WHEN a.model_route='external' THEN pr.kind='mcp_manager' ELSE a.model_route=ANY(m.routes) END)
+						AND (a.model_route='node_direct'
 							OR (m.present AND avail.provider_id IS NOT NULL
 								AND (avail.available_until IS NULL OR avail.available_until>$1))))))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'

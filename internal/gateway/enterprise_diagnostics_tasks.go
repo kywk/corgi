@@ -142,6 +142,11 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 		result.reason = reason
 		return result, err
 	}
+	if t.workbench && t.ModelRoute == routeExternal && !model.readyOn(routeExternal) {
+		result.reason = reasonModelNotReady
+		result.readiness = &diagnosticReadiness{ReasonCode: "model_not_configured"}
+		return result, nil
+	}
 	if err := v.loadSchedulingNodes(op); err != nil {
 		return result, err
 	}

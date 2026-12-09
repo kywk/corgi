@@ -37,7 +37,7 @@ type workbenchDispatchSource interface {
 	catalog(*operation, Scope) (int64, []workbenchTargetRoute, error)
 	// Resolve the latest publication with zero values, or the admitted revision and time of an existing task.
 	resolve(*operation, Scope, WorkbenchTaskTarget, string, int64, time.Time) (WorkbenchAttemptConfiguration, error)
-	binding(*operation, Scope, ProviderModelRef) (workbenchDispatchModel, error)
+	binding(*operation, Scope, CompanyAgentSnapshot) (workbenchDispatchModel, error)
 }
 
 var (
@@ -296,12 +296,10 @@ func (op *operation) resolveWorkbenchCandidate(scope Scope, target WorkbenchTask
 	if err != nil {
 		return workbenchCandidate{}, err
 	}
-	snapshot := config.Snapshot
-	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
-	if snapshot.AgentID != agentID || snapshot.ModelRoute != routeGateway || !ref.valid() || snapshot.ModelRequests < 1 {
+	if config.Snapshot.AgentID != agentID {
 		return workbenchCandidate{}, errPolicy
 	}
-	model, err := source.binding(op, scope, ref)
+	model, err := source.binding(op, scope, config.Snapshot)
 	return workbenchCandidate{WorkbenchAttemptConfiguration: config, Model: model}, err
 }
 

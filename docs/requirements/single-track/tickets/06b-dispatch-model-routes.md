@@ -6,9 +6,10 @@
 
 **Blocked by:** 無（06、07、10c 已合併）
 
-**Status:** todo
+**Status:** done
 
-- [ ] 調度依 Agent 快照的 `model_route` 選路：`gateway` 與 `node_direct` 使用 Provider 模型設定的出口及備援，`external` 交由宿主持有模型（MCP AI Manager Provider）。
-- [ ] 發布預檢與送件使用同一套可用性判定：預檢通過的目標可以送件；不可送件的目標在預檢就被拒絕。
-- [ ] 三種路由與含備援的綁定各至少一個 PostgreSQL 端對端測例（送件 → 領件或代理 → 結算／成本記錄），另含跨 Project 拒絕。
-- [ ] 契約若與實作確有差異，寫入回報交 16 對齊，不自行修改 `contracts/`。
+- [x] 調度依 Agent 快照的 `model_route` 選路：`gateway` 與 `node_direct` 使用 Provider 模型設定的出口及備援，`external` 交由宿主持有模型（MCP AI Manager Provider）。
+- [x] 發布預檢與送件使用同一套可用性判定：預檢通過的目標可以送件；不可送件的目標在預檢就被拒絕。
+- [x] 三種路由與含備援的綁定各至少一個 PostgreSQL 端對端測例（送件 → 領件或代理 → 結算／成本記錄），另含跨 Project 拒絕。
+- [x] 契約差異已記入回報交 16 對齊。
+- [x] A2、A4 與 manager-pools 透過 `/v1/targets` 探索、以 `/v1/tasks` 送件並通過整合驗收。

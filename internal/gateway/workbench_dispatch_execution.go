@@ -52,11 +52,11 @@ func (op *operation) checkWorkbenchLease(t taskState, modelVersion int64) error 
 	if !slices.Contains(route.Agents, t.AgentID) {
 		return errPolicy
 	}
-	if t.AgentSnapshot == nil || t.AgentSnapshot.ProviderID != d.Model.ProviderID || t.ModelID != d.Model.ModelID {
+	if t.AgentSnapshot == nil || t.AgentSnapshot.ProviderID != d.Model.ProviderID ||
+		t.AgentSnapshot.ModelID != d.Model.ModelID || t.AgentSnapshot.ModelRoute != t.AttemptModelRoute {
 		return errPolicy
 	}
-	ref := ProviderModelRef{ProviderID: d.Model.ProviderID, ModelID: d.Model.ModelID}
-	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, ref)
+	model, err := op.gateway.workbenchDispatch.binding(op, d.Scope, *t.AgentSnapshot)
 	if workbenchCandidateDenied(err) || err == nil && (model != d.Model || modelVersion != d.Model.Version) {
 		return errPolicy
 	}
@@ -136,6 +136,14 @@ func (op *operation) advanceWorkbenchCandidate(t taskState, d workbenchDispatchS
 
 func confirmedWorkbenchModelNotSent(entry modelLedgerEntry) bool {
 	return entry.State == ledgerReleased && entry.Outcome == modelNotSent && entry.Reason == modelmeter.ProviderConnectFailed
+}
+
+func (op *operation) workbenchModelRequestNotSent(attemptID, requestID string) (bool, error) {
+	var confirmed bool
+	err := op.row(`SELECT COALESCE(bool_and(state='released' AND outcome IS NOT DISTINCT FROM 'not_sent')
+		AND bool_or(reason_code='provider_connect_failed'),false)
+		FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2`, attemptID, requestID).Scan(&confirmed)
+	return confirmed, err
 }
 
 type workbenchCompletion struct {

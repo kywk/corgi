@@ -61,6 +61,7 @@ func (g *Gateway) openCredential(project, id string, encrypted []byte) (string, 
 
 type schedulingModel struct {
 	providerID, modelID string
+	providerKind        string
 	version             int64
 	routes              []string
 	enabled             bool
@@ -68,10 +69,13 @@ type schedulingModel struct {
 }
 
 func (m schedulingModel) readyOn(route string) bool {
+	if route == routeExternal {
+		return m.enabled && m.providerKind == providerManager && m.credential
+	}
 	return m.enabled && slices.Contains(m.routes, route) && (route != routeGateway || m.credential)
 }
 
-const schedulingModelFields = `m.provider_id,m.model_id,m.version,m.routes,
+const schedulingModelFields = `m.provider_id,m.model_id,p.kind,m.version,m.routes,
 	(m.present AND a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))`
 
 const grantedProviderModels = ` FROM gateway_provider_models m
@@ -82,7 +86,7 @@ const grantedProviderModels = ` FROM gateway_provider_models m
 
 func scanSchedulingModel(row scanner) (schedulingModel, error) {
 	var m schedulingModel
-	err := row.Scan(&m.providerID, &m.modelID, &m.version, pq.Array(&m.routes), &m.credential)
+	err := row.Scan(&m.providerID, &m.modelID, &m.providerKind, &m.version, pq.Array(&m.routes), &m.credential)
 	m.enabled = err == nil
 	return m, err
 }
@@ -149,8 +153,16 @@ func (op *operation) schedulingProviderModel(workspaceID string, ref ProviderMod
 		AND m.provider_id=$3 AND m.model_id=$4`, workspaceID, op.now, ref.ProviderID, ref.ModelID))
 }
 
+func (op *operation) readyProviderModel(workspaceID string, ref ProviderModelRef, route string) (schedulingModel, error) {
+	m, err := op.schedulingProviderModel(workspaceID, ref)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !m.readyOn(route) {
+		return schedulingModel{}, errPolicy
+	}
+	return m, err
+}
+
 func (op *operation) claimProviderModel(workspaceID, taskID, modelID, route string, workbench bool) (schedulingModel, error) {
-	if modelID == "" {
+	if modelID == "" && !workbench {
 		return schedulingModel{}, nil
 	}
 	var ref ProviderModelRef
@@ -166,8 +178,8 @@ func (op *operation) claimProviderModel(workspaceID, taskID, modelID, route stri
 	if err != nil {
 		return schedulingModel{}, err
 	}
-	m, err := op.schedulingProviderModel(workspaceID, ref)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (!m.readyOn(route) || workbench && m.version != version) {
+	m, err := op.readyProviderModel(workspaceID, ref, route)
+	if err == nil && workbench && m.version != version {
 		return schedulingModel{}, errPolicy
 	}
 	return m, err
@@ -194,8 +206,8 @@ func (op *operation) requireAttemptModel(a attemptState, t taskState) error {
 	if err != nil {
 		return err
 	}
-	m, err := op.schedulingProviderModel(t.WorkspaceID, ref)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (!m.readyOn(a.ModelRoute) || m.version != a.ModelVersion) {
+	m, err := op.readyProviderModel(t.WorkspaceID, ref, a.ModelRoute)
+	if err == nil && m.version != a.ModelVersion {
 		return errPolicy
 	}
 	return err
@@ -547,11 +559,11 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 			return respond(200, receipt.response), nil, nil
 		case modelFailed:
 			if t.workbench {
-				entry, err := op.modelLedger(a.ID, primaryRouteAttempt(call.RequestID))
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				notSent, err := op.workbenchModelRequestNotSent(a.ID, call.RequestID)
+				if err != nil {
 					return reply{}, nil, err
 				}
-				if confirmedWorkbenchModelNotSent(entry) {
+				if notSent {
 					return reply{}, nil, errWorkbenchModelNotSent
 				}
 			}

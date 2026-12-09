@@ -24,7 +24,7 @@ func TestA2(t *testing.T) {
 	binary := fixtureBinary(t, "CORGI_INTEGRATION_NODE")
 	const nodeID, replacementID, pool, agentID = "a2-worker", "a2-replacement", "a2-pool", "a2-notes"
 	scope := project{id: "a2-primary", workspace: workspace}
-	h := newHarness(t, fixtureA2A(scope, agentID),
+	h := newHarness(t, nil,
 		fixtureResourceHost(scope, nodeID, "node_direct"), fixtureResourceHost(scope, replacementID, "node_direct"))
 	provider := startProvider(t, "127.0.0.1:0")
 	api{client: http.DefaultClient, base: provider.url}.want(t, 204, "GET", "/healthz", nil)
@@ -35,10 +35,10 @@ func TestA2(t *testing.T) {
 	h.configureDirectModel(t, workspace)
 	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
 	h.assignAgent(t, primary, agentID)
-	h.publish(t, primary, agentID)
+	revision := h.publish(t, primary, agentID)
 	primary.consumer, other.consumer = h.projectKey(t, primary), h.projectKey(t, other)
+	primary.requireAgentTarget(t, revision, agentID)
 	assertStrictSubmission(t, primary.consumer, agentID)
-	assertA2ASubmission(t, primary)
 	other.consumer.want(t, 404, "POST", "/v1/tasks", taskRequest("unassigned", agentID))
 	primaryDomain := newDomain(t, h, primary.id, api{}, false)
 	otherDomain := newDomain(t, h, other.id, api{}, false)
@@ -62,7 +62,7 @@ func TestA2(t *testing.T) {
 	}
 
 	worker := launch(nodeID, token, true)
-	success := primary.submitA2A(t, "offline-success")
+	success := primary.submit(t, "offline-success", agentID)
 	completed := primary.waitForTask(t, success, "succeeded")
 	worker.stop(t)
 	primaryDomain.verifyOwnerRead(t, primary, completed, directOutput)
@@ -70,7 +70,7 @@ func TestA2(t *testing.T) {
 	assertModelReceipt(t, h, base, completed, call, "succeeded")
 	expect(t, "successful result writes", primaryDomain.counts().ResultWrites, 1)
 
-	interrupted := primary.submitA2A(t, "offline-provider-interrupted")
+	interrupted := primary.submit(t, "offline-provider-interrupted", agentID)
 	priorClaims := h.proxy.count(base+"/claim", http.StatusNoContent)
 	worker = launch(nodeID, token, false)
 	eventually(t, "real worker claim returning HTTP 204", func() bool {
@@ -96,8 +96,8 @@ func TestA2(t *testing.T) {
 	replacementToken := h.issueNode(t, replacementID, pool, "managed", "node_direct", primary, other)
 	provider.setInterrupted(false)
 	worker = launch(replacementID, replacementToken, true)
-	expect(t, "original request after node replacement", primary.submitA2A(t, "offline-success"), success)
-	next := primary.submitA2A(t, "offline-replacement")
+	expect(t, "original request after node replacement", primary.submit(t, "offline-success", agentID), success)
+	next := primary.submit(t, "offline-replacement", agentID)
 	replaced := primary.waitForTask(t, next, "succeeded")
 	worker.stop(t)
 	primaryDomain.verifyOwnerRead(t, primary, replaced, directOutput)
@@ -123,39 +123,6 @@ func assertStrictSubmission(t *testing.T, consumer api, agentID string) {
 			consumer.want(t, 400, "POST", path, request)
 		})
 	}
-}
-
-func assertA2ASubmission(t *testing.T, p project) {
-	t.Helper()
-	consumer := p.consumer
-	params := object{
-		"message":       object{"messageId": "a2a-summary", "role": "ROLE_USER", "parts": []object{{"text": "Summarize the fixture note."}}},
-		"configuration": object{"returnImmediately": true},
-	}
-	call := object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": params}
-	type reply struct {
-		Error  struct{ Code int }
-		Result struct{ Task struct{ ID string } }
-	}
-	var id string
-	for _, path := range []string{"/a2a", "/a2a/"} {
-		path += "?A2A-Version=1.0"
-		params["metadata"] = object{"modelRoute": "gateway", "pricing": object{"kind": "free"}}
-		rejected := readJSON[reply](t, consumer.want(t, 200, "POST", path, call))
-		expect(t, "A2A rejects execution metadata", rejected.Error.Code, -32602)
-		delete(params, "metadata")
-		accepted := readJSON[reply](t, consumer.want(t, 200, "POST", path, call))
-		if accepted.Error.Code != 0 || accepted.Result.Task.ID == "" {
-			t.Fatalf("valid A2A request to %s did not create a task", path)
-		}
-		if id != "" {
-			expect(t, "A2A alias replays the same task", accepted.Result.Task.ID, id)
-		}
-		id = accepted.Result.Task.ID
-	}
-	expect(t, "A2A task's company Agent", p.task(t, id).AgentID, "a2-notes")
-	cancelled := readJSON[task](t, consumer.want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{}))
-	expect(t, "A2A test task cancelled before workers start", cancelled.Status, "cancelled")
 }
 
 func modelBinding(base, model, credentialEnv string) object {

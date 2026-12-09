@@ -793,7 +793,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			WHERE t.status='queued' AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
-			AND ((d.task_id IS NOT NULL AND $8='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
+			AND (d.target_type='group' OR (t.capability=ANY($2)
 				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$8)
 				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $9)
 				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external' OR t.agent_snapshot->>'model_id'=$10)))
@@ -818,7 +818,9 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 				if err != nil {
 					return "", 0, err
 				}
-				if !ready || !slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) {
+				if !ready || t.ModelRoute != node.ModelRoute ||
+					!slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) ||
+					(len(t.externalModels) != 0 && !slices.Contains(t.externalModels, workerModel)) {
 					continue
 				}
 				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()

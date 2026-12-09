@@ -32,6 +32,7 @@ type workbenchPublicationDependencies struct {
 	WorkspaceVersion int64
 	Checks           []workbenchPublicationCheck
 	Snapshots        [][]byte
+	Models           []workbenchDispatchModel
 	Resources        []workbenchResourceDependency
 }
 
@@ -131,7 +132,12 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 			if resolveErr == nil {
 				var config WorkbenchAttemptConfiguration
 				config, resolveErr = op.workbenchConfiguration(project, scope, settings, d.BaseRevision+1, target, agentID, time.Time{})
+				var model workbenchDispatchModel
 				if resolveErr == nil {
+					model, resolveErr = (workbenchDispatchOwners{}).binding(op, scope, config.Snapshot)
+				}
+				if resolveErr == nil {
+					deps.Models = append(deps.Models, model)
 					deps.Snapshots = append(deps.Snapshots, jsonHash(config.Snapshot))
 					effective = append(effective, workbenchEffectiveRefs(resolvedResourceConfiguration{
 						manifest: config.Snapshot.Resources, policy: config.Snapshot.ResourcePolicy,

@@ -29,7 +29,7 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 	agentID := id + "-external"
 	nodeID := id + "-worker"
 	scope := project{id: id, workspace: workspace}
-	h := newHarness(t, fixtureA2A(scope, agentID), fixtureResourceHost(scope, nodeID, "external"))
+	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "external"))
 	h.createWorkspace(t, workspace)
 	h.createWorkspace(t, otherWorkspace)
 	models := []string{externalModelID, modelID}
@@ -43,9 +43,11 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 	h.createAgent(t, agentID, "external", providerID, externalModelID, tools, fixedPrice(priceMinor))
 	h.assignAgent(t, p, agentID)
 	h.assignAgent(t, other, agentID)
-	h.publish(t, p, agentID)
-	h.publish(t, other, agentID)
+	revision := h.publish(t, p, agentID)
+	otherRevision := h.publish(t, other, agentID)
 	p.consumer, other.consumer = h.projectKey(t, p), h.projectKey(t, other)
+	p.requireAgentTarget(t, revision, agentID)
+	other.requireAgentTarget(t, otherRevision, agentID)
 	domain := newDomain(t, h, p.id, p.consumer, disconnectTool)
 	token := h.issueNode(t, nodeID, p.pool, "self_managed", "external", p)
 	local := domain.config()
@@ -147,7 +149,7 @@ func TestA4(t *testing.T) {
 	binary := fixtureBinary(t, "CORGI_INTEGRATION_WORKER_MCP")
 	t.Run("complete_after_lost_replies", func(t *testing.T) {
 		f := setUpExternal(t, "complete", false, readTool)
-		id := f.project.submitA2A(t, "complete")
+		id := f.project.submit(t, "complete", f.agentID)
 		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		base := "/v1/nodes/" + f.nodeID
@@ -203,7 +205,7 @@ func TestA4(t *testing.T) {
 		expect(t, "idempotent result writes", f.domain.counts().ResultWrites, 1)
 		f.domain.verifyOwnerRead(t, f.project, finished, output)
 		f.occupied(t, 0)
-		expect(t, "replayed task submission", f.project.submitA2A(t, "complete"), id)
+		expect(t, "replayed task submission", f.project.submit(t, "complete", f.agentID), id)
 		assertTaskCharge(t, f.admin, id, 1, priceMinor, priceCurrency)
 		m.close(t)
 		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 result_posts=2 result_writes=1 finish_responses=2 owner_result=200 charge=%d %s minor units", id, a.AttemptID, priceMinor, priceCurrency)
@@ -219,7 +221,7 @@ func TestA4(t *testing.T) {
 		f.publish(t, f.project, f.agentID, managedAgent)
 		f.publish(t, f.other, f.agentID, managedAgent)
 		managed := f.project.submit(t, "managed", managedAgent)
-		outside := f.other.submit(t, "other-workspace", managedAgent)
+		outside := f.other.submit(t, "other-workspace", f.agentID)
 		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		out := readJSON[struct{ Status string }](t, m.ok(t, "claim", object{}))
@@ -236,7 +238,7 @@ func TestA4(t *testing.T) {
 
 	t.Run("failure_does_not_charge", func(t *testing.T) {
 		f := setUpExternal(t, "failed", false)
-		id := f.project.submitA2A(t, "failed")
+		id := f.project.submit(t, "failed", f.agentID)
 		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
@@ -251,7 +253,7 @@ func TestA4(t *testing.T) {
 
 	t.Run("cancel_and_reclaim", func(t *testing.T) {
 		f := setUpExternal(t, "cancel", false)
-		id := f.project.submitA2A(t, "cancel")
+		id := f.project.submit(t, "cancel", f.agentID)
 		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
@@ -272,7 +274,7 @@ func TestA4(t *testing.T) {
 
 	t.Run("disconnect_expire_and_retain_seat", func(t *testing.T) {
 		f := setUpExternal(t, "expire", true, readTool)
-		id := f.project.submitA2A(t, "expire")
+		id := f.project.submit(t, "expire", f.agentID)
 		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)

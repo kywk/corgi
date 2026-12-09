@@ -30,15 +30,16 @@ func TestManagerPools(t *testing.T) {
 	}
 	const nodeID, agent = "notes-team", "pool-notes"
 	scope := project{id: "notes-project", workspace: "notes-ws"}
-	h := newHarness(t, fixtureA2A(scope, agent), fixtureResourceHost(scope, nodeID, "external"))
+	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "external"))
 	ref := fixture.CompanyAgent
 	h.createWorkspace(t, scope.workspace)
 	p := h.createProject(t, scope.workspace, scope.id, "default", []string{ref.Model}, nil)
 	h.externalProvider(t, p.workspace, ref.Provider, ref.Model)
 	h.createAgent(t, agent, "external", ref.Provider, ref.Model, nil, nil)
 	h.assignAgent(t, p, agent)
-	h.publish(t, p, agent)
+	revision := h.publish(t, p, agent)
 	p.consumer = h.projectKey(t, p)
+	p.requireAgentTarget(t, revision, agent)
 
 	node := h.admin
 	node.actor = ""
@@ -46,7 +47,7 @@ func TestManagerPools(t *testing.T) {
 	path := "/v1/nodes/" + nodeID
 	fixture.Register.Request["agent_resource_capabilities"] = fixtureResourceCapabilities()
 	node.want(t, 200, "POST", path+"/register", fixture.Register.Request)
-	id := p.submitA2A(t, "pool-task")
+	id := p.submit(t, "pool-task", agent)
 	claim := func(pool string) object {
 		return object{"request_id": "claim-" + pool, "task_id": id, "worker_pool": pool, "worker_slot": 0}
 	}

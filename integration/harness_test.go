@@ -179,29 +179,6 @@ func fixtureResourceCapabilities() agentresources.Capabilities {
 	}
 }
 
-func fixtureA2A(p project, agent string) *gateway.A2AConfig {
-	return &gateway.A2AConfig{
-		PublicURL: "http://gateway/a2a", WorkspaceID: p.workspace, ProjectID: p.id,
-		AgentID: agent, Description: "Summarize fixture notes.",
-	}
-}
-
-func (p project) submitA2A(t *testing.T, key string) string {
-	t.Helper()
-	body := object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": object{
-		"message":       object{"messageId": key, "role": "ROLE_USER", "parts": []object{{"text": noteText}}},
-		"configuration": object{"returnImmediately": true},
-	}}
-	reply := readJSON[struct {
-		Error  struct{ Code int }
-		Result struct{ Task struct{ ID string } }
-	}](t, p.consumer.want(t, 200, "POST", "/a2a?A2A-Version=1.0", body))
-	if reply.Error.Code != 0 || reply.Result.Task.ID == "" {
-		t.Fatalf("A2A submission did not create a task (code %d)", reply.Error.Code)
-	}
-	return reply.Result.Task.ID
-}
-
 func fixtureBinary(t *testing.T, variable string) string {
 	t.Helper()
 	binary := os.Getenv(variable)
@@ -569,6 +546,21 @@ func taskRequest(key, agentID string) object {
 	return object{
 		"target": object{"type": "agent", "id": agentID}, "input": object{"note_id": "welcome", "case": key}, "idempotency_key": key,
 	}
+}
+
+func (p project) requireAgentTarget(t *testing.T, revision int64, agentID string) {
+	t.Helper()
+	catalog := readJSON[struct {
+		Revision int64 `json:"publication_revision"`
+		Targets  []gateway.WorkbenchTaskTarget
+	}](t, p.consumer.want(t, 200, "GET", "/v1/targets", nil))
+	expect(t, "visible publication revision", catalog.Revision, revision)
+	for _, target := range catalog.Targets {
+		if target.Type == "agent" && target.ID == agentID {
+			return
+		}
+	}
+	t.Fatalf("publication revision %d does not list Agent %s", revision, agentID)
 }
 
 func (p project) submit(t *testing.T, key, agentID string) string {
