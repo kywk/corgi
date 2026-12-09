@@ -36,7 +36,36 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
-| W1 | — | |
+| W1（02 合併後） | 174 | 主因：`gateway_projects` 需 `workspace_id`，舊 `POST /v1/admin/projects` 500。完整清單見 02 回報，已依下表歸屬。 |
+
+| 負責 ticket | 失敗測試數 | 範圍 |
+| --- | --- | --- |
+| 03 | 8 | `enterprise_identity_test.go`、`enterprise_oidc_test.go`、`workbench_authorization_test.go` |
+| 04 | 9 | `project_status_postgres_test.go`、`workbench_operations_postgres_test.go`、`workbench_rbac_postgres_test.go`；`gateway_postgres_test.go` 的 `TestPostgresAdminPutCreateOnly`、`TestPostgresProjectBoundary`；`admin_statistics_postgres_test.go` 改由 12 |
+| 05 | 34 | `key_*_postgres_test.go`、`consumer_lineage_postgres_test.go`、`rate_limit_postgres_test.go`、`integration/consumer_*_test.go`（事件除外） |
+| 06 | 16 | `a2a_postgres_test.go`、`company_tasks_postgres_test.go`、`workbench_dispatch*_test.go`、`workflows_postgres_test.go`、`mcp_postgres_test.go`；`gateway_postgres_test.go` 的排程、領件、共用池 4 項 |
+| 07 | 7 | `enterprise_costs_postgres_test.go`、`workbench_provider_postgres_test.go`、`enterprise_fallback_postgres_test.go` |
+| 08 | 12 | Agent 生命週期、公司 Agent、發布、評估、演練、release inbox、task agent configuration |
+| 09 | 18 | `agent_resource*_test.go`、`node_agent_resources_test.go` |
+| 10 | 36 | `nodes_*_postgres_test.go`、`agent_nodes_postgres_test.go`、`workbench_provider_outbound_postgres_test.go`、`cmd/worker-mcp/*_postgres_test.go` |
+| 11 | 20 | `rudy_*_postgres_test.go` |
+| 12 | 14 | `admin_tasks_test.go`、`enterprise_diagnostics_postgres_test.go`、`events_test.go`、`integration/consumer_events_test.go`、`admin_statistics_postgres_test.go`、`metrics_postgres_test.go` |
+
+02 刪除的遷移測試中混有領域斷言，由各 ticket 在新結構上補回：事件出口（12）、發布生命週期（08）、節點池指標（10）、Key 申請到期與 Key 生命週期 dry-run（05）。
+
+### Ticket 02 遺留事項定案（2026-12-09，PM）
+
+| 項目 | 定案 | 落實 ticket |
+| --- | --- | --- |
+| `gateway_keys`／`gateway_key_requests.workspace_ids`、成本警示函式讀已刪欄位、治理設定 legacy 欄位的 Go 引用 | 刪除並改用 `(workspace_id, project_id)` | 05 |
+| `gateway_version_legacy_submission`、`gateway_legacy_submission_revision`、`gateway_preserve_legacy_agent_lifecycle`、`legacy_write` 原因碼 | 語意是「無草稿直接寫入」：改名為 `direct_write` 系列，名稱不得含 legacy；不再需要者刪除 | 06、08 |
+| release 表以 `('', '')` 作公司層哨兵 | 改為可為 NULL 的範圍欄位或獨立公司層表，不用空字串哨兵 | 08 |
+| `gateway_model_circuits`／`gateway_model_prices` 無外鍵 | 改掛 Provider 模型（D8） | 07 |
+| `gateway_nodes.workspace_ids` | 改為 01 定義的 `projects` 授權形狀 | 10 |
+| `gateway_admin_grant_revocations` | 改為 `(actor_id, permission, workspace_id, project_id)`，依 01 待決第 4 項 | 03 |
+| `gateway_projects.release_version`、`created_at` | 保留 | 04、08 |
+| `integration/baseline/` 全部、腳本直接啟動 Gateway 未先遷移 | 15 刪除 baseline；10 與 15 的腳本先執行 `scripts/flyway.sh migrate` | 10、15 |
+| 文件中「Gateway 自動遷移」描述 | 改為 Flyway | 16 |
 
 ## 殘留檢查
 
@@ -73,3 +102,5 @@ ls db/migrations   # 只應有 V1__baseline.sql
 
 | 波次 | 合併提交 | 整合檢查 | 備註 |
 | --- | --- | --- | --- |
+| W0 | 01 | `go vet`／`go test ./contracts/...` 通過；`go build ./...` 通過 | `TestOpenAPIV1MatchesRoutes` 暫跳過至 16 |
+| W1 | 02 | `go build`／`go vet` 通過；空庫 `flyway migrate` 成功；領域測試失敗 174（已歸屬） | 13 第一階段並行中 |
