@@ -35,8 +35,8 @@ func (g *Gateway) releaseRoutes() {
 	g.mux.HandleFunc("GET /v1/admin/release-inbox", routeHandler(g.getReleaseInbox))
 	g.route("GET /v1/admin/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
 	g.route("PUT /v1/admin/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
-	g.route("GET /v1/admin/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
-	g.route("PUT /v1/admin/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
 
 	g.route("GET /v1/admin/company-agents/{agent_id}/drafts", workbenchPlatformPolicyWrite, "", listReleaseDrafts)
 	g.route("POST /v1/admin/company-agents/{agent_id}/drafts", workbenchPlatformPolicyWrite, "revision.draft.create", createReleaseDraft)
@@ -124,31 +124,31 @@ type releaseGovernance struct {
 	ProjectEnabled bool   `json:"project_enabled"`
 }
 
-func (op *operation) releaseGovernanceProject() (string, error) {
-	id := op.request.PathValue("project_id")
-	if id == "" {
-		return "", nil
+func (op *operation) releaseGovernanceScope() (Scope, error) {
+	if op.request.PathValue("project_id") == "" {
+		return Scope{}, nil
 	}
-	_, err := op.managedProject()
-	return id, err
+	p, err := op.pathProject(workbenchPlatformPolicyWrite)
+	return Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, err
 }
 
-func (op *operation) releaseGovernance(projectID string) (releaseGovernance, error) {
-	out := releaseGovernance{ProjectID: projectID}
-	err := op.row(`SELECT COALESCE(bool_or(enabled) FILTER (WHERE project_id=''),false),
-		COALESCE(bool_or(enabled) FILTER (WHERE project_id<>'' AND project_id=$1),false)
-		FROM gateway_release_governance WHERE project_id IN ('',$1)`, projectID).
+func (op *operation) releaseGovernance(scope Scope) (releaseGovernance, error) {
+	out := releaseGovernance{ProjectID: scope.ProjectID}
+	err := op.row(`SELECT COALESCE(bool_or(enabled) FILTER (WHERE workspace_id='' AND project_id=''),false),
+		COALESCE(bool_or(enabled) FILTER (WHERE workspace_id=$1 AND project_id=$2 AND project_id<>''),false)
+		FROM gateway_release_governance WHERE (workspace_id='' AND project_id='') OR (workspace_id=$1 AND project_id=$2)`,
+		scope.WorkspaceID, scope.ProjectID).
 		Scan(&out.GlobalEnabled, &out.ProjectEnabled)
 	out.Enabled = out.GlobalEnabled || out.ProjectEnabled
 	return out, err
 }
 
 func getReleaseGovernance(op *operation) (reply, error) {
-	id, err := op.releaseGovernanceProject()
+	scope, err := op.releaseGovernanceScope()
 	if err != nil {
 		return reply{}, err
 	}
-	out, err := op.releaseGovernance(id)
+	out, err := op.releaseGovernance(scope)
 	return respond(http.StatusOK, out), err
 }
 
@@ -156,7 +156,7 @@ func putReleaseGovernance(op *operation) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	id, err := op.releaseGovernanceProject()
+	scope, err := op.releaseGovernanceScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -173,12 +173,12 @@ func putReleaseGovernance(op *operation) (reply, error) {
 	if *body.Enabled {
 		op.event.ReasonCode = "enabled"
 	}
-	if _, err := op.exec(`INSERT INTO gateway_release_governance AS g (project_id,enabled)
-		VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET enabled=excluded.enabled,version=g.version+1
-		WHERE g.enabled IS DISTINCT FROM excluded.enabled`, id, *body.Enabled); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_release_governance AS g (workspace_id,project_id,enabled)
+		VALUES ($1,$2,$3) ON CONFLICT (workspace_id,project_id) DO UPDATE SET enabled=excluded.enabled,version=g.version+1
+		WHERE g.enabled IS DISTINCT FROM excluded.enabled`, scope.WorkspaceID, scope.ProjectID, *body.Enabled); err != nil {
 		return reply{}, err
 	}
-	out, err := op.releaseGovernance(id)
+	out, err := op.releaseGovernance(scope)
 	return respond(http.StatusOK, out), err
 }
 

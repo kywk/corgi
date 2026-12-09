@@ -170,7 +170,7 @@ func (b costBudget) window(at time.Time) (time.Time, time.Time) {
 }
 
 func putCostBudget(op *operation) (reply, error) {
-	project, err := op.managedProject()
+	project, err := op.pathProject(workbenchBudgetWrite)
 	if err != nil {
 		return reply{}, err
 	}
@@ -190,10 +190,10 @@ func putCostBudget(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid currency, budget period, mode or thresholds")
 	}
 	b := costBudget{Period: body.Period, Mode: body.Mode, Warning: *body.Warning, Limit: *body.Limit}
-	_, err = op.exec(`INSERT INTO gateway_cost_budgets (project_id,currency,period,mode,warning_micros,limit_micros)
-		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (project_id,currency) DO UPDATE
+	_, err = op.exec(`INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
+		VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (workspace_id,project_id,currency) DO UPDATE
 		SET period=excluded.period,mode=excluded.mode,warning_micros=excluded.warning_micros,limit_micros=excluded.limit_micros`,
-		project.ID, currency, b.Period, b.Mode, b.Warning, b.Limit)
+		project.WorkspaceID, project.ID, currency, b.Period, b.Mode, b.Warning, b.Limit)
 	return respond(http.StatusOK, b), err
 }
 

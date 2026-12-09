@@ -185,10 +185,8 @@ func (op *operation) resource(cleanup bool) (ResourceLease, error) {
 	return lease, err
 }
 
-func (op *operation) authorizeResourceLineage(lease ResourceLease, p Project) error {
-	event := op.event
-	event.Action, event.RequestID, event.NodeID = "resource.read", lease.ID, lease.NodeID
-	return op.authorizeConsumerLineage(p, lease.keyLineageID, event)
+func (op *operation) authorizeResourceLineage(lease ResourceLease, _ Project) error {
+	return op.authorizeConsumerLineage(lease.keyLineageID)
 }
 
 func getResource(op *operation) (reply, error) {

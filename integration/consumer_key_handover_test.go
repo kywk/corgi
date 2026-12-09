@@ -93,8 +93,8 @@ func TestGA11ConsumerKeyHandoverEvent(t *testing.T) {
 	ga10API(t, ctx, peer, http.MethodPost, claim, example.Claim, 200, &claimed)
 	ga10API(t, ctx, peer, http.MethodPost, offboard, example.Offboard, 200, &replay)
 	if original != (ga11Receipt{HandoverKeys: 1}) || replay != original ||
-		claimed.OwnerActorID == nil || *claimed.OwnerActorID != ga11Recipient ||
-		claimed.OwningTeam == nil || *claimed.OwningTeam != example.Claim["owning_team"] || claimed.HandoverState != "none" {
+		claimed.OwnerActorID != ga11Recipient ||
+		claimed.OwningTeam != example.Claim["owning_team"] || claimed.HandoverState != "none" {
 		t.Fatal("the shared database did not preserve the original receipt and claimed owner")
 	}
 

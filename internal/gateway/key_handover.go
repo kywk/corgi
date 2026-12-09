@@ -27,7 +27,7 @@ type actorOffboarding struct {
 
 func (g *Gateway) keyHandoverRoutes() {
 	g.route("POST /v1/admin/actors/{actor_id}/offboard", workbenchAssign, "auth.offboard", offboardActor)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/claim", workbenchKeyIssue, "key.claim", claimProjectKey)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/claim", workbenchKeyIssue, "key.claim", claimProjectKey)
 }
 
 func offboardActor(op *operation) (reply, error) {
@@ -162,11 +162,11 @@ func claimProjectKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	updated, err := op.scanKey(op.row(`UPDATE gateway_keys SET owner_actor_id=$3,owning_team=COALESCE($4,owning_team),
+	updated, err := op.scanKey(op.row(`UPDATE gateway_keys SET owner_actor_id=$4,owning_team=COALESCE(NULLIF($5,''),owning_team),
 		handover_state='none',handover_due_at=NULL,handover_suspended_at=NULL
-		WHERE project_id=$1 AND id=$2 AND handover_state IN ('pending','suspended_pending')
-		AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$5) RETURNING `+keyFields,
-		key.ProjectID, key.ID, op.actor.Actor.ID, metadata.OwningTeam, op.now))
+		WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND handover_state IN ('pending','suspended_pending')
+		AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$6) RETURNING `+keyFields,
+		key.WorkspaceID, key.ProjectID, key.ID, op.actor.Actor.ID, metadata.OwningTeam, op.now))
 	if err == errNotFound {
 		return reply{}, errKeySuspensionState
 	}
@@ -175,9 +175,6 @@ func claimProjectKey(op *operation) (reply, error) {
 	}
 	op.event.CredentialID, op.event.TargetActorID = key.ID, op.actor.Actor.ID
 	op.event.ReasonCode = "handover_claimed"
-	if len(key.WorkspaceIDs) == 1 {
-		op.event.WorkspaceID = key.WorkspaceIDs[0]
-	}
 	return respond(http.StatusOK, updated), nil
 }
 
@@ -273,7 +270,7 @@ func (op *operation) advanceKeyHandovers() error {
 
 func (op *operation) suspendOverdueHandover(key ProjectKey) error {
 	if key.suspendedAt == nil {
-		_, changed, err := op.suspendProjectKey(key.ProjectID, key.ID, keyHandoverOverdue, "")
+		_, changed, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyHandoverOverdue, "")
 		if err != nil || !changed {
 			return err
 		}
@@ -288,10 +285,7 @@ func (op *operation) suspendOverdueHandover(key ProjectKey) error {
 }
 
 func (op *operation) auditHandoverKey(key ProjectKey, action, reason string) error {
-	event := AuditEvent{At: op.now, Action: action, Outcome: "ok", ReasonCode: reason,
-		ProjectID: key.ProjectID, CredentialID: key.ID, Actor: &Actor{Kind: "system", ID: "gateway"}}
-	if len(key.WorkspaceIDs) == 1 {
-		event.WorkspaceID = key.WorkspaceIDs[0]
-	}
-	return op.audit(event)
+	return op.audit(AuditEvent{At: op.now, Action: action, Outcome: "ok", ReasonCode: reason,
+		WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID, CredentialID: key.ID,
+		Actor: &Actor{Kind: "system", ID: "gateway"}})
 }

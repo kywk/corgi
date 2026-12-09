@@ -205,10 +205,29 @@ func (f fixture) workspaceAdmin(workspace string) string {
 	return testAdminPrefix + workbenchWorkspaceAdmin + "|" + workspace
 }
 
-func (f fixture) key(project string, workspaces ...string) issuedKey {
+func (f fixture) key(workspace string, projects ...string) issuedKey {
 	f.t.Helper()
-	return unpack[issuedKey](f.t, f.want(201, "POST", "/admin/projects/"+project+"/keys", testAdmin, "",
-		map[string]any{"name": "fixture", "workspace_ids": workspaces}))
+	project := "default"
+	if len(projects) > 0 && projects[0] != "" {
+		project = projects[0]
+	}
+	return f.scopeKey(workspace, project)
+}
+
+func (f fixture) scopeKey(workspace, project string, fields ...func(map[string]any)) issuedKey {
+	f.t.Helper()
+	body := map[string]any{
+		"name":           "fixture",
+		"environment":    keyEnvironmentNonProd,
+		"owner_actor_id": "test-owner",
+		"owning_team":    "test-team",
+		"description":    "fixture",
+	}
+	for _, set := range fields {
+		set(body)
+	}
+	return unpack[issuedKey](f.t, f.want(201, "POST",
+		"/admin/workspaces/"+workspace+"/projects/"+project+"/keys", testAdmin, "", body))
 }
 
 func (f fixture) node(id, mode string, projects ...string) string {
@@ -400,7 +419,6 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	wire["call_id"], wire["tool_id"] = "read-2", "records.read"
 	late := unpack[ToolGrant](t, f.want(200, "POST", toolPath, node, "", wire))
 
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + aKey.Key.ID)
 	newKey := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+aKey.Key.ID+"/rotate",
 		projectAdmin, "", nil))
 	f.want(200, "GET", "/tasks/"+id, newKey.Token, "alice", nil)

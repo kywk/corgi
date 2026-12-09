@@ -149,7 +149,6 @@ func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	if keyID == "" {
 		t.Fatal("workflow owner Key missing")
 	}
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + keyID)
 	replacement := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+keyID+"/rotate", testAdmin, "", nil))
 	f.want(200, "GET", runPath, replacement.Token, "alice", nil)
 	f.want(404, "GET", runPath, replacement.Token, "bob", nil)

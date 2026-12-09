@@ -149,26 +149,20 @@ func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []by
 	}{userID, body, a2aContext})
 }
 
-func (op *operation) taskSubmission(projectID, key string) (string, []byte, error) {
+func (op *operation) taskSubmission(workspaceID, projectID, key string) (string, []byte, error) {
 	var id, lineageID string
 	var hash []byte
-	p := Project{ID: projectID}
-	// Keep a prior receipt from this lineage when enabling the transition after
-	// two lineages have already used the same key. Historical receipts are next.
-	err := op.row(`SELECT t.id,t.request_hash,COALESCE(t.key_lineage_id,''),p.legacy_visibility_until
-		FROM gateway_tasks t JOIN gateway_projects p ON p.id=t.project_id
-		WHERE t.project_id=$1 AND t.idempotency_key=$2
-			AND (t.key_lineage_id IS NULL OR t.key_lineage_id=$3 OR $3='' OR p.legacy_visibility_until>$4)
-		ORDER BY CASE WHEN t.key_lineage_id=$3 THEN 0 WHEN t.key_lineage_id IS NULL THEN 1 ELSE 2 END,
-			t.created_at,t.id LIMIT 1`, projectID, key, op.actor.keyLineageID, op.now).
-		Scan(&id, &hash, &lineageID, &p.LegacyVisibilityUntil)
+	err := op.row(`SELECT t.id,t.request_hash,COALESCE(t.key_lineage_id,'')
+		FROM gateway_tasks t
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.idempotency_key=$3
+			AND (t.key_lineage_id=$4 OR $4='')
+		ORDER BY t.created_at,t.id LIMIT 1`, workspaceID, projectID, key, op.actor.keyLineageID).
+		Scan(&id, &hash, &lineageID)
 	if err != nil {
 		return "", nil, err
 	}
-	event := op.event
-	event.Action, event.ProjectID, event.TaskID = "task.read", projectID, id
 	// The caller checks the request hash and policy before committing this read.
-	return id, hash, op.authorizeConsumerLineage(p, lineageID, event)
+	return id, hash, op.authorizeConsumerLineage(lineageID)
 }
 
 func createTask(op *operation) (reply, error) {
@@ -211,7 +205,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		return "", err
 	}
 	hash := taskSubmissionHash(op.actor.UserID, body, a2aContext)
-	existingID, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
+	existingID, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, body.IdempotencyKey)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return "", errConflict
@@ -308,11 +302,8 @@ func (op *operation) ownedTask() (taskState, Project, error) {
 	return t, p, err
 }
 
-func (op *operation) authorizeTaskLineage(t taskState, p Project) error {
-	event := op.event
-	event.Action, event.TaskID, event.AgentID = "task.read", t.ID, t.AgentID
-	event.ProjectID, event.WorkspaceID, event.PolicyVersion = t.ProjectID, t.WorkspaceID, t.PolicyVersion
-	return op.authorizeConsumerLineage(p, t.keyLineageID, event)
+func (op *operation) authorizeTaskLineage(t taskState, _ Project) error {
+	return op.authorizeConsumerLineage(t.keyLineageID)
 }
 
 func (op *operation) setTaskScope(t taskState) {

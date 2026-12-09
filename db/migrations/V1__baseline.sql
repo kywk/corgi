@@ -225,7 +225,6 @@ CREATE TABLE gateway_key_requests (
     id text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
-    workspace_ids text[] NOT NULL,
     name text NOT NULL,
     owner_actor_id text NOT NULL,
     owning_team text NOT NULL,
@@ -242,8 +241,7 @@ CREATE TABLE gateway_key_requests (
     request_expires_at timestamp with time zone NOT NULL,
     key_id text,
     CONSTRAINT gateway_key_requests_check CHECK (((status = 'issued'::text) = (key_id IS NOT NULL))),
-    CONSTRAINT gateway_key_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'issued'::text]))),
-    CONSTRAINT gateway_key_requests_workspace_ids_check CHECK ((cardinality(workspace_ids) > 0))
+    CONSTRAINT gateway_key_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text, 'expired'::text, 'issued'::text])))
 );
 
 CREATE TABLE gateway_key_reviews (
@@ -272,12 +270,12 @@ CREATE TABLE gateway_keys (
     revoked_at timestamp with time zone,
     expires_at timestamp with time zone,
     last_used_at timestamp with time zone,
-    lineage_id text,
+    lineage_id text NOT NULL,
     supersedes_key_id text,
     revoke_after timestamp with time zone,
-    environment text,
-    owner_actor_id text,
-    owning_team text,
+    environment text NOT NULL,
+    owner_actor_id text NOT NULL,
+    owning_team text NOT NULL,
     description text,
     suspended_at timestamp with time zone,
     suspended_reason text,
@@ -346,13 +344,13 @@ CREATE UNIQUE INDEX gateway_key_reviews_pending_lineage ON gateway_key_reviews U
 
 CREATE INDEX gateway_keys_handover_due ON gateway_keys USING btree (handover_due_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'pending'::text));
 
-CREATE INDEX gateway_keys_handover_owner ON gateway_keys USING btree (owner_actor_id) WHERE ((revoked_at IS NULL) AND (owner_actor_id IS NOT NULL));
+CREATE INDEX gateway_keys_handover_owner ON gateway_keys USING btree (owner_actor_id) WHERE (revoked_at IS NULL);
 
 CREATE INDEX gateway_keys_handover_suspended ON gateway_keys USING btree (handover_suspended_at) WHERE ((revoked_at IS NULL) AND (handover_state = 'suspended_pending'::text));
 
 CREATE INDEX gateway_keys_project ON gateway_keys USING btree (workspace_id, project_id, created_at);
 
-CREATE INDEX gateway_keys_review_lineage ON gateway_keys USING btree (workspace_id, project_id, COALESCE(lineage_id, id), created_at DESC, id DESC) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_keys_review_lineage ON gateway_keys USING btree (workspace_id, project_id, lineage_id, created_at DESC, id DESC) WHERE (revoked_at IS NULL);
 
 CREATE INDEX gateway_keys_rotation_due ON gateway_keys USING btree (revoke_after, id) WHERE ((revoke_after IS NOT NULL) AND (revoked_at IS NULL));
 
@@ -371,8 +369,7 @@ INSERT INTO gateway_governance_settings (settings) VALUES ('{
     "idle_prod_notify_days": 90,
     "idle_prod_suspend_days": 120,
     "idle_non_prod_notify_days": 30,
-    "idle_non_prod_suspend_days": 45,
-    "metadata_required_from": null
+    "idle_non_prod_suspend_days": 45
 }');
 
 
@@ -1594,10 +1591,10 @@ CREATE FUNCTION gateway_check_model_cost_alert() RETURNS trigger
 BEGIN
     -- Reconciliation can only keep or reduce the original Project exposure.
     IF TG_OP = 'INSERT' AND NEW.state <> 'released' THEN
-        PERFORM gateway_observe_cost_budget(NEW.project_id, NEW.currency, NEW.reserved_at, NEW.reserved_at);
+        PERFORM gateway_observe_cost_budget(NEW.workspace_id, NEW.project_id, NEW.currency, NEW.reserved_at, NEW.reserved_at);
     END IF;
     IF NEW.key_id IS NOT NULL AND NEW.key_lineage_id IS NOT NULL AND NEW.estimated_cost_micros > 0 THEN
-        PERFORM gateway_observe_key_cost(NEW.project_id, NEW.key_id, NEW.key_lineage_id, NEW.currency,
+        PERFORM gateway_observe_key_cost(NEW.workspace_id, NEW.project_id, NEW.key_id, NEW.key_lineage_id, NEW.currency,
             NEW.reserved_at, COALESCE(NEW.reconciled_at, NEW.reserved_at));
     END IF;
     RETURN NEW;
@@ -1608,7 +1605,7 @@ CREATE FUNCTION gateway_check_sandbox_budget_alert() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 BEGIN
-    PERFORM gateway_observe_cost_budget(NEW.project_id, NEW.currency, NEW.reserved_at,
+    PERFORM gateway_observe_cost_budget(NEW.workspace_id, NEW.project_id, NEW.currency, NEW.reserved_at,
         COALESCE(NEW.finished_at, NEW.reserved_at));
     RETURN NEW;
 END;
@@ -1618,10 +1615,11 @@ CREATE FUNCTION gateway_check_task_charge_alert() RETURNS trigger
     LANGUAGE plpgsql
     AS $$
 DECLARE
+    workspace text;
     project text;
 BEGIN
-    SELECT project_id INTO project FROM gateway_tasks WHERE id = NEW.task_id;
-    PERFORM gateway_observe_key_cost(project, NEW.key_id, NEW.key_lineage_id, NEW.currency, NEW.charged_at, NEW.charged_at);
+    SELECT workspace_id, project_id INTO workspace, project FROM gateway_tasks WHERE id = NEW.task_id;
+    PERFORM gateway_observe_key_cost(workspace, project, NEW.key_id, NEW.key_lineage_id, NEW.currency, NEW.charged_at, NEW.charged_at);
     RETURN NEW;
 END;
 $$;
@@ -1634,23 +1632,23 @@ CREATE FUNCTION gateway_cost_alert_window(p_period text, p_at timestamp with tim
     FROM (SELECT date_trunc(p_period, p_at AT TIME ZONE 'UTC') AS boundary) utc_window;
 $$;
 
-CREATE FUNCTION gateway_enqueue_cost_alert(p_project text, p_subject text, p_lineage text, p_workspaces text[], p_currency text, p_period text, p_start timestamp with time zone, p_type text, p_occurred_at timestamp with time zone, p_estimated numeric, p_threshold text) RETURNS void
+CREATE FUNCTION gateway_enqueue_cost_alert(p_workspace text, p_project text, p_subject text, p_lineage text, p_currency text, p_period text, p_start timestamp with time zone, p_type text, p_occurred_at timestamp with time zone, p_estimated numeric, p_threshold text) RETURNS void
     LANGUAGE plpgsql
     AS $$
 DECLARE
     event_id text;
 BEGIN
-    INSERT INTO gateway_cost_alert_period_events (project_id, subject_id, currency, period, period_start, event_type)
-    VALUES (p_project, COALESCE(p_lineage, p_subject), p_currency, p_period, p_start, p_type)
+    INSERT INTO gateway_cost_alert_period_events (workspace_id, project_id, subject_id, currency, period, period_start, event_type)
+    VALUES (p_workspace, p_project, COALESCE(p_lineage, p_subject), p_currency, p_period, p_start, p_type)
     ON CONFLICT DO NOTHING;
     IF NOT FOUND THEN RETURN; END IF;
 
     event_id := 'evt-' || gen_random_uuid()::text;
-    INSERT INTO gateway_event_outbox (id, event_type, project_id, body)
-    VALUES (event_id, p_type, p_project, convert_to(jsonb_build_object(
+    INSERT INTO gateway_event_outbox (id, event_type, workspace_id, project_id, body)
+    VALUES (event_id, p_type, p_workspace, p_project, convert_to(jsonb_build_object(
         'id', event_id, 'version', 1, 'type', p_type,
         'occurred_at', to_char(p_occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
-        'project_id', p_project, 'workspace_ids', COALESCE(p_workspaces, '{}'::text[]),
+        'workspace_id', p_workspace, 'project_id', p_project,
         'subject', jsonb_strip_nulls(jsonb_build_object(
             'kind', CASE WHEN p_lineage IS NULL THEN 'project' ELSE 'key' END,
             'id', p_subject, 'lineage_id', p_lineage)),
@@ -1660,11 +1658,11 @@ BEGIN
     )::text, 'UTF8'));
     INSERT INTO gateway_event_deliveries (subscription_id, event_id, next_attempt_at, queued_at)
     SELECT id, event_id, p_occurred_at, p_occurred_at FROM gateway_event_subscriptions
-    WHERE enabled AND p_type = ANY(event_types) AND (project_id IS NULL OR project_id = p_project);
+    WHERE enabled AND p_type = ANY(event_types) AND (workspace_id IS NULL OR (workspace_id = p_workspace AND (project_id IS NULL OR project_id = p_project)));
 END;
 $$;
 
-CREATE FUNCTION gateway_observe_cost_budget(p_project text, p_currency text, p_at timestamp with time zone, p_occurred_at timestamp with time zone) RETURNS void
+CREATE FUNCTION gateway_observe_cost_budget(p_workspace text, p_project text, p_currency text, p_at timestamp with time zone, p_occurred_at timestamp with time zone) RETURNS void
     LANGUAGE plpgsql
     AS $$
 DECLARE
@@ -1675,48 +1673,47 @@ DECLARE
     exhausted boolean;
 BEGIN
     SELECT * INTO budget FROM gateway_cost_budgets
-    WHERE project_id = p_project AND currency = p_currency FOR NO KEY UPDATE;
+    WHERE workspace_id = p_workspace AND project_id = p_project AND currency = p_currency FOR NO KEY UPDATE;
     IF NOT FOUND THEN RETURN; END IF;
 
     period_window := gateway_cost_alert_window(budget.period, p_at);
     SELECT COALESCE(bool_or(event_type = 'budget.warning'), false), COALESCE(bool_or(event_type = 'budget.exhausted'), false)
     INTO warned, exhausted FROM gateway_cost_alert_period_events
-    WHERE project_id = p_project AND subject_id = p_project AND currency = p_currency
+    WHERE workspace_id = p_workspace AND project_id = p_project AND subject_id = p_project AND currency = p_currency
         AND period = budget.period AND period_start = lower(period_window)
         AND event_type IN ('budget.warning', 'budget.exhausted');
     IF warned AND (exhausted OR budget.mode <> 'hard') THEN RETURN; END IF;
 
     SELECT COALESCE(sum(estimated_micros + held_micros), 0) INTO exposure
-    FROM gateway_cost_budget_exposure WHERE project_id = p_project AND currency = p_currency
+    FROM gateway_cost_budget_exposure WHERE workspace_id = p_workspace AND project_id = p_project AND currency = p_currency
         AND reserved_at >= lower(period_window) AND reserved_at < upper(period_window);
 
     IF NOT warned AND exposure >= budget.warning_micros THEN
-        PERFORM gateway_enqueue_cost_alert(p_project, p_project, NULL, NULL, p_currency,
+        PERFORM gateway_enqueue_cost_alert(p_workspace, p_project, p_project, NULL, p_currency,
             budget.period, lower(period_window), 'budget.warning', p_occurred_at, exposure, budget.limit_micros::text);
     END IF;
     IF NOT exhausted AND budget.mode = 'hard' AND exposure >= budget.limit_micros THEN
-        PERFORM gateway_enqueue_cost_alert(p_project, p_project, NULL, NULL, p_currency,
+        PERFORM gateway_enqueue_cost_alert(p_workspace, p_project, p_project, NULL, p_currency,
             budget.period, lower(period_window), 'budget.exhausted', p_occurred_at, exposure, budget.limit_micros::text);
     END IF;
 END;
 $$;
 
-CREATE FUNCTION gateway_observe_key_cost(p_project text, p_key text, p_lineage text, p_currency text, p_at timestamp with time zone, p_occurred_at timestamp with time zone) RETURNS void
+CREATE FUNCTION gateway_observe_key_cost(p_workspace text, p_project text, p_key text, p_lineage text, p_currency text, p_at timestamp with time zone, p_occurred_at timestamp with time zone) RETURNS void
     LANGUAGE plpgsql
     AS $$
 DECLARE
     alert gateway_key_cost_alerts%ROWTYPE;
     period_window tstzrange;
     estimated numeric;
-    workspace_ids text[];
 BEGIN
     SELECT * INTO alert FROM gateway_key_cost_alerts
-    WHERE project_id = p_project AND lineage_id = p_lineage AND currency = p_currency FOR NO KEY UPDATE;
+    WHERE workspace_id = p_workspace AND project_id = p_project AND lineage_id = p_lineage AND currency = p_currency FOR NO KEY UPDATE;
     IF NOT FOUND THEN RETURN; END IF;
 
     period_window := gateway_cost_alert_window(alert.period, p_at);
     IF EXISTS (SELECT 1 FROM gateway_cost_alert_period_events
-        WHERE project_id = p_project AND subject_id = p_lineage AND currency = p_currency
+        WHERE workspace_id = p_workspace AND project_id = p_project AND subject_id = p_lineage AND currency = p_currency
             AND period = alert.period AND period_start = lower(period_window) AND event_type = 'key.cost_warning')
     THEN RETURN; END IF;
 
@@ -1724,10 +1721,10 @@ BEGIN
     -- reservation time determines the window, even when settlement is late.
     SELECT COALESCE((SELECT sum(c.amount_minor) * 1000000
         FROM gateway_task_charges c JOIN gateway_tasks t ON t.id = c.task_id
-        WHERE t.project_id = p_project AND c.key_lineage_id = p_lineage AND c.currency = p_currency
+        WHERE t.workspace_id = p_workspace AND t.project_id = p_project AND c.key_lineage_id = p_lineage AND c.currency = p_currency
             AND c.charged_at >= lower(period_window) AND c.charged_at < upper(period_window)), 0)
         + COALESCE((SELECT sum(estimated_cost_micros) FROM gateway_model_ledger
-        WHERE project_id = p_project AND key_lineage_id = p_lineage AND currency = p_currency
+        WHERE workspace_id = p_workspace AND project_id = p_project AND key_lineage_id = p_lineage AND currency = p_currency
             AND estimated_cost_micros IS NOT NULL
             AND reserved_at >= lower(period_window) AND reserved_at < upper(period_window)), 0)
     INTO estimated;
@@ -1736,8 +1733,7 @@ BEGIN
     -- the sum before converting the decimal string to PostgreSQL numeric.
     IF length(alert.warning_micros) > length(estimated::text) THEN RETURN; END IF;
     IF estimated > alert.warning_micros::numeric THEN
-        SELECT k.workspace_ids INTO workspace_ids FROM gateway_keys k WHERE k.id = p_key AND k.project_id = p_project;
-        PERFORM gateway_enqueue_cost_alert(p_project, p_key, p_lineage, workspace_ids, p_currency,
+        PERFORM gateway_enqueue_cost_alert(p_workspace, p_project, p_key, p_lineage, p_currency,
             alert.period, lower(period_window), 'key.cost_warning', p_occurred_at, estimated, alert.warning_micros);
     END IF;
 END;

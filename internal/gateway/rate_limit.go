@@ -15,7 +15,7 @@ var errKeyRateLimited = &apiError{http.StatusTooManyRequests, "rate_limited", "R
 
 // PostgreSQL LEAST preserves the Key limit when a Project ceiling is unset.
 const effectiveKeyRateLimit = `CASE WHEN matched.rate_limit_rps > 0 THEN LEAST(matched.rate_limit_rps,
-	(SELECT NULLIF((limits->>'rate_limit_rps')::bigint,0) FROM gateway_projects WHERE id=matched.project_id))
+	(SELECT NULLIF((limits->>'rate_limit_rps')::bigint,0) FROM gateway_projects WHERE workspace_id=matched.workspace_id AND id=matched.project_id))
 	ELSE 0 END`
 
 type keyRateLimitError struct{ retryAfter string }

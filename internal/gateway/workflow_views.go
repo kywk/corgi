@@ -145,11 +145,8 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 	return run, op.authorizeWorkflowLineage(p, run)
 }
 
-func (op *operation) authorizeWorkflowLineage(p Project, run storedWorkflow) error {
-	event := op.event
-	event.Action, event.TaskID, event.RequestID = "workflow.read", run.view.ParentTaskID, run.view.ID
-	event.ProjectID, event.WorkspaceID, event.PolicyVersion = p.ID, run.view.Scope.WorkspaceID, run.view.PolicyVersion
-	return op.authorizeConsumerLineage(p, run.keyLineageID, event)
+func (op *operation) authorizeWorkflowLineage(_ Project, run storedWorkflow) error {
+	return op.authorizeConsumerLineage(run.keyLineageID)
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {

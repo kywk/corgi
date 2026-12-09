@@ -4,13 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-const rotationKeysPath = "/admin/projects/alpha/keys"
+const rotationKeysPath = "/admin/workspaces/alpha/projects/qa/keys"
 
 func keyRotationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) {
 	t.Helper()
@@ -36,7 +35,7 @@ func rotationRequest(f fixture, status int, method, path, credential string, bod
 		f.t.Fatalf("%s %s failed", method, path)
 	}
 	if response.code != status {
-		f.t.Fatalf("%s %s returned %d, want %d", method, path, response.code, status)
+		f.t.Fatalf("%s %s returned %d, want %d (%s)", method, path, response.code, status, response.body)
 	}
 	return response
 }
@@ -71,13 +70,12 @@ func runKeyRotationSweep(app *Gateway) error {
 func TestPostgresKeyRotationGA3(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
 	peer, other := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	old := f.key("alpha", "qa")
+	old := f.scopeKey("alpha", "qa")
 	path := rotationKeysPath + "/" + old.Key.ID
-	f.backfillKeyForRotation(path)
 	next := unpack[issuedKey](t, rotationRequest(f, 201, "POST", path+"/rotate", testAdmin, map[string]int{"overlap_days": 1}))
 	if next.Key.ID == old.Key.ID || next.Key.SupersedesKeyID == nil || *next.Key.SupersedesKeyID != old.Key.ID ||
 		next.Key.LineageID != old.Key.LineageID || next.Key.RevokeAfter != nil ||
-		!slices.Equal(next.Key.WorkspaceIDs, old.Key.WorkspaceIDs) {
+		next.Key.WorkspaceID != old.Key.WorkspaceID || next.Key.ProjectID != old.Key.ProjectID {
 		t.Fatal("successor did not retain its lineage and scope with the expected predecessor")
 	}
 	until := start.Add(24 * time.Hour)
@@ -134,13 +132,14 @@ func TestPostgresKeyRotationGA3(t *testing.T) {
 		t.Fatal("old Key was not revoked at the scheduled boundary")
 	}
 	var audits int
-	for _, event := range unpack[struct{ Events []AuditEvent }](t, f.want(200, "GET", "/admin/audit?project_id=alpha", testAdmin, "", nil)).Events {
+	for _, event := range unpack[struct{ Events []AuditEvent }](t, f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa", testAdmin, "", nil)).Events {
 		if event.CredentialID != old.Key.ID || event.Action != "key.revoke" || event.Outcome != "ok" {
 			continue
 		}
 		audits++
-		if event.ReasonCode != "rotation_completed" || !event.At.Equal(until) || event.Actor == nil || event.Actor.Kind != "system" {
-			t.Fatal("automatic revocation has an unexpected audit reason, time or actor")
+		if event.ReasonCode != "rotation_completed" || event.WorkspaceID != "alpha" || event.ProjectID != "qa" ||
+			!event.At.Equal(until) || event.Actor == nil || event.Actor.Kind != "system" {
+			t.Fatal("automatic revocation has an unexpected audit reason, scope, time or actor")
 		}
 	}
 	var revocations, completions, total int
@@ -178,9 +177,8 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 	if err := json.Unmarshal(data, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	old := f.key("alpha", "qa")
+	old := f.scopeKey("alpha", "qa")
 	path := rotationKeysPath + "/" + old.Key.ID + "/rotate"
-	f.backfillKeyForRotation(rotationKeysPath + "/" + old.Key.ID)
 	assertFrozenError := func(name string, body any) {
 		t.Helper()
 		for _, want := range frozen.Errors {
@@ -197,6 +195,8 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
 	admin := f.workspaceAdmin("beta")
 	checkFault(t, rotationRequest(f, 404, "POST", path, admin, nil), "not_found")
+	// Same project ID in another Workspace must reject addressing alpha/qa's key even as superadmin.
+	checkFault(t, rotationRequest(f, 404, "POST", "/admin/workspaces/beta/projects/qa/keys/"+old.Key.ID+"/rotate", testAdmin, nil), "not_found")
 	for _, days := range []any{0, -1, 1.5, nil, frozen.Settings.Max + 1} {
 		assertFrozenError("overlap-exceeds-limit", map[string]any{"overlap_days": days})
 	}

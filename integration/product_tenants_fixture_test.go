@@ -135,8 +135,7 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 		wantLineage = ""
 	}
 	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID != wantLineage ||
-		issued.Key.ProjectID != p.Project || issued.Key.Purpose != "consumer" ||
-		!slices.Equal(issued.Key.WorkspaceIDs, []string{f.Workspace}) {
+		issued.Key.ProjectID != p.Project || issued.Key.WorkspaceID != f.Workspace {
 		t.Fatal("issued consumer key has the wrong Project or Workspace scope")
 	}
 	p.consumer, p.keyID = api{client: admin.client, base: admin.base, token: issued.Token, user: f.User}, issued.Key.ID

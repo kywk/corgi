@@ -8,7 +8,7 @@ import (
 
 func TestPostgresKeySuspensionGA7(t *testing.T) {
 	f, _, clock, start := lineageFixture(t)
-	key := f.key("alpha", "qa")
+	key := f.scopeKey("alpha", "qa")
 	path := rotationKeysPath + "/" + key.Key.ID
 	admin := func(status int, method, suffix string, body any) wireResponse {
 		t.Helper()
@@ -62,14 +62,14 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 		t.Fatal("the resumed Key could not read its original task")
 	}
 
-	audit := unpack[struct{ Events []AuditEvent }](t, rotationRequest(f, 200, "GET", "/admin/audit?project_id=alpha", testAdmin, nil))
+	audit := unpack[struct{ Events []AuditEvent }](t, rotationRequest(f, 200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa", testAdmin, nil))
 	want := map[string]string{"key.suspend": reason, "key.resume": resumeReason}
 	for _, event := range audit.Events {
 		reason, ok := want[event.Action]
 		if !ok || event.Outcome != "ok" || event.CredentialID != key.Key.ID {
 			continue
 		}
-		if event.Reason != reason || event.WorkspaceID != "qa" || event.Actor == nil {
+		if event.Reason != reason || event.WorkspaceID != "alpha" || event.ProjectID != "qa" || event.Actor == nil {
 			t.Fatal("successful Key transition is missing scoped audit details")
 		}
 		delete(want, event.Action)
@@ -82,8 +82,10 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 	f, _, clock, start := keyRotationFixture(t)
 	expires := start.Add(time.Minute)
-	key := unpack[issuedKey](t, rotationRequest(f, 201, "POST", rotationKeysPath, testAdmin,
-		map[string]any{"name": "Expiring fixture", "workspace_ids": []string{"qa"}, "expires_at": expires}))
+	key := f.scopeKey("alpha", "qa", func(m map[string]any) {
+		m["name"] = "Expiring fixture"
+		m["expires_at"] = expires
+	})
 	path := rotationKeysPath + "/" + key.Key.ID
 	const reason = "暫停至檢查完成"
 	body := map[string]string{"reason": reason}
@@ -105,7 +107,7 @@ func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 
 func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	f, app, _, _ := keyRotationFixture(t)
-	key := f.key("alpha", "qa").Key
+	key := f.scopeKey("alpha", "qa").Key
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tx, now, err := app.transaction(ctx)
@@ -114,7 +116,7 @@ func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
-	if _, _, err := op.suspendProjectKey(key.ProjectID, key.ID, keyHandoverOverdue, ""); err != nil {
+	if _, _, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyHandoverOverdue, ""); err != nil {
 		t.Fatal("seed the handover suspension")
 	}
 	if _, err := op.exec(`UPDATE gateway_keys SET handover_state='suspended_pending',

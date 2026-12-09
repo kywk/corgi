@@ -132,12 +132,11 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	f.project("alpha", p, p)
 	f.project("beta", p, p)
 	oldKey := f.key("alpha", "qa")
-	keyPath := "/admin/projects/alpha/keys/" + oldKey.Key.ID
-	f.backfillKeyForRotation(keyPath)
+	keyPath := "/admin/workspaces/alpha/projects/qa/keys/" + oldKey.Key.ID
 	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
 		map[string]any{"expires_at": time.Now().Add(time.Hour)}))
 	for _, key := range []issuedKey{oldKey, newKey} {
-		if key.Key.Purpose != "consumer" || key.Key.ExpiresAt == nil || !slices.Equal(key.Key.WorkspaceIDs, []string{"qa"}) {
+		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != "qa" || key.Key.ExpiresAt == nil {
 			t.Fatalf("invalid issued key: %+v", key.Key)
 		}
 		f.want(200, "GET", "/agents?workspace_id=qa", key.Token, "alice", nil)

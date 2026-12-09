@@ -2,26 +2,23 @@ package gateway
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 )
 
 type GovernanceSettings struct {
-	NonProdMaxDays             int        `json:"non_prod_max_days"`
-	RotationOverlapDefaultDays int        `json:"rotation_overlap_default_days"`
-	RotationOverlapMaxDays     int        `json:"rotation_overlap_max_days"`
-	LegacyExpiryBackfillDays   int        `json:"legacy_expiry_backfill_days"`
-	RequestTTLDays             int        `json:"request_ttl_days"`
-	HandoverSuspendDays        int        `json:"handover_suspend_days"`
-	HandoverRevokeDays         int        `json:"handover_revoke_days"`
-	ReviewProdDays             int        `json:"review_prod_days"`
-	ReviewNonProdDays          int        `json:"review_non_prod_days"`
-	ReviewGraceDays            int        `json:"review_grace_days"`
-	IdleProdNotifyDays         int        `json:"idle_prod_notify_days"`
-	IdleProdSuspendDays        int        `json:"idle_prod_suspend_days"`
-	IdleNonProdNotifyDays      int        `json:"idle_non_prod_notify_days"`
-	IdleNonProdSuspendDays     int        `json:"idle_non_prod_suspend_days"`
-	MetadataRequiredFrom       *time.Time `json:"metadata_required_from"`
+	NonProdMaxDays             int `json:"non_prod_max_days"`
+	RotationOverlapDefaultDays int `json:"rotation_overlap_default_days"`
+	RotationOverlapMaxDays     int `json:"rotation_overlap_max_days"`
+	RequestTTLDays             int `json:"request_ttl_days"`
+	HandoverSuspendDays        int `json:"handover_suspend_days"`
+	HandoverRevokeDays         int `json:"handover_revoke_days"`
+	ReviewProdDays             int `json:"review_prod_days"`
+	ReviewNonProdDays          int `json:"review_non_prod_days"`
+	ReviewGraceDays            int `json:"review_grace_days"`
+	IdleProdNotifyDays         int `json:"idle_prod_notify_days"`
+	IdleProdSuspendDays        int `json:"idle_prod_suspend_days"`
+	IdleNonProdNotifyDays      int `json:"idle_non_prod_notify_days"`
+	IdleNonProdSuspendDays     int `json:"idle_non_prod_suspend_days"`
 }
 
 func (g *Gateway) governanceSettingsRoutes() {
@@ -61,17 +58,13 @@ func putGovernanceSettings(op *operation) (reply, error) {
 	if err := op.authorizeGovernanceSettings(workbenchGovernanceSettingsWrite); err != nil {
 		return reply{}, err
 	}
-	var body struct {
-		GovernanceSettings
-		RequiredFrom json.RawMessage `json:"metadata_required_from"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
+	var settings GovernanceSettings
+	if err := decode(op.request, &settings, false); err != nil {
 		return reply{}, err
 	}
-	settings := body.GovernanceSettings
 	for _, days := range [...]int{
 		settings.NonProdMaxDays, settings.RotationOverlapDefaultDays, settings.RotationOverlapMaxDays,
-		settings.LegacyExpiryBackfillDays, settings.RequestTTLDays, settings.HandoverSuspendDays, settings.HandoverRevokeDays,
+		settings.RequestTTLDays, settings.HandoverSuspendDays, settings.HandoverRevokeDays,
 		settings.ReviewProdDays, settings.ReviewNonProdDays, settings.ReviewGraceDays,
 		settings.IdleProdNotifyDays, settings.IdleProdSuspendDays, settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays,
 	} {
@@ -81,17 +74,6 @@ func putGovernanceSettings(op *operation) (reply, error) {
 	}
 	if settings.RotationOverlapDefaultDays > settings.RotationOverlapMaxDays {
 		return reply{}, invalid("The default rotation overlap exceeds the maximum")
-	}
-	var requiredFrom *string
-	if json.Unmarshal(body.RequiredFrom, &requiredFrom) != nil {
-		return reply{}, invalid("metadata_required_from must be a UTC RFC 3339 timestamp or null")
-	}
-	if requiredFrom != nil {
-		at, err := time.Parse(time.RFC3339, *requiredFrom)
-		if err != nil || !strings.HasSuffix(*requiredFrom, "Z") {
-			return reply{}, invalid("metadata_required_from must be a UTC RFC 3339 timestamp or null")
-		}
-		settings.MetadataRequiredFrom = &at
 	}
 	raw, err := json.Marshal(settings)
 	if err != nil {

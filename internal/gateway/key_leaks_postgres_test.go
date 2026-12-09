@@ -19,7 +19,7 @@ func ga9Exchange(f fixture, want int, method, path, credential, user string, bod
 	f.t.Helper()
 	result, err := f.exchange(method, path, credential, user, body, configure...)
 	if err != nil || result.code != want {
-		f.t.Fatalf("GA9 %s %s returned %d, want %d", method, path, result.code, want)
+		f.t.Fatalf("GA9 %s %s returned %d, want %d (%s)", method, path, result.code, want, result.body)
 	}
 	return result
 }
@@ -44,36 +44,25 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	f.project("alpha", p, p)
 	f.addAgent(testAgent, "work", routeNone, 0)
 	f.assignAgent("alpha", "qa", testAgent)
-	issue := func(workspaces ...string) issuedKey {
-		return unpack[issuedKey](t, ga9Exchange(f, 201, "POST", "/admin/projects/alpha/keys", testAdmin, "",
-			map[string]any{"name": "fixture", "workspace_ids": workspaces}))
-	}
-	issued := issue("qa")
-	if !validProjectKeyV2(issued.Token) {
+
+	issued := f.scopeKey("alpha", "qa")
+	secondKey := f.scopeKey("alpha", "qa")
+	if !validProjectKeyV2(issued.Token) || !validProjectKeyV2(secondKey.Token) {
 		t.Fatal("issued Keys do not pass v2 validation")
 	}
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + issued.Key.ID)
-	rotated := unpack[issuedKey](t, ga9Exchange(f, 201, "POST", "/admin/projects/alpha/keys/"+issued.Key.ID+"/rotate", testAdmin, "", nil))
+	rotated := unpack[issuedKey](t, ga9Exchange(f, 201, "POST",
+		"/admin/workspaces/alpha/projects/qa/keys/"+issued.Key.ID+"/rotate", testAdmin, "", nil))
 	if !validProjectKeyV2(rotated.Token) || rotated.Key.LineageID != issued.Key.LineageID {
 		t.Fatal("rotation changed the lineage or issued an invalid v2 Key")
 	}
 
-	const legacyID = "ga9-legacy-key"
-	legacy, err := randomID(projectKeyPrefix)
-	if err != nil {
-		t.Fatal("generate legacy fixture")
-	}
-	if _, err := app.db.Exec(`INSERT INTO gateway_keys (id, project_id, name, role, workspace_ids, token_hash, created_at)
-		VALUES ($1, 'alpha', 'fixture', 'project', '{qa}', $2, $3)`, legacyID, tokenHash(legacy), start); err != nil {
-		t.Fatal("insert legacy fixture")
-	}
 	id := f.submit(issued.Token, taskInput("leak-running"))
 	worker := f.node("ga9-worker", "self_managed", "alpha")
 	attempt := f.claim(200, "ga9-worker", worker, "leak-attempt")
 	if attempt.TaskID != id {
 		t.Fatal("worker did not claim the task created by the reported Key")
 	}
-	legacyTask := f.submit(legacy, taskInput("leak-legacy"))
+	secondTask := f.submit(secondKey.Token, taskInput("leak-second"))
 
 	var frozen struct {
 		LeakReports []keyLeakResult `json:"leak_reports"`
@@ -110,6 +99,10 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 		r.Header.Set("X-Fixture-Scope", "other-project")
 	})
 	tampered := corruptProjectKeyChecksum(issued.Token)
+	legacyV1, err := randomID(projectKeyPrefix)
+	if err != nil {
+		t.Fatal("generate v1 format candidate")
+	}
 	unknown, err := newProjectKeyToken()
 	if err != nil {
 		t.Fatal("generate unissued fixture")
@@ -118,7 +111,7 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal("generate non-Key fixture")
 	}
-	for _, candidate := range []string{tampered, unknown, worker, otherFormat} {
+	for _, candidate := range []string{tampered, legacyV1, unknown, worker, otherFormat} {
 		miss := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(candidate, source))
 		if string(bytes.TrimSpace(miss.body)) != `{"matched":false}` || unpack[keyLeakResult](t, miss) != frozen.LeakReports[0] {
 			t.Fatal("a non-match did not use the frozen response shape")
@@ -141,25 +134,25 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 	if f.task(rotated.Token, id).Status != "cancelled" {
 		t.Fatal("worker could not acknowledge cancellation")
 	}
-	if f.task(legacy, legacyTask).Status != "queued" {
+	if f.task(secondKey.Token, secondTask).Status != "queued" {
 		t.Fatal("report affected a task submitted by another Key")
 	}
 	replay := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(issued.Token, source))
 	if unpack[keyLeakResult](t, replay) != matched {
 		t.Fatal("a repeated report did not identify the matched Key")
 	}
-	legacyMatch := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(legacy, source+" "+legacy))
-	if unpack[keyLeakResult](t, legacyMatch) != (keyLeakResult{true, legacyID, "alpha"}) {
-		t.Fatal("report did not match a legacy Key")
+	secondMatch := ga9Exchange(f, 200, "POST", ga9LeakPath, testAdmin, "", request(secondKey.Token, source+" "+secondKey.Token))
+	if unpack[keyLeakResult](t, secondMatch) != (keyLeakResult{true, secondKey.Key.ID, "qa"}) {
+		t.Fatal("report did not match the second Key")
 	}
-	ga9Exchange(f, 401, "GET", "/tasks/"+legacyTask, legacy, "alice", nil)
+	ga9Exchange(f, 401, "GET", "/tasks/"+secondTask, secondKey.Token, "alice", nil)
 
 	var count int
 	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_event_outbox WHERE event_type='key.leaked'`).Scan(&count); err != nil || count != 2 {
 		t.Fatal("expected one event per revoked Key")
 	}
-	var reason, primarySource, legacySource string
-	if err := app.db.QueryRow(`SELECT reason FROM gateway_audit WHERE action=$1 AND reason_code='leaked' AND credential_id=$2 ORDER BY id LIMIT 1`,
+	var reason, primarySource, secondSource string
+	if err := app.db.QueryRow(`SELECT reason FROM gateway_audit WHERE action=$1 AND reason_code='leaked' AND workspace_id='alpha' AND credential_id=$2 ORDER BY id LIMIT 1`,
 		PermissionKeyLeakReport, issued.Key.ID).Scan(&reason); err != nil {
 		t.Fatal("missing leak audit and reason code")
 	}
@@ -173,7 +166,7 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 		FROM (SELECT convert_from(body,'UTF8')::jsonb AS payload FROM gateway_event_outbox WHERE event_type='key.leaked') events
 		WHERE payload #>> '{subject,id}'=$1`
 	if app.db.QueryRow(eventSource, issued.Key.ID).Scan(&primarySource) != nil || primarySource != source ||
-		app.db.QueryRow(eventSource, legacyID).Scan(&legacySource) != nil || legacySource != "[redacted]" {
+		app.db.QueryRow(eventSource, secondKey.Key.ID).Scan(&secondSource) != nil || secondSource != "[redacted]" {
 		t.Fatal("event did not preserve a safe report source")
 	}
 
@@ -185,11 +178,11 @@ func TestPostgresGA9KeyLeak(t *testing.T) {
 		t.Fatal("read data for credential scan")
 	}
 	log.SetOutput(logOutput)
-	for _, candidate := range []string{issued.Token, rotated.Token, legacy, worker, tampered, unknown, otherFormat} {
+	for _, candidate := range []string{issued.Token, secondKey.Token, rotated.Token, legacyV1, worker, tampered, unknown, otherFormat} {
 		if bytes.Contains(stored, []byte(hex.EncodeToString([]byte(candidate)))) {
 			t.Fatal("a raw credential was present in a binary database field")
 		}
-		for _, sink := range [][]byte{logs.Bytes(), stored, denied.body, match.body, replay.body, legacyMatch.body} {
+		for _, sink := range [][]byte{logs.Bytes(), stored, denied.body, match.body, replay.body, secondMatch.body} {
 			if bytes.Contains(sink, []byte(candidate)) {
 				t.Fatal("a raw credential was present in stored data, a response, or logs")
 			}
@@ -204,22 +197,19 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	t.Cleanup(server.Close)
 	origin := "http://" + server.Listener.Addr().String()
 	idp := newEnterpriseOIDCProvider(t, origin+oidcCallbackPath)
-	legacyScope := Scope{ProjectID: "ga9-project", WorkspaceID: "qa"}
 	app := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
 		Issuer: idp.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: idp.callback,
 	}})
 	seedGroupAssignments(t, app, map[string][]RoleAssignment{
-		"legacy-reporters": {{Role: workbenchAudit, Scope: Scope{WorkspaceID: legacyScope.ProjectID}, Permissions: []string{PermissionAuditExport, PermissionKeyLeakReport}}},
+		"team-reporters": {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "ga9-team-ws"}, Permissions: []string{PermissionAuditExport, PermissionKeyLeakReport}}},
 	})
 	mux.Handle("/v1/", app)
 	server.Start()
 	f.base = origin
-	p := basicPolicy("qa", "restricted")
-	f.project(legacyScope.ProjectID, p, p)
-	p = basicPolicy("qa")
-	f.project("ga9-other-project", p, p)
-	seedScope(t, app.db, "ga9-workspace", "ga9-canonical-project")
-	seedScope(t, app.db, "ga9-other-workspace", "ga9-canonical-other")
+	p := basicPolicy("qa", "other-proj")
+	f.project("ga9-workspace", p, p)
+	f.project("ga9-other-workspace", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("ga9-team-ws", basicPolicy("qa"), basicPolicy("qa"))
 
 	login := func(subject string, groups []string) (*http.Client, adminSessionView) {
 		t.Helper()
@@ -233,7 +223,7 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	const subject = "ga9-auditor"
 	assign := func(want int, id, role string, permissions ...string) wireResponse {
 		return ga9Exchange(f, want, "PUT", assignments+id, testAdmin, "", map[string]any{
-			"role": role, "scope": Scope{WorkspaceID: "ga9-workspace"}, "subject": subject,
+			"role": role, "scope": Scope{WorkspaceID: "ga9-workspace", ProjectID: "qa"}, "subject": subject,
 			"permissions": permissions, "reason": "GA9 fixture",
 		})
 	}
@@ -260,13 +250,13 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	assign(201, "ga9-audit", workbenchAudit)
 	assign(400, "ga9-invalid", workbenchBusinessManager, PermissionKeyLeakReport)
 	auditor, _ := login(subject, nil)
-	scopedKey := f.key(legacyScope.ProjectID, "qa")
+	scopedKey := f.scopeKey("ga9-workspace", "qa")
 	report(auditor, 403, scopedKey)
 	assign(201, "ga9-report-only", workbenchAudit, PermissionKeyLeakReport)
-	enterpriseRequest(t, auditor, "GET", origin+"/v1/admin/workbench/effective-permissions?action=audit.export&workspace_id=ga9-workspace", nil, 403)
-	otherProject := f.key("ga9-other-project", "qa")
-	mixed := f.key(legacyScope.ProjectID, "qa", "restricted")
-	for _, candidate := range []issuedKey{otherProject, mixed} {
+	enterpriseRequest(t, auditor, "GET", origin+"/v1/admin/workbench/effective-permissions?action=audit.export&workspace_id=ga9-workspace&project_id=qa", nil, 403)
+	otherWorkspace := f.scopeKey("ga9-other-workspace", "qa")
+	otherProject := f.scopeKey("ga9-workspace", "other-proj")
+	for _, candidate := range []issuedKey{otherWorkspace, otherProject} {
 		report(auditor, 404, candidate)
 		var revoked bool
 		if err := app.db.QueryRow(`SELECT revoked_at IS NOT NULL FROM gateway_keys WHERE id=$1`, candidate.Key.ID).Scan(&revoked); err != nil || revoked {
@@ -284,22 +274,22 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	}
 	report(auditor, 403, scopedKey)
 
-	legacyAuditor, session := login("ga9-legacy-auditor", []string{"legacy-reporters"})
-	legacyAllowedKey := f.key(legacyScope.ProjectID, "qa")
-	report(legacyAuditor, 200, legacyAllowedKey)
+	groupAuditor, session := login("ga9-team-auditor", []string{"team-reporters"})
+	teamKey := f.scopeKey("ga9-team-ws", "qa")
+	report(groupAuditor, 200, teamKey)
 	for _, revoked := range []bool{true, false} {
 		ga9Exchange(f, 204, "PUT", "/admin/actors/"+session.Actor.ID+"/grant-revocations", testAdmin, "", map[string]any{
-			"scope": Scope{WorkspaceID: legacyScope.ProjectID}, "permission": PermissionKeyLeakReport, "revoked": revoked, "reason": "GA9 fixture",
+			"scope": Scope{WorkspaceID: "ga9-team-ws"}, "permission": PermissionKeyLeakReport, "revoked": revoked, "reason": "GA9 fixture",
 		})
 		if revoked {
-			report(legacyAuditor, 403, legacyAllowedKey)
-			_, wire := enterpriseRequest(t, legacyAuditor, "GET", origin+"/v1/admin/session", nil, 200)
+			report(groupAuditor, 403, teamKey)
+			_, wire := enterpriseRequest(t, groupAuditor, "GET", origin+"/v1/admin/session", nil, 200)
 			grants := unpack[adminSessionView](t, wire).Assignments
 			if len(grants) != 1 || !slices.Equal(grants[0].Permissions, []string{PermissionAuditExport}) {
 				t.Fatal("revoking the report permission changed the audit export grant")
 			}
 		} else {
-			report(legacyAuditor, 200, legacyAllowedKey)
+			report(groupAuditor, 200, teamKey)
 		}
 	}
 }

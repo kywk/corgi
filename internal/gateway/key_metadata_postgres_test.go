@@ -15,11 +15,6 @@ const governanceSettingsPath = "/v1/admin/governance-settings"
 
 type keyGovernanceFixture struct {
 	Settings GovernanceSettings
-	Backfill struct {
-		Prod            map[string]string
-		NonProd         map[string]string `json:"non_prod"`
-		AuditReasonCode string            `json:"audit_reason_code"`
-	} `json:"metadata_backfill"`
 }
 
 func loadKeyGovernanceFixture(t *testing.T) keyGovernanceFixture {
@@ -30,12 +25,6 @@ func loadKeyGovernanceFixture(t *testing.T) keyGovernanceFixture {
 		t.Fatal("read governance HTTP fixture")
 	}
 	return fixture
-}
-
-func (f fixture) backfillKeyForRotation(path string) {
-	f.t.Helper()
-	metadata := loadKeyGovernanceFixture(f.t).Backfill.Prod
-	rotationRequest(f, 200, "PATCH", path, testAdmin, metadata)
 }
 
 func keyGovernanceGateway(t *testing.T) (fixture, *Gateway, *eventTestClock) {
@@ -75,7 +64,7 @@ func governanceRequest(t *testing.T, app *Gateway, status int, actor, method, pa
 	out := httptest.NewRecorder()
 	app.ServeHTTP(out, req)
 	if out.Code != status {
-		t.Fatalf("%s %s returned %d, want %d", method, path, out.Code, status)
+		t.Fatalf("%s %s returned %d, want %d (%s)", method, path, out.Code, status, out.Body.String())
 	}
 	return out
 }
@@ -105,96 +94,87 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	_, app, clock := keyGovernanceGateway(t)
 	frozen := loadKeyGovernanceFixture(t)
 	route := "/v1" + rotationKeysPath
-	legacyBody := map[string]any{"name": "Legacy reports", "workspace_ids": []string{"qa"}}
-	legacy := governanceRequest(t, app, 201, "project", "POST", route, legacyBody)
-	if legacy.Header().Get("Deprecation") != "true" || legacy.Header().Get("Warning") != `299 - "metadata_required"` {
-		t.Fatal("legacy issuance warnings are missing")
-	}
-	old := governanceKeyResult(t, legacy)
-	if old.MetadataComplete || old.Environment != nil || old.OwnerActorID != nil || old.OwningTeam != nil || old.Description != nil {
-		t.Fatal("legacy issuance projected metadata")
-	}
-	path := route + "/" + old.ID
-	rotate := path + "/rotate"
-	governanceFault(t, governanceRequest(t, app, 409, "project", "POST", rotate, nil), "metadata_required")
-	governanceFault(t, governanceRequest(t, app, 404, "other", "PATCH", path, frozen.Backfill.Prod), "not_found")
-	governanceFault(t, governanceRequest(t, app, 403, "project", "PATCH", path, frozen.Backfill.NonProd), "forbidden")
 
-	partial := governanceResult[ProjectKey](t, governanceRequest(t, app, 200, "project", "PATCH", path,
-		map[string]string{"description": frozen.Backfill.Prod["description"]}))
-	if partial.MetadataComplete || partial.Environment != nil || partial.RevokeAfter != nil {
-		t.Fatal("partial update or rejected rotation changed legacy state")
-	}
-	updated := governanceResult[ProjectKey](t, governanceRequest(t, app, 200, "project", "PATCH", path, frozen.Backfill.Prod))
-	if !updated.MetadataComplete || updated.Environment == nil || *updated.Environment != "prod" || updated.LineageID != old.LineageID {
-		t.Fatal("environment backfill did not complete the original Key")
-	}
-	governanceFault(t, governanceRequest(t, app, 409, "platform", "PATCH", path, frozen.Backfill.NonProd), "invalid_state")
-	governanceFault(t, governanceRequest(t, app, 409, "project", "PATCH", path, frozen.Backfill.Prod), "invalid_state")
-	next := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", rotate, nil))
-	if !next.MetadataComplete || next.LineageID != old.LineageID || !reflect.DeepEqual(next.keyMetadata, updated.keyMetadata) {
-		t.Fatal("rotation did not retain governance metadata")
-	}
-	var audits int
-	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE credential_id=$1 AND reason_code=$2
-		AND project_id='alpha' AND action='key.metadata.update' AND outcome='ok' AND actor_id='project'`,
-		old.ID, frozen.Backfill.AuditReasonCode).Scan(&audits); err != nil || audits != 1 {
-		t.Fatal("expected one successful environment backfill audit")
+	for _, missing := range []map[string]any{
+		{"name": "Missing env", "owner_actor_id": "oidc:owner", "owning_team": "reports"},
+		{"name": "Missing owner", "environment": "non_prod", "owning_team": "reports"},
+		{"name": "Missing team", "environment": "non_prod", "owner_actor_id": "oidc:owner"},
+		{"name": "Null env", "environment": nil, "owner_actor_id": "oidc:owner", "owning_team": "reports"},
+		{"name": "Bad description", "environment": "non_prod", "owner_actor_id": "oidc:owner", "owning_team": "reports", "description": ""},
+	} {
+		governanceFault(t, governanceRequest(t, app, 400, "project", "POST", route, missing), "invalid_request")
 	}
 
-	adminBody := map[string]any{"name": "Legacy administrator", "role": workbenchWorkspaceAdmin}
-	admin := governanceRequest(t, app, 201, "platform", "POST", route, adminBody)
-	if governanceKeyResult(t, admin).MetadataComplete || admin.Header().Get("Deprecation") != "true" {
-		t.Fatal("legacy project_admin rule was bypassed")
-	}
-
-	nonProd := map[string]any{"name": "Test reports", "workspace_ids": []string{"qa"}}
-	for key, value := range frozen.Backfill.NonProd {
-		nonProd[key] = value
+	nonProd := map[string]any{
+		"name":           "Test reports",
+		"environment":    keyEnvironmentNonProd,
+		"owner_actor_id": "oidc:reporter",
+		"owning_team":    "reporting",
+		"description":    "Report summary",
 	}
 	response := governanceRequest(t, app, 201, "project", "POST", route, nonProd)
 	key := governanceKeyResult(t, response)
 	maxExpiry := clock.now().AddDate(0, 0, frozen.Settings.NonProdMaxDays)
-	if !key.MetadataComplete || key.ExpiresAt == nil || !key.ExpiresAt.Equal(maxExpiry) || response.Header().Get("Deprecation") != "" {
-		t.Fatal("complete non-production key has the wrong expiry or warnings")
+	if key.WorkspaceID != "alpha" || key.ProjectID != "qa" || key.Environment != keyEnvironmentNonProd ||
+		key.OwnerActorID != "oidc:reporter" || key.OwningTeam != "reporting" || key.Description == nil ||
+		*key.Description != "Report summary" || key.ExpiresAt == nil || !key.ExpiresAt.Equal(maxExpiry) ||
+		response.Header().Get("Deprecation") != "" || response.Header().Get("Warning") != "" {
+		t.Fatalf("issued non-production key has unexpected metadata, expiry or headers: %+v", key)
 	}
+
+	// Description is optional (omitted or null).
+	noDesc := map[string]any{
+		"name":           "Without description",
+		"environment":    keyEnvironmentNonProd,
+		"owner_actor_id": "oidc:reporter",
+		"owning_team":    "reporting",
+	}
+	if got := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", route, noDesc)); got.Description != nil {
+		t.Fatal("omitted description must project as null")
+	}
+
 	nonProd["expires_at"] = maxExpiry.Add(time.Second)
 	governanceFault(t, governanceRequest(t, app, 400, "project", "POST", route, nonProd), "invalid_request")
 	nonProd["expires_at"] = maxExpiry
 	governanceRequest(t, app, 201, "project", "POST", route, nonProd)
-	nonProd["environment"] = "prod"
+	nonProd["environment"] = keyEnvironmentProd
 	governanceFault(t, governanceRequest(t, app, 403, "project", "POST", route, nonProd), "approval_required")
-	delete(nonProd, "expires_at")
-	nonProd["environment"] = "non_prod"
-	delete(nonProd, "description")
+
+	path := route + "/" + key.ID
+	governanceFault(t, governanceRequest(t, app, 404, "other", "PATCH", path, map[string]string{"owning_team": "analytics"}), "not_found")
+	governanceFault(t, governanceRequest(t, app, 400, "project", "PATCH", path, map[string]string{"environment": "prod"}), "invalid_request")
+
+	updated := governanceResult[ProjectKey](t, governanceRequest(t, app, 200, "project", "PATCH", path, map[string]string{
+		"owner_actor_id": "oidc:lead",
+		"owning_team":    "analytics",
+		"description":    "Updated report summary",
+	}))
+	if updated.OwnerActorID != "oidc:lead" || updated.OwningTeam != "analytics" || updated.Description == nil ||
+		*updated.Description != "Updated report summary" || updated.Environment != keyEnvironmentNonProd {
+		t.Fatalf("metadata update did not persist cleanly: %+v", updated)
+	}
+	next := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", path+"/rotate", nil))
+	if next.LineageID != key.LineageID || !reflect.DeepEqual(next.keyMetadata, updated.keyMetadata) {
+		t.Fatal("rotation did not retain governance metadata")
+	}
 
 	settings := frozen.Settings
-	enforce := clock.now().Add(time.Hour)
-	settings.MetadataRequiredFrom = &enforce
 	settings.NonProdMaxDays = 12
 	settings.RotationOverlapDefaultDays = 92
 	settings.RotationOverlapMaxDays = 100
 	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
-	governanceRequest(t, app, 201, "project", "POST", route, legacyBody)
-	clock.advance(time.Hour)
-	required := governanceLineageFixture(t)["metadata-required-date"]
-	atCutoff := governanceRequest(t, app, required.Status, "project", "POST", route, legacyBody)
-	if governanceResult[struct{ Error apiError }](t, atCutoff).Error != required.Error {
-		t.Fatal("enforced metadata error differs from the frozen fixture")
-	}
-	governanceFault(t, governanceRequest(t, app, 400, "platform", "POST", route, adminBody), "invalid_request")
-	governanceFault(t, governanceRequest(t, app, 400, "project", "POST", route, nonProd), "invalid_request")
-	nonProd["description"] = frozen.Backfill.NonProd["description"]
-	key = governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", route, nonProd))
-	if key.ExpiresAt == nil || !key.ExpiresAt.Equal(clock.now().AddDate(0, 0, settings.NonProdMaxDays)) {
+	delete(nonProd, "expires_at")
+	nonProd["environment"] = keyEnvironmentNonProd
+	short := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", route, nonProd))
+	if short.ExpiresAt == nil || !short.ExpiresAt.Equal(clock.now().AddDate(0, 0, settings.NonProdMaxDays)) {
 		t.Fatal("issuance did not read the updated lifetime")
 	}
-	keyPath := route + "/" + key.ID
+	keyPath := route + "/" + short.ID
 	governanceFault(t, governanceRequest(t, app, 400, "project", "POST", keyPath+"/rotate",
 		map[string]int{"overlap_days": settings.RotationOverlapMaxDays + 1}), "invalid_request")
 	governanceRequest(t, app, 201, "project", "POST", keyPath+"/rotate", nil)
 	var scheduled time.Time
-	if err := app.db.QueryRow(`SELECT revoke_after FROM gateway_keys WHERE id=$1`, key.ID).Scan(&scheduled); err != nil ||
+	if err := app.db.QueryRow(`SELECT revoke_after FROM gateway_keys WHERE id=$1`, short.ID).Scan(&scheduled); err != nil ||
 		!scheduled.Equal(clock.now().AddDate(0, 0, settings.RotationOverlapDefaultDays)) {
 		t.Fatal("rotation did not read the updated default overlap")
 	}

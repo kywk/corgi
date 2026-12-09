@@ -240,15 +240,6 @@ func (op *operation) assignmentsWithRole(roles ...string) []RoleAssignment {
 	return out
 }
 
-// keyScope is the (workspace, project) scope a Key belongs to.
-func keyScope(projectID string, key ProjectKey) Scope {
-	scope := Scope{ProjectID: projectID}
-	if len(key.WorkspaceIDs) != 0 {
-		scope.WorkspaceID = key.WorkspaceIDs[0]
-	}
-	return scope
-}
-
 // allowedWorkspaces reports whether any of the actions is held globally or, if
 // not, the Workspaces on which it is held.
 func (op *operation) allowedWorkspaces(actions []string) (bool, []string) {

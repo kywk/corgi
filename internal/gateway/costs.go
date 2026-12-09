@@ -11,8 +11,8 @@ import (
 func (g *Gateway) costRoutes() {
 	g.route("GET /v1/admin/costs", workbenchCostRead, "", listCosts)
 	g.route("POST /v1/admin/projects/{project_id}/models/{model_id}/prices", workbenchModelPriceWrite, "model.price", createModelPrice)
-	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudgetWithEvents)
-	g.route("POST /v1/admin/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudgetWithEvents)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
 	g.keyCostAlertRoutes()
 }
 
@@ -443,6 +443,10 @@ func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAle
 }
 
 func reconcileProjectModel(op *operation) (reply, error) {
+	p, err := op.pathProject(workbenchBudgetWrite)
+	if err != nil {
+		return reply{}, err
+	}
 	var body struct {
 		AttemptID    string `json:"attempt_id"`
 		RequestID    string `json:"request_id"`
@@ -457,9 +461,9 @@ func reconcileProjectModel(op *operation) (reply, error) {
 	if !validID(body.AttemptID) || !key.valid() {
 		return reply{}, invalid("Invalid route attempt identity")
 	}
-	project := op.request.PathValue("project_id")
 	a, err := scanAttempt(op.row(attemptSelect+` WHERE id=$1 AND EXISTS
-		(SELECT 1 FROM gateway_tasks t WHERE t.id=gateway_attempts.task_id AND t.project_id=$2)`, body.AttemptID, project))
+		(SELECT 1 FROM gateway_tasks t WHERE t.id=gateway_attempts.task_id AND t.workspace_id=$2 AND t.project_id=$3)`,
+		body.AttemptID, p.WorkspaceID, p.ID))
 	if err != nil {
 		return reply{}, err
 	}

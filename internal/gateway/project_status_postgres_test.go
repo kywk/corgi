@@ -255,7 +255,7 @@ func assertProjectArchiveEvents(t *testing.T, app *Gateway, keys []ProjectKey, r
 	}
 	for _, key := range keys {
 		event := revoked[key.ID]
-		if event.Subject.LineageID != key.LineageID || !slices.Equal(event.WorkspaceIDs, key.WorkspaceIDs) {
+		if event.Subject.LineageID != key.LineageID || !slices.Equal(event.WorkspaceIDs, []string{key.WorkspaceID}) {
 			t.Fatal("Key revocation event scope does not match the revoked Key")
 		}
 	}
