@@ -295,7 +295,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	alpha := f.key("pw01-alpha", RoleProject, "qa").Token
 	beta := f.key("pw01-beta", RoleProject, "qa").Token
 	node := f.node("provider-worker", "managed", "pw01-alpha", "pw01-beta")
-	f.want(200, "POST", "/nodes/provider-worker/heartbeat", node, "", map[string][]string{"ready_model_ids": {"assist", "boreal-assist"}})
+	f.beatWant(200, "/nodes/provider-worker", node, map[string][]string{"ready_model_ids": {"assist", "boreal-assist"}})
 	doModelCall := func(status int, work assignment, id string) wireResponse {
 		t.Helper()
 		return f.want(status, "POST", "/nodes/provider-worker/attempts/"+work.AttemptID+"/model", node, "",

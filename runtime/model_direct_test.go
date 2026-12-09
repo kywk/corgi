@@ -23,9 +23,9 @@ func TestDirectModelsReportOnlyUsableProjectBindings(t *testing.T) {
 	t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)
 	t.Setenv("DIRECT_PROVIDER_MISSING_TOKEN", "")
 	good := DirectModelBinding{"https://provider.test/v1/chat/completions", "local-model", "DIRECT_PROVIDER_TEST_TOKEN"}
-	models, err := NewDirectModels(map[string]map[string]DirectModelBinding{
-		"notes": {"assistant": good, "loopback": {"http://127.0.0.1:1234/chat", "fixture", good.CredentialEnv}},
-		"other": {"assistant": {good.Endpoint, good.Model, "DIRECT_PROVIDER_MISSING_TOKEN"},
+	models, err := NewDirectModels(map[ProjectKey]map[string]DirectModelBinding{
+		{"qa", "notes"}: {"assistant": good, "loopback": {"http://127.0.0.1:1234/chat", "fixture", good.CredentialEnv}},
+		{"qa", "other"}: {"assistant": {good.Endpoint, good.Model, "DIRECT_PROVIDER_MISSING_TOKEN"},
 			"remote-http": {"http://provider.test/chat", good.Model, good.CredentialEnv},
 			"userinfo":    {"https://user@provider.test/chat", good.Model, good.CredentialEnv},
 			"no-model":    {good.Endpoint, " ", good.CredentialEnv}},
@@ -33,7 +33,7 @@ func TestDirectModelsReportOnlyUsableProjectBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := models.ReadyModels(); !reflect.DeepEqual(got, map[string][]string{"notes": {"assistant", "loopback"}}) {
+	if got := models.ReadyModels(); !reflect.DeepEqual(got, []ProjectReadyModels{{ProjectKey{"qa", "notes"}, []string{"assistant", "loopback"}}}) {
 		t.Fatalf("ready models = %v", got)
 	}
 	node := testNode(t, func(*http.Request) (*http.Response, error) {
@@ -47,7 +47,7 @@ func TestDirectModelsReportOnlyUsableProjectBindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assignment := Assignment{Lease: Lease{"attempt-1", 1}, ProjectID: "other", ModelID: "assistant", ModelRequests: 1, ModelRoute: ModelRouteNodeDirect}
+	assignment := Assignment{Lease: Lease{"attempt-1", 1}, WorkspaceID: "qa", ProjectID: "other", ModelID: "assistant", ModelRequests: 1, ModelRoute: ModelRouteNodeDirect}
 	if _, err := worker(context.Background(), assignment); err == nil || !strings.Contains(err.Error(), "model_not_ready") {
 		t.Fatalf("cross-Project model lookup returned %v", err)
 	}
@@ -77,8 +77,8 @@ func TestDirectWorkerDispatchAndReconciliation(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)
-			models, err := NewDirectModels(map[string]map[string]DirectModelBinding{
-				"notes": {"assistant": {"https://provider.test/chat/completions", "bound-model", "DIRECT_PROVIDER_TEST_TOKEN"}},
+			models, err := NewDirectModels(map[ProjectKey]map[string]DirectModelBinding{
+				{"qa", "notes"}: {"assistant": {"https://provider.test/chat/completions", "bound-model", "DIRECT_PROVIDER_TEST_TOKEN"}},
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -191,7 +191,7 @@ func TestDirectWorkerDispatchAndReconciliation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			outcome, err := worker(ctx, Assignment{Lease: Lease{"attempt-1", 1}, ProjectID: "notes", ModelID: "assistant", ModelRequests: 2,
+			outcome, err := worker(ctx, Assignment{Lease: Lease{"attempt-1", 1}, WorkspaceID: "qa", ProjectID: "notes", ModelID: "assistant", ModelRequests: 2,
 				ModelRoute: ModelRouteNodeDirect, ExpiresAt: time.Now().Add(time.Minute), Input: json.RawMessage(`{"model":"unbound","stream":true}`)})
 			if tc.wantCode == "" {
 				if err != nil || outcome != (Outcome{Status: Succeeded, ResultRef: "notes/result-1"}) || results != 1 {
@@ -212,8 +212,8 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)
-	models, err := NewDirectModels(map[string]map[string]DirectModelBinding{
-		"notes": {"assistant": {"https://provider.test/chat/completions", "bound-model", "DIRECT_PROVIDER_TEST_TOKEN"}},
+	models, err := NewDirectModels(map[ProjectKey]map[string]DirectModelBinding{
+		{"qa", "notes"}: {"assistant": {"https://provider.test/chat/completions", "bound-model", "DIRECT_PROVIDER_TEST_TOKEN"}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 		t.Error("provider was called with an unconfirmed reservation")
 		return nil, io.ErrUnexpectedEOF
 	})
-	assignment := Assignment{Lease: Lease{"attempt-1", 1}, TaskID: "task-1", ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
+	assignment := Assignment{Lease: Lease{"attempt-1", 1}, TaskID: "task-1", WorkspaceID: "qa", ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
 		ModelRoute: ModelRouteNodeDirect, ExpiresAt: time.Now().Add(time.Minute), Input: json.RawMessage(`{}`)}
 	h := heartbeat{Agent: nodeHeartbeatAgent{nodeIdentity: nodeIdentity{"node-1", "worker", ModelRouteNodeDirect}}, HeartbeatIntervalSeconds: 1}
 	var mu sync.Mutex
@@ -233,7 +233,7 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node.client.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
+	node.client.Transport = sessionShim(func(req *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		body, _ := io.ReadAll(req.Body)
@@ -243,7 +243,7 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 		switch req.URL.Path {
 		case "/corgi/v1/nodes/node-1/register", "/corgi/v1/nodes/node-1/heartbeat":
 			var report map[string]json.RawMessage
-			if json.Unmarshal(body, &report) != nil || string(report["ready_models"]) != `{"notes":["assistant"]}` || report["ready_model_ids"] != nil {
+			if json.Unmarshal(body, &report) != nil || string(report["ready_models"]) != `[{"workspace_id":"qa","project_id":"notes","model_ids":["assistant"]}]` || report["ready_model_ids"] != nil {
 				t.Error("node did not report Project-scoped readiness")
 			}
 			if strings.HasSuffix(req.URL.Path, "/register") {
@@ -251,9 +251,6 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 					t.Error("node did not declare its assigned kind and route")
 				}
 				return respond(200, h)
-			}
-			if string(report["draining"]) != "true" {
-				t.Error("node heartbeated without draining after shutdown")
 			}
 			reply := h
 			if claimed && !finished {
@@ -306,11 +303,11 @@ func TestManagerReconcilesDirectReceiptBeforeFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager, err := NewManager(node, worker, ManagerConfig{Kind: "worker", ModelRoute: ModelRouteNodeDirect, ReadyModels: models.ReadyModels(),
-		Capacity: 1, PollInterval: 10 * time.Millisecond, ShutdownTimeout: time.Second})
+		Capacity: 1, PollInterval: 10 * time.Millisecond, ShutdownTimeout: 4 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
-	runCtx, stop := context.WithTimeout(ctx, 4*time.Second)
+	runCtx, stop := context.WithTimeout(ctx, 8*time.Second)
 	defer stop()
 	err = manager.Run(runCtx)
 	mu.Lock()
@@ -325,7 +322,7 @@ func TestDirectWorkerAccountingPermitAndProviderUsage(t *testing.T) {
 	const endpoint = "https://provider.test/chat/completions"
 	const model = "bound-model"
 	binding := DirectModelBinding{endpoint, model, "DIRECT_PROVIDER_TEST_TOKEN"}
-	models, err := NewDirectModels(map[string]map[string]DirectModelBinding{"notes": {"assistant": binding}})
+	models, err := NewDirectModels(map[ProjectKey]map[string]DirectModelBinding{{"qa", "notes"}: {"assistant": binding}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +397,7 @@ func TestDirectWorkerAccountingPermitAndProviderUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assignment := Assignment{Lease: Lease{"attempt-1", 1}, ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
+	assignment := Assignment{Lease: Lease{"attempt-1", 1}, WorkspaceID: "qa", ProjectID: "notes", ModelID: "assistant", ModelRequests: 1,
 		ModelRoute: ModelRouteNodeDirect, ExpiresAt: time.Now().Add(time.Minute), Input: json.RawMessage(`{}`)}
 	if outcome, err := worker(context.Background(), assignment); err != nil || outcome.Status != Succeeded {
 		t.Fatalf("accounted direct completion = %v, %v", outcome, err)

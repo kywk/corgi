@@ -75,6 +75,34 @@ func (e nodeSessionEnv) poll(node, token, sid string, body any) (int, map[string
 	return got.code, state
 }
 
+// beatWant sends one heartbeat through a fresh long-poll session of the node
+// and expects the given status for the heartbeat. A nil body is an empty heartbeat.
+func (f fixture) beatWant(code int, nodePath, token string, body any) wireResponse {
+	f.t.Helper()
+	opened := unpack[sessionInfo](f.t, f.want(200, "POST", nodePath+"/sessions", token, "", map[string]any{
+		"protocol_version": 1, "client_name": "test", "client_version": "1",
+	}))
+	message := map[string]any{"wait_seconds": 1}
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err == nil {
+			err = json.Unmarshal(data, &message)
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if _, set := message["wait_seconds"]; !set {
+			message["wait_seconds"] = 1
+		}
+	}
+	return f.want(code, "POST", nodePath+"/sessions/"+opened.SessionID+"/poll", token, "", message)
+}
+
+func (f fixture) beat(nodePath, token string, body any) wireResponse {
+	f.t.Helper()
+	return f.beatWant(200, nodePath, token, body)
+}
+
 func wakeReason(state map[string]any) string {
 	session, _ := state["session"].(map[string]any)
 	reason, _ := session["wake_reason"].(string)
@@ -595,7 +623,7 @@ func TestPostgresNodeSessionHeartbeatMatchesLegacy(t *testing.T) {
 	e := newNodeSessionEnv(t)
 	s := e.open("n1", e.node)
 	// Legacy heartbeats keep working beside a session and use the same fields.
-	legacy := unpack[map[string]any](t, e.f.want(200, "POST", "/nodes/n1/heartbeat", e.node, "", map[string]any{"draining": true}))
+	legacy := unpack[map[string]any](t, e.f.beatWant(200, "/nodes/n1", e.node, map[string]any{"draining": true}))
 	code, state := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1, "draining": false, "ready_model_ids": []string{"assist"}})
 	if code != 200 {
 		t.Fatalf("poll = %d %v", code, state)

@@ -256,13 +256,13 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	}
 	newNode := unpack[issued](t, f.want(201, "POST", oldPath+"/rotate", testAdmin, "", nil))
 	for _, token := range []string{oldNode, newNode.Token} {
-		f.want(200, "POST", "/nodes/node-one/heartbeat", token, "", nil)
-		checkFault(t, f.want(404, "POST", "/nodes/node-two/heartbeat", token, "", nil), "not_found")
+		f.beatWant(200, "/nodes/node-one", token, nil)
+		checkFault(t, f.beatWant(404, "/nodes/node-two", token, nil), "not_found")
 	}
 	checkFault(t, f.want(404, "DELETE", "/admin/nodes/node-two/credentials/"+items[0].ID, testAdmin, "", nil), "not_found")
 	f.want(204, "DELETE", oldPath, testAdmin, "", nil)
-	checkFault(t, f.want(401, "POST", "/nodes/node-one/heartbeat", oldNode, "", nil), "unauthenticated")
-	f.want(200, "POST", "/nodes/node-one/heartbeat", newNode.Token, "", nil)
+	checkFault(t, f.beatWant(401, "/nodes/node-one", oldNode, nil), "unauthenticated")
+	f.beatWant(200, "/nodes/node-one", newNode.Token, nil)
 	items = unpack[map[string][]NodeCredential](t, f.want(200, "GET", path, testAdmin, "", nil))["credentials"]
 	if len(items) != 2 || items[0].LastUsedAt == nil || items[0].RevokedAt == nil || items[1].LastUsedAt == nil {
 		t.Fatalf("rotation metadata: %+v", items)
@@ -280,7 +280,7 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkFault(t, f.want(401, "GET", "/agents?workspace_id=qa", newKey.Token, "alice", nil), "unauthenticated")
-	checkFault(t, f.want(401, "POST", "/nodes/node-one/heartbeat", newNode.Token, "", nil), "unauthenticated")
+	checkFault(t, f.beatWant(401, "/nodes/node-one", newNode.Token, nil), "unauthenticated")
 }
 
 func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {

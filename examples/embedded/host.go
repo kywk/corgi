@@ -174,7 +174,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		return err
 	}
 	tools := []runtime.ToolDefinition{notesTool}
-	var projects map[string]runtime.MCPConfig
+	var projects map[runtime.ProjectKey]runtime.MCPConfig
 	if useMCP {
 		config, closeMCP, err := startNotesMCP(h.local.ProjectToken)
 		if err != nil {
@@ -182,7 +182,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		}
 		defer closeMCP()
 		tools = nil
-		projects = map[string]runtime.MCPConfig{projectID: config}
+		projects = map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: workspaceID, ProjectID: projectID}: config}
 	}
 	worker, err := runtime.NewMCPChatWorker(node, tools, h.readNote, h.storeResult, projects)
 	if err != nil {

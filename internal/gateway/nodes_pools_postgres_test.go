@@ -124,14 +124,14 @@ func TestPostgresManagerDeclarations(t *testing.T) {
 	}
 	for _, c := range e.fx.PoolErrors {
 		checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", register(c.Pools)), "invalid_request")
-		checkFault(t, f.want(400, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{"worker_pools": c.Pools}), "invalid_request")
+		checkFault(t, f.beatWant(400, managerNode, e.token, map[string]any{"worker_pools": c.Pools}), "invalid_request")
 	}
 	checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", register(tooMany)), "invalid_request")
 	if n := e.node(); len(n.WorkerPools) != 2 || n.WorkerPools[0].HostType != "claude_code" || n.AvailableSlots != 5 {
 		t.Fatalf("rejected declarations changed the pools: %+v", n.WorkerPools)
 	}
 	// Omitting the field keeps the declaration on heartbeat and resets it on register.
-	hb := unpack[nodeHeartbeat](t, f.want(200, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{}))
+	hb := unpack[nodeHeartbeat](t, f.beatWant(200, managerNode, e.token, map[string]any{}))
 	if len(hb.Agent.WorkerPools) != 2 {
 		t.Fatalf("heartbeat dropped the pools: %+v", hb.Agent)
 	}
@@ -180,7 +180,7 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 	}
 	e.claimSlot(409, "claim-claude-0-118", "claude", 1)
 
-	hb := unpack[nodeHeartbeat](t, f.want(200, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{}))
+	hb := unpack[nodeHeartbeat](t, f.beatWant(200, managerNode, e.token, map[string]any{}))
 	if !slices.Equal(hb.Agent.WorkerPools, []AgentWorkerPool{{"claude", "claude-opus-5-5", 3, 1}, {"codex", "gpt-6.2-sol", 2, 2}}) ||
 		len(hb.Assignments) != 3 || hb.Assignments[0].WorkerPool == nil {
 		t.Fatalf("heartbeat state: %+v", hb)

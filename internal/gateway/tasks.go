@@ -540,8 +540,10 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 						WHERE s.project_id=t.project_id AND s.workspace_id=t.workspace_id AND s.agent_id=t.agent_id
 							AND c.enabled AND c.deleted_at IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (
-				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
-				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
+				NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=n.id
+					AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
+				OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR (n.model_route='external' AND (EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'

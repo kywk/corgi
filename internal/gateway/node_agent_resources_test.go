@@ -179,7 +179,7 @@ func TestPostgresAgentResourceNegotiationAndDispatch(t *testing.T) {
 		t.Fatal("registration without resource capabilities did not clear negotiation")
 	}
 	full := resourceCapabilities(size)
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{"agent_resource_capabilities": full})
+	f.beatWant(200, nodePath, token, map[string]any{"agent_resource_capabilities": full})
 	nodes := unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"]
 	if len(nodes) != 1 || !reflect.DeepEqual(nodes[0].AgentResourceCapabilities, &full) {
 		t.Fatalf("admin node capabilities = %+v", nodes)
@@ -201,7 +201,7 @@ func TestPostgresAgentResourceNegotiationAndDispatch(t *testing.T) {
 		t.Fatalf("heartbeat did not reconcile the same manifest: %+v", beat)
 	}
 
-	wire := f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{
+	wire := f.beatWant(200, nodePath, token, map[string]any{
 		"agent_resource_capabilities": low, "leases": []leaseReference{{AttemptID: a.AttemptID, LeaseVersion: a.LeaseVersion}},
 	})
 	beat = unpack[nodeHeartbeat](t, wire)

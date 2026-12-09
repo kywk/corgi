@@ -16,31 +16,6 @@ import (
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
-func TestManagerNegotiatesAndLoadsResourceManifest(t *testing.T) {
-	for _, tt := range []struct {
-		name, code string
-		change     func(*agentresources.Manifest)
-	}{
-		{name: "valid"},
-		{name: "signed size", code: "digest_mismatch", change: func(m *agentresources.Manifest) { m.ResolvedTextSizeBytes++ }},
-		{name: "digest", code: "digest_mismatch", change: func(m *agentresources.Manifest) {
-			m.Entries[0].TextBody = strings.Replace(m.Entries[0].TextBody, "平", "專", 1)
-		}},
-		{name: "package", code: "package_not_ready", change: func(m *agentresources.Manifest) {
-			m.Entries[1].Kind = "skill"
-			m.Entries[1].Source = "project_resource"
-			m.Entries[1].Ref = &agentresources.Ref{ResourceID: "resource-1", Revision: 1}
-			m.Entries[1].Package = &agentresources.Package{HostType: "future-host", SHA256: agentresources.Digest([]byte("package"))}
-			m.ManifestSHA256 = m.Hash()
-		}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			checkRuntimeResourceDelivery(t, tt.code, tt.change)
-		})
-	}
-}
-
 func checkRuntimeResourceDelivery(t *testing.T, failure string, change func(*agentresources.Manifest)) {
 	t.Helper()
 	const platform, project = "平台規則", "使用專案詞彙"

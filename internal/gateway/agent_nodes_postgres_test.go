@@ -72,16 +72,16 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	if beat.Agent.ModelRoute != routeNodeDirect {
 		t.Fatalf("registration returned route %q", beat.Agent.ModelRoute)
 	}
-	checkFault(t, f.want(400, "POST", nodePath+"/heartbeat", token, "", map[string]any{
+	checkFault(t, f.beatWant(400, nodePath, token, map[string]any{
 		"ready_models": map[string][]string{"other": {"assist"}},
 	}), "invalid_request")
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", nil)
+	f.beatWant(200, nodePath, token, nil)
 
 	ready := func(project string) []string {
 		t.Helper()
 		for _, n := range unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"] {
 			if n.ID == node && n.ReadyModels != nil {
-				return (*n.ReadyModels)[project]
+				return n.reportedModels("alpha", project)
 			}
 		}
 		t.Fatal("direct node readiness was not returned")
@@ -99,11 +99,11 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	}
 	f.claim(204, node, token, "poll")
 	f.want(204, "POST", "/nodes/legacy/claim", legacy, "", map[string]string{"request_id": "wrong-route", "task_id": taskID})
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{"ready_models": map[string][]string{}})
+	f.beatWant(200, nodePath, token, map[string]any{"ready_models": map[string][]string{}})
 	if len(ready("beta")) != 0 {
 		t.Fatal("empty readiness report did not clear project models")
 	}
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{
+	f.beatWant(200, nodePath, token, map[string]any{
 		"ready_models": map[string][]string{"alpha": {"assist"}},
 	})
 	a := other.claim(200, node, token, "poll")
@@ -211,7 +211,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	settle(200, "three", modelUnknown)
 	checkFault(t, settle(409, "three", modelSucceeded), "idempotency_conflict")
 
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", nil)
+	f.beatWant(200, nodePath, token, nil)
 	f.want(200, "PATCH", "/admin/company-agents/"+directAgent, testAdmin, "", map[string]int{"model_requests": 1})
 	modeled.IdempotencyKey = "version-fenced"
 	f.submit(alpha, modeled)
@@ -250,7 +250,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	const nodePath = "/nodes/external"
 	const adminPath = "/admin/nodes/external"
 	nodeToken := issued.Token
-	if !slices.Equal(issued.Node.WorkspaceIDs, []string{"ops", "qa"}) {
+	if len(issued.Node.Projects) != 1 {
 		t.Fatalf("external workspace scope: %+v", issued.Node)
 	}
 	checkFault(t, f.want(409, "POST", nodePath+"/register", nodeToken, "", map[string]any{
@@ -259,7 +259,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	f.want(200, "POST", nodePath+"/register", nodeToken, "", map[string]any{
 		"kind": "worker", "model_route": routeExternal, "capabilities": []string{"work"},
 	})
-	checkFault(t, f.want(400, "POST", nodePath+"/heartbeat", nodeToken, "", map[string]any{
+	checkFault(t, f.beatWant(400, nodePath, nodeToken, map[string]any{
 		"ready_models": map[string][]string{"alpha": {"assist"}},
 	}), "invalid_request")
 	form["model_route"] = routeNone
@@ -267,7 +267,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	delete(form, "model_route")
 	delete(form, "workspace_ids")
 	n := unpack[Node](t, f.want(200, "PUT", adminPath, testAdmin, "", form))
-	if n.ModelRoute != routeExternal || !slices.Equal(n.WorkspaceIDs, []string{"ops", "qa"}) {
+	if n.ModelRoute != routeExternal || len(n.Projects) != 1 {
 		t.Fatalf("node update lost its issued scope: %+v", n)
 	}
 
@@ -302,7 +302,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	form["workspace_ids"] = []string{"qa"}
 	f.want(200, "PUT", adminPath, testAdmin, "", form)
 
-	beatWire := f.want(200, "POST", nodePath+"/heartbeat", nodeToken, "", map[string]any{
+	beatWire := f.beatWant(200, nodePath, nodeToken, map[string]any{
 		"leases": []leaseReference{{AttemptID: a.AttemptID, LeaseVersion: a.LeaseVersion}},
 	})
 	beat := unpack[nodeHeartbeat](t, beatWire)

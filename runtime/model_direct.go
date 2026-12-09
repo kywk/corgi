@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -34,7 +35,7 @@ type DirectModelConfig struct {
 // DirectModels holds the usable local bindings. Credentials are loaded once
 // from the node environment and sent only to the bound provider.
 type DirectModels struct {
-	projects map[string]map[string]directModel
+	projects map[ProjectKey]map[string]directModel
 	client   http.Client
 }
 
@@ -50,8 +51,8 @@ type directProvider struct {
 }
 
 // NewDirectModels loads configured bindings. Incomplete bindings stay unready.
-func NewDirectModels(projects map[string]map[string]DirectModelBinding) (*DirectModels, error) {
-	configs := make(map[string]map[string]DirectModelConfig, len(projects))
+func NewDirectModels(projects map[ProjectKey]map[string]DirectModelBinding) (*DirectModels, error) {
+	configs := make(map[ProjectKey]map[string]DirectModelConfig, len(projects))
 	for id, models := range projects {
 		configs[id] = make(map[string]DirectModelConfig, len(models))
 		for modelID, binding := range models {
@@ -63,11 +64,11 @@ func NewDirectModels(projects map[string]map[string]DirectModelBinding) (*Direct
 
 // NewConfiguredDirectModels loads the primary and optional backups for each
 // Project and model. Only the primary determines v1 readiness.
-func NewConfiguredDirectModels(projects map[string]map[string]DirectModelConfig) (*DirectModels, error) {
-	models := &DirectModels{projects: make(map[string]map[string]directModel), client: noRedirectClient(nil)}
+func NewConfiguredDirectModels(projects map[ProjectKey]map[string]DirectModelConfig) (*DirectModels, error) {
+	models := &DirectModels{projects: make(map[ProjectKey]map[string]directModel), client: noRedirectClient(nil)}
 	nodeToken := os.Getenv("GATEWAY_NODE_TOKEN")
-	for projectID, bindings := range projects {
-		if !identifier.MatchString(projectID) {
+	for project, bindings := range projects {
+		if !identifier.MatchString(project.ProjectID) || !identifier.MatchString(project.WorkspaceID) {
 			return nil, errors.New("invalid direct model Project ID")
 		}
 		ready := make(map[string]directModel)
@@ -96,7 +97,7 @@ func NewConfiguredDirectModels(projects map[string]map[string]DirectModelConfig)
 			ready[modelID] = model
 		}
 		if len(ready) != 0 {
-			models.projects[projectID] = ready
+			models.projects[project] = ready
 		}
 	}
 	return models, nil
@@ -113,16 +114,19 @@ func loadDirectProvider(binding DirectModelBinding, nodeToken string) (directPro
 }
 
 // ReadyModels returns the Project-scoped IDs for ManagerConfig.ReadyModels.
-func (m *DirectModels) ReadyModels() map[string][]string {
-	ready := make(map[string][]string, len(m.projects))
-	for projectID, models := range m.projects {
+func (m *DirectModels) ReadyModels() []ProjectReadyModels {
+	ready := make([]ProjectReadyModels, 0, len(m.projects))
+	for project, models := range m.projects {
 		ids := make([]string, 0, len(models))
 		for modelID := range models {
 			ids = append(ids, modelID)
 		}
 		slices.Sort(ids)
-		ready[projectID] = ids
+		ready = append(ready, ProjectReadyModels{project, ids})
 	}
+	slices.SortFunc(ready, func(a, b ProjectReadyModels) int {
+		return cmp.Or(strings.Compare(a.WorkspaceID, b.WorkspaceID), strings.Compare(a.ProjectID, b.ProjectID))
+	})
 	return ready
 }
 

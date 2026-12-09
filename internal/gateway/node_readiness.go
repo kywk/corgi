@@ -33,20 +33,21 @@ func (n Node) parseReadiness(report nodeReadiness) ([]string, *string, error) {
 	if report.ReadyModels == nil {
 		return modelIDs, nil, nil
 	}
-	var models map[string][]string
+	var models []ProjectReadyModels
 	if err := json.Unmarshal(report.ReadyModels, &models); err != nil || models == nil ||
 		(n.ModelRoute != routeNodeDirect && !(n.ModelRoute == routeExternal && len(models) == 0)) {
 		return nil, nil, invalid("Invalid ready_models for node route")
 	}
-	for project, reported := range models {
-		if !slices.Contains(n.ProjectIDs, project) || reported == nil {
-			return nil, nil, invalid("Ready models require a node project and a model ID array")
+	for i, reported := range models {
+		if !n.allows(reported.WorkspaceID, reported.ProjectID) || reported.ModelIDs == nil ||
+			slices.ContainsFunc(models[:i], func(prior ProjectReadyModels) bool { return prior.NodeProject == reported.NodeProject }) {
+			return nil, nil, invalid("Ready models require one entry per node project with a model ID array")
 		}
-		normalized, err := ids(reported)
+		normalized, err := ids(reported.ModelIDs)
 		if err != nil {
 			return nil, nil, err
 		}
-		models[project] = normalized
+		models[i].ModelIDs = normalized
 	}
 	raw, err := json.Marshal(models)
 	encoded := string(raw)
@@ -168,18 +169,22 @@ func (n Node) acceptsTaskModel(modelID string) bool {
 	}
 }
 
-func (n Node) reportedModels(project string) []string {
+func (n Node) reportedModels(workspaceID, project string) []string {
 	switch n.ModelRoute {
 	case routeGateway:
 		return n.ReadyModelIDs
 	case routeNodeDirect:
 		if n.ReadyModels != nil {
-			return (*n.ReadyModels)[project]
+			for _, ready := range *n.ReadyModels {
+				if ready.WorkspaceID == workspaceID && ready.ProjectID == project {
+					return ready.ModelIDs
+				}
+			}
 		}
 	}
 	return nil
 }
 
-func (n Node) readyForModel(project, id string, model schedulingModel) bool {
-	return model.readyOn(n.ModelRoute) && slices.Contains(n.reportedModels(project), id)
+func (n Node) readyForModel(workspaceID, project, id string, model schedulingModel) bool {
+	return model.readyOn(n.ModelRoute) && slices.Contains(n.reportedModels(workspaceID, project), id)
 }

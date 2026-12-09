@@ -44,19 +44,19 @@ func listOperationsNodes(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	nodes, err := op.nodesForProject(scope.ProjectID)
+	nodes, err := op.nodesForProject(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
 	out := make([]operationsNode, 0, len(nodes))
 	for _, n := range nodes {
-		if !slices.Contains(project.Policy.ResourcePools, n.PoolID) || scope.WorkspaceID != "" && !n.allowsWorkspace(scope.WorkspaceID) {
+		if !slices.Contains(project.Policy.ResourcePools, n.PoolID) {
 			continue
 		}
 		var ready []string
 		if n.ReadyModels != nil {
-			ready = (*n.ReadyModels)[scope.ProjectID]
-		} else if len(n.ProjectIDs) == 1 {
+			ready = n.reportedModels(scope.WorkspaceID, scope.ProjectID)
+		} else if len(n.Projects) == 1 {
 			ready = n.ReadyModelIDs
 		}
 		out = append(out, operationsNode{

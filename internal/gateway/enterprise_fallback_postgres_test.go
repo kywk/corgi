@@ -303,8 +303,8 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect,
 		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
 	}))
-	models, err := runtime.NewConfiguredDirectModels(map[string]map[string]runtime.DirectModelConfig{
-		"alpha": {"assist": {
+	models, err := runtime.NewConfiguredDirectModels(map[runtime.ProjectKey]map[string]runtime.DirectModelConfig{
+		{WorkspaceID: "alpha", ProjectID: "qa"}: {"assist": {
 			DirectModelBinding: runtime.DirectModelBinding{Endpoint: primaryURL, Model: "assistant-local", CredentialEnv: "EA6_DIRECT_PRIMARY"},
 			Fallbacks: map[string]runtime.DirectModelBinding{
 				"local-backup": {Endpoint: backup.URL, Model: "assistant-local-backup", CredentialEnv: "EA6_DIRECT_BACKUP"},
