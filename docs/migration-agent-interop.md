@@ -8,7 +8,7 @@ cfg := gateway.Config{dsn, token, key, origin, identity, heartbeat, ttl}
 
 // 改為具名欄位，值沿用宿主原設定
 cfg := gateway.Config{
-    DatabaseURL: dsn, AdminToken: token, EncryptionKey: key,
+    DatabaseURL: dsn, BootstrapToken: token, EncryptionKey: key,
     AdminOrigin: origin, Identity: identity,
     HeartbeatInterval: heartbeat, LeaseTTL: ttl,
 }

@@ -74,7 +74,7 @@ func (op *operation) audit(e AuditEvent) error {
 }
 
 func listAudit(op *operation) (reply, error) {
-	scope, err := op.queryScope()
+	scope, err := op.queryScope(workbenchAuditRead)
 	if err != nil {
 		return reply{}, err
 	}
@@ -94,7 +94,7 @@ func listAudit(op *operation) (reply, error) {
 		}
 	}
 	args := []any{after, scope.ProjectID, scope.WorkspaceID, limit}
-	allowed := op.scopeFilter("project_id", "workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "workspace_id", "project_id")
 	rows, err := op.rows("SELECT id,"+auditRecordFields+` FROM gateway_audit
 		WHERE audit_retained AND id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
 		AND `+allowed+" ORDER BY id LIMIT $4", args...)
@@ -113,11 +113,11 @@ func listAudit(op *operation) (reply, error) {
 		if actor.ID != "" {
 			e.Actor = &actor
 		}
-		reasonScope := Scope{e.ProjectID, e.WorkspaceID}
+		reasonScope := Scope{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID}
 		if e.ProjectID == "" && e.WorkspaceID != "" {
 			reasonScope = Scope{} // Canonical Workspace events require global access to free-text reasons.
 		}
-		if e.Reason != "" && op.authorize(reasonScope, RolePlatformAdmin) != nil {
+		if e.Reason != "" && op.authorize(workbenchPlatformPolicyWrite, reasonScope) != nil {
 			e.Reason = ""
 		}
 		asUTC(&e.At)

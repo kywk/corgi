@@ -96,7 +96,7 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 	var snapshot, resources []byte
 	var harness, domainInstructions *bool
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	err = op.row(`SELECT t.project_id,t.workspace_id,`+taskOriginalAgent+`,t.created_at,
 		COALESCE((submitted.snapshot->>'policy_version')::bigint,t.policy_version),t.payload_purged_at IS NOT NULL,
 		submitted.snapshot - CASE WHEN t.payload_purged_at IS NULL THEN ARRAY['harness','domain_instructions','agent_resources']

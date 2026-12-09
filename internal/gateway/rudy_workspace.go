@@ -24,9 +24,9 @@ type rudyWorkspacePreflight struct {
 }
 
 func (g *Gateway) rudyWorkspaceRoutes() {
-	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights", adminSession, "rudy.workspace.preflight", preflightRudyWorkspace)
-	g.route("GET /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}", adminSession, "", getRudyWorkspacePreflight)
-	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}/apply", adminSession, "rudy.workspace.apply", applyRudyWorkspace)
+	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights", gateSession, "rudy.workspace.preflight", preflightRudyWorkspace)
+	g.route("GET /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}", gateSession, "", getRudyWorkspacePreflight)
+	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}/apply", gateSession, "rudy.workspace.apply", applyRudyWorkspace)
 }
 
 // A new Workspace has no parent scope from which a scoped grant can inherit.
@@ -34,7 +34,7 @@ func (op *operation) authorizeRudyWorkspace() error {
 	if !op.namedReleaseActor() {
 		return errForbidden
 	}
-	_, err := op.authorizeWorkbench(workbenchProjectWrite, workbenchScope{})
+	_, err := op.decide(workbenchProjectWrite, Scope{})
 	return err
 }
 

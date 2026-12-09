@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -16,15 +14,10 @@ type agentResourcePolicyAuthority struct {
 	CredentialID string   `json:"credential_id,omitempty"`
 	OIDCClientID string   `json:"oidc_client_id,omitempty"`
 	OIDCGroups   []string `json:"oidc_groups,omitempty"`
-	Workbench    bool     `json:"workbench,omitempty"`
 }
 
 func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyAuthority, error) {
 	a := agentResourcePolicyAuthority{CredentialID: op.actor.credentialID}
-	if op.hasWorkbenchAction(workbenchAssign) && !op.legacyGlobalWorkbenchAction(workbenchAssign) {
-		a.Workbench = true
-		return a, nil
-	}
 	if op.actor.sessionHash != nil && a.CredentialID == "" {
 		err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
 			op.actor.sessionHash).Scan(&a.OIDCClientID, pq.Array(&a.OIDCGroups))
@@ -33,53 +26,11 @@ func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyA
 	return a, nil
 }
 
-func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role Role) (bool, error) {
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations WHERE actor_id=$1
-		AND role=$2 AND project_id='' AND workspace_id='' AND permission='')`, actorID, role).Scan(&revoked)
-	return revoked, err
-}
-
 func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentResourcePolicyAuthority) (bool, error) {
-	if actor.Kind != "human" || actor.Role != RolePlatformAdmin || !validID(actor.ID) {
+	if actor.Kind != "human" || actor.Role != workbenchSuperadmin || !validID(actor.ID) {
 		return false, nil
 	}
-	if a.Workbench {
-		return op.workbenchReviewAuthorized(actor.ID, Scope{}, workbenchProjectRoute(workbenchAssign, RolePlatformAdmin))
-	}
-	revoked, err := op.agentResourcePolicyGrantRevoked(actor.ID, actor.Role)
-	if err != nil || revoked {
-		return false, err
-	}
-	if a.CredentialID != "" {
-		var hash []byte
-		err := op.row(`SELECT token_hash FROM gateway_bootstrap_credentials WHERE id=$1 AND actor_id=$2
-			AND purpose='emergency' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)`,
-			a.CredentialID, actor.ID, op.now).Scan(&hash)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
-	}
-	if a.OIDCClientID == "" {
-		return true, nil
-	}
-	oidc := op.gateway.oidc
-	if oidc == nil || oidc.oauth.ClientID != a.OIDCClientID {
-		return false, nil
-	}
-	var issuer string
-	err = op.row(`SELECT issuer FROM gateway_admin_actors WHERE id=$1`, actor.ID).Scan(&issuer)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && issuer != oidc.issuer {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	grants, err := op.oidcGrants(actor.ID, a.OIDCGroups)
-	return slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Role == RolePlatformAdmin && g.Scope == (Scope{})
-	}), err
+	return op.reviewAuthorityActive(actor.ID, workbenchAssign, Scope{}, a.CredentialID, a.OIDCClientID, a.OIDCGroups)
 }
 
 type agentResourcePolicyPreflightInput struct {

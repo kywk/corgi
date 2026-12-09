@@ -22,9 +22,9 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	policy.ModelRequestBudget = 40
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	qaKey := f.key("alpha", RoleProject, "qa").Token
-	opsKey := f.key("alpha", RoleProject, "ops").Token
-	betaKey := f.key("beta", RoleProject, "qa").Token
+	qaKey := f.key("alpha", "qa").Token
+	opsKey := f.key("alpha", "ops").Token
+	betaKey := f.key("beta", "qa").Token
 
 	const (
 		args       = `{"note_id":"welcome","revision":9007199254740993,"route":{"count":4.2e1,"label":" 城市 ","ready":false,"unset":null}}`

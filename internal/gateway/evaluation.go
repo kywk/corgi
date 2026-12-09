@@ -50,32 +50,31 @@ type evaluationSuite struct {
 }
 
 func (g *Gateway) evaluationRoutes() {
-	g.route("GET /v1/admin/company-agents/{agent_id}/evaluation", RolePlatformAdmin, "", evaluationOptions)
-	run := workbenchWorkspaceRoute(workbenchEvaluate, RoleProjectAdmin)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", RolePlatformAdmin, "evaluation.suite.read", readEvaluationSuite, run)
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", RolePlatformAdmin, "evaluation.suite.save", saveEvaluationSuite, run)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/quotes", RolePlatformAdmin, "", quoteEvaluation, run)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "", listEvaluations, run)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", RolePlatformAdmin, "evaluation.run.submit", submitEvaluation, run)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs/{run_id}", RolePlatformAdmin, "evaluation.run.read", getEvaluation, run)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", RoleProjectAdmin, "evaluation.suite.read", readEvaluationSuite, run)
-	g.route("PUT /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", RoleProjectAdmin, "evaluation.suite.save", saveEvaluationSuite, run)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/quotes", RoleProjectAdmin, "", quoteEvaluation, run)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", RoleProjectAdmin, "", listEvaluations, run)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", RoleProjectAdmin, "evaluation.run.submit", submitEvaluation, run)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}", RoleProjectAdmin, "evaluation.run.read", getEvaluation, run)
+	g.route("GET /v1/admin/company-agents/{agent_id}/evaluation", workbenchPlatformPolicyWrite, "", evaluationOptions)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.read", readEvaluationSuite)
+	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.save", saveEvaluationSuite)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/quotes", workbenchEvaluate, "", quoteEvaluation)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "", listEvaluations)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "evaluation.run.submit", submitEvaluation)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/evaluation/runs/{run_id}", workbenchEvaluate, "evaluation.run.read", getEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.read", readEvaluationSuite)
+	g.route("PUT /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/suite", workbenchEvaluate, "evaluation.suite.save", saveEvaluationSuite)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/quotes", workbenchEvaluate, "", quoteEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "", listEvaluations)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs", workbenchEvaluate, "evaluation.run.submit", submitEvaluation)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/agents/{agent_id}/evaluation/runs/{run_id}", workbenchEvaluate, "evaluation.run.read", getEvaluation)
 }
 
 func (op *operation) evaluationCatalog() (string, error) {
-	if !op.namedReleaseActor() || op.authorize(Scope{}, RolePlatformAdmin) != nil ||
-		len(op.adminGrants(PermissionEvaluationRead)) == 0 {
+	if !op.namedReleaseActor() || op.authorize(workbenchPlatformPolicyWrite, Scope{}) != nil ||
+		!op.hasAction(workbenchEvaluate) {
 		return "", errForbidden
 	}
 	return op.companyAgentPathID()
 }
 
 func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
-	t := ReleaseTarget{Scope: Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")}}
+	t := ReleaseTarget{Scope: Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")}}
 	if canonical := op.workbenchPathScope(); canonical != (Scope{}) {
 		if !validWorkbenchScope(canonical) {
 			return t, invalid("Invalid Workbench scope")
@@ -86,8 +85,8 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 		}
 		t.Scope = legacy
 	}
-	scoped := slices.ContainsFunc(op.workbenchGrants, func(g Grant) bool { return g.Scope.covers(t.Scope) })
-	legacyPlatform := op.authorize(Scope{}, RolePlatformAdmin) == nil
+	scoped := op.can(workbenchEvaluate, t.Scope)
+	legacyPlatform := op.authorize(workbenchPlatformPolicyWrite, Scope{}) == nil
 	if !op.namedReleaseActor() || !scoped && !legacyPlatform && op.workbenchPathScope() == (Scope{}) {
 		return t, errForbidden
 	}
@@ -119,11 +118,11 @@ func (op *operation) evaluationTarget(write bool) (ReleaseTarget, error) {
 }
 
 func (op *operation) authorizeEvaluationScope(scope Scope, write bool) error {
-	if err := op.authorizePermission(PermissionEvaluationRead, scope); err != nil {
+	if err := op.authorize(workbenchEvaluate, scope); err != nil {
 		return err
 	}
 	if write {
-		if err := op.authorizePermission(PermissionEvaluationRun, scope); err != nil {
+		if err := op.authorize(workbenchEvaluate, scope); err != nil {
 			return err
 		}
 	}
@@ -152,7 +151,7 @@ func evaluationOptions(op *operation) (reply, error) {
 		Scopes  []option `json:"scopes"`
 	}{Enabled: len(op.gateway.evaluationScopes) > 0, Scopes: []option{}}
 	for _, scope := range op.gateway.evaluationScopes {
-		if op.authorizePermission(PermissionEvaluationRead, scope) != nil {
+		if op.authorize(workbenchEvaluate, scope) != nil {
 			continue
 		}
 		item := option{Scope: scope}
@@ -166,7 +165,7 @@ func evaluationOptions(op *operation) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		item.CanRun = enabled && op.authorizePermission(PermissionEvaluationRun, scope) == nil
+		item.CanRun = enabled && op.authorize(workbenchEvaluate, scope) == nil
 		out.Scopes = append(out.Scopes, item)
 	}
 	return respond(http.StatusOK, out), nil

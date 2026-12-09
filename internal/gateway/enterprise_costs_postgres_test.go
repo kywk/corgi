@@ -119,7 +119,7 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 		"pricing": AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"},
 	})
 	f.assignAgent("alpha", "qa", testAgent)
-	consumer := f.key("alpha", RoleProject, "qa")
+	consumer := f.key("alpha", "qa")
 	node := f.node("metered", "managed", "alpha")
 	taskID := f.submit(consumer.Token, taskInput("priced-chat"))
 	a := f.claim(200, "metered", node, "priced-claim")
@@ -269,7 +269,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 	ea5Price(t, f, model, routeNodeDirect, "USD", binding, 1, time.Now().AddDate(0, 0, -3), "20", "20")
 	f.addAgent(testAgent, "work", routeNodeDirect, 3)
 	f.assignAgent("alpha", "qa", testAgent)
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	consumer := f.key("alpha", "qa").Token
 	const node = "direct-metered"
 	token := unpack[issuedKey](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "node_direct",
@@ -431,8 +431,8 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 	f.assignAgent("alpha", "ops", "external-agent")
 	f.assignAgent("beta", "qa", testAgent)
 	ea5Budget(f, "alpha", "TWD", "month", "shadow", "0", "99")
-	alpha := f.key("alpha", RoleProject, "qa", "ops").Token
-	beta := f.key("beta", RoleProject, "qa").Token
+	alpha := f.key("alpha", "qa", "ops").Token
+	beta := f.key("beta", "qa").Token
 	db := adminTaskFixtureDB(t, f)
 	fixtureTask := func(p, consumer, id string) string {
 		t.Helper()
@@ -465,8 +465,8 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 	identity := func(r *http.Request) (AdminIdentity, error) {
 		id := r.Header.Get("X-EA3-Actor")
 		if id == "scope-costs" {
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Grants: []Grant{
-				{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}},
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{
+				{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}},
 			}}, nil
 		}
 		return AdminIdentity{}, nil

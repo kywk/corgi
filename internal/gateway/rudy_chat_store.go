@@ -10,7 +10,7 @@ const rudyChatContentSeal = "rudy/chat"
 
 type rudyChatTurn struct {
 	WorkID          string             `json:"work_id"`
-	Scope           workbenchScope     `json:"scope"`
+	Scope           Scope              `json:"scope"`
 	ConversationID  string             `json:"conversation_id,omitempty"`
 	SettingsVersion int64              `json:"settings_version"`
 	Status          string             `json:"status"`
@@ -183,7 +183,7 @@ func (op *operation) rudyChatIdempotencyTurn(workspace, key string) (storedRudyC
 	return work, err
 }
 
-func (op *operation) latestRudyChatTurn(scope workbenchScope, conversation string) (storedRudyChatTurn, error) {
+func (op *operation) latestRudyChatTurn(scope Scope, conversation string) (storedRudyChatTurn, error) {
 	work, err := op.scanRudyChatTurn(op.row(`SELECT `+rudyChatTurnFields+rudyChatPrivateTurns+`
 		WHERE t.actor_id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND c.conversation_id=$4
 		ORDER BY t.started_at DESC,t.id DESC LIMIT 1`, op.actor.Actor.ID, scope.WorkspaceID, scope.ProjectID, conversation))
@@ -203,7 +203,7 @@ func (op *operation) authorizeRudyChatTurn(work *storedRudyChatTurn) error {
 	return op.reauthorizeRudyChatReferences(work.Scope, work.private.Request.Context)
 }
 
-func (op *operation) setRudyChatAuditScope(event *AuditEvent, scope workbenchScope) error {
+func (op *operation) setRudyChatAuditScope(event *AuditEvent, scope Scope) error {
 	event.WorkspaceID, event.ProjectID = scope.WorkspaceID, scope.ProjectID
 	return nil
 }
@@ -215,7 +215,7 @@ type rudyChatHistory interface {
 	appendRudyExchange(workspaceID, conversationID, workID, question, answer string) (bool, error)
 }
 
-func (op *operation) requireRudyChatConversation(scope workbenchScope, id string) error {
+func (op *operation) requireRudyChatConversation(scope Scope, id string) error {
 	if id == "" {
 		return nil
 	}

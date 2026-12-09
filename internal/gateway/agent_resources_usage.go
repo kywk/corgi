@@ -63,7 +63,7 @@ func readAgentResourceUsage(op *operation, resource AgentResource, revision int6
 		return reply{}, err
 	}
 	args := []any{resource.ResourceID, revision, string(filter)}
-	access := op.scopeFilter("t.project_id", "t.workspace_id", &args, RolePlatformAdmin, RoleProjectAdmin, RoleAuditor)
+	access := op.scopeFilter(workbenchSettingsRead, &args, "t.workspace_id", "t.project_id")
 	query := resourceUsageTargets + access + " GROUP BY t.project_id,t.workspace_id,t.agent_id,t.target_revision,rev)"
 	page := agentResourceUsagePage{Usage: []agentResourceUsage{}}
 	if err := op.row(query+" SELECT count(*) FROM visible", args...).Scan(&page.Total); err != nil {

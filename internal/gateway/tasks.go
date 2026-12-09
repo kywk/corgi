@@ -109,15 +109,14 @@ func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 }
 
 func (g *Gateway) taskRoutes() {
-	g.route("GET /v1/agents", RoleProject, "", listAgents)
-	g.route("POST /v1/tasks", RoleProject, "task.create", createTask)
-	g.route("GET /v1/tasks/{id}", RoleProject, "", getTask)
-	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
-	g.route("POST /v1/tasks/{id}/resume", RoleProject, "task.resume", resumeTask)
-	taskRead := workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator)
-	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks, taskRead)
-	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask, taskRead)
-	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
+	g.route("GET /v1/agents", gateConsumer, "", listAgents)
+	g.route("POST /v1/tasks", gateConsumer, "task.create", createTask)
+	g.route("GET /v1/tasks/{id}", gateConsumer, "", getTask)
+	g.route("POST /v1/tasks/{id}/cancel", gateConsumer, "task.cancel", cancelTask)
+	g.route("POST /v1/tasks/{id}/resume", gateConsumer, "task.resume", resumeTask)
+	g.route("GET /v1/admin/tasks", workbenchSettingsRead, "", listTasks)
+	g.route("GET /v1/admin/tasks/{id}", workbenchSettingsRead, "", getAdminTask)
+	g.route("POST /v1/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
 	g.workbenchDispatchRoutes()
 }
 

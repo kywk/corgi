@@ -23,7 +23,7 @@ func testResourceCompanyAgent() CompanyAgent {
 }
 
 func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
-	target := ReleaseTarget{Scope: Scope{"alpha", "qa"}, AgentID: "resource-agent"}
+	target := ReleaseTarget{Scope: Scope{WorkspaceID: "alpha"}, AgentID: "resource-agent"}
 	const delegated = `{"allow_project_customization":true,
 		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":true,"use_project_skills":false,"write_manual_skills":false},
 		"customization":{"domain_instructions":"legacy","skills":[],"agent_resources":{
@@ -70,7 +70,7 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
+	projectAdmin := f.workspaceAdmin("alpha")
 	a := testResourceCompanyAgent()
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
 	assignmentPath := "/admin/projects/alpha/workspaces/qa/agents/" + a.ID
@@ -125,9 +125,9 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 
 func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 	const author, reviewer, projectAdmin = "config-author", "config-reviewer", "config-project-admin"
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		author: {{Role: RolePlatformAdmin}}, reviewer: {{Role: RolePlatformAdmin}},
-		projectAdmin: {{Role: RoleProjectAdmin, Scope: Scope{"alpha", "qa"}}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		author: {{Role: workbenchSuperadmin}}, reviewer: {{Role: workbenchSuperadmin}},
+		projectAdmin: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)

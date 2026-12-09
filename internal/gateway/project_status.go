@@ -38,7 +38,7 @@ func (op *operation) checkProjectManagement(p Project) error {
 	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
 		return nil
 	}
-	if op.workbenchAccess.action == workbenchKeyIssue || op.workbenchAccess.action == workbenchKeySuspend {
+	if op.gate == workbenchKeyIssue || op.gate == workbenchKeySuspend {
 		// Key handlers authorize the Key's scope before checking whether the change is allowed.
 		return nil
 	}
@@ -63,11 +63,8 @@ func setProjectStatus(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid Project status")
 	}
 
-	// Changing a Project's lifecycle needs project.write on the whole platform
-	// as well as on this Workspace.
-	if err := op.authorizeScope(workbenchProjectWrite, "", ""); err != nil {
-		return reply{}, err
-	}
+	// A workspace admin of the Project's Workspace and a superadmin may
+	// suspend, archive or reactivate it.
 	p, err := op.pathProject(workbenchProjectWrite)
 	if err != nil {
 		return reply{}, err

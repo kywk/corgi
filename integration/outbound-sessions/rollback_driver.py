@@ -89,7 +89,7 @@ def admin(method, path, body=None, expect=None, tag=None):
 # ---- Gateway 啟停（同一位址、同一資料庫） ----
 def gw_env():
     return {**{k: ENV[k] for k in ("PATH", "HOME", "TMPDIR") if k in ENV},
-            "GATEWAY_DATABASE_URL": ENV["OS_DSN"], "GATEWAY_ADMIN_TOKEN": ADMIN, "GATEWAY_ENCRYPTION_KEY": ENV["OS_ENC_KEY"],
+            "GATEWAY_DATABASE_URL": ENV["OS_DSN"], "GATEWAY_BOOTSTRAP_TOKEN": ADMIN, "GATEWAY_ENCRYPTION_KEY": ENV["OS_ENC_KEY"],
             "GATEWAY_ADDR": "127.0.0.1:%d" % PORT, "GATEWAY_METRICS_ADDR": "127.0.0.1:%d" % MPORT,
             "GATEWAY_METRICS_TOKEN": ENV["OS_METRICS_TOKEN"]}
 

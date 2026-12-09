@@ -15,7 +15,7 @@ func TestOpenChecksFlywayVersion(t *testing.T) {
 	open := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		app, err := Open(ctx, Config{DatabaseURL: dsn, AdminToken: testAdmin, EncryptionKey: make([]byte, 32)})
+		app, err := Open(ctx, Config{DatabaseURL: dsn, BootstrapToken: testAdmin, EncryptionKey: make([]byte, 32)})
 		if err == nil {
 			app.Close()
 		}

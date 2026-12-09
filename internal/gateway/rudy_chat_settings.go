@@ -262,7 +262,7 @@ func getRudyChatSettings(op *operation) (reply, error) {
 
 func (g *Gateway) verifyRudyChatModel(r *http.Request) (reply, error) {
 	var dispatch rudyVerificationDispatch
-	initial, err := g.execute(r, adminSession, "rudy.chat.model.verify", func(op *operation) (reply, error) {
+	initial, err := g.execute(r, gateSession, "rudy.chat.model.verify", func(op *operation) (reply, error) {
 		return op.prepareRudyChatCheck(&dispatch)
 	})
 	if err != nil || dispatch.id == "" {
@@ -286,7 +286,7 @@ func (g *Gateway) verifyRudyChatModel(r *http.Request) (reply, error) {
 	if err := op.commit(); err != nil {
 		return reply{}, err
 	}
-	return g.execute(r, adminSession, "", func(op *operation) (reply, error) {
+	return g.execute(r, gateSession, "", func(op *operation) (reply, error) {
 		if err := op.authorizeRudyGateway(); err != nil {
 			return reply{}, err
 		}

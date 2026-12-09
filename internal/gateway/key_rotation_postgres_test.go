@@ -71,12 +71,12 @@ func runKeyRotationSweep(app *Gateway) error {
 func TestPostgresKeyRotationGA3(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
 	peer, other := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	old := f.key("alpha", RoleProject, "qa")
+	old := f.key("alpha", "qa")
 	path := rotationKeysPath + "/" + old.Key.ID
 	f.backfillKeyForRotation(path)
 	next := unpack[issuedKey](t, rotationRequest(f, 201, "POST", path+"/rotate", testAdmin, map[string]int{"overlap_days": 1}))
 	if next.Key.ID == old.Key.ID || next.Key.SupersedesKeyID == nil || *next.Key.SupersedesKeyID != old.Key.ID ||
-		next.Key.LineageID != old.Key.LineageID || next.Key.Role != old.Key.Role || next.Key.RevokeAfter != nil ||
+		next.Key.LineageID != old.Key.LineageID || next.Key.RevokeAfter != nil ||
 		!slices.Equal(next.Key.WorkspaceIDs, old.Key.WorkspaceIDs) {
 		t.Fatal("successor did not retain its lineage and scope with the expected predecessor")
 	}
@@ -178,7 +178,7 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 	if err := json.Unmarshal(data, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	old := f.key("alpha", RoleProject, "qa")
+	old := f.key("alpha", "qa")
 	path := rotationKeysPath + "/" + old.Key.ID + "/rotate"
 	f.backfillKeyForRotation(rotationKeysPath + "/" + old.Key.ID)
 	assertFrozenError := func(name string, body any) {
@@ -195,8 +195,8 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 		t.Fatalf("missing HTTP fixture %s", name)
 	}
 	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
-	admin := f.key("beta", RoleProjectAdmin)
-	checkFault(t, rotationRequest(f, 404, "POST", path, admin.Token, nil), "not_found")
+	admin := f.workspaceAdmin("beta")
+	checkFault(t, rotationRequest(f, 404, "POST", path, admin, nil), "not_found")
 	for _, days := range []any{0, -1, 1.5, nil, frozen.Settings.Max + 1} {
 		assertFrozenError("overlap-exceeds-limit", map[string]any{"overlap_days": days})
 	}

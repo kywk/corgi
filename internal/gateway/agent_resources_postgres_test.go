@@ -13,15 +13,15 @@ import (
 
 func TestAgentResourceLibraryPostgres(t *testing.T) {
 	alpha := Scope{ProjectID: "alpha"}
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		"root":            {{Role: RolePlatformAdmin}},
-		"author":          {{Role: RoleProjectAdmin, Scope: alpha}},
-		"editor":          {{Role: RoleProjectAdmin, Scope: alpha}},
-		"reviewer":        {{Role: RoleProjectAdmin, Scope: alpha}},
-		"second-reviewer": {{Role: RolePlatformAdmin, Scope: alpha}},
-		"audit":           {{Role: RoleAuditor, Scope: alpha}},
-		"operator":        {{Role: RoleOperator, Scope: alpha}},
-		"workspace-admin": {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		"root":            {{Role: workbenchSuperadmin}},
+		"author":          {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"editor":          {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"reviewer":        {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"second-reviewer": {{Role: workbenchSuperadmin, Scope: alpha}},
+		"audit":           {{Role: workbenchAudit, Scope: alpha}},
+		"operator":        {{Role: workbenchWorkspaceManager, Scope: alpha}},
+		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
 	p := Policy{WorkspaceIDs: []string{"qa"}}
 	f.project("alpha", p, p)
@@ -60,7 +60,7 @@ func agentResourceTestPublish(expected int64, key string) map[string]any {
 }
 
 func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
-	key := f.key("alpha", RoleProjectAdmin).Token
+	key := f.workspaceAdmin("alpha")
 	checkFault(t, f.want(401, "GET", alphaAgentResourcesPath, "bad-key", "", nil), "unauthenticated")
 	checkFault(t, f.releaseWant(404, "GET", alphaAgentResourcesPath, "workspace-admin", nil), "not_found")
 	settings := agentResourceTestSettings(strings.Repeat("界", 10922) + "\r\n")
@@ -200,7 +200,7 @@ func testLegacyAgentResourceLibrary(t *testing.T, f fixture) {
 	for _, e := range unpack[map[string][]AuditEvent](t, audit)["events"] {
 		if e.ResourceID == id && e.Outcome == "ok" {
 			counts[e.Action]++
-			if e.ChangeReasonCode == "" || e.Actor == nil || e.Actor.Role != RoleProjectAdmin {
+			if e.ChangeReasonCode == "" || e.Actor == nil || e.Actor.Role != workbenchWorkspaceAdmin {
 				t.Fatalf("resource audit is missing reason or scoped actor: %+v", e)
 			}
 		}
@@ -292,7 +292,7 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 	}
 	p = unpack[AgentResourcePreflight](t, f.releaseWant(200, "POST", path+"/draft/preflight", "author", expected(4)))
 	approval := unpack[AgentResourceReview](t, f.releaseWant(200, "POST", path+"/draft/approve", "reviewer", review(p)))
-	if approval.Decision != "approved" || approval.Scope != alpha || approval.Actor.Role != RoleProjectAdmin {
+	if approval.Decision != "approved" || approval.Scope != alpha || approval.Actor.Role != workbenchWorkspaceAdmin {
 		t.Fatalf("approval did not record the actual grant: %+v", approval)
 	}
 	db := f.releaseDB()
@@ -300,7 +300,7 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 		t.Fatal(err)
 	}
 	f.releaseWant(204, "PUT", "/admin/actors/reviewer/grant-revocations", "root", map[string]any{
-		"role": RoleProjectAdmin, "scope": alpha, "revoked": true,
+		"role": workbenchWorkspaceAdmin, "scope": alpha, "revoked": true,
 	})
 	checkFault(t, f.releaseWant(409, "POST", path+"/publish", "author", agentResourceTestPublish(4, "governed")), "invalid_state")
 	refreshed := unpack[AgentResourcePreflight](t, f.releaseWant(200, "POST", path+"/draft/preflight", "author", expected(4)))
@@ -311,7 +311,7 @@ func testGovernedAgentResourceLibrary(t *testing.T, f fixture, alpha Scope) {
 	f.releaseWant(200, "POST", path+"/draft/approve", "second-reviewer", review(refreshed))
 	published := unpack[AgentResourceVersion](t, f.releaseWant(200, "POST", path+"/publish", "second-reviewer", agentResourceTestPublish(5, "governed")))
 	if published.Revision != 1 || published.Author.ID != "author" || published.PublishedBy.ID != "second-reviewer" ||
-		published.Review == nil || published.Review.Scope != alpha || published.Review.Actor.Role != RolePlatformAdmin ||
+		published.Review == nil || published.Review.Scope != alpha || published.Review.Actor.Role != workbenchSuperadmin ||
 		published.Settings == nil || published.Settings.TextBody != settings.TextBody {
 		t.Fatalf("governed publication lost actor, review or settings for resource %s", published.ResourceID)
 	}

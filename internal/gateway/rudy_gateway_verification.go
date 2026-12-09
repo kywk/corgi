@@ -141,7 +141,7 @@ type rudyVerificationDispatch struct {
 
 func (g *Gateway) verifyRudyGateway(r *http.Request) (reply, error) {
 	var dispatch rudyVerificationDispatch
-	initial, err := g.execute(r, adminSession, "rudy.gateway.verify", func(op *operation) (reply, error) {
+	initial, err := g.execute(r, gateSession, "rudy.gateway.verify", func(op *operation) (reply, error) {
 		return prepareRudyVerification(op, &dispatch)
 	})
 	if err != nil || dispatch.id == "" {
@@ -156,7 +156,7 @@ func (g *Gateway) verifyRudyGateway(r *http.Request) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	return g.execute(r, adminSession, "", func(op *operation) (reply, error) {
+	return g.execute(r, gateSession, "", func(op *operation) (reply, error) {
 		if err := op.authorizeRudyGateway(); err != nil {
 			return reply{}, err
 		}

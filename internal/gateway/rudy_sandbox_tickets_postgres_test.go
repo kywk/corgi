@@ -103,7 +103,7 @@ func newSandboxTicketSiteFixture(t *testing.T, allowCleanup bool) (*sandboxFixtu
 	}))
 	t.Cleanup(site.server.Close)
 	t.Setenv("CORGI_SANDBOX_SITE_FIXTURE", sandboxFixtureCredential)
-	s := newSandboxFixture(t, "skill", RudySandboxTestSite{Scope: Scope{"alpha", "qa"}, ID: "ticket-test", Name: "工單測試站",
+	s := newSandboxFixture(t, "skill", RudySandboxTestSite{Scope: Scope{WorkspaceID: "alpha"}, ID: "ticket-test", Name: "工單測試站",
 		Endpoint: site.server.URL + "/tickets", CredentialEnv: "CORGI_SANDBOX_SITE_FIXTURE", AllowCleanup: allowCleanup})
 	s.g.sandboxTicketHTTP.Transport = site.server.Client().Transport // Trust this fixture's certificate only.
 	return s, site

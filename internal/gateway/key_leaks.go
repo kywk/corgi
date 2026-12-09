@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -19,19 +18,10 @@ type keyLeakResult struct {
 }
 
 func (g *Gateway) keyLeakRoutes() {
-	g.route("POST /v1/admin/security/leaked-tokens", adminSession, PermissionKeyLeakReport, reportKeyLeak)
+	g.route("POST /v1/admin/security/leaked-tokens", PermissionKeyLeakReport, PermissionKeyLeakReport, reportKeyLeak)
 }
 
 func reportKeyLeak(op *operation) (reply, error) {
-	var grants []Grant
-	for _, grant := range op.actor.Grants {
-		if grant.Role == RolePlatformAdmin || slices.Contains(grant.Permissions, PermissionKeyLeakReport) {
-			grants = append(grants, grant)
-		}
-	}
-	if len(grants) == 0 && !op.hasWorkbenchAction(PermissionKeyLeakReport) {
-		return reply{}, errForbidden
-	}
 	var body struct {
 		Token  string `json:"token"`
 		Source string `json:"source"`
@@ -69,7 +59,7 @@ func reportKeyLeak(op *operation) (reply, error) {
 		op.event.ReasonCode = "unmatched"
 		return respond(http.StatusOK, keyLeakResult{}), nil
 	}
-	if err := op.authorizeKeyLeak(key, grants); err != nil {
+	if err := op.authorizeKeyLeak(key); err != nil {
 		return reply{}, err
 	}
 	if key.RevokedAt == nil {
@@ -88,34 +78,6 @@ func reportKeyLeak(op *operation) (reply, error) {
 	return respond(http.StatusOK, keyLeakResult{Matched: true, KeyID: key.ID, ProjectID: key.ProjectID}), nil
 }
 
-func (op *operation) authorizeKeyLeak(key ProjectKey, grants []Grant) error {
-	if slices.ContainsFunc(op.actor.workbenchAssignments, func(a workbenchAssignment) bool {
-		return a.Scope == (workbenchScope{}) && a.allows(PermissionKeyLeakReport)
-	}) {
-		return nil
-	}
-	access := workbenchWorkspaceRoute(PermissionKeyLeakReport, RolePlatformAdmin)
-	if len(key.WorkspaceIDs) == 0 {
-		access = workbenchProjectRoute(PermissionKeyLeakReport, RolePlatformAdmin)
-	}
-	mapped, err := op.workbenchLegacyGrants(access, key.ProjectID)
-	if err != nil {
-		return err
-	}
-	grants = append(grants, mapped...)
-	covers := func(scope Scope) bool {
-		return slices.ContainsFunc(grants, func(grant Grant) bool { return grant.Scope.covers(scope) })
-	}
-	if covers(Scope{ProjectID: key.ProjectID}) {
-		return nil
-	}
-	if len(key.WorkspaceIDs) == 0 {
-		return errNotFound
-	}
-	for _, workspace := range key.WorkspaceIDs {
-		if !covers(Scope{ProjectID: key.ProjectID, WorkspaceID: workspace}) {
-			return errNotFound
-		}
-	}
-	return nil
+func (op *operation) authorizeKeyLeak(key ProjectKey) error {
+	return op.authorize(PermissionKeyLeakReport, keyScope(key.ProjectID, key))
 }

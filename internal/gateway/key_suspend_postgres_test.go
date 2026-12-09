@@ -8,7 +8,7 @@ import (
 
 func TestPostgresKeySuspensionGA7(t *testing.T) {
 	f, _, clock, start := lineageFixture(t)
-	key := f.key("alpha", RoleProject, "qa")
+	key := f.key("alpha", "qa")
 	path := rotationKeysPath + "/" + key.Key.ID
 	admin := func(status int, method, suffix string, body any) wireResponse {
 		t.Helper()
@@ -105,7 +105,7 @@ func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 
 func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	f, app, _, _ := keyRotationFixture(t)
-	key := f.key("alpha", RoleProject, "qa").Key
+	key := f.key("alpha", "qa").Key
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tx, now, err := app.transaction(ctx)

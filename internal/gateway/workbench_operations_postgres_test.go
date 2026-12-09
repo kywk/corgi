@@ -15,7 +15,7 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
 	f.node("statistics-node", "managed", "alpha")
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	for _, task := range []Task{
@@ -192,11 +192,11 @@ func TestPostgresPW08AuditSnapshot(t *testing.T) {
 	var revoked atomic.Bool
 	f, _ = ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
 		name := r.Header.Get("X-EA3-Actor")
-		grant := Grant{Role: RoleAuditor, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}
+		grant := RoleAssignment{Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}}
 		if name == "exporter" && !revoked.Load() {
 			grant.Permissions = []string{PermissionAuditExport}
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: name}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: name}, Assignments: []RoleAssignment{grant}}, nil
 	})
 	const exports = "/admin/audit/exports"
 	body := map[string]any{"scope": Scope{ProjectID: "alpha", WorkspaceID: "qa"},

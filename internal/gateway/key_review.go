@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -37,10 +36,8 @@ type keyReviewAttestation struct {
 }
 
 func (g *Gateway) keyReviewRoutes() {
-	g.route("GET /v1/admin/key-reviews", adminAuditRead, "", listKeyReviews,
-		workbenchWorkspaceRoute(workbenchAuditRead, RoleAuditor, workbenchKeyReview))
-	g.route("POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest", adminSession, auditKeyReview, attestKeyReview,
-		workbenchWorkspaceRoute(workbenchKeyReview, RoleProjectAdmin))
+	g.route("GET /v1/admin/key-reviews", workbenchAuditRead+" or "+workbenchKeyReview, "", listKeyReviews)
+	g.route("POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest", workbenchKeyReview, auditKeyReview, attestKeyReview)
 }
 
 // Rotation preserves the original allowlist. The root remains available for
@@ -66,54 +63,22 @@ func scanKeyReview(row scanner) (keyReview, error) {
 }
 
 // Access to a lineage requires coverage of every workspace in its allowlist.
-func keyReviewScopeFilter(grants []Grant, args *[]any) string {
-	var projects, workspaces []string
-	for _, grant := range grants {
-		if grant.Scope == (Scope{}) {
-			return "TRUE"
-		}
-		projects = append(projects, grant.Scope.ProjectID)
-		workspaces = append(workspaces, grant.Scope.WorkspaceID)
-	}
-	*args = append(*args, pq.Array(projects), pq.Array(workspaces))
-	return fmt.Sprintf(`NOT EXISTS (
-		SELECT 1 FROM unnest(CASE WHEN cardinality(root.workspace_ids)=0 THEN ARRAY[''] ELSE root.workspace_ids END) target(id)
-		WHERE NOT EXISTS (SELECT 1 FROM unnest($%d::text[],$%d::text[]) allowed(project_id,workspace_id)
-			WHERE allowed.project_id=r.project_id AND (allowed.workspace_id='' OR allowed.workspace_id=target.id))
-	)`, len(*args)-1, len(*args))
-}
-
 func listKeyReviews(op *operation) (reply, error) {
 	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "status")
 	if err != nil {
 		return reply{}, err
 	}
-	scope := Scope{ProjectID: q.Get("project_id"), WorkspaceID: q.Get("workspace_id")}
 	status := q.Get("status")
-	if !scope.valid() || q.Has("workspace_id") && scope.WorkspaceID == "" {
-		return reply{}, invalid("workspace_id requires a valid project_id")
-	}
 	if q.Has("status") && !slices.Contains([]string{"due", "overdue", "done"}, status) {
 		return reply{}, invalid("Invalid review status")
 	}
-	grants := op.adminGrants("")
-	if scope.ProjectID != "" {
-		inScope := op.projectVisible(scope.ProjectID)
-		if scope.WorkspaceID != "" {
-			inScope = op.authorize(scope) == nil
-		}
-		if !inScope {
-			return reply{}, errNotFound
-		}
-		if err := op.requireExistingScope(scope); err != nil {
-			return reply{}, err
-		}
+	if _, err := op.reportScope(q, op.gate); err != nil {
+		return reply{}, err
 	}
-	args := []any{op.now, scope.ProjectID, scope.WorkspaceID, status}
-	allowed := keyReviewScopeFilter(grants, &args)
+	args := []any{op.now, status}
+	allowed := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
 	rows, err := op.rows(`SELECT `+keyReviewFields+keyReviewRoot+`
-		WHERE ($2='' OR r.project_id=$2) AND ($3='' OR $3=ANY(root.workspace_ids))
-		AND ($4='' OR (`+keyReviewStatus+`)=$4) AND (r.attested_at IS NOT NULL OR `+reviewLiveLineage+`)
+		WHERE ($2='' OR (`+keyReviewStatus+`)=$2) AND (r.attested_at IS NOT NULL OR `+reviewLiveLineage+`)
 		AND `+allowed+` ORDER BY r.due_at,r.id`, args...)
 	if err != nil {
 		return reply{}, err
@@ -123,12 +88,8 @@ func listKeyReviews(op *operation) (reply, error) {
 }
 
 func attestKeyReview(op *operation) (reply, error) {
-	grants := append(op.adminGrants("", RolePlatformAdmin), op.workbenchGrants...)
-	if len(grants) == 0 && !op.hasWorkbenchAction(workbenchKeyReview) {
-		return reply{}, errForbidden
-	}
 	args := []any{op.now, op.request.PathValue("project_id"), op.request.PathValue("review_id")}
-	allowed := keyReviewScopeFilter(grants, &args)
+	allowed := op.scopeFilter(workbenchKeyReview, &args, "r.workspace_id", "r.project_id")
 	review, err := scanKeyReview(op.row(`SELECT `+keyReviewFields+keyReviewRoot+`
 		WHERE r.project_id=$2 AND r.id=$3 AND `+allowed, args...))
 	if err != nil {

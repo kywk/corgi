@@ -13,8 +13,8 @@ func TestAgentResourcePolicyResolutionPostgres(t *testing.T) {
 	f := postgresFixture(t)
 	basePolicy := basicPolicy("qa")
 	f.project("alpha", basePolicy, basePolicy)
-	consumer := f.key("alpha", RoleProject, "qa").Token
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	consumer := f.key("alpha", "qa").Token
+	admin := f.workspaceAdmin("alpha")
 	const agentID = "policy-resolution"
 	const company = "/admin/company-agents/" + agentID
 	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + agentID

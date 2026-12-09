@@ -163,7 +163,7 @@ func (g *Gateway) rudySandboxTicketRoutes() {
 
 func (g *Gateway) handleSandboxTicketCreate(r *http.Request) (reply, error) {
 	var work *sandboxTicketWork
-	out, err := g.execute(r, roleNode, "sandbox.ticket.create", func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateNode, "sandbox.ticket.create", func(op *operation) (reply, error) {
 		result, next, err := op.beginSandboxTicketCreate()
 		work = next
 		return result, err
@@ -246,7 +246,7 @@ func (op *operation) beginSandboxTicketCreate() (reply, *sandboxTicketWork, erro
 func (g *Gateway) handleSandboxTicketAdmin(action string) func(*http.Request) (reply, error) {
 	return func(r *http.Request) (reply, error) {
 		var work *sandboxTicketWork
-		out, err := g.executeAgentResource(r, agentResourceManagerRoles, "sandbox.ticket."+action, func(op *operation, projectID string) (reply, error) {
+		out, err := g.executeAgentResource(r, agentResourceManagerGate, "sandbox.ticket."+action, func(op *operation, projectID string) (reply, error) {
 			result, next, err := op.beginSandboxTicketAdmin(projectID, action)
 			work = next
 			return result, err
@@ -270,7 +270,7 @@ func (op *operation) beginSandboxTicketAdmin(projectID, action string) (reply, *
 	if err != nil {
 		return reply{}, nil, err
 	}
-	if err := op.authorize(run.Scope, agentResourceManagerRoles...); err != nil {
+	if err := op.authorize(workbenchAgentWrite, run.Scope); err != nil {
 		return reply{}, nil, err
 	}
 	caseID := op.request.PathValue("case_id")

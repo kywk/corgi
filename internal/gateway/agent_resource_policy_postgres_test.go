@@ -20,13 +20,13 @@ const (
 
 func agentResourcePolicyPostgresFixture(t *testing.T) fixture {
 	t.Helper()
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestEditor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
-		policyTestAuditor:  {{Role: RoleAuditor}},
-		"project-admin":    {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "project-c"}}},
-		"scoped-platform":  {{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "project-c"}}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestEditor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
+		policyTestAuditor:  {{Role: workbenchAudit}},
+		"project-admin":    {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "project-c"}}},
+		"scoped-platform":  {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "project-c"}}},
 	}))
 	policy := basicPolicy("qa")
 	for _, projectID := range []string{"project-a", "project-b", "project-c"} {
@@ -153,7 +153,7 @@ func TestAgentResourcePolicyGovernancePostgres(t *testing.T) {
 	changeGrant := func(revoked bool) {
 		t.Helper()
 		f.want(204, "PUT", "/admin/actors/"+policyTestReviewer+"/grant-revocations", testAdmin, "", map[string]any{
-			"role": RolePlatformAdmin, "scope": Scope{}, "revoked": revoked,
+			"role": workbenchSuperadmin, "scope": Scope{}, "revoked": revoked,
 		})
 	}
 	changeGrant(true)
@@ -350,7 +350,7 @@ func TestAgentResourcePolicyManagementPrivacyPostgres(t *testing.T) {
 	if p.Resolution != nil || len(p.Blockers) != 1 || p.Blockers[0].Code != "not_found" {
 		t.Fatalf("unexpected privacy blocker: %+v", p)
 	}
-	consumer := f.key("project-c", RoleProject, "qa").Token
+	consumer := f.key("project-c", "qa").Token
 	inputTask := taskInput("legacy-p1-task")
 	inputTask.AgentID = policyTestAgent
 	id := f.submit(consumer, inputTask)

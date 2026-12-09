@@ -38,9 +38,9 @@ const (
 var errManagerRevision = &apiError{409, "manager_revision_conflict", "Manager catalog revision conflicts with the stored catalog"}
 
 func (g *Gateway) outboundProviderRoutes() {
-	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials", adminSession, "provider.credential.issue", issueProviderCredential)
-	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate", adminSession, "provider.credential.rotate", rotateProviderCredential)
-	g.route("DELETE /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}", adminSession, "provider.credential.revoke", revokeProviderCredential)
+	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials", gateSession, "provider.credential.issue", issueProviderCredential)
+	g.route("POST /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}/rotate", gateSession, "provider.credential.rotate", rotateProviderCredential)
+	g.route("DELETE /v1/admin/workbench/providers/{provider_id}/credentials/{credential_id}", gateSession, "provider.credential.revoke", revokeProviderCredential)
 	g.mux.HandleFunc("POST /v1/model-providers/{provider_id}/sessions", routeHandler(g.openProviderSession))
 	g.mux.HandleFunc("GET /v1/model-providers/{provider_id}/sessions/{session_id}/stream", func(w http.ResponseWriter, r *http.Request) {
 		g.sessions.ServeStream(w, r, providerSessions{g})

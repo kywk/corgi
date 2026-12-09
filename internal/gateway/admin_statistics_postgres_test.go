@@ -20,15 +20,15 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		switch r.Header.Get("X-Test-Statistics-Role") {
 		case "mixed":
 			scope := Scope{ProjectID: "alpha", WorkspaceID: "qa"}
-			return AdminIdentity{Actor: actor, Grants: []Grant{
-				{Role: RoleProjectAdmin, Scope: scope}, {Role: RolePlatformAdmin, Scope: scope}, {Role: RoleOperator},
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{
+				{Role: workbenchWorkspaceAdmin, Scope: scope}, {Role: workbenchSuperadmin, Scope: scope}, {Role: workbenchWorkspaceManager},
 			}}, nil
 		case "revoked":
 			return AdminIdentity{Actor: actor}, nil
 		case "operator":
-			return AdminIdentity{Actor: actor, Grants: []Grant{{Role: RoleOperator}}}, nil
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{{Role: workbenchWorkspaceManager}}}, nil
 		case "auditor":
-			return AdminIdentity{Actor: actor, Grants: []Grant{{Role: RoleAuditor}}}, nil
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{{Role: workbenchAudit}}}, nil
 		}
 		return AdminIdentity{}, nil
 	}})
@@ -39,8 +39,8 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
 	f.node("statistics-node", "self_managed", "alpha", "beta")
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	projectAdmin := f.workspaceAdmin("alpha")
+	consumer := f.key("alpha", "qa").Token
 	db := adminTaskFixtureDB(t, f)
 
 	want := unpack[adminStatistics](t, wireResponse{body: statisticsFixtureJSON(t)})
@@ -286,11 +286,11 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 
 	for _, tc := range []struct {
 		name  string
-		grant Grant
+		grant RoleAssignment
 		days  int
 	}{
-		{"company-seven-days", Grant{Role: RolePlatformAdmin}, 7},
-		{"workspace-ninety-days", Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}, 90},
+		{"company-seven-days", RoleAssignment{Role: workbenchSuperadmin}, 7},
+		{"workspace-ninety-days", RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}, 90},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			start := end.AddDate(0, 0, -tc.days)
@@ -299,7 +299,7 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 				Current:  statisticsWindow{From: start, Before: end},
 				Previous: statisticsWindow{From: start.AddDate(0, 0, -tc.days), Before: start},
 			}
-			op := operation{gate: adminCostRead, now: end, actor: principal{AdminIdentity: AdminIdentity{Grants: []Grant{tc.grant}}}}
+			op := operation{gate: workbenchCostRead, now: end, actor: principal{AdminIdentity: AdminIdentity{Assignments: []RoleAssignment{tc.grant}}}}
 			for _, query := range []struct {
 				name  string
 				build func(statisticsQuery) (string, []any)

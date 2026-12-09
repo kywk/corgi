@@ -166,7 +166,7 @@ type rudySandboxDispatch struct {
 
 func (g *Gateway) handleRudySandboxModel(r *http.Request) (reply, error) {
 	var work *rudySandboxDispatch
-	out, err := g.execute(r, roleNode, "sandbox.model.request", func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateNode, "sandbox.model.request", func(op *operation) (reply, error) {
 		out, dispatch, err := op.prepareRudySandboxRound()
 		work = dispatch
 		return out, err
