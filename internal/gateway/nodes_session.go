@@ -256,8 +256,9 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 			transport = "websocket"
 		}
 		accounting := r.Header.Get(modelmeter.AccountingHeader) == "1"
-		if _, err := op.exec(`UPDATE gateway_node_sessions SET transport=$2,credential_id=$3,model_accounting=$4 WHERE node_id=$1`,
-			op.actor.nodeID, transport, nilID(op.actor.credentialID), accounting); err != nil {
+		if _, err := op.exec(`UPDATE gateway_node_sessions SET transport=$2,credential_id=$3,
+			model_accounting=model_accounting OR $4 WHERE node_id=$1 AND session_id=$5`,
+			op.actor.nodeID, transport, nilID(op.actor.credentialID), accounting, sessionID); err != nil {
 			return reply{}, err
 		}
 		ref = SessionRef{Key: SessionKey{SessionKindNode, op.actor.nodeID}, SessionID: s.SessionID, Epoch: s.Epoch}
@@ -463,10 +464,10 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
-		AND (d.task_id IS NOT NULL OR t.capability=ANY($2))
-		AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ?| $3))`,
-		n.ID, pq.Array(n.Capabilities),
-		pq.Array(n.freeWorkerModels())).Scan(&found)
+		AND ((d.task_id IS NOT NULL AND $4='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
+			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)
+			AND ($4<>'external' OR t.agent_snapshot->>'model_id'=ANY($3)))))`,
+		n.ID, pq.Array(n.Capabilities), pq.Array(n.freeWorkerModels()), n.ModelRoute).Scan(&found)
 	return found, err
 }
 

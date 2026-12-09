@@ -164,7 +164,18 @@ func (s *nodeSession) handleEvent(ev sessionEvent) error {
 		return nil
 	}
 	st := ev.state
-	err := s.reconcile(st.heartbeat)
+	s.workHint = s.workHint || st.WorkAvailable
+	if ev.gen == 0 && !ev.registered {
+		// Pushed state can be built before a claim or before its heartbeat reply.
+		// A cancellation remains valid for the exact lease it names.
+		for _, a := range st.Assignments {
+			if attempt := s.attempts[a.Lease]; attempt != nil && a.CancelRequested {
+				attempt.cancel()
+			}
+		}
+		return nil
+	}
+	err := s.reconcile(st.heartbeat, ev.gen)
 	if err != nil {
 		s.healthy = false
 		if nodeRejected(err) {
@@ -184,7 +195,6 @@ func (s *nodeSession) handleEvent(ev sessionEvent) error {
 		fresh = max(interval, time.Duration(st.LeaseTTLSeconds)*time.Second/2)
 	}
 	s.heartbeatDue = time.Now().Add(fresh)
-	s.workHint = s.workHint || st.WorkAvailable
 	if s.offerGen != 0 && ev.gen >= s.offerGen {
 		s.reportedResourceVersion, s.offerGen = s.offerVersion, 0
 	}

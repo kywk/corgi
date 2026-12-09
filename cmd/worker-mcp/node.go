@@ -37,7 +37,7 @@ func newNodeLink(parent context.Context, cfg config, tuning sessionTuning, retry
 	n := &nodeLink{ctx: ctx, cancel: cancel, cfg: cfg, gateway: newGatewayClient(cfg), tuning: tuning, retry: retry,
 		members: members, wake: make(chan struct{}, 1)}
 	for i, pool := range cfg.WorkerPools {
-		n.pools = append(n.pools, wirePool{PoolID: pool.PoolID, HostType: pool.Host.Type, Model: pool.Model, Capacity: pool.Capacity})
+		n.pools = append(n.pools, pool.declaration())
 		if i == 0 {
 			n.offer = pool.Host.offer
 		} else {
@@ -48,6 +48,10 @@ func newNodeLink(parent context.Context, cfg config, tuning sessionTuning, retry
 		b.node, b.wake = n, n.wake
 	}
 	return n
+}
+
+func (p poolConfig) declaration() wirePool {
+	return wirePool{PoolID: p.PoolID, HostType: p.Host.Type, Model: p.Model, Capacity: p.Capacity}
 }
 
 // commonOffer is what two host groups both support; a group without an offer is text only.

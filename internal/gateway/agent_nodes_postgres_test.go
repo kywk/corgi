@@ -122,6 +122,8 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f.beatWant(200, nodePath, token, map[string]any{
 		"ready_models": []ProjectReadyModels{{NodeProject: alphaProject, ModelIDs: []string{testModel}}},
 	}, accounting)
+	// A transport without its own accounting declaration must preserve registration readiness.
+	f.beatWant(200, nodePath, token, nil)
 	a := claim(200, "poll")
 	if a.TaskID != taskID || a.ModelRoute != routeNodeDirect || a.ModelRequests != 3 {
 		t.Fatalf("direct work assignment: %+v", a)
