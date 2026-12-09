@@ -168,7 +168,7 @@ func (op *operation) promoteProviderCalls(providerID string) (int, error) {
 	err := op.row(`SELECT s.max_workers,s.free_slots,
 		(SELECT count(*) FROM gateway_model_provider_calls c WHERE c.provider_id=s.provider_id AND c.state='accepted'),
 		(SELECT count(*) FROM gateway_model_provider_calls c WHERE c.provider_id=s.provider_id AND c.state='offered')
-		FROM gateway_model_provider_sessions s JOIN gateway_workbench_providers p ON p.id=s.provider_id
+		FROM gateway_model_provider_sessions s JOIN gateway_providers p ON p.id=s.provider_id
 		WHERE s.provider_id=$1 AND s.closed_at IS NULL AND p.enabled AND p.available_until>$2`, providerID, op.now).
 		Scan(&maxWorkers, &free, &accepted, &offered)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -421,7 +421,7 @@ func (g *Gateway) startProviderCall(ctx context.Context, d *modelDispatch) (stri
 	err = g.providerTx(ctx, func(op *operation) error {
 		var available bool
 		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_model_provider_sessions s
-			JOIN gateway_workbench_providers p ON p.id=s.provider_id
+			JOIN gateway_providers p ON p.id=s.provider_id
 			WHERE s.provider_id=$1 AND s.closed_at IS NULL AND p.enabled AND p.connection_mode='outbound'
 			AND p.catalog_verified AND p.available_until>$2 AND s.revision=$3)`, d.providerID, op.now, d.managerRevision).Scan(&available); err != nil {
 			return err

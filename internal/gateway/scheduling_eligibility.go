@@ -98,6 +98,12 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, m
 			return "", err
 		}
 		model = v.models[modelID]
+	}
+	return v.nodeBlockerWithModel(op, node, workspaceID, modelID, model, resources)
+}
+
+func (v *schedulingProject) nodeBlockerWithModel(op *operation, node Node, workspaceID, modelID string, model schedulingModel, resources resourceSchedulingRequirements) (string, error) {
+	if modelID != "" {
 		if len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
 			return reasonNoNode, nil
 		}
@@ -106,13 +112,13 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, m
 		}
 	}
 	if v.hardCost == nil {
-		hard, err := op.hasHardCostBudget(v.project.ID)
+		hard, err := op.hasHardCostBudget(v.project.WorkspaceID, v.project.ID)
 		if err != nil {
 			return "", err
 		}
 		v.hardCost = &hard
 	}
-	eligible, err := op.costRouteEligible(v.project.ID, modelID, model.version, node, *v.hardCost)
+	eligible, err := op.costRouteEligible(v.project.WorkspaceID, v.project.ID, model.providerID, modelID, model.version, node, *v.hardCost)
 	if err != nil {
 		return "", err
 	}

@@ -9,7 +9,7 @@ type taskEventDetails struct {
 func (op *operation) checkAttemptPolicy(a attemptState, t taskState) error {
 	err := op.runningAttempt(a, t)
 	if err == nil {
-		err = op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID)
+		err = op.requireAttemptModel(a, t)
 	}
 	if err == nil {
 		err = op.checkWorkbenchLease(t, a.ModelVersion)
@@ -52,7 +52,7 @@ func (op *operation) recordTaskEventDetails(id int64, e AuditEvent) error {
 		decision_policy_version=CASE WHEN $2<>'' THEN p.policy_version ELSE 0 END,
 		reason_code=COALESCE(NULLIF($3,''),e.reason_code),
 		duration_ms=$4
-		FROM gateway_tasks t JOIN gateway_projects p ON p.id=t.project_id
+		FROM gateway_tasks t JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
 		LEFT JOIN gateway_attempts a ON a.task_id=t.id AND a.id=$5
 		LEFT JOIN gateway_workbench_dispatch_attempts wa ON wa.attempt_id=a.id
 		WHERE e.id=$1 AND t.id=e.task_id AND t.project_id=e.project_id AND t.workspace_id=e.workspace_id`,

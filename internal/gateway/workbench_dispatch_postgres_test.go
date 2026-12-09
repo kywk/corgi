@@ -78,7 +78,7 @@ func (s *pw06TestPublications) binding(op *operation, scope Scope, legacy, model
 	}
 	ref := s.fixture.Proposal.Bindings[agent]
 	var version int64
-	err := op.row(`SELECT version FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled`, legacy, model).Scan(&version)
+	err := op.row(`SELECT version FROM gateway_provider_models WHERE provider_id=$1 AND model_id=$2 AND enabled`, ref.Provider, ref.Model).Scan(&version)
 	return workbenchDispatchModel{ref.Provider, ref.Model, version}, missing(err)
 }
 
@@ -119,11 +119,12 @@ func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency in
 	db := f.releaseDB()
 	pw06Mapping(t, db, pw06LegacyProject, pw06Scope)
 	for i, endpoint := range []string{primaryEndpoint, backupEndpoint} {
-		alias := policy.ModelIDs[i]
-		w := f.want(200, "PUT", "/admin/projects/"+pw06LegacyProject+"/models/"+alias, testAdmin, "", map[string]any{
-			"name": alias, "endpoint": endpoint, "model": "summary-v1", "enabled": true, "credential": "fixture",
-		})
-		ea6Price(f, unpack[Model](t, w), routeGateway, "primary", "", 5)
+		group := s.fixture.Proposal.Publication.Groups["pw01-chain"]
+		ref := s.fixture.Proposal.Bindings[group.Agents[i]]
+		model := ea5SetupOpenAIModel(t, f, ref.Provider, endpoint, "fixture", ref.Model, []string{routeGateway}, nil)
+		f.want(200, "PUT", "/admin/workspaces/"+pw06Scope.WorkspaceID+"/provider-grants/"+ref.Provider,
+			testAdmin, "", map[string]bool{"enabled": true})
+		ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 	}
 	for i, agent := range s.fixture.Proposal.Publication.Groups["pw01-chain"].Agents {
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{

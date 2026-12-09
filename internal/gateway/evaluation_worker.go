@@ -205,6 +205,7 @@ type evaluationJob struct {
 	caseID    string
 	side      string
 	binding   evaluationBinding
+	provider  string
 	price     modelPrice
 	execution *evaluationExecution
 }
@@ -224,7 +225,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution}
+			job := evaluationJob{run: work.evaluationRun, caseID: test.ID, side: side, binding: binding,
+				provider: execution.Providers[i], price: execution.Prices[i], execution: &execution}
 			domain := ""
 			if execution.DomainInstructions != nil {
 				domain = execution.DomainInstructions[i]
@@ -314,27 +316,30 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var model string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT m.endpoint,m.model,m.credential FROM gateway_models m
-			JOIN gateway_projects p ON p.id=m.project_id
-			JOIN gateway_workspaces w ON w.project_id=p.id
-			WHERE m.project_id=$1 AND w.id=$2 AND w.enabled AND p.policy_version=$3 AND m.id=$4 AND m.version=$5
-				AND m.enabled AND 'gateway'=ANY(m.routes) AND m.credential IS NOT NULL`,
-			t.ProjectID, t.WorkspaceID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion).
-			Scan(&dispatch.endpoint, &model, &encrypted)
+		err := op.row(`SELECT p.endpoint||'/chat/completions',p.credential
+			FROM gateway_provider_eligible_models e
+			JOIN gateway_providers p ON p.id=e.provider_id
+			JOIN gateway_provider_models m ON m.provider_id=e.provider_id AND m.model_id=e.model_id
+			JOIN gateway_projects pr ON pr.workspace_id=e.workspace_id
+			JOIN gateway_workspaces w ON w.id=e.workspace_id
+			WHERE e.workspace_id=$1 AND pr.id=$2 AND w.status='active' AND pr.policy_version=$3
+				AND e.model_id=$4 AND m.version=$5 AND e.provider_id=$6 AND p.kind='openai_compatible'
+				AND 'gateway'=ANY(m.routes) AND (e.available_until IS NULL OR e.available_until>$7)`,
+			t.WorkspaceID, t.ProjectID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion, job.provider, op.now).
+			Scan(&dispatch.endpoint, &encrypted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
 		if err != nil {
 			return err
 		}
-		credential, err := g.openCredential(t.ProjectID, job.binding.ModelID, encrypted)
+		credential, err := g.openCredential(providerCredentialScope, job.provider, encrypted)
 		if err != nil {
 			return err
 		}
-		wire, _, err := evaluationWire(request, model, job.price)
+		wire, _, err := evaluationWire(request, job.binding.ModelID, job.price)
 		if err == errEvaluationInput {
 			return evaluationCaseError("input_limit")
 		}

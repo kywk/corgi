@@ -19,29 +19,9 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f.project("beta", policy, policy)
 	alpha := f.key("alpha", "qa").Token
 
-	const alphaModel = "/admin/projects/alpha/models/assist"
 	const providerCredential = "synthetic-provider-credential"
-	gatewayModel := unpack[Model](t, f.want(200, "PUT", alphaModel, testAdmin, "", map[string]any{
-		"name": "Assist", "enabled": true, "endpoint": "https://example.invalid/v1/chat/completions",
-		"model": "provider-assistant", "credential": providerCredential,
-	}))
-	if !gatewayModel.CredentialConfigured || !slices.Equal(gatewayModel.Routes, []string{routeGateway}) {
-		t.Fatalf("legacy model configuration: %+v", gatewayModel)
-	}
-	directModel := map[string]any{"name": "Assist", "enabled": true, "routes": []string{routeNodeDirect}}
-	badModel := map[string]any{
-		"name": "Assist", "enabled": true, "routes": []string{routeNodeDirect}, "credential": providerCredential,
-	}
-	checkFault(t, f.want(400, "PUT", alphaModel, testAdmin, "", badModel), "invalid_request")
-	f.want(200, "PUT", alphaModel, testAdmin, "", directModel)
-	f.want(200, "PUT", "/admin/projects/beta/models/assist", testAdmin, "", directModel)
-	model := unpack[Model](t, f.want(200, "PUT", alphaModel, testAdmin, "", map[string]any{
-		"name": "Assist", "enabled": true,
-	}))
-	if model.CredentialConfigured || model.Endpoint != "" || model.Model != "" ||
-		!slices.Equal(model.Routes, []string{routeNodeDirect}) || model.Version != gatewayModel.Version+2 {
-		t.Fatalf("direct model did not clear the Gateway binding or preserve its routes: %+v", model)
-	}
+	model := ea5SetupOpenAIModel(t, f, "fixture-direct", "https://example.invalid/v1", providerCredential, "assist", []string{routeNodeDirect}, nil)
+	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	const directAgent = "direct-agent"
 	f.addAgent(directAgent, "work", routeNodeDirect, 3)
 	f.addAgent(testAgent, "work", routeNone, 0)
@@ -217,7 +197,8 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 	f.submit(alpha, modeled)
 	a = f.claim(200, node, token, "next-model")
 	modelPath = nodePath + "/attempts/" + a.AttemptID + "/model"
-	f.want(200, "PUT", alphaModel, testAdmin, "", directModel)
+	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID,
+		testAdmin, "", map[string]bool{"enabled": false})
 	checkFault(t, f.want(403, "POST", modelPath+"/reserve", token, "", reserveBody("old-version", digest)), "policy_denied")
 	f.finish(200, node, token, a, "cancelled", "")
 }

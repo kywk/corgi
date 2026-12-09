@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
@@ -809,13 +810,13 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 		workerModel = worker.model
 	}
 	// The transaction's scheduling lock keeps these values valid across pages.
-	projects := make(map[string]*schedulingProject)
+	projects := make(map[Scope]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
 			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
-			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
+			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
 			WHERE t.status='queued' AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
@@ -853,14 +854,15 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
-			view := projects[c.projectID]
+			scope := Scope{WorkspaceID: c.workspaceID, ProjectID: c.projectID}
+			view := projects[scope]
 			if view == nil {
 				p, err := op.project(c.workspaceID, c.projectID)
 				if err != nil {
 					return "", 0, err
 				}
 				view = &schedulingProject{project: p}
-				projects[c.projectID] = view
+				projects[scope] = view
 			}
 			if !slices.Contains(view.project.Policy.ResourcePools, node.PoolID) {
 				continue
@@ -872,12 +874,19 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if reason != "" {
 				continue
 			}
-			reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, c.resources)
+			model, err := op.claimProviderModel(c.workspaceID, c.id, c.modelID, node.ModelRoute, c.workbench)
+			if errors.Is(err, errPolicy) {
+				continue
+			}
+			if err != nil {
+				return "", 0, err
+			}
+			reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, model, c.resources)
 			if err != nil {
 				return "", 0, err
 			}
 			if reason == "" {
-				return c.id, view.models[c.modelID].version, nil
+				return c.id, model.version, nil
 			}
 		}
 		if len(candidates) < claimCandidatePageSize {
@@ -899,8 +908,12 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
-	if err := op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID); err != nil {
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, node.ModelRoute, t.workbench)
+	if err != nil {
 		return reply{}, err
+	}
+	if model.version != modelVersion {
+		return reply{}, errPolicy
 	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return reply{}, err
@@ -948,8 +961,8 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 			return reply{}, err
 		}
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`,
-		t.ProjectID, t.ModelRequests); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$3 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, t.ModelRequests); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status='running',reason_code='',attempt_id=$2,updated_at=$3 WHERE id=$1`,
@@ -1206,8 +1219,8 @@ func finishAttempt(op *operation) (reply, error) {
 		a.ID, op.now, hash, data); err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
-		t.ProjectID, a.Reserved, used); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$3,model_used=model_used+$4 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, a.Reserved, used); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref=$4,updated_at=$5 WHERE id=$1`,
