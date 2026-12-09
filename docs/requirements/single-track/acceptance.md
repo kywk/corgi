@@ -91,6 +91,9 @@
 | Host 身分回呼共用切片可能競態（t08 回報） | 回呼結果在 Gateway 端複製後再填值 | 12 |
 | Rudy Workspace 預檢與套用（t11 提問） | 修正第 6 項：保留配額預檢與確認收據；apply 呼叫 04 的同一 Workspace 建立邏輯（同授權、稽核、驗證），不直接寫表、不新增 Project 套用 | 11 |
 | 政策 `project_overrides`、緊急封鎖 `scope.project_ids` 只帶 Project ID（t09 提問） | 改為 `{workspace_id, project_id}` 完整目標；09 直接修正契約、OpenAPI 與 fixture（含 `ready_packages.workspace_id`） | 09 |
+| 緊急停用寫入 `emergency_targets` 缺 `workspace_id`，API 500（t06 回報） | 補雙欄位範圍並驗收 API 寫入 | 09 |
+| `workbench-dispatch-v1.md` 冪等命名空間與 Provider／Model 配對、`http-v1.md` 的 `Config.Identity`、同 Project 換使用者 409 敘述（t06 回報） | 契約對齊 | 16 |
+| `examples/embedded`、`workflow-pilot`、`consumer-rate-limit` 舊送件；`integration/product_tenants*`、`consumer_rate_limit_test.go` 舊探索路由（t06 回報） | 改寫或刪除 | 14、15 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
@@ -130,3 +133,5 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | --- | --- | --- | --- |
 | W0 | 01 | `go vet`／`go test ./contracts/...` 通過；`go build ./...` 通過 | `TestOpenAPIV1MatchesRoutes` 暫跳過至 16 |
 | W1 | 02 | `go build`／`go vet` 通過；空庫 `flyway migrate` 成功；領域測試失敗 174（已歸屬） | 13 第一階段並行中 |
+| W2 | 03、04、10、13（第一階段） | 各自合併後 `go build`／`go vet` 通過 | 10 拆出 10b |
+| W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；整合測試由 OpenCode 執行中 | Gemini 額度用盡，改由 Codex 接手 |
