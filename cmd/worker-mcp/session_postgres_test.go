@@ -256,7 +256,8 @@ func (g *liveGateway) node(id string) (token string, cfg map[string]any) {
 		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "worker", "model_route": "external",
 		"capacity": 1, "capabilities": []string{"notes.summarize"},
-		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}}}
+		"projects":     []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}},
+		"worker_pools": []map[string]any{hostPool("default", liveClaude, "", 1, "", g.t.TempDir(), 0, 0)}}
 }
 
 type liveWorker struct {
@@ -429,9 +430,13 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 
 	t.Run("websocket", func(t *testing.T) {
 		g.t = t
+		otherModel := g.submitTo("codex-summary", "unmatched-model", liveCodex)
 		task := g.submit("websocket")
 		w := g.start(g.node("ws-node"))
 		attempt := w.claim()
+		if g.taskStatus(task) != "running" || g.taskStatus(otherModel) != "queued" {
+			t.Fatal("stdio Worker did not claim the task for its declared model")
+		}
 		// A heartbeat frame is not an HTTP request; the stream stays open.
 		time.Sleep(time.Second)
 		time.Sleep(4 * time.Second)

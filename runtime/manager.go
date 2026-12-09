@@ -143,6 +143,7 @@ type localAttempt struct {
 	guard           *leaseGuard
 	done            <-chan workerCompletion
 	outcome         Outcome
+	claimGen        uint64
 	missing         bool
 	orphan          bool
 	policy          *agentresources.PolicyManifest
@@ -180,7 +181,7 @@ func (m *Manager) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		h, err := m.client.register(ctx, m.config, m.ready)
 		if err == nil {
-			err = session.reconcile(h)
+			err = session.reconcile(h, 0)
 		}
 		if err == nil {
 			m.registered()
@@ -250,14 +251,16 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		return nil
 	}
 	if assignment.CancelRequested || !assignment.ExpiresAt.After(time.Now()) || ctx.Err() != nil {
-		s.attempts[assignment.Lease] = &localAttempt{outcome: Outcome{Status: Cancelled}}
+		s.attempts[assignment.Lease] = &localAttempt{outcome: Outcome{Status: Cancelled}, claimGen: s.publish(false, true)}
 		return nil
 	}
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
 	done := make(chan workerCompletion, 1)
-	s.attempts[assignment.Lease] = &localAttempt{
+	attempt := &localAttempt{
 		guard: guard, done: done, policy: assignment.PolicyResources, scope: ProjectKey{assignment.WorkspaceID, assignment.ProjectID}, expires: assignment.ExpiresAt,
 	}
+	s.attempts[assignment.Lease] = attempt
+	attempt.claimGen = s.publish(false, true)
 	capabilities := s.resourceCapabilities
 	go func() {
 		defer s.notify()
@@ -353,7 +356,7 @@ func (s *nodeSession) resourceOffer() *agentresources.Capabilities {
 	return offer
 }
 
-func (s *nodeSession) reconcile(h heartbeat) error {
+func (s *nodeSession) reconcile(h heartbeat, gen uint64) error {
 	m := s.manager
 	if m.config.ModelRoute != "" && h.Agent.nodeIdentity != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
 		return errNodeIdentity
@@ -370,6 +373,14 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	}
 	for lease, attempt := range s.attempts {
 		a, tracked := remote[lease]
+		delete(remote, lease)
+		if gen < attempt.claimGen {
+			// A heartbeat sent before the claim may still be in flight.
+			if tracked && a.CancelRequested {
+				attempt.cancel()
+			}
+			continue
+		}
 		attempt.missing = !tracked
 		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.scope.WorkspaceID, attempt.scope.ProjectID, attempt.policy) {
 			attempt.cancel()
@@ -379,7 +390,6 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 				attempt.guard.renew(a.ExpiresAt)
 			}
 		}
-		delete(remote, lease)
 	}
 	if s.claimUncertain {
 		// Retrying the same claim distinguishes a lost response in this session
