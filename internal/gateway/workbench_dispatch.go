@@ -11,14 +11,6 @@ import (
 	"time"
 )
 
-// ConsumerIdentity carries an embedding host's verified user and source Key.
-// If supplied, Scope must match the Project recorded on the Key.
-type ConsumerIdentity struct {
-	Scope       Scope
-	SourceKeyID string
-	UserID      string
-}
-
 type WorkbenchTaskTarget = WorkbenchTarget
 
 type WorkbenchTaskSubmission struct {
@@ -103,9 +95,9 @@ func createTask(op *operation) (reply, error) {
 	return accepted(id), nil
 }
 
-// SubmitTask accepts a replacement identity already verified by the embedding
-// host. Gateway verifies the live source Key and derives its Project scope.
-func (g *Gateway) SubmitTask(ctx context.Context, identity ConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
+// SubmitWorkbenchTask accepts a replacement identity already verified by the
+// embedding host. Gateway verifies the live source Key and its Project scope.
+func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		return "", err
@@ -134,24 +126,25 @@ func (g *Gateway) SubmitTask(ctx context.Context, identity ConsumerIdentity, bod
 	return id, nil
 }
 
-func (op *operation) consumerKeyProject(identity ConsumerIdentity) (Project, error) {
+func (op *operation) consumerKeyProject(identity WorkbenchConsumerIdentity) (Project, error) {
 	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
 		return Project{}, errUnauthenticated
+	}
+	if !validWorkbenchScope(identity.Scope) {
+		return Project{}, errNotFound
 	}
 	var scope Scope
 	var lineageID string
 	var suspended bool
 	err := op.row(`SELECT workspace_id,project_id,lineage_id,suspended_at IS NOT NULL
-		FROM gateway_keys WHERE id=$1 AND revoked_at IS NULL AND expires_at>$2`,
-		identity.SourceKeyID, op.now).Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
+		FROM gateway_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND revoked_at IS NULL AND expires_at>$4`,
+		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).
+		Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
 	if err != nil {
 		return Project{}, authFailure(err)
 	}
 	if suspended {
 		return Project{}, errCredentialSuspended
-	}
-	if identity.Scope != (Scope{}) && identity.Scope != scope {
-		return Project{}, errNotFound
 	}
 	op.actor = principal{
 		Identity:      Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: identity.UserID},

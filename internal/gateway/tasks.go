@@ -157,16 +157,16 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 		return err
 	}
 	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if !ref.valid() {
+		return errPolicy
+	}
 	modelID := ref.ModelID
 	if snapshot.ModelRoute == routeExternal {
 		if err := op.requireProviderModel(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, ref); err != nil {
 			return err
 		}
 		modelID = ""
-	} else if modelID != "" {
-		if !ref.valid() {
-			return errPolicy
-		}
+	} else {
 		model, err := op.schedulingProviderModel(p.WorkspaceID, ref)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && !model.readyOn(snapshot.ModelRoute) {
 			return errPolicy
@@ -189,11 +189,9 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 	if err != nil {
 		return err
 	}
-	if snapshot.ModelID != "" {
-		if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
-			id, ref.ProviderID, ref.ModelID); err != nil {
-			return err
-		}
+	if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
+		id, ref.ProviderID, ref.ModelID); err != nil {
+		return err
 	}
 	if err := op.checkTaskResourcePolicyByID(id); err != nil {
 		return err

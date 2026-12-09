@@ -239,9 +239,9 @@ func (op *operation) workbenchPublishedCatalog(scope Scope) (WorkbenchPublishedC
 	return out, nil
 }
 
-// WorkbenchPublishedCatalog checks the current replacement credential scope
-// before returning that Project's published targets.
-func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity ConsumerIdentity) (WorkbenchPublishedCatalog, error) {
+// WorkbenchPublishedCatalog checks the consumer credential scope before
+// returning the Project's published targets.
+func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity WorkbenchConsumerIdentity) (WorkbenchPublishedCatalog, error) {
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
 		return WorkbenchPublishedCatalog{}, err

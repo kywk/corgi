@@ -400,3 +400,12 @@ func (op *operation) recordPolicy(p Project) error {
 func validWorkbenchScope(scope Scope) bool {
 	return validID(scope.ProjectID) && validID(scope.WorkspaceID)
 }
+
+// WorkbenchConsumerIdentity is supplied by trusted code after verifying a
+// credential and its user. Scope is the canonical pair fixed by the Key
+// SourceKeyID.
+type WorkbenchConsumerIdentity struct {
+	Scope       Scope
+	SourceKeyID string
+	UserID      string
+}

@@ -20,7 +20,7 @@ const workflowFixtureSecret = "synthetic-document-body"
 
 func ea7AdminConfig() AdminConfig {
 	scope := Scope{WorkspaceID: "alpha"}
-	approval := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: scope, Permissions: []string{workbenchWorkflowApprove}}
+	approval := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: scope}
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-EA7-Actor")
 		switch actor {
@@ -33,7 +33,7 @@ func ea7AdminConfig() AdminConfig {
 		case "no-permission":
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Assignments: []RoleAssignment{{Role: workbenchBusinessManager, Scope: scope}}}, nil
 		case "operator":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchWorkspaceManager, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchBusinessManager, Scope: scope}}}, nil
 		case "auditor":
 			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchAudit, Scope: scope}}}, nil
 		default:
@@ -358,10 +358,12 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 
 func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 	f, _, consumer, node := ea7Fixtures(t)
+	outOfBounds := consumerFixtureSnapshot("other-harness", "work", 1)
+	outOfBounds.Harness = "Independent instructions"
+	f.addConsumerAgent(outOfBounds)
+	seedConsumerAgent(t, f.releaseDB(), Scope{WorkspaceID: "alpha", ProjectID: "qa"}, outOfBounds.AgentID)
 	noExpansion := ea7StartBody("widened")
-	noExpansion.ParentAgentID = "document-summary"
-	noExpansion.ModelRequestLimit = new(int64)
-	*noExpansion.ModelRequestLimit = 1
+	noExpansion.DraftAgentID = outOfBounds.AgentID
 	checkFault(t, f.want(403, "POST", "/workflow-runs", consumer, "alice", noExpansion), "policy_denied")
 	over := ea7StartBody("cap")
 	*over.ModelRequestLimit = 1

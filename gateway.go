@@ -24,7 +24,7 @@ type (
 	Actor                           = core.Actor
 	RoleAssignment                  = core.RoleAssignment
 	Scope                           = core.Scope
-	ConsumerIdentity                = core.ConsumerIdentity
+	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
 	ProviderModelRef                = core.ProviderModelRef
 	WorkbenchPublishedCatalog       = core.WorkbenchPublishedCatalog
 	WorkbenchGroupRoute             = core.WorkbenchGroupRoute

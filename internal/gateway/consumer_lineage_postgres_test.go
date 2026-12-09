@@ -56,7 +56,7 @@ func governedTask(key string) WorkbenchTaskSubmission {
 	return taskInput(key)
 }
 
-// Seed the accepted task at the consumer boundary without resolving Agent resources.
+// Seed a task for Key lifecycle assertions that do not exercise Agent admission.
 func seedGovernedTask(t *testing.T, app *Gateway, key ProjectKey, body WorkbenchTaskSubmission, a2aContext *string) string {
 	t.Helper()
 	ctx := context.Background()
@@ -75,10 +75,13 @@ func seedGovernedTask(t *testing.T, app *Gateway, key ProjectKey, body Workbench
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := CompanyAgentSnapshot{AgentID: body.Target.ID, Capability: "work", ModelRoute: routeNone,
-		Tools: []string{}, Pricing: AgentPricing{Kind: "free"}}
 	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
-	if err := op.insertTask(id, p, snapshot, body.Input, key.ID, body.IdempotencyKey, taskSubmissionHash(scope, op.actor, body, a2aContext), a2aContext); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_tasks
+		(id,workspace_id,project_id,user_id,key_id,key_lineage_id,capability,tools,model_id,model_requests,
+		 input,background,policy_version,status,idempotency_key,request_hash,a2a_context_id,created_at,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,'work','{}','',0,$7,$8,$9,'queued',$10,$11,$12,$13,$13)`,
+		id, scope.WorkspaceID, scope.ProjectID, op.actor.UserID, key.ID, key.LineageID,
+		[]byte(body.Input), p.Background, p.PolicyVersion, body.IdempotencyKey, taskSubmissionHash(scope, op.actor, body, a2aContext), a2aContext, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := op.commit(); err != nil {
@@ -218,15 +221,18 @@ func TestPostgresConsumerLineageD7(t *testing.T) {
 	attempt := f.claim(200, workerID, worker, "expire-claim")
 	clock.Store(start.Add(time.Second).Unix())
 	f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("after-expiry"))
-	f.finish(200, workerID, worker, attempt, "succeeded", "result/finished")
-	if task := f.task("", id); task.Status != "succeeded" || task.ResultRef != "result/finished" {
-		t.Fatal("credential expiry interrupted an active attempt")
+	finished := unpack[Task](t, f.finish(200, workerID, worker, attempt, "succeeded", "result/finished"))
+	adminTask := func(id string) Task {
+		return unpack[Task](t, f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil))
+	}
+	if task := adminTask(id); task.Status != "succeeded" || finished.ResultRef != "result/finished" {
+		t.Fatalf("credential expiry changed the completed task: status %s, result %q", task.Status, finished.ResultRef)
 	}
 	key = f.scopeKey("alpha", "qa")
 	id = seedGovernedTask(t, app, key.Key, governedTask("in-flight-at-revoke"), nil)
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
 	f.want(204, "DELETE", "/admin/workspaces/alpha/projects/qa/keys/"+key.Key.ID, testAdmin, "", nil)
-	task := f.task("", id)
+	task := adminTask(id)
 	if task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
 		t.Fatal("credential revocation did not stop the active attempt")
 	}
