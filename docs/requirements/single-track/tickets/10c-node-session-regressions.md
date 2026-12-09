@@ -6,7 +6,7 @@
 
 **Blocked by:** 無（10、10b、07、09 已合併）
 
-**Status:** done
+**Status:** done（c5da566）
 
 - [x] `TestPostgresEA6NodeDirectFallback`：建立 session、升級 WebSocket 及長輪詢都帶入直連帳務協商，Gateway 保留節點帳務就緒，任務可走直連備援並取得收據。
 - [x] `TestPostgresManagedMCPTool`：Runtime Manager 以領件後的心跳確認租約是否消失。持有有效租約的 Worker 能完成 v2 資源載入與 MCP 呼叫。

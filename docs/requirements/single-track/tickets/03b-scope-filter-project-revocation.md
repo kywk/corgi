@@ -6,7 +6,7 @@
 
 **Blocked by:** 無（03、04、12 已合併）
 
-**Status:** done
+**Status:** done（2a2b7ca）
 
 - [x] 共用範圍過濾依完整 `(workspace_id, project_id)` 套用 Project 層撤銷，12 的個別處理改用共用入口。
 - [x] 每個使用共用過濾的集合查詢（Key、申請單、複核、成本、任務、稽核、發布、資源、Rudy）至少一個「Project 撤銷後列表不再出現」的測例。
