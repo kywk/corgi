@@ -151,7 +151,7 @@ func TestPostgresManagerDeclarations(t *testing.T) {
 		checkFault(t, f.beatWant(400, managerNode, e.token, map[string]any{"worker_pools": c.Pools}), "invalid_request")
 	}
 	checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", register(tooMany)), "invalid_request")
-	if n := e.node(); len(n.WorkerPools) != 2 || n.WorkerPools[0].HostType != "claude_code" || n.AvailableSlots != 5 {
+	if n := e.node(); len(n.WorkerPools) != 2 || n.WorkerPools[0].HostType != "claude_code" || n.WorkerPools[0].ProviderID != managerProvider || n.AvailableSlots != 5 {
 		t.Fatalf("rejected declarations changed the pools: %+v", n.WorkerPools)
 	}
 	// Omitting the field keeps the declaration on heartbeat and resets it on register.
@@ -205,7 +205,10 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 	e.claimSlot(409, "claim-claude-0-118", "claude", 1)
 
 	hb := unpack[nodeHeartbeat](t, f.beatWant(200, managerNode, e.token, map[string]any{}))
-	if !slices.Equal(hb.Agent.WorkerPools, []AgentWorkerPool{{"claude", "claude-opus-5-5", 3, 1}, {"codex", "gpt-6.2-sol", 2, 2}}) ||
+	if !slices.Equal(hb.Agent.WorkerPools, []AgentWorkerPool{
+		{PoolID: "claude", ProviderID: managerProvider, Model: managerClaude, Capacity: 3, Busy: 1},
+		{PoolID: "codex", ProviderID: managerProvider, Model: managerCodex, Capacity: 2, Busy: 2},
+	}) ||
 		len(hb.Assignments) != 3 || hb.Assignments[0].WorkerPool == nil {
 		t.Fatalf("heartbeat state: %+v", hb)
 	}
@@ -213,7 +216,7 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 	// Task detail and diagnostics show the pool and worker; consumer views do not.
 	for _, path := range []string{"/admin/tasks/" + first, "/admin/tasks/" + first + "/diagnostics"} {
 		body := string(f.want(200, "GET", path, testAdmin, "", nil).body)
-		for _, field := range []string{`"worker_pool":"claude"`, `"worker_slot":0`, `"worker_model":"claude-opus-5-5"`} {
+		for _, field := range []string{`"worker_pool":"claude"`, `"worker_slot":0`, `"worker_provider_id":"fixture-manager"`, `"worker_model":"claude-opus-5-5"`} {
 			if !strings.Contains(body, field) {
 				t.Fatalf("%s is missing %s", path, field)
 			}
@@ -234,6 +237,49 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 		if !strings.Contains(listed, `"reason_code":"`+reason+`"`) {
 			t.Fatalf("admin reason for %s: %s", agent, reason)
 		}
+	}
+}
+
+func TestPostgresManagerPoolsMatchProviderForSameModel(t *testing.T) {
+	e := newManagerEnv(t)
+	f := e.f
+	const otherProvider = "other-manager"
+	const otherWorkspace = "other-workspace"
+	policy := basicPolicy()
+	policy.ModelIDs = []string{managerCodex}
+	f.project(otherWorkspace, policy, policy, "other-project")
+	f.externalProvider(otherWorkspace, otherProvider, managerCodex)
+	wrong := workerPool{PoolID: "wrong", ProviderID: otherProvider, Model: managerCodex, Capacity: 1}
+	right := workerPool{PoolID: "right", ProviderID: managerProvider, Model: managerCodex, Capacity: 1}
+	pools := []workerPool{wrong, right}
+	e.fx.Register.Request["worker_pools"] = pools
+	checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", e.fx.Register.Request), "invalid_request")
+	checkFault(t, f.beatWant(400, managerNode, e.token, map[string]any{"worker_pools": pools}), "invalid_request")
+
+	f.grantProvider(managerWorkspace, otherProvider)
+	f.want(200, "POST", managerNode+"/register", e.token, "", e.fx.Register.Request)
+	e.agent("codex-only", managerCodex)
+	first := e.submit("codex-only", "first")
+	e.claimSlot(204, "wrong-provider", "wrong", 0)
+	a := e.claimSlot(200, "right-provider", "right", 0)
+	if a.TaskID != first || a.WorkerProviderID == nil || *a.WorkerProviderID != managerProvider {
+		t.Fatalf("claim lost the pool's Provider: %+v", a)
+	}
+
+	second := e.submit("codex-only", "second")
+	env := nodeSessionEnv{f: f}
+	sid := env.open("notes-team", e.token).SessionID
+	code, state := env.poll("notes-team", e.token, sid, map[string]any{"leases": []leaseReference{{a.AttemptID, a.LeaseVersion}}})
+	if code != 200 || state["work_available"] != false {
+		t.Fatalf("wrong Provider raised a work hint: HTTP %d, %v", code, state)
+	}
+	if task := f.task(e.key.Token, second); task.Status != "queued" || task.ReasonCode != reasonCapacity {
+		t.Fatalf("wrong Provider counted as available capacity: %+v", task)
+	}
+	f.finish(200, "notes-team", e.token, a, "succeeded", "ref:done")
+	code, state = env.poll("notes-team", e.token, sid, map[string]any{})
+	if code != 200 || state["work_available"] != true {
+		t.Fatalf("matching Provider has a free seat: HTTP %d, %v", code, state)
 	}
 }
 
@@ -322,7 +368,7 @@ func TestPostgresExternalWorkerPoolAndAgentModels(t *testing.T) {
 	e.submit("claude-only", "one")
 	f.claim(204, "solo", issued.Token, "undeclared-pool")
 	register["agent_resource_capabilities"] = resourceCapabilities(agentresources.MaxResolveBytes)
-	register["worker_pools"] = []workerPool{{PoolID: "main", Model: "claude-opus-5-5", Capacity: 1}}
+	register["worker_pools"] = []workerPool{{PoolID: "main", ProviderID: managerProvider, Model: managerClaude, Capacity: 1}}
 	f.want(200, "POST", "/nodes/solo/register", issued.Token, "", register)
 	a := f.claimLoaded("solo", issued.Token, "declared")
 	if a.WorkerPool == nil || *a.WorkerPool != "main" || *a.WorkerSlot != 0 {

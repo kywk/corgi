@@ -49,14 +49,6 @@ type assignment struct {
 	workerSlot int
 }
 
-// wirePool is one group as the Gateway sees it.
-type wirePool struct {
-	PoolID   string `json:"pool_id"`
-	HostType string `json:"host_type,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Capacity int    `json:"capacity"`
-}
-
 type nodeBeat struct {
 	Agent struct {
 		NodeID                    string                       `json:"node_id"`
@@ -80,14 +72,14 @@ func newGatewayClient(cfg config) gatewayClient {
 	return gatewayClient{cfg.gatewayHTTP, cfg.GatewayURL + "/v1", "/nodes/" + url.PathEscape(cfg.NodeID), cfg.nodeToken}
 }
 
-func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []wirePool, resources *agentresources.Capabilities) (nodeBeat, fault) {
+func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []runtime.WorkerPool, resources *agentresources.Capabilities) (nodeBeat, fault) {
 	var beat nodeBeat
 	status, _, code := g.request(ctx, "/register", struct {
 		Kind                      string                       `json:"kind"`
 		ModelRoute                string                       `json:"model_route"`
 		Capabilities              []string                     `json:"capabilities"`
 		Draining                  bool                         `json:"draining"`
-		WorkerPools               []wirePool                   `json:"worker_pools,omitempty"`
+		WorkerPools               []runtime.WorkerPool         `json:"worker_pools,omitempty"`
 		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 	}{kind, "external", capabilities, true, pools, resources}, &beat)
 	if status == http.StatusNoContent {

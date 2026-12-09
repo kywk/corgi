@@ -17,7 +17,7 @@ python3 examples/stem-demo/site/server.py
 
 ## 使用外部 Worker 作答
 
-這一節示範外部宿主與 Worker MCP 的接線。Project Key 送件請使用「建立新環境」的 `gateway` 路由，`external` 的完整派工待 Gateway 支援。
+這一節示範使用 Project Key 將 `external` 路由的任務派給外部宿主。受管模型的接線見「建立新環境」。
 
 將使用 `external` 路由的 Agent 分配給 `classroom`／`stem-demo`，並發布到該 Project 的清冊。設定教室服務的 `STEM_AGENT_ID` 為該 Agent ID，預設值為 `stem-demo-tutor`。外部 Agent 綁定 MCP Manager Provider 清冊中的模型，Workspace 須取得該 Provider 的授權。節點的 `projects` 使用相同的 Workspace／Project 配對。 [Provider 契約](../../contracts/workbench-providers-v1.md)
 
@@ -27,7 +27,7 @@ python3 examples/stem-demo/site/server.py
 
 先讓工作站上的 OpenCode 登入可用的模型供應商，再設定 `worker-mcp serve`。宿主以 OpenCode 2.x 的 `run --standalone` 啟動專用模型程序，從當前席位領件。轉接器驗證 v2 清單後，宿主將 `platform_required` 放入 Agent 的 system 指示，將 `standard` 依序放入 Project 上下文，收到載入收據後才呼叫規劃及作答模型。這個宿主接受純文字資源和宿主保存的作答結果。 [常駐服務指南](../../docs/guides/outbound-sessions-deploy.md) · [OpenCode Agent 設定](https://opencode.ai/docs/agents/)
 
-在每個 `worker_pools[].host.command` 填入下列 argv，換上實際的模型與允許的 Project、Workspace 和 Agent。可以重複 `--agent-id`。每個池宣告的 `model` 與實際使用的作答模型要對應。
+每個 `worker_pools[]` 的 `provider_id` 和 `model` 要對應公司 Agent 的 `provider_id` 和 `model_id`，群組模型與實際的作答模型要一致。在 `worker_pools[].host.command` 填入下列 argv，換上實際的模型和允許的 Project、Workspace 與 Agent。可以重複 `--agent-id`。
 
 ~~~json
 [

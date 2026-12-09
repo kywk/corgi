@@ -310,7 +310,8 @@ func TestManagerConfigShapeAndSeatCounts(t *testing.T) {
 		cfg := testConfig(t, f, false)
 		cfg.Kind, cfg.Capacity = "manager", 5
 		host := hostConfig{Type: "claude_code", Command: []string{"x"}, WorkingDir: "/tmp", EnvAllowlist: []string{"PATH"}}
-		cfg.WorkerPools = []poolConfig{{PoolID: "claude", Model: "m1", Capacity: 3, Host: host}, {PoolID: "codex", Model: "m2", Capacity: 2, Host: host}}
+		cfg.WorkerPools = []poolConfig{{PoolID: "claude", ProviderID: "manager-1", Model: "m1", Capacity: 3, Host: host},
+			{PoolID: "codex", ProviderID: "manager-2", Model: "m1", Capacity: 2, Host: host}}
 		return cfg
 	}
 	cfg := good()
@@ -323,6 +324,9 @@ func TestManagerConfigShapeAndSeatCounts(t *testing.T) {
 		"no groups":                 func(c *config) { c.WorkerPools = nil },
 		"capacity above 64":         func(c *config) { c.Capacity = 65 },
 		"zero seats":                func(c *config) { c.WorkerPools[1].Capacity = 0 },
+		"model without provider":    func(c *config) { c.WorkerPools[0].ProviderID = "" },
+		"provider without model":    func(c *config) { c.WorkerPools[0].Model = "" },
+		"invalid provider ID":       func(c *config) { c.WorkerPools[0].ProviderID = "bad id" },
 		"seventeen groups": func(c *config) {
 			c.Capacity = 64
 			c.WorkerPools = nil
@@ -368,9 +372,17 @@ func TestClaimNamesSeatAndRegisterDeclaresGroups(t *testing.T) {
 	if _, ok := claim["worker_pool"]; ok || claim["worker_slot"] != nil {
 		t.Fatalf("legacy claim named a seat: %v", claim)
 	}
-	_, _ = g.register(context.Background(), "manager", []string{"c"}, []wirePool{{PoolID: "claude", HostType: "claude_code", Model: "m", Capacity: 3}}, nil)
+	pool := poolConfig{PoolID: "claude", Host: hostConfig{Type: "claude_code"}, ProviderID: "manager-1", Model: "m", Capacity: 3}
+	cfg := config{WorkerPools: []poolConfig{pool}}
+	node := newNodeLink(context.Background(), cfg, sessionTuning{}, time.Second, nil)
+	defer node.close()
+	_, _ = g.register(context.Background(), "manager", []string{"c"}, node.pools, nil)
 	pools, _ := register["worker_pools"].([]any)
-	if register["kind"] != "manager" || len(pools) != 1 || pools[0].(map[string]any)["capacity"] != float64(3) {
+	if register["kind"] != "manager" || len(pools) != 1 {
+		t.Fatalf("register body %v", register)
+	}
+	declared := pools[0].(map[string]any)
+	if declared["provider_id"] != pool.ProviderID || declared["model"] != pool.Model || declared["capacity"] != float64(3) {
 		t.Fatalf("register body %v", register)
 	}
 }

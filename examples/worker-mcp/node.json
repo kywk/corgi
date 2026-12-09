@@ -6,6 +6,18 @@
   "capacity": 1,
   "capabilities": ["notes.summarize"],
   "state_dir": "/absolute/path/to/worker-state",
+  "worker_pools": [
+    {
+      "pool_id": "default",
+      "provider_id": "example-manager",
+      "model": "notes-model",
+      "capacity": 1,
+      "host": {
+        "command": ["/absolute/path/to/worker-host"],
+        "working_dir": "/absolute/path/to/worker-work"
+      }
+    }
+  ],
   "tools": [
     {
       "id": "notes.read",

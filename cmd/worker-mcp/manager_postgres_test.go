@@ -115,7 +115,7 @@ func (g *liveGateway) managerNode(id string, capacity int, pools []map[string]an
 }
 
 func hostPool(id, model, hostType string, capacity int, mode, dir string, runtimeSeconds, grace int) map[string]any {
-	return map[string]any{"pool_id": id, "model": model, "capacity": capacity, "host": map[string]any{
+	return map[string]any{"pool_id": id, "provider_id": liveProvider, "model": model, "capacity": capacity, "host": map[string]any{
 		"type": hostType, "command": []string{os.Args[0], "-test.run=^TestManagerHost$"},
 		"working_dir": dir, "env_allowlist": []string{"MGR_MODE", "MGR_DIR", "PATH"},
 		"max_runtime_seconds": runtimeSeconds, "stop_grace_seconds": grace,

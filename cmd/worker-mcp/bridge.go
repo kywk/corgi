@@ -194,10 +194,10 @@ func (b *bridge) checkIn(ctx context.Context, offer *agentresources.Capabilities
 	if b.link == nil {
 		// Register draining so the first check-in can reconcile the journal safely.
 		b.resourceCapabilities = b.cfg.resourceOffer(ctx, offer)
-		var pools []wirePool
+		var pools []runtime.WorkerPool
 		if len(b.cfg.WorkerPools) == 1 {
 			pool := b.cfg.WorkerPools[0]
-			pools = []wirePool{pool.declaration()}
+			pools = []runtime.WorkerPool{pool.declaration()}
 			b.pool = pool.PoolID
 		}
 		beat, code = b.gateway.register(ctx, b.cfg.Kind, b.cfg.Capabilities, pools, b.resourceCapabilities)

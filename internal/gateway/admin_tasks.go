@@ -183,8 +183,9 @@ const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
-	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_model,
-	CASE WHEN t.agent_snapshot->>'model_route'='external' THEN jsonb_build_array(t.agent_snapshot->>'model_id') END` + taskOperationsColumns + `
+	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_provider_id,a.worker_model,
+	CASE WHEN t.agent_snapshot->>'model_route'='external' THEN jsonb_build_object(
+		'model_route','external','provider_id',t.agent_snapshot->>'provider_id','model_id',t.agent_snapshot->>'model_id') END` + taskOperationsColumns + `
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins
@@ -198,13 +199,13 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var attemptID, nodeID *string
 	var version *int64
 	var expiry, dispatchedAt *time.Time
-	var resources, policy, loadReceipt, externalModels []byte
+	var resources, policy, loadReceipt, externalSnapshot []byte
 	var worker AttemptWorker
 	var targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
 		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
-		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerModel, &externalModels,
+		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerProviderID, &worker.WorkerModel, &externalSnapshot,
 		&t.workbench, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)
 	if err != nil {
@@ -225,10 +226,12 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 			t.AgentResourceDelivery = &delivery
 		}
 	}
-	if externalModels != nil {
-		if err := json.Unmarshal(externalModels, &t.externalModels); err != nil {
+	if externalSnapshot != nil {
+		var snapshot CompanyAgentSnapshot
+		if err := json.Unmarshal(externalSnapshot, &snapshot); err != nil {
 			return t, err
 		}
+		t.setAgentSnapshot(&snapshot)
 	}
 	if resources != nil {
 		if err := json.Unmarshal(resources, &t.agentResources); err != nil {

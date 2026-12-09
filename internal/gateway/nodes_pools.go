@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // Worker pools of external nodes (contracts/node-sessions-v1.md "Manager 模式").
@@ -16,51 +18,55 @@ const (
 	maxWorkerPools           = 16
 	maxWorkerPoolCapacity    = 64
 	maxExternalNodeCapacity  = 64
-	maxAgentExternalModels   = 16
 	workerHostTypeLabelLimit = 64
 )
 
 type workerPool struct {
-	PoolID   string `json:"pool_id"`
-	HostType string `json:"host_type,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Capacity int    `json:"capacity"`
+	PoolID     string `json:"pool_id"`
+	HostType   string `json:"host_type,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Capacity   int    `json:"capacity"`
 }
 
 // WorkerPoolStatus is a pool in the admin node projection.
 type WorkerPoolStatus struct {
-	PoolID   string `json:"pool_id"`
-	HostType string `json:"host_type,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Capacity int    `json:"capacity"`
-	Busy     int    `json:"busy"`
+	PoolID     string `json:"pool_id"`
+	HostType   string `json:"host_type,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Capacity   int    `json:"capacity"`
+	Busy       int    `json:"busy"`
 }
 
 // AgentWorkerPool is a pool as the node itself sees it.
 type AgentWorkerPool struct {
-	PoolID   string `json:"pool_id"`
-	Model    string `json:"model,omitempty"`
-	Capacity int    `json:"capacity"`
-	Busy     int    `json:"busy"`
+	PoolID     string `json:"pool_id"`
+	ProviderID string `json:"provider_id,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Capacity   int    `json:"capacity"`
+	Busy       int    `json:"busy"`
 }
 
 // AttemptWorker records which pool and worker ran an attempt. It is attached to
 // admin views only; unrecorded values are null.
 type AttemptWorker struct {
-	WorkerPool  *string `json:"worker_pool"`
-	WorkerSlot  *int    `json:"worker_slot"`
-	WorkerModel *string `json:"worker_model"`
+	WorkerPool       *string `json:"worker_pool"`
+	WorkerSlot       *int    `json:"worker_slot"`
+	WorkerProviderID *string `json:"worker_provider_id"`
+	WorkerModel      *string `json:"worker_model"`
 }
 
 // claimSlot is the pool and worker a claim is for.
 type claimSlot struct {
-	pool, model string
-	slot        int
+	pool  string
+	model ProviderModelRef
+	slot  int
 }
 
 // parseWorkerPools validates a declaration and returns its stored form; an empty
 // declaration is stored as NULL, which means the single inferred pool.
-func (n Node) parseWorkerPools(declared *[]workerPool) (*string, error) {
+func (op *operation) parseWorkerPools(n Node, declared *[]workerPool) (*string, error) {
 	if declared == nil {
 		return nil, nil
 	}
@@ -76,17 +82,35 @@ func (n Node) parseWorkerPools(declared *[]workerPool) (*string, error) {
 	}
 	total := 0
 	seen := make(map[string]bool, len(pools))
+	var providers []string
 	for _, p := range pools {
-		if !validID(p.PoolID) || seen[p.PoolID] || (p.Model != "" && !validID(p.Model)) ||
+		if !validID(p.PoolID) || seen[p.PoolID] || (p.Model == "") != (p.ProviderID == "") ||
+			(p.Model != "" && (!validID(p.Model) || !validID(p.ProviderID))) ||
 			(p.HostType != "" && !validLabel(p.HostType, workerHostTypeLabelLimit)) ||
 			p.Capacity < 1 || p.Capacity > maxWorkerPoolCapacity {
 			return nil, invalid("Invalid worker_pools entry")
 		}
 		seen[p.PoolID] = true
 		total += p.Capacity
+		if p.ProviderID != "" && !slices.Contains(providers, p.ProviderID) {
+			providers = append(providers, p.ProviderID)
+		}
 	}
 	if total > n.Capacity {
 		return nil, invalid("worker_pools capacity exceeds the node capacity")
+	}
+	if len(providers) != 0 {
+		var authorized int
+		err := op.row(`SELECT count(*) FROM gateway_providers p
+			JOIN gateway_provider_grants g ON g.provider_id=p.id AND g.enabled
+			JOIN gateway_node_projects np ON np.workspace_id=g.workspace_id AND np.node_id=$1
+			WHERE p.enabled AND p.kind=$2 AND p.id=ANY($3)`, n.ID, providerManager, pq.Array(providers)).Scan(&authorized)
+		if err != nil {
+			return nil, err
+		}
+		if authorized != len(providers) {
+			return nil, invalid("worker_pools provider_id must be an enabled MCP AI Manager Provider granted to the node Workspace")
+		}
 	}
 	raw, err := json.Marshal(pools)
 	stored := string(raw)
@@ -113,7 +137,7 @@ func workerPoolStatuses(capacity int, declared, busyByPool []byte) ([]WorkerPool
 	}
 	out := make([]WorkerPoolStatus, len(pools))
 	for i, p := range pools {
-		out[i] = WorkerPoolStatus{PoolID: p.PoolID, HostType: p.HostType, Model: p.Model, Capacity: p.Capacity, Busy: busy[p.PoolID]}
+		out[i] = WorkerPoolStatus{PoolID: p.PoolID, HostType: p.HostType, ProviderID: p.ProviderID, Model: p.Model, Capacity: p.Capacity, Busy: busy[p.PoolID]}
 	}
 	if len(out) == 1 {
 		out[0].Busy += busy[""]
@@ -121,31 +145,34 @@ func workerPoolStatuses(capacity int, declared, busyByPool []byte) ([]WorkerPool
 	return out, nil
 }
 
-// freeWorkerSlots counts the open places in the pools that accept one of models.
-// No models means any pool.
-func (n Node) freeWorkerSlots(models []string) int {
+func (p WorkerPoolStatus) modelRef() ProviderModelRef {
+	return ProviderModelRef{ProviderID: p.ProviderID, ModelID: p.Model}
+}
+
+// freeWorkerSlots counts open places for a specific model or, without a binding, all pools.
+func (n Node) freeWorkerSlots(model ProviderModelRef) int {
 	free := 0
 	for _, p := range n.WorkerPools {
-		if len(models) == 0 || slices.Contains(models, p.Model) {
+		if model == (ProviderModelRef{}) || p.modelRef() == model {
 			free += max(0, p.Capacity-p.Busy)
 		}
 	}
 	return min(free, n.AvailableSlots)
 }
 
-// declaresModel reports whether any pool accepts a task limited to models.
-func (n Node) declaresModel(models []string) bool {
-	return len(models) == 0 || slices.ContainsFunc(n.WorkerPools, func(p WorkerPoolStatus) bool {
-		return slices.Contains(models, p.Model)
+// declaresModel reports whether any pool accepts the task's binding.
+func (n Node) declaresModel(model ProviderModelRef) bool {
+	return model == (ProviderModelRef{}) || slices.ContainsFunc(n.WorkerPools, func(p WorkerPoolStatus) bool {
+		return p.modelRef() == model
 	})
 }
 
 // freeWorkerModels lists the models of pools that can still take a task.
-func (n Node) freeWorkerModels() []string {
-	models := []string{}
+func (n Node) freeWorkerModels() []ProviderModelRef {
+	models := make([]ProviderModelRef, 0, len(n.WorkerPools))
 	for _, p := range n.WorkerPools {
-		if p.Model != "" && p.Busy < p.Capacity {
-			models = append(models, p.Model)
+		if p.ProviderID != "" && p.Busy < p.Capacity {
+			models = append(models, p.modelRef())
 		}
 	}
 	return models
@@ -166,7 +193,7 @@ func (op *operation) claimSlot(n Node, pool *string, slot *int) (*claimSlot, err
 		}
 		// A capacity-one node has exactly one pool with one worker.
 		p := n.WorkerPools[0]
-		return &claimSlot{pool: p.PoolID, model: p.Model}, nil
+		return &claimSlot{pool: p.PoolID, model: p.modelRef()}, nil
 	}
 	if n.ModelRoute != routeExternal {
 		return nil, invalid("worker_pool applies to external nodes only")
@@ -184,14 +211,14 @@ func (op *operation) claimSlot(n Node, pool *string, slot *int) (*claimSlot, err
 	if occupied || p.Busy >= p.Capacity {
 		return nil, errCapacity
 	}
-	return &claimSlot{pool: p.PoolID, model: p.Model, slot: *slot}, nil
+	return &claimSlot{pool: p.PoolID, model: p.modelRef(), slot: *slot}, nil
 }
 
 // attemptWorker reads the recorded pool and worker of an attempt.
 func (op *operation) attemptWorker(attemptID string) (AttemptWorker, error) {
 	var w AttemptWorker
-	err := op.row(`SELECT worker_pool,worker_slot,worker_model FROM gateway_attempts WHERE id=$1`, attemptID).
-		Scan(&w.WorkerPool, &w.WorkerSlot, &w.WorkerModel)
+	err := op.row(`SELECT worker_pool,worker_slot,worker_provider_id,worker_model FROM gateway_attempts WHERE id=$1`, attemptID).
+		Scan(&w.WorkerPool, &w.WorkerSlot, &w.WorkerProviderID, &w.WorkerModel)
 	return w, missing(err)
 }
 

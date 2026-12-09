@@ -64,15 +64,16 @@ type Node struct {
 }
 
 type assignment struct {
-	TaskID          string    `json:"task_id"`
-	AttemptID       string    `json:"attempt_id"`
-	LeaseVersion    int64     `json:"lease_version"`
-	ExpiresAt       time.Time `json:"expires_at"`
-	CancelRequested bool      `json:"cancel_requested"`
-	ReasonCode      string    `json:"reason_code,omitempty"`
-	WorkerPool      *string   `json:"worker_pool,omitempty"`
-	WorkerSlot      *int      `json:"worker_slot,omitempty"`
-	WorkerModel     *string   `json:"worker_model,omitempty"`
+	TaskID           string    `json:"task_id"`
+	AttemptID        string    `json:"attempt_id"`
+	LeaseVersion     int64     `json:"lease_version"`
+	ExpiresAt        time.Time `json:"expires_at"`
+	CancelRequested  bool      `json:"cancel_requested"`
+	ReasonCode       string    `json:"reason_code,omitempty"`
+	WorkerPool       *string   `json:"worker_pool,omitempty"`
+	WorkerSlot       *int      `json:"worker_slot,omitempty"`
+	WorkerProviderID *string   `json:"worker_provider_id,omitempty"`
+	WorkerModel      *string   `json:"worker_model,omitempty"`
 	*AssignmentWork
 }
 
@@ -199,11 +200,13 @@ func (op *operation) scanNode(row scanner) (Node, error) {
 		}
 		n.poolsDeclared = declaredPools != nil
 		if n.poolsDeclared {
-			n.AvailableSlots = n.freeWorkerSlots(nil)
+			n.AvailableSlots = n.freeWorkerSlots(ProviderModelRef{})
 		}
 		if n.poolsDeclared || n.Kind == "manager" {
 			for _, p := range n.WorkerPools {
-				n.Agent.WorkerPools = append(n.Agent.WorkerPools, AgentWorkerPool{p.PoolID, p.Model, p.Capacity, p.Busy})
+				n.Agent.WorkerPools = append(n.Agent.WorkerPools, AgentWorkerPool{
+					PoolID: p.PoolID, ProviderID: p.ProviderID, Model: p.Model, Capacity: p.Capacity, Busy: p.Busy,
+				})
 			}
 		}
 	}
@@ -477,7 +480,7 @@ func registerNode(op *operation) (reply, error) {
 	if err := op.validateAgentResourcePackageCapabilities(n, resourceCaps); err != nil {
 		return reply{}, err
 	}
-	pools, err := n.parseWorkerPools(body.WorkerPools)
+	pools, err := op.parseWorkerPools(n, body.WorkerPools)
 	if err != nil {
 		return reply{}, err
 	}
@@ -523,7 +526,7 @@ func applyNodeHeartbeat(op *operation) (reply, error) {
 	if err := op.validateAgentResourcePackageCapabilities(n, resourceCaps); err != nil {
 		return reply{}, err
 	}
-	pools, err := n.parseWorkerPools(body.WorkerPools)
+	pools, err := op.parseWorkerPools(n, body.WorkerPools)
 	if err != nil {
 		return reply{}, err
 	}
@@ -611,7 +614,8 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 		if err != nil {
 			return assignment{}, err
 		}
-		a.WorkerPool, a.WorkerSlot, a.WorkerModel = w.WorkerPool, w.WorkerSlot, w.WorkerModel
+		a.WorkerPool, a.WorkerSlot = w.WorkerPool, w.WorkerSlot
+		a.WorkerProviderID, a.WorkerModel = w.WorkerProviderID, w.WorkerModel
 	}
 	if a.CancelRequested {
 		return a, nil
@@ -652,12 +656,19 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 	return a, nil
 }
 
+func (t taskState) externalWorkerModel() ProviderModelRef {
+	if len(t.externalModels) == 0 {
+		return ProviderModelRef{}
+	}
+	return ProviderModelRef{ProviderID: t.AgentSnapshot.ProviderID, ModelID: t.externalModels[0]}
+}
+
 func (n Node) eligible(p Project, t taskState) bool {
 	return (n.Status == "online" || n.Status == "busy") &&
 		n.allows(t.WorkspaceID, p.ID) && slices.Contains(p.Policy.ResourcePools, n.PoolID) &&
 		slices.Contains(t.ResourcePools, n.PoolID) && slices.Contains(n.Capabilities, t.Capability) &&
 		n.acceptsTaskModel(t.ModelID) &&
-		(t.ModelRoute == "" || t.ModelRoute == n.ModelRoute) && n.declaresModel(t.externalModels)
+		(t.ModelRoute == "" || t.ModelRoute == n.ModelRoute) && n.declaresModel(t.externalWorkerModel())
 }
 
 // allows reports whether the node is authorized for the Project in its Workspace.
@@ -777,7 +788,7 @@ func scanClaimCandidate(row scanner) (claimCandidate, error) {
 }
 
 func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTaskID string) (string, int64, error) {
-	var workerModel string
+	var workerModel ProviderModelRef
 	if worker != nil {
 		workerModel = worker.model
 	}
@@ -796,11 +807,12 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			AND (d.target_type='group' OR (t.capability=ANY($2)
 				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$8)
 				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $9)
-				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external' OR t.agent_snapshot->>'model_id'=$10)))
+				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external'
+					OR (t.agent_snapshot->>'provider_id',t.agent_snapshot->>'model_id')=($10,$11))))
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			node.ID, pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
 			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute,
-			node.AgentResourceCapabilities != nil, workerModel)
+			node.AgentResourceCapabilities != nil, workerModel.ProviderID, workerModel.ModelID)
 		if err != nil {
 			return "", 0, err
 		}
@@ -818,9 +830,10 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 				if err != nil {
 					return "", 0, err
 				}
+				model := t.externalWorkerModel()
 				if !ready || t.ModelRoute != node.ModelRoute ||
 					!slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) ||
-					(len(t.externalModels) != 0 && !slices.Contains(t.externalModels, workerModel)) {
+					(model != (ProviderModelRef{}) && model != workerModel) {
 					continue
 				}
 				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
@@ -914,20 +927,20 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 	} else if t.AgentSnapshot != nil {
 		return reply{}, errState
 	}
-	var workerPoolID, workerModel *string
+	var workerPoolID, workerProviderID, workerModel *string
 	var workerSlot *int
 	if worker != nil {
 		workerPoolID, workerSlot = &worker.pool, &worker.slot
-		if worker.model != "" {
-			workerModel = &worker.model
+		if worker.model.ProviderID != "" {
+			workerProviderID, workerModel = &worker.model.ProviderID, &worker.model.ModelID
 		}
 	}
 	if _, err := op.exec(`INSERT INTO gateway_attempts
 		(id,task_id,node_id,pool_id,claim_id,lease_version,expires_at,model_version,model_reserved,model_route,claimed_at,
-		 agent_resource_manifest_sha256,agent_resource_policy_snapshot_digest,worker_pool,worker_slot,worker_model)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, id, t.ID, node.ID, node.PoolID, claimID, version,
+		 agent_resource_manifest_sha256,agent_resource_policy_snapshot_digest,worker_pool,worker_slot,worker_provider_id,worker_model)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`, id, t.ID, node.ID, node.PoolID, claimID, version,
 		expiry, modelVersion, t.ModelRequests, node.ModelRoute, op.now, manifestSHA256, policySnapshotDigest,
-		workerPoolID, workerSlot, workerModel); err != nil {
+		workerPoolID, workerSlot, workerProviderID, workerModel); err != nil {
 		return reply{}, err
 	}
 	if t.workbench {

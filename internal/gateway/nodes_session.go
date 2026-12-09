@@ -434,7 +434,7 @@ func (op *operation) sessionState(out reply, work bool) (SessionOutcome, nodeHea
 	if !ok {
 		return SessionOutcome{}, hb, errInternal
 	}
-	if !work {
+	if !work || hb.Agent.ModelRoute == routeExternal {
 		n, err := op.node(op.actor.nodeID)
 		if err != nil {
 			return SessionOutcome{}, hb, err
@@ -459,15 +459,22 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	if n.Status != "online" || n.AvailableSlots <= 0 {
 		return false, nil
 	}
+	models, err := json.Marshal(n.freeWorkerModels())
+	if err != nil {
+		return false, err
+	}
 	var found bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
+	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
 		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 		AND (d.target_type='group' OR (t.capability=ANY($2)
-			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)
-			AND ($4<>'external' OR t.agent_snapshot->>'model_id'=ANY($3)))))`,
-		n.ID, pq.Array(n.Capabilities), pq.Array(n.freeWorkerModels()), n.ModelRoute).Scan(&found)
+			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)))
+		AND ($4<>'external' OR t.agent_snapshot IS NULL OR
+			(t.agent_snapshot->>'model_route'='external' AND EXISTS (
+				SELECT 1 FROM jsonb_to_recordset($3::jsonb) AS p(provider_id text, model_id text)
+				WHERE (p.provider_id,p.model_id)=(t.agent_snapshot->>'provider_id',t.agent_snapshot->>'model_id')))))`,
+		n.ID, pq.Array(n.Capabilities), string(models), n.ModelRoute).Scan(&found)
 	return found, err
 }
 

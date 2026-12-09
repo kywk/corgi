@@ -16,6 +16,7 @@
   "worker_pools": [
     {
       "pool_id": "claude",
+      "provider_id": "example-provider-a",
       "model": "claude-opus-5-5",
       "capacity": 3,
       "host": {
@@ -29,6 +30,7 @@
     },
     {
       "pool_id": "codex",
+      "provider_id": "example-provider-b",
       "model": "gpt-6.2-sol",
       "capacity": 2,
       "host": {

@@ -234,7 +234,7 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 	}), "invalid_state")
 	f.want(200, "POST", nodePath+"/register", nodeToken, "", map[string]any{
 		"kind": "worker", "model_route": routeExternal, "capabilities": []string{"work"},
-		"worker_pools":                []workerPool{{PoolID: "main", Model: testModel, Capacity: 1}},
+		"worker_pools":                []workerPool{{PoolID: "main", ProviderID: externalProvider, Model: testModel, Capacity: 1}},
 		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	checkFault(t, f.beatWant(400, nodePath, nodeToken, map[string]any{
