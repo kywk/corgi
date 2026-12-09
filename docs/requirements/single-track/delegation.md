@@ -44,7 +44,7 @@
 | `models` | 07 | `gateway_workbench_provider*`、`gateway_provider_credentials`、`gateway_model_*`、`gateway_task_charges`、`gateway_cost_alert_period_events` |
 | `agents` | 08 | `gateway_company_agents`、`gateway_project_agents`、`gateway_release_*`、`gateway_evaluation_*`、`gateway_workbench_rehearsal_*` |
 | `agent_resources` | 09 | `gateway_agent_resource*`、`gateway_task_agent_resource_pins` |
-| `nodes` | 10 | `gateway_nodes`、`gateway_node_credentials`、`gateway_node_sessions`、`gateway_resource_pools` |
+| `nodes` | 10 | `gateway_nodes`、`gateway_node_projects`、`gateway_node_credentials`、`gateway_node_sessions`、`gateway_resource_pools` |
 | `rudy` | 11 | `gateway_rudy_*` |
 | `audit_events` | 12 | `gateway_audit*`、`gateway_event_*` |
 
