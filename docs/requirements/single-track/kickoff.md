@@ -52,8 +52,7 @@ PM 以 herdr-core 納管 Claude Code worker（模型 Sonnet 5.5，`claude-sonnet
 
 ```sh
 hc run --bg --name st-tNN --cwd ~/workspace/worktrees/corgi/feature/single-track-tNN -- \
-  claude --model claude-sonnet-5-5 --permission-mode auto \
-  --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches "<任務指令>"
+  claude --model claude-sonnet-5-5 --permission-mode auto "<任務指令>"
 ```
 
-worker 完成或卡住時以 `hc send <PM 終端>` 回報；`blocked` 狀態代表需要人工決定，PM 讀畫面後處理。派工時不要暫停 Dropbox 同步。
+不加 `--add-dir`：額外目錄會觸發信任對話框，PM 不代為確認；git 與 go 經 Bash 執行即可。worker 完成或卡住時以 `hc send <PM 終端>` 回報；`blocked` 狀態代表需要人工決定，PM 讀畫面後處理。派工時不要暫停 Dropbox 同步。
