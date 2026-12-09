@@ -1,12 +1,22 @@
 # Corgi 開發導覽
 
-使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台；正式服務的既有呼叫方式以目前發布的契約為準。
+使用繁體中文與台灣常用詞彙。新工作台採已選定的 A 專案工作台，唯一範圍模型是 Workspace ⊃ Project。專案在開發階段：不保留向下相容、舊資料保存或轉移，資料庫可清空重建；只服務舊行為的程式、測試與文件直接刪除。
 
 ## 範例維護
 
 變更 API、授權範圍、節點連線、執行限制或部署預設時，在同一變更中更新受影響的 `examples/` 程式、設定與操作說明，並執行對應範例或契約測試。保留有明確整合用途的範例；移除用途已消失的範例及其引用。
 
-變更上述契約時，同步檢查 `integration/` 的驗收入口、測試資料、斷言及說明，更新受影響項目並執行對應案例。保留仍驗證既有相容承諾的舊版基線；移除已無驗收用途的工具及引用。交付時列出通過、略過與尚待環境驗證的項目。
+變更上述契約時，同步檢查 `integration/` 的驗收入口、測試資料、斷言及說明，更新受影響項目並執行對應案例。不建立舊版基線、升級重播或退回演練；移除已無驗收用途的工具及引用。交付時列出通過、略過與尚待環境驗證的項目。
+
+## 資料庫 schema（Flyway）
+
+Schema 只由 Flyway 管理，版本檔放在 `db/migrations/`，以 `scripts/flyway.sh` 執行（設定見 `db/flyway.toml`）。
+
+- 任何 schema 變更都新增下一號 `V<n>__<描述>.sql`；已合併到 `develop` 的版本檔不得修改、刪除或重新編號。
+- Gateway 與其他 Go 程式不執行 DDL，也不內嵌遷移；Gateway 只檢查 Flyway 版本與預期一致。
+- 不寫資料轉換或回填遷移；需要重建時清空資料庫後重跑 `migrate`。`flyway clean` 只能在本地或測試資料庫執行。
+- 測試資料庫由 Flyway 建立的範本複製，不在測試中手寫建表。
+- 單軌重建（`feature/single-track`）合併回 `develop` 前，`V1__baseline.sql` 依[分工任務](docs/requirements/single-track/delegation.md)的分區修改；合併後依上列規則。
 
 ## 本地部署
 
@@ -18,11 +28,12 @@
 | --- | --- |
 | 決定需求、角色、作用範圍或下游調用行為 | [產品](ui/admin/PRODUCT.md)、[新版規格](docs/requirements/project-workbench/SPEC.md) |
 | 修改登入、導覽、表單、工作清單或手機版 | [設計](ui/admin/DESIGN.md)、[可操作原型](docs/design/agent-platform/index.html)。正式 React 前台位於 `ui/admin`，共用元件位於 `ui/packages/design-system`。 |
-| 對接舊資料、端點、憑證、角色或排程 | [逐項對接矩陣](docs/requirements/project-workbench/integration.md)、[HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
+| 對接端點、憑證、角色或排程 | [HTTP v1](contracts/http-v1.md)、[OpenAPI](contracts/openapi-v1.json)。核對 handler、儲存層及契約測試，再變更呼叫端。 |
+| 單軌重建、移除舊軌、Flyway 基線 | [單軌重建規格](docs/requirements/single-track/spec.md)、[開工說明](docs/requirements/single-track/kickoff.md)、[ticket](docs/requirements/single-track/tickets/README.md) |
 | 修改節點連線、session、WebSocket／長輪詢、Manager／Worker 常駐服務或推論供應服務 | [對外常駐連線規格](docs/requirements/outbound-sessions/spec.md)、[介面設計](docs/requirements/outbound-sessions/interfaces.md)、[開工說明](docs/requirements/outbound-sessions/kickoff.md) |
 | 修改消費端 Key 的歸屬、核發審核、輪替、暫停、離職交接、複核、外洩通報、Key 層級成本或流量、事件出口 | [消費端治理規格](docs/requirements/consumer-governance/spec.md)、[介面設計](docs/requirements/consumer-governance/interfaces.md)、[開工說明](docs/requirements/consumer-governance/kickoff.md) |
 | 拆工、選擇可並行任務或回報進度 | [實作計畫](docs/requirements/project-workbench/plan.md)、[分工任務](docs/requirements/project-workbench/tasks.md)。先確認相依契約及檔案所有權，再依領域分工。 |
 
 若根目錄已有 `.codegraph/`，查找程式優先使用 CodeGraph；其餘情況使用 `rg`。需要的專案知識依任務載入。
 
-原型的 sessionStorage、角色切換、模擬模型清單與費率只供互動驗證。正式讀寫由 Gateway 驗證身分、動作與範圍；保留既有下游服務、節點與宿主的相容性。交付時附相對應的契約、跨範圍拒絕、資料移轉或瀏覽器驗證結果，並區分已驗證項目與尚待環境驗證項目。
+原型的 sessionStorage、角色切換、模擬模型清單與費率只供互動驗證。正式讀寫由 Gateway 驗證身分、動作與範圍。交付時附相對應的契約、跨範圍拒絕、schema 或瀏覽器驗證結果，並區分已驗證項目與尚待環境驗證項目。

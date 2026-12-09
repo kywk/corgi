@@ -1,5 +1,7 @@
 # 企業 Agent 專案工作台規格
 
+> **2026-12-09 起由[單軌重建](../single-track/spec.md)取代相容與轉移相關內容：**不保留舊範圍、舊角色、相容期或資料轉移，資料庫以 Flyway 重建。本文件與其衝突處以單軌重建為準，由 ticket 16 清理。
+
 本規格描述選定的 A 工作台及已整合的調度演練。規格編號供需求、實作票及測試共用。正式 API 與原型的差距見[功能對接矩陣](integration.md)，畫面參考[登入](../../design/agent-platform/login.html)及[專案工作台](../../design/agent-platform/project.html)。
 
 ## 領域與行為驗收
