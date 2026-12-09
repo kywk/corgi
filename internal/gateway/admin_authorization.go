@@ -169,34 +169,28 @@ func (op *operation) authorizeAdminPath() error {
 }
 
 // scopeFilter restricts rows before search, pagination or aggregation to the
-// Workspaces on which the actor holds the route action, intersected with the
-// scope chosen by reportScope. Column names are SQL expressions owned by the
-// caller; scope values are parameters. A per-action revocation limited to one
-// Project applies to direct checks only.
+// scopes on which the actor holds the action, intersected with any scope chosen
+// by reportScope. The caller supplies SQL expressions for the two scope columns.
 func (op *operation) scopeFilter(gate Gate, args *[]any, workspaceColumn, projectColumn string) string {
 	actions := gate.actions()
 	if gate == gateSession {
 		actions = allActions
 	}
-	global, allowed, denied := false, []string{}, []string{}
-	for _, a := range op.actor.Assignments {
-		if !a.allowsAny(actions) {
-			continue
-		}
-		if a.Scope.WorkspaceID == "" {
-			global = true
-		} else {
-			allowed = append(allowed, a.Scope.WorkspaceID)
-		}
-	}
+	global, allowed := op.allowedWorkspaces(actions)
+	var denied, projectWorkspaces, deniedProjects []string
 	for _, r := range op.actor.actionRevocations {
-		if !slices.Contains(actions, r.Action) || r.Scope.ProjectID != "" {
+		if !slices.Contains(actions, r.Action) {
 			continue
 		}
 		if r.Scope.WorkspaceID == "" {
 			return "FALSE"
 		}
-		denied = append(denied, r.Scope.WorkspaceID)
+		if r.Scope.ProjectID == "" {
+			denied = append(denied, r.Scope.WorkspaceID)
+		} else {
+			projectWorkspaces = append(projectWorkspaces, r.Scope.WorkspaceID)
+			deniedProjects = append(deniedProjects, r.Scope.ProjectID)
+		}
 	}
 	clauses := []string{}
 	switch {
@@ -211,6 +205,13 @@ func (op *operation) scopeFilter(gate Gate, args *[]any, workspaceColumn, projec
 		allowed = slices.DeleteFunc(allowed, func(id string) bool { return slices.Contains(denied, id) })
 		*args = append(*args, pq.Array(allowed))
 		clauses = append(clauses, fmt.Sprintf("%s=ANY($%d::text[])", workspaceColumn, len(*args)))
+	}
+	if len(deniedProjects) != 0 {
+		*args = append(*args, pq.Array(projectWorkspaces), pq.Array(deniedProjects))
+		clauses = append(clauses, fmt.Sprintf(`NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[], $%d::text[]) AS denied(scope_workspace, scope_project)
+			WHERE denied.scope_workspace=%s AND denied.scope_project=%s)`,
+			len(*args)-1, len(*args), workspaceColumn, projectColumn))
 	}
 	if sel := op.selectedScope; sel != nil {
 		if sel.WorkspaceID != "" {

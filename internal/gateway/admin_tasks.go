@@ -288,7 +288,7 @@ func (op *operation) readAdminTask(query url.Values) (adminTaskRow, error) {
 		return adminTaskRow{}, errNotFound
 	}
 	args := []any{id}
-	allowed := op.reportRowFilter(op.gate, &args, "t.workspace_id", "t.project_id")
+	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	return scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1 AND `+allowed, args...))
 }
 
@@ -421,7 +421,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 		args = append(args, cursor.createdAt, cursor.id)
 		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
-	filtered += " AND " + op.reportRowFilter(op.gate, &args, "t.workspace_id", "t.project_id")
+	filtered += " AND " + op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	for _, f := range []struct{ expr, value string }{
 		{taskTargetType, opts.targetType}, {taskTargetID, opts.targetID},
 		{taskExecutionKind, opts.executionKind}, {taskEffectiveAgent, opts.effectiveAgentID}, {"da.provider_id", opts.providerID},

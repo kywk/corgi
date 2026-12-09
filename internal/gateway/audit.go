@@ -2,11 +2,8 @@ package gateway
 
 import (
 	"encoding/json"
-	"fmt"
 	"strconv"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 type AuditEvent struct {
@@ -100,7 +97,7 @@ func listAudit(op *operation) (reply, error) {
 		}
 	}
 	args := []any{after, scope.ProjectID, scope.WorkspaceID, limit}
-	allowed := op.reportRowFilter(workbenchAuditRead, &args, "workspace_id", "project_id")
+	allowed := op.scopeFilter(workbenchAuditRead, &args, "workspace_id", "project_id")
 	rows, err := op.rows("SELECT id,"+auditRecordFields+` FROM gateway_audit
 		WHERE audit_retained AND id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
 		AND `+allowed+" ORDER BY id LIMIT $4", args...)
@@ -136,24 +133,6 @@ func listAudit(op *operation) (reply, error) {
 		}
 	}
 	return respond(200, map[string][]AuditEvent{"events": events}), nil
-}
-
-func (op *operation) reportRowFilter(action Gate, args *[]any, workspaceColumn, projectColumn string) string {
-	filter := op.scopeFilter(action, args, workspaceColumn, projectColumn)
-	var workspaces, projects []string
-	for _, r := range op.actor.actionRevocations {
-		if r.Action == string(action) && r.Scope.ProjectID != "" {
-			workspaces = append(workspaces, r.Scope.WorkspaceID)
-			projects = append(projects, r.Scope.ProjectID)
-		}
-	}
-	if len(projects) == 0 {
-		return filter
-	}
-	*args = append(*args, pq.Array(workspaces), pq.Array(projects))
-	return filter + fmt.Sprintf(` AND NOT EXISTS (
-		SELECT 1 FROM unnest($%d::text[], $%d::text[]) AS denied(ws, project)
-		WHERE denied.ws=%s AND denied.project=%s)`, len(*args)-1, len(*args), workspaceColumn, projectColumn)
 }
 
 // authorizeWholeScope requires the action throughout the target, including any

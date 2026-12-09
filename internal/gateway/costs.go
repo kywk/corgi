@@ -169,13 +169,21 @@ type costQuery struct {
 	from, before                               time.Time
 }
 
+func (op *operation) costScopeFilter(args *[]any, workspaceColumn, projectColumn string) string {
+	allowed := op.scopeFilter(workbenchCostRead, args, workspaceColumn, projectColumn)
+	if op.gate == workbenchStatistics {
+		allowed += " AND " + op.scopeFilter(workbenchStatistics, args, workspaceColumn, projectColumn)
+	}
+	return allowed
+}
+
 func (op *operation) costQuery(filters costQuery) (string, []any) {
 	args := []any{filters.scope.ProjectID, filters.scope.WorkspaceID, filters.currency, filters.taskID,
 		filters.from, filters.before, filters.agentID, filters.source, filters.atBasis,
 		filters.attemptID, filters.requestID, filters.routeAttempt, filters.routeKey, filters.priceVersion,
 		filters.targetType, filters.targetID, filters.executionKind, filters.effectiveAgentID, filters.providerID,
 		filters.keyLineageID}
-	allowed := op.scopeFilter(workbenchCostRead, &args, "t.workspace_id", "t.project_id")
+	allowed := op.costScopeFilter(&args, "t.workspace_id", "t.project_id")
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
@@ -400,7 +408,7 @@ func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, 
 
 func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAlert, error) {
 	args := []any{op.now, scope.WorkspaceID, scope.ProjectID, currency}
-	allowed := op.scopeFilter(workbenchCostRead, &args, "b.workspace_id", "b.project_id")
+	allowed := op.costScopeFilter(&args, "b.workspace_id", "b.project_id")
 	rows, err := op.rows(`SELECT b.workspace_id,b.project_id,b.currency,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
 		v.estimate::text,v.hold::text,
 		CASE WHEN v.estimate+v.hold >= b.limit_micros
