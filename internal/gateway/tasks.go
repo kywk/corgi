@@ -208,6 +208,9 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if err != nil {
 		return "", err
 	}
+	if err := p.checkCreation(); err != nil {
+		return "", err
+	}
 	hash := taskSubmissionHash(op.actor.UserID, body, a2aContext)
 	existingID, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
 	if err == nil {
@@ -257,6 +260,9 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 }
 
 func (op *operation) insertTask(id string, p Project, body submitTask, snapshot CompanyAgentSnapshot, keyID string, hash []byte, a2aContext *string) error {
+	if err := p.checkCreation(); err != nil {
+		return err
+	}
 	if err := op.requireLegacyProviderModel(p.ID, body.WorkspaceID, snapshot.ModelID); err != nil {
 		return err
 	}

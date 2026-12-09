@@ -15,6 +15,8 @@ export interface Policy {
   model_request_budget: number;
 }
 
+export type ProjectStatus = 'active' | 'suspended' | 'archived';
+
 export interface Project {
   id: string;
   name: string;
@@ -24,6 +26,9 @@ export interface Project {
   policy: Policy;
   model_requests_used: number;
   model_requests_reserved: number;
+  status?: ProjectStatus;
+  status_reason?: string | null;
+  status_changed_at?: string | null;
 }
 
 export interface Workspace {
@@ -444,6 +449,8 @@ export function adminResources(request: AdminRequest) {
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
     createProject: (body: Pick<Project, 'id' | 'name' | 'background'>) => request<Project>('/projects', json('POST', body)),
     updateProject: (id: string, body: Pick<Project, 'name' | 'background'>) => request<Project>(projectPath(id), json('PATCH', body)),
+    setProjectStatus: (id: string, status: ProjectStatus, reason: string) =>
+      request<Project>(`${projectPath(id)}/status`, json('PUT', { status, reason })),
     workspaces: async (id: string, signal: AbortSignal) =>
       (await request<{ workspaces: Workspace[] }>(`${projectPath(id)}/workspaces`, { signal })).workspaces,
     saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>, createOnly = false) =>
