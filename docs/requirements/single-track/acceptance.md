@@ -36,6 +36,7 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
+| W3（01–08、10、10b 合併後） | 114 | 3 套件失敗（`internal/gateway`、`cmd/worker-mcp`、`integration`）。主因為共用測試輔助函式仍走舊軌：公司 Agent 缺 Provider／Model（23）、舊 Project 模型路由（29）、直接寫入缺 `key_lineage_id`（16）／`expires_at`（6）、舊路徑。另派修正票 W3-fix（`st-fx`）收斂共用 fixture。 |
 | W1（02 合併後） | 174 | 主因：`gateway_projects` 需 `workspace_id`，舊 `POST /v1/admin/projects` 500。完整清單見 02 回報，已依下表歸屬。 |
 
 | 負責 ticket | 失敗測試數 | 範圍 |
@@ -134,4 +135,4 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | W0 | 01 | `go vet`／`go test ./contracts/...` 通過；`go build ./...` 通過 | `TestOpenAPIV1MatchesRoutes` 暫跳過至 16 |
 | W1 | 02 | `go build`／`go vet` 通過；空庫 `flyway migrate` 成功；領域測試失敗 174（已歸屬） | 13 第一階段並行中 |
 | W2 | 03、04、10、13（第一階段） | 各自合併後 `go build`／`go vet` 通過 | 10 拆出 10b |
-| W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；整合測試由 OpenCode 執行中 | Gemini 額度用盡，改由 Codex 接手 |
+| W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；完整測試 114 失敗（W1 為 174），派 W3-fix | Gemini 額度用盡，改由 Codex 接手 |
