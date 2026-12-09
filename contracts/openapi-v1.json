@@ -3428,7 +3428,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "description": "角色、管理請求的 Origin 或 Project 政策不允許此操作。",
@@ -3704,7 +3704,7 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -3771,7 +3771,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -3837,7 +3837,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "description": "角色或管理請求的 Origin 不符合授權。",
@@ -4110,7 +4110,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
@@ -4153,7 +4153,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -4216,7 +4216,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
@@ -4270,7 +4270,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -4329,7 +4329,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -4395,7 +4395,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenOrPolicyDenied"
@@ -5125,7 +5125,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -5180,7 +5180,7 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -5246,7 +5246,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -5315,7 +5315,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -11811,6 +11811,166 @@
         }
       }
     },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/suspend": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "suspendProjectKey",
+        "summary": "暫停 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "06",
+        "x-corgi-action": "key.suspend",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "暫停 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/v1/admin/projects/{project_id}/keys/{key_id}/resume": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/AdminOrigin"
+        },
+        {
+          "$ref": "#/components/parameters/ProjectId"
+        },
+        {
+          "$ref": "#/components/parameters/KeyId"
+        }
+      ],
+      "post": {
+        "tags": [
+          "消費端治理"
+        ],
+        "operationId": "resumeProjectKey",
+        "summary": "恢復 Key",
+        "x-corgi-contract": "consumer-governance-v1",
+        "x-corgi-implementation-batch": "G2",
+        "x-corgi-ticket": "06",
+        "x-corgi-action": "key.suspend",
+        "security": [
+          {
+            "PlatformAdminBearer": []
+          },
+          {
+            "AdminSessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GovernanceReasonRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "恢復 Key",
+            "headers": {
+              "Cache-Control": {
+                "$ref": "#/components/headers/CacheControl"
+              },
+              "X-Content-Type-Options": {
+                "$ref": "#/components/headers/NoSniff"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernedProjectKey"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/InvalidState"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/v1/admin/projects/{project_id}/keys/{key_id}": {
       "parameters": [
         {
@@ -14600,7 +14760,7 @@
             }
           },
           "401": {
-            "$ref": "#/components/responses/AgentResourcePolicyError401"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/AgentResourcePolicyError403"
@@ -19465,7 +19625,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -19539,7 +19699,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/WorkbenchDispatchDenied"
@@ -19603,7 +19763,7 @@
             "$ref": "#/components/responses/InvalidRequest"
           },
           "401": {
-            "$ref": "#/components/responses/Unauthenticated"
+            "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
@@ -46205,166 +46365,6 @@
     }
   },
   "x-corgi-planned-paths": {
-    "/v1/admin/projects/{project_id}/keys/{key_id}/suspend": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "suspendProjectKey",
-        "summary": "暫停 Key",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "06",
-        "x-corgi-action": "key.suspend",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "暫停 Key",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernedProjectKey"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/projects/{project_id}/keys/{key_id}/resume": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/KeyId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "消費端治理"
-        ],
-        "operationId": "resumeProjectKey",
-        "summary": "恢復 Key",
-        "x-corgi-contract": "consumer-governance-v1",
-        "x-corgi-implementation-batch": "G2",
-        "x-corgi-ticket": "06",
-        "x-corgi-action": "key.suspend",
-        "security": [
-          {
-            "PlatformAdminBearer": []
-          },
-          {
-            "AdminSessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GovernanceReasonRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "恢復 Key",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GovernedProjectKey"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/InvalidState"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
     "/v1/admin/projects/{project_id}/status": {
       "parameters": [
         {
@@ -47231,9 +47231,6 @@
       "/v1/agents": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47243,9 +47240,6 @@
       "/v1/tasks": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             },
@@ -47259,9 +47253,6 @@
       "/v1/tasks/{id}": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47272,9 +47263,6 @@
       "/v1/tasks/{id}/result": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47285,9 +47273,6 @@
       "/v1/tasks/{id}/cancel": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47298,9 +47283,6 @@
       "/v1/tasks/{id}/resume": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47311,9 +47293,6 @@
       "/v1/tool-grants/{id}/consume": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47323,9 +47302,6 @@
       "/v1/resources/leases": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             },
@@ -47338,9 +47314,6 @@
       "/v1/resources/leases/{id}": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47351,9 +47324,6 @@
       "/v1/resources/leases/{id}/renew": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47364,9 +47334,6 @@
       "/v1/resources/leases/{id}/release": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47377,9 +47344,6 @@
       "/v1/workbench/targets": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47389,9 +47353,6 @@
       "/v1/workbench/tasks": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             },
@@ -47404,9 +47365,6 @@
       "/v1/workbench/tasks/{id}": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47416,9 +47374,6 @@
       "/v1/workflow-runs": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             },
@@ -47431,9 +47386,6 @@
       "/v1/workflow-runs/{run_id}": {
         "get": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }
@@ -47443,9 +47395,6 @@
       "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             },
@@ -47458,9 +47407,6 @@
       "/v1/workflow-runs/{run_id}/reports": {
         "post": {
           "responses": {
-            "401": {
-              "$ref": "#/components/responses/GovernanceConsumerUnauthorized"
-            },
             "429": {
               "$ref": "#/components/responses/GovernanceRateLimited"
             }

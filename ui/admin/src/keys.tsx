@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
-import type { AdminClient, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project, Workspace } from './api';
+import type { AdminClient, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project, Workspace } from './api';
 import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
 import { KeyCostAlertDialog } from './key-cost-alerts';
+import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
 const environments = { prod: '正式環境', non_prod: '非正式環境' } satisfies Record<KeyEnvironment, string>;
+const keyStatuses = { active: '有效', suspended: '已暫停', expired: '已過期', revoked: '已撤銷' } as const;
 const millisecondsPerDay = 24 * 60 * 60 * 1000;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
-export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWriteBudget = true, canApproveKey }: {
+export function ProjectKeys({ client, project, platformAdmin, workspaceId, session, canWriteBudget = true, canApproveKey }: {
   client: AdminClient; project: Pick<Project, 'id'> & Partial<Pick<Project, 'limits'>>;
-  platformAdmin: boolean; workspaceId?: string; canWriteBudget?: boolean; canApproveKey?: (key: KeyEntry) => boolean;
+  platformAdmin: boolean; workspaceId?: string; session?: AdminSession;
+  canWriteBudget?: boolean; canApproveKey?: (key: KeyEntry) => boolean;
 }) {
   const projectId = project.id;
   const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
@@ -21,6 +24,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
   const [editTarget, setEditTarget] = useState<KeyEntry>();
   const [metadataFilter, setMetadataFilter] = useState('');
   const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
+  const [suspensionTarget, setSuspensionTarget] = useState<KeyEntry>();
   const [revokeTarget, setRevokeTarget] = useState<KeyEntry>();
   const [alertTarget, setAlertTarget] = useState<KeyEntry>();
   const [issued, setIssued] = useState<IssuedKey>();
@@ -91,6 +95,11 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
         }} /> : null}
       {alertTarget ? <KeyCostAlertDialog key={alertTarget.id} target={alertTarget} request={client.request}
         onDismiss={() => setAlertTarget(undefined)} /> : null}
+      {suspensionTarget ? <KeySuspensionDialog key={suspensionTarget.id} entry={suspensionTarget} request={client.request}
+        onDismiss={() => setSuspensionTarget(undefined)} onSaved={updated => {
+          resource.replace((resource.data ?? []).map(entry => entry.id === updated.id ? updated : entry));
+          setMessage(`已${updated.status === 'suspended' ? '暫停' : '恢復'}「${updated.name}」。`);
+        }} /> : null}
       {revokeTarget ? <div className="admin-confirm ag-stack">
         <div>
           <h3 ref={confirmationHeading} tabIndex={-1}>撤銷 Key</h3>
@@ -113,6 +122,10 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{filtered.map(key => {
         const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= Date.now());
+        const status = key.status ?? (key.revoked_at ? 'revoked' : expired ? 'expired' : 'active');
+        const canSuspend = (status === 'active' || status === 'suspended') &&
+          (session ? canSuspendProjectKey(session, key) : platformAdmin);
+        const suspensionLabel = status === 'suspended' ? '恢復' : '暫停';
         const canManage = !key.revoked_at && (platformAdmin || key.role === 'project');
         const canSetAlert = canWriteBudget && key.role === 'project';
         return <tr key={key.id} role="row">
@@ -138,11 +151,17 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, canWr
             <div><dt>最後使用</dt><dd>{key.last_used_at ? <DateTime value={key.last_used_at} /> : '尚未使用'}</dd></div>
             {key.revoke_after && !key.revoked_at ? <div><dt>預定撤銷</dt><dd><DateTime value={key.revoke_after} utc /></dd></div> : null}
           </dl></td>
-          <td role="cell"><StatusBadge tone={key.revoked_at || expired ? 'neutral' : 'success'}>
-            {key.revoked_at ? '已撤銷' : expired ? '已過期' : key.status === 'suspended' ? '已暫停' : '有效'}
-          </StatusBadge>
+          <td role="cell"><StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{keyStatuses[status]}</StatusBadge>
+            {key.suspended_reason ? <dl className="admin-key-dates admin-key-metadata">
+              <div><dt>暫停原因</dt><dd>{key.suspended_reason}</dd></div>
+            </dl> : null}
             {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
-          <td role="cell">{canManage || canSetAlert ? <div className="ag-actions">
+          <td role="cell">{canManage || canSetAlert || canSuspend ? <div className="ag-actions">
+            {canSuspend ? <Button compact disabled={locked} aria-haspopup="dialog" aria-label={`${suspensionLabel} ${key.name}`}
+              onClick={() => {
+                setSuspensionTarget(key);
+                setMessage('');
+              }}>{suspensionLabel}</Button> : null}
             {canSetAlert ? <Button compact disabled={locked} aria-label={`設定 ${key.name} 的成本警示`} onClick={event => {
               returnFocus.current = event.currentTarget;
               setAlertTarget(key);

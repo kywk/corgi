@@ -35,6 +35,14 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 收到 `201` 後將一次性憑證存入宿主的機密設定，在 `revoke_after` 前切換部署，並保留原使用者 ID。新舊 Key 在各自有效且尚未撤銷時可並行送件。兩支 Key 共用譜系，新 Key 可重送原請求或查詢原任務與結果。背景工作到期會撤銷舊 Key，後續請求回 `401`，由舊 Key 送出的執行中任務進入取消流程。重複輪替同一支前任 Key 會回 `409 invalid_state`。
 
+## 暫停與恢復 Project Key
+
+具 `key.suspend` 權限的管理者可在工作台的 API Keys 頁暫停或恢復 Key。用 API 操作時，向 `POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend` 或同一路徑的 `/resume` 動作提交含 `reason` 的 JSON 物件。暫停成功後，Key 的 `status` 為 `suspended`，`suspended_reason` 顯示原因。恢復成功後，`status` 為 `active`。
+
+宿主送件收到 `401 credential_suspended` 時立即停止重試，提示管理者確認恢復時程。恢復後用同一支 Key、原使用者與原冪等鍵重送相同請求。持有有效租約的 Worker 可照常提交既有任務的結果。
+
+從儲存庫根目錄執行 `go test ./examples/embedded -run TestHostSuspendedSubmission` 可重播拒絕送件、停止重試及恢復後重送。
+
 ## 透過 MCP 讀取筆記
 
 加上 `-mcp` 後，宿主會在 loopback 啟動 `2026-07-28` 的無狀態 Streamable HTTP MCP 伺服器，以專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先送出 `server/discover` 及 `tools/list` 探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器驗證每次請求的協定標頭、使用者範圍與 `note_id` 後回傳筆記。
