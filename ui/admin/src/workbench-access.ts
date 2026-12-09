@@ -4,6 +4,7 @@ import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabe
 import type { ScopedSession } from './enterprise/model';
 import { canReadGovernanceSettings } from './governance-settings';
 import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
+import { canOpenKeyReviews } from './key-review-api';
 import { adminHref, agentResourcesHref, projectHref, scopeQuery } from './routes';
 import type { AdminPage } from './routes';
 import { anyWorkbenchAction } from './workbench-auth';
@@ -44,6 +45,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
     case 'event-subscriptions': return connected && canManageEventSubscriptions(session);
     case 'key-leak-report': return connected && canReportKeyLeak(session);
     case 'key-requests': return connected && canOpenKeyRequests(session);
+    case 'key-reviews': return connected && canOpenKeyReviews(session, scope);
     case 'governance-settings': return connected && canReadGovernanceSettings(session);
     case 'overview':
     case 'release-inbox':

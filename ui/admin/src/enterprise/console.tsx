@@ -12,6 +12,7 @@ import { AuditExportPage, AuditExportStart } from '../audit-export';
 import { EventDeliveriesPage, EventSubscriptionsPage } from '../event-subscriptions';
 import { KeyLeakReportPage } from '../key-leak-report';
 import { KeyRequestsPage } from '../key-requests';
+import { KeyReviewsPage } from '../key-reviews';
 import { canWriteGovernanceSettings, GovernanceSettingsPage } from '../governance-settings';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
@@ -257,6 +258,7 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
   if (denied) return null;
   if (route.page === 'key-leak-report' && client) return <KeyLeakReportPage client={client} />;
   if (route.page === 'key-requests' && client) return <KeyRequestsPage client={client} route={route} session={session} />;
+  if (route.page === 'key-reviews' && request) return <KeyReviewsPage request={request} session={session} legacy={scope} onAccessLost={onAccessLost} />;
   if (route.page === 'governance-settings' && client) {
     return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
   }

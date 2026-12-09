@@ -15,6 +15,7 @@ import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptio
 import { KeyLeakReportPage } from './key-leak-report';
 import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
 import { KeyRequestsPage } from './key-requests';
+import { KeyReviewsPage } from './key-reviews';
 import { canReadGovernanceSettings, canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
 import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
@@ -74,6 +75,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       case 'key-leak-report':
         return canReportKeyLeak(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'key-requests': return canOpenKeyRequests(session) && (!current || !target.workspace_id);
+      case 'key-reviews': return report('key.review') || report('audit.read');
       case 'governance-settings':
         return canReadGovernanceSettings(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
@@ -100,6 +102,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   }
 
   function href(page: AdminPage, target: WorkbenchScope = scope) {
+    if (page === 'key-reviews' && !target.workspace_id) return adminHref(page, { query: scopeQuery(route.scope) });
     if (page === 'key-requests') {
       const legacy = legacyScopeForProject(session, target);
       const project = route.page === 'projects' ? route.id : route.scope.project_id;
@@ -201,7 +204,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
 
 function canScopePage(page: AdminPage) {
   return page === 'workbench' || page === 'providers' || page === 'overview' || page === 'costs' ||
-    page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes';
+    page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes' || page === 'key-reviews';
 }
 
 function ScopeHome({ projection, href }: { projection: WorkbenchSession; href: (scope: WorkbenchScope) => string }) {
@@ -249,6 +252,7 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
     case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
+    case 'key-reviews': return <KeyReviewsPage request={request} session={session} legacy={legacy} canonical={scope} onAccessLost={onAccessLost} />;
     case 'governance-settings': return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
     case 'event-subscriptions':
       return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
