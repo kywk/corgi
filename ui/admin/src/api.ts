@@ -58,6 +58,7 @@ export interface KeyEntry {
   metadata_complete?: boolean;
   status?: 'active' | 'suspended' | 'expired' | 'revoked';
   suspended_reason?: string | null;
+  handover_state?: 'none' | 'pending' | 'suspended_pending';
 }
 export type KeyEnvironment = 'prod' | 'non_prod';
 export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };

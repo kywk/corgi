@@ -233,6 +233,27 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
   go test -count=1 -v ./integration -run '^TestGA8KeyRequestBrowser$'
 ```
 
+## 離職交接（GA11）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例核對會話、個人及群組指派撤銷、跨 Project／Workspace 404、重送筆數、接手稽核與遷移 057 重跑。以注入時鐘推進暫停及撤銷設定，核對暫停後接手前恢復回 409、接手後可恢復，以及逾期撤銷的任務取消。跨元件案例使用兩個 Gateway 與本機事件收端，核對待交接事件和原結果重送。 [離職與接手範例](../examples/embedded/key-handover.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresGA11'
+go test -count=1 ./integration -run '^TestGA11ConsumerKeyHandoverEvent$'
+```
+
+建置管理台並安裝 Chromium 後，可執行 1280px 與 390px 的鍵盤案例。檢查待交接篩選、開啟與取消確認、焦點回復、接手結果和窄版溢出。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_HANDOVER_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA11ConsumerKeyHandoverBrowser$'
+```
+
 ## 消費端成本警示（GA15）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)

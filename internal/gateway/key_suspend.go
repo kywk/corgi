@@ -135,12 +135,11 @@ func resumeKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	// The handover claim flow will release this guard when the new owner takes over.
 	key, err = op.scanKey(op.row(`UPDATE gateway_keys
 		SET suspended_at=NULL,suspended_reason_code=NULL,suspended_reason=NULL
 		WHERE project_id=$1 AND id=$2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)
-		AND suspended_at IS NOT NULL AND suspended_reason_code IS DISTINCT FROM $4 RETURNING `+keyFields,
-		key.ProjectID, key.ID, op.now, keyHandoverOverdue))
+		AND suspended_at IS NOT NULL AND handover_state<>'suspended_pending' RETURNING `+keyFields,
+		key.ProjectID, key.ID, op.now))
 	if err == errNotFound {
 		return reply{}, errKeySuspensionState
 	}

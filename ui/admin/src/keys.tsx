@@ -5,6 +5,7 @@ import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, P
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
 import { canReadGovernanceSettings } from './governance-settings';
 import { KeyCostAlertDialog } from './key-cost-alerts';
+import { isPendingKeyHandover, KeyHandoverDialog } from './key-handover';
 import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLifecycleFilter } from './key-lifecycle';
 import { keyRequestsHref } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
@@ -27,6 +28,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const [editTarget, setEditTarget] = useState<KeyEntry>();
   const [metadataFilter, setMetadataFilter] = useState('');
   const [lifecycleFilter, setLifecycleFilter] = useState<KeyLifecycleFilter>('');
+  const [handoverOnly, setHandoverOnly] = useState(false);
+  const [handoverTarget, setHandoverTarget] = useState<KeyEntry>();
   const [rotationTarget, setRotationTarget] = useState<KeyEntry>();
   const [suspensionTarget, setSuspensionTarget] = useState<KeyEntry>();
   const [revokeTarget, setRevokeTarget] = useState<KeyEntry>();
@@ -34,18 +37,20 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const [issued, setIssued] = useState<IssuedKey>();
   const [message, setMessage] = useState('');
   const { busy, error, reset, run } = useAdminAction();
-  const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget || resource.loading || resource.error);
+  const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget || handoverTarget || resource.loading || resource.error);
   const canReadIdlePolicy = session ? canReadGovernanceSettings(session) : platformAdmin;
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
   const loadingIdlePolicy = settings.loading && !settings.data;
   const now = Date.now();
   const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
-  const filtered = keys?.filter(key => (!metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete')) &&
+  const filtered = keys?.filter(key => (!handoverOnly || isPendingKeyHandover(key)) &&
+    (!metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete')) &&
     matchesKeyLifecycle(key, lifecycleFilter, now, settings.data));
   const heading = useRef<HTMLHeadingElement>(null);
   const lifecycleSelect = useRef<HTMLSelectElement>(null);
+  const handoverFilter = useRef<HTMLSelectElement>(null);
   const confirmationHeading = useRef<HTMLHeadingElement>(null);
-  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef<HTMLButtonElement | HTMLSelectElement | null>(null);
 
   useEffect(() => {
     if (revokeTarget) confirmationHeading.current?.focus();
@@ -68,7 +73,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
     <div className="ag-panel-body ag-stack">
       <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
-      {keys?.length ? <search className="admin-pool-lookup">
+      {keys?.length ? <search className="admin-pool-lookup admin-key-filters">
         <Field label="中繼資料">{control => <select {...control} name="metadata"
           value={metadataFilter} onChange={event => setMetadataFilter(event.currentTarget.value)}>
           <option value="">全部</option>
@@ -81,10 +86,15 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           <option value="idle">閒置</option>
           <option value="expiring">即將到期（30 天內）</option>
         </select>}</Field>
+        <Field label="交接狀態">{control => <select {...control} ref={handoverFilter} name="handover"
+          value={handoverOnly ? 'pending' : ''} onChange={event => setHandoverOnly(event.currentTarget.value === 'pending')}>
+          <option value="">全部</option>
+          <option value="pending">待交接</option>
+        </select>}</Field>
       </search> : null}
       {lifecycleFilter === 'idle' && !canReadIdlePolicy ? <p className="ag-hint">目前可篩選因閒置而暫停的 Key。</p> : null}
       <ReadFeedback resource={settings} label="閒置門檻" />
-      <span role="status" className="ag-sr-only">{(metadataFilter || lifecycleFilter) && !loadingIdlePolicy && filtered
+      <span role="status" className="ag-sr-only">{(metadataFilter || lifecycleFilter || handoverOnly) && !loadingIdlePolicy && filtered
         ? `符合篩選條件的 Key 共 ${filtered.length} 支` : ''}</span>
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
@@ -124,6 +134,18 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           resource.replace((resource.data ?? []).map(entry => entry.id === updated.id ? updated : entry));
           setMessage(`已${updated.status === 'suspended' ? '暫停' : '恢復'}「${updated.name}」。`);
         }} /> : null}
+      {handoverTarget ? <KeyHandoverDialog key={handoverTarget.id} entry={handoverTarget} request={client.request}
+        onDismiss={() => setHandoverTarget(undefined)}
+        onReload={() => {
+          setHandoverTarget(undefined);
+          resource.reload();
+        }}
+        onClaimed={updated => {
+          resource.replace((resource.data ?? []).map(entry => entry.id === updated.id ? updated : entry));
+          setMessage(`已接手「${updated.name}」。`);
+          returnFocus.current = handoverFilter.current;
+          setHandoverTarget(undefined);
+        }} /> : null}
       {revokeTarget ? <div className="admin-confirm ag-stack">
         <div>
           <h3 ref={confirmationHeading} tabIndex={-1}>撤銷 Key</h3>
@@ -146,8 +168,10 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
       <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{filtered.map(key => {
         const status = projectKeyStatus(key, now);
+        const pendingHandover = isPendingKeyHandover(key);
+        const overdueHandover = key.handover_state === 'suspended_pending';
         const canSuspend = !archived && (status === 'active' || status === 'suspended') &&
-          (session ? canSuspendProjectKey(session, key) : platformAdmin);
+          !overdueHandover && (session ? canSuspendProjectKey(session, key) : platformAdmin);
         const suspensionLabel = status === 'suspended' ? '恢復' : '暫停';
         const canManage = !archived && !key.revoked_at && (platformAdmin || key.role === 'project');
         const canSetAlert = !archived && canWriteBudget && key.role === 'project';
@@ -175,11 +199,18 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
             {key.revoke_after && !key.revoked_at ? <div><dt>預定撤銷</dt><dd><DateTime value={key.revoke_after} utc /></dd></div> : null}
           </dl></td>
           <td role="cell"><StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{keyStatuses[status]}</StatusBadge>
+            {pendingHandover ? <span className="admin-subline">{overdueHandover ? '交接逾期，待接手' : '待交接'}</span> : null}
             {key.suspended_reason ? <dl className="admin-key-dates admin-key-metadata">
               <div><dt>暫停原因</dt><dd>{key.suspended_reason}</dd></div>
             </dl> : null}
             {key.revoked_at ? <span className="admin-subline"><DateTime value={key.revoked_at} /></span> : null}</td>
           <td role="cell">{canManage || canSetAlert || canSuspend ? <div className="ag-actions">
+            {canManage && pendingHandover ? <Button compact disabled={locked} aria-haspopup="dialog" aria-label={`接手 ${key.name}`}
+              onClick={event => {
+                returnFocus.current = event.currentTarget;
+                setHandoverTarget(key);
+                setMessage('');
+              }}>接手</Button> : null}
             {canSuspend ? <Button compact disabled={locked} aria-haspopup="dialog" aria-label={`${suspensionLabel} ${key.name}`}
               onClick={() => {
                 setSuspensionTarget(key);
@@ -212,10 +243,11 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
         </tr>;
       })}</tbody>
     </DataTable> : loadingIdlePolicy ? null : keys?.length ? <div className="ag-panel-body">
-      <EmptyState title="沒有符合篩選條件的 API Keys" heading="h3" />
+      <EmptyState title={handoverOnly && !metadataFilter && !lifecycleFilter ? '目前沒有待交接的 API Keys' : '沒有符合篩選條件的 API Keys'} heading="h3" />
       <Button compact onClick={() => {
         setMetadataFilter('');
         setLifecycleFilter('');
+        setHandoverOnly(false);
         lifecycleSelect.current?.focus();
       }}>清除篩選</Button>
     </div> : resource.data && !issuing && !issued ? <EmptyState title="尚無 API Keys" text="核發後，請將憑證存入對應服務的機密設定。" heading="h3" /> : null}
