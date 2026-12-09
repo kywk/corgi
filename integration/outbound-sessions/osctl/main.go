@@ -145,8 +145,12 @@ func cmdNotify(ctx context.Context, args []string) int {
 	token := os.Getenv("OS_METRICS_TOKEN")
 	var results []string
 	run := func(p phase) {
-		if v, ok := scrape(ctx, *metricsB, token)["gateway_notify_listener_up"]; ok {
-			p.ListenUp = &v
+		if *metricsB != "" {
+			if v, ok := scrape(ctx, *metricsB, token)["corgi_gateway_notify_listener_up"]; ok {
+				p.ListenUp = &v
+			} else if p.Status == "pass" {
+				p.Status, p.Reason = "fail", "缺少 corgi_gateway_notify_listener_up 指標"
+			}
 		}
 		emit(p)
 		results = append(results, p.Status)
