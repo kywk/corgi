@@ -259,6 +259,41 @@ select.ag-input:not([multiple], [size]) {
 .ag-table tbody tr:last-child th { border-bottom: 0; }
 .ag-table th code { font-weight: 450; }
 .ag-ui .ag-table { min-width: 32rem; }
+.admin-keys-table { container-type: inline-size; }
+.admin-key-filters { max-width: 46rem; }
+.admin-key-filters select { min-block-size: 44px; }
+.admin-key-dates { display: grid; gap: 4px; margin: 0; }
+.admin-key-dates > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.admin-key-dates dt { color: var(--muted); font-size: var(--admin-caption); }
+.admin-key-dates dd { margin: 0; }
+.admin-key-metadata { overflow-wrap: anywhere; }
+.admin-key-metadata:not(:first-child) { margin-block-start: 4px; }
+:is(.admin-key-dialog, .project-status-dialog) {
+  box-sizing: border-box;
+  inline-size: min(32rem, calc(100% - 32px));
+  max-block-size: calc(100% - 32px);
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--ink);
+}
+:is(.admin-key-dialog, .project-status-dialog)::backdrop { background: rgb(20 40 64 / .55); overflow: hidden; overscroll-behavior: contain; }
+.ag-console :is(.admin-key-dialog, .project-status-dialog) h1 { font-size: 1.25rem; line-height: 1.4; }
+:is(.admin-key-dialog, .project-status-dialog) :is(.ag-input, .button, select), .project-status-actions .button { min-block-size: 44px; }
+@container (max-width: 38rem) {
+  .ag-ui .admin-keys-table .ag-table { min-width: 0; table-layout: fixed; }
+  .admin-keys-table thead {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .admin-keys-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr); border-block-start: 1px solid var(--line); }
+  .admin-keys-table .ag-table :is(td, th[scope="row"]) { padding: 6px 16px; border: 0; }
+  .admin-keys-table .ag-table th[scope="row"] { padding-block-start: 14px; }
+  .admin-keys-table .ag-table td:last-child { padding-block-end: 14px; }
+  .admin-keys-table .button { min-block-size: 44px; }
+}
 .ag-ui .workspace-table .ag-table { min-width: 0; }
 @media (max-width: 500px) {
   .admin-filter-bar > .ag-field { max-width: none; }
@@ -429,6 +464,13 @@ select.ag-input:not([multiple], [size]) {
 .enterprise-cost-details .ag-table { min-width: 58rem; }
 .enterprise-cost-details .ag-table th[scope="row"] { min-width: 12rem; }
 .enterprise-cost-details .ag-table td:nth-child(2) { max-inline-size: 18rem; }
+@media (max-width: 760px), (pointer: coarse) {
+  .enterprise-cost-summary .admin-row-link {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+}
 
 .workbench-facts {
   display: grid;

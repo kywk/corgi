@@ -43,14 +43,26 @@ def run(browser, url, admin_token, screenshots):
     def search_response(response, path, keyword):
         return api_response(response, path) and parse_qs(urlsplit(response.url).query).get("q") == [keyword]
 
-    def issue_token(trigger, path):
+    def issue_token(trigger, path, *, keyboard=False):
         with page.expect_response(lambda response: api_response(response, path, "POST")) as result:
-            trigger.click()
+            if keyboard:
+                expect(trigger).to_be_focused()
+                page.keyboard.press("Enter")
+            else:
+                trigger.click()
         assert result.value.status == 201, f"Expected one-time issuance, got HTTP {result.value.status}"
         payload = result.value.json()
         if page.locator(".admin-token-value").text_content() != payload["token"]:
             raise AssertionError("Issued credential did not match the one-time display")
-        button("關閉憑證").click()
+        if keyboard:
+            expect(page.get_by_role("heading", name="已核發 API Key")).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(button("複製憑證")).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(button("關閉憑證")).to_be_focused()
+            page.keyboard.press("Enter")
+        else:
+            button("關閉憑證").click()
         expect(page.locator(".admin-token-value")).to_have_count(0)
         return payload
 
@@ -121,25 +133,79 @@ def run(browser, url, admin_token, screenshots):
     expect(page.get_by_role("row").filter(has_text="Sample Model")).to_contain_text("已設定")
 
     link("API Keys").click()
-    button("核發 Key").click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    issue_button = button("核發 Key")
+    expect(issue_button).to_be_enabled()
+    issue_button.focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name="核發 API Key")).to_be_focused()
     issue = form("核發 API Key")
-    issue.get_by_label("名稱").fill("Smoke consumer")
-    issue.get_by_role("checkbox", name=re.compile("驗測 Workspace")).check()
+    page.keyboard.press("Tab")
+    name = issue.get_by_label("名稱")
+    expect(name).to_be_focused()
+    name.fill("Smoke consumer")
+    issue.get_by_role("combobox", name="環境", exact=True).select_option("non_prod")
+    issue.get_by_role("textbox", name="負責人 ID", exact=True).fill("smoke-owner")
+    issue.get_by_role("textbox", name="所屬團隊", exact=True).fill("smoke-team")
+    issue.get_by_role("textbox", name="用途說明", exact=True).fill("Browser acceptance")
+    workspace_grant = issue.get_by_role("checkbox", name=re.compile("驗測 Workspace"))
+    workspace_grant.focus()
+    page.keyboard.press("Space")
+    expect(workspace_grant).to_be_checked()
+    page.keyboard.press("Tab")
     keys_path = f"/admin/projects/{project_id}/keys"
-    old = issue_token(issue.get_by_role("button", name="核發", exact=True), keys_path)
-    button("輪替 Smoke consumer").click()
-    current = issue_token(button("確認輪替"), f"{keys_path}/{old['key']['id']}/rotate")
+    old = issue_token(issue.get_by_role("button", name="核發", exact=True), keys_path, keyboard=True)
+
+    key_table = page.get_by_role("region", name="已核發的 API Keys", exact=True)
+
+    def key_row(key_id):
+        id_cell = page.locator('th[scope="row"] > code').filter(has_text=re.compile(f"^{re.escape(key_id)}$"))
+        return key_table.get_by_role("row").filter(has=id_cell)
+
+    old_row = key_row(old["key"]["id"])
+    rotate = old_row.get_by_role("button", name="輪替 Smoke consumer")
+    expect(rotate).to_be_enabled()
+    assert rotate.bounding_box()["height"] >= 44
+    rotate.focus()
+    page.keyboard.press("Enter")
+    rotation = page.get_by_role("dialog", name="輪替 Key", exact=True)
+    expect(rotation.get_by_role("spinbutton", name="重疊期（天）", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Tab")
+    current = issue_token(button("確認輪替"), f"{keys_path}/{old['key']['id']}/rotate", keyboard=True)
     assert old["key"]["id"] != current["key"]["id"]
-    old_row = page.get_by_role("row").filter(has_text=old["key"]["id"])
-    old_row.get_by_role("button", name="撤銷 Smoke consumer").click()
-    button("確認撤銷").click()
+    assert old["key"]["id"] == current["key"]["lineage_id"]
+    expect(page.get_by_role("heading", name="API Keys", exact=True)).to_be_focused()
+    current_row = key_row(current["key"]["id"])
+    lineage = current_row.locator("th > span").filter(has_text="譜系 ID").locator("code")
+    expect(lineage).to_have_text(old["key"]["id"])
+    expect(current_row).to_contain_text("有效期限")
+    expect(current_row.locator(f'time[datetime="{current["key"]["expires_at"]}"]')).to_be_visible()
+    expect(current_row).to_contain_text("最後使用")
+    expect(current_row).to_contain_text("尚未使用")
+    assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth")
+    assert key_table.evaluate("el => el.scrollWidth === el.clientWidth")
+    if screenshots:
+        key_table.screenshot(path=screenshots / "gateway-keys-mobile.png")
+
+    revoke = old_row.get_by_role("button", name="撤銷 Smoke consumer")
+    revoke.focus()
+    page.keyboard.press("Enter")
+    expect(page.get_by_role("heading", name="撤銷 Key", exact=True)).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(button("確認撤銷")).to_be_focused()
+    page.keyboard.press("Enter")
     expect(old_row).to_contain_text("已撤銷")
+    call("GET", "/agents?workspace_id=qa", current["token"])
+    page.set_viewport_size({"width": 1260, "height": 900})
     call("GET", "/agents?workspace_id=qa", old["token"], status=401)
     call("GET", "/admin/projects", current["token"], status=403)
     with page.expect_response(lambda response: api_response(response, "/admin/session")) as restored:
         page.reload()
     expect(page.get_by_role("heading", name="API Keys", exact=True)).to_be_visible()
     assert page.locator(".admin-token-value").count() == 0
+    expect(current_row.locator("time")).to_have_count(3)
+    expect(current_row.get_by_text("尚未使用")).to_have_count(0)
     assert restored.value.status == 200
     identity = restored.value.json()
     assert identity["actor"]["kind"] == "system"

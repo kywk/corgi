@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -234,7 +235,8 @@ func TestPostgresEnterpriseLegacyUpgrade(t *testing.T) {
 		(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		t.Fatal(err)
 	}
-	for version := 1; version <= 8; version++ {
+	apply := func(version int) {
+		t.Helper()
 		body, err := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", version))
 		if err != nil {
 			t.Fatal(err)
@@ -245,6 +247,9 @@ func TestPostgresEnterpriseLegacyUpgrade(t *testing.T) {
 		if _, err := db.Exec("INSERT INTO gateway_schema_migrations(version) VALUES ($1)", version); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for version := 1; version <= 8; version++ {
+		apply(version)
 	}
 	oldSession, oldKey, oldNode := "gw_session_legacy", "gw_project_legacy", "gw_node_legacy"
 	statements := []struct {
@@ -266,6 +271,20 @@ func TestPostgresEnterpriseLegacyUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	apply(9)
+	var previousExpiry *time.Time
+	if err := db.QueryRow(`SELECT expires_at FROM gateway_keys WHERE id='old-key'`).Scan(&previousExpiry); err != nil || previousExpiry != nil {
+		t.Fatal("legacy Project Key should have no expiry before 048")
+	}
+	const expiryDays = 37
+	dsn, err := url.Parse(f.config.DatabaseURL)
+	if err != nil {
+		t.Fatal("could not parse the upgrade fixture URL")
+	}
+	params := dsn.Query()
+	params.Set("gateway.legacy_expiry_backfill_days", fmt.Sprint(expiryDays))
+	dsn.RawQuery = params.Encode()
+	f.config.DatabaseURL = dsn.String()
 	f.base = f.start()
 	f.want(200, "GET", "/admin/projects", testAdmin, "", nil)
 	f.want(200, "GET", "/agents?workspace_id=qa", oldKey, "alice", nil)
@@ -279,8 +298,23 @@ func TestPostgresEnterpriseLegacyUpgrade(t *testing.T) {
 	}
 	keys := unpack[map[string][]ProjectKey](t, f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"]
 	nodes := unpack[map[string][]NodeCredential](t, f.want(200, "GET", "/admin/nodes/legacy-node/credentials", testAdmin, "", nil))["credentials"]
-	if len(keys) != 1 || keys[0].Purpose != "consumer" || keys[0].ExpiresAt != nil || keys[0].LastUsedAt == nil {
+	var migratedAt time.Time
+	if err := db.QueryRow(`SELECT applied_at FROM gateway_schema_migrations WHERE version=48`).Scan(&migratedAt); err != nil {
+		t.Fatal("could not read when migration 048 was applied")
+	}
+	if len(keys) != 1 || keys[0].Purpose != "consumer" || keys[0].ExpiresAt == nil || keys[0].LastUsedAt == nil ||
+		!keys[0].ExpiresAt.Equal(migratedAt.Add(expiryDays*24*time.Hour)) {
 		t.Fatalf("legacy key metadata: %+v", keys)
+	}
+	audit := unpack[struct{ Events []AuditEvent }](t, f.want(200, "GET", "/admin/audit?project_id=alpha", testAdmin, "", nil))
+	var backfilled int
+	for _, event := range audit.Events {
+		if event.CredentialID == keys[0].ID && event.ReasonCode == "expiry_backfilled" && event.At.Equal(migratedAt) {
+			backfilled++
+		}
+	}
+	if backfilled != 1 {
+		t.Fatal("legacy Project Key should have one expiry_backfilled audit event")
 	}
 	if len(nodes) != 1 || nodes[0].Purpose != "node" || nodes[0].ExpiresAt != nil || nodes[0].LastUsedAt == nil {
 		t.Fatalf("legacy credential metadata: %+v", nodes)
@@ -323,6 +357,7 @@ func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	f.project("beta", p, p)
 	oldKey := f.key("alpha", RoleProject, "qa")
 	keyPath := "/admin/projects/alpha/keys/" + oldKey.Key.ID
+	f.backfillKeyForRotation(keyPath)
 	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
 		map[string]any{"expires_at": time.Now().Add(time.Hour)}))
 	for _, key := range []issuedKey{oldKey, newKey} {

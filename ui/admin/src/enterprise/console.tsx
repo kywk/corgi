@@ -9,6 +9,11 @@ import { resourceLibraryAccess } from '../agent-resources-api';
 import { NavIcon } from '../brand';
 import { CompanyAgentsPage } from '../company-agents';
 import { AuditExportPage, AuditExportStart } from '../audit-export';
+import { EventDeliveriesPage, EventSubscriptionsPage } from '../event-subscriptions';
+import { KeyLeakReportPage } from '../key-leak-report';
+import { KeyRequestsPage } from '../key-requests';
+import { KeyReviewsPage } from '../key-reviews';
+import { canWriteGovernanceSettings, GovernanceSettingsPage } from '../governance-settings';
 import { CompanyEvaluation, CompanyEvaluationEntry } from './agent-evaluation';
 import { isIdentifier, Panel, ReadFeedback, useAdminRead } from '../components';
 import { NodesPage } from '../nodes';
@@ -79,7 +84,8 @@ export function EnterpriseConsole({ session, resources, connection, legacyRole, 
   const companyLibrary = route.page === 'agent-resources';
   const projectLibrary = route.page === 'projects' && route.detail === 'agent-resources';
   const inLibrary = companyLibrary || projectLibrary;
-  const companyOnly = companyLibrary || route.page === 'company-agents' || route.page === 'nodes';
+  const companyOnly = companyLibrary || route.page === 'company-agents' || route.page === 'nodes' ||
+    route.page === 'event-subscriptions' || route.page === 'key-leak-report';
   const aggregatePage = route.page === 'overview' || route.page === 'release-inbox';
   const inferProject = !legacyRole && !route.query.has('all') && route.page !== 'projects' && !aggregatePage;
   const project = companyOnly ? undefined : requestedProject || (inferProject && projects.data?.length === 1 ? projects.data[0].id : undefined);
@@ -156,7 +162,8 @@ export function EnterpriseConsole({ session, resources, connection, legacyRole, 
     canNavigate={page => pageAllowed(page, session, headerScope, connected, legacyRole)}
     href={page => legacyRole && page === 'projects' ? adminHref('projects') : entryHref(page, headerScope, session, connected)}
     workspace={workspaceName} project={projectName}
-    location={!needsScope && route.page === 'overview' && projectName ? '專案工作台' : undefined}
+    location={!needsScope && route.page === 'event-subscriptions' && route.detail === 'deliveries' ? '投遞紀錄'
+      : !needsScope && route.page === 'overview' && projectName ? '專案工作台' : undefined}
     roles={visibleRoles.map(role => roleLabels[role]).join('、') || '無有效授權'}
     actor={session.actor?.kind === 'human' ? session.actor.id : undefined} deployment={mode} onLogout={onLogout}
     controls={fixtureControls ? <div className="admin-demo"><strong>示範資料</strong>{fixtureControls}</div> : undefined}
@@ -249,6 +256,16 @@ function EnterpriseContent({ client, request, resources, route, scope, session, 
     (!fullProject || route.detail === 'models' && !platformAdmin));
   const denied = useAccessRecovery(deniedProjectTab ? new AdminError(403) : undefined, onAccessLost);
   if (denied) return null;
+  if (route.page === 'key-leak-report' && client) return <KeyLeakReportPage client={client} />;
+  if (route.page === 'key-requests' && client) return <KeyRequestsPage client={client} route={route} session={session} />;
+  if (route.page === 'key-reviews' && request) return <KeyReviewsPage request={request} session={session} legacy={scope} onAccessLost={onAccessLost} />;
+  if (route.page === 'governance-settings' && client) {
+    return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
+  }
+  if (route.page === 'event-subscriptions' && client) {
+    return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
+      : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
+  }
   if (route.page === 'overview') return <OverviewPage resources={resources} route={route} scope={scope} session={session}
     onAccessLost={onAccessLost} />;
   if (route.page === 'release-inbox') return <ReleaseInboxPage read={resources.releaseInbox} route={route} scope={scope}
@@ -355,7 +372,8 @@ function WorkbenchLegacyProject({ client, request, resources, session, route, on
   </>;
   if (route.detail === 'keys' && canKeys && selectedWorkspace) return <>
     <ProjectPageHeader title="消費端 API Keys" id={projectId} backHref={projectHref(projectId)} />
-    <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace} />
+    <ProjectKeys client={client} project={{ id: projectId }} platformAdmin={false} workspaceId={selectedWorkspace}
+      session={session} canWriteBudget={can('budget.write')} canApproveKey={() => can('key.approve')} />
   </>;
   if (route.detail === 'models' && canSettings) return <>
     <ProjectPageHeader title="Project 模型" id={projectId} backHref={projectHref(projectId)} />

@@ -139,6 +139,7 @@ func (g *Gateway) routes() {
 	g.mux.HandleFunc("GET /v1/admin/session/oidc/callback", g.finishOIDC)
 	g.route("PUT /v1/admin/actors/{actor_id}/grant-revocations", RolePlatformAdmin, "auth.grant", setGrantRevocation)
 	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
+	g.keyHandoverRoutes()
 	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.workbenchRoutes()
@@ -192,6 +193,10 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 			if !errors.As(err, &fault) {
 				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
 				fault = errInternal
+			}
+			var limited *keyRateLimitError
+			if errors.As(err, &limited) {
+				w.Header().Set("Retry-After", limited.retryAfter)
 			}
 			var resourceProblem *agentResourceError
 			if errors.As(err, &resourceProblem) {

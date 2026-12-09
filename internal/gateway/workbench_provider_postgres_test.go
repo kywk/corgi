@@ -423,6 +423,7 @@ func TestPostgresWorkbenchProviderMigration030(t *testing.T) {
 	if !bytes.Equal(before, pw02SourceHistory(t, db)) {
 		t.Fatal("migration changed v1 task, attempt, release, receipt or audit history")
 	}
+	pw02CheckExpiryBackfill(t, db, raw)
 	var migrationsApplied, oldModels int
 	if err := db.QueryRow(`SELECT count(*) FROM gateway_schema_migrations WHERE version=30`).Scan(&migrationsApplied); err != nil ||
 		migrationsApplied != 1 {

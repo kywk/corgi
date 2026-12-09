@@ -17,17 +17,24 @@ type Policy struct {
 	ModelIDs           []string `json:"model_ids"`
 	MaxConcurrency     int      `json:"max_concurrency"`
 	ModelRequestBudget int64    `json:"model_request_budget"`
+	RateLimitRPS       *int64   `json:"rate_limit_rps,omitempty"`
 }
 
 type Project struct {
-	ID                    string `json:"id"`
-	Name                  string `json:"name"`
-	Background            string `json:"background"`
-	PolicyVersion         int64  `json:"policy_version"`
-	Limits                Policy `json:"limits"`
-	Policy                Policy `json:"policy"`
-	ModelRequestsUsed     int64  `json:"model_requests_used"`
-	ModelRequestsReserved int64  `json:"model_requests_reserved"`
+	ID                    string     `json:"id"`
+	Name                  string     `json:"name"`
+	Background            string     `json:"background"`
+	PolicyVersion         int64      `json:"policy_version"`
+	Limits                Policy     `json:"limits"`
+	Policy                Policy     `json:"policy"`
+	ModelRequestsUsed     int64      `json:"model_requests_used"`
+	ModelRequestsReserved int64      `json:"model_requests_reserved"`
+	LegacyVisibilityUntil *time.Time `json:"legacy_visibility_until"`
+	projectStatusFields
+}
+
+func (p Project) legacyVisibilityActive(now time.Time) bool {
+	return p.LegacyVisibilityUntil != nil && p.LegacyVisibilityUntil.After(now)
 }
 
 type Workspace struct {
@@ -39,6 +46,7 @@ type Workspace struct {
 
 type ProjectKey struct {
 	ID           string     `json:"id"`
+	LineageID    string     `json:"lineage_id"`
 	ProjectID    string     `json:"project_id"`
 	Name         string     `json:"name"`
 	Role         Role       `json:"role"`
@@ -48,6 +56,12 @@ type ProjectKey struct {
 	ExpiresAt    *time.Time `json:"expires_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
 	LastUsedAt   *time.Time `json:"last_used_at"`
+
+	SupersedesKeyID *string    `json:"supersedes_key_id"`
+	RevokeAfter     *time.Time `json:"revoke_after"`
+	keyMetadata
+	keyGovernanceProjection
+	suspendedAt *time.Time
 }
 
 func (g *Gateway) projectRoutes() {
@@ -55,21 +69,29 @@ func (g *Gateway) projectRoutes() {
 	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
 	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
+	g.route("PUT /v1/admin/projects/{project_id}/status", RolePlatformAdmin, "project.status.update", setProjectStatus)
+	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
 	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
 	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
 	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace, workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin))
 	keyAccess := workbenchWorkspaceRoute(workbenchKeyIssue, RoleProjectAdmin)
 	g.route("GET /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "", listKeys, keyAccess)
 	g.route("POST /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "key.issue", issueKey, keyAccess)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateKey, keyAccess)
+	g.route("PATCH /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.metadata.update", updateKeyMetadata, keyAccess)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateGovernedKey, keyAccess)
 	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey, keyAccess)
+	g.keySuspensionRoutes()
+	g.keyReviewRoutes()
+	g.keyRequestRoutes()
+	g.keyLeakRoutes()
 	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels, workbenchProjectRoute(workbenchProviderRead, RoleProjectAdmin, workbenchSettingsRead))
 	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)
 	g.route("GET /v1/admin/audit", adminAuditRead, "", listAudit, workbenchWorkspaceRoute(workbenchAuditRead, RoleAuditor))
+	g.governanceSettingsRoutes()
 }
 
 func normalizePolicy(p *Policy) error {
-	if p.MaxConcurrency < 0 || p.ModelRequestBudget < 0 {
+	if p.MaxConcurrency < 0 || p.ModelRequestBudget < 0 || projectRateLimit(*p) < 0 {
 		return invalid("Policy quotas must be non-negative")
 	}
 	for _, values := range []*[]string{&p.WorkspaceIDs, &p.Capabilities, &p.Tools, &p.ResourcePools, &p.ModelIDs} {
@@ -89,15 +111,17 @@ func (p Policy) within(ceiling Policy) bool {
 		p.ModelRequestBudget <= ceiling.ModelRequestBudget
 }
 
-const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved`
+const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved,legacy_visibility_until,status,status_reason,status_changed_at`
 
 func scanProject(row scanner) (Project, error) {
 	var p Project
 	var limits, policy []byte
 	if err := row.Scan(&p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved); err != nil {
+		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.LegacyVisibilityUntil, &p.Status, &p.StatusReason, &p.StatusChangedAt); err != nil {
 		return p, missing(err)
 	}
+	asUTC(p.LegacyVisibilityUntil)
+	asUTC(p.StatusChangedAt)
 	if err := json.Unmarshal(limits, &p.Limits); err != nil {
 		return p, err
 	}
@@ -113,6 +137,7 @@ func (op *operation) managedProject() (Project, error) {
 	p, err := op.project(id)
 	if err == nil {
 		op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
+		err = op.checkProjectManagement(p)
 	}
 	return p, err
 }
@@ -173,9 +198,12 @@ func createProject(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	p := Project{ID: body.ID, Name: body.Name, Background: body.Background,
-		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1}
+		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
 	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
 		return reply{}, invalid("Invalid project id, name or background")
+	}
+	if p.Policy.RateLimitRPS != nil {
+		return reply{}, invalid("rate_limit_rps belongs to Project limits")
 	}
 	if err := normalizePolicy(&p.Limits); err != nil {
 		return reply{}, err
@@ -206,6 +234,42 @@ func createProject(op *operation) (reply, error) {
 func getProject(op *operation) (reply, error) {
 	p, err := op.managedProject()
 	return respond(200, p), err
+}
+
+const maxLegacyVisibility = 180 * 24 * time.Hour
+
+func setLegacyVisibility(op *operation) (reply, error) {
+	if _, err := op.managedProject(); err != nil {
+		return reply{}, err
+	}
+	var body struct {
+		Until json.RawMessage `json:"until"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	var until *time.Time
+	if len(body.Until) == 0 || json.Unmarshal(body.Until, &until) != nil {
+		return reply{}, invalid("until must be an RFC 3339 timestamp or null")
+	}
+	if until != nil {
+		value := until.UTC().Truncate(time.Microsecond)
+		if !value.After(op.now) || until.After(op.now.Add(maxLegacyVisibility)) {
+			return reply{}, invalid("until must be in the next 180 days")
+		}
+		until = &value
+	}
+	p, err := scanProject(op.row(`UPDATE gateway_projects SET legacy_visibility_until=$2 WHERE id=$1
+		RETURNING `+projectFields, op.request.PathValue("project_id"), until))
+	if err != nil {
+		return reply{}, err
+	}
+	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
+	op.event.ReasonCode = "legacy_visibility_disabled"
+	if until != nil {
+		op.event.ReasonCode = "legacy_visibility_enabled"
+	}
+	return respond(200, p), nil
 }
 
 func updateProject(op *operation) (reply, error) {
@@ -249,12 +313,18 @@ func updatePolicy(op *operation) (reply, error) {
 	if body.ExpectedVersion <= 0 || body.Policy == nil {
 		return reply{}, invalid("expected_version and policy are required")
 	}
+	if body.Policy.RateLimitRPS != nil {
+		return reply{}, invalid("rate_limit_rps belongs to Project limits")
+	}
 	if body.ExpectedVersion != p.PolicyVersion {
 		return reply{}, errVersion
 	}
 	if body.Limits != nil {
 		if op.actor.Role != RolePlatformAdmin {
 			return reply{}, errForbidden
+		}
+		if body.Limits.RateLimitRPS == nil {
+			body.Limits.RateLimitRPS = p.Limits.RateLimitRPS
 		}
 		p.Limits = *body.Limits
 	}
@@ -392,16 +462,19 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason,rate_limit_rps,max_concurrency,handover_state`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
-	err := row.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
-		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt)
+	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
+		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
+		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason,
+		&k.RateLimitRPS, &k.MaxConcurrency, &k.HandoverState)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)
 	asUTC(k.LastUsedAt)
+	asUTC(k.RevokeAfter)
 	return k, missing(err)
 }
 
@@ -414,7 +487,7 @@ func listKeys(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	keys, err := collect(rows, scanKey)
+	keys, err := collect(rows, op.scanKey)
 	if err == nil && op.authorize(Scope{ProjectID: p.ID}) != nil {
 		keys = slices.DeleteFunc(keys, func(key ProjectKey) bool { return op.authorizeKeyWorkspaces(key) != nil })
 	}
@@ -431,6 +504,7 @@ func issueKey(op *operation) (reply, error) {
 		Role         Role       `json:"role"`
 		WorkspaceIDs []string   `json:"workspace_ids"`
 		ExpiresAt    *time.Time `json:"expires_at"`
+		keyMetadataInput
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
@@ -452,7 +526,7 @@ func issueKey(op *operation) (reply, error) {
 	if err := op.authorizeKeyWorkspaces(key); err != nil {
 		return reply{}, err
 	}
-	return op.saveKey(p, key, body.ExpiresAt)
+	return op.issueKeyWithMetadata(p, key, body.keyMetadataInput, body.ExpiresAt)
 }
 
 func (op *operation) authorizeKeyWorkspaces(key ProjectKey) error {
@@ -476,7 +550,7 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 	if err != nil {
 		return p, ProjectKey{}, err
 	}
-	key, err := scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
+	key, err := op.scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
 		p.ID, op.request.PathValue("key_id")))
 	if err == nil {
 		err = op.authorizeKeyWorkspaces(key)
@@ -484,26 +558,19 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 	if err == nil && key.Role == RoleProjectAdmin && op.authorize(Scope{ProjectID: p.ID}, RolePlatformAdmin) != nil {
 		err = errForbidden
 	}
+	if err == nil {
+		err = p.checkWritable()
+	}
 	return p, key, err
 }
 
-func rotateKey(op *operation) (reply, error) {
-	p, key, err := op.manageKey()
-	if err != nil {
-		return reply{}, err
-	}
-	var body credentialLifetime
-	if err := decode(op.request, &body, true); err != nil {
-		return reply{}, err
-	}
-	if key.RevokedAt != nil {
-		return reply{}, errState
-	}
-	op.event.ReasonCode = "rotated"
-	return op.saveKey(p, key, body.ExpiresAt)
-}
-
 func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (reply, error) {
+	if err := p.checkWritable(); err != nil {
+		return reply{}, err
+	}
+	if key.SupersedesKeyID != nil && !key.keyMetadata.complete() {
+		return reply{}, &apiError{409, "metadata_required", "Credential metadata is required"}
+	}
 	if !subset(key.WorkspaceIDs, p.Limits.WorkspaceIDs) {
 		return reply{}, errPolicy
 	}
@@ -527,13 +594,18 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if err != nil {
 		return reply{}, err
 	}
-	token, err := randomID("gw_project_")
+	if key.LineageID == "" {
+		key.LineageID = id
+	}
+	token, err := newProjectKeyToken()
 	if err != nil {
 		return reply{}, err
 	}
-	key, err = scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
-		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt))
+	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format,
+		environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID, projectKeyFormatV2,
+		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description, key.RateLimitRPS, key.MaxConcurrency))
 	if err != nil {
 		return reply{}, err
 	}
@@ -549,7 +621,7 @@ func revokeKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL`, key.ID, op.now); err != nil {
+	if _, err := op.revokeProjectKey(key, "revoked"); err != nil {
 		return reply{}, err
 	}
 	op.event.CredentialID, op.event.ReasonCode = key.ID, "revoked"

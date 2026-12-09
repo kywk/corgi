@@ -7,7 +7,7 @@
 - 所有變更都是 v1 的**新增**。既有欄位、路徑與錯誤碼的語意不變，例外只有「可見範圍」與「強制欄位」兩項，見[相容性](#相容性)。
 - 管理路徑皆以 `/v1/admin` 開頭，沿用既有錯誤形狀、作用域判定（角色不足回 403，超出範圍回 404）與稽核欄位。
 - 時間一律 UTC RFC 3339。天數設定為正整數。
-- 請求、回應、稽核、事件與日誌都不得包含原始 token 或 `Authorization` 標頭。
+- 簽發的原始憑證僅供認證、核發與輪替時一次性回傳，以及外洩通報的當次比對。事件訂閱的簽章金鑰僅在建立或輪替時一次性回傳。稽核、事件與日誌均排除這些原值。
 - 新的工作台動作：`key.approve`、`key.suspend`、`key.review`、`key.leak.report`、`governance.settings.write`、`event.subscription.write`。
 
 | 角色 | 新增動作 |
@@ -18,6 +18,8 @@
 | 其他角色 | 無；`key.leak.report` 可用 assignment 的 `permissions` 個別授予資安人員 |
 
 平台管理者（v1 `platform_admin`）擁有全部新增動作。
+
+CG01 凍結更正了憑證傳輸的共通敘述，使其與核發、輪替、外洩通報及訂閱的必要欄位一致。正式形狀與可攜的驗證規則見 [HTTP v1](../../../contracts/http-v1.md#消費端治理的身分與錯誤)及[消費端事件 v1](../../../contracts/consumer-events-v1.md)。
 
 ## 資料與遷移
 
@@ -231,7 +233,7 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 
 ## 指標（CG-22）
 
-新增：`gateway_rate_limited_total{project}`、`gateway_keys_suspended{reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。不得使用 `key_id` 或 `lineage_id` 作為標籤。
+新增 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{project,reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。暫停 Key 數按 Project 與暫停原因碼彙總。不得使用 `key_id` 或 `lineage_id` 作為標籤。
 
 ## 相容性
 

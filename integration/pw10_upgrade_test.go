@@ -77,8 +77,10 @@ func TestPW10UpgradeRollback(t *testing.T) {
 		h, process := startPW10Gateway(t, "legacy")
 		defer process.stop(t)
 		expect(t, "07b09a9 last migration", slices.Max(pw10MigrationVersions(t, db)), int64(27))
+		legacyFixture := f
+		legacyFixture.preLineageKeys = true
 		for _, config := range f.Tenants {
-			p := f.provision(t, h, config, gateway.AgentPricing{Kind: "fixed", AmountMinor: priceMinor, Currency: priceCurrency})
+			p := legacyFixture.provision(t, h, config, gateway.AgentPricing{Kind: "fixed", AmountMinor: priceMinor, Currency: priceCurrency})
 			p.discover(t, f)
 			p.worker.headers = pw10PriceModel(t, h.admin, p, from)
 			request := p.newRequest(f, "pw10-before-upgrade")
@@ -87,7 +89,7 @@ func TestPW10UpgradeRollback(t *testing.T) {
 				op := p.replaySubmission(t, h, f)
 				request, id = op.Request, op.TaskID
 				revoked = p
-				revoked.issueKey(t, h.admin, f)
+				revoked.issueKey(t, h.admin, legacyFixture)
 			} else {
 				id = p.submit(t, request)
 			}
@@ -141,9 +143,10 @@ func TestPW10UpgradeRollback(t *testing.T) {
 			cutover = pw10Complete(t, h.admin, f, p, from, request, p.submit(t, request))
 			pw10CheckReads(t, h.admin, tenant, p, from, cutover)
 			probe := pw10At(h.admin, revoked)
-			expect(t, "probe credential could read before revocation", probe.task(t, cutover.task.ID).ID, cutover.task.ID)
+			expect(t, "probe credential could read the legacy task before revocation", probe.task(t, tenant.legacy.task.ID).ID, tenant.legacy.task.ID)
+			ptError(t, probe.consumer, 404, "not_found", "GET", "/v1/tasks/"+cutover.task.ID, nil)
 			h.admin.want(t, 204, "DELETE", p.projectPath()+"/keys/"+probe.keyID, nil)
-			pw10CheckRevoked(t, probe, cutover)
+			pw10CheckRevoked(t, probe, tenant.legacy)
 			t.Logf("revoked on candidate: source_key=%s", probe.keyID)
 		}
 		expect(t, "cutover task completed", cutover.task.Status, "succeeded")
@@ -316,7 +319,10 @@ func pw10TaskCosts(t *testing.T, admin api, from time.Time, scope gateway.Scope,
 	// Compare every baseline ledger field across binaries. The candidate adds
 	// display dimensions and links a successful task fee to its final attempt.
 	for _, entry := range page.Entries {
-		for _, field := range []string{"workbench_scope", "target", "effective_agent_id", "provider_id", "provider_model_id", "execution_kind", "input_micros_per_token", "output_micros_per_token"} {
+		for _, field := range []string{
+			"workbench_scope", "target", "effective_agent_id", "provider_id", "provider_model_id",
+			"execution_kind", "input_micros_per_token", "output_micros_per_token", "key_id", "key_lineage_id",
+		} {
 			delete(entry, field)
 		}
 		if entry["source"] == "task_fee" {

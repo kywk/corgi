@@ -405,6 +405,7 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	wire["call_id"], wire["tool_id"] = "read-2", "records.read"
 	late := unpack[ToolGrant](t, f.want(200, "POST", toolPath, node, "", wire))
 
+	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + aKey.Key.ID)
 	newKey := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+aKey.Key.ID+"/rotate",
 		projectAdmin, "", nil))
 	f.want(200, "GET", "/tasks/"+id, newKey.Token, "alice", nil)

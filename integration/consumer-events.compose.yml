@@ -1,0 +1,40 @@
+services:
+  postgres:
+    image: postgres:16
+    network_mode: none
+    environment:
+      POSTGRES_USER: corgi
+      POSTGRES_DB: corgi
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: [postgres, -c, 'listen_addresses=127.0.0.1']
+    volumes:
+      - pgsocket:/var/run/postgresql
+    healthcheck:
+      # The image also starts a socket-only server during initial database creation.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, corgi, -d, corgi]
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  acceptance:
+    build:
+      context: ..
+      dockerfile: integration/Dockerfile
+    network_mode: none
+    working_dir: /fixtures/integration
+    command: [acceptance, -test.v, -test.timeout=4m, '-test.run=${CORGI_CONSUMER_EVENT_TESTS:-^TestGA10EventOutlet$}']
+    environment:
+      GATEWAY_TEST_DATABASE_URL: 'postgres://corgi@/corgi?host=%2Fvar%2Frun%2Fpostgresql&sslmode=disable'
+      GATEWAY_TEST_KEY_IDLE_REPORT: /usr/local/bin/consumer-key-idle-report
+    volumes:
+      - pgsocket:/var/run/postgresql:ro
+      - ../contracts/fixtures/consumer-governance:/fixtures/contracts/fixtures/consumer-governance:ro
+      - ../examples/embedded:/fixtures/examples/embedded:ro
+      - ../examples/event-receiver:/fixtures/examples/event-receiver:ro
+      - ../examples/consumer-costs:/fixtures/examples/consumer-costs:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgsocket:

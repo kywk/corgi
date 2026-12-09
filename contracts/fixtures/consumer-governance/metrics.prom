@@ -1,0 +1,4 @@
+# TYPE gateway_rate_limited_total counter
+gateway_rate_limited_total{project="sample-project"} 12
+# TYPE gateway_keys_suspended gauge
+gateway_keys_suspended{project="sample-project",reason="operator_suspended"} 1

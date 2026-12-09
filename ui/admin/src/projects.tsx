@@ -1,4 +1,5 @@
 import { ProjectListLink } from './project-list-link';
+import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
 import { ListSearch } from './list-search';
 import { useCallback, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
@@ -13,6 +14,7 @@ import { ProjectModels } from './models';
 import { ProjectAgents } from './project-agents';
 import { agentResourcesHref, projectHref } from './routes';
 import type { EnterpriseResources, ScopedSession } from './enterprise/model';
+import { hasGrant, platformRoles } from './enterprise/model';
 import { useAccessRecovery } from './enterprise/scoped-client';
 
 const number = new Intl.NumberFormat('zh-TW');
@@ -66,9 +68,10 @@ export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; p
           <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
             matches={visible.length} total={projects.length} />
           {visible.length ? <DataTable caption="Project 清單" className="project-table">
-            <thead><tr><th scope="col">Project</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
+            <thead><tr><th scope="col">Project</th><th scope="col">狀態</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
             <tbody>{visible.map(project => <tr key={project.id}>
               <td><ProjectListLink {...project} href={projectHref(project.id)} /></td>
+              <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
               <td>v{project.policy_version}</td>
               <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
               <td><ProjectQuota project={project} /></td>
@@ -103,30 +106,34 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
 }) {
   const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
   const denied = useAccessRecovery(resource.failure, onAccessLost);
-  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
-    (!readOnly || tab === 'policy' || tab === 'workspaces'));
-  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly ? 'agents' : 'workspaces');
   const project = resource.data;
+  const archived = project?.status === 'archived';
+  const canChangeStatus = !readOnly && (session ? hasGrant(session.grants, platformRoles, { project_id: id }) : platformAdmin);
+  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
+    (!readOnly || tab === 'policy' || tab === 'workspaces') && (!archived || tab !== 'agents' && tab !== 'agent-resources'));
+  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly && !archived ? 'agents' : 'workspaces');
   if (denied && onAccessLost) return null;
   return <>
     <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
     <ReadFeedback resource={resource} label="Project" />
+    {project?.status ? <ProjectStatusPanel project={project} status={project.status} client={client} editable={canChangeStatus}
+      onSaved={resource.replace} onReload={resource.reload} /> : null}
     {project || active === 'agent-resources' ? <>
       <SectionNav label="Project 設定分頁" items={tabs.map(([tab, label, icon]) => ({
         label, icon, href: projectHref(id, tab, tab === 'agents' ? workspaceId : undefined), current: active === tab,
       }))} />
       {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
-      {active === 'workspaces' && project ? readOnly ? <Panel title="Project 資訊">
+      {active === 'workspaces' && project ? readOnly || archived ? <Panel title="Project 資訊">
         <dl className="workbench-facts"><div><dt>名稱</dt><dd>{project.name}</dd></div>
           <div><dt>背景</dt><dd className="resource-preserve">{project.background}</dd></div></dl>
       </Panel> : <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
       {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
         workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
       {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
-        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly} /> : null}
-      {active === 'keys' && project ? <ProjectKeys client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
-        workspaceId={workspaceId} /> : null}
-      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} /> : null}
+        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly || archived} /> : null}
+      {active === 'keys' && project ? <ProjectKeys key={archived ? 'archived' : 'editable'} client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
+        workspaceId={workspaceId} session={session} /> : null}
+      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} readOnly={archived} /> : null}
     </> : null}
   </>;
 }
@@ -224,7 +231,9 @@ function readPolicy(data: FormData, prefix: string): Policy {
   };
 }
 
-function PolicyFields({ title, value, prefix, disabled }: { title: string; value: Policy; prefix: string; disabled?: boolean }) {
+function PolicyFields({ title, value, prefix, disabled, rateLimit }: {
+  title: string; value: Policy; prefix: string; disabled?: boolean; rateLimit?: number;
+}) {
   return <fieldset className="admin-policy-side ag-stack" disabled={disabled}>
     <legend>{title}</legend>
     <p className="ag-hint">每行填一個識別碼，也可用逗號分隔。</p>
@@ -233,6 +242,8 @@ function PolicyFields({ title, value, prefix, disabled }: { title: string; value
     <div className="admin-numeric">
       <TextField label={`${title} · 併行上限`} name={`${prefix}max_concurrency`} type="number" min={0} step={1} required defaultValue={value.max_concurrency} />
       <TextField label={`${title} · 模型請求額度`} name={`${prefix}model_request_budget`} type="number" min={0} step={1} required defaultValue={value.model_request_budget} />
+      {rateLimit === undefined ? null : <TextField label="平台上限 · 每秒請求數" name="limit_rate_limit_rps" type="number"
+        min={0} step={1} max={Number.MAX_SAFE_INTEGER} required defaultValue={rateLimit} hint="0 表示不限。此值限制各 Key 可設定的每秒請求數。" />}
     </div>
   </fieldset>;
 }
@@ -255,6 +266,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
         <dl className="workbench-facts">
           <div><dt>併行上限</dt><dd>{value.max_concurrency}</dd></div>
           <div><dt>模型請求額度</dt><dd>{value.model_request_budget}</dd></div>
+          {title === '平台上限' ? <div><dt>每秒請求數上限</dt><dd>{project.limits.rate_limit_rps || '不限'}</dd></div> : null}
           {policyFields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd><IdentifierList values={value[key] ?? []} /></dd></div>)}
         </dl>
       </section>)}
@@ -266,7 +278,8 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           setSaving(true);
           try {
             const saved = await client.savePolicy(project.id, {
-              expected_version: project.policy_version, limits: platformAdmin ? readPolicy(data, 'limit_') : undefined,
+              expected_version: project.policy_version,
+              limits: platformAdmin ? { ...readPolicy(data, 'limit_'), rate_limit_rps: Number(field(data, 'limit_rate_limit_rps')) } : undefined,
               policy: readPolicy(data, 'policy_'),
             });
             onSaved(saved);
@@ -276,7 +289,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           }
         }}>
         <div className="admin-policy-grid">
-          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!platformAdmin} />
+          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!platformAdmin} rateLimit={project.limits.rate_limit_rps ?? 0} />
           <PolicyFields title="啟用政策" prefix="policy_" value={project.policy} />
         </div>
       </AdminForm>}

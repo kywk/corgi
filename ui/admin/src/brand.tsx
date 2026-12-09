@@ -2,8 +2,12 @@ export function CorgiMark() {
   return <img className="corgi-mark" src={`${import.meta.env.BASE_URL}corgi-mark.svg`} width={34} height={34} alt="" />;
 }
 
+const keyPath = 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01';
 const paths = {
-  key: 'M14 4a5 5 0 1 1-2 9l-7 7H2v-3l8-8a5 5 0 0 1 4-5z M16 7h.01',
+  key: keyPath,
+  'key-requests': keyPath,
+  'key-reviews': keyPath,
+  'key-leak-report': keyPath,
   model: 'm12 2 9 5v10l-9 5-9-5V7z M3 7l9 5 9-5 M12 12v10',
   lock: 'M6 10h12v10H6z M9 10V7a3 3 0 0 1 6 0v3 M12 14v2',
   shield: 'M12 3l7 3v5c0 4-3 7-7 10-4-3-7-6-7-10V6z M9 12l2 2 4-4',
@@ -22,6 +26,8 @@ const paths = {
   workflows: 'M4 4h6v6H4z M14 14h6v6h-6z M7 10v7h7',
   audit: 'M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4',
   costs: 'M3 20h18 M6 17v-5 M12 17V8 M18 17V4',
+  'event-subscriptions': 'M3 10h4l3-5 4 14 3-5h4',
+  'governance-settings': 'M4 7h16 M4 17h16 M9 4v6 M15 14v6',
 };
 
 export type NavIconName = keyof typeof paths;

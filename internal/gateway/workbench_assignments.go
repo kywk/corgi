@@ -24,14 +24,17 @@ type workbenchAssignment struct {
 }
 
 const workbenchAssignmentFields = `a.id,a.role,a.workspace_id,COALESCE(a.actor_id,''),COALESCE(a.group_id,''),
-	COALESCE(a.issuer,''),a.audit_export,a.revision,a.revoked_at`
+	COALESCE(a.issuer,''),a.audit_export,a.key_leak_report,a.revision,a.revoked_at`
 
 func scanWorkbenchAssignment(row scanner) (workbenchAssignment, error) {
 	var a workbenchAssignment
-	var export bool
-	err := row.Scan(&a.ID, &a.Role, &a.Scope.WorkspaceID, &a.ActorID, &a.GroupID, &a.Issuer, &export, &a.Revision, &a.RevokedAt)
+	var export, report bool
+	err := row.Scan(&a.ID, &a.Role, &a.Scope.WorkspaceID, &a.ActorID, &a.GroupID, &a.Issuer, &export, &report, &a.Revision, &a.RevokedAt)
 	if export {
-		a.Permissions = []string{PermissionAuditExport}
+		a.Permissions = append(a.Permissions, PermissionAuditExport)
+	}
+	if report {
+		a.Permissions = append(a.Permissions, PermissionKeyLeakReport)
 	}
 	asUTC(a.RevokedAt)
 	return a, missing(err)
@@ -134,8 +137,10 @@ func putWorkbenchAssignment(op *operation) (reply, error) {
 		(body.Role == workbenchWorkspaceAdmin || body.Role == workbenchWorkspaceManager) && body.Scope.WorkspaceID == "" {
 		return reply{}, invalid("A valid assignment ID, role, scope and reason are required")
 	}
-	if len(body.Permissions) != 0 && (body.Role != workbenchAudit || !slices.Equal(body.Permissions, []string{PermissionAuditExport})) {
-		return reply{}, invalid("Only audit assignments accept the audit.export permission")
+	permissions, err := ids(body.Permissions)
+	if err != nil || len(permissions) != len(body.Permissions) || len(permissions) != 0 &&
+		(body.Role != workbenchAudit || !subset(permissions, []string{PermissionAuditExport, PermissionKeyLeakReport})) {
+		return reply{}, invalid("Only audit assignments accept audit.export and key.leak.report")
 	}
 	sources := 0
 	for _, source := range []string{body.ActorID, body.Subject, body.GroupID} {
@@ -154,7 +159,7 @@ func putWorkbenchAssignment(op *operation) (reply, error) {
 		return reply{}, errState
 	}
 	a := workbenchAssignment{ID: id, Role: body.Role, Scope: *body.Scope, ActorID: body.ActorID, GroupID: body.GroupID,
-		Permissions: body.Permissions, Revision: 1}
+		Permissions: permissions, Revision: 1}
 	if body.GroupID != "" {
 		a.Issuer = op.gateway.oidc.issuer
 	} else if body.Subject != "" {
@@ -184,8 +189,9 @@ func putWorkbenchAssignment(op *operation) (reply, error) {
 		return respond(http.StatusOK, a), err
 	case errNotFound:
 		op.auditWorkbenchAssignment(a, a.ActorID, reason, "assigned")
-		_, err = op.exec(`INSERT INTO gateway_workbench_role_assignments (id,role,actor_id,issuer,group_id,workspace_id,audit_export)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`, a.ID, a.Role, nilID(a.ActorID), nilID(a.Issuer), nilID(a.GroupID), a.Scope.WorkspaceID, len(a.Permissions) != 0)
+		_, err = op.exec(`INSERT INTO gateway_workbench_role_assignments (id,role,actor_id,issuer,group_id,workspace_id,audit_export,key_leak_report)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, a.ID, a.Role, nilID(a.ActorID), nilID(a.Issuer), nilID(a.GroupID), a.Scope.WorkspaceID,
+			slices.Contains(a.Permissions, PermissionAuditExport), slices.Contains(a.Permissions, PermissionKeyLeakReport))
 		return respond(http.StatusCreated, a), err
 	default:
 		return reply{}, err

@@ -1,0 +1,16 @@
+{
+  "contract": "consumer-governance-v1",
+  "prefix": "gw_project_",
+  "pattern": "^gw_project_([A-Za-z0-9_-]{42}[AEIMQUYcgkosw048])_([0-9A-Za-z]{6})$",
+  "alphabet": "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+  "vectors": [
+    {
+      "body_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "checksum": "0DofJ8"
+    },
+    {
+      "body_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "checksum": "4O7WPJ"
+    }
+  ]
+}

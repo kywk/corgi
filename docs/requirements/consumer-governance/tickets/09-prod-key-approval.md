@@ -6,13 +6,13 @@
 
 **Blocked by:** [05](05-key-metadata-settings.md)、[08](08-event-outlet.md)
 
-**Status:** ready-for-agent
+**Status:** done（8dcd7ff、53c9511）
 
-- [ ] 直接核發 `prod` Key 回 403 `approval_required`。
-- [ ] 申請、核准、駁回、領取依介面設計運作；申請人自己核准或駁回回 403 `self_approval_forbidden`。
-- [ ] 非申請人領取回 404，重複領取回 409；token 只出現在領取回應。
-- [ ] 申請單 7 天未處理，或核准後 7 天未領取，轉為 `expired`。
-- [ ] 擴大範圍或環境改變須以新申請單建立新譜系；同範圍輪替免審。
-- [ ] 新增工作台動作 `key.approve`，workspace_admin 與 superadmin 預設擁有。
-- [ ] 發出 `key.pending_approval` 與 `key.request_decided` 事件。
-- [ ] 管理台提供申請表單、審核佇列與領取頁。
+- [x] 直接核發 `prod` Key 回 403 `approval_required`。
+- [x] 申請、核准、駁回、領取依介面設計運作；申請人自己核准或駁回回 403 `self_approval_forbidden`。
+- [x] 非申請人領取回 404，重複領取回 409；token 只出現在領取回應。
+- [x] 申請單 7 天未處理，或核准後 7 天未領取，轉為 `expired`。
+- [x] 擴大範圍或環境改變須以新申請單建立新譜系；同範圍輪替免審。
+- [x] 新增工作台動作 `key.approve`，workspace_admin 與 superadmin 預設擁有。
+- [x] 發出 `key.pending_approval` 與 `key.request_decided` 事件。
+- [x] 管理台提供申請表單、審核佇列與領取頁。

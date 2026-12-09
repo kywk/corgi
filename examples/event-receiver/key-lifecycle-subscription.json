@@ -1,0 +1,6 @@
+{
+  "url": "https://receiver.example.invalid/events",
+  "event_types": ["key.idle", "key.expiring", "key.suspended"],
+  "project_id": "sample-project",
+  "enabled": true
+}

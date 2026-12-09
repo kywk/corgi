@@ -114,6 +114,7 @@ func TestPostgresPW02ScopeBackfill(t *testing.T) {
 	if after := pw02SourceHistory(t, db); !bytes.Equal(before, after) {
 		t.Fatal("source history changed during backfill")
 	}
+	expiryAudits := pw02CheckExpiryBackfill(t, db, data)
 	for _, m := range mappings {
 		g := &Gateway{db: db}
 		forward, err := g.WorkbenchScopeForLegacy(ctx, m.LegacyScope)
@@ -125,7 +126,7 @@ func TestPostgresPW02ScopeBackfill(t *testing.T) {
 			t.Fatalf("reverse mapping: %+v, %v", reverse, err)
 		}
 	}
-	pw02CheckReconciliation(t, report, frozen.ExpectedProject)
+	pw02CheckReconciliation(t, report, frozen.ExpectedProject, expiryAudits)
 	if len(report.KeyGrants) != len(frozen.PlannedKeys) {
 		t.Fatalf("key projection: %+v", report.KeyGrants)
 	}
@@ -258,20 +259,62 @@ func pw02SourceHistory(t *testing.T, db *sql.DB) []byte {
 	t.Helper()
 	var out []byte
 	// Later additive migrations add NULL columns, so null members are stripped.
+	// Migration 048 appends expiry audits, which are checked separately.
 	err := db.QueryRow(`SELECT jsonb_strip_nulls(jsonb_build_array(
 		(SELECT jsonb_agg(t ORDER BY id) FROM gateway_tasks t),
 		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_attempts a),
 		(SELECT jsonb_agg(r ORDER BY project_id,workspace_id,agent_id,revision) FROM gateway_release_revisions r),
 		(SELECT jsonb_agg(l ORDER BY attempt_id,request_id,route_attempt) FROM gateway_model_ledger l),
 		(SELECT jsonb_agg(c ORDER BY task_id) FROM gateway_task_charges c),
-		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_audit a)))`).Scan(&out)
+		(SELECT jsonb_agg(a ORDER BY id) FROM gateway_audit a
+			WHERE NOT (a.action='key.expiry_backfill' AND a.reason_code='expiry_backfilled'))))`).Scan(&out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out
 }
 
-func pw02CheckReconciliation(t *testing.T, report WorkbenchBackfillReport, expected map[string]pw02ExpectedProject) {
+func pw02CheckExpiryBackfill(t *testing.T, db *sql.DB, data []byte) int64 {
+	t.Helper()
+	var frozen struct {
+		Keys []ProjectKey `json:"legacy_keys"`
+	}
+	if err := json.Unmarshal(data, &frozen); err != nil {
+		t.Fatal(err)
+	}
+	pending := map[string]string{}
+	for _, key := range frozen.Keys {
+		if key.RevokedAt == nil && key.ExpiresAt == nil {
+			pending[key.ID] = key.ProjectID
+		}
+	}
+	expected := int64(len(pending))
+	rows, err := db.Query(`SELECT credential_id,project_id,workspace_id FROM gateway_audit
+		WHERE reason_code='expiry_backfilled'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var keyID, projectID, workspaceID string
+		if err := rows.Scan(&keyID, &projectID, &workspaceID); err != nil {
+			t.Fatal(err)
+		}
+		if expectedProject, ok := pending[keyID]; !ok || projectID != expectedProject || workspaceID != "" {
+			t.Fatalf("unexpected or duplicate expiry audit for Key %s", keyID)
+		}
+		delete(pending, keyID)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("missing expiry audits for %d Keys", len(pending))
+	}
+	return expected
+}
+
+func pw02CheckReconciliation(t *testing.T, report WorkbenchBackfillReport, expected map[string]pw02ExpectedProject, expiryAudits int64) {
 	t.Helper()
 	seen := 0
 	var retainedAudit, retainedTasks int64
@@ -317,7 +360,7 @@ func pw02CheckReconciliation(t *testing.T, report WorkbenchBackfillReport, expec
 			}
 		}
 	}
-	if seen != len(expected) || retainedTasks != 1 || retainedAudit != 2 {
+	if seen != len(expected) || retainedTasks != 1 || retainedAudit != 2+expiryAudits {
 		t.Fatalf("projected scopes %d, legacy-only tasks %d, legacy-only events %d", seen, retainedTasks, retainedAudit)
 	}
 }

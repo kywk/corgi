@@ -1,0 +1,112 @@
+.event-outlet {
+  min-inline-size: 0;
+}
+
+.event-outlet-fields,
+.event-outlet-types {
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  border: 0;
+}
+
+.event-outlet-types legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.event-outlet-destination,
+.event-outlet-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0 1rem;
+}
+
+.event-outlet-destination {
+  max-inline-size: 48rem;
+  row-gap: 1rem;
+}
+
+.event-outlet-check {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  min-block-size: 44px;
+  overflow-wrap: anywhere;
+}
+
+.event-outlet-check input {
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  flex: none;
+  accent-color: #12647c;
+}
+
+.event-outlet-status {
+  margin-inline: 1rem;
+}
+
+.event-outlet-deliveries {
+  container-type: inline-size;
+}
+
+.event-outlet-deliveries code {
+  overflow-wrap: anywhere;
+}
+
+.event-outlet-cell-label {
+  display: none;
+}
+
+@container (width < 46rem) {
+  .ag-ui .event-outlet-deliveries .ag-table {
+    display: block;
+    min-inline-size: 0;
+  }
+
+  .event-outlet-deliveries thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .event-outlet-deliveries tbody,
+  .event-outlet-deliveries tr,
+  .event-outlet-deliveries th,
+  .event-outlet-deliveries td {
+    display: block;
+  }
+
+  .event-outlet-deliveries tbody tr {
+    padding-block: .5rem;
+    border-block-end: 1px solid #bccbd3;
+  }
+
+  .event-outlet-deliveries tr > th,
+  .event-outlet-deliveries tr > td {
+    padding-block: .375rem;
+    border: 0;
+    white-space: normal;
+  }
+
+  .event-outlet-deliveries .event-outlet-cell-label {
+    display: inline-block;
+    min-inline-size: 7.5rem;
+    margin-inline-end: .5rem;
+    color: #475e6b;
+  }
+}
+
+@media (max-width: 760px) {
+  .event-outlet .button,
+  .event-outlet .ag-input {
+    min-block-size: 44px;
+  }
+
+  .event-outlet .ag-input {
+    font-size: 1rem;
+  }
+}

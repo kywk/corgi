@@ -119,9 +119,9 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 		"pricing": AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"},
 	})
 	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", RoleProject, "qa").Token
+	consumer := f.key("alpha", RoleProject, "qa")
 	node := f.node("metered", "managed", "alpha")
-	taskID := f.submit(token, taskInput("priced-chat"))
+	taskID := f.submit(consumer.Token, taskInput("priced-chat"))
 	a := f.claim(200, "metered", node, "priced-claim")
 	path := "/nodes/metered/attempts/" + a.AttemptID + "/model"
 	request := func(id, text string) modelCall {
@@ -178,6 +178,10 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 	}
 	entry := ea5Entry(t, ea5Costs(t, f, "project_id=alpha"), winnerID)
 	ea5Value(t, entry.EstimatedCost, "60")
+	if entry.KeyID == nil || *entry.KeyID != consumer.Key.ID ||
+		entry.KeyLineageID == nil || *entry.KeyLineageID != consumer.Key.LineageID {
+		t.Fatal("settlement lost the original submitting Key or lineage")
+	}
 	if entry.PriceVersion == nil || *entry.PriceVersion != 1 || entry.Hold != nil {
 		t.Fatalf("first receipt did not settle using its immutable price: %+v", entry)
 	}

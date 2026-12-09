@@ -2,10 +2,24 @@ import { canBrowseProjectResources, resourceLibraryAccess } from './agent-resour
 import type { AdminRole, AdminScope, AdminSession, LoginRole } from './api';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabels, taskRoles } from './enterprise/model';
 import type { ScopedSession } from './enterprise/model';
+import { canReadGovernanceSettings } from './governance-settings';
+import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
+import { canOpenKeyReviews } from './key-review-api';
 import { adminHref, agentResourcesHref, projectHref, scopeQuery } from './routes';
 import type { AdminPage } from './routes';
+import { anyWorkbenchAction } from './workbench-auth';
 
 export const v1Roles = Object.keys(roleLabels) as AdminRole[];
+
+export function canManageEventSubscriptions(session: AdminSession) {
+  return session.grants?.some(grant => grant.role === 'platform_admin' && !grant.scope.workspace_id) ||
+    session.workbench?.assignments.some(assignment => assignment.role === 'superadmin' && !assignment.revoked_at) || false;
+}
+
+export function canReportKeyLeak(session: AdminSession) {
+  return Boolean(session.grants?.some(grant => grant.role === 'platform_admin' || grant.permissions?.includes('key.leak.report'))) ||
+    anyWorkbenchAction(session, 'key.leak.report');
+}
 
 export function legacyConsoleRole({ role, actor, grants }: AdminSession): LoginRole | undefined {
   if (role !== 'platform_admin' && role !== 'project_admin') return;
@@ -28,6 +42,11 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
     case 'rudy':
     case 'access': return false;
     case 'scope': return true;
+    case 'event-subscriptions': return connected && canManageEventSubscriptions(session);
+    case 'key-leak-report': return connected && canReportKeyLeak(session);
+    case 'key-requests': return connected && canOpenKeyRequests(session);
+    case 'key-reviews': return connected && canOpenKeyReviews(session, scope);
+    case 'governance-settings': return connected && canReadGovernanceSettings(session);
     case 'overview':
     case 'release-inbox':
     case 'costs': return canList(session.grants, managementRoles, scope);
@@ -44,7 +63,9 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
 }
 
 export function v1EntryHref(page: AdminPage, scope: AdminScope, session: ScopedSession, connected: boolean) {
-  if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes') return adminHref(page);
+  if (page === 'key-requests') return keyRequestsHref(scope);
+  if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes' || page === 'event-subscriptions' ||
+    page === 'key-leak-report' || page === 'governance-settings') return adminHref(page);
   if (page === 'projects' && scope.project_id) {
     if (connected && !canList(session.grants, managementRoles, scope) && resourceLibraryAccess(session.grants, scope.project_id)) {
       return agentResourcesHref(scope.project_id);

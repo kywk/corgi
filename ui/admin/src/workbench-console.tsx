@@ -11,6 +11,12 @@ import type { EnterpriseResources, ScopedSession } from './enterprise/model';
 import { OverviewPage } from './enterprise/overview';
 import { gatewayEnterprise, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
+import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
+import { KeyLeakReportPage } from './key-leak-report';
+import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
+import { KeyRequestsPage } from './key-requests';
+import { KeyReviewsPage } from './key-reviews';
+import { canReadGovernanceSettings, canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
 import { ProjectNodeAvailability } from './nodes';
 import { ProvidersPage } from './providers';
 import { RudyGatewayPage } from './rudy-gateway';
@@ -19,7 +25,7 @@ import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry } from './rudy-context';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
-import { v1PageAllowed } from './workbench-access';
+import { canManageEventSubscriptions, canReportKeyLeak, v1PageAllowed } from './workbench-access';
 import type { WorkbenchScope, WorkbenchSession } from './workbench-auth';
 import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchRoles,
   workbenchScopeQuery, workbenchScopesForLegacy } from './workbench-auth';
@@ -64,6 +70,14 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
       case 'workbench': return current && route.id === 'rehearsal'
         ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
       case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
+      case 'event-subscriptions':
+        return canManageEventSubscriptions(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
+      case 'key-leak-report':
+        return canReportKeyLeak(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
+      case 'key-requests': return canOpenKeyRequests(session) && (!current || !target.workspace_id);
+      case 'key-reviews': return report('key.review') || report('audit.read');
+      case 'governance-settings':
+        return canReadGovernanceSettings(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
       case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
         !route.id && workbenchAction(session, 'project.write')) &&
         (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id && !route.detail);
@@ -88,7 +102,13 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   }
 
   function href(page: AdminPage, target: WorkbenchScope = scope) {
-    if (page === 'rudy') return adminHref('rudy');
+    if (page === 'key-reviews' && !target.workspace_id) return adminHref(page, { query: scopeQuery(route.scope) });
+    if (page === 'key-requests') {
+      const legacy = legacyScopeForProject(session, target);
+      const project = route.page === 'projects' ? route.id : route.scope.project_id;
+      return keyRequestsHref(legacy ?? (project ? { project_id: project, workspace_id: route.scope.workspace_id } : {}));
+    }
+    if (page === 'rudy' || page === 'event-subscriptions' || page === 'key-leak-report' || page === 'governance-settings') return adminHref(page);
     if (page === 'projects') {
       const legacy = legacyScopeForProject(session, target);
       return legacy ? projectHref(legacy.project_id) : adminHref(page);
@@ -141,7 +161,8 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
     </select>}</Field> : null}
   </div>;
 
-  const location = canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
+  const location = canOpen && route.page === 'event-subscriptions' && route.detail === 'deliveries' ? '投遞紀錄'
+    : canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
   const shell = <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry} location={location}
     canNavigate={page => allowed(page, canOpen ? scope : {})} href={page => href(page, canOpen ? scope : {})}
     workspace={canOpen ? scope.workspace_id ?? route.scope.workspace_id : undefined}
@@ -183,7 +204,7 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
 
 function canScopePage(page: AdminPage) {
   return page === 'workbench' || page === 'providers' || page === 'overview' || page === 'costs' ||
-    page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes';
+    page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes' || page === 'key-reviews';
 }
 
 function ScopeHome({ projection, href }: { projection: WorkbenchSession; href: (scope: WorkbenchScope) => string }) {
@@ -229,6 +250,13 @@ function ScopedWorkbenchContent({ connection, session, route, scope, canonical, 
   const canCompare = canonical ? globalAdministrator || workbenchAction(session, 'settings.read', scope)
     : globalAdministrator || hasGrant(session.grants, ['platform_admin', 'project_admin'], legacy);
   switch (route.page) {
+    case 'key-leak-report': return <KeyLeakReportPage client={client} />;
+    case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
+    case 'key-reviews': return <KeyReviewsPage request={request} session={session} legacy={legacy} canonical={scope} onAccessLost={onAccessLost} />;
+    case 'governance-settings': return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
+    case 'event-subscriptions':
+      return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
+        : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
     case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
       canReadTasks={canReadTasks} canReadStatistics={workbenchGlobalAdmin(session) || workbenchAction(session, 'statistics.read', scope)} />;
     case 'rudy': return <RudyGatewayPage request={request} workID={route.id}

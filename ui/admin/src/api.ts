@@ -3,6 +3,7 @@ import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentRes
 import type { WorkbenchSession } from './workbench-auth';
 import type { AttemptTrace, WorkerPool } from './outbound-sessions';
 import type { ProviderModelRef } from './workbench-api';
+import type { GovernanceSettings } from './governance-settings';
 
 export interface Policy {
   workspace_ids: string[];
@@ -14,15 +15,20 @@ export interface Policy {
   model_request_budget: number;
 }
 
+export type ProjectStatus = 'active' | 'suspended' | 'archived';
+
 export interface Project {
   id: string;
   name: string;
   background: string;
   policy_version: number;
-  limits: Policy;
+  limits: Policy & { rate_limit_rps?: number };
   policy: Policy;
   model_requests_used: number;
   model_requests_reserved: number;
+  status?: ProjectStatus;
+  status_reason?: string | null;
+  status_changed_at?: string | null;
 }
 
 export interface Workspace {
@@ -34,13 +40,31 @@ export interface Workspace {
 
 export interface KeyEntry {
   id: string;
+  lineage_id?: string;
+  supersedes_key_id?: string | null;
+  revoke_after?: string | null;
   project_id: string;
   name: string;
   role: 'project' | 'project_admin';
   workspace_ids: string[];
   created_at: string;
+  expires_at: string | null;
   revoked_at: string | null;
+  last_used_at: string | null;
+  environment?: KeyEnvironment | null;
+  owner_actor_id?: string | null;
+  owning_team?: string | null;
+  description?: string | null;
+  metadata_complete?: boolean;
+  status?: 'active' | 'suspended' | 'expired' | 'revoked';
+  suspended_reason?: string | null;
+  handover_state?: 'none' | 'pending' | 'suspended_pending';
+  rate_limit_rps?: number;
+  max_concurrency?: number;
 }
+export type KeyEnvironment = 'prod' | 'non_prod';
+export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };
+export type KeyIssue = Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'> & KeyMetadataEdit & { environment: KeyEnvironment };
 export type AdminRole = 'platform_admin' | 'project_admin' | 'operator' | 'auditor';
 export type LoginRole = Extract<AdminRole, 'platform_admin' | 'project_admin'>;
 
@@ -321,6 +345,29 @@ export async function readAgentConfig<T>(response: Response): Promise<T> {
 
 export type AdminRequest = <T>(path: string, options?: RequestInit, read?: (response: Response) => Promise<T>) => Promise<T>;
 
+export type KeyLeakResult = { matched: false } | { matched: true; key_id: string; project_id: string };
+
+export interface EventSubscriptionSettings {
+  url: string;
+  event_types: string[];
+  project_id: string | null;
+  enabled: boolean;
+}
+
+export interface EventSubscription extends EventSubscriptionSettings {
+  id: string;
+  secret?: string;
+}
+
+export interface EventDelivery {
+  id: string;
+  event_id: string;
+  status: 'pending' | 'delivered' | 'dead';
+  attempts: number;
+  last_status: number | null;
+  next_attempt_at: string | null;
+}
+
 export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: () => void) {
   let sessionGeneration = 0;
   let projectAdminKey: string | undefined;
@@ -390,11 +437,23 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
 
 export function adminResources(request: AdminRequest) {
   return {
+    reportKeyLeak: (token: string, source: string) =>
+      request<KeyLeakResult>('/security/leaked-tokens', json('POST', { token, source })),
+    saveEventSubscription: (id: string, settings: EventSubscriptionSettings) =>
+      request<EventSubscription>(`/event-subscriptions/${pathPart(id)}`, json('PUT', settings)),
+    rotateEventSecret: (id: string) =>
+      request<{ secret: string }>(`/event-subscriptions/${pathPart(id)}/rotate-secret`, { method: 'POST' }),
+    eventDeliveries: async (id: string, signal: AbortSignal) =>
+      (await request<{ deliveries: EventDelivery[] }>(`/event-subscriptions/${pathPart(id)}/deliveries`, { signal })).deliveries,
+    redeliverEvent: (id: string) =>
+      request<EventDelivery>(`/event-deliveries/${pathPart(id)}/redeliver`, { method: 'POST' }),
     request,
     projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
     project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
     createProject: (body: Pick<Project, 'id' | 'name' | 'background'>) => request<Project>('/projects', json('POST', body)),
     updateProject: (id: string, body: Pick<Project, 'name' | 'background'>) => request<Project>(projectPath(id), json('PATCH', body)),
+    setProjectStatus: (id: string, status: ProjectStatus, reason: string) =>
+      request<Project>(`${projectPath(id)}/status`, json('PUT', { status, reason })),
     workspaces: async (id: string, signal: AbortSignal) =>
       (await request<{ workspaces: Workspace[] }>(`${projectPath(id)}/workspaces`, { signal })).workspaces,
     saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>, createOnly = false) =>
@@ -416,16 +475,21 @@ export function adminResources(request: AdminRequest) {
       request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body), readAgentConfig),
     revokeCompanyAgent: (project: string, workspace: string, agent: string) =>
       request<void>(assignmentPath(project, workspace, agent), { method: 'DELETE' }),
-    savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Policy }) =>
+    savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Project['limits'] }) =>
       request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
     keys: async (id: string, signal: AbortSignal) =>
       (await request<{ keys: KeyEntry[] }>(`${projectPath(id)}/keys`, { signal })).keys,
-    issueKey: (id: string, body: Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'>) =>
+    issueKey: (id: string, body: KeyIssue) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(id)}/keys`, json('POST', body)),
-    rotateKey: (project: string, key: string) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`, json('POST', {})),
+    updateKeyMetadata: (project: string, key: string, body: Partial<KeyMetadataEdit> & Pick<KeyEntry, 'rate_limit_rps' | 'max_concurrency'>) =>
+      request<KeyEntry>(`${projectPath(project)}/keys/${pathPart(key)}`, json('PATCH', body)),
+    rotateKey: (project: string, key: string, overlapDays?: number) =>
+      request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`,
+        json('POST', { overlap_days: overlapDays })),
     revokeKey: (project: string, key: string) =>
       request<void>(`${projectPath(project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
+    governanceSettings: (signal: AbortSignal) => request<GovernanceSettings>('/governance-settings', { signal }),
+    saveGovernanceSettings: (body: GovernanceSettings) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
     models: async (id: string, signal: AbortSignal) =>
       (await request<{ models: Model[] }>(`${projectPath(id)}/models`, { signal })).models,
     saveModel: (project: string, model: string, body: ModelSettings, createOnly = false) =>

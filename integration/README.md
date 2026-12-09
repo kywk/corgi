@@ -25,6 +25,323 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## 消費端治理整合驗收
+
+從儲存庫根目錄執行。`consumer-events.sh all` 使用同一個隔離 Compose project，重播 GA5、GA7–GA17 的跨元件案例。需要共同狀態的案例會啟動兩個 Gateway，透過 PostgreSQL socket 使用同一個測試 schema，並在 loopback 啟動 webhook 收端。每次結束後清除本次的容器與 volumes。
+
+```sh
+./integration/consumer-events.sh all
+./integration/run.sh PT
+./integration/pw10.sh upgrade
+./integration/pw10.sh governance-rollback
+```
+
+逐案指令與結果，以及管理台重跑方式，見[消費端治理驗收紀錄](../docs/requirements/consumer-governance/acceptance.md#ticket-17-整合驗收)。日常操作見[消費端 Key 治理指南](../docs/guides/consumer-key-governance.md)。
+
+### 退回演練與暫停 Key 清單
+
+`governance-rollback` 以 G0 的 `4d3c80d` 啟動舊 Gateway，再讓目前的 Gateway 在同一份合成資料上執行 G1 至 G3 的遷移。用舊版送件格式，核對有無譜系隔離時的讀取與重送，以及不同使用者仍受隔離。切回 G1 上線前的 Gateway 後，驗證補上的期限仍有效。演練也會在切回前，以唯讀交易核對 G2 暫停盤點，再確認舊 Gateway 會把仍有效的暫停 Key 視為可用。
+
+實際退回 G2 前，從部署環境的私人設定載入唯讀連線 `REPORT_DATABASE_URL`。將清單保存於該環境的 `local/` 私人目錄，交由對應的憑證管理者決定是否先撤銷，再依實作計畫切回。
+
+```sh
+report_dir='local/example-environment'
+(
+  umask 077
+  mkdir -p "$report_dir" &&
+    psql -X -q --csv --single-transaction --set=ON_ERROR_STOP=1 \
+      --dbname="$REPORT_DATABASE_URL" -c 'SET TRANSACTION READ ONLY' \
+      -f integration/consumer-governance-suspended-keys.sql > "$report_dir/suspended-keys.csv"
+)
+```
+
+## 消費端 Key 閒置與到期提醒（GA13）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。Gateway 的 GA13 案例以注入時鐘核對不同環境、再次使用、30／7／1 天、多實例去重、交易回滾與遷移 059 重跑。跨元件案例重播唯讀指令、兩個 Gateway 排程與本機收端，使用凍結事件信封與訂閱範例。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresKeyLifecycleGA13'
+go test -race -count=1 ./integration -run '^TestGA13KeyLifecycleSweep$'
+```
+
+瀏覽器使用同一個隔離 PostgreSQL 與實際管理台，驗證鍵盤選擇與清除閒置、即將到期篩選，並在 390px 核對焦點、觸控目標與頁面寬度。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_KEY_LIFECYCLE_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 ./integration -run '^TestGA13KeyLifecycleBrowser$'
+```
+
+若使用已安裝的相容 Chromium，可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`。 [唯讀報表與訂閱範例](../examples/event-receiver/README.md#試跑閒置處理與到期提醒)
+
+## 消費端 Key 外洩通報（GA9）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離測試資料庫。Gateway 測試驗證權限、撤銷與執行中工作的取消流程，並掃描儲存資料及日誌。整合案例讓兩個 Gateway 實例共用資料庫，由本機收端驗證 `key.leaked` 簽章及 v1 信封。
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+go test -count=1 -v ./integration -run '^TestGA9KeyLeakDelivery$'
+python3 examples/key-scanner/verify.py --fixture contracts/fixtures/consumer-governance/key-format.json
+```
+
+管理台驗收沿用同一份合成 Project 設定，由 Playwright 以鍵盤開啟通報頁、完成命中與不符案例，並在 390px 檢查焦點、觸控目標與頁面寬度。建置管理台並準備 Playwright Chromium 後，從儲存庫根目錄執行下列指令。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_LEAK_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA9KeyLeakBrowser$'
+```
+
+若使用已安裝的相容 Chromium，可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`。格式規則與合成向量的使用方式見 [掃描器範例](../examples/key-scanner/README.md)。
+
+## 消費端治理事件（GA10）
+
+```sh
+./integration/consumer-events.sh
+```
+
+此案例在隔離 Compose 中讓兩個 Gateway 實例共用 PostgreSQL，撤銷合成 Project 的 Key，再由 [Go 驗章範例](../examples/event-receiver/README.md)接收。以第二個 Gateway 重送，核對事件 ID 沿用且收端只保留一筆已處理紀錄。兩個 Gateway 與收端都由驗收程序啟動，連線限同一網路命名空間的 loopback 與 PostgreSQL socket。
+
+事件類型篩選在事件寫入時決定匹配的訂閱。調整類型會作用於新的事件，停用訂閱會暫停投遞，縮小到單一 Project 後只顯示與投遞該 Project 的紀錄。
+
+退避、輪替邊界、交易回滾和持鎖期間第二實例取件，由 `./internal/gateway` 的 `TestPostgresEventOutlet` 與 `TestPostgresEventDeliveryBackoff` 以可注入時鐘驗證。需先設定 `GATEWAY_TEST_DATABASE_URL` 指向專用測試資料庫。
+
+重跑管理台鍵盤與 390px 驗收時，先建置管理台並準備 Playwright Chromium。利用下列指令開啟真實 Gateway 與本機收端，沿用同一份合成 Project fixture。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_EVENT_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA10EventOutletBrowser$'
+```
+
+已安裝相容 Chromium 時可設定 `GATEWAY_TEST_BROWSER_EXECUTABLE`；否則使用 Playwright 安裝的瀏覽器。可用 `GATEWAY_TEST_EVENT_SCREENSHOTS` 指定既有的本機目錄，保存投遞紀錄的 390px 和 1440px 畫面。
+
+### 消費端 Key 譜系
+
+`./integration/run.sh PT` 同次重播三產品租戶基線與 `TestPTConsumerKeyLineage`。譜系案例驗證同 Project、同使用者、不同譜系的 Key 讀取回 404，相同冪等鍵分別建立任務，輪替後重送仍取得原任務。
+
+GA1、GA2、D7 與遷移 045 重跑使用設定了 `GATEWAY_TEST_DATABASE_URL` 的專用 PostgreSQL。測試透過正式過渡旗標路由核對權限與期限，並用注入的時鐘驗證到期。
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+```
+
+### 消費端 Key 輪替（GA3）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL 後，上述指令也會執行 GA3、輪替輸入驗證與遷移 047 重跑。GA3 用兩個 Gateway 共用同一 schema，注入時鐘核對重疊期內新舊 Key 均可送件、到期舊 Key 回 `401`、執行中任務進入 `cancelling`／`policy_revoked`，以及單次撤銷、稽核與事件。輸入驗證使用消費端治理 HTTP fixture 核對預設、上限、`400 invalid_request`、`409 invalid_state` 與跨 Project 拒絕。
+
+瀏覽器以內嵌範例的重疊期設定操作正式管理台，在 390px 用鍵盤完成取消與輪替，並比對清單中的預定撤銷時間。 [內嵌範例請求](../examples/embedded/key-rotation.json)
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_ROTATION_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA3KeyRotationBrowser$'
+```
+
+準備 Playwright Chromium，或用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定已安裝的相容 Chromium。
+
+## 消費端成本歸屬（GA14）
+
+在 `GATEWAY_TEST_DATABASE_URL` 指定的專用 PostgreSQL 上建立獨立 schema。此案例用兩支不同譜系的 Key 及內嵌宿主身分送件、領取與完成任務，再依譜系查詢及對帳。查詢用法見[成本範例](../examples/consumer-costs/README.md)。
+
+```sh
+go test -race -count=1 ./integration -run '^TestGA14CostLineage$'
+```
+
+主案例會回收 schema。若未提供瀏覽器與建置目錄設定，會略過瀏覽器子案例。以下指令在同一 Gateway 驗證管理台的鍵盤分組、篩選與 390px 版面。先安裝 UI 依賴與 Playwright Chromium。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_COST_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA14CostLineage$'
+```
+
+可用 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指向已安裝的相容 Chromium。遷移 049 重跑、四種成本來源、分頁彙總與跨 Project／Workspace 的 404 由 `TestPostgresCostLineageMigration049` 使用凍結的 `http.json` 驗證。
+
+### 舊 Key 補期限與取消（GA4、GA5）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。GA4 驗證[部署前唯讀清單](../docs/requirements/consumer-governance/implementation.md#部署順序)、048 的預設及自訂期限、每支 Key 的稽核，以及以不同天數重跑仍保留原期限與稽核。
+
+GA5 讓合成 Key 在 Worker 領件後到期，驗證新請求回 401 而原租約仍可提交結果。撤銷案例驗證 Worker 收到 `policy_revoked`、遲到結果回 409，確認回收後任務為 `cancelled`。管理台案例以鍵盤在 390px 寬度讀取 UTC 到期時間並確認撤銷。
+
+```sh
+go test -race -count=1 -v ./cmd/consumer-key-expiry-report ./integration \
+  -run '^(TestPostgresLegacyKeyExpiryGA4|TestGA5ConsumerKeyLifecycle)$'
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_EXPIRY_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA5ConsumerKeyAdminBrowser$'
+```
+
+瀏覽器案例沿用上方 GA10 的 Playwright Chromium 設定。
+
+### Key 中繼資料與治理設定（GA6）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Gateway 案例使用消費端治理 HTTP fixture，核對 v1 警示、強制日期、補登作用域與稽核、輪替繼承、非正式環境期限、治理設定授權及遷移 051 重跑。管理台案例用鍵盤在 390px 完成必填核發、未指定篩選與補登、治理設定儲存。 [核發與補登範例](../examples/embedded/README.md#輪替-project-key)
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_KEY_METADATA_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA6ConsumerKeyAdminBrowser$'
+```
+
+PT 譜系案例沿用舊版核發請求，並在輪替前補齊中繼資料。
+
+### Key 暫停與恢復（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例驗證暫停原因、恢復原因、稽核、跨 Workspace 拒絕、053 遷移重跑，以及持有租約的 Worker 在暫停後仍可提交結果。跨元件案例啟動共享資料庫的兩個 Gateway 與本機收端，確認暫停、恢復事件與重複暫停的處理。
+
+```sh
+go test -race -count=1 ./internal/gateway -run 'TestPostgres(KeySuspension|PW03WorkbenchRBAC)'
+go test ./examples/embedded -run TestHostSuspendedSubmission
+```
+
+先建置管理台並安裝 Chromium。設定 `GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR` 與 `GATEWAY_TEST_BROWSER_PYTHON` 後，整合測試會加跑 1280px 與 390px 的鍵盤操作，檢查原因必填、取消、焦點返回、暫停原因與恢復狀態。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 ./integration -run '^TestGA7ConsumerKeySuspension'
+```
+
+### Project 狀態（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Project 案例用兩個 Gateway 核對平台管理者權限、暫停期間的任務與租約、封存後的 Key 撤銷、任務取消及狀態不可回復。遷移案例驗證既有 Project 的 `active` 預設值與 054 重跑。瀏覽器以[內嵌範例的請求](../examples/embedded/project-status.json)操作正式管理台，在 390px 用鍵盤完成暫停、恢復、取消封存與二次確認封存。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresGA7ProjectStatus|TestPostgresProjectStatusMigration054)$'
+
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+  go test -count=1 -v ./integration -run '^TestGA7ProjectStatusBrowser$'
+```
+
+瀏覽器案例沿用 GA10 的 Playwright Chromium 設定。
+
+### 正式環境 Key 申請與審核（GA8）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Gateway 案例涵蓋分級核發、雙人審核、Workspace 作用域、並行領取、兩段期限與遷移 055 重跑。整合案例將[申請範例](../examples/embedded/prod-key-request.json)送到兩個共用資料庫的 Gateway，用本機接收端驗證待審與審核結果事件的簽章和 v1 信封。
+
+GA8 也重播 Project 管理憑證送件後由原有效憑證領取的流程，驗證同 Project 的另一支管理憑證回 404、暫停中的原憑證回 401，以及原憑證重複領取回 409。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresKeyRequest'
+go test -race -count=1 -v ./integration -run '^TestGA8KeyRequestDelivery$'
+```
+
+先依 GA6 建置管理台並備妥 Playwright Chromium。瀏覽器案例使用兩個管理身分，在 390px 以鍵盤完成申請、查詢待審、核准與一次性領取，並驗證返回佇列的焦點、重開與重新整理後的顯示。
+
+```sh
+GATEWAY_TEST_KEY_REQUEST_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA8KeyRequestBrowser$'
+```
+
+## 離職交接（GA11）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例核對會話、個人及群組指派撤銷、跨 Project／Workspace 404、重送筆數、接手稽核與遷移 057 重跑。以注入時鐘推進暫停及撤銷設定，核對暫停後接手前恢復回 409、接手後可恢復，以及逾期撤銷的任務取消。跨元件案例使用兩個 Gateway 與本機事件收端，核對待交接事件和原結果重送。 [離職與接手範例](../examples/embedded/key-handover.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresGA11'
+go test -count=1 ./integration -run '^TestGA11ConsumerKeyHandoverEvent$'
+```
+
+建置管理台並安裝 Chromium 後，可執行 1280px 與 390px 的鍵盤案例。檢查待交接篩選、開啟與取消確認、焦點回復、接手結果和窄版溢出。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_HANDOVER_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA11ConsumerKeyHandoverBrowser$'
+```
+
+## Key 定期複核（GA12）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例用注入時鐘核對環境週期、通知邊界、寬限期、輪替中的譜系撤銷、跨範圍 404、稽核匯出與 058 遷移重跑。跨元件案例讓兩個 Gateway 共用資料庫，核對本機收端收到 `review.due` 和 `review.overdue`，另一個 Gateway 也能讀到同一筆複核。 [凍結事件 fixture](../contracts/fixtures/consumer-governance/events.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresGA12KeyReview|TestPostgresKeyReviewMigration058)'
+go test -race -count=1 ./integration -run '^TestGA12PeriodicKeyReview$'
+```
+
+設定管理台目錄與 Playwright 後，同一案例會檢查 1280px 清單，並在 390px 用鍵盤操作到期、逾期、已完成三種清單，驗證備註必填、Esc 取消、焦點返回及[保留與撤銷範例](../examples/embedded/key-review.json)。可用 `GATEWAY_TEST_KEY_REVIEW_SCREENSHOTS` 指定已有的本機目錄保存畫面。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_REVIEW_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA12PeriodicKeyReview$'
+```
+
+## 消費端成本警示（GA15）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。案例在獨立 schema 啟動兩個 Gateway 與本機 webhook 收端。先用原 Key 入帳至門檻，再輪替並送件，用兩個實例同時提交結算。核對跨過門檻後任務仍成功，收端驗章後收到單次的 Key 警示、Project 預算警示與硬上限事件。 [門檻請求範例](../examples/consumer-costs/key-cost-alert.json) · [事件 fixture](../contracts/fixtures/consumer-governance/events.json)
+
+```sh
+go test -race -count=1 ./integration -run '^TestGA15CostAlerts$'
+```
+
+管理台以實際 Gateway 驗證 1440px 與 390px 的鍵盤操作、欄位驗證、儲存、移除及返回焦點。沿用 GA14 的管理台建置與 Chromium 環境設定，再執行同一案例。
+
+遷移 052 重跑、交易回滾、UTC 週期換日、幣別隔離、移除再建立與 Shadow 模式由 PostgreSQL 案例驗證。
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^(TestPostgresKeyCostAlertMigration052|TestPostgresBudgetAlertModeChange)$'
+```
+
+## 消費端 Key 流量與指標（GA16、GA17）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。雙實例案例以總上限每秒 1 次，同時向各 Gateway 發出 24 筆請求。確認各實例按比例補充額度、超限回 429 `rate_limited` 並帶 `Retry-After`，並用指標 fixture 核對標籤及數量。Gateway 套件另驗證遷移 056 重跑、同譜系派工搶佔、並行額滿原因及其他譜系繼續領件。 [宿主重送範例](../examples/consumer-rate-limit/README.md) · [指標 fixture](../contracts/fixtures/consumer-governance/metrics.prom)
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsTwoInstances$'
+go test -count=1 ./examples/consumer-rate-limit
+```
+
+以正式管理台搭配同一測試資料庫完成平台上限、Key 兩個上限、超界欄位驗證、焦點返回及 390px 版面驗收。瀏覽器沿用上方的 Playwright Chromium 設定。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_RATE_LIMIT_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsBrowser$'
+```
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)

@@ -22,7 +22,9 @@ type principal struct {
 	Identity
 	AdminIdentity
 	workbenchAssignments []workbenchAssignment
-	keyID                string
+	keyID                string // Gateway-authenticated Project key ID, empty for host identities.
+	keyLineageID         string
+	keyRateLimitRPS      int64
 	nodeID               string
 	credentialID         string
 	sessionHash          []byte
@@ -132,6 +134,9 @@ func (op *operation) authenticate(required Role) (principal, error) {
 	if actor.Role == roleNode && actor.nodeID != r.PathValue("node_id") {
 		return principal{}, errNotFound
 	}
+	if err := op.limitConsumerRequest(actor); err != nil {
+		return principal{}, err
+	}
 	return actor, nil
 }
 
@@ -158,13 +163,24 @@ func (op *operation) bearer(token string) (principal, error) {
 	}
 	var actor principal
 	switch {
-	case strings.HasPrefix(token, "gw_project_"):
-		err := op.row(`UPDATE gateway_keys SET last_used_at=$2
-			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
-			RETURNING id,project_id,role,workspace_ids`, hash, op.now).
-			Scan(&actor.keyID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs))
+	case strings.HasPrefix(token, projectKeyPrefix):
+		var suspended bool
+		err := op.row(`WITH matched AS (
+			SELECT id,COALESCE(lineage_id,id) AS lineage_id,project_id,role,workspace_ids,suspended_at,rate_limit_rps
+			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
+			AND (token_format='v1' OR $3) FOR UPDATE
+		), used AS (
+			UPDATE gateway_keys SET last_used_at=$2 FROM matched
+			WHERE gateway_keys.id=matched.id AND matched.suspended_at IS NULL
+		)
+		SELECT id,lineage_id,project_id,role,workspace_ids,suspended_at IS NOT NULL, `+effectiveKeyRateLimit+`
+		FROM matched`, hash, op.now, validProjectKeyV2(token)).
+			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs), &suspended, &actor.keyRateLimitRPS)
 		if err != nil {
 			return principal{}, authFailure(err)
+		}
+		if suspended {
+			return principal{}, errCredentialSuspended
 		}
 		actor.credentialID = actor.keyID
 		if actor.Role == RoleProject {
@@ -187,6 +203,22 @@ func (op *operation) bearer(token string) (principal, error) {
 		return principal{}, errUnauthenticated
 	}
 	return actor, nil
+}
+
+func (actor principal) outsideKeyLineage(lineageID string) bool {
+	return lineageID != "" && actor.keyLineageID != "" && lineageID != actor.keyLineageID
+}
+
+// Call after authorizing the Project, Workspace and original user.
+func (op *operation) authorizeConsumerLineage(p Project, lineageID string, event AuditEvent) error {
+	if !op.actor.outsideKeyLineage(lineageID) {
+		return nil
+	}
+	if !p.legacyVisibilityActive(op.now) {
+		return errNotFound
+	}
+	event.ReasonCode = "legacy_visibility"
+	return op.audit(event)
 }
 
 func authFailure(err error) error {

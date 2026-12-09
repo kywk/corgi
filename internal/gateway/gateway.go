@@ -103,11 +103,13 @@ type Gateway struct {
 	a2a              *a2aAgent
 	heartbeat        time.Duration
 	leaseTTL         time.Duration
+	clock            func() time.Time
 	modelHTTP        *http.Client
 	evaluationScopes []Scope
 	stop             context.CancelFunc
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
+	keyRateLimits    *keyRateLimiter
 	sessions         *sessionTransport
 	modelCallTimeout time.Duration
 	runCtx           context.Context
@@ -133,15 +135,17 @@ func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 
 // OpenWithAdmin adds enterprise authentication while accepting the v1 Config.
 func OpenWithAdmin(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
-	return open(ctx, cfg, admin, false)
+	return open(ctx, cfg, admin, false, nil)
 }
 
 // OpenWithMetrics enables collection for the separately mounted MetricsHandler.
 func OpenWithMetrics(ctx context.Context, cfg Config, admin AdminConfig) (*Gateway, error) {
-	return open(ctx, cfg, admin, true)
+	return open(ctx, cfg, admin, true, nil)
 }
 
-func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool) (*Gateway, error) {
+// clock optionally supplies transaction time for requests and background work.
+// It must support concurrent calls. A nil clock uses the database clock.
+func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics bool, clock func() time.Time) (*Gateway, error) {
 	if cfg.DatabaseURL == "" || len(cfg.EncryptionKey) != 32 {
 		return nil, fmt.Errorf("configure a database URL and a 32 byte encryption key")
 	}
@@ -231,7 +235,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		db: db, cipher: sealer, mux: http.NewServeMux(),
 		adminOrigin: adminOrigin, adminBasePath: basePath, identity: cfg.Identity, adminIdentity: admin.Identity,
 		bootstrap: bootstrap, oidc: oidc, a2a: a2a,
-		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL,
+		heartbeat: cfg.HeartbeatInterval, leaseTTL: cfg.LeaseTTL, clock: clock,
 		evaluationScopes:    evaluationScopes,
 		resourcePolicyHosts: policyHosts,
 		sandboxTestSites:    testSites,
@@ -244,6 +248,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		workbenchDispatch:                     workbenchDispatchOwners{},
 	}
 	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
+	g.keyRateLimits = newKeyRateLimiter()
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}
@@ -267,6 +272,10 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	go g.runEvaluations(runCtx)
 	go g.refreshWorkbenchManagers(runCtx)
 	go g.sweepProviderCalls(runCtx)
+	g.startEventOutlet(runCtx, ctx)
+	g.startKeyLifecycleSweep(runCtx)
+	g.startKeyHandoverSweep(runCtx)
+	g.startKeyReviews(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())
 	})
@@ -310,6 +319,9 @@ func (g *Gateway) beginTransaction(ctx context.Context, lock bool) (*sql.Tx, tim
 			tx.Rollback()
 			return nil, time.Time{}, err
 		}
+	}
+	if g.clock != nil {
+		return tx, g.clock().UTC(), nil
 	}
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
@@ -372,7 +384,10 @@ func (g *Gateway) sweep(ctx context.Context) {
 			tx, now, err := g.transaction(ctx)
 			if err == nil {
 				op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-				err = op.expire()
+				err = op.expireWithKeyRotations()
+				if err == nil {
+					err = op.expireKeyRequests()
+				}
 				if err == nil {
 					err = op.expireRudySandbox()
 				}
