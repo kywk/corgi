@@ -36,6 +36,7 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
+| W6（13 第二階段、14、15 合併後，`b03aed9`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。15 刪除舊基線／升級重播／退回演練，`integration/run.sh all` 通過；13 管理台 build、30 測試、smoke（390px／鍵盤）通過。調度只接受 `gateway` 路由的缺口另開 06b；A2、A4、manager-pools 暫以 A2A 驗收。瀏覽器、Compose 全流程、故障注入為尚待環境驗證。 |
 | W5（03b、10c 合併後，`2a2b7ca`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。10c 修正三項節點 session 回歸；03b 共用範圍過濾套用 Project 層撤銷並新增集合查詢撤銷測例。略過項目為瀏覽器與部署環境案例（尚待環境驗證），`TestOpenAPIV1MatchesRoutes` 仍由 16 恢復。 |
 | W4（01–12、10b、W3-fix 合併後，`600288d`＋契約修正 `164ada4`） | 3 | 全 repo `go test -count=1 -p 1 ./...`：`internal/gateway`、`cmd/worker-mcp` 失敗，其餘 11 套件通過（含 `contracts`、`integration`、`runtime`、`examples/*`）。剩 `TestPostgresEA6NodeDirectFallback`、`TestPostgresManagedMCPTool`、`TestLiveGatewayNodeSessions`，歸 10c。W3-fix 回報三個核心套件 272 通過／3 失敗／28 略過（略過為瀏覽器與部署環境案例）。 |
 | W3（01–08、10、10b 合併後） | 114 | 3 套件失敗（`internal/gateway`、`cmd/worker-mcp`、`integration`）。主因為共用測試輔助函式仍走舊軌：公司 Agent 缺 Provider／Model（23）、舊 Project 模型路由（29）、直接寫入缺 `key_lineage_id`（16）／`expires_at`（6）、舊路徑。另派修正票 W3-fix（`st-fx`）收斂共用 fixture。 |

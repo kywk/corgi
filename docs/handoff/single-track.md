@@ -28,10 +28,13 @@
 | --- | --- |
 | 01–09、10b、11、12 | done |
 | 10 | done（剩餘的回歸歸 10c） |
-| 13 | 第一階段 done（依契約 fixture 開發）；第二階段（對接真實 API、smoke、390px／鍵盤）未開工 |
+| 13 | done（第二階段 `92925cc`） |
 | 03b 共用範圍過濾統一套用 Project 層撤銷 | done（`2a2b7ca`） |
 | 10c 節點 session 回歸 | done（`c5da566`） |
-| 14 examples、15 integration、16 文件與完整驗收 | todo |
+| 14 examples | done（`63f2e16`） |
+| 15 integration | done（`22cac91`） |
+| 06b 消費端調度支援全部模型路由 | in-progress（`feature/single-track-t06b`） |
+| 16 文件與完整驗收 | todo（待 06b） |
 
 ## 下一步（恢復派工後）
 

@@ -6,7 +6,7 @@
 
 **Blocked by:** [05](05-project-keys-governance.md)、[06](06-consumer-api.md)、[07](07-models-costs.md)、[08](08-agents-publication.md)、[10](10-nodes-runtime.md)、[11](11-rudy.md)
 
-**Status:** done（單軌範例改寫及本機驗證完成，外部派工與完整整合情境待環境驗證）
+**Status:** done（63f2e16）
 
 - [x] `embedded`、`consumer-costs`、`consumer-rate-limit`、`event-receiver`、`key-scanner`、`rudy-*`、`worker-*`、`workflow-pilot`、`stem-demo` 改用新路徑與 `/v1/targets`、`/v1/tasks`。
 - [x] `key-scanner` 只辨識 v2 token 格式。

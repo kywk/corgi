@@ -6,7 +6,7 @@
 
 **Blocked by:** 開工需 [01](01-contract-freeze.md)（以 fixture 開發）；收尾需 05–12 合併
 
-**Status:** done
+**Status:** done（92925cc）
 
 - [x] `ui/admin/src/api.ts`、`scoped-client.ts`、`workbench-access.ts`、`workbench-console.tsx` 等改用新路徑；刪除 `projectPath` 舊封裝與舊角色判斷（`project_admin` 等）。
 - [x] Key、申請單、複核、交接、外洩、流量、成本警示、事件訂閱、治理設定頁改用 `.../workspaces/{ws}/projects/{p}/...`。
