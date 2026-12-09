@@ -31,7 +31,7 @@
 
 | 項目 | 說明 |
 | --- | --- |
-| 外部同名模型席位 | 外部 Worker Pool 只宣告模型名稱。同一 Project 有兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。使用者裁決記為已知限制，後續開票讓宣告帶 `provider_id`（新增 schema 走 V2+）。 |
+| 外部同名模型席位 | 外部 Worker Pool 只宣告模型名稱。同一 Project 有兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。使用者裁決記為已知限制，已開票：[外部 Worker Pool 宣告帶 provider_id](../requirements/outbound-sessions/tickets/01-worker-pool-provider-id.md)（todo，schema 走 V2）。 |
 | 直連未送出自動回報 | 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`，Group 換 Agent 需要執行端回報。 |
 | `TestManagerPools` 偶發失敗 | T16 測試 worker 兩次觀察到第二次領件回空池（`integration/manager_pools_test.go:63`）。PM 在含與不含 `-race`、單獨與整包的情況下重跑 6 次皆通過，無法重現，待追蹤。 |
 | GA12、GA13 測試時間 | 以 SQL 調整 API 核發 Key 的建立時間；Gateway 不提供跨元件時間注入入口。 |
