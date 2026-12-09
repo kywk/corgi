@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–10、12–16 已合併；11 整合中。
+整合分支 `feature/consumer-governance` 已建立；01–16 已合併；17 整合驗收中。
 
 ## 為什麼做
 
@@ -61,14 +61,14 @@
 | 05 | done | a728c7e | 遷移 051；舊 Key 可 PATCH 一次補登環境（使用者核准）；直接核發 prod 回 403，待 09 申請單流程 |
 | 06 | done | 4ac295f | 遷移 053；credential_suspended，共用暫停函式供 11–13 |
 | 07 | done | 4acc49b、b1d0d4e | 遷移 054；project_suspended、封存撤銷全部 Key |
-| 11 | in-progress | feature/consumer-governance-t11 | 遷移 057 |
+| 11 | done | 528bf25、a174493 | 遷移 057；POST /v1/admin/actors/{actor_id}/offboard，handover_overdue → handover_abandoned |
 | 12 | done | a64a4d9、bee6ac3 | 遷移 058；review.due／review.overdue，稽核匯出 action=key_review |
 | 13 | done | fb99060 | 遷移 059（獨立去重表）；排程預設關閉，先跑 `cmd/consumer-key-idle-report` dry-run，再以 `GATEWAY_KEY_LIFECYCLE_SWEEP=true` 啟用 |
 | 16 | done | aabc7cb | 遷移 056；429 rate_limited、key_concurrency_exhausted；部署須設定 `GATEWAY_INSTANCE_COUNT`；指標 {project}／{project,reason}（使用者核准） |
 | 09 | done | 8dcd7ff、53c9511 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
 | 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
-| 17 | ready-for-agent | — | 待 02–16 完成 |
+| 17 | in-progress | feature/consumer-governance-t17 | 整合驗收；需查明 GA13 雙實例 outbox 偶發多一筆事件 |
 
 ## 風險與注意事項
 
@@ -80,6 +80,7 @@
 | 退回 G2 時，舊版不認得暫停狀態，暫停中的 Key 會恢復可用。 | 退回前列出暫停中的 Key，必要時改為撤銷。 |
 | 輪替歷史無法可靠回推譜系。 | 02 確認稽核只有新 Key ID，既有 Key 各自視為獨立譜系。 |
 | EA5 成本帳本、ManagedMCPTool 在高負載（多個全套並行）下偶發逾時／stale_lease；低負載與 develop 基準連跑皆通過。 | 視為既有時序敏感測試；17 整合驗收以單一全套、低並行執行。 |
+| GA13 雙實例案例偶發「outbox 多一筆事件」（11、12 合併後出現，race 模式約 1/3）。 | 17 查明為產品重複發送或測試計數問題；若為產品缺陷，回報後另行修正。 |
 | PW09 演練測試在全套執行時偶發失敗。 | 02 查證為 045 前即存在的時序競態（背景掃描在兩次快照間撤銷任務），非本計畫造成；17 整合驗收時留意。 |
 | 介面文件中的程式入口與現行行為只做過抽查。 | 01 凍結契約時逐項核對，差異記入驗收紀錄。 |
 
