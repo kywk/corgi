@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -29,7 +30,7 @@ type liveGateway struct {
 	url     string
 	binary  string
 	results string
-	key     string
+	db      *sql.DB
 	admin   string
 
 	mu     sync.Mutex
@@ -37,20 +38,24 @@ type liveGateway struct {
 	refuse map[string]int // last path segment -> status
 }
 
+const (
+	liveWorkspace = "qa"
+	liveProject   = "notes"
+)
+
 func newLiveGateway(t *testing.T) *liveGateway {
 	t.Helper()
 	dsn := testdb.New(t)
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
 
-	g := &liveGateway{t: t, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
+	g := &liveGateway{t: t, db: db, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
 	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
 		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
-		Identity: func(r *http.Request) (gateway.Identity, error) {
-			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {
-				return gateway.Identity{WorkspaceID: "qa", ProjectID: "qa", UserID: "alice"}, nil
-			}
-			return gateway.Identity{}, nil
-		},
 	}, gateway.AdminConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -85,16 +90,12 @@ func newLiveGateway(t *testing.T) *liveGateway {
 		t.Fatalf("build worker-mcp: %s", out)
 	}
 
-	policy := map[string]any{"workspace_ids": []string{"qa"}, "capabilities": []string{"notes.summarize"},
+	policy := map[string]any{"capabilities": []string{"notes.summarize"},
 		"resource_pools": []string{"local"}, "model_ids": []string{"m"}, "max_concurrency": 10, "model_request_budget": 20}
-	g.api(201, "POST", "/v1/admin/workspaces", g.admin, map[string]any{"id": "qa", "name": "qa"})
-	g.api(201, "POST", "/v1/admin/workspaces/qa/projects", g.admin, map[string]any{
-		"id": "qa", "name": "qa", "background": "", "limits": policy, "policy": policy,
+	g.api(201, "POST", "/v1/admin/workspaces", g.admin, map[string]any{"id": liveWorkspace, "name": liveWorkspace})
+	g.api(201, "POST", "/v1/admin/workspaces/"+liveWorkspace+"/projects", g.admin, map[string]any{
+		"id": liveProject, "name": liveProject, "limits": policy, "policy": policy,
 	})
-	g.api(201, "POST", "/v1/admin/company-agents", g.admin, map[string]any{"id": "summary", "name": "summary", "enabled": true,
-		"capability": "notes.summarize", "model_id": "", "model_route": "external", "model_requests": 0, "tools": []string{},
-		"harness": "", "skills": []string{}, "pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""}})
-	g.api(200, "PUT", "/v1/admin/projects/qa/workspaces/qa/agents/summary", g.admin, map[string]any{"allow_project_customization": false})
 	return g
 }
 
@@ -102,15 +103,8 @@ func (g *liveGateway) api(want int, method, path, token string, body any) map[st
 	g.t.Helper()
 	data, _ := json.Marshal(body)
 	req, _ := http.NewRequest(method, g.url+path, bytes.NewReader(data))
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	} else {
-		req.Header.Set("X-Test-Host-Session", "verified-project-session")
-	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	if token != g.admin {
-		req.Header.Set("X-Gateway-User-ID", "alice")
-	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		g.t.Fatal(err)
@@ -132,15 +126,72 @@ func (g *liveGateway) count(key string) int {
 
 func (g *liveGateway) submit(key string) string {
 	g.t.Helper()
-	id, _ := g.api(202, "POST", "/v1/tasks", g.key, map[string]any{"workspace_id": "qa", "agent_id": "summary",
-		"input": map[string]string{"note_id": "welcome"}, "idempotency_key": key})["task_id"].(string)
+	return g.submitTo("summary", key, nil)
+}
+
+// Seed queued work at the scheduler boundary. These tests drive the real
+// node API independently of the consumer submission and publication fixtures.
+func (g *liveGateway) submitTo(agent, key string, models []string) string {
+	g.t.Helper()
+	id := "task-" + key
+	snapshot := map[string]any{"agent_id": agent, "agent_revision": 1,
+		"assignment_revision": 1, "capability": "notes.summarize", "model_route": "external"}
+	if len(models) != 0 {
+		snapshot["external_models"] = models
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	_, err = g.db.Exec(`WITH catalog AS (
+		INSERT INTO gateway_company_agents (id, name, enabled, capability, model_id, model_route,
+			model_requests, tools, harness, skills, pricing_kind, price_amount_minor, price_currency)
+		VALUES ($6, $6, true, 'notes.summarize', '', 'external', 0, '{}', '', '{}', 'free', 0, '')
+		ON CONFLICT DO NOTHING
+	), assigned AS (
+		INSERT INTO gateway_project_agents (workspace_id, project_id, agent_id, allow_project_customization)
+		VALUES ($2, $3, $6, false)
+		ON CONFLICT DO NOTHING
+	), task AS (
+		INSERT INTO gateway_tasks (id, workspace_id, project_id, user_id, capability, tools,
+			model_id, model_requests, input, background, policy_version, status, idempotency_key,
+			request_hash, created_at, updated_at, agent_id, agent_snapshot)
+		VALUES ($1, $2, $3, 'alice', 'notes.summarize', '{}', '', 0, $4, '', 1, 'queued', $1,
+			$5, now(), now(), $6, $7::jsonb)
+		RETURNING workspace_id, project_id
+	)
+	SELECT pg_notify('corgi_session', json_build_object('k', 'node', 'i', n.node_id, 'r', 'work')::text)
+	FROM task JOIN gateway_node_projects n USING (workspace_id, project_id)`,
+		id, liveWorkspace, liveProject, []byte(`{"note_id":"welcome"}`), []byte(id), agent, string(raw))
+	if err != nil {
+		g.t.Fatal(err)
+	}
 	return id
 }
 
 func (g *liveGateway) taskStatus(id string) string {
 	g.t.Helper()
-	status, _ := g.api(200, "GET", "/v1/tasks/"+id, g.key, nil)["status"].(string)
+	var status string
+	if err := g.db.QueryRow("SELECT status FROM gateway_tasks WHERE id=$1", id).Scan(&status); err != nil {
+		g.t.Fatal(err)
+	}
 	return status
+}
+
+func (g *liveGateway) cancelTask(id string) {
+	g.t.Helper()
+	result, err := g.db.Exec(`WITH stopped AS (
+		UPDATE gateway_tasks t SET status='cancelling', reason_code='cancelled', updated_at=now()
+		FROM gateway_attempts a WHERE t.id=$1 AND t.attempt_id=a.id AND t.status='running'
+		RETURNING a.node_id
+	)
+	SELECT pg_notify('corgi_session', json_build_object('k', 'node', 'i', node_id, 'r', 'lease')::text) FROM stopped`, id)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n != 1 {
+		g.t.Fatalf("expected one running attempt to cancel, affected %d (%v)", n, err)
+	}
 }
 
 // node issues an external worker node and returns its process configuration.
@@ -148,10 +199,10 @@ func (g *liveGateway) node(id string) (token string, cfg map[string]any) {
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "worker",
 		"mode": "self_managed", "model_route": "external", "capacity": 1, "pool_id": "local",
-		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa"}}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "worker", "model_route": "external",
 		"capacity": 1, "capabilities": []string{"notes.summarize"},
-		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa", "result_url": g.results}}}
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}}}
 }
 
 type liveWorker struct {
@@ -295,7 +346,7 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 			t.Fatalf("session did not hold the lease alone: heartbeats %d, streams %d, polls %d",
 				g.count("POST heartbeat"), g.count("GET stream"), g.count("POST poll"))
 		}
-		g.api(200, "POST", "/v1/tasks/"+task+"/cancel", g.key, map[string]any{})
+		g.cancelTask(task)
 		started := time.Now()
 		eventuallyLive(t, "the pushed cancellation", func() bool { return w.journalHas(`"cancelled"`) })
 		t.Logf("cancellation reached the worker after %s", time.Since(started).Round(time.Millisecond))
@@ -323,13 +374,11 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 	t.Run("superseded", func(t *testing.T) {
 		g.t = t
 		token, cfg := g.node("twin-node")
+		streams := g.count("GET stream")
 		first := g.start(token, cfg)
 		first.call(checkInName, `{}`).wantValue(t, "status", "ready")
-		streams := g.count("GET stream")
-		eventuallyLive(t, "the first stream", func() bool { return g.count("GET stream") > streams })
 		second := g.start(token, cfg)
 		second.call(checkInName, `{}`).wantValue(t, "status", "ready")
-		time.Sleep(2 * time.Second)
 		g.submit("twin")
 		// The superseded process stops claiming and ends instead of staying half alive.
 		exited := make(chan error, 1)
@@ -343,9 +392,9 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("superseded process kept running")
 		}
-		second.call(claimName, `{}`).wantValue(t, "status", "assigned")
 		if g.count("GET stream") != streams+2 {
 			t.Fatalf("superseded process reconnected: %d streams", g.count("GET stream")-streams)
 		}
+		second.call(claimName, `{}`).wantValue(t, "status", "assigned")
 	})
 }

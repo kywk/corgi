@@ -44,7 +44,6 @@ func (f fault) retryable() bool {
 
 type assignment struct {
 	runtime.Assignment
-	deliveredResources *deliveredManifest
 	// Where the Gateway placed a Manager-mode claim (empty without worker_pool).
 	workerPool string
 	workerSlot int
@@ -58,17 +57,6 @@ type wirePool struct {
 	Capacity int    `json:"capacity"`
 }
 
-// The Gateway also supplies an unsigned display name for some entries.
-type deliveredManifest struct {
-	agentresources.Manifest
-	Entries []deliveredEntry `json:"entries"`
-}
-
-type deliveredEntry struct {
-	agentresources.Entry
-	Name string `json:"name,omitempty"`
-}
-
 type nodeBeat struct {
 	Agent struct {
 		NodeID                    string                       `json:"node_id"`
@@ -77,11 +65,8 @@ type nodeBeat struct {
 		ModelRoute                string                       `json:"model_route"`
 		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 	} `json:"agent"`
-	Assignments      []assignment `json:"assignments"`
-	Interval         int64        `json:"heartbeat_interval_seconds"`
-	resourceProtocol bool
-	policyProtocol   bool
-	fromSession      bool
+	Assignments []assignment `json:"assignments"`
+	Interval    int64        `json:"heartbeat_interval_seconds"`
 }
 
 type gatewayClient struct {
@@ -96,24 +81,18 @@ func newGatewayClient(cfg config) gatewayClient {
 }
 
 func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []wirePool, resources *agentresources.Capabilities) (nodeBeat, fault) {
-	return g.beat(ctx, "/register", struct {
+	var beat nodeBeat
+	status, _, code := g.request(ctx, "/register", struct {
 		Kind                      string                       `json:"kind"`
 		ModelRoute                string                       `json:"model_route"`
 		Capabilities              []string                     `json:"capabilities"`
 		Draining                  bool                         `json:"draining"`
 		WorkerPools               []wirePool                   `json:"worker_pools,omitempty"`
 		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
-	}{kind, "external", capabilities, true, pools, resources})
-}
-
-func (g gatewayClient) beat(ctx context.Context, path string, payload any) (nodeBeat, fault) {
-	var beat nodeBeat
-	status, headers, code := g.request(ctx, path, payload, &beat)
+	}{kind, "external", capabilities, true, pools, resources}, &beat)
 	if status == http.StatusNoContent {
 		code = gatewayUnavailable
 	}
-	beat.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
-	beat.policyProtocol = headers.Get(agentresources.PolicyProtocolHeader) == "2" && beat.resourceProtocol
 	return beat, code
 }
 
@@ -161,18 +140,14 @@ func (g gatewayClient) claim(ctx context.Context, requestID, pool string, slot i
 	if !isObject(response.Assignment) || json.Unmarshal(response.Assignment, &a) != nil {
 		return nil, gatewayUnavailable
 	}
-	var extra struct {
-		AgentResources *deliveredManifest `json:"agent_resources"`
-		WorkerPool     string             `json:"worker_pool"`
-		WorkerSlot     int                `json:"worker_slot"`
+	var seat struct {
+		WorkerPool string `json:"worker_pool"`
+		WorkerSlot int    `json:"worker_slot"`
 	}
-	if json.Unmarshal(response.Assignment, &extra) != nil {
+	if json.Unmarshal(response.Assignment, &seat) != nil {
 		return nil, gatewayUnavailable
 	}
-	if a.AgentResources != nil {
-		a.deliveredResources = extra.AgentResources
-	}
-	a.workerPool, a.workerSlot = extra.WorkerPool, extra.WorkerSlot
+	a.workerPool, a.workerSlot = seat.WorkerPool, seat.WorkerSlot
 	return &a, ""
 }
 
@@ -297,7 +272,7 @@ func (g gatewayClient) request(ctx context.Context, path string, payload, result
 	limit := maxHTTPBody
 	switch path {
 	case "/register", "/claim":
-		// Keep the legacy assignment budget plus room for the JSON-encoded
+		// Allow room for both the assignment and its JSON-encoded
 		// manifest, including escapes and ordered tool identifiers.
 		limit += 3 << 20
 	}

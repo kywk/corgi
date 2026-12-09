@@ -20,7 +20,7 @@ launchd／systemd 範本在 `plugins/worker/templates/`，設定範例為 `asset
 
 ## 單件模式
 
-首次設定以本 Skill 目錄為基準。macOS／Linux 需有 Go 1.23 以上、sh 與 tar。複製 `assets/node.example.json` 到部署目錄，依已核發的 external 節點填 Gateway、節點 ID、Project、工具、回呼端點及獨立可寫的 state_dir。由部署者注入 GATEWAY_NODE_TOKEN 和設定檔 token_env 指定的密鑰。單獨安裝 Skill 時，在宿主的 stdio MCP 設定使用 `/bin/sh`，參數依序為本 Skill 的 `scripts/worker.sh` 絕對路徑、`-config`、節點 JSON 絕對路徑。以外掛安裝時設定 CORGI_WORKER_CONFIG 為節點 JSON 絕對路徑即可。啟動器從隨附原始碼離線建置轉接器。
+首次設定以本 Skill 目錄為基準。macOS／Linux 需有 Go 1.23 以上、sh 與 tar。複製 `assets/node.example.json` 到部署目錄，依已核發的 external 節點填 Gateway、節點 ID、工具、回呼端點及獨立可寫的 state_dir。`projects` 只填一筆，包含節點獲授權的 `workspace_id` 與 `project_id`。由部署者注入 GATEWAY_NODE_TOKEN 和設定檔 token_env 指定的密鑰。單獨安裝 Skill 時，在宿主的 stdio MCP 設定使用 `/bin/sh`，參數依序為本 Skill 的 `scripts/worker.sh` 絕對路徑、`-config`、節點 JSON 絕對路徑。以外掛安裝時設定 CORGI_WORKER_CONFIG 為節點 JSON 絕對路徑即可。啟動器從隨附原始碼離線建置轉接器。
 
 1. 呼叫 `corgi_worker_check_in`。依「載入 Agent 資源」送出宿主支援的能力。收到 `ready` 且 `contract_version` 為 `1` 後，以 `{}` 呼叫 `corgi_worker_claim` 一次。收到 `empty` 就回報無件並結束。
 2. 有 `assignment.agent_resources` 時，依「載入 Agent 資源」完成回報再執行任務。依本次 assignment 使用已配置的資源。缺少必要 Skill 時回報執行失敗。
@@ -32,33 +32,26 @@ launchd／systemd 範本在 `plugins/worker/templates/`，設定範例為 `asset
 
 ## 載入 Agent 資源
 
-在 `corgi_worker_check_in` 宣告可處理的正文容量。上限為 131,072 個解碼後的 UTF-8 位元組。`ready` 有 `agent_resource_capabilities` 時，以回傳的能力為準。重送報到沿用原參數，改參數須開始新工作階段。
+宿主已配置分層載入時，在 `corgi_worker_check_in` 宣告 v2 與可處理的正文容量。上限為 131,072 個解碼後的 UTF-8 位元組。`ready` 有 `agent_resource_capabilities` 時，以回傳的能力為準。重送報到沿用原參數，改參數須開始新工作階段。
 
 ```json
-{"agent_resource_capabilities":{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072}}
+{"agent_resource_capabilities":{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"runtime_capabilities":["layered_load"]}}
 ```
 
 宿主能存取部署者核准的本機套件，並已配置相應的載入方式時，在能力宣告中加入適用的 `package_hosts`，例如 `["codex"]`。
 
-只有部署者已設定宿主的分層載入方式時，才宣告 v2。宿主能以 `corgi_worker_finish` 送交候選結果時，可以一併宣告 `gateway_verified_finish`。
+宿主能以 `corgi_worker_finish` 送交候選結果時，可以一併宣告 `gateway_verified_finish`。
 
-```json
-{"agent_resource_capabilities":{"manifest_versions":[1,2],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"runtime_capabilities":["layered_load","gateway_verified_finish"]}}
-```
+轉接器核對大小及摘要後才交付 manifest。領件成功時，優先從 `structuredContent` 讀取 assignment。宿主只提供文字結果時，解析該結果的 JSON。依 `instruction_layers` 和各層的 `entries` 順序載入各筆 `text_body` 一次。把 `platform_required` 及其來源放入宿主的獨立優先指令區，把整個 `standard` 層放入較低權限的 Project context。若宿主無法依序安裝兩層，回報 `load_failed`。
 
-轉接器核對大小及摘要後才交付 manifest。領件成功時，優先從 `structuredContent` 讀取 assignment。宿主只提供文字結果時，解析該結果的 JSON。依 `manifest_version` 載入各筆 `text_body` 一次。
-
-- v1 依 `entries` 順序與每筆 `trust` 載入平台及 Project 指示。
-- v2 依 `instruction_layers` 和各層的 `entries` 順序載入。把 `platform_required` 及其來源放入宿主的獨立優先指令區，把整個 `standard` 層放入較低權限的 Project context。若宿主無法依序安裝兩層，回報 `load_failed`。
-
-任務輸入、`background` 及舊 `skills` ID 都留在任務上下文。執行時依 assignment 提供的工具清單及已核准的宿主綁定。
+任務輸入、`background` 及 `skills` ID 都留在任務上下文。執行時依 assignment 提供的工具清單及已核准的宿主綁定。
 
 有 `assignment.package_entrypoints` 時，依 `ref`、`host_type` 及 `package_sha256` 與 manifest 中的套件逐筆配對。以宿主核准的載入方式開啟 `entrypoint_path`。這是部署者預先安裝、由轉接器驗證的本機絕對路徑。安裝與執行由宿主流程管理。缺少相符入口、路徑無法存取或載入失敗時，依下方流程回報失敗。
 
-資源載入後呼叫 `corgi_worker_resources_loaded`，使用原 `attempt_id`、自行產生並保留的 `event_id`，以及 `assignment.agent_resources.manifest_sha256`。v2 另附同一 manifest 的 `policy_snapshot_digest`。等收到 `loaded` 收據再執行任務及呼叫領域工具。收據同時回傳上述欄位及 `reported_at`。
+資源載入後呼叫 `corgi_worker_resources_loaded`，附上原 `attempt_id`、自行產生並保留的 `event_id`，以及 `assignment.agent_resources` 的 `manifest_sha256` 和 `policy_snapshot_digest`。等收到 `loaded` 收據再執行任務及呼叫領域工具。收據同時回傳上述欄位及 `reported_at`。
 
 ```json
-{"attempt_id":"attempt-1","event_id":"loaded-1","manifest_sha256":"<manifest_sha256>","status":"loaded"}
+{"attempt_id":"attempt-1","event_id":"loaded-1","manifest_sha256":"<manifest_sha256>","policy_snapshot_digest":"<policy_snapshot_digest>","status":"loaded"}
 ```
 
 載入失敗時送 `status` 為 `failed`，並附 `error_code`。使用適用的 `digest_mismatch`、`asset_unavailable`、`unsupported_format`、`package_not_ready` 或 `load_failed`。停止工作後，再使用 `corgi_worker_finish` 回報 `failed`。若租約已取消，依原取消流程回收。

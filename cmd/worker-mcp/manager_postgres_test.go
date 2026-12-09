@@ -105,30 +105,10 @@ func (g *liveGateway) managerNode(id string, capacity int, pools []map[string]an
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "manager",
 		"mode": "self_managed", "model_route": "external", "capacity": capacity, "pool_id": "local",
-		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa"}}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "manager", "model_route": "external",
 		"capacity": capacity, "capabilities": []string{"notes.summarize"}, "worker_pools": pools,
-		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa", "result_url": g.results}}}
-}
-
-func (g *liveGateway) agent(id string, models []string) {
-	g.t.Helper()
-	g.api(201, "POST", "/v1/admin/company-agents", g.admin, map[string]any{"id": id, "name": id, "enabled": true,
-		"capability": "notes.summarize", "model_id": "", "model_route": "external", "model_requests": 0, "tools": []string{},
-		"harness": "", "skills": []string{}, "external_models": models,
-		"pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""}})
-	g.api(200, "PUT", "/v1/admin/projects/qa/workspaces/qa/agents/"+id, g.admin, map[string]any{"allow_project_customization": false})
-}
-
-func (g *liveGateway) submitTo(agent, key string) string {
-	g.t.Helper()
-	id, _ := g.api(202, "POST", "/v1/tasks", g.key, map[string]any{"workspace_id": "qa", "agent_id": agent,
-		"input": map[string]string{"note_id": "welcome"}, "idempotency_key": key})["task_id"].(string)
-	return id
-}
-
-func (g *liveGateway) cancelTask(id string) {
-	g.api(200, "POST", "/v1/tasks/"+id+"/cancel", g.key, map[string]any{})
+		"projects": []map[string]any{{"workspace_id": liveWorkspace, "project_id": liveProject, "result_url": g.results}}}
 }
 
 func hostPool(id, model, hostType string, capacity int, mode, dir string, runtimeSeconds, grace int) map[string]any {
@@ -213,36 +193,19 @@ func eventuallyFor(t *testing.T, limit time.Duration, what string, ok func() boo
 
 func (g *liveGateway) taskSeat(id string) string {
 	g.t.Helper()
-	task := g.api(200, "GET", "/v1/admin/tasks/"+id, g.admin, nil)
-	var found []string
-	var walk func(v any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for _, key := range []string{"worker_pool", "worker_slot", "worker_model"} {
-				if value, ok := x[key]; ok && value != nil {
-					found = append(found, fmt.Sprintf("%s=%v", key, value))
-				}
-			}
-			for _, child := range x {
-				walk(child)
-			}
-		case []any:
-			for _, child := range x {
-				walk(child)
-			}
-		}
+	var pool, model string
+	var slot int
+	if err := g.db.QueryRow(`SELECT worker_pool, worker_slot, worker_model FROM gateway_attempts
+		WHERE task_id=$1 ORDER BY lease_version DESC LIMIT 1`, id).Scan(&pool, &slot, &model); err != nil {
+		g.t.Fatal(err)
 	}
-	walk(task)
-	return strings.Join(found, " ")
+	return fmt.Sprintf("worker_pool=%s worker_slot=%d worker_model=%s", pool, slot, model)
 }
 
 // SA8: claude 3 + codex 2 seats; six tasks of any model run 5 and queue 1;
 // a finished seat takes the queued one; codex-only tasks never reach claude seats.
 func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	g := newLiveGateway(t)
-	g.agent("any-model", nil)
-	g.agent("codex-only", []string{"m-codex"})
 	dir := shortDir(t)
 	token, cfg := g.managerNode("mgr", 5, []map[string]any{
 		hostPool("claude", "m-claude", "claude_code", 3, "gate", dir, 300, 5),
@@ -251,7 +214,7 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 
 	var tasks []string
 	for i := 0; i < 6; i++ {
-		tasks = append(tasks, g.submitTo("any-model", fmt.Sprintf("any-%d", i)))
+		tasks = append(tasks, g.submitTo("any-model", fmt.Sprintf("any-%d", i), nil))
 	}
 	eventuallyFor(t, 30*time.Second, "five seats running", func() bool { return len(m.started()) == 5 })
 	time.Sleep(3 * time.Second) // the sixth must not start anywhere
@@ -283,7 +246,7 @@ func TestLiveManagerSeatsAndModelRouting(t *testing.T) {
 	before := len(m.started())
 	var codex []string
 	for i := 0; i < 3; i++ {
-		codex = append(codex, g.submitTo("codex-only", fmt.Sprintf("codex-%d", i)))
+		codex = append(codex, g.submitTo("codex-only", fmt.Sprintf("codex-%d", i), []string{"m-codex"}))
 	}
 	eventuallyFor(t, 30*time.Second, "codex seats running", func() bool { return len(m.started()) == before+2 })
 	time.Sleep(3 * time.Second)

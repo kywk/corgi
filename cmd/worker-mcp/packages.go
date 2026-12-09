@@ -55,7 +55,7 @@ func (cfg config) validPackageInstallations() bool {
 	seen := make(map[projectRef]bool, len(cfg.PackageInstallations))
 	for _, p := range cfg.PackageInstallations {
 		key := projectRef{p.ProjectID, p.Ref}
-		if !cfg.hasProjectID(p.ProjectID) || !validPackageRef(p.Ref) ||
+		if p.ProjectID != cfg.Projects[0].ProjectID || !validPackageRef(p.Ref) ||
 			!identifier.MatchString(p.HostType) || !sha256Digest.MatchString(p.PackageSHA256) ||
 			!filepath.IsAbs(p.InstallDir) || strings.ContainsRune(p.InstallDir, 0) || seen[key] {
 			return false

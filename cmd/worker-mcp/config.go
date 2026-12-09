@@ -47,7 +47,6 @@ type config struct {
 	nodeToken   string
 	gatewayHTTP *http.Client
 	domainHTTP  *http.Client
-	projects    map[runtime.ProjectKey]projectConfig
 	staticTools map[string]toolSpec
 }
 
@@ -126,19 +125,12 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 		}
 		cfg.staticTools[tool.ID] = toolSpec{tool.ID, tool.Description, tool.Parameters}
 	}
-	cfg.projects = make(map[runtime.ProjectKey]projectConfig, len(cfg.Projects))
-	for i, project := range cfg.Projects {
-		project.callbackToken = getenv(project.TokenEnv)
-		if !identifier.MatchString(project.WorkspaceID) || !identifier.MatchString(project.ProjectID) ||
-			!endpointOK(project.ResultURL, true) || project.TokenEnv != "" && !validToken(project.callbackToken) ||
-			!project.prepareTools(cfg.staticTools, getenv) {
-			return false
-		}
-		if _, dup := cfg.projects[project.ProjectKey]; dup {
-			return false
-		}
-		cfg.Projects[i] = project
-		cfg.projects[project.ProjectKey] = project
+	project := &cfg.Projects[0]
+	project.callbackToken = getenv(project.TokenEnv)
+	if !identifier.MatchString(project.WorkspaceID) || !identifier.MatchString(project.ProjectID) ||
+		!endpointOK(project.ResultURL, true) || project.TokenEnv != "" && !validToken(project.callbackToken) ||
+		!project.prepareTools(cfg.staticTools, getenv) {
+		return false
 	}
 	cfg.gatewayHTTP = httpClient(5 * time.Second)
 	if cfg.GatewayCA != "" {
@@ -178,8 +170,7 @@ const (
 	defaultStopGrace  = 30
 )
 
-// preparePools validates the host groups. They are optional for the legacy
-// stdio mode and required by serve. Worker mode is one group of one slot.
+// preparePools validates the host groups for serve. Worker mode has one slot.
 func (cfg *config) preparePools() bool {
 	if len(cfg.WorkerPools) == 0 {
 		return true
@@ -294,25 +285,17 @@ func (cfg config) resultClient(endpoint string) *http.Client {
 }
 
 func (cfg config) project(workspaceID, projectID string) (projectConfig, bool) {
-	p, ok := cfg.projects[runtime.ProjectKey{WorkspaceID: workspaceID, ProjectID: projectID}]
-	return p, ok
-}
-
-func (cfg config) hasProjectID(projectID string) bool {
-	for _, p := range cfg.Projects {
-		if p.ProjectID == projectID {
-			return true
-		}
+	p := cfg.Projects[0]
+	if p.WorkspaceID != workspaceID || p.ProjectID != projectID {
+		return projectConfig{}, false
 	}
-	return false
+	return p, true
 }
 
 func (cfg config) journalScope() string {
-	for _, project := range cfg.Projects {
-		// Bind in-flight result writes to their original deployment, without storing credentials.
-		return digest([]byte(strings.Join([]string{cfg.GatewayURL, cfg.NodeID, project.WorkspaceID, project.ProjectID, project.ResultURL}, "\x00")))
-	}
-	return ""
+	project := cfg.Projects[0]
+	// Bind in-flight result writes to their original deployment, without storing credentials.
+	return digest([]byte(strings.Join([]string{cfg.GatewayURL, cfg.NodeID, project.WorkspaceID, project.ProjectID, project.ResultURL}, "\x00")))
 }
 
 func endpointOK(raw string, allowQuery bool) bool {

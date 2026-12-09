@@ -26,10 +26,11 @@ type sessionGateway struct {
 	upgradeStatus int  // refuse the WebSocket upgrade with this status
 	expireNext    bool // answer the next long poll with session_expired
 	empty         bool // push snapshots that omit the assignment
-	dropAck       bool // swallow heartbeat acks on WebSocket to test sync timeout
+	wrongAck      bool // reply with a different seq to test sync timeout
 	hangPoll      bool // hold the next long poll until context cancellation
 	closeCode     int  // close the stream with this application code
 	opens, closes int
+	streams       int
 	frames, polls int
 	leased        int     // heartbeats that carried the lease
 	seqs          []int64 // seq numbers observed on WebSocket heartbeats
@@ -75,9 +76,9 @@ func (g *sessionGateway) state(beat sessionBeat, ack *int64, transport, wake str
 	defer g.f.mu.Unlock()
 	if wake == "heartbeat" {
 		g.f.draining = beat.Draining
-	}
-	if len(beat.Leases) > 0 && g.f.assigned && g.f.cancelReason == "" {
-		g.f.expiry = time.Now().UTC().Add(g.f.leaseTTL())
+		if len(beat.Leases) > 0 && g.f.assigned && g.f.cancelReason == "" {
+			g.f.expiry = time.Now().UTC().Add(g.f.leaseTTL())
+		}
 	}
 	state := g.f.beat()
 	if transport == "websocket" {
@@ -181,13 +182,16 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
+	g.change(func() { g.streams++ })
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 	beats := make(chan wireWSBeat)
 	go func() {
 		defer close(beats)
 		var lastSeq int64
 		for {
 			var beat wireWSBeat
-			if wsjson.Read(r.Context(), conn, &beat) != nil {
+			if wsjson.Read(ctx, conn, &beat) != nil {
 				return
 			}
 			if beat.Type != "heartbeat" || beat.Seq <= lastSeq {
@@ -195,7 +199,11 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			lastSeq = beat.Seq
-			beats <- beat
+			select {
+			case beats <- beat:
+			case <-ctx.Done():
+				return
+			}
 		}
 	}()
 	var last sessionBeat
@@ -223,16 +231,14 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 		case <-push.C:
 		}
 		g.mu.Lock()
-		code, empty, dropAck := g.closeCode, g.empty, g.dropAck
+		code, empty, wrongAck := g.closeCode, g.empty, g.wrongAck
 		g.mu.Unlock()
 		if code != 0 {
 			_ = conn.Close(websocket.StatusCode(code), "")
-			for range beats {
-			}
 			return
 		}
-		if ack != nil && dropAck {
-			continue
+		if ack != nil && wrongAck {
+			*ack += 1000
 		}
 		state := g.state(last, ack, "websocket", wake)
 		if ack == nil && empty {
@@ -276,7 +282,7 @@ func TestSessionWebSocketCarriesLeaseAndPushesCancellation(t *testing.T) {
 	g.change(func() { g.empty = false })
 
 	f.change(func() { f.cancelReason = "policy_revoked" })
-	g.wait(t, "the pushed cancellation", func() bool { return stopReason(c) == "policy_revoked" })
+	eventuallyLive(t, "the pushed cancellation", func() bool { return stopReason(c) == "policy_revoked" })
 	c.call(finishName, finishCancel).wantValue(t, "status", "cancelled")
 	g.wait(t, "the session to close", func() bool { return g.closes == 1 })
 	g.change(func() {
@@ -297,7 +303,7 @@ func TestSessionFallsBackToLongPollAndReopensExpiredSession(t *testing.T) {
 	g.change(func() { g.expireNext = true })
 	g.wait(t, "a reopened session", func() bool { return g.opens == 2 })
 	f.change(func() { f.cancelReason = "cancelled" })
-	g.wait(t, "the cancellation", func() bool { return stopReason(c) == "cancelled" })
+	eventuallyLive(t, "the cancellation", func() bool { return stopReason(c) == "cancelled" })
 	g.change(func() {
 		if g.frames != 0 {
 			t.Error("used a WebSocket after the upgrade was refused")
@@ -313,12 +319,11 @@ func TestSyncHeartbeatTimeoutTriggersReconnect(t *testing.T) {
 	c.checkInAndClaim()
 	g.wait(t, "initial stream frames", func() bool { return g.frames > 0 })
 
-	// Drop acks for heartbeat frames so status sync times out and triggers reconnect.
-	g.change(func() { g.dropAck = true })
-	beforeFrames := g.frames
+	// A push and an ack for a different seq cannot complete a synchronous request.
+	g.change(func() { g.wrongAck = true })
 	c.call(statusName, statusArgs).wantCode(t, gatewayUnavailable)
-	g.change(func() { g.dropAck = false })
-	g.wait(t, "reconnect and new heartbeat seq after timeout", func() bool { return g.frames > beforeFrames })
+	g.change(func() { g.wrongAck = false })
+	g.wait(t, "the same session to reconnect after timeout", func() bool { return g.opens == 1 && g.streams == 2 })
 	c.call(statusName, statusArgs).wantValue(t, "status", "running")
 }
 
@@ -344,6 +349,39 @@ func TestSyncHeartbeatOverLongPollPreemptsIdlePoll(t *testing.T) {
 			t.Fatalf("opens = %d, want 1 (must reuse existing session)", g.opens)
 		}
 	})
+}
+
+func TestSyncPollPublishesOtherSeatsRenewal(t *testing.T) {
+	expires := time.Now().UTC().Add(3 * time.Second)
+	f := &fixture{t: t, assigned: true, expiry: expires}
+	g, cfg := newSessionGateway(t, f)
+	g.upgradeStatus, g.hangPoll = http.StatusForbidden, true
+	gateway := newGatewayClient(cfg)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if _, code := gateway.register(ctx, cfg.Kind, cfg.Capabilities, nil, nil); code != "" {
+		cancel()
+		t.Fatalf("register: %s", code)
+	}
+	link := newSessionLink(gateway, sessionTuning{}, time.Second, func() (sessionBeat, bool) {
+		return sessionBeat{Leases: []runtime.Lease{{AttemptID: wantAssignment, LeaseVersion: 41}}}, true
+	})
+	go link.run(ctx)
+	defer func() {
+		cancel()
+		<-link.done
+	}()
+	if _, code := link.sync(ctx); code != "" {
+		t.Fatalf("sync poll: %s", code)
+	}
+	select {
+	case state := <-link.states:
+		if len(state.Assignments) != 1 || state.Assignments[0].AttemptID != wantAssignment ||
+			!state.Assignments[0].ExpiresAt.After(expires) {
+			t.Fatal("shared session did not publish the renewed lease")
+		}
+	case <-ctx.Done():
+		t.Fatal("shared session did not publish the sync snapshot")
+	}
 }
 
 func TestConfigRejectsOldProjectsMapAndValidatesPluginExamples(t *testing.T) {
@@ -428,11 +466,11 @@ func TestSupersededSessionStopsClaimingWithoutReopening(t *testing.T) {
 	c.call(checkInName, `{}`).wantValue(t, "status", "ready")
 	g.wait(t, "the stream", func() bool { return g.frames > 0 })
 	g.change(func() { g.closeCode = 4009 })
-	g.wait(t, "the bridge to stand down", func() bool {
-		c.bridge.mu.Lock()
-		defer c.bridge.mu.Unlock()
-		return c.bridge.superseded
-	})
+	select {
+	case <-c.bridge.lostSignal:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the bridge did not stand down")
+	}
 	c.call(claimName, `{}`).wantCode(t, invalidState)
 	c.call(checkInName, `{}`).wantCode(t, invalidState)
 	time.Sleep(100 * time.Millisecond)
@@ -479,7 +517,7 @@ func TestBackoffCapDependsOnHeldLease(t *testing.T) {
 			return sessionBeat{Leases: []runtime.Lease{{AttemptID: "a", LeaseVersion: 1}}}, true
 		}
 		return sessionBeat{}, true
-	}, nil)
+	})
 	link.failures = 10 // far past 2^n reaching either cap
 	for i := 0; i < 200; i++ {
 		held = true

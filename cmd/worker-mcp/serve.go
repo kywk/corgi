@@ -94,7 +94,6 @@ func runServe(ctx context.Context, cfg config, opt serveOptions) fault {
 			}
 			s.store, s.state = store, state
 			s.bridge = newBridge(ctx, cfg, store, state)
-			s.bridge.persistent, s.bridge.tuning = true, opt.tuning
 			s.bridge.pool, s.bridge.slot = pool.PoolID, i
 			slots = append(slots, s)
 		}
@@ -175,7 +174,7 @@ func (s *slot) run(ctx context.Context) fault {
 	for ctx.Err() == nil {
 		select {
 		case <-b.lostSignal:
-			return "session_superseded"
+			return b.sessionFailure
 		default:
 		}
 		result, code := b.claim(ctx)
@@ -231,7 +230,7 @@ func (s *slot) prepare(ctx context.Context) fault {
 // claimFault decides whether a failed claim is worth another try.
 func (s *slot) claimFault(ctx context.Context, b *bridge, code fault) fault {
 	b.mu.Lock()
-	failed, lost, leased := b.stateFailed, b.superseded, b.state.Lease != nil && !b.done()
+	failed, lost, leased := b.stateFailed, b.sessionFailure, b.state.Lease != nil && !b.done()
 	attempt := ""
 	if leased {
 		attempt = b.state.Lease.AttemptID
@@ -240,9 +239,9 @@ func (s *slot) claimFault(ctx context.Context, b *bridge, code fault) fault {
 	switch {
 	case failed:
 		return "state_unavailable"
-	case lost:
-		return "session_superseded"
-	case code == unauthenticated:
+	case lost != "":
+		return lost
+	case code == unauthenticated || code == sessionSuperseded:
 		return code
 	}
 	if leased {
@@ -275,7 +274,7 @@ const (
 	exitHostGone                    // the host ended without finishing
 	exitCancelled                   // the Gateway or the lease stopped the work
 	exitTimeout                     // max_runtime_seconds elapsed
-	exitSuperseded                  // another process holds the node
+	exitSessionLost                 // the Gateway terminated the session
 	exitShutdown                    // the daemon is stopping
 	exitHostFailure                 // the host could not be started
 )
@@ -312,12 +311,12 @@ func (s *slot) attempt(ctx context.Context, b *bridge, attemptID string) fault {
 	}
 	server.close()
 	switch kind {
-	case exitSuperseded:
+	case exitSessionLost:
 		b.mu.Lock()
 		b.state.Stopped = true
 		b.save()
 		b.mu.Unlock()
-		return "session_superseded"
+		return b.sessionFailure
 	case exitShutdown:
 		s.settleOnce(b, attemptID, false)
 		return ""
@@ -340,7 +339,7 @@ func (s *slot) watch(ctx context.Context, b *bridge, p *hostProcess, limit time.
 		case <-ctx.Done():
 			return exitShutdown
 		case <-b.lostSignal:
-			return exitSuperseded
+			return exitSessionLost
 		case <-p.exited:
 			if kind, ok := s.afterExit(b); ok {
 				return kind

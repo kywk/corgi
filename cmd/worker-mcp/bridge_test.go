@@ -552,41 +552,32 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 			Resources json.RawMessage `json:"agent_resource_capabilities"`
 		}
 		f.decode(r, &body)
-		if body.Kind != "worker" && body.Kind != "manager" || body.Route != "external" || !body.Draining || body.Resources != nil {
+		if body.Kind != "worker" && body.Kind != "manager" || body.Route != "external" || !body.Draining {
 			f.t.Errorf("invalid register request %+v", body)
 		}
 		if f.resources != nil {
 			f.resources.accepted = nil
 		}
-		f.draining = body.Draining
-		return f.beatResponse(), nil
-	case nodePath + "/sessions/sess-1/poll":
-		var body struct {
-			Draining    bool
-			Leases      []runtime.Lease
-			Resources   *agentresources.Capabilities `json:"agent_resource_capabilities"`
-			WaitSeconds int64                        `json:"wait_seconds"`
-		}
-		f.decode(r, &body)
 		if body.Resources != nil {
-			if f.resources == nil {
-				f.t.Error("sent a resource capability to a legacy Gateway")
+			var offer agentresources.Capabilities
+			if f.resources == nil || json.Unmarshal(body.Resources, &offer) != nil || !reflect.DeepEqual(offer.ManifestVersions, []int{2}) {
+				f.t.Error("invalid resource offer")
 				return backendError(400, invalidRequest), nil
 			}
 			f.resources.offers++
-			if len(body.Resources.PackageHosts) != 0 || len(body.Resources.ReadyPackages) != 0 {
-				if f.resources.attachmentBody == "" {
-					f.t.Error("advertised package support from a text-only bridge")
-				}
-				if f.resources.rejectPackages {
-					return backendError(400, invalidRequest), nil
-				}
-			}
-			f.resources.accepted = body.Resources
 			if f.resources.limit != 0 {
-				body.Resources.MaxResolvedTextBytes = min(body.Resources.MaxResolvedTextBytes, f.resources.limit)
+				offer.MaxResolvedTextBytes = min(offer.MaxResolvedTextBytes, f.resources.limit)
 			}
+			f.resources.accepted = &offer
 		}
+		f.draining = body.Draining
+		return response(200, f.beat()), nil
+	case nodePath + "/sessions/sess-1/poll":
+		var body struct {
+			sessionBeat
+			WaitSeconds int64 `json:"wait_seconds"`
+		}
+		f.decode(r, &body)
 		f.draining = body.Draining
 		if len(body.Leases) > 0 && f.assigned && f.cancelReason == "" {
 			if len(body.Leases) != 1 || body.Leases[0] != f.work().Lease {
@@ -596,13 +587,9 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 				f.expiry = time.Now().UTC().Add(f.leaseTTL())
 			}
 		}
-		resp := f.beatResponse()
-		var state map[string]any
-		_ = json.NewDecoder(resp.Body).Decode(&state)
+		state := f.beat()
 		state["session"] = map[string]any{"session_id": "sess-1", "epoch": 1, "transport": "long_poll", "wake_reason": "heartbeat"}
-		data, _ := json.Marshal(state)
-		resp.Body = io.NopCloser(bytes.NewReader(data))
-		return resp, nil
+		return response(200, state), nil
 	case nodePath + "/claim":
 		var body struct {
 			RequestID  string `json:"request_id"`
@@ -647,8 +634,8 @@ func (f *fixture) work() assignment {
 		ResumeInput: json.RawMessage(`"resume"`), PriorResultRef: "results/prior",
 	}}
 	if f.resources != nil {
-		a.AgentResources = f.resources.manifest
-		a.Harness, a.DomainInstructions, a.Skills = "platform legacy", "project legacy", []string{"notes.format"}
+		a.PolicyResources = f.resources.manifest
+		a.Skills = []string{"notes.format"}
 	}
 	return a
 }
@@ -684,14 +671,6 @@ func (f *fixture) beat() map[string]any {
 	}
 	return map[string]any{"agent": agent,
 		"assignments": assignments, "heartbeat_interval_seconds": 1, "lease_ttl_seconds": 10}
-}
-
-func (f *fixture) beatResponse() *http.Response {
-	resp := response(200, f.beat())
-	if f.resources != nil {
-		resp.Header.Set(agentresources.ProtocolHeader, "1")
-	}
-	return resp
 }
 
 func (f *fixture) claim(id string) (*http.Response, error) {

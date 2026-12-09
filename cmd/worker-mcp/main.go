@@ -58,8 +58,7 @@ func run(ctx context.Context, path string) fault {
 	return runStdio(ctx, cfg, os.Stdin, os.Stdout)
 }
 
-// runStdio serves one attempt over stdio. When another process takes the node
-// it stops claiming, ends the stdio session and reports session_superseded.
+// runStdio serves one attempt over stdio until the Gateway terminates the session.
 func runStdio(ctx context.Context, cfg config, in io.ReadCloser, out io.Writer) fault {
 	store, state, ok := openJournal(cfg.StateDir, cfg.journalScope())
 	if !ok {
@@ -80,7 +79,7 @@ func runStdio(ctx context.Context, cfg config, in io.ReadCloser, out io.Writer) 
 	code := serveStdio(ctx, in, out, bridge)
 	select {
 	case <-bridge.lostSignal:
-		return "session_superseded"
+		return bridge.sessionFailure
 	default:
 	}
 	return code
