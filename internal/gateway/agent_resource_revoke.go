@@ -28,7 +28,7 @@ func revokeAgentResourceVersion(op *operation, projectID string) (reply, error) 
 		if !validID(body.ChangeReasonCode) {
 			return reply{}, invalidAgentResourceField("/change_reason_code", "Invalid change_reason_code")
 		}
-		version, err := op.lookupAgentResourceVersion(projectID, AgentResourceReference{resource.ResourceID, revision}, false, true)
+		version, err := op.lookupAgentResourceVersion(resource.ownerScope(), AgentResourceReference{resource.ResourceID, revision}, true)
 		if err != nil {
 			return reply{}, err
 		}

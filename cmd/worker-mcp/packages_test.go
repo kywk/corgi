@@ -62,7 +62,7 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			resources := &fixtureResources{manifest: &m, attachmentBody: tt.assetBody}
 			f := &fixture{t: t, queued: true, resources: resources}
 			cfg := testConfig(t, f, false)
-			approved := agentresources.ReadyPackage{ProjectID: "project-test", PackageRequirement: agentresources.PackageRequirement{
+			approved := agentresources.ReadyPackage{WorkspaceID: "workspace-test", ProjectID: "project-test", PackageRequirement: agentresources.PackageRequirement{
 				Ref: *entry.Ref, HostType: pkg.HostType, PackageSHA256: pkg.SHA256,
 			}}
 			wrongDigest := approved

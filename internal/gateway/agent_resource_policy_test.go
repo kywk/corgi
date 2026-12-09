@@ -71,7 +71,7 @@ func TestAgentResourcePolicyRuleSelectionAndReplacement(t *testing.T) {
 	}
 	settings := implicitAgentResourcePolicy("fixture").Settings
 	settings.ProjectOverrides = []agentresources.PlatformPolicyProjectOverride{{ProjectID: "project-a", Rule: required}}
-	if settings.RuleForProject("project-b").State != agentresources.PlatformPolicyBlocked ||
+	if settings.RuleForProject("workspace-a", "project-b").State != agentresources.PlatformPolicyBlocked ||
 		!required.Matches("summary", "write") || required.Matches("summary", "read") || required.Matches("review", "write") {
 		t.Fatal("Project override or selector intersection differs from the P0 rule")
 	}

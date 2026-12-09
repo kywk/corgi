@@ -12,7 +12,6 @@ import (
 )
 
 const (
-	Version               = 1
 	TextFormat            = "text/plain"
 	MaxTextBytes          = 32 * 1024
 	MaxResolveBytes       = 128 * 1024
@@ -21,7 +20,6 @@ const (
 	MaxAssetBytes         = 8 * 1024 * 1024
 	MaxPackageBytes       = 32 * 1024 * 1024
 	MaxResolveAssetsBytes = 64 * 1024 * 1024
-	ProtocolHeader        = "X-Corgi-Agent-Resources"
 )
 
 type Ref struct {
@@ -90,6 +88,8 @@ type Entry struct {
 	Package       *Package `json:"package,omitempty"`
 }
 
+// Manifest is the flat set of pinned contents stored by Gateway.
+// The worker wire representation is PolicyManifest.
 type Manifest struct {
 	ManifestVersion       int     `json:"manifest_version"`
 	ResolverVersion       int     `json:"resolver_version"`
@@ -108,7 +108,8 @@ type PackageRequirement struct {
 }
 
 type ReadyPackage struct {
-	ProjectID string `json:"project_id"`
+	WorkspaceID string `json:"workspace_id"`
+	ProjectID   string `json:"project_id"`
 	PackageRequirement
 }
 
@@ -143,7 +144,7 @@ func Digest(data []byte) string {
 // Hash excludes execution identities and attachment access handles.
 func (m Manifest) Hash() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "corgi-agent-resource-manifest-v1\n%d\t%d\t%d\t%d\n",
+	fmt.Fprintf(&b, "corgi-agent-resource-pinned-contents-v2\n%d\t%d\t%d\t%d\n",
 		m.ResolverVersion, m.AgentRevision, m.AssignmentRevision, len(m.Entries))
 	for _, e := range m.Entries {
 		required := 0
@@ -170,9 +171,9 @@ func (m Manifest) Hash() string {
 	return Digest([]byte(b.String()))
 }
 
-// VerifyText validates the transmitted manifest and its inline content before use.
+// VerifyText validates the pinned contents before the worker manifest is built.
 func (m Manifest) VerifyText() bool {
-	if m.ManifestVersion != Version || m.ResolverVersion != Version || len(m.Entries) > MaxEntries {
+	if m.ManifestVersion != PolicyVersion || m.ResolverVersion != PolicyVersion || len(m.Entries) > MaxEntries {
 		return false
 	}
 	size := 0
@@ -191,27 +192,10 @@ func (e Entry) verifyText() bool {
 		e.TextSHA256 == Digest([]byte(e.TextBody))
 }
 
-// Supports checks the per-project requirements of a concrete assignment.
-func (c *Capabilities) Supports(project string, m *Manifest) bool {
-	if m == nil {
-		return true
-	}
-	if c == nil || !slices.Contains(c.ManifestVersions, m.ManifestVersion) ||
-		c.MaxResolvedTextBytes < m.ResolvedTextSizeBytes {
-		return false
-	}
-	for _, e := range m.Entries {
-		if !c.supportsEntry(project, e) {
-			return false
-		}
-	}
-	return true
-}
-
-func (c *Capabilities) supportsEntry(project string, e Entry) bool {
+func (c *Capabilities) supportsEntry(workspaceID, projectID string, e Entry) bool {
 	return slices.Contains(c.ContentFormats, e.ContentFormat) && (e.Package == nil ||
 		e.Ref != nil && slices.Contains(c.PackageHosts, e.Package.HostType) &&
-			slices.Contains(c.ReadyPackages, ReadyPackage{project, PackageRequirement{*e.Ref, e.Package.HostType, e.Package.SHA256}}))
+			slices.Contains(c.ReadyPackages, ReadyPackage{workspaceID, projectID, PackageRequirement{*e.Ref, e.Package.HostType, e.Package.SHA256}}))
 }
 
 // Metadata returns a copy suitable for administrative task projections.

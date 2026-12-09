@@ -8763,9 +8763,6 @@
           },
           {
             "$ref": "#/components/parameters/AdminWorkspaceFilter"
-          },
-          {
-            "$ref": "#/components/parameters/AgentResourcePolicyPreviewHeader"
           }
         ],
         "responses": {
@@ -8846,9 +8843,6 @@
             "schema": {
               "$ref": "#/components/schemas/TaskCursor"
             }
-          },
-          {
-            "$ref": "#/components/parameters/AgentResourcePolicyPreviewHeader"
           }
         ],
         "responses": {
@@ -12272,12 +12266,7 @@
             "$ref": "#/components/responses/AgentResourceError500"
           }
         },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/AgentResourcePolicyPreviewHeader"
-          }
-        ],
-        "description": "受管 Project 可用政策標頭取得中繼資料。需 v2 且未帶標頭時，沿原格式回 policy_denied blocker。"
+        "description": "成功時回傳 v2 政策解析的中繼資料。"
       }
     },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-revisions": {
@@ -19286,12 +19275,6 @@
               },
               "X-Content-Type-Options": {
                 "$ref": "#/components/headers/NoSniff"
-              },
-              "X-Corgi-Agent-Resources": {
-                "$ref": "#/components/headers/AgentResourceSupportHeader"
-              },
-              "X-Corgi-Agent-Resource-Policy": {
-                "$ref": "#/components/headers/AgentResourcePolicySupportHeader"
               }
             },
             "content": {
@@ -21673,15 +21656,6 @@
         },
         "allowEmptyValue": true
       },
-      "AgentResourcePolicyPreviewHeader": {
-        "name": "X-Corgi-Agent-Resource-Policy",
-        "in": "header",
-        "schema": {
-          "type": "string",
-          "const": "2"
-        },
-        "description": "接受政策快照的中繼資料投影。"
-      },
       "AgentResourcePolicyPreflightId": {
         "name": "preflight_id",
         "in": "path",
@@ -21793,13 +21767,6 @@
       }
     },
     "headers": {
-      "AgentResourceSupportHeader": {
-        "description": "Gateway 支援 agent_resource_capabilities 時，於 register 和 heartbeat 成功回應附上。",
-        "schema": {
-          "type": "string",
-          "const": "1"
-        }
-      },
       "CacheControl": {
         "required": true,
         "description": "Gateway 回應禁止儲存在快取。",
@@ -21834,12 +21801,6 @@
         "description": "以空值及 Max-Age=0 清除 gateway_admin_session。Path 為公開部署前綴加 /v1/admin，屬性與登入時相同。",
         "schema": {
           "type": "string"
-        }
-      },
-      "AgentResourcePolicySupportHeader": {
-        "schema": {
-          "type": "string",
-          "const": "2"
         }
       },
       "AgentResourcePolicyETag": {
@@ -25705,12 +25666,16 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "workspace_id",
           "project_id",
           "ref",
           "host_type",
           "package_sha256"
         ],
         "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "project_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -25725,43 +25690,6 @@
             "pattern": "^[0-9a-f]{64}$"
           }
         }
-      },
-      "AgentResourceManifest": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/AgentResourceResolution"
-          },
-          {
-            "properties": {
-              "assignment_revision": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 1
-              },
-              "entries": {
-                "minItems": 1,
-                "items": {
-                  "required": [
-                    "text_body"
-                  ],
-                  "properties": {
-                    "package": {
-                      "properties": {
-                        "attachments": {
-                          "items": {
-                            "required": [
-                              "asset_id"
-                            ]
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        ]
       },
       "AgentResourceDelivery": {
         "type": "object",
@@ -25792,21 +25720,13 @@
         "required": [
           "manifest_versions",
           "content_formats",
-          "max_resolved_text_bytes"
+          "max_resolved_text_bytes",
+          "runtime_capabilities"
         ],
         "properties": {
           "manifest_versions": {
-            "enum": [
-              [
-                1
-              ],
-              [
-                2
-              ],
-              [
-                1,
-                2
-              ]
+            "const": [
+              2
             ]
           },
           "content_formats": {
@@ -25836,27 +25756,6 @@
             "maxItems": 4,
             "uniqueItems": true
           }
-        },
-        "if": {
-          "properties": {
-            "manifest_versions": {
-              "const": [
-                1
-              ]
-            }
-          }
-        },
-        "then": {
-          "not": {
-            "required": [
-              "runtime_capabilities"
-            ]
-          }
-        },
-        "else": {
-          "required": [
-            "runtime_capabilities"
-          ]
         }
       },
       "AgentResourceMCPLoadedArguments": {
@@ -25866,6 +25765,7 @@
           "attempt_id",
           "event_id",
           "manifest_sha256",
+          "policy_snapshot_digest",
           "status"
         ],
         "properties": {
@@ -26136,6 +26036,7 @@
           "attempt_id",
           "event_id",
           "manifest_sha256",
+          "policy_snapshot_digest",
           "status",
           "reported_at"
         ],
@@ -26205,6 +26106,7 @@
           "lease_version",
           "event_id",
           "manifest_sha256",
+          "policy_snapshot_digest",
           "status"
         ],
         "properties": {
@@ -26904,12 +26806,6 @@
               "$ref": "#/components/schemas/AgentResourcePolicyProblem"
             }
           },
-          "resolution": {
-            "$ref": "#/components/schemas/AgentResourcePreviewResolution"
-          },
-          "requirements": {
-            "$ref": "#/components/schemas/AgentResourceRequirements"
-          },
           "policy_resolution": {
             "$ref": "#/components/schemas/AgentResourcePolicySnapshot"
           }
@@ -26922,78 +26818,14 @@
           }
         },
         "then": {
-          "oneOf": [
-            {
-              "required": [
-                "resolution",
-                "requirements"
-              ],
-              "properties": {
-                "policy_resolution": {
-                  "properties": {
-                    "resolution": {
-                      "properties": {
-                        "manifest_version": {
-                          "const": 1
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            },
-            {
-              "required": [
-                "policy_resolution"
-              ],
-              "not": {
-                "anyOf": [
-                  {
-                    "required": [
-                      "resolution"
-                    ]
-                  },
-                  {
-                    "required": [
-                      "requirements"
-                    ]
-                  }
-                ]
-              },
-              "properties": {
-                "policy_resolution": {
-                  "properties": {
-                    "resolution": {
-                      "properties": {
-                        "manifest_version": {
-                          "const": 2
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+          "required": [
+            "policy_resolution"
           ]
         },
         "else": {
           "not": {
-            "anyOf": [
-              {
-                "required": [
-                  "resolution"
-                ]
-              },
-              {
-                "required": [
-                  "requirements"
-                ]
-              },
-              {
-                "required": [
-                  "policy_resolution"
-                ]
-              }
+            "required": [
+              "policy_resolution"
             ]
           }
         }
@@ -27139,45 +26971,6 @@
           ]
         }
       },
-      "AgentResourcePreviewResolution": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/AgentResourceResolution"
-          },
-          {
-            "properties": {
-              "entries": {
-                "items": {
-                  "allOf": [
-                    {
-                      "required": [
-                        "text_body"
-                      ]
-                    },
-                    {
-                      "properties": {
-                        "package": {
-                          "properties": {
-                            "attachments": {
-                              "items": {
-                                "not": {
-                                  "required": [
-                                    "asset_id"
-                                  ]
-                                }
-                              }
-                            }
-                          }
-                        }
-                      }
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        ]
-      },
       "AgentResourceReference": {
         "type": "object",
         "additionalProperties": false,
@@ -27193,40 +26986,6 @@
             "type": "integer",
             "format": "int64",
             "minimum": 1
-          }
-        }
-      },
-      "AgentResourceRequirements": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "manifest_version",
-          "content_formats",
-          "min_resolved_text_bytes",
-          "packages"
-        ],
-        "properties": {
-          "manifest_version": {
-            "type": "integer",
-            "const": 1
-          },
-          "content_formats": {
-            "const": [
-              "text/plain"
-            ]
-          },
-          "min_resolved_text_bytes": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0,
-            "maximum": 131072
-          },
-          "packages": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentResourcePackageRequirement"
-            },
-            "maxItems": 64
           }
         }
       },
@@ -27246,11 +27005,11 @@
         "properties": {
           "manifest_version": {
             "type": "integer",
-            "const": 1
+            "const": 2
           },
           "resolver_version": {
             "type": "integer",
-            "const": 1
+            "const": 2
           },
           "agent_revision": {
             "type": "integer",
@@ -28820,7 +28579,6 @@
           "provider_connect_failed",
           "outcome_unknown",
           "input_required",
-          "agent_resources_not_ready",
           "resource_revoked",
           "resource_policy_host_not_ready",
           "resource_policy_emergency_disabled",
@@ -29673,14 +29431,7 @@
             "$ref": "#/components/schemas/PositiveInteger"
           },
           "agent_resources": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/AgentResourceManifest"
-              },
-              {
-                "$ref": "#/components/schemas/AgentResourcePolicyManifestV2"
-              }
-            ]
+            "$ref": "#/components/schemas/AgentResourcePolicyManifestV2"
           }
         },
         "dependentRequired": {
@@ -33515,12 +33266,6 @@
               }
             ]
           },
-          "agent_resource_deliveries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/AgentResourceDelivery"
-            }
-          },
           "agent_resource_policy_deliveries": {
             "type": "array",
             "items": {
@@ -36442,10 +36187,7 @@
         "properties": {
           "manifest_version": {
             "type": "integer",
-            "enum": [
-              1,
-              2
-            ]
+            "const": 2
           },
           "resolver_version": {
             "type": "integer",
@@ -36552,7 +36294,10 @@
               "$ref": "#/components/schemas/AgentResourcePolicyHostCapability"
             },
             "maxItems": 4,
-            "uniqueItems": true
+            "uniqueItems": true,
+            "contains": {
+              "const": "layered_load"
+            }
           },
           "required_steps": {
             "type": "array",
@@ -36581,9 +36326,6 @@
             },
             "then": {
               "properties": {
-                "manifest_version": {
-                  "const": 2
-                },
                 "result_mode": {
                   "const": "gateway_verified"
                 },
@@ -36598,42 +36340,6 @@
               "properties": {
                 "result_mode": {
                   "const": "host_reference"
-                }
-              }
-            }
-          },
-          {
-            "if": {
-              "properties": {
-                "manifest_version": {
-                  "const": 2
-                }
-              }
-            },
-            "then": {
-              "properties": {
-                "required_host_capabilities": {
-                  "contains": {
-                    "const": "layered_load"
-                  }
-                }
-              }
-            },
-            "else": {
-              "properties": {
-                "required_host_capabilities": {
-                  "const": []
-                },
-                "instruction_layers": {
-                  "prefixItems": [
-                    {
-                      "properties": {
-                        "entries": {
-                          "const": []
-                        }
-                      }
-                    }
-                  ]
                 }
               }
             }
@@ -37389,10 +37095,14 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
+                "workspace_id",
                 "project_id",
                 "rule"
               ],
               "properties": {
+                "workspace_id": {
+                  "$ref": "#/components/schemas/Identifier"
+                },
                 "project_id": {
                   "$ref": "#/components/schemas/Identifier"
                 },
@@ -37403,7 +37113,7 @@
             },
             "maxItems": 256,
             "uniqueItems": true,
-            "description": "每個 Project 只可出現一次。"
+            "description": "每組 Workspace／Project 只可出現一次。"
           },
           "clear_emergency_disable_ids": {
             "type": "array",
@@ -38122,17 +37832,30 @@
             "additionalProperties": false,
             "required": [
               "kind",
-              "project_ids"
+              "projects"
             ],
             "properties": {
               "kind": {
                 "type": "string",
                 "const": "projects"
               },
-              "project_ids": {
+              "projects": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/Identifier"
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "workspace_id",
+                    "project_id"
+                  ],
+                  "properties": {
+                    "workspace_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    },
+                    "project_id": {
+                      "$ref": "#/components/schemas/Identifier"
+                    }
+                  }
                 },
                 "maxItems": 256,
                 "minItems": 1,
@@ -38233,12 +37956,16 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "workspace_id",
           "project_id",
           "task_id",
           "state",
           "updated_at"
         ],
         "properties": {
+          "workspace_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "project_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -44828,7 +44555,7 @@
     "corgi_worker_claim": {
       "optional_assignment_property": {
         "agent_resources": {
-          "$ref": "#/components/schemas/AgentResourceManifest"
+          "$ref": "#/components/schemas/AgentResourcePolicyManifestV2"
         },
         "package_entrypoints": {
           "type": "array",

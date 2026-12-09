@@ -29,16 +29,15 @@ type AgentResourcePolicy struct {
 	Review           *agentResourcePolicyReview         `json:"review,omitempty"`
 }
 
-func (p AgentResourcePolicy) RuleForProject(projectID string) agentresources.PlatformPolicyRule {
-	return p.Settings.RuleForProject(projectID)
+func (p AgentResourcePolicy) RuleForProject(scope Scope) agentresources.PlatformPolicyRule {
+	return p.Settings.RuleForProject(scope.WorkspaceID, scope.ProjectID)
 }
 
 // DraftVersion is the last allocated draft version, even after publication
-// closes the draft. LegacyResource identifies pre-policy platform resources.
+// closes the draft.
 type storedAgentResourcePolicy struct {
 	AgentResourcePolicy
-	DraftVersion   int64
-	LegacyResource bool
+	DraftVersion int64
 }
 
 func implicitAgentResourcePolicy(resourceID string) AgentResourcePolicy {
@@ -53,9 +52,9 @@ func implicitAgentResourcePolicy(resourceID string) AgentResourcePolicy {
 func (op *operation) loadAgentResourcePolicy(resourceID string) (storedAgentResourcePolicy, error) {
 	p := storedAgentResourcePolicy{AgentResourcePolicy: implicitAgentResourcePolicy(resourceID)}
 	var revision int64
-	err := op.row(`SELECT COALESCE(c.revision,0),COALESCE(c.draft_version,0),false
+	err := op.row(`SELECT COALESCE(c.revision,0),COALESCE(c.draft_version,0)
 		FROM gateway_agent_resources r LEFT JOIN gateway_agent_resource_policy_current c ON c.resource_id=r.id
-		WHERE r.id=$1 AND r.project_id IS NULL`, resourceID).Scan(&revision, &p.DraftVersion, &p.LegacyResource)
+		WHERE r.id=$1 AND r.workspace_id IS NULL`, resourceID).Scan(&revision, &p.DraftVersion)
 	if err != nil {
 		return p, missing(err)
 	}
@@ -67,7 +66,7 @@ func (op *operation) loadAgentResourcePolicy(resourceID string) (storedAgentReso
 
 const agentResourcePolicyVersionFields = `v.resource_id,v.revision,COALESCE(v.previous_revision,0),v.draft_version,
 	v.baseline,v.clear_emergency_disable_ids,v.author,v.published_by,v.published_at,v.reason,v.review,
-	COALESCE((SELECT jsonb_agg(jsonb_build_object('project_id',x.project_id,'rule',x.rule) ORDER BY x.project_id)
+	COALESCE((SELECT jsonb_agg(jsonb_build_object('workspace_id',x.workspace_id,'project_id',x.project_id,'rule',x.rule) ORDER BY x.workspace_id COLLATE "C",x.project_id COLLATE "C")
 		FROM gateway_agent_resource_policy_project_overrides x WHERE x.resource_id=v.resource_id AND x.policy_revision=v.revision),'[]')`
 
 func scanAgentResourcePolicyVersion(row scanner) (AgentResourcePolicy, error) {
@@ -112,18 +111,18 @@ func decodeAgentResourcePolicyColumns(columns ...policyJSONColumn) error {
 type agentResourcePolicyEndpoint func(*operation, storedAgentResource) (reply, error)
 
 func (g *Gateway) agentResourcePolicyRoutes() {
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy", workbenchAgentWrite, "", agentResourcePolicyAccess(false, getAgentResourcePolicy))
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/revisions", workbenchAgentWrite, "", agentResourcePolicyAccess(false, listAgentResourcePolicyRevisions))
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/revisions/{revision}", workbenchAgentWrite, "", agentResourcePolicyAccess(false, getAgentResourcePolicyRevision))
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/draft", workbenchAgentWrite, "", agentResourcePolicyAccess(true, getAgentResourcePolicyDraft))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy", gateSession, "", agentResourcePolicyAccess(false, getAgentResourcePolicy))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/revisions", gateSession, "", agentResourcePolicyAccess(false, listAgentResourcePolicyRevisions))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/revisions/{revision}", gateSession, "", agentResourcePolicyAccess(false, getAgentResourcePolicyRevision))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/draft", gateSession, "", agentResourcePolicyAccess(true, getAgentResourcePolicyDraft))
 	g.route("PUT /v1/admin/agent-resources/{resource_id}/policy/draft", workbenchAgentWrite, "agent_resource_policy.draft.update", agentResourcePolicyAccess(true, putAgentResourcePolicyDraft))
 	g.route("POST /v1/admin/agent-resources/{resource_id}/policy/draft/preflight", workbenchAgentWrite, "", agentResourcePolicyAccess(true, preflightAgentResourcePolicyDraft))
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/draft/preflight/{preflight_id}/impacts", workbenchAgentWrite, "", agentResourcePolicyAccess(true, listAgentResourcePolicyImpacts))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/draft/preflight/{preflight_id}/impacts", gateSession, "", agentResourcePolicyAccess(true, listAgentResourcePolicyImpacts))
 	g.route("POST /v1/admin/agent-resources/{resource_id}/policy/draft/approve", workbenchAgentWrite, "agent_resource_policy.draft.approve", agentResourcePolicyAccess(true, approveAgentResourcePolicyDraft))
 	g.route("POST /v1/admin/agent-resources/{resource_id}/policy/draft/reject", workbenchAgentWrite, "agent_resource_policy.draft.reject", agentResourcePolicyAccess(true, rejectAgentResourcePolicyDraft))
 	g.route("POST /v1/admin/agent-resources/{resource_id}/policy/publish", workbenchAgentWrite, "agent_resource_policy.publish", agentResourcePolicyAccess(true, publishAgentResourcePolicy))
 	g.route("POST /v1/admin/agent-resources/{resource_id}/policy/emergency-disable", workbenchAgentWrite, "agent_resource_policy.emergency_disable", agentResourcePolicyAccess(true, disableAgentResourcePolicy))
-	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/emergency-disables/{disable_id}", workbenchAgentWrite, "", agentResourcePolicyAccess(false, getAgentResourcePolicyDisable))
+	g.route("GET /v1/admin/agent-resources/{resource_id}/policy/emergency-disables/{disable_id}", gateSession, "", agentResourcePolicyAccess(false, getAgentResourcePolicyDisable))
 }
 
 func agentResourcePolicyAccess(named bool, handle agentResourcePolicyEndpoint) endpoint {
@@ -139,7 +138,7 @@ func agentResourcePolicyAccess(named bool, handle agentResourcePolicyEndpoint) e
 		if named && (grant.Role != workbenchSuperadmin || !op.namedReleaseActor()) {
 			return reply{}, errForbidden
 		}
-		op.actor.Actor.Role, op.actor.Actor.Role = grant.Role, grant.Role
+		op.actor.Actor.Role = grant.Role
 		op.event.ProjectID = ""
 		if op.event.Actor != nil {
 			op.event.Actor.Role = grant.Role

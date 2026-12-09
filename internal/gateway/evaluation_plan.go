@@ -154,7 +154,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		agent.Tools = snapshot.Tools
 		manifest := snapshot.Resources
-		if manifest != nil && len(resourceRequirements(manifest).Packages) != 0 {
+		if resourceManifestHasPackages(manifest) {
 			return plan, errEvaluationRoute
 		}
 		plan.Execution.ResourceManifests[side] = manifest

@@ -11,7 +11,6 @@ import (
 
 const (
 	PolicyVersion         = 2
-	PolicyProtocolHeader  = "X-Corgi-Agent-Resource-Policy"
 	PlatformRequired      = "platform_required"
 	StandardInstructions  = "standard"
 	LayeredLoad           = "layered_load"
@@ -67,15 +66,14 @@ type PolicyResolution struct {
 	ResultMode               string             `json:"result_mode"`
 }
 
-// PolicySnapshot contains only metadata. The task's v1 manifest holds the
-// fixed content and packages used to hydrate a v2 worker manifest.
+// PolicySnapshot holds metadata. Gateway separately pins the instruction
+// content and packages used to hydrate a worker manifest.
 type PolicySnapshot struct {
 	PolicyFormatVersion        int              `json:"policy_format_version"`
 	ProjectID                  string           `json:"project_id"`
 	WorkspaceID                string           `json:"workspace_id"`
 	AgentID                    string           `json:"agent_id"`
 	Capability                 string           `json:"capability"`
-	MigrationVersion           int64            `json:"migration_version"`
 	PolicySnapshotDigest       string           `json:"policy_snapshot_digest"`
 	Decisions                  []PolicyDecision `json:"decisions"`
 	Resolution                 PolicyResolution `json:"resolution"`
@@ -145,9 +143,9 @@ func validPolicyDigest(s string) bool {
 	return err == nil
 }
 
-// SupportsPolicy tests the worker's negotiated capabilities. Deployment
+// SupportsPolicy tests the worker's declared capabilities. Deployment
 // approvals are checked independently by Gateway.
-func (c *Capabilities) SupportsPolicy(project string, m *PolicyManifest) bool {
+func (c *Capabilities) SupportsPolicy(workspaceID, projectID string, m *PolicyManifest) bool {
 	if m == nil {
 		return true
 	}
@@ -162,7 +160,7 @@ func (c *Capabilities) SupportsPolicy(project string, m *PolicyManifest) bool {
 	}
 	for _, layer := range m.InstructionLayers {
 		for _, entry := range layer.Entries {
-			if !c.supportsEntry(project, entry.Entry) {
+			if !c.supportsEntry(workspaceID, projectID, entry.Entry) {
 				return false
 			}
 		}

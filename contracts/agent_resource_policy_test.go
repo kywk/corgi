@@ -302,8 +302,9 @@ type fixturePublishedPolicy struct {
 	Settings   struct {
 		Baseline  fixturePolicyRule
 		Overrides []struct {
-			ProjectID string `json:"project_id"`
-			Rule      fixturePolicyRule
+			WorkspaceID string `json:"workspace_id"`
+			ProjectID   string `json:"project_id"`
+			Rule        fixturePolicyRule
 		} `json:"project_overrides"`
 	}
 }

@@ -2,7 +2,6 @@ package gateway
 
 import "slices"
 
-const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 const reasonKeyConcurrency = "key_concurrency_exhausted"
 
 // schedulingProject keeps live scheduling data within one transaction.

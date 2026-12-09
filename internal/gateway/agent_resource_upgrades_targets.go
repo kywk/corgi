@@ -34,8 +34,8 @@ func (r *agentResourceUpgradeResult) block(err error) error {
 
 // A Project resource can only occur in assignments in its own Project. Check
 // scope grants before looking up the target, then use release settings visibility.
-func (op *operation) readAgentResourceUpgradeTarget(projectID string, target ReleaseTarget) error {
-	if projectID != "" && target.ProjectID != projectID {
+func (op *operation) readAgentResourceUpgradeTarget(owner Scope, target ReleaseTarget) error {
+	if owner.ProjectID != "" && target.Scope != owner {
 		return errNotFound
 	}
 	platform := op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil
@@ -61,11 +61,11 @@ func (op *operation) readAgentResourceUpgradeTarget(projectID string, target Rel
 
 func (op *operation) checkAgentResourceUpgradeVersions(resource storedAgentResource, revisions agentResourceUpgradeRevisions) error {
 	from := AgentResourceReference{ResourceID: resource.ResourceID, Revision: revisions.FromRevision}
-	if _, err := op.lookupAgentResourceVersion(resource.ProjectID, from, false, false); err != nil {
+	if _, err := op.lookupAgentResourceVersion(resource.ownerScope(), from, false); err != nil {
 		return referenceProblem(err, "/from_revision")
 	}
 	to := AgentResourceReference{ResourceID: resource.ResourceID, Revision: revisions.ToRevision}
-	version, err := op.lookupAgentResourceVersion(resource.ProjectID, to, false, false)
+	version, err := op.lookupAgentResourceVersion(resource.ownerScope(), to, false)
 	switch {
 	case err != nil:
 		return referenceProblem(err, "/to_revision")
@@ -79,7 +79,7 @@ func (op *operation) checkAgentResourceUpgradeVersions(resource storedAgentResou
 
 func (op *operation) planAgentResourceUpgrade(resource storedAgentResource, revisions agentResourceUpgradeRevisions, target agentResourceUpgradeTarget, versionsErr error) (agentResourceUpgradeResult, releaseSettings, error) {
 	result := newAgentResourceUpgradeResult(target)
-	if err := op.readAgentResourceUpgradeTarget(resource.ProjectID, target.Target); err != nil {
+	if err := op.readAgentResourceUpgradeTarget(resource.ownerScope(), target.Target); err != nil {
 		if errors.Is(err, errNotFound) {
 			return unavailableAgentResourceUpgradeTarget(target), releaseSettings{}, nil
 		}

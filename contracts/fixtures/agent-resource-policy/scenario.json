@@ -59,6 +59,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -69,6 +70,7 @@
             }
           },
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-b",
             "rule": {
               "state": "optional",
@@ -90,6 +92,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -100,6 +103,7 @@
             }
           },
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-b",
             "rule": {
               "state": "default_on",
@@ -121,6 +125,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -143,6 +148,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -153,6 +159,7 @@
             }
           },
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-b",
             "rule": {
               "state": "optional",
@@ -174,6 +181,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -353,7 +361,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "blocked",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "new-project-inherits-baseline",
@@ -365,7 +374,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "blocked",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "required-a",
@@ -377,7 +387,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "required",
-      "expected_included": true
+      "expected_included": true,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "optional-does-not-auto-enable",
@@ -389,7 +400,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "optional",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "optional-allows-delegated-ref",
@@ -401,7 +413,8 @@
       "selection": "inherit",
       "delegated": true,
       "expected_state": "optional",
-      "expected_included": true
+      "expected_included": true,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "optional-project-on",
@@ -413,7 +426,8 @@
       "selection": "on",
       "delegated": false,
       "expected_state": "optional",
-      "expected_included": true
+      "expected_included": true,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "default-on-inherits",
@@ -425,7 +439,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "default_on",
-      "expected_included": true
+      "expected_included": true,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "project-off-wins-over-delegation",
@@ -437,7 +452,8 @@
       "selection": "off",
       "delegated": true,
       "expected_state": "default_on",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "selector-both-match",
@@ -449,7 +465,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "required",
-      "expected_included": true
+      "expected_included": true,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "selector-agent-alone-insufficient",
@@ -461,7 +478,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "blocked",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "selector-capability-alone-insufficient",
@@ -473,7 +491,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "blocked",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     },
     {
       "name": "scope-outside-override",
@@ -485,7 +504,8 @@
       "selection": "inherit",
       "delegated": false,
       "expected_state": "blocked",
-      "expected_included": false
+      "expected_included": false,
+      "workspace_id": "workspace-a"
     }
   ],
   "selection_history": [

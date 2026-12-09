@@ -1,7 +1,4 @@
 {
-  "preview_request_headers": {
-    "X-Corgi-Agent-Resource-Policy": "2"
-  },
   "preview": {
     "platform_options": {
       "allowed_harness_refs": [],
@@ -948,6 +945,7 @@
         },
         "project_overrides": [
           {
+            "workspace_id": "qa",
             "project_id": "project-a",
             "rule": {
               "state": "required",
@@ -958,6 +956,7 @@
             }
           },
           {
+            "workspace_id": "qa",
             "project_id": "project-b",
             "rule": {
               "state": "default_on",

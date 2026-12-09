@@ -3,7 +3,6 @@ package gateway
 import (
 	"cmp"
 	"crypto/rand"
-	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -15,63 +14,22 @@ import (
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
-const (
-	effectiveProjectResourcesPath = "/v1/admin/projects/{project_id}/effective-agent-resources"
-	projectResourceMigrationPath  = "/v1/admin/projects/{project_id}/agent-resource-policy-migration"
-
-	projectResourcePolicyLegacy   = "legacy"
-	projectResourcePolicyEnforced = "enforced"
-)
-
-type projectResourcePolicyMode struct {
-	Mode    string `json:"mode"`
-	Version int64  `json:"migration_version"`
-}
-
-func (op *operation) projectResourcePolicyMode(projectID string) (projectResourcePolicyMode, error) {
-	var mode projectResourcePolicyMode
-	err := op.row(`SELECT mode,version FROM gateway_agent_resource_policy_project_modes WHERE project_id=$1`, projectID).
-		Scan(&mode.Mode, &mode.Version)
-	if errors.Is(err, sql.ErrNoRows) {
-		return projectResourcePolicyMode{Mode: projectResourcePolicyLegacy}, nil
-	}
-	return mode, err
-}
-
-func (op *operation) initializeProjectResourcePolicy(projectID string) error {
-	if !op.gateway.agentResourcePolicyEnforcementEnabled {
-		return nil
-	}
-	actor, err := json.Marshal(op.actor.Actor)
-	if err != nil {
-		return err
-	}
-	_, err = op.exec(`INSERT INTO gateway_agent_resource_policy_project_modes
-		(project_id,mode,version,actor,reason,updated_at) VALUES ($1,'enforced',1,$2,'inherit_baseline',$3)`,
-		projectID, actor, op.now)
-	return err
-}
+const effectiveProjectResourcesPath = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/effective-agent-resources"
 
 func (g *Gateway) projectResourcePolicyRoutes() {
-	g.route("GET /v1/admin/projects/{project_id}/effective-agent-resources", workbenchAgentWrite, "", listEffectiveProjectResources)
-	g.route("PUT /v1/admin/projects/{project_id}/effective-agent-resources/{resource_id}/selection", workbenchAgentWrite, "agent_resource_policy.selection.put", putProjectResourceSelection)
-	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview", gateSession, "agent_resource_policy.migration.preview", previewProjectResourceMigration)
-	g.route("GET /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview/{preview_id}", gateSession, "", getProjectResourceMigration)
-	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/activate", gateSession, "agent_resource_policy.migration.activate", activateProjectResourceMigration)
+	g.route("GET "+effectiveProjectResourcesPath, workbenchAgentWrite, "", listEffectiveProjectResources)
+	g.route("PUT "+effectiveProjectResourcesPath+"/{resource_id}/selection", workbenchAgentWrite, "agent_resource_policy.selection.put", putProjectResourceSelection)
 }
 
 func (op *operation) projectResourcePolicyAccess() (Project, RoleAssignment, error) {
-	scope := Scope{ProjectID: op.request.PathValue("project_id")}
-	if !scope.valid() {
-		return Project{}, RoleAssignment{}, errNotFound
-	}
-	if err := op.authorize(gateSession, scope); err != nil {
-		return Project{}, RoleAssignment{}, err
-	}
-	p, err := op.managedProject()
+	p, err := op.pathProject(workbenchAgentWrite)
 	if err != nil {
 		return p, RoleAssignment{}, err
 	}
+	if err := op.checkProjectManagement(p); err != nil {
+		return p, RoleAssignment{}, err
+	}
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
 	for _, grant := range op.assignmentsWithRole(workbenchSuperadmin, workbenchWorkspaceAdmin) {
 		if !grant.Scope.covers(scope) {
 			continue
@@ -101,10 +59,10 @@ type projectResourceScopedActor struct {
 // ProjectID identifies the audit target. Record separately whether the grant
 // authorizing that action covered the platform or just the target Project.
 func projectResourceGrantScopeID(scope Scope) string {
-	if scope.ProjectID == "" {
+	if scope.WorkspaceID == "" {
 		return "grant:global"
 	}
-	return "grant:project"
+	return "grant:workspace"
 }
 
 type projectResourceSelection struct {
@@ -116,53 +74,42 @@ type projectResourceSelection struct {
 }
 
 type projectResourcePolicyRule struct {
-	ID          string                            `json:"resource_id"`
-	Kind        string                            `json:"kind"`
-	Revision    int64                             `json:"policy_revision"`
-	Source      string                            `json:"policy_source"`
-	Rule        agentresources.PlatformPolicyRule `json:"rule"`
-	Legacy      bool                              `json:"legacy_resource"`
-	Selection   projectResourceSelection          `json:"selection"`
-	Emergencies []projectResourcePolicyEmergency  `json:"emergencies"`
+	ID        string                            `json:"resource_id"`
+	Kind      string                            `json:"kind"`
+	Revision  int64                             `json:"policy_revision"`
+	Source    string                            `json:"policy_source"`
+	Rule      agentresources.PlatformPolicyRule `json:"rule"`
+	Selection projectResourceSelection          `json:"selection"`
+	Emergency bool                              `json:"emergency"`
 }
 
-type projectResourcePolicyEmergency struct {
-	ID   string                            `json:"id"`
-	Rule agentresources.PlatformPolicyRule `json:"rule"`
-}
-
-// Read only the requested Project's rule. In particular, the query cannot
-// return an override or a selection for another Project.
-func (op *operation) projectResourcePolicyRules(projectID, kind, resourceID string) ([]projectResourcePolicyRule, error) {
-	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),
+// Overrides, selections and emergency blocks are all scoped to the exact Project.
+func (op *operation) projectResourcePolicyRules(scope Scope, kind, resourceID string) ([]projectResourcePolicyRule, error) {
+	rows, err := op.rows(`SELECT r.id,r.kind,c.revision,
 		CASE WHEN o.rule IS NULL THEN 'baseline' ELSE 'project_override' END,
-		COALESCE(o.rule,v.baseline,'{"state":"blocked"}'::jsonb),c.legacy_resource,
+		COALESCE(o.rule,v.baseline),
 		COALESCE(s.selection,'inherit'),COALESCE(s.selection_version,0),COALESCE(s.policy_revision,0),s.actor,COALESCE(s.reason,''),
-		COALESCE((SELECT jsonb_agg(jsonb_build_object('id',b.operation_id,
-			'rule',COALESCE(eo.rule,ev.baseline,'{"state":"blocked"}'::jsonb)) ORDER BY b.operation_id COLLATE "C")
-			FROM gateway_agent_resource_policy_emergency_blocks b
-			JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
-			LEFT JOIN gateway_agent_resource_policy_versions ev ON ev.resource_id=b.resource_id AND ev.revision=e.policy_revision
-			LEFT JOIN gateway_agent_resource_policy_project_overrides eo ON eo.resource_id=b.resource_id
-				AND eo.policy_revision=e.policy_revision AND eo.project_id=$1
-			WHERE b.resource_id=r.id AND (b.project_id IS NULL OR b.project_id=$1) AND b.restored_by_revision IS NULL),'[]'::jsonb)
+		EXISTS (SELECT 1 FROM gateway_agent_resource_policy_emergency_blocks b
+			WHERE b.resource_id=r.id AND (b.workspace_id IS NULL OR (b.workspace_id=$1 AND b.project_id=$2))
+				AND b.restored_by_revision IS NULL)
 		FROM gateway_agent_resource_policy_current c
 		JOIN gateway_agent_resources r ON r.id=c.resource_id
-		LEFT JOIN gateway_agent_resource_policy_versions v ON v.resource_id=c.resource_id AND v.revision=c.revision
+		JOIN gateway_agent_resource_policy_versions v ON v.resource_id=c.resource_id AND v.revision=c.revision
 		LEFT JOIN gateway_agent_resource_policy_project_overrides o ON o.resource_id=c.resource_id
-			AND o.policy_revision=c.revision AND o.project_id=$1
-		LEFT JOIN gateway_agent_resource_policy_selections s ON s.resource_id=c.resource_id AND s.project_id=$1
-		WHERE r.project_id IS NULL AND ($2='' OR r.kind=$2) AND ($3='' OR r.id=$3)
-		ORDER BY r.kind COLLATE "C",r.id COLLATE "C"`, projectID, kind, resourceID)
+			AND o.policy_revision=c.revision AND o.workspace_id=$1 AND o.project_id=$2
+		LEFT JOIN gateway_agent_resource_policy_selections s ON s.resource_id=c.resource_id
+			AND s.workspace_id=$1 AND s.project_id=$2
+		WHERE r.workspace_id IS NULL AND ($3='' OR r.kind=$3) AND ($4='' OR r.id=$4)
+		ORDER BY r.kind COLLATE "C",r.id COLLATE "C"`, scope.WorkspaceID, scope.ProjectID, kind, resourceID)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (projectResourcePolicyRule, error) {
 		var rule projectResourcePolicyRule
-		var ruleJSON, actorJSON, emergenciesJSON []byte
+		var ruleJSON, actorJSON []byte
 		s := &rule.Selection
-		if err := row.Scan(&rule.ID, &rule.Kind, &rule.Revision, &rule.Source, &ruleJSON, &rule.Legacy,
-			&s.Value, &s.Version, &s.PolicyRevision, &actorJSON, &s.Reason, &emergenciesJSON); err != nil {
+		if err := row.Scan(&rule.ID, &rule.Kind, &rule.Revision, &rule.Source, &ruleJSON,
+			&s.Value, &s.Version, &s.PolicyRevision, &actorJSON, &s.Reason, &rule.Emergency); err != nil {
 			return rule, err
 		}
 		if len(actorJSON) != 0 {
@@ -170,10 +117,7 @@ func (op *operation) projectResourcePolicyRules(projectID, kind, resourceID stri
 				return rule, err
 			}
 		}
-		if err := json.Unmarshal(ruleJSON, &rule.Rule); err != nil {
-			return rule, err
-		}
-		return rule, json.Unmarshal(emergenciesJSON, &rule.Emergencies)
+		return rule, json.Unmarshal(ruleJSON, &rule.Rule)
 	})
 }
 
@@ -207,7 +151,6 @@ type projectResourceIdentity struct {
 
 type effectiveProjectResource struct {
 	projectResourceIdentity
-	Mode             string                             `json:"mode"`
 	State            agentresources.PlatformPolicyState `json:"state"`
 	ResourceRevision int64                              `json:"resource_revision"`
 	PolicyRevision   int64                              `json:"policy_revision"`
@@ -223,19 +166,11 @@ type effectiveProjectResource struct {
 	AllowedActions   []string                           `json:"allowed_actions"`
 }
 
-type legacyProjectResource struct {
-	projectResourceIdentity
-	Mode              string   `json:"mode"`
-	EligibleRevisions []int64  `json:"eligible_revisions"`
-	ReasonCode        string   `json:"reason_code"`
-	AllowedActions    []string `json:"allowed_actions"`
-}
-
-type projectResourcePage[T any] struct {
-	ProjectID string `json:"project_id"`
-	projectResourcePolicyMode
-	Resources  []T    `json:"resources"`
-	NextCursor string `json:"next_cursor,omitempty"`
+type projectResourcePage struct {
+	WorkspaceID string                     `json:"workspace_id"`
+	ProjectID   string                     `json:"project_id"`
+	Resources   []effectiveProjectResource `json:"resources"`
+	NextCursor  string                     `json:"next_cursor,omitempty"`
 }
 
 func projectResourceMetadata(v AgentResourceVersionLookup) projectResourceIdentity {
@@ -264,7 +199,7 @@ func (r projectResourcePolicyRule) projectSelectors(assignments []WorkspaceAgent
 	return slices.Compact(agentIDs), slices.Compact(capabilities), visible
 }
 
-func (op *operation) effectiveProjectResource(projectID string, mode projectResourcePolicyMode, r projectResourcePolicyRule,
+func (op *operation) effectiveProjectResource(scope Scope, r projectResourcePolicyRule,
 	assignments []WorkspaceAgentAssignment) (effectiveProjectResource, error) {
 	if r.Rule.State == agentresources.PlatformPolicyBlocked {
 		return effectiveProjectResource{}, errNotFound
@@ -273,7 +208,7 @@ func (op *operation) effectiveProjectResource(projectID string, mode projectReso
 	if !visible {
 		return effectiveProjectResource{}, errNotFound
 	}
-	v, err := op.lookupAgentResourceVersion("", AgentResourceReference{r.ID, r.Rule.ResourceRevision}, false, false)
+	v, err := op.lookupAgentResourceVersion(Scope{}, AgentResourceReference{r.ID, r.Rule.ResourceRevision}, false)
 	if err != nil {
 		return effectiveProjectResource{}, err
 	}
@@ -282,7 +217,6 @@ func (op *operation) effectiveProjectResource(projectID string, mode projectReso
 	}
 	out := effectiveProjectResource{
 		projectResourceIdentity: projectResourceMetadata(v),
-		Mode:                    projectResourcePolicyEnforced,
 		State:                   r.Rule.State, ResourceRevision: v.Revision, PolicyRevision: r.Revision, PolicySource: r.Source,
 		Selection: r.Selection.Value, SelectionVersion: r.Selection.Version,
 		AgentIDs: agentIDs, Capabilities: capabilities, Conditional: len(r.Rule.AgentIDs)+len(r.Rule.Capabilities) != 0,
@@ -291,11 +225,11 @@ func (op *operation) effectiveProjectResource(projectID string, mode projectReso
 	if r.Rule.State == agentresources.PlatformPolicyRequired {
 		out.Selection = "inherit"
 	}
-	if mode.Mode == projectResourcePolicyEnforced && r.Rule.State != agentresources.PlatformPolicyRequired && len(r.Emergencies) == 0 {
+	if r.Rule.State != agentresources.PlatformPolicyRequired && !r.Emergency {
 		out.AllowedActions = []string{"inherit", "on", "off"}
 	}
-	out.EffectiveState, out.ReasonCode = projectResourceEffectiveState(out, len(r.Emergencies) != 0)
-	out.ETag = agentResourcePolicyETag([]any{projectID, mode, out})
+	out.EffectiveState, out.ReasonCode = projectResourceEffectiveState(out, r.Emergency)
+	out.ETag = agentResourcePolicyETag([]any{scope, out})
 	return out, nil
 }
 
@@ -364,9 +298,9 @@ func (op *operation) projectResourceCursor(p projectResourcePosition, binding an
 	return base64.RawURLEncoding.EncodeToString(token), nil
 }
 
-func projectResourcePageReply[T any](op *operation, projectID string, mode projectResourcePolicyMode, rows []T,
+func projectResourcePageReply(op *operation, scope Scope, rows []effectiveProjectResource,
 	limit int, last projectResourcePosition, binding any) (reply, error) {
-	page := projectResourcePage[T]{ProjectID: projectID, projectResourcePolicyMode: mode, Resources: rows}
+	page := projectResourcePage{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, Resources: rows}
 	if len(rows) > limit {
 		page.Resources = rows[:limit]
 		cursor, err := op.projectResourceCursor(last, binding)
@@ -398,12 +332,9 @@ func listEffectiveProjectResources(op *operation) (reply, error) {
 	if query.Has("q") && (keyword == "" || len(keyword) > 128 || !utf8.ValidString(keyword) || strings.ContainsRune(keyword, 0)) {
 		return reply{}, invalid("Invalid resource search")
 	}
-	mode, err := op.projectResourcePolicyMode(p.ID)
-	if err != nil {
-		return reply{}, err
-	}
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
 	keyword = strings.ToLower(keyword)
-	binding := []any{effectiveProjectResourcesPath, p.ID, mode, op.actor.Actor.Kind, op.actor.Actor.ID, grant.Role, grant.Scope, kind, keyword}
+	binding := []any{effectiveProjectResourcesPath, scope, op.actor.Actor.Kind, op.actor.Actor.ID, grant.Role, grant.Scope, kind, keyword}
 	if query.Has("cursor") && query.Get("cursor") == "" {
 		return reply{}, invalid("Invalid resource cursor")
 	}
@@ -411,7 +342,7 @@ func listEffectiveProjectResources(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	rules, err := op.projectResourcePolicyRules(p.ID, kind, "")
+	rules, err := op.projectResourcePolicyRules(scope, kind, "")
 	if err != nil {
 		return reply{}, err
 	}
@@ -420,39 +351,13 @@ func listEffectiveProjectResources(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var last projectResourcePosition
-	if mode.Mode != projectResourcePolicyEnforced {
-		refs := projectLegacyResourceVersions(assignments)
-		items := []legacyProjectResource{}
-		for _, r := range rules {
-			key := projectResourcePosition{r.Kind, r.ID}
-			if !key.after(after) {
-				continue
-			}
-			row, err := op.legacyProjectResource(r, refs[r.ID])
-			if errors.Is(err, errNotFound) {
-				continue
-			}
-			if err != nil {
-				return reply{}, err
-			}
-			if !strings.Contains(strings.ToLower(row.Name), keyword) {
-				continue
-			}
-			items = append(items, row)
-			if len(items) > limit {
-				break
-			}
-			last = key
-		}
-		return projectResourcePageReply(op, p.ID, projectResourcePolicyMode{Mode: projectResourcePolicyLegacy}, items, limit, last, binding)
-	}
 	items := []effectiveProjectResource{}
 	for _, r := range rules {
 		key := projectResourcePosition{r.Kind, r.ID}
 		if !key.after(after) {
 			continue
 		}
-		row, err := op.effectiveProjectResource(p.ID, mode, r, assignments)
+		row, err := op.effectiveProjectResource(scope, r, assignments)
 		if errors.Is(err, errNotFound) {
 			continue
 		}
@@ -468,7 +373,7 @@ func listEffectiveProjectResources(op *operation) (reply, error) {
 		}
 		last = key
 	}
-	return projectResourcePageReply(op, p.ID, mode, items, limit, last, binding)
+	return projectResourcePageReply(op, scope, items, limit, last, binding)
 }
 
 var errProjectResourceSelectionLocked = &apiError{http.StatusConflict, "resource_policy_selection_locked", "The policy locks Project selection"}
@@ -513,11 +418,8 @@ func putProjectResourceSelection(op *operation) (reply, error) {
 	if !validID(id) {
 		return reply{}, errNotFound
 	}
-	mode, err := op.projectResourcePolicyMode(p.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	rules, err := op.projectResourcePolicyRules(p.ID, "", id)
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	rules, err := op.projectResourcePolicyRules(scope, "", id)
 	if err != nil {
 		return reply{}, err
 	}
@@ -529,14 +431,7 @@ func putProjectResourceSelection(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if mode.Mode != projectResourcePolicyEnforced {
-		if _, err := op.legacyProjectResource(rule, projectLegacyResourceVersions(assignments)[id]); err != nil {
-			return reply{}, err
-		}
-		op.event.ResourceID = id
-		return reply{}, errProjectResourceSelectionLocked
-	}
-	current, err := op.effectiveProjectResource(p.ID, mode, rule, assignments)
+	current, err := op.effectiveProjectResource(scope, rule, assignments)
 	if err != nil {
 		return reply{}, err
 	}
@@ -576,11 +471,11 @@ func putProjectResourceSelection(op *operation) (reply, error) {
 	}
 	version := current.SelectionVersion + 1
 	if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_selections
-		(project_id,resource_id,policy_revision,selection_version,selection,actor,reason,updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id,resource_id) DO UPDATE SET
+		(workspace_id,project_id,resource_id,policy_revision,selection_version,selection,actor,reason,updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (workspace_id,project_id,resource_id) DO UPDATE SET
 		policy_revision=EXCLUDED.policy_revision,selection_version=EXCLUDED.selection_version,selection=EXCLUDED.selection,
 		actor=EXCLUDED.actor,reason=EXCLUDED.reason,updated_at=EXCLUDED.updated_at`,
-		p.ID, id, current.PolicyRevision, version, input.Selection, data, input.Reason, op.now); err != nil {
+		p.WorkspaceID, p.ID, id, current.PolicyRevision, version, input.Selection, data, input.Reason, op.now); err != nil {
 		return reply{}, err
 	}
 	op.event.Reason, op.event.ReasonCode, op.event.PreviousRevision = input.Reason, input.Selection, previous.Version
@@ -590,7 +485,7 @@ func putProjectResourceSelection(op *operation) (reply, error) {
 	current.Selection, current.SelectionVersion = input.Selection, version
 	current.EffectiveState, current.ReasonCode = projectResourceEffectiveState(current, false)
 	current.ETag = ""
-	current.ETag = agentResourcePolicyETag([]any{p.ID, mode, current})
+	current.ETag = agentResourcePolicyETag([]any{scope, current})
 	return projectResourceSelectionReply(current), nil
 }
 

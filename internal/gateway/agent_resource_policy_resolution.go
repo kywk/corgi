@@ -19,17 +19,15 @@ var (
 type resolutionPolicyRule struct {
 	id, kind, source, selection string
 	revision, selectionVersion  int64
-	legacy, applicable          bool
+	applicable                  bool
 	disabledAt                  []int64
 	rule                        agentresources.PlatformPolicyRule
 }
 
 type resourcePolicyResolution struct {
-	enforced         bool
-	migrationVersion int64
-	rules            map[string]resolutionPolicyRule
-	applicable       []resolutionPolicyRule
-	emergencyFence   bool
+	rules          map[string]resolutionPolicyRule
+	applicable     []resolutionPolicyRule
+	emergencyFence bool
 }
 
 // Policy and block reads share the caller's Gateway transaction and advisory
@@ -38,7 +36,7 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	if scope.ProjectID == "" {
 		return nil, nil
 	}
-	policy := resourcePolicyResolution{enforced: true}
+	var policy resourcePolicyResolution
 	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),
 		COALESCE(s.selection,'inherit'),COALESCE(s.selection_version,0),
 		ARRAY(SELECT DISTINCT COALESCE(e.policy_revision,0)
@@ -65,7 +63,7 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	}
 	policy.rules = make(map[string]resolutionPolicyRule, len(platform))
 	for _, item := range platform {
-		fenced, err := op.loadApplicableResourcePolicy(scope.ProjectID, agent, &item)
+		fenced, err := op.loadApplicableResourcePolicy(scope, agent, &item)
 		if err != nil {
 			return nil, err
 		}
@@ -79,17 +77,17 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	return &policy, nil
 }
 
-func (op *operation) loadApplicableResourcePolicy(projectID string, agent CompanyAgent, item *resolutionPolicyRule) (bool, error) {
+func (op *operation) loadApplicableResourcePolicy(scope Scope, agent CompanyAgent, item *resolutionPolicyRule) (bool, error) {
 	if item.revision != 0 {
 		published, err := op.loadAgentResourcePolicyRevision(item.id, item.revision)
 		if err != nil {
 			return false, err
 		}
-		item.rule = published.RuleForProject(projectID)
+		item.rule = published.RuleForProject(scope)
 		item.applicable = policyRuleApplies(item.rule, agent)
 		item.source = "baseline"
 		for _, override := range published.Settings.ProjectOverrides {
-			if override.ProjectID == projectID {
+			if override.WorkspaceID == scope.WorkspaceID && override.ProjectID == scope.ProjectID {
 				item.source = "project_override"
 				break
 			}
@@ -109,7 +107,7 @@ func (op *operation) loadApplicableResourcePolicy(projectID string, agent Compan
 		if err != nil {
 			return false, err
 		}
-		rule := frozen.RuleForProject(projectID)
+		rule := frozen.RuleForProject(scope)
 		if policyRuleApplies(rule, agent) && policyRuleProtects(rule) {
 			return true, nil
 		}
@@ -172,8 +170,6 @@ func (r resolutionPolicyRule) decision(included bool) agentresources.PolicyDecis
 	}
 }
 
-func (p *resourcePolicyResolution) managed() bool { return p != nil && p.enforced }
-
 type resourcePolicyVersionConflict struct {
 	error
 	resourceRevision int64
@@ -191,14 +187,11 @@ func (p *resourcePolicyResolution) inspectReference(ref agentresources.Ref, fiel
 	if !platform {
 		return r, false, nil
 	}
-	if owner == "project" || r.kind != kind || p.enforced && !r.applicable || !p.enforced && !r.legacy {
+	if owner == "project" || r.kind != kind || !r.applicable {
 		return r, false, referenceProblem(errNotFound, field)
 	}
 	if r.disabled() {
 		return r, false, referenceProblem(errResourcePolicyResolutionEmergency, field)
-	}
-	if !p.enforced {
-		return resolutionPolicyRule{}, false, nil
 	}
 	if r.declined() {
 		return r, true, nil
@@ -221,22 +214,19 @@ func (p *resourcePolicyResolution) visibleOption(ref agentresources.Ref) bool {
 	if !found || r.disabled() {
 		return false
 	}
-	if !p.enforced {
-		return r.legacy
-	}
 	return r.applicable && !r.declined() && r.rule.ResourceRevision == ref.Revision
 }
 
-func (op *operation) pinResourcePolicyStep(projectID string, rule resolutionPolicyRule, step agentresources.PlatformPolicyStep) (agentresources.PolicyStep, error) {
-	digest, err := op.resourcePolicyProfileDigest(projectID, step)
+func (op *operation) pinResourcePolicyStep(scope Scope, rule resolutionPolicyRule, step agentresources.PlatformPolicyStep) (agentresources.PolicyStep, error) {
+	digest, err := op.resourcePolicyProfileDigest(scope, step)
 	if err != nil {
 		return agentresources.PolicyStep{}, err
 	}
 	return agentresources.PolicyStep{ResourceID: rule.id, PolicyRevision: rule.revision, PlatformPolicyStep: step, ProfileSHA256: digest}, nil
 }
 
-func (op *operation) resourcePolicyProfileDigest(projectID string, step agentresources.PlatformPolicyStep) (string, error) {
-	digest, approved, err := op.resolveAgentResourcePolicyStep(Scope{ProjectID: projectID}, step)
+func (op *operation) resourcePolicyProfileDigest(scope Scope, step agentresources.PlatformPolicyStep) (string, error) {
+	digest, approved, err := op.resolveAgentResourcePolicyStep(scope, step)
 	if err != nil {
 		return "", err
 	}
@@ -264,6 +254,7 @@ func (op *operation) resourcePolicyControls(p Project, agent CompanyAgent, polic
 		tools: intersectResourcePolicyTools(agent.Tools, p.Policy.Tools),
 		steps: []agentresources.PolicyStep{}, hostCapabilities: []string{},
 	}
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
 	required := make(map[string]resolutionPolicyRule)
 	if parent != nil {
 		controls.parent = parent.ResourcePolicy
@@ -272,7 +263,7 @@ func (op *operation) resourcePolicyControls(p Project, agent CompanyAgent, polic
 			return controls, err
 		}
 		for _, step := range controls.steps {
-			digest, err := op.resourcePolicyProfileDigest(p.ID, step.PlatformPolicyStep)
+			digest, err := op.resourcePolicyProfileDigest(scope, step.PlatformPolicyStep)
 			if err != nil {
 				return controls, referenceProblem(err, "/resolution/required_steps")
 			}
@@ -296,7 +287,7 @@ func (op *operation) resourcePolicyControls(p Project, agent CompanyAgent, polic
 		}
 		controls.hostCapabilities = append(controls.hostCapabilities, rule.RequiredHostCapabilities...)
 		for _, step := range rule.RequiredSteps {
-			pinned, err := op.pinResourcePolicyStep(p.ID, item, step)
+			pinned, err := op.pinResourcePolicyStep(scope, item, step)
 			if err != nil {
 				return controls, referenceProblem(err, "/resolution/required_steps")
 			}
@@ -316,9 +307,7 @@ func (op *operation) resourcePolicyControls(p Project, agent CompanyAgent, polic
 	if len(controls.steps) != 0 {
 		controls.hostCapabilities = append(controls.hostCapabilities, agentresources.GatewayVerifiedFinish)
 	}
-	if len(controls.required)+len(controls.hostCapabilities) != 0 {
-		controls.hostCapabilities = append(controls.hostCapabilities, agentresources.LayeredLoad)
-	}
+	controls.hostCapabilities = append(controls.hostCapabilities, agentresources.LayeredLoad)
 	slices.Sort(controls.hostCapabilities)
 	controls.hostCapabilities = slices.Compact(controls.hostCapabilities)
 	return controls, nil
@@ -388,54 +377,37 @@ func (c *resourcePolicyControls) addStep(step agentresources.PolicyStep) error {
 }
 
 func (op *operation) resolveResourceConfiguration(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
-	parent *CompanyAgentSnapshot, legacyPreview bool) (resolvedResourceConfiguration, error) {
-	return op.resolveResourceConfigurationWithMounts(p, s, policy, parent, legacyPreview, nil)
+	parent *CompanyAgentSnapshot) (resolvedResourceConfiguration, error) {
+	return op.resolveResourceConfigurationWithMounts(p, s, policy, parent, nil)
 }
 
 func (op *operation) resolveResourceConfigurationWithMounts(p Project, s WorkspaceAgentAssignment, policy *resourcePolicyResolution,
-	parent *CompanyAgentSnapshot, legacyPreview bool, mounts *workbenchRouteMounts) (resolvedResourceConfiguration, error) {
-	out := resolvedResourceConfiguration{tools: s.Agent.Tools}
-	var controls resourcePolicyControls
-	if policy.managed() {
-		if policy.emergencyFence {
-			return out, referenceProblem(errResourcePolicyResolutionEmergency, "/resolution")
-		}
-		if err := validateAssignmentResourceDelegation(&s); err != nil {
-			return out, err
-		}
-		var err error
-		controls, err = op.resourcePolicyControls(p, s.Agent, policy, parent)
-		if err != nil {
-			return out, err
-		}
-		out.tools, s.Agent.Tools = controls.tools, controls.tools
-	} else if parent != nil && parent.ResourcePolicy != nil {
-		return out, errResourcePolicyResolutionRuntime
+	parent *CompanyAgentSnapshot, mounts *workbenchRouteMounts) (resolvedResourceConfiguration, error) {
+	var out resolvedResourceConfiguration
+	if policy.emergencyFence {
+		return out, referenceProblem(errResourcePolicyResolutionEmergency, "/resolution")
 	}
-
-	var names map[int]string
-	if policy.managed() || legacyPreview || needsResourceManifest(s) || mounts != nil {
-		resources, err := op.resourceManifestWithMounts(p, s, policy, controls.required, mounts)
-		if err != nil {
-			return out, err
-		}
-		out.manifest, names = &resources.manifest, resources.names
-	}
-	if policy.managed() {
-		var err error
-		out.policy, err = policy.snapshot(p, s, out.manifest, names, controls)
-		if err == nil && !legacyPreview && !out.policy.RequiresV2() && !hasResourceManifestEntries(out.manifest.Entries) {
-			out.manifest = nil
-		}
+	if err := validateAssignmentResourceDelegation(&s); err != nil {
 		return out, err
 	}
-	return out, nil
+	controls, err := op.resourcePolicyControls(p, s.Agent, policy, parent)
+	if err != nil {
+		return out, err
+	}
+	out.tools, s.Agent.Tools = controls.tools, controls.tools
+	resources, err := op.resourceManifestWithMounts(p, s, policy, controls.required, mounts)
+	if err != nil {
+		return out, err
+	}
+	out.manifest = &resources.manifest
+	out.policy, err = policy.snapshot(p, s, out.manifest, resources.names, controls)
+	return out, err
 }
 
 func (p *resourcePolicyResolution) snapshot(project Project, s WorkspaceAgentAssignment, manifest *agentresources.Manifest,
 	names map[int]string, controls resourcePolicyControls) (*agentresources.PolicySnapshot, error) {
 	resolution := agentresources.PolicyResolution{
-		ManifestVersion: agentresources.Version, ResolverVersion: agentresources.PolicyVersion,
+		ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
 		AgentRevision: s.Agent.Revision, AssignmentRevision: s.Revision,
 		InstructionLayers: []agentresources.InstructionLayer{
 			{Layer: agentresources.PlatformRequired, Entries: []agentresources.PolicyEntry{}},
@@ -443,9 +415,6 @@ func (p *resourcePolicyResolution) snapshot(project Project, s WorkspaceAgentAss
 		},
 		ToolAllowlist: controls.tools, RequiredHostCapabilities: controls.hostCapabilities, RequiredSteps: controls.steps,
 		ResultMode: agentresources.HostReference,
-	}
-	if len(controls.hostCapabilities) != 0 {
-		resolution.ManifestVersion = agentresources.PolicyVersion
 	}
 	if len(controls.steps) != 0 {
 		resolution.ResultMode = agentresources.GatewayVerified
@@ -471,7 +440,7 @@ func (p *resourcePolicyResolution) snapshot(project Project, s WorkspaceAgentAss
 	}
 	out := &agentresources.PolicySnapshot{
 		PolicyFormatVersion: agentresources.PolicyVersion, ProjectID: project.ID, WorkspaceID: s.WorkspaceID,
-		AgentID: s.Agent.ID, Capability: s.Agent.Capability, MigrationVersion: p.migrationVersion,
+		AgentID: s.Agent.ID, Capability: s.Agent.Capability,
 		Decisions: []agentresources.PolicyDecision{}, Resolution: resolution,
 	}
 	for _, item := range p.applicable {

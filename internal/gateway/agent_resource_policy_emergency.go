@@ -1,19 +1,19 @@
 package gateway
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
 	"time"
 
-	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type agentResourcePolicyDisableScope struct {
-	Kind       string   `json:"kind"`
-	ProjectIDs []string `json:"project_ids,omitempty"`
+	Kind     string  `json:"kind"`
+	Projects []Scope `json:"projects,omitempty"`
 }
 
 type agentResourcePolicyDisable struct {
@@ -28,7 +28,7 @@ type agentResourcePolicyDisable struct {
 }
 
 type agentResourcePolicyEmergencyTarget struct {
-	ProjectID    string    `json:"project_id"`
+	Scope
 	TaskID       string    `json:"task_id"`
 	AttemptID    string    `json:"attempt_id,omitempty"`
 	LeaseVersion int64     `json:"lease_version,omitempty"`
@@ -49,14 +49,10 @@ func disableAgentResourcePolicy(op *operation, resource storedAgentResource) (re
 	// Use the complete decoded input as the request identity. Do not sort the
 	// original request's scope array before computing the receipt hash.
 	identity := struct {
-		Scope struct {
-			Kind       string   `json:"kind"`
-			ProjectIDs []string `json:"project_ids"`
-		} `json:"scope"`
-		Confirm bool   `json:"confirm"`
-		Reason  string `json:"reason"`
-	}{Confirm: body.Confirm, Reason: body.Reason}
-	identity.Scope.Kind, identity.Scope.ProjectIDs = body.Scope.Kind, body.Scope.ProjectIDs
+		Scope   agentResourcePolicyDisableScope `json:"scope"`
+		Confirm bool                            `json:"confirm"`
+		Reason  string                          `json:"reason"`
+	}{Scope: body.Scope, Confirm: body.Confirm, Reason: body.Reason}
 	return op.idempotentAgentResourcePolicy(resource.ResourceID, body.Key, identity, func() (reply, error) {
 		if !body.Confirm {
 			return reply{}, invalidAgentResourceField("/confirm", "Explicit confirmation is required")
@@ -66,18 +62,20 @@ func disableAgentResourcePolicy(op *operation, resource storedAgentResource) (re
 		}
 		switch body.Scope.Kind {
 		case "all":
-			if body.Scope.ProjectIDs != nil {
-				return reply{}, invalidAgentResourceField("/scope/project_ids", "A global scope contains only kind")
+			if body.Scope.Projects != nil {
+				return reply{}, invalidAgentResourceField("/scope/projects", "A global scope contains only kind")
 			}
 		case "projects":
-			if len(body.Scope.ProjectIDs) == 0 {
-				return reply{}, invalidAgentResourceField("/scope/project_ids", "At least one Project is required")
+			if len(body.Scope.Projects) == 0 || len(body.Scope.Projects) > 256 {
+				return reply{}, invalidAgentResourceField("/scope/projects", "Expected 1 to 256 Project targets")
 			}
-			if err := validateAgentResourcePolicyIDs("/scope/project_ids", body.Scope.ProjectIDs, 256); err != nil {
-				return reply{}, err
-			}
-			for _, projectID := range body.Scope.ProjectIDs {
-				if err := op.requireExistingScope(Scope{ProjectID: projectID}); err != nil {
+			seen := make(map[Scope]bool, len(body.Scope.Projects))
+			for i, scope := range body.Scope.Projects {
+				if !validID(scope.WorkspaceID) || !validID(scope.ProjectID) || seen[scope] {
+					return reply{}, invalidAgentResourceField(fmt.Sprintf("/scope/projects/%d", i), "Invalid or repeated Project target")
+				}
+				seen[scope] = true
+				if err := op.requireExistingScope(scope); err != nil {
 					return reply{}, err
 				}
 			}
@@ -111,11 +109,15 @@ func (op *operation) recordAgentResourcePolicyDisable(resourceID string, scope a
 			return reply{}, err
 		}
 	} else {
-		scope.ProjectIDs = slices.Clone(scope.ProjectIDs)
-		slices.Sort(scope.ProjectIDs)
-		if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_emergency_blocks (operation_id,resource_id,project_id)
-			SELECT $1,$2,project_id FROM unnest($3::text[]) AS target(project_id)`, id, resourceID, pq.Array(scope.ProjectIDs)); err != nil {
-			return reply{}, err
+		scope.Projects = slices.Clone(scope.Projects)
+		slices.SortFunc(scope.Projects, func(a, b Scope) int {
+			return cmp.Or(cmp.Compare(a.WorkspaceID, b.WorkspaceID), cmp.Compare(a.ProjectID, b.ProjectID))
+		})
+		for _, target := range scope.Projects {
+			if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_emergency_blocks (operation_id,resource_id,workspace_id,project_id)
+				VALUES ($1,$2,$3,$4)`, id, resourceID, target.WorkspaceID, target.ProjectID); err != nil {
+				return reply{}, err
+			}
 		}
 	}
 	if err := op.applyResourcePolicyEmergency(id); err != nil {
@@ -133,15 +135,16 @@ func getAgentResourcePolicyDisable(op *operation, resource storedAgentResource) 
 		return reply{}, invalid("Invalid disable_id")
 	}
 	disable := agentResourcePolicyDisable{DisableID: id, ResourceID: resource.ResourceID, State: "active"}
-	var actor []byte
+	var actor, projects []byte
 	var all bool
 	err := op.row(`SELECT e.actor,e.reason,e.created_at,bool_or(b.project_id IS NULL),
-		COALESCE(array_agg(b.project_id ORDER BY b.project_id) FILTER (WHERE b.project_id IS NOT NULL),'{}'),
+		COALESCE(jsonb_agg(jsonb_build_object('workspace_id',b.workspace_id,'project_id',b.project_id)
+			ORDER BY b.workspace_id COLLATE "C",b.project_id COLLATE "C") FILTER (WHERE b.workspace_id IS NOT NULL),'[]'),
 		CASE WHEN bool_and(b.restored_by_revision IS NOT NULL) THEN max(b.restored_by_revision) ELSE 0 END
 		FROM gateway_agent_resource_policy_emergencies e
 		JOIN gateway_agent_resource_policy_emergency_blocks b ON b.operation_id=e.id AND b.resource_id=e.resource_id
 		WHERE e.id=$1 AND e.resource_id=$2 GROUP BY e.id`, id, resource.ResourceID).
-		Scan(&actor, &disable.Reason, &disable.InitiatedAt, &all, pq.Array(&disable.Scope.ProjectIDs), &disable.ClearedByPolicyRevision)
+		Scan(&actor, &disable.Reason, &disable.InitiatedAt, &all, &projects, &disable.ClearedByPolicyRevision)
 	if err != nil {
 		return reply{}, missing(err)
 	}
@@ -152,6 +155,8 @@ func getAgentResourcePolicyDisable(op *operation, resource storedAgentResource) 
 	disable.Scope.Kind = "projects"
 	if all {
 		disable.Scope.Kind = "all"
+	} else if err := json.Unmarshal(projects, &disable.Scope.Projects); err != nil {
+		return reply{}, err
 	}
 	if disable.ClearedByPolicyRevision > 0 {
 		disable.State = "cleared"
@@ -169,15 +174,15 @@ func getAgentResourcePolicyDisable(op *operation, resource storedAgentResource) 
 	if err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT project_id,task_id,attempt_id,COALESCE(lease_version,0),state,updated_at
+	rows, err := op.rows(`SELECT workspace_id,project_id,task_id,attempt_id,COALESCE(lease_version,0),state,updated_at
 		FROM gateway_agent_resource_policy_emergency_targets WHERE disable_id=$1
-		ORDER BY project_id,task_id,attempt_id LIMIT $2 OFFSET $3`, id, limit+1, offset)
+		ORDER BY workspace_id,project_id,task_id,attempt_id LIMIT $2 OFFSET $3`, id, limit+1, offset)
 	if err != nil {
 		return reply{}, err
 	}
 	targets, err := collect(rows, func(row scanner) (agentResourcePolicyEmergencyTarget, error) {
 		var target agentResourcePolicyEmergencyTarget
-		err := row.Scan(&target.ProjectID, &target.TaskID, &target.AttemptID, &target.LeaseVersion, &target.State, &target.UpdatedAt)
+		err := row.Scan(&target.WorkspaceID, &target.ProjectID, &target.TaskID, &target.AttemptID, &target.LeaseVersion, &target.State, &target.UpdatedAt)
 		asUTC(&target.UpdatedAt)
 		return target, err
 	})
@@ -196,29 +201,29 @@ func getAgentResourcePolicyDisable(op *operation, resource storedAgentResource) 
 }
 
 type agentResourcePolicyBlock struct {
-	DisableID  string
-	ProjectID  string
+	DisableID string
+	Scope
 	DisabledAt int64 // policy revision when the scope was frozen
 	RestoredAt int64 // policy revision that cleared the block
 }
 
 func (op *operation) agentResourcePolicyBlocks(resourceID string) ([]agentResourcePolicyBlock, error) {
-	rows, err := op.rows(`SELECT b.operation_id,COALESCE(b.project_id,''),COALESCE(e.policy_revision,0),COALESCE(b.restored_by_revision,0)
+	rows, err := op.rows(`SELECT b.operation_id,COALESCE(b.workspace_id,''),COALESCE(b.project_id,''),COALESCE(e.policy_revision,0),COALESCE(b.restored_by_revision,0)
 		FROM gateway_agent_resource_policy_emergency_blocks b
 		JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
-		WHERE b.resource_id=$1 ORDER BY b.operation_id,b.project_id`, resourceID)
+		WHERE b.resource_id=$1 ORDER BY b.operation_id,b.workspace_id,b.project_id`, resourceID)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (agentResourcePolicyBlock, error) {
 		var b agentResourcePolicyBlock
-		err := row.Scan(&b.DisableID, &b.ProjectID, &b.DisabledAt, &b.RestoredAt)
+		err := row.Scan(&b.DisableID, &b.WorkspaceID, &b.ProjectID, &b.DisabledAt, &b.RestoredAt)
 		return b, err
 	})
 }
 
 func (op *operation) checkAgentResourcePolicyRestorations(report *agentResourcePolicyReport, d storedAgentResourcePolicyDraft,
-	blocks []agentResourcePolicyBlock, projectIDs []string) error {
+	blocks []agentResourcePolicyBlock, projects []Scope) error {
 	history := map[int64]AgentResourcePolicy{0: implicitAgentResourcePolicy(d.ResourceID)}
 	for i, id := range d.Settings.ClearEmergencyDisableIDs {
 		field := fmt.Sprintf("/settings/clear_emergency_disable_ids/%d", i)
@@ -237,13 +242,13 @@ func (op *operation) checkAgentResourcePolicyRestorations(report *agentResourceP
 				}
 				history[block.DisabledAt] = p
 			}
-			targets := []string{block.ProjectID}
-			if block.ProjectID == "" {
-				targets = append(targets, projectIDs...)
+			targets := []Scope{block.Scope}
+			if block.Scope == (Scope{}) {
+				targets = append(targets, projects...)
 			}
-			for _, projectID := range targets {
-				if !replacementAgentResourcePolicyCovers(p.RuleForProject(projectID), d.Settings.RuleForProject(projectID)) {
-					report.addProblem(projectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict", Field: field})
+			for _, scope := range targets {
+				if !replacementAgentResourcePolicyCovers(p.RuleForProject(scope), d.Settings.RuleForProject(scope.WorkspaceID, scope.ProjectID)) {
+					report.addProblem(scope.ProjectID, scope.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict", Field: field})
 				}
 			}
 		}

@@ -199,7 +199,7 @@ func (g *Gateway) applyAgentResourceUpgrade(r *http.Request) (reply, error) {
 			return reply{}, errNotFound
 		}
 		for i, result := range receipt.Results {
-			err := op.readAgentResourceUpgradeTarget(projectID, result.Target)
+			err := op.readAgentResourceUpgradeTarget(resource.ownerScope(), result.Target)
 			if errors.Is(err, errNotFound) {
 				receipt.Results[i] = unavailableAgentResourceUpgradeTarget(result.agentResourceUpgradeTarget)
 			} else if err != nil {

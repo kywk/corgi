@@ -95,19 +95,7 @@ type AssignmentWork struct {
 	DomainInstructions string          `json:"domain_instructions,omitempty"`
 	Skills             []string        `json:"skills,omitempty"`
 
-	AgentResources       *agentresources.Manifest       `json:"agent_resources,omitempty"`
-	PolicyAgentResources *agentresources.PolicyManifest `json:"-"`
-}
-
-func (a assignment) MarshalJSON() ([]byte, error) {
-	type wire assignment
-	if a.AssignmentWork == nil || a.PolicyAgentResources == nil {
-		return json.Marshal(wire(a))
-	}
-	return json.Marshal(struct {
-		wire
-		AgentResources *agentresources.PolicyManifest `json:"agent_resources"`
-	}{wire(a), a.PolicyAgentResources})
+	PolicyAgentResources *agentresources.PolicyManifest `json:"agent_resources,omitempty"`
 }
 
 type nodeHeartbeat struct {
@@ -500,11 +488,7 @@ func registerNode(op *operation) (reply, error) {
 		op.request.Header.Get(modelmeter.AccountingHeader) == "1", resourceReport, pools); err != nil {
 		return reply{}, err
 	}
-	incompatible, err := op.incompatibleAgentResourceLeases(n, resourceCaps)
-	if err != nil {
-		return reply{}, err
-	}
-	if err := op.expire(incompatible...); err != nil {
+	if err := op.expire(); err != nil {
 		return reply{}, err
 	}
 	return op.heartbeatReply()
@@ -554,11 +538,7 @@ func applyNodeHeartbeat(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if resourceReport != nil {
-		incompatible, err := op.incompatibleAgentResourceLeases(n, resourceCaps)
-		if err != nil {
-			return reply{}, err
-		}
-		if err := op.expire(incompatible...); err != nil {
+		if err := op.expire(); err != nil {
 			return reply{}, err
 		}
 	}
@@ -650,30 +630,22 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 	if snapshot := t.AgentSnapshot; snapshot != nil {
 		a.ModelRoute = snapshot.ModelRoute
 		a.Skills = snapshot.Skills
-		if t.resourcePolicy != nil && t.resourcePolicy.RequiresV2() {
-			resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			manifest, err := t.resourcePolicy.WorkerManifest(resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			if t.attemptResourceManifestSHA256 == nil || manifest.ManifestSHA256 != *t.attemptResourceManifestSHA256 ||
-				!slices.Equal(t.Tools, manifest.ToolAllowlist) {
-				return assignment{}, errStale
-			}
-			a.PolicyAgentResources = &manifest
-		} else if snapshot.Resources == nil {
-			a.Harness = snapshot.Harness
-			a.DomainInstructions = snapshot.DomainInstructions
-		} else {
-			resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			a.AgentResources = resources
+		if t.resourcePolicy == nil {
+			return assignment{}, errStale
 		}
+		resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
+		if err != nil {
+			return assignment{}, err
+		}
+		manifest, err := t.resourcePolicy.WorkerManifest(resources)
+		if err != nil {
+			return assignment{}, err
+		}
+		if t.attemptResourceManifestSHA256 == nil || manifest.ManifestSHA256 != *t.attemptResourceManifestSHA256 ||
+			!slices.Equal(t.Tools, manifest.ToolAllowlist) {
+			return assignment{}, errStale
+		}
+		a.PolicyAgentResources = &manifest
 	} else if explicitNodeRoute(t.AttemptModelRoute) {
 		a.ModelRoute = t.AttemptModelRoute
 	}
@@ -928,7 +900,7 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 	}
 	expiry := op.now.Add(op.gateway.leaseTTL)
 	var manifestSHA256, policySnapshotDigest *string
-	if t.resourcePolicy != nil && t.resourcePolicy.RequiresV2() {
+	if t.resourcePolicy != nil {
 		if t.resourcePolicy.AgentID != t.AgentID || t.resourcePolicy.Capability != t.Capability {
 			return reply{}, errState
 		}
@@ -937,8 +909,8 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 			return reply{}, err
 		}
 		manifestSHA256, policySnapshotDigest = &resources.ManifestSHA256, &resources.PolicySnapshotDigest
-	} else if t.agentResources != nil {
-		manifestSHA256 = &t.agentResources.ManifestSHA256
+	} else if t.AgentSnapshot != nil {
+		return reply{}, errState
 	}
 	var workerPoolID, workerModel *string
 	var workerSlot *int
@@ -1058,15 +1030,15 @@ var errResourceLoadDigestMismatch = &apiError{409, "resource_digest_mismatch", "
 func reportAgentResourcesLoaded(op *operation) (reply, error) {
 	var body struct {
 		agentresources.LoadEvent
-		LeaseVersion         int64           `json:"lease_version"`
-		ErrorCode            json.RawMessage `json:"error_code"`
-		PolicySnapshotDigest json.RawMessage `json:"policy_snapshot_digest"`
+		LeaseVersion int64           `json:"lease_version"`
+		ErrorCode    json.RawMessage `json:"error_code"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if body.LeaseVersion <= 0 || !validID(body.EventID) || !agentResourceDigestPattern.MatchString(body.ManifestSHA256) {
-		return reply{}, invalid("Invalid lease version, event id or manifest digest")
+	if body.LeaseVersion <= 0 || !validID(body.EventID) || !agentResourceDigestPattern.MatchString(body.ManifestSHA256) ||
+		!agentResourceDigestPattern.MatchString(body.PolicySnapshotDigest) {
+		return reply{}, invalid("Invalid lease version, event id or resource digest")
 	}
 	switch body.Status {
 	case "loaded":
@@ -1090,16 +1062,11 @@ func reportAgentResourcesLoaded(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.RequestID = body.EventID
-	if a.resourceManifestSHA256 == nil {
+	if a.resourceManifestSHA256 == nil || a.resourcePolicySnapshotDigest == nil {
 		return reply{}, errState
 	}
-	if a.resourcePolicySnapshotDigest != nil {
-		if json.Unmarshal(body.PolicySnapshotDigest, &body.LoadEvent.PolicySnapshotDigest) != nil ||
-			body.LoadEvent.PolicySnapshotDigest != *a.resourcePolicySnapshotDigest {
-			return reply{}, errResourceLoadDigestMismatch
-		}
-	} else if body.PolicySnapshotDigest != nil {
-		return reply{}, invalid("A v1 load report must omit policy_snapshot_digest")
+	if body.PolicySnapshotDigest != *a.resourcePolicySnapshotDigest {
+		return reply{}, errResourceLoadDigestMismatch
 	}
 	if a.resourceLoadReceipt != nil {
 		var receipt agentresources.LoadReceipt

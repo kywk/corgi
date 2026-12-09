@@ -26,28 +26,20 @@ func textResourceCapabilities() *agentresources.Capabilities {
 // what this process and its host offered.
 func IntersectResourceCapabilities(offer, accepted *agentresources.Capabilities) *agentresources.Capabilities {
 	if offer == nil || accepted == nil || accepted.MaxResolvedTextBytes < 1 ||
-		!slices.Contains(accepted.ContentFormats, agentresources.TextFormat) {
+		!slices.Contains(accepted.ContentFormats, agentresources.TextFormat) ||
+		!slices.Equal(offer.ManifestVersions, []int{agentresources.PolicyVersion}) ||
+		!slices.Equal(accepted.ManifestVersions, []int{agentresources.PolicyVersion}) {
 		return nil
 	}
 	caps := textResourceCapabilities()
 	caps.MaxResolvedTextBytes = min(caps.MaxResolvedTextBytes, offer.MaxResolvedTextBytes, accepted.MaxResolvedTextBytes)
-	caps.ManifestVersions = nil
 	for _, capability := range offer.RuntimeCapabilities {
 		if slices.Contains(accepted.RuntimeCapabilities, capability) {
 			caps.RuntimeCapabilities = append(caps.RuntimeCapabilities, capability)
 		}
 	}
-	for _, version := range offer.ManifestVersions {
-		if slices.Contains(accepted.ManifestVersions, version) &&
-			(version != agentresources.PolicyVersion || slices.Contains(caps.RuntimeCapabilities, agentresources.LayeredLoad)) {
-			caps.ManifestVersions = append(caps.ManifestVersions, version)
-		}
-	}
-	if len(caps.ManifestVersions) == 0 {
+	if !slices.Contains(caps.RuntimeCapabilities, agentresources.LayeredLoad) {
 		return nil
-	}
-	if !slices.Contains(caps.ManifestVersions, agentresources.PolicyVersion) {
-		caps.RuntimeCapabilities = nil
 	}
 	for _, host := range offer.PackageHosts {
 		if slices.Contains(accepted.PackageHosts, host) {
@@ -66,37 +58,6 @@ func IntersectResourceCapabilities(offer, accepted *agentresources.Capabilities)
 // result to Gateway. An empty string is an explicit candidate.
 func ValidGatewayOutput(output string) bool {
 	return len(output) <= 32768 && utf8.ValidString(output) && !strings.ContainsRune(output, 0)
-}
-
-// AgentResourceLoadError verifies a text assignment before exposing its content
-// to a worker. An empty code also covers legacy assignments without a manifest.
-func (a Assignment) AgentResourceLoadError(capabilities *agentresources.Capabilities) string {
-	if a.PolicyResources != nil {
-		return a.PolicyResourceLoadError(capabilities)
-	}
-	m := a.AgentResources
-	if m == nil {
-		return ""
-	}
-	if m.ManifestVersion != agentresources.Version || m.ResolverVersion != agentresources.Version ||
-		slices.ContainsFunc(m.Entries, func(e agentresources.Entry) bool { return e.ContentFormat != agentresources.TextFormat }) {
-		return "unsupported_format"
-	}
-	if !m.VerifyText() {
-		return "digest_mismatch"
-	}
-	if m.AttachmentsSizeBytes != 0 || slices.ContainsFunc(m.Entries, func(e agentresources.Entry) bool { return e.Package != nil }) {
-		return "package_not_ready"
-	}
-	if !capabilities.Supports(a.ProjectID, m) {
-		return "unsupported_format"
-	}
-	if len(m.Entries) == 0 || slices.ContainsFunc(m.Entries, func(e agentresources.Entry) bool {
-		return e.Trust != "platform" && e.Trust != "project"
-	}) {
-		return "load_failed"
-	}
-	return ""
 }
 
 // PolicyResourceLoadError checks a v2 projection against the assignment and the
@@ -120,7 +81,7 @@ func (a Assignment) PolicyResourceLoadError(capabilities *agentresources.Capabil
 		}) {
 		return "unsupported_format"
 	}
-	if !capabilities.SupportsPolicy(a.ProjectID, m) {
+	if !capabilities.SupportsPolicy(a.WorkspaceID, a.ProjectID, m) {
 		return "package_not_ready"
 	}
 	return ""
@@ -134,11 +95,11 @@ func (c *NodeClient) loadAgentResources(ctx context.Context, a *Assignment, capa
 	event := agentresources.LoadEvent{
 		EventID: "resources-load", ManifestSHA256: manifest, PolicySnapshotDigest: policy, Status: "loaded",
 	}
-	if !resourceDigest.MatchString(manifest) || a.PolicyResources != nil && !resourceDigest.MatchString(policy) {
+	if !resourceDigest.MatchString(manifest) || !resourceDigest.MatchString(policy) {
 		return errors.New("agent resources: invalid manifest digest")
 	}
-	event.ErrorCode = a.AgentResourceLoadError(capabilities)
-	if event.ErrorCode == "" && a.PolicyResources != nil {
+	event.ErrorCode = a.PolicyResourceLoadError(capabilities)
+	if event.ErrorCode == "" {
 		request, err := a.newChatRequest()
 		if err != nil {
 			event.ErrorCode = "load_failed"

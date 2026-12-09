@@ -52,7 +52,6 @@ type taskAgentConfiguration struct {
 	Current                *currentTaskAgentSettings `json:"current"`
 	PublicationRevision    *int64                    `json:"publication_revision"`
 
-	AgentResourceDeliveries       []agentResourceDelivery       `json:"agent_resource_deliveries,omitempty"`
 	AgentResourcePolicyDeliveries []agentResourcePolicyDelivery `json:"agent_resource_policy_deliveries,omitempty"`
 }
 
@@ -134,33 +133,11 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	comparison.AgentResourceDeliveries, err = op.taskAgentResourceDeliveries(id)
-	if err != nil {
-		return reply{}, err
-	}
 	comparison.AgentResourcePolicyDeliveries, err = op.taskAgentResourcePolicyDeliveries(id)
 	if err != nil {
 		return reply{}, err
 	}
 	return respond(200, comparison), nil
-}
-
-func (op *operation) taskAgentResourceDeliveries(taskID string) ([]agentResourceDelivery, error) {
-	rows, err := op.rows(`SELECT id,node_id,claimed_at,agent_resource_load_receipt FROM gateway_attempts
-		WHERE task_id=$1 AND agent_resource_manifest_sha256 IS NOT NULL AND agent_resource_policy_snapshot_digest IS NULL
-		ORDER BY claimed_at,id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(row scanner) (agentResourceDelivery, error) {
-		var id, nodeID string
-		var dispatchedAt time.Time
-		var receipt []byte
-		if err := row.Scan(&id, &nodeID, &dispatchedAt, &receipt); err != nil {
-			return agentResourceDelivery{}, err
-		}
-		return agentResourceDeliveryView(id, nodeID, dispatchedAt, receipt)
-	})
 }
 
 func (op *operation) taskAgentResourcePolicyDeliveries(taskID string) ([]agentResourcePolicyDelivery, error) {

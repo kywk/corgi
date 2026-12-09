@@ -121,11 +121,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, a.ExpiresAt)
 			defer cancel()
-			if a.AgentResources != nil {
-				if err := w.client.loadAgentResources(ctx, &a, textResourceCapabilities(), 500*time.Millisecond); err != nil {
-					return Outcome{}, err
-				}
-			}
+
 		}
 	}
 	var request chatRequest
@@ -217,7 +213,7 @@ func (a Assignment) newChatRequest() (chatRequest, error) {
 	if a.PolicyResources != nil {
 		return agentchat.NewPolicyResourceRequest(input, a.PolicyResources)
 	}
-	return agentchat.NewResourceRequest(a.Harness, input, a.AgentResources)
+	return agentchat.NewRequest(a.Harness, input)
 }
 
 func (w chatWorker) gatewayCompletion(ctx context.Context, lease Lease, requestID string, request chatRequest,

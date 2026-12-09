@@ -2,7 +2,7 @@
 
 Corgi runtime 透過 Streamable HTTP 連線到部署者為各 Project 指定的 MCP 伺服器。每個工具綁定包含 Gateway 工具 ID、MCP 工具名稱及模型的 function 名稱。模型只能看見任務快照內有本機綁定的工具。任務輸入、模型參數與探索回應都無法變更連線端點或新增綁定。
 
-外部 Agent 向 Corgi 領件見[外部 Worker MCP v1](worker-mcp-v1.md)。Harness 與 Skill 的能力協商、manifest 和載入回報見 [Agent 資源 v1](agent-resources-v1.md#外部-worker-mcp)。
+外部 Agent 向 Corgi 領件見[外部 Worker MCP v1](worker-mcp-v1.md)。Harness 與 Skill 的能力宣告、manifest 和載入回報見 [Agent 資源 runtime v2](agent-resource-runtime-v2.md#節點能力與強制載入)。
 
 受管 Project 的工具簽發及消費另外採用資源政策的有效交集與租約檢查。[runtime v2 工具與必要步驟](agent-resource-runtime-v2.md#gateway-工具與必要步驟)
 

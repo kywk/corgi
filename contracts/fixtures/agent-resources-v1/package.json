@@ -34,6 +34,7 @@
     "body_utf8": "# QA format\n"
   },
   "ready_package": {
+    "workspace_id": "qa",
     "project_id": "local-ai",
     "ref": {
       "resource_id": "ar-package-a7",
@@ -43,47 +44,65 @@
     "package_sha256": "c8a335948bf2cc16d5c82923619fa39e7b282b7106cd93e316a9eadc529775a7"
   },
   "manifest": {
-    "manifest_version": 1,
-    "resolver_version": 1,
     "agent_revision": 2,
     "assignment_revision": 4,
-    "manifest_sha256": "eadca13ba3f4005b8cb9da2e43598ce778dc0302f97e3e8a206eea4b1026e9e9",
     "resolved_text_size_bytes": 38,
     "attachments_size_bytes": 12,
-    "entries": [
+    "manifest_version": 2,
+    "resolver_version": 2,
+    "instruction_layers": [
       {
-        "kind": "skill",
-        "source": "project_resource",
-        "trust": "project",
-        "required": false,
-        "ref": {
-          "resource_id": "ar-package-a7",
-          "revision": 1
-        },
-        "name": "QA 套件",
-        "content_format": "text/plain",
-        "text_sha256": "94e60244d690435eee13261d2d694cde9d3b2c62a3768286540ed5a13acbed8d",
-        "text_size_bytes": 38,
-        "required_tools": [
-          "notes.read"
-        ],
-        "text_body": "依宿主安裝的 QA 流程執行。\n",
-        "package": {
-          "host_type": "codex",
-          "entrypoint": "SKILL.md",
-          "version": "1.0.0",
-          "sha256": "c8a335948bf2cc16d5c82923619fa39e7b282b7106cd93e316a9eadc529775a7",
-          "attachments": [
-            {
-              "path": "SKILL.md",
-              "size_bytes": 12,
-              "sha256": "8a6d073abee3d8621a36a771591e2382b4cff699949e9f2893c9f3c66829db47",
-              "asset_id": "asset-attempt-package-1"
+        "layer": "platform_required",
+        "entries": []
+      },
+      {
+        "layer": "standard",
+        "entries": [
+          {
+            "kind": "skill",
+            "source": "project_resource",
+            "trust": "project",
+            "required": false,
+            "ref": {
+              "resource_id": "ar-package-a7",
+              "revision": 1
+            },
+            "name": "QA 套件",
+            "content_format": "text/plain",
+            "text_sha256": "94e60244d690435eee13261d2d694cde9d3b2c62a3768286540ed5a13acbed8d",
+            "text_size_bytes": 38,
+            "required_tools": [
+              "notes.read"
+            ],
+            "text_body": "依宿主安裝的 QA 流程執行。\n",
+            "package": {
+              "host_type": "codex",
+              "entrypoint": "SKILL.md",
+              "version": "1.0.0",
+              "sha256": "c8a335948bf2cc16d5c82923619fa39e7b282b7106cd93e316a9eadc529775a7",
+              "attachments": [
+                {
+                  "path": "SKILL.md",
+                  "size_bytes": 12,
+                  "sha256": "8a6d073abee3d8621a36a771591e2382b4cff699949e9f2893c9f3c66829db47",
+                  "asset_id": "asset-attempt-package-1"
+                }
+              ]
             }
-          ]
-        }
+          }
+        ]
       }
-    ]
+    ],
+    "tool_allowlist": [
+      "notes.read"
+    ],
+    "required_host_capabilities": [
+      "layered_load"
+    ],
+    "required_steps": [],
+    "result_mode": "host_reference",
+    "policy_snapshot_digest": "1c17cc155c336ae2c2c271255c72684067271727781705588abfe5038d882a75",
+    "manifest_sha256": "ce117616921f57bd8792aebb2e908a96b13ce980e120aa7f3cdcbd8b24aee600"
   },
   "attempt_download": {
     "node_id": "notes-node",

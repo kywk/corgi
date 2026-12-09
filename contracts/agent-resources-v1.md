@@ -1,8 +1,8 @@
-# Corgi Agent 資源 v1 契約
+# Corgi Agent 資源庫契約
 
 本契約說明平台與 Project 的 Agent 資源介面。[HTTP v1 OpenAPI](openapi-v1.json) 收錄路由、資料結構及 MCP 欄位。管理身分、時間、識別碼及 HTTP 共用格式沿用 [HTTP v1](http-v1.md#通用格式與身分)。
 
-平台資源的 Project 適用政策、選擇見 [Agent 資源政策](agent-resource-policy.md)。受管 Project 的資源解析套用該契約，需新執行保證的任務另協商 [runtime manifest v2](agent-resource-runtime-v2.md)。資源正文與套件的版本發布仍走 B1–B5。
+平台資源的 Project 適用政策、選擇見 [Agent 資源政策](agent-resource-policy.md)。所有 Project 套用資源政策，Agent 任務使用 [runtime manifest v2](agent-resource-runtime-v2.md)。資源正文與套件的版本發布仍走 B1–B5。
 
 ## B1 資源庫
 
@@ -68,7 +68,7 @@
 | 操作 | 可用身分與條件 |
 | --- | --- |
 | 平台資源管理 | 全域 `superadmin`。 |
-| Project 資源管理 | 涵蓋整個目標 Project 的 `superadmin` 或 `workspace admin`。單一 Workspace grant 無法管理 Project 資源庫。 |
+| Project 資源管理 | 全域 `superadmin`，或在該 Project 所屬 Workspace 具資源管理動作的身分。 |
 | 唯讀稽核與維運 | `audit`、`business manager` 依相同資源範圍讀取集合、單筆及版本中繼資料。`audit` 可查授權內的使用位置。`business manager` 由任務查詢取得其範圍內的下發與載入資訊。草稿、正文與附件限具資源管理權的呼叫者。Project 使用了平台資源時，授權管理者從 Project Agent 預覽查閱可選用版本，平台庫路徑仍需全域管理或唯讀指派。 |
 
 授權以本次經驗證的角色指派判斷，涵蓋列表、查詢、使用位置與附件。先驗角色及目標範圍，再驗資源、版號與附屬物件。憑證無效回 `401 unauthenticated`，角色不允許回 `403 forbidden`，角色可用但範圍不符或查無目標回 `404 not_found`。在 Project 路徑查別的 Project 或平台 ID 的回應與查無資源相同。
@@ -158,7 +158,7 @@
 
 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-resources/preview` 接收 `{agent_revision,assignment_revision,catalog?,assignment?}`。兩個修訂版欄位指定目前基準，`assignment_revision:0` 表示目標尚未分配，須附 `assignment`。`catalog`、`assignment` 分別使用擴充的兩種發布設定，兩者皆省略時預覽目前配置。候選設定不可為 `null`。修改候選需符合該欄位的發布權限，`catalog` 只供全域superadmin。已知目標的授權與基準在解析前判斷，基準不符回 `409 version_conflict`。
 
-結果為 `200 {platform_options,platform_skill_selection,blockers,resolution?,requirements?}`。`platform_options` 包含四個清單 `allowed_harness_refs`、`required_skill_refs`、`allowed_skill_refs`、`default_skill_refs`，項目為 `{ref,slug,name,status}`，`status` 為 `published`、`archived` 或 `revoked`，同時封存且撤銷時使用 `revoked`。`platform_skill_selection` 為 `inherit` 或 `explicit`。有語意錯誤時回可見的 `blockers` 而省略 `resolution` 與 `requirements`。不可見的引用只以 `not_found` 與該欄位置回報。有效時回空 `blockers` 及解析結果。範圍內有配置管理權可讀取正文，唯讀任務或稽核投影依後述規則。
+結果為 `200 {platform_options,platform_skill_selection,blockers,policy_resolution?}`。`platform_options` 包含 `allowed_harness_refs`、`required_skill_refs`、`allowed_skill_refs`、`default_skill_refs` 四個清單，項目為 `{ref,slug,name,status}`。`platform_skill_selection` 為 `inherit` 或 `explicit`。成功時回空 `blockers` 與 [v2 解析中繼資料](agent-resource-runtime-v2.md#表示法與-digest)。遇到阻擋時省略解析結果，不可見的引用只回 `not_found` 及欄位位置。
 
 預覽、送件、版本試跑及工作流子任務共用下列解析順序。子任務仍受父任務既有範圍限制，試跑仍受既有受管路由與替身工具限制。
 
@@ -166,16 +166,14 @@
 2. 接續放入必要 Skill、平台繼承或明確選用的 Skill、Project Skill、公司 `manual_skills`、分配 `manual_skills`。各欄按陣列順序。傳統 Skill ID 依原規則在 `skills` 欄下發。相同的固定引用出現多次時使用第一次；有效配置內同一資源選到不同版本時回報 `resource_reference_conflict`，不自動選版。必要性與信任層級由第一次出現的位置決定。允許清單可保存同一資源的多個可選版本，未生效的選項不占執行大小。
 3. 每筆來源記錄 `trust:platform` 或 `trust:project`。公司目錄、必要引用及繼承的預設為 `platform`。Project 設定、明確選項與手寫補充為 `project`，即使明確選項的來源資源屬平台。共同使用現行設定與當前權限驗證引用、工具與大小。`required_tools` 只能核對既有 Agent 核准與 Project 當前政策的交集。新增引用時連同選用清單檢查版號，新增分配繼承舊來源也算新增引用。封存後可保留同一目標、同一配置欄位與相同版號。撤銷版禁止生效。
 
-`AgentResourceResolution` 為 `{manifest_version:1,resolver_version:1,agent_revision,assignment_revision,manifest_sha256,resolved_text_size_bytes,attachments_size_bytes,entries}`。`entries` 是整份配置的合成順序，每筆 `AgentResourceEntry` 如下。解析最多 128 筆，超過回 `invalid_request`，文字或資產超量按前述錯誤處理。`requirements` 為 `{manifest_version:1,content_formats:["text/plain"],min_resolved_text_bytes,packages}`，`packages` 依解析順序列 `{ref,host_type,package_sha256}`。有效的純舊配置在預覽仍可有解析結果，送件維持原快照、派工及欄位格式。
+每份配置最多解析 128 個項目，文字及資產超量依前述錯誤處理。下列欄位供政策解析與資源中繼資料使用。
 
 | 項目欄位 | 值與出現條件 |
 | --- | --- |
-| `kind,source,trust,required` | `kind` 為 `harness` 或 `skill`。`source` 為 `platform_resource`、`project_resource`、`catalog_harness`、`assignment_domain_instructions`、`assignment_harness`、`catalog_manual_skill` 或 `assignment_manual_skill`。`required` 僅對 `required_skill_refs` 為 `true`。 |
+| `kind,source,trust,required` | `kind` 為 `harness` 或 `skill`。`source` 為 `platform_resource`、`project_resource`、`catalog_harness`、`assignment_domain_instructions`、`assignment_harness`、`catalog_manual_skill` 或 `assignment_manual_skill`。`runtime manifest` 中僅 `platform_required` 區段的項目為 `required:true`。 |
 | `ref?`、`manual_id?`、`name?` | 兩個 `*_resource` 來源必附 `ref:{resource_id,revision}`；兩個手寫 Skill 來源必附 `manual_id`。這四種來源都附顯示用 `name`。其餘省略。 |
 | `content_format,text_size_bytes,text_sha256,required_tools` | 文字格式及正文的位元組、摘要與工具需求。傳統文字等無需求的項目使用 `[]`。 |
 | `text_body?`、`package?` | 正文授權後可見。套件項目附 B4 `package`。沒有有效租約的投影省略每筆附件的 `asset_id`。 |
-
-`manifest_sha256` 計算固定序列的 SHA-256。首列為 `corgi-agent-resource-manifest-v1`，第二列為 `resolver_version`、`agent_revision`、`assignment_revision`、`entries` 筆數。各筆依序用一列，欄位依序為 `kind`、`source`、`trust`、`required`（`0`／`1`）、`ref.resource_id`、`ref.revision`、`manual_id`、`text_size_bytes`、`text_sha256`、`package.sha256`、`required_tools` 筆數及依陣列順序添加的各個工具 ID。缺席欄位用空字串，整數為十進位無前導零。列內欄位以單一 TAB 分隔，每列含結尾 LF，所有位元組為 ASCII。使用原始正文摘要承接 UTF-8。任務、attempt、租約憑證及 `asset_id` 不進入摘要。相同設定 revision 的預覽、內建 Worker、外部 MCP 與重試 attempt 對應同一摘要。
 
 送件成功在原交易保存 Agent／分配 revision、有效權限、來源順序及已解析的正文或不可變內容位址。沿用原任務的冪等鍵、快照與重試語意。派工、續租及資產取用再驗即時政策、撤銷與授權範圍。`GET /v1/admin/tasks/{id}/agent-configuration` 的 `snapshot` 與 `current` 可附 `agent_resources:AgentResourceResolution`。`snapshot` 為原快照；`current` 可解析時回現況，遇到阻擋則可附 `agent_resource_blockers:[AgentResourceProblem]`。任務設定查詢只提供中繼資料，省略 `text_body` 與 `asset_id`。清理後沿用 `snapshot_purged`，保留來源及摘要。確認配置存在不代表已下發或已載入。
 
@@ -183,29 +181,13 @@
 
 `GET R/usage` 根據資源及選用的 `revision` 查目前已發布配置直接保存的引用。指定的 revision 須存在。回應為 `{usage:[{ref,target,target_revision,fields}],total,next_cursor?}`。`target` 沿用 `ReleaseTarget`，公司 Agent 只含 `agent_id`，分配另有 `project_id` 與 `workspace_id`。`fields` 為該版在發布 `settings` 相對位置的 JSON Pointer 陣列，照設定欄位及陣列順序。每個 `(target,ref)` 一筆。依 `(project_id,workspace_id,agent_id,ref.revision)` 遞增排序，省略的範圍以空字串排序。Gateway 先按使用位置的 grant 過濾，再計算 `total` 並分頁。繼承不新增直接引用紀錄，歷史任務用任務設定查詢。
 
-## B3 節點協商、領件與載入
+## B3 節點能力、領件與載入
 
-### 能力與派工
-
-`register` 的成功回應可附 `X-Corgi-Agent-Resources: 1`。節點收到此標頭後，可在 session 心跳或註冊時提供新欄位。新欄位 `agent_resource_capabilities` 為 `{manifest_versions:[1],content_formats:["text/plain"],max_resolved_text_bytes,package_hosts?,ready_packages?}`。`max_resolved_text_bytes` 是 1–131,072 的整數。B3 文字節點省略或使用空的 B4 陣列。`register` 省略或傳 `null` 表示未協商，`heartbeat` 省略沿用、`null` 清除。能力以 `NodeHeartbeat.agent.agent_resource_capabilities` 回報 Gateway 接受的值，未協商時省略。節點仍需符合已核發的 Project／Workspace、路由、能力與既有政策。管理端 `Node` 可回同一欄位供維運。
-
-只有需要新內容的工作回傳 `WorkAssignment.agent_resources`，且只派發給已協商正確 manifest 版號、支援格式及至少所需文字容量的節點。套件亦須有該範圍、固定版號與摘要的就緒紀錄。符合傳統派工條件的節點若都缺相符的新能力或套件，任務在佇列回 `agent_resources_not_ready` 原因，指定領件沿用 `204`。不需新內容的任務維持原形狀，可由任一合格的節點執行。已協商能力降低導致原租約不再相容時，沿用既有取消及回收流程，原因為 `policy_revoked`。取消訊息保持原精簡形狀。
-
-`WorkAssignment.agent_resources` 為 `AgentResourceManifest`，與前述解析結果同形，所有有效正文內嵌，附件另附租約範圍的 `asset_id`。接收端依清單順序與 `trust` 套用。清單已有傳統指示的區塊，因此接收端只從清單套用這些區塊一次，傳統 `skills` 繼續作為識別碼。接收端按實際 HTTP／stdio 編碼處理 JSON 長度，131,072 位元組限制的是解碼後的生效正文。能力及摘要也用於 register／heartbeat 對帳，同一 attempt 和租約回同一組 manifest 與資產識別碼。
-
-### 載入回報
-
-`POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded` 使用原節點 Bearer token。請求為 `{lease_version,event_id,manifest_sha256,status,error_code?}`，成功回 `200 {attempt_id,event_id,manifest_sha256,status,error_code?,reported_at}`。`event_id` 是節點產生的 `Identifier`。`status` 為 `loaded` 或 `failed`。`failed` 必附 `error_code`，可用 `digest_mismatch`、`asset_unavailable`、`unsupported_format`、`package_not_ready` 或 `load_failed`，`loaded` 省略此欄。所有回報均使用該租約收到的 `manifest_sha256`，即使節點核對實際內容時發現摘要不符。
-
-Gateway 先驗證 node 憑證、attempt 歸屬、當前租約及存取政策。活躍租約才可重送回報；同 `(node_id,attempt_id,lease_version,event_id)` 同內容回原收據，改內容回 `409 idempotency_conflict`。每個 attempt 綁定一個已接受的終局載入回報，另一個事件 ID 回 `409 invalid_state`。無 manifest 的 attempt 回 `409 invalid_state`。租約取消、過期、換版或回收回 `409 stale_lease`。
-
-節點載入前核對文字及所需資產摘要，只有成功載入才開始使用該配置。載入失敗按既有 attempt 流程停止並回收。載入收據記錄宿主回報，不增加 tool 或 model 權限，也不取代 finish。`GET /v1/admin/tasks/{id}/agent-configuration` 可回頂層 `agent_resource_deliveries:[{attempt_id,node_id,dispatched_at,loaded_event?}]`，依下發時間與 attempt ID 遞增。`AdminTask` 可回最新 attempt 的 `agent_resource_delivery`，維運投影只含上述中繼資料。下發紀錄由 Gateway 在首次成功指派時記下；`loaded_event` 只有收到回報才出現。
+節點宣告 v2 能力與 Gateway 的派工、領件、載入收據見 [runtime manifest v2](agent-resource-runtime-v2.md#節點能力與強制載入)。
 
 ### 外部 Worker MCP
 
-`corgi_worker_check_in` 保留 `{}` 操作及原回應。支援內容的客戶端可附 `{agent_resource_capabilities:{manifest_versions:[1],content_formats:["text/plain"],max_resolved_text_bytes,package_hosts?}}`。轉接器以客戶端、部署設定及 Gateway 三者的交集協商並在 `ready` 的結果中回同形的 `agent_resource_capabilities`。未協商時省略。客戶端不提供 `ready_packages`，就緒資訊取自部署者管理的安裝清單。以相同參數重送取得原報到收據，變更參數需開始新工作階段。
-
-`corgi_worker_claim` 仍使用 `{}`，只在成功協商的新內容工作附 `assignment.agent_resources`。manifest 與 HTTP 相同，轉接器保存 `lease_version`、node token 及取用附件的 HTTP 端點。`corgi_worker_resources_loaded` 的 `arguments` 為 `{attempt_id,event_id,manifest_sha256,status,error_code?}`，成功 `structuredContent` 使用 HTTP 收據格式。轉接器只代理目前工作階段的 attempt，並附原 `lease_version`。錯誤沿用 MCP `isError`、`code` 及 `retryable` 結構。`resource_digest_mismatch` 為 `retryable:false`，暫時連線失敗沿用 `gateway_unavailable`。資產取用由部署綁定的轉接器處理。領件、取消與其他工具依原契約。[Worker MCP v1](worker-mcp-v1.md)
+`corgi_worker_check_in` 可帶 v2 的 `agent_resource_capabilities`。轉接器回報宿主、部署設定與 Gateway 共同支援的能力。套件就緒資訊取自部署者管理的安裝清單。`corgi_worker_claim` 與 `corgi_worker_resources_loaded` 使用相同的 v2 manifest 與摘要。操作見 [Worker MCP v1](worker-mcp-v1.md)。
 
 ## B4 套件與附件
 
@@ -232,7 +214,7 @@ Gateway 先驗證 node 憑證、attempt 歸屬、當前租約及存取政策。�
 
 二進位傳輸採原始全文，不接受 Range 及變更位元組的 Content-Encoding。成功下載帶 `Content-Length` 與 `Cache-Control: no-store`。先驗 scope、狀態，再檢查具名草稿或不可變版本的附件索引。上傳結束時原子重驗草稿版號後綁定內容。如宣告的內容尚未上傳，發布預檢會有 `resource_attachment_missing`。執行下載的 `asset_id` 由 Gateway 為授權 attempt 的附件配置，換 attempt 即換 ID，僅能在原 node、attempt、租約版本、Project／Workspace、資源撤銷及現行政策均符合時取用。其他 attempt 或跨範圍回 `404 not_found`，已取消或過期租約回 `409 stale_lease`。摘要本身沒有下載授權。MCP 轉接器負責依租約取用所需資料及驗證，宿主安裝及執行入口仍由部署管理。
 
-能力欄位 `package_hosts` 是最多 32 個互異的 `host_type`；`ready_packages` 最多 256 筆，格式 `{project_id,ref,host_type,package_sha256}`。完整能力物件取代舊值，省略 B4 陣列代表空陣列。`ready_packages` 只允許節點核發的 Project、已發布的可見套件、已宣告的宿主類型與完全相符的摘要。重複 `(project_id,ref)`、未宣告的宿主類型或摘要不符回 `400 invalid_request`，超出核發範圍回 `404 not_found`。同 Project 內的 Workspace 授權在派工和取用時再查。就緒狀態由部署者核准安裝後由節點回報；新安裝未就緒時維持排隊。
+能力欄位 `package_hosts` 是最多 32 個互異的 `host_type`；`ready_packages` 最多 256 筆，格式 `{workspace_id,project_id,ref,host_type,package_sha256}`。完整能力物件取代舊值，省略 B4 陣列代表空陣列。`ready_packages` 只允許節點核發的 Project、已發布的可見套件、已宣告的宿主類型與完全相符的摘要。重複 `(workspace_id,project_id,ref)`、未宣告的宿主類型或摘要不符回 `400 invalid_request`，超出核發範圍回 `404 not_found`。派工與取用時再次驗證完整 Workspace／Project 範圍。就緒狀態由部署者核准安裝後由節點回報；新安裝未就緒時維持排隊。
 
 套件領件另附 MCP 的 `assignment.package_entrypoints`。每筆依 manifest 順序包含 `ref`、`host_type`、`package_sha256` 及部署者預先安裝的本機絕對路徑 `entrypoint_path`。轉接器驗證預先安裝的檔案與租約範圍內下載的附件；宿主依部署者核准的方式載入。設定格式見[操作指南](../docs/guides/agent-resources.md#套件型-skill)。
 
@@ -254,6 +236,6 @@ superadmin可在 `POST /v1/admin/retention/purge` 提供 `agent_resource_before`
 
 - 公司 Agent、繼承與明確零項分配、任務快照、註冊、領件及 MCP 報到。
 - 資源建立、草稿競爭、具名覆核、發布及跨範圍拒絕。[資源庫](fixtures/agent-resources-v1/library.json)
-- 預覽、HTTP 與 MCP 的相同 manifest 摘要、載入收據及過期租約。[派工](fixtures/agent-resources-v1/dispatch.json)
+- 預覽、HTTP 與 MCP 的相同 manifest 摘要、載入收據及過期租約。[派工](fixtures/agent-resource-policy/runtime.json)
 - 套件 manifest、附件上傳、就緒、租約下載與摘要錯誤。[套件](fixtures/agent-resources-v1/package.json)
 - UTF-8 單筆與解析後文字、單一附件、套件與派工附件的邊界及超出一個位元組。[位元組界限](fixtures/agent-resources-v1/limits.json)

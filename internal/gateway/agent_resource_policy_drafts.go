@@ -1,13 +1,13 @@
 package gateway
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -41,8 +41,9 @@ type agentResourcePolicyDraftInput struct {
 	Settings     *struct {
 		Baseline         agentResourcePolicyRuleInput `json:"baseline"`
 		ProjectOverrides []struct {
-			ProjectID string                       `json:"project_id"`
-			Rule      agentResourcePolicyRuleInput `json:"rule"`
+			WorkspaceID string                       `json:"workspace_id"`
+			ProjectID   string                       `json:"project_id"`
+			Rule        agentResourcePolicyRuleInput `json:"rule"`
 		} `json:"project_overrides"`
 		ClearEmergencyDisableIDs []string `json:"clear_emergency_disable_ids"`
 	} `json:"settings"`
@@ -80,21 +81,25 @@ func (body agentResourcePolicyDraftInput) validate() (agentresources.PlatformPol
 		Baseline: baseline, ProjectOverrides: make([]agentresources.PlatformPolicyProjectOverride, 0, len(body.Settings.ProjectOverrides)),
 		ClearEmergencyDisableIDs: body.Settings.ClearEmergencyDisableIDs,
 	}
-	seen := make(map[string]bool, len(body.Settings.ProjectOverrides))
+	seen := make(map[Scope]bool, len(body.Settings.ProjectOverrides))
 	for i, override := range body.Settings.ProjectOverrides {
 		field := fmt.Sprintf("/settings/project_overrides/%d", i)
-		if !validID(override.ProjectID) || seen[override.ProjectID] {
-			return settings, invalidAgentResourceField(field+"/project_id", "Invalid or repeated Project identifier")
+		if !validID(override.WorkspaceID) {
+			return settings, invalidAgentResourceField(field+"/workspace_id", "Invalid Workspace identifier")
 		}
-		seen[override.ProjectID] = true
+		scope := Scope{WorkspaceID: override.WorkspaceID, ProjectID: override.ProjectID}
+		if !validID(override.ProjectID) || seen[scope] {
+			return settings, invalidAgentResourceField(field+"/project_id", "Invalid or repeated Project target")
+		}
+		seen[scope] = true
 		rule, err := override.Rule.validate(field + "/rule")
 		if err != nil {
 			return settings, err
 		}
-		settings.ProjectOverrides = append(settings.ProjectOverrides, agentresources.PlatformPolicyProjectOverride{ProjectID: override.ProjectID, Rule: rule})
+		settings.ProjectOverrides = append(settings.ProjectOverrides, agentresources.PlatformPolicyProjectOverride{WorkspaceID: override.WorkspaceID, ProjectID: override.ProjectID, Rule: rule})
 	}
 	slices.SortFunc(settings.ProjectOverrides, func(a, b agentresources.PlatformPolicyProjectOverride) int {
-		return strings.Compare(a.ProjectID, b.ProjectID)
+		return cmp.Or(cmp.Compare(a.WorkspaceID, b.WorkspaceID), cmp.Compare(a.ProjectID, b.ProjectID))
 	})
 	return settings, nil
 }

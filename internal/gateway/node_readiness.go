@@ -54,7 +54,7 @@ func (n Node) parseReadiness(report nodeReadiness) ([]string, *string, error) {
 	return modelIDs, &encoded, err
 }
 
-// A nil encoded value means no heartbeat update. JSON null clears negotiation.
+// A nil encoded value means no heartbeat update. JSON null clears the declaration.
 func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Capabilities, *string, error) {
 	if raw == nil {
 		return nil, nil, nil
@@ -87,36 +87,6 @@ func parseNodeAgentResourceCapabilities(raw json.RawMessage) (*agentresources.Ca
 		return nil, nil, err
 	}
 	return &report.Capabilities, &encoded, nil
-}
-
-func (op *operation) incompatibleAgentResourceLeases(n Node, capabilities *agentresources.Capabilities) ([]string, error) {
-	if n.AgentResourceCapabilities == nil {
-		return nil, nil
-	}
-	rows, err := op.rows(`SELECT a.id,t.project_id,gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources')
-		FROM gateway_attempts a JOIN gateway_tasks t ON t.attempt_id=a.id
-		WHERE a.node_id=$1 AND a.reclaimed_at IS NULL AND t.status='running'
-		AND a.agent_resource_manifest_sha256 IS NOT NULL AND a.agent_resource_policy_snapshot_digest IS NULL`, n.ID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var incompatible []string
-	for rows.Next() {
-		var attemptID, projectID string
-		var raw []byte
-		if err := rows.Scan(&attemptID, &projectID, &raw); err != nil {
-			return nil, err
-		}
-		var manifest agentresources.Manifest
-		if err := json.Unmarshal(raw, &manifest); err != nil {
-			return nil, err
-		}
-		if !capabilities.Supports(projectID, &manifest) {
-			incompatible = append(incompatible, attemptID)
-		}
-	}
-	return incompatible, rows.Err()
 }
 
 func (op *operation) incompatibleResourcePolicyLeases() ([]string, error) {

@@ -125,13 +125,10 @@ func (a assignment) resourceEntries() []agentresources.Entry {
 }
 
 func (a assignment) resourcesSupported(caps *agentresources.Capabilities) bool {
-	return caps.SupportsPolicy(a.ProjectID, a.PolicyResources)
+	return caps.SupportsPolicy(a.WorkspaceID, a.ProjectID, a.PolicyResources)
 }
 
 func (a assignment) resourceLoadError(capabilities *agentresources.Capabilities) string {
-	if a.AgentResources != nil {
-		return "unsupported_format"
-	}
 	if a.PolicyResources == nil {
 		return ""
 	}

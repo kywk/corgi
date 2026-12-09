@@ -41,6 +41,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -51,6 +52,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -81,6 +83,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -91,6 +94,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -129,6 +133,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -139,6 +144,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -177,6 +183,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "optional",
@@ -186,6 +193,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "optional",
@@ -195,6 +203,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -381,6 +390,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -391,6 +401,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -459,6 +470,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -469,6 +481,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -801,8 +814,11 @@
       "request": {
         "scope": {
           "kind": "projects",
-          "project_ids": [
-            "project-a"
+          "projects": [
+            {
+              "workspace_id": "workspace-a",
+              "project_id": "project-a"
+            }
           ]
         },
         "confirm": false,
@@ -823,8 +839,11 @@
         "resource_id": "arp-summary",
         "scope": {
           "kind": "projects",
-          "project_ids": [
-            "project-a"
+          "projects": [
+            {
+              "workspace_id": "workspace-a",
+              "project_id": "project-a"
+            }
           ]
         },
         "state": "active",
@@ -839,8 +858,11 @@
       "request": {
         "scope": {
           "kind": "projects",
-          "project_ids": [
-            "project-a"
+          "projects": [
+            {
+              "workspace_id": "workspace-a",
+              "project_id": "project-a"
+            }
           ]
         },
         "confirm": true,
@@ -861,8 +883,11 @@
         "resource_id": "arp-summary",
         "scope": {
           "kind": "projects",
-          "project_ids": [
-            "project-a"
+          "projects": [
+            {
+              "workspace_id": "workspace-a",
+              "project_id": "project-a"
+            }
           ]
         },
         "state": "active",
@@ -877,8 +902,11 @@
       "request": {
         "scope": {
           "kind": "projects",
-          "project_ids": [
-            "project-a"
+          "projects": [
+            {
+              "workspace_id": "workspace-a",
+              "project_id": "project-a"
+            }
           ]
         },
         "confirm": true,
@@ -900,8 +928,11 @@
           "resource_id": "arp-summary",
           "scope": {
             "kind": "projects",
-            "project_ids": [
-              "project-a"
+            "projects": [
+              {
+                "workspace_id": "workspace-a",
+                "project_id": "project-a"
+              }
             ]
           },
           "state": "active",
@@ -915,12 +946,14 @@
         },
         "targets": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "task_id": "task-a-queued",
             "state": "claim_blocked",
             "updated_at": "2026-12-01T12:01:00Z"
           },
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "task_id": "task-a-summary",
             "attempt_id": "attempt-a-summary",
@@ -945,8 +978,11 @@
           "resource_id": "arp-summary",
           "scope": {
             "kind": "projects",
-            "project_ids": [
-              "project-a"
+            "projects": [
+              {
+                "workspace_id": "workspace-a",
+                "project_id": "project-a"
+              }
             ]
           },
           "state": "active",
@@ -960,12 +996,14 @@
         },
         "targets": [
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "task_id": "task-a-queued",
             "state": "claim_blocked",
             "updated_at": "2026-12-01T12:01:00Z"
           },
           {
+            "workspace_id": "workspace-a",
             "project_id": "project-a",
             "task_id": "task-a-summary",
             "attempt_id": "attempt-a-summary",
@@ -994,6 +1032,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -1004,6 +1043,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
@@ -1045,6 +1085,7 @@
           },
           "project_overrides": [
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-a",
               "rule": {
                 "state": "required",
@@ -1055,6 +1096,7 @@
               }
             },
             {
+              "workspace_id": "workspace-a",
               "project_id": "project-b",
               "rule": {
                 "state": "default_on",
