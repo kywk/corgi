@@ -1,0 +1,4 @@
+.key-review-options { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.key-review-options .admin-check { min-block-size: 44px; }
+.key-review-feedback { padding-inline: 20px; }
+.key-review-note { white-space: pre-wrap; overflow-wrap: anywhere; }
