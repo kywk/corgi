@@ -48,13 +48,12 @@
 
 ## Sub-agent 啟動
 
-PM 以 herdr-core 納管 Codex worker（模型 gpt-6.2-sol，reasoning max），每張 ticket 一個終端：
+PM 以 herdr-core 納管 Claude Code worker（模型 Sonnet 5.5，`claude-sonnet-5-5`），每張 ticket 一個終端，第一個任務放在啟動參數：
 
 ```sh
-codex --no-daemon -m gpt-6.2-sol -c 'model_reasoning_effort="max"' --approve-for-me \
-  -c 'sandbox_workspace_write.network_access=true' \
-  --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches \
-  -C ~/workspace/worktrees/corgi/feature/single-track-tNN
+hc run --bg --name st-tNN --cwd ~/workspace/worktrees/corgi/feature/single-track-tNN -- \
+  claude --model claude-sonnet-5-5 --permission-mode auto \
+  --add-dir <repo>/.git --add-dir ~/go --add-dir ~/Library/Caches "<任務指令>"
 ```
 
-`--approve-for-me` 不可與 `--sandbox` 同用。派工時不要暫停 Dropbox 同步。
+worker 完成或卡住時以 `hc send <PM 終端>` 回報；`blocked` 狀態代表需要人工決定，PM 讀畫面後處理。派工時不要暫停 Dropbox 同步。
