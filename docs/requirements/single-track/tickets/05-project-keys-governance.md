@@ -6,6 +6,8 @@
 
 **Blocked by:** [03](03-authorization.md)、[04](04-workspace-project-scope.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 1、8 項。
+
 **Status:** todo
 
 - [ ] Project `policy`、`limits`、`rps_limit`、`cost-budgets`、`status`、`release-governance`、`cost-reconciliations` 改到 `/v1/admin/workspaces/{ws}/projects/{p}/...`。

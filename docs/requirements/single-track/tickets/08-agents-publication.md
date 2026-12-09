@@ -6,6 +6,8 @@
 
 **Blocked by:** [03](03-authorization.md)、[04](04-workspace-project-scope.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 7 項。
+
 **Status:** todo
 
 - [ ] `/v1/admin/projects/{p}/workspaces/{w}/agents/...` 改為 `.../projects/{p}/agents/...`；`gateway_workspace_agents` 改為 `gateway_project_agents`。

@@ -6,6 +6,8 @@
 
 **Blocked by:** [02](02-flyway-baseline.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 4、5、11 項。
+
 **Status:** todo
 
 - [ ] 刪除 `RolePlatformAdmin`、`RoleProjectAdmin`、`RoleProject`、`RoleOperator`、`RoleAuditor`、`adminRoles` 與 `workbenchLegacyGrants`、session `legacy_scopes`；`g.route` 的授權參數改為工作台動作。

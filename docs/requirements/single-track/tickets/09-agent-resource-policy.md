@@ -6,6 +6,8 @@
 
 **Blocked by:** [08](08-agents-publication.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 10 項。
+
 **Status:** todo
 
 - [ ] 刪除 `agent_resource_policy_project_legacy.go`、`agent_resource_policy_project_migration.go`、`agent_resource_policy_project_diff.go` 與 `agent-resource-policy-migration/*` 路由。

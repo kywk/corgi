@@ -6,6 +6,8 @@
 
 **Blocked by:** [02](02-flyway-baseline.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 3、10 項。
+
 **Status:** todo
 
 - [ ] 刪除 `POST /v1/nodes/{id}/heartbeat` 與 `runtime` 中 session 失敗退回舊協定的路徑，連同 `TestSessionNotFoundFallsBackToLegacyProtocol`、`TestSessionReopenNotFoundFallsBackAfterRollback`、`TestSessionDisabledUsesLegacyProtocol`。

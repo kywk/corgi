@@ -6,6 +6,8 @@
 
 **Blocked by:** [04](04-workspace-project-scope.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 2 項。
+
 **Status:** todo
 
 - [ ] 刪除 Project 層級 v1 模型登錄（`/v1/admin/projects/{p}/models...`、`gateway_models` 的舊語意）、`legacyProviderModelAllowed`、`requireLegacyProviderModel`、`modelLegacyWait`。

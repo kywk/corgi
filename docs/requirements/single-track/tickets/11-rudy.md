@@ -6,6 +6,8 @@
 
 **Blocked by:** [04](04-workspace-project-scope.md)、[08](08-agents-publication.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 6 項。
+
 **Status:** todo
 
 - [ ] `rudy_*.go` 去除 `LegacyProjectID`、對應表查詢與舊範圍轉換；`rudy_workspace.go` 不再直接 `INSERT` Workspace。

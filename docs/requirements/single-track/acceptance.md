@@ -13,6 +13,23 @@
 | 2026-12-09 | 消費端治理 01–17 的功能保留並改掛新範圍，只刪過渡機制（D5）。 | 使用者 |
 | 2026-12-09 | Key 只有消費端用途；價格掛在 Provider 模型；Project 設定不再跨 Workspace 共用（D6–D8）。 | PM 定案，可由使用者推翻 |
 
+### Ticket 01 待決事項定案（2026-12-09，PM）
+
+| # | 問題 | 定案 | 落實 ticket |
+| --- | --- | --- | --- |
+| 1 | 預算路徑鍵 | 採 `PUT .../cost-budgets/{currency}`，`period` 放 body。 | 05 |
+| 2 | 受管模型 fallback 歸屬 | 掛在 Provider 模型的 `fallback` 欄位。 | 07 |
+| 3 | 節點授權 `projects` 與 `ready_models` 形狀 | 採 01 的設計。 | 10 |
+| 4 | 依權限粒度撤銷 | 保留為產品功能：`PUT /v1/admin/actors/{actor_id}/grant-revocations`（以動作為單位），與角色指派撤銷並存；補回契約。 | 03 |
+| 5 | `AdminToken` 名稱 | 改名為 bootstrap（`GATEWAY_BOOTSTRAP_TOKEN`、`Config.BootstrapToken`），不保留舊名。 | 03 |
+| 6 | Rudy preflight 建立 Workspace | preflight 不再建立 Workspace，只接受既有 Workspace；建立一律走 Workspace API。 | 11 |
+| 7 | Agent 草稿與評估兩組並存 | 分配草稿（`projects/{p}/agents/{a}/drafts`）與發布草稿（`publication/drafts`）是不同版本化物件，兩者保留；評估只保留 `publication/agents/{a}/evaluation`，刪除 `projects/{p}/agents/{a}/evaluation`。 | 08 |
+| 8 | `metadata_complete` 與 409 `metadata_required` | 核發即必填，兩者刪除。 | 05 |
+| 9 | workflow 與租約 body 不帶 `workspace_id` | 採用，範圍由 Key 決定。 | 06 |
+| 10 | Agent 資源 runtime manifest v1／v2 協商 | 屬舊軌，刪除 v1 與協商，只接受 v2。 | 09、10 |
+| 11 | 舊 rbac v1 route-gate 重播 | 採用，由各 ticket 的 Gateway 授權測試取代。 | 03 |
+| — | 引用已刪 fixture 的測試與文件 | 由檔案所屬 ticket 處理：`enterprise_identity_test.go`→03、`workbench_scope_postgres_test.go`→04、`workbench_publications_test.go`→08、`workbench_provider_postgres_test.go`→07、`workbench_dispatch_test.go`→06、`ui/admin/src/enterprise/fixtures.tsx`→13、`integration/*`→15、文件→16；`workbench-*.md` 契約改名→16。 | 各 ticket |
+
 ## 整合分支失敗清單
 
 02 合併後建立；每波更新。格式：`套件／測試 → 負責 ticket → 狀態`。

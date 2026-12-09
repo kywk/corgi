@@ -6,6 +6,8 @@
 
 **Blocked by:** [03](03-authorization.md)、[04](04-workspace-project-scope.md)
 
+**另依：**[驗收紀錄](../acceptance.md)「Ticket 01 待決事項定案」第 9 項。
+
 **Status:** todo
 
 - [ ] `/v1/workbench/targets`、`/v1/workbench/tasks` 的行為搬到 `/v1/targets`、`/v1/tasks`；舊 `/v1/tasks` 的 `workspace_id`、`agent_id` 送件格式與 `/v1/agents` 刪除。
