@@ -1,6 +1,6 @@
 # Rudy 私人歷程與診斷交接 v1
 
-所有路徑以 `/v1/admin/workbench/workspaces/{workspace_id}/rudy` 為前綴。Workspace 使用工作台 ID。私人會話及交接確認需要具名管理者身分與當下的 `rudy.model.diagnose` 權限。接手者以自己的具名身分及原工作讀權開啟交接。Gateway 從登入身分取得擁有者，並以擁有者、Workspace 與會話 ID 核對私人讀寫。跨擁有者或跨範圍的會話 ID 回 `404`。回應帶 `Cache-Control: no-store`。
+所有路徑以 `/v1/admin/workspaces/{workspace_id}/rudy` 為前綴。私人會話及交接確認需要具名管理者身分與當下的 `rudy.model.diagnose` 權限。接手者以自己的具名身分及原工作讀權開啟交接。Gateway 從登入身分取得擁有者，並以擁有者、Workspace 與會話 ID 核對私人讀寫。跨擁有者或跨範圍的會話 ID 回 `404`。回應帶 `Cache-Control: no-store`。
 
 | 方法與路徑 | 用途與結果 |
 | --- | --- |
@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | `model` | `provider_id`、`model_id`，選填 `project_id` | 原模型診斷的作用範圍與讀權。 |
 | `task` | `work_id`，選填 `attempt_id`、`project_id` | 任務所屬範圍的 `settings.read`。如有 Attempt，須屬於同一任務。 |
-| `sandbox` | `work_id`、`project_id` | 原資源庫與試跑的讀權，並核對 Project 與舊 Workspace 的工作台對應。 |
+| `sandbox` | `work_id`、`project_id` | 原資源庫與試跑的讀權，並核對 Workspace 與 Project 的歸屬。 |
 | `gateway` | `work_id` | 平台的 Gateway 實測讀權，沿用 `provider.settings.write`。 |
 
 摘要目標及工作識別取自 `summary.evidence`。`checked`、`results`、`pending` 分別提供已查項目、已知結果及待確認事項。Gateway 從原工作取出版本、狀態、原因與清理等結構化欄位。私人問答、工作輸入輸出與憑證留在各自的受管儲存與讀取入口。

@@ -1,6 +1,6 @@
 # Corgi Agent 資源 runtime manifest v2
 
-本契約定義已受管 Project 的解析快照、領件、執行及交付。HTTP 路徑維持 v1。外部 Worker 透過 [Worker MCP](worker-mcp-v1.md#資源政策-manifest-v2) 在原工具協商。資源政策的管理與遷移見[政策契約](agent-resource-policy.md)。
+本契約定義已受管 Project 的解析快照、領件、執行及交付。HTTP 路徑使用 `/v1`。外部 Worker 透過 [Worker MCP](worker-mcp-v1.md#資源政策-manifest-v2) 在原工具協商。資源政策的管理見[政策契約](agent-resource-policy.md)。
 
 ## 解析與快照
 
@@ -8,7 +8,7 @@
 2. 先判定範圍、緊急封鎖及選擇。拒絕生效的 blocked／範圍外引用。無權看資源時只回 `not_found` 與來源欄位。已授權的顯式引用若與政策固定版不同，回 `409 resource_reference_conflict`、該欄位的 JSON Pointer 及平台固定 `resource_revision`。政策文字與手寫指令的語意衝突只提供人工檢查提示，不影響伺服器閘門。
 3. `instruction_layers` 固定依序包含 `platform_required` 及 `standard`，可各自為空。`platform_required` 只放 `required` 規則固定的資源，依規則 `order` 及 `resource_id` 排序。`standard` 維持 B2 合成順序，Project 政策自動加入的資源排在同類的 B2 平台資源之後、Project 自有資源之前。多筆自動加入依 `(order,resource_id)` 排序。依 `(resource_id,revision)` 去重，保留最先出現的項目。同名的不同 ID 可共存。
 4. 合併硬限制，任何子任務先重算目標政策，再取父快照工具許可交集，累加父宿主能力、步驟與強制載入要求。父快照的固定內容須在子目標範圍內仍可用且相容，否則阻擋子任務。循父子引用一起檢查緊急封鎖。工具、固定版、步驟或原有 workflow 範圍檢查不相容時拒絕。正文、項目數、套件與附件沿用 B2／B4 位元組上限，超限阻擋整份配置。
-5. 任務快照保存 `policy_format_version:2`、Project／Workspace／Agent 與能力、`migration_version`、`policy_snapshot_digest`、`decisions`、`resolution`、適用時的 `parent_policy_snapshot_digest`。每筆 decision 保存資源及政策版號、來源、狀態、選擇及版本、`included`、`hard_controls` 與理由碼，依資源 ID 排序。快照至少索引所有已載入、提供硬限制及繼承的資源。舊快照維持原有格式。
+5. 任務快照保存 `policy_format_version:2`、Project／Workspace／Agent 與能力、`policy_snapshot_digest`、`decisions`、`resolution`、適用時的 `parent_policy_snapshot_digest`。每筆 decision 保存資源及政策版號、來源、狀態、選擇及版本、`included`、`hard_controls` 與理由碼，依資源 ID 排序。快照至少索引所有已載入、提供硬限制及繼承的資源。
 
 一般政策發布只改變新送件。佇列、普通重試、補件與已接受的冪等重送保留原快照。重試為新 attempt，沿用快照且重做載入與步驟證據。既有憑證授權、即時緊急封鎖、資源撤銷、宿主核准及結果存取檢查在各自操作重驗。
 
@@ -57,7 +57,7 @@ P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`
 - `required_steps` 非空時 `result_mode:"gateway_verified"`，其他 v2 任務為 `host_reference`。節點維持既有 `/finish` 路徑。對 `gateway_verified`，`succeeded` 必附 `output` 字串及既有租約欄位，若以 `result_ref` 取代則回 `409 resource_policy_result_mismatch`。Worker 證據為未知欄位，回 400。`waiting_input`、`failed`、`cancelled` 不得帶可交付結果。`host_reference` 與 v1 沿用宿主的結果 callback 和 `result_ref`。
 - Gateway 在已驗證的活躍 task、attempt、lease 內執行步驟鏈，結果先存在不可公開的伺服器持有儲存。每步保存證據 `{task_id,attempt_id,lease_version,policy_snapshot_digest,resource_id,policy_revision,step_id,step_type,contract_revision,profile_id,profile_revision,profile_sha256,input_sha256,output_sha256,verified_at}`。摘要計算解碼後實際 UTF-8 位元組。後步輸入須等於前步驗證輸出。證據不可跨任務、attempt、租約、摘要或步驟版重用。
 - 驗證全部步驟、授權及封鎖後，原子提交證據、不可變的最終位元組、Gateway 生成的 `result_ref`、完成狀態與成功回執。第一次提交失敗未發布任何可讀結果。以相同 lease 和解碼後的成功請求重送，重驗授權及緊急封鎖後回原結果，禁止重複寫入、交付或計費。相同已接受的 v2 租約改內容回 `409 idempotency_conflict`。步驟失敗回 `409 resource_policy_step_failed`，缺證據、綁定或輸出被換掉回 `409 resource_policy_result_mismatch`，租約已取消／過期／換版回 `409 stale_lease`。
-- `GET /v1/tasks/{id}/result` 由原使用者以 v1 消費端憑證讀取已交付的 Gateway 驗證結果，回 `200 {result_ref,output,output_sha256}` 及 `Cache-Control: no-store`。先驗目前 Project／Workspace／原使用者與結果狀態，再重驗緊急撤銷及實際儲存位元組的摘要。查無、越界或尚未發布回 404。已授權且已封鎖回 `409 resource_policy_emergency_disabled`。HTTP、A2A、工作流及其他結果入口只在同一檢查後暴露參照。舊 callback 的讀取也須核對 Gateway 當下是否向該使用者釋出該結果參照。
+- `GET /v1/tasks/{id}/result` 由原使用者以 v1 消費端憑證讀取已交付的 Gateway 驗證結果，回 `200 {result_ref,output,output_sha256}` 及 `Cache-Control: no-store`。先驗目前 Project／Workspace／原使用者與結果狀態，再重驗緊急撤銷及實際儲存位元組的摘要。查無、越界或尚未發布回 404。已授權且已封鎖回 `409 resource_policy_emergency_disabled`。HTTP、A2A、工作流及其他結果入口只在同一檢查後暴露參照。callback 的讀取也須核對 Gateway 當下是否向該使用者釋出該結果參照。
 
 ## 入口與強制檢查位置
 

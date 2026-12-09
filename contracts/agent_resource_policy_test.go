@@ -12,8 +12,7 @@ import (
 const (
 	policyFixtureDir = "fixtures/agent-resource-policy/"
 	policyPath       = "/v1/admin/agent-resources/{resource_id}/policy"
-	effectivePath    = "/v1/admin/projects/{project_id}/effective-agent-resources"
-	migrationPath    = "/v1/admin/projects/{project_id}/agent-resource-policy-migration"
+	effectivePath    = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/effective-agent-resources"
 )
 
 var agentResourcePolicyRoutes = map[string]bool{
@@ -31,9 +30,6 @@ var agentResourcePolicyRoutes = map[string]bool{
 	"GET " + policyPath + "/emergency-disables/{disable_id}":        true,
 	"GET " + effectivePath:                                          true,
 	"PUT " + effectivePath + "/{resource_id}/selection":             true,
-	"POST " + migrationPath + "/preview":                            true,
-	"GET " + migrationPath + "/preview/{preview_id}":                true,
-	"POST " + migrationPath + "/activate":                           true,
 	"GET /v1/tasks/{id}/result":                                     true,
 }
 
@@ -76,7 +72,6 @@ func TestAgentResourcePolicyGovernanceBindings(t *testing.T) {
 	}
 	for _, pair := range [][2]string{
 		{"publish-reviewed-policy", "publish-idempotent-replay"},
-		{"migration-activate", "migration-replays-after-activation"},
 		{"emergency-fences-project-a", "emergency-replays-the-same-disable"},
 	} {
 		first, replay := cases[pair[0]], cases[pair[1]]
@@ -85,12 +80,6 @@ func TestAgentResourcePolicyGovernanceBindings(t *testing.T) {
 			!reflect.DeepEqual(decodePolicyObject(t, first.Body), decodePolicyObject(t, replay.Body)) {
 			t.Errorf("%s and %s must preserve the request key and the accepted receipt", pair[0], pair[1])
 		}
-	}
-	migration := decodePolicyObject(t, cases["migration-activate"].Body)
-	preview := decodePolicyObject(t, cases["legacy-ready-shadow-report"].Body)
-	if reflect.DeepEqual(migration["author"], migration["activated_by"]) ||
-		migration["preview_digest"] != preview["preview_digest"] || migration["project_id"] != preview["project_id"] {
-		t.Error("activation must carry the same Project preview and a separate approver")
 	}
 }
 

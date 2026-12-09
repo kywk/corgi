@@ -41,7 +41,7 @@
       "author": {
         "kind": "human",
         "id": "admin-author",
-        "role": "platform_admin"
+        "role": "superadmin"
       },
       "updated_at": "2026-11-30T05:00:00Z",
       "change_reason_code": "initial",
@@ -79,7 +79,7 @@
     "author": {
       "kind": "human",
       "id": "admin-author",
-      "role": "platform_admin"
+      "role": "superadmin"
     },
     "updated_at": "2026-11-30T05:00:05Z",
     "change_reason_code": "preserve-crlf",
@@ -115,7 +115,7 @@
     "actor": {
       "kind": "human",
       "id": "admin-reviewer",
-      "role": "platform_admin"
+      "role": "superadmin"
     },
     "scope": {},
     "at": "2026-11-30T05:00:15Z",
@@ -141,12 +141,12 @@
     "author": {
       "kind": "human",
       "id": "admin-author",
-      "role": "platform_admin"
+      "role": "superadmin"
     },
     "published_by": {
       "kind": "human",
       "id": "admin-author",
-      "role": "platform_admin"
+      "role": "superadmin"
     },
     "published_at": "2026-11-30T05:00:20Z",
     "change_reason_code": "preserve-crlf",
@@ -165,7 +165,7 @@
       "actor": {
         "kind": "human",
         "id": "admin-reviewer",
-        "role": "platform_admin"
+        "role": "superadmin"
       },
       "scope": {},
       "at": "2026-11-30T05:00:15Z",

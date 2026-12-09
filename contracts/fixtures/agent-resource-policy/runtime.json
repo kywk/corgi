@@ -17,7 +17,6 @@
       "workspace_id": "qa",
       "agent_id": "agent-summary",
       "capability": "notes.summarize",
-      "migration_version": 1,
       "decisions": [
         {
           "resource_id": "arp-mask",
@@ -159,7 +158,7 @@
         ],
         "result_mode": "gateway_verified"
       },
-      "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a"
+      "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71"
     }
   },
   "http_claim": {
@@ -302,8 +301,8 @@
           }
         ],
         "result_mode": "gateway_verified",
-        "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
-        "manifest_sha256": "66f4e4d1bb34e31639573ecb83a58f03dab4f03e0a684a929ecd957c523dc81a"
+        "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
+        "manifest_sha256": "f865ebe3eeec57068b0a71591fca0c27ddb71f3ab597178c80fdf78e7276e0f9"
       }
     }
   },
@@ -498,30 +497,30 @@
           }
         ],
         "result_mode": "gateway_verified",
-        "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
-        "manifest_sha256": "66f4e4d1bb34e31639573ecb83a58f03dab4f03e0a684a929ecd957c523dc81a"
+        "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
+        "manifest_sha256": "f865ebe3eeec57068b0a71591fca0c27ddb71f3ab597178c80fdf78e7276e0f9"
       }
     }
   },
   "http_loaded_request": {
     "lease_version": 1,
     "event_id": "loaded-a",
-    "manifest_sha256": "66f4e4d1bb34e31639573ecb83a58f03dab4f03e0a684a929ecd957c523dc81a",
-    "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
+    "manifest_sha256": "f865ebe3eeec57068b0a71591fca0c27ddb71f3ab597178c80fdf78e7276e0f9",
+    "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
     "status": "loaded"
   },
   "mcp_loaded_arguments": {
     "attempt_id": "attempt-a-summary",
     "event_id": "loaded-a",
-    "manifest_sha256": "66f4e4d1bb34e31639573ecb83a58f03dab4f03e0a684a929ecd957c523dc81a",
-    "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
+    "manifest_sha256": "f865ebe3eeec57068b0a71591fca0c27ddb71f3ab597178c80fdf78e7276e0f9",
+    "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
     "status": "loaded"
   },
   "loaded_receipt": {
     "attempt_id": "attempt-a-summary",
     "event_id": "loaded-a",
-    "manifest_sha256": "66f4e4d1bb34e31639573ecb83a58f03dab4f03e0a684a929ecd957c523dc81a",
-    "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
+    "manifest_sha256": "f865ebe3eeec57068b0a71591fca0c27ddb71f3ab597178c80fdf78e7276e0f9",
+    "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
     "status": "loaded",
     "reported_at": "2026-12-01T12:00:05Z"
   },
@@ -579,27 +578,13 @@
       "task_id": "task-a-summary",
       "attempt_id": "attempt-a-summary",
       "lease_version": 1,
-      "policy_snapshot_digest": "5b16a35093041dc3d3ec7bf38597c4f21a935f5a79be972d3403fbafcb525f1a",
+      "policy_snapshot_digest": "6a5ed2c87e56d280d7a9533095515ce6d8ef98dcc0b9b8f51bfc9a4ebe198a71",
       "input_sha256": "ad660b4dacee75e8d0319c7079a94e38dfdacb1971091ee6f9f087c57f07adfe",
       "output_sha256": "fa6283d7d09977490b8b3d0e1091fc86d08798bb2d502fc356129b6198379a16",
       "verified_at": "2026-12-01T12:00:15Z"
     }
   ],
   "admission": [
-    {
-      "name": "old-worker-legacy-task",
-      "node_id": "worker-old",
-      "manifest_version": 0,
-      "required_host_capabilities": [],
-      "eligible": true
-    },
-    {
-      "name": "v1-worker-b3-task",
-      "node_id": "worker-manifest-v1",
-      "manifest_version": 1,
-      "required_host_capabilities": [],
-      "eligible": true
-    },
     {
       "name": "old-worker-cannot-load-v2",
       "node_id": "worker-old",
@@ -708,8 +693,10 @@
         }
       },
       "request": {
-        "workspace_id": "qa",
-        "agent_id": "agent-summary",
+        "target": {
+          "type": "agent",
+          "id": "agent-summary"
+        },
         "input": {},
         "idempotency_key": "wrong-skill-pin"
       }

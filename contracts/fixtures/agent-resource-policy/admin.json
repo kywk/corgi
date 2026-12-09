@@ -67,7 +67,7 @@
         "author": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "updated_at": "2026-12-01T12:00:00Z",
         "etag": "\"policy-draft-3\""
@@ -297,7 +297,7 @@
         "actor": {
           "kind": "human",
           "id": "person-reviewer",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "scope": {},
         "decision": "approved",
@@ -328,7 +328,7 @@
         "actor": {
           "kind": "human",
           "id": "person-reviewer",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "scope": {},
         "decision": "rejected",
@@ -407,12 +407,12 @@
         "author": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_by": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_at": "2026-12-01T12:01:00Z",
         "reason": "enable-summary-by-default",
@@ -425,7 +425,7 @@
           "actor": {
             "kind": "human",
             "id": "person-reviewer",
-            "role": "platform_admin"
+            "role": "superadmin"
           },
           "scope": {},
           "decision": "approved",
@@ -485,12 +485,12 @@
         "author": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_by": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_at": "2026-12-01T12:01:00Z",
         "reason": "enable-summary-by-default",
@@ -503,7 +503,7 @@
           "actor": {
             "kind": "human",
             "id": "person-reviewer",
-            "role": "platform_admin"
+            "role": "superadmin"
           },
           "scope": {},
           "decision": "approved",
@@ -561,15 +561,13 @@
       "actor": "admin-a",
       "setup": "harness-r2-and-mask-r1",
       "method": "GET",
-      "path": "/v1/admin/projects/project-a/effective-agent-resources",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-a/effective-agent-resources",
       "expected_status": 200,
       "expected_body": {
+        "workspace_id": "workspace-a",
         "project_id": "project-a",
-        "mode": "enforced",
-        "migration_version": 1,
         "resources": [
           {
-            "mode": "enforced",
             "resource_id": "arp-summary",
             "kind": "harness",
             "name": "摘要規則",
@@ -589,7 +587,6 @@
             "allowed_actions": []
           },
           {
-            "mode": "enforced",
             "resource_id": "arp-mask",
             "kind": "skill",
             "name": "遮罩",
@@ -621,10 +618,9 @@
       "actor": "admin-b",
       "setup": "harness-r2-inherited",
       "method": "PUT",
-      "path": "/v1/admin/projects/project-b/effective-agent-resources/arp-summary/selection",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-b/effective-agent-resources/arp-summary/selection",
       "expected_status": 200,
       "expected_body": {
-        "mode": "enforced",
         "resource_id": "arp-summary",
         "kind": "harness",
         "name": "摘要規則",
@@ -661,10 +657,9 @@
       "actor": "admin-b",
       "setup": "project-b-off-at-v1",
       "method": "PUT",
-      "path": "/v1/admin/projects/project-b/effective-agent-resources/arp-summary/selection",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-b/effective-agent-resources/arp-summary/selection",
       "expected_status": 200,
       "expected_body": {
-        "mode": "enforced",
         "resource_id": "arp-summary",
         "kind": "harness",
         "name": "摘要規則",
@@ -701,7 +696,7 @@
       "actor": "admin-b",
       "setup": "project-b-off-at-v1",
       "method": "PUT",
-      "path": "/v1/admin/projects/project-b/effective-agent-resources/arp-summary/selection",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-b/effective-agent-resources/arp-summary/selection",
       "expected_status": 409,
       "expected_body": {
         "error": {
@@ -722,7 +717,7 @@
       "actor": "admin-a",
       "setup": "harness-r2-required",
       "method": "PUT",
-      "path": "/v1/admin/projects/project-a/effective-agent-resources/arp-summary/selection",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-a/effective-agent-resources/arp-summary/selection",
       "expected_status": 409,
       "expected_body": {
         "error": {
@@ -743,12 +738,11 @@
       "actor": "admin-c",
       "setup": "harness-r2-and-mask-r1",
       "method": "GET",
-      "path": "/v1/admin/projects/project-c/effective-agent-resources",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-c/effective-agent-resources",
       "expected_status": 200,
       "expected_body": {
+        "workspace_id": "workspace-a",
         "project_id": "project-c",
-        "mode": "enforced",
-        "migration_version": 1,
         "resources": []
       }
     },
@@ -758,7 +752,7 @@
       "actor": "admin-c",
       "setup": "baseline-blocked",
       "method": "PUT",
-      "path": "/v1/admin/projects/project-c/effective-agent-resources/arp-summary/selection",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-c/effective-agent-resources/arp-summary/selection",
       "expected_status": 404,
       "expected_body": {
         "error": {
@@ -779,287 +773,14 @@
       "actor": "admin-c",
       "setup": "harness-r2-and-mask-r1",
       "method": "GET",
-      "path": "/v1/admin/projects/project-a/effective-agent-resources",
+      "path": "/v1/admin/workspaces/workspace-a/projects/project-a/effective-agent-resources",
       "expected_status": 404,
       "expected_body": {
+        "workspace_id": "workspace-a",
         "error": {
           "code": "not_found",
           "message": "Resource not found"
         }
-      }
-    },
-    {
-      "name": "legacy-mixed-pins-shadow-report",
-      "operation_id": "previewAgentResourcePolicyMigration",
-      "actor": "person-project",
-      "setup": "legacy-assignments-use-harness-v2-and-v3",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/preview",
-      "expected_status": 200,
-      "expected_body": {
-        "preview_id": "migration-legacy-mixed",
-        "preview_digest": "7488d072ad06afed1066e3d685a2ba6cf1ff0dce840501c5850b1fd97edc03d8",
-        "project_id": "project-legacy",
-        "migration_version": 0,
-        "author": {
-          "kind": "human",
-          "id": "person-project",
-          "role": "project_admin"
-        },
-        "author_scope": {
-          "project_id": "project-legacy"
-        },
-        "created_at": "2026-12-01T12:00:00Z",
-        "expires_at": "2026-12-01T12:15:00Z",
-        "eligible_node_count": 1,
-        "changes": [
-          {
-            "resource_id": "arp-summary",
-            "kind": "conflict",
-            "legacy_revisions": [
-              2,
-              3
-            ],
-            "target_resource_revision": 2,
-            "policy_revision": 5,
-            "problem": {
-              "code": "resource_reference_conflict",
-              "resource_revision": 2
-            }
-          }
-        ],
-        "blockers": [
-          {
-            "code": "resource_reference_conflict",
-            "resource_revision": 2
-          }
-        ]
-      },
-      "request": {
-        "expected_migration_version": 0
-      }
-    },
-    {
-      "name": "legacy-ready-shadow-report",
-      "operation_id": "previewAgentResourcePolicyMigration",
-      "actor": "person-project",
-      "setup": "legacy-pins-reconciled-and-reviewed-policy-covers-project",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/preview",
-      "expected_status": 200,
-      "expected_body": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "project_id": "project-legacy",
-        "migration_version": 0,
-        "author": {
-          "kind": "human",
-          "id": "person-project",
-          "role": "project_admin"
-        },
-        "author_scope": {
-          "project_id": "project-legacy"
-        },
-        "created_at": "2026-12-01T12:00:00Z",
-        "expires_at": "2026-12-01T12:15:00Z",
-        "eligible_node_count": 1,
-        "changes": [
-          {
-            "resource_id": "arp-summary",
-            "kind": "retained",
-            "legacy_revisions": [
-              2
-            ],
-            "target_resource_revision": 2,
-            "policy_revision": 5
-          }
-        ],
-        "blockers": []
-      },
-      "request": {
-        "expected_migration_version": 0
-      }
-    },
-    {
-      "name": "reviewer-reads-migration-preview",
-      "operation_id": "getAgentResourcePolicyMigrationPreview",
-      "actor": "person-reviewer",
-      "setup": "preview-current",
-      "method": "GET",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/preview/migration-legacy-fixed",
-      "expected_status": 200,
-      "expected_body": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "project_id": "project-legacy",
-        "migration_version": 0,
-        "author": {
-          "kind": "human",
-          "id": "person-project",
-          "role": "project_admin"
-        },
-        "author_scope": {
-          "project_id": "project-legacy"
-        },
-        "created_at": "2026-12-01T12:00:00Z",
-        "expires_at": "2026-12-01T12:15:00Z",
-        "eligible_node_count": 1,
-        "changes": [
-          {
-            "resource_id": "arp-summary",
-            "kind": "retained",
-            "legacy_revisions": [
-              2
-            ],
-            "target_resource_revision": 2,
-            "policy_revision": 5
-          }
-        ],
-        "blockers": []
-      }
-    },
-    {
-      "name": "migration-author-cannot-activate",
-      "operation_id": "activateAgentResourcePolicyMigration",
-      "actor": "person-project",
-      "setup": "preview-current",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/activate",
-      "expected_status": 403,
-      "expected_body": {
-        "error": {
-          "code": "forbidden",
-          "message": "Operation is forbidden"
-        }
-      },
-      "request": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "expected_migration_version": 0,
-        "reason": "approved-migration",
-        "idempotency_key": "activate-project-legacy"
-      }
-    },
-    {
-      "name": "migration-platform-author-cannot-self-activate",
-      "operation_id": "activateAgentResourcePolicyMigration",
-      "actor": "person-reviewer",
-      "setup": "same-human-authored-preview-with-another-session",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/activate",
-      "expected_status": 403,
-      "expected_body": {
-        "error": {
-          "code": "forbidden",
-          "message": "Operation is forbidden"
-        }
-      },
-      "request": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "expected_migration_version": 0,
-        "reason": "approved-migration",
-        "idempotency_key": "activate-project-legacy"
-      }
-    },
-    {
-      "name": "migration-invalidated-by-policy-change",
-      "operation_id": "activateAgentResourcePolicyMigration",
-      "actor": "person-reviewer",
-      "setup": "published-policy-changed",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/activate",
-      "expected_status": 409,
-      "expected_body": {
-        "error": {
-          "code": "version_conflict",
-          "message": "Expected version has changed"
-        }
-      },
-      "request": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "expected_migration_version": 0,
-        "reason": "approved-migration",
-        "idempotency_key": "activate-project-legacy"
-      }
-    },
-    {
-      "name": "migration-activate",
-      "operation_id": "activateAgentResourcePolicyMigration",
-      "actor": "person-reviewer",
-      "setup": "preview-current-and-all-gates-deployed",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/activate",
-      "expected_status": 200,
-      "expected_body": {
-        "project_id": "project-legacy",
-        "mode": "enforced",
-        "migration_version": 1,
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "author": {
-          "kind": "human",
-          "id": "person-project",
-          "role": "project_admin"
-        },
-        "author_scope": {
-          "project_id": "project-legacy"
-        },
-        "activated_by": {
-          "kind": "human",
-          "id": "person-reviewer",
-          "role": "platform_admin"
-        },
-        "activated_scope": {},
-        "activated_at": "2026-12-01T12:01:00Z",
-        "reason": "approved-migration"
-      },
-      "request": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "expected_migration_version": 0,
-        "reason": "approved-migration",
-        "idempotency_key": "activate-project-legacy"
-      }
-    },
-    {
-      "name": "migration-replays-after-activation",
-      "operation_id": "activateAgentResourcePolicyMigration",
-      "actor": "person-reviewer",
-      "setup": "same-activation-already-committed",
-      "method": "POST",
-      "path": "/v1/admin/projects/project-legacy/agent-resource-policy-migration/activate",
-      "expected_status": 200,
-      "expected_body": {
-        "project_id": "project-legacy",
-        "mode": "enforced",
-        "migration_version": 1,
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "author": {
-          "kind": "human",
-          "id": "person-project",
-          "role": "project_admin"
-        },
-        "author_scope": {
-          "project_id": "project-legacy"
-        },
-        "activated_by": {
-          "kind": "human",
-          "id": "person-reviewer",
-          "role": "platform_admin"
-        },
-        "activated_scope": {},
-        "activated_at": "2026-12-01T12:01:00Z",
-        "reason": "approved-migration"
-      },
-      "request": {
-        "preview_id": "migration-legacy-fixed",
-        "preview_digest": "b7a9e978b3799416234bb0c0cd8ff56e2d86f22731125a47e66f35e2f3e69334",
-        "expected_migration_version": 0,
-        "reason": "approved-migration",
-        "idempotency_key": "activate-project-legacy"
       }
     },
     {
@@ -1111,7 +832,7 @@
         "submitted_by": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "reason": "incident-containment"
       },
@@ -1149,7 +870,7 @@
         "submitted_by": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "reason": "incident-containment"
       },
@@ -1188,7 +909,7 @@
           "submitted_by": {
             "kind": "human",
             "id": "person-author",
-            "role": "platform_admin"
+            "role": "superadmin"
           },
           "reason": "incident-containment"
         },
@@ -1233,7 +954,7 @@
           "submitted_by": {
             "kind": "human",
             "id": "person-author",
-            "role": "platform_admin"
+            "role": "superadmin"
           },
           "reason": "incident-containment"
         },
@@ -1299,7 +1020,7 @@
         "author": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "updated_at": "2026-12-01T12:00:00Z",
         "etag": "\"policy-draft-3\""
@@ -1350,12 +1071,12 @@
         "author": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_by": {
           "kind": "human",
           "id": "person-author",
-          "role": "platform_admin"
+          "role": "superadmin"
         },
         "published_at": "2026-12-01T12:01:00Z",
         "reason": "enable-summary-by-default",
@@ -1368,7 +1089,7 @@
           "actor": {
             "kind": "human",
             "id": "person-reviewer",
-            "role": "platform_admin"
+            "role": "superadmin"
           },
           "scope": {},
           "decision": "approved",

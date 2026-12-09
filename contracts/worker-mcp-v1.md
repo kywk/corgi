@@ -12,10 +12,10 @@ Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。
 
 轉接器沿用[節點設定 v1](agent-nodes-v1.md#節點設定-v1)，固定 `kind: "worker"`、`model_route: "external"`、`capacity: 1`。`projects` 只設核發的 Project，按需配置 `tools`、`tool_urls` 或 `mcp`，並配置 `result_url`。模型設定由 Agent 宿主自行管理。`state_dir` 為部署者指定、由轉接器獨占的本機狀態目錄，用於保存租約對帳、工具執行與 finish 重送所需的紀錄。節點憑證以 `GATEWAY_NODE_TOKEN` 注入轉接器程序。每個轉接器程序只服務一個本機互動工作階段。
 
-以下為 `POST /v1/admin/nodes` 的核發範例。平台需建立 `model_route: "external"` 的公司 Agent 並分配到 `notes-project` 的 `qa`。Project 政策須允許該 Agent 的能力及工具。消費端以公司 Agent ID 提交工作。[Agent 配置與分配](http-v1.md#公司-agent-目錄與-workspace-分配)
+以下為 `POST /v1/admin/nodes` 的核發範例。平台需建立 `model_route: "external"` 的公司 Agent 並分配到 `notes-project` 的 `qa`。Project 政策須允許該 Agent 的能力及工具。消費端以公司 Agent ID 提交工作。[Agent 配置與分配](http-v1.md#公司-agent-目錄與-project-agent)
 
 ```json
-{"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","capacity":1,"pool_id":"local","project_ids":["notes-project"],"workspace_ids":["qa"]}
+{"id":"notes-agent","name":"Notes agent","kind":"worker","mode":"self_managed","model_route":"external","capacity":1,"pool_id":"local","projects":[{"workspace_id":"ws-notes","project_id":"pr-notes"}]}
 ```
 
 ## 工具輸入與輸出
@@ -82,7 +82,7 @@ Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。
 ## 一次領件與回收
 
 1. **報到與領件。** `check_in` 以 `register` 確認核發身分，對帳前一程序遺留的租約，並驗證 `agent.status` 為 `online` 後才開放 `claim`。重送 `check_in` 回原收據。`claim` 使用轉接器持有的固定 `request_id` 呼叫 Gateway。回應遺失時重送原 ID，成功只交付目前有效的同一 attempt。Gateway 回 204 時回 `empty` 並結束本次領件。一次工作階段只領一次，收到 `empty` 或終態後停止，重送只取得已有結果或對應狀態錯誤。
-2. **續租與工具。** 轉接器依 Gateway heartbeat interval 續租並依本地租約期限停止工作。呼叫領域工具前以目前租約及原始使用者範圍取得 grant，核對工具及參數，沿用 callback 或 MCP 消費 grant 後執行。以 `(attempt_id, call_id)` 綁定原 `tool_id` 及正規化的 JSON 參數。相同內容重送時，在仍有授權的租約內回已知結果。內容不同回 `idempotency_conflict`。領域執行結果不明時保留收據，禁止再次消費 grant 或以新 `call_id` 重做同一動作。
+2. **續租與工具。** 轉接器依 session 的租約續期間隔續租並依本地租約期限停止工作。呼叫領域工具前以目前租約及原始使用者範圍取得 grant，核對工具及參數，沿用 callback 或 MCP 消費 grant 後執行。以 `(attempt_id, call_id)` 綁定原 `tool_id` 及正規化的 JSON 參數。相同內容重送時，在仍有授權的租約內回已知結果。內容不同回 `idempotency_conflict`。領域執行結果不明時保留收據，禁止再次消費 grant 或以新 `call_id` 重做同一動作。
 3. **提交。** 轉接器核對活躍租約及工作已停止，再依 `attempt_id` 將 `succeeded` 的 `output` 保存到結果 callback。相同 attempt 與內容重送，由 callback 回原 `result_ref`，內容不同則拒絕。以同一個 `result_ref` 和原 lease_version 重送 `/finish`，直到 Gateway 確認終態或拒絕。若 Gateway 已接受原提交，重送可取回原確認。尚未被接受的成功或失敗提交，在租約過期或取消後回 `stale_lease`。與取消競態保存的輸出仍屬舊 attempt，只有 Gateway 接受 `/finish` 時任務才發布其結果參照。完成後由原任務使用者讀取結果。
 4. **取消、斷線與重啟。** 轉接器透過 `status` 回 `cancelling` 及原因，停止新工具呼叫並取消執行中操作。Gateway 斷線時暫停新工作，連線恢復以原 claim ID、租約與已保存的收據對帳。本地租約到期即停止並取消操作。持有原租約的轉接器只在本機確認 Agent 已停止執行且領域程序與資源已回收後，以 `cancelled`、`reclaimed: true` 回覆 Gateway。Agent 的 `finish(cancelled)` 表示它已停止，轉接器仍須核對其追蹤的外部動作。MCP 連線中止、程序關閉或 Gateway 租約到期本身無法證明外部動作已停止。若無法確認，保留租約回收狀態與席位。重啟先對帳舊 attempt，禁止重新執行舊工作、重複領件或提早回收。
 
@@ -128,7 +128,7 @@ Agent 資源擴充在 B3 啟用後，由 `corgi_worker_check_in` 選擇協商。
 
 ## 資源政策 manifest v2
 
-stdio 傳輸及 `contract_version:1` 沿用原值，支援的執行格式由 `agent_resource_capabilities.manifest_versions` 決定。舊版 `check_in {}` 及 v1 宣告照舊。支援 v2 的客戶端以現有 `corgi_worker_check_in` 傳入以下參數。
+stdio 傳輸及 `contract_version:1` 沿用原值，支援的執行格式由 `agent_resource_capabilities.manifest_versions` 決定。`check_in {}` 與 v1 宣告維持原樣。支援 v2 的客戶端以現有 `corgi_worker_check_in` 傳入以下參數。
 
 ```json
 {

@@ -4,7 +4,7 @@
 
 ## 管理端
 
-以下路徑接在 `/v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox`。沿用 Project 自有資源庫的整案權限與 Workspace 作用範圍。預檢、啟動及取得選項需具名的資源管理者。讀者可按資源庫與 Workspace 權限查閱紀錄。越界查詢回 `404`，欠缺操作權限回 `403`。啟動須由建立該筆預檢的同一具名管理者確認。
+以下路徑接在 `/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox`。沿用 Project 自有資源庫的整案權限。預檢、啟動及取得選項需具名的資源管理者。讀者可按資源庫權限查閱紀錄。越界查詢回 `404`，欠缺操作權限回 `403`。啟動須由建立該筆預檢的同一具名管理者確認。
 
 | 方法與子路徑 | 輸入 | 回應 |
 | --- | --- | --- |
@@ -32,7 +32,7 @@
 
 ## Worker
 
-部署使用單一 Project、容量 1、`kind: worker`、`mode: managed`、`model_route: gateway` 的專用節點。部署方先驗證該 Worker 的外連限於 Gateway，再於 `agent_resource_policy_host_approvals` 核准精確的 `(node_id, project_id, workspace_id, model_route)`，包含 `layered_load`、`gateway_tools_only` 及 `egress_isolation`。Worker 以原 `/register` 和 `/heartbeat` 申報相同隔離能力。支援測試站的 Worker 註冊 `rudy.sandbox` 與 `rudy.sandbox.test-site`，只申報 `rudy.sandbox` 的 Worker 支援替身模式。Gateway 逐次核對核准、當前申報與有效範圍，既有 `/claim` 的新工作候選略過專用節點。 [節點與註冊契約](agent-nodes-v1.md)
+部署使用單一 Project、容量 1、`kind: worker`、`mode: managed`、`model_route: gateway` 的專用節點。部署方先驗證該 Worker 的外連限於 Gateway，再於 `agent_resource_policy_host_approvals` 核准精確的 `(node_id, workspace_id, project_id, model_route)`，包含 `layered_load`、`gateway_tools_only` 及 `egress_isolation`。Worker 以原 `/register` 和 `/heartbeat` 申報相同隔離能力。支援測試站的 Worker 註冊 `rudy.sandbox` 與 `rudy.sandbox.test-site`，只申報 `rudy.sandbox` 的 Worker 支援替身模式。Gateway 逐次核對核准、當前申報與有效範圍，既有 `/claim` 的新工作候選略過專用節點。 [節點與註冊契約](agent-nodes-v1.md)
 
 下列端點接在 `/v1/nodes/{node_id}/rudy-sandbox`，使用原節點 Bearer。試跑的 claim 綁定實際領件的 Worker 與原節點憑證，其他節點直接呼叫結果回報端點會被拒絕。
 
@@ -47,7 +47,7 @@
 
 ## 模型上游
 
-Sandbox 可使用 Project 的直接 HTTP 模型綁定，或使用指向 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的 Project 模型別名。使用別名時，Gateway 逐次核對 Project 模型政策、Workspace 範圍對應及現行 Provider grant。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型別名](workbench-providers-v1.md)
+Sandbox 可使用 Project 的直接 HTTP 模型綁定，或使用指向 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的 Provider 模型。使用別名時，Gateway 逐次核對 Project 模型政策、Workspace 的 Provider 授權。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型別名](workbench-providers-v1.md)
 
 Gateway 使用既有 `corgi/models/chat` 或 outbound session 送出每輪請求。每輪最多 20 秒，並受試跑剩餘期限與 Gateway 模型呼叫期限限制。outbound 請求將該輪的截止時間交給供應服務。確認未送達的回合釋放該輪費用，接受後逾時或失聯且結果不明的回合保留該輪預留。外部 Worker／Manager 節點申報的 `worker_pools` 僅供任務派工，現有節點契約沒有供 Sandbox 直接調用的模型推論入口。 [節點 session 契約](node-sessions-v1.md#推論供應反向呼叫)
 

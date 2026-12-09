@@ -1,10 +1,10 @@
 # Rudy 線上客服 v1
 
-全站 Rudy 和頁面內的「請 Rudy 排錯」共用客服入口。具名使用者以目前的 `rudy.model.diagnose` 權限在全平台或指定的 canonical Workspace／Project 提問。讀取任務引用另需 `settings.read`。指定 Gateway 實測需全平台 `provider.settings.write`。Sandbox 引用依已確認的範圍對應套用試跑查閱權限。Gateway 逐次檢查範圍與引用權限，讀取既有問答也會重新驗權。
+全站 Rudy 和頁面內的「請 Rudy 排錯」共用客服入口。具名使用者以目前的 `rudy.model.diagnose` 權限在全平台或指定的 Workspace／Project 提問。讀取任務引用另需 `settings.read`。指定 Gateway 實測需全平台 `provider.settings.write`。Sandbox 引用依已確認的範圍對應套用試跑查閱權限。Gateway 逐次檢查範圍與引用權限，讀取既有問答也會重新驗權。
 
 ## 問答
 
-路徑前綴為 `/v1/admin/workbench/rudy/chat`。所有回應使用 `Cache-Control: no-store`。[OpenAPI](openapi-v1.json)
+路徑前綴為 `/v1/admin/rudy/chat`。所有回應使用 `Cache-Control: no-store`。[OpenAPI](openapi-v1.json)
 
 | 方法 | 請求與結果 |
 | --- | --- |
@@ -12,9 +12,9 @@
 | `POST /turns` | `Idempotency-Key` 標頭，本文含 `question`、`hard_limit_tokens`，可附 `scope`、`context`、`conversation_id`、`accept_unknown_usage`。新工作完成回 `201`，重送既有結果回 `200`，原工作進行中回 `202`。 |
 | `GET /turns/{work_id}` | 讀取自己的原工作，完成回 `200`，進行中回 `202`。工作識別可用於重開原結果。 |
 
-`scope` 可為全平台的空物件或 Workspace 與其下的 Project。問題最多 1,536 個 UTF-8 位元組。`context.page` 使用工作台頁面代碼。引用單一資源時傳 `provider_id` 與選填的 `model_id`、`task_id` 與選填的 `attempt_id`、`verification_work_id`、`sandbox_run_id`，或下節的草稿識別與版本。Gateway 從資料庫查出已授權的版本、狀態、阻擋及工作識別。上游只取得問題、範圍和這些結構化欄位。端點、憑證、任務本文、草稿正文、工具資料及上游錯誤本文留在原服務。客服問題欄位拒絕可辨認的客服或接入草稿憑證。
+`scope` 可為全平台的空物件或 Workspace 與其下的 Project。問題最多 1,536 個 UTF-8 位元組。`context.page` 使用管理台頁面代碼。引用單一資源時傳 `provider_id` 與選填的 `model_id`、`task_id` 與選填的 `attempt_id`、`verification_work_id`、`sandbox_run_id`，或下節的草稿識別與版本。Gateway 從資料庫查出已授權的版本、狀態、阻擋及工作識別。上游只取得問題、範圍和這些結構化欄位。端點、憑證、任務本文、草稿正文、工具資料及上游錯誤本文留在原服務。客服問題欄位拒絕可辨認的客服或接入草稿憑證。
 
-`references.target` 或 `references.diagnosis.task` 保存受測工作的 Gateway 紀錄，包含指定目標、狀態和可核對的版本。工作結果以這些欄位為準。`answer` 是客服解說，`attempts[]` 是本次客服實際派送與略過的原因。客服取得備援回覆後，原模型實測及 Worker 試跑的狀態與證據依舊由各自的工作契約判定。無相容客服模型時，`guidance` 提供固定操作步驟。具備全域設定權時附 `support_settings` 入口。
+`references.target` 或 `references.diagnosis.task` 保存受測工作的 Gateway 紀錄，包含指定目標、狀態和可核對的版本。工作結果以這些欄位為準。`answer` 是客服解說，`attempts[]` 是本次客服實際派送與略過的原因。客服取得備援回覆後，原模型實測及 Worker 試跑的狀態與證據依舊由各自的工作契約判定。無可用客服模型時，`guidance` 提供固定操作步驟。具備全域設定權時附 `support_settings` 入口。
 
 ### 草稿頁面引用
 

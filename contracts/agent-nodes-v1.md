@@ -13,24 +13,24 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 | `manager` 或 `worker` | `self_managed` | `none` | 沿用既有 `self_managed` 節點行為，領取未指定受管模型的任務。 |
 | `worker` | `self_managed` | `external` | 領取未指定受管模型的任務。互動 Agent 使用自己的模型，Gateway 無法逐次計量。 |
 
-平台管理者為公司 Agent 指定 `model_route`。`gateway` 和 `node_direct` 另需模型 ID 與正整數 `model_requests`，`none` 和 `external` 採空模型 ID 與零額度。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由平台管理者在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-workspace-分配) · [受管模型備援](http-v1.md#受管模型備援)
+superadmin為公司 Agent 指定 `model_route`。`gateway` 和 `node_direct` 另需模型 ID 與正整數 `model_requests`，`none` 和 `external` 採空模型 ID 與零額度。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由superadmin在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent) · [受管模型備援](http-v1.md#受管模型備援)
 
 ## Gateway 配置與報到
 
 Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式須同時註冊 `rudy.sandbox` 與 `rudy.sandbox.test-site`。測試站工單的目的地與憑證由 Gateway 管理。 [隔離試跑與 Worker 契約](rudy-sandbox-v1.md#worker)
 
-- 平台管理者可在 `POST /v1/admin/nodes` 提供 `model_route`。省略時，`managed` 對應 `gateway`，`self_managed` 對應 `none`。`node_direct` 與 `external` 必須明確設定，並用新 node ID 與 token 啟用。`PUT /v1/admin/nodes/{node_id}` 對這兩種身分保留原路由，變更 `kind`、`mode` 或 `model_route` 回 `409 invalid_state`。舊路由的節點可沿用原有管理介面更新 `kind` 或 `mode`，由 `mode` 決定相容路由。
-- 外部節點的管理請求須設定 `capacity: 1`、單一 `project_ids` 項目及非空 `workspace_ids`，Workspace 須屬於該 Project。明確配置 `external` 即為平台管理者對該範圍的允許。`PUT` 省略 `workspace_ids` 時沿用原範圍。Gateway 在主動或指定接單、續租、授權及提交成果時核對該範圍與現行政策。縮小範圍使不再符合的 attempt 進入取消，由原節點確認回收。互動操作者受信任處理核發範圍內的任務，領件沿用任務原本的使用者身分。
-- `PUT /v1/admin/projects/{project_id}/models/{model_id}` 的 `routes` 為非空陣列，可包含 `gateway`、`node_direct` 或兩者。建立時省略代表 `["gateway"]`，更新時省略沿用原值。受管模型仍須 `enabled: true` 且列於 Project 的 `model_ids` 政策。含 `gateway` 時沿用原有 `endpoint`、`model`、`credential` 設定，並須具備 Gateway 憑證才可在該路由派工。僅含 `node_direct` 時，Gateway 的 `endpoint`、`model`、`credential` 欄位須省略或為空字串，伺服器清除原 Gateway 綁定。模型更新依現行版本規則取消舊版本的執行中 attempt，後續 attempt 使用新版。
-- `POST /v1/nodes/{node_id}/register` 對 `node_direct` 與 `external` 要求提供 `kind` 和 `model_route`。若提供這兩欄，必須符合核發身分。`node_direct` 以 `ready_models` 物件回報各 Project 的就緒 model ID 陣列。`heartbeat` 可更新同一欄，省略則沿用，`{}` 清空。Project 必須在節點的 `project_ids` 內。註冊時省略 `ready_models` 等同空物件。舊路由沿用 `ready_model_ids` 的 v1 行為。`node_direct` 與 `external` 只接受省略或空的 `ready_model_ids`，`external` 也只接受省略或空的 `ready_models`。報到不傳 provider 設定或憑證。
-- 管理端模型回應以 `routes` 表示路由，省略即為 `["gateway"]`。從 `GET /v1/admin/nodes` 可查節點的 `model_route` 與 `ready_model_ids`，直連節點另帶 `ready_models`，外部節點另帶 `workspace_ids`。節點透過 `register` 和 `heartbeat` 回應的 `agent.model_route` 確認路由，舊路由可省略此欄並依 `agent.mode` 判定。公司 Agent 的工作 Assignment 帶有快照中的 `model_route`，取消指示沿用既有精簡格式。舊版受管 Assignment 省略 `model_route` 時沿用 `gateway`。
+- `superadmin` 可在 `POST /v1/admin/nodes` 提供 `model_route`。省略時，`managed` 對應 `gateway`，`self_managed` 對應 `none`。`node_direct` 與 `external` 必須明確設定，並用新 node ID 與 token 啟用。`PUT /v1/admin/nodes/{node_id}` 對這兩種身分保留原路由，變更 `kind`、`mode` 或 `model_route` 回 `409 invalid_state`。`managed` 與 `self_managed` 節點可更新 `kind` 或 `mode`，由 `mode` 決定路由。
+- 外部節點的管理請求須設定 `capacity: 1` 及恰好一筆 `projects`（`{workspace_id,project_id}`），Project 須屬於該 Workspace。明確配置 `external` 即為 `superadmin` 對該範圍的允許。`PUT` 省略 `projects` 時沿用原範圍。Gateway 在主動或指定接單、續租、授權及提交成果時核對該範圍與現行政策。縮小範圍使不再符合的 attempt 進入取消，由原節點確認回收。互動操作者受信任處理核發範圍內的任務，領件沿用任務原本的使用者身分。
+- `PUT /v1/admin/providers/{provider_id}/models/{model_id}` 的 `routes` 為非空陣列，可包含 `gateway`、`node_direct` 或兩者。建立時省略代表 `["gateway"]`，更新時省略沿用原值。受管模型仍須 `enabled: true` 且列於 Project 的 `model_ids` 政策，Workspace 並已獲該 Provider 授權。含 `gateway` 時使用 Provider 的 `endpoint` 與憑證設定，並須具備 Gateway 憑證才可在該路由派工。僅含 `node_direct` 時，不使用 Gateway 的上游連線。模型更新依現行版本規則取消舊版本的執行中 attempt，後續 attempt 使用新版。
+- `POST /v1/nodes/{node_id}/register` 對 `node_direct` 與 `external` 要求提供 `kind` 和 `model_route`。若提供這兩欄，必須符合核發身分。`node_direct` 以 `ready_models` 回報各 Project 的就緒 model ID 陣列，每項含 `workspace_id`、`project_id`。session 心跳可更新同一欄，省略則沿用，空陣列清空。Project 必須在節點的 `projects` 內。註冊時省略 `ready_models` 等同空陣列。`node_direct` 與 `external` 只接受省略或空的 `ready_model_ids`，`external` 也只接受省略或空的 `ready_models`。報到不傳 provider 設定或憑證。
+- 管理端模型回應以 `routes` 表示路由，省略即為 `["gateway"]`。從 `GET /v1/admin/nodes` 可查節點的 `model_route` 與 `ready_model_ids`，直連節點另帶 `ready_models`，節點另帶 `projects`。節點透過 `register` 回應的 `agent.model_route` 確認路由。公司 Agent 的工作 Assignment 帶有快照中的 `model_route`，取消指示使用精簡格式。
 
-以下為直連 `assistant` 的配置。管理者先建立 `notes-project` 與 `qa` Workspace，允許 `notes.summarize` 能力、`assistant` 模型與 `local` 資源池。建立 `notes-summary` 公司 Agent 時指定 `model_id: "assistant"`、`model_route: "node_direct"` 和 `model_requests: 2`，再將它分配給 `qa`。節點報到後，消費端以 `agent_id: "notes-summary"` 送件。符合派工條件時 `/claim` 回 `200`，`assignment` 含 `model_route: "node_direct"`。[Agent 建立與分配](http-v1.md#公司-agent-目錄與-workspace-分配)
+以下為直連 `assistant` 的配置。管理者先建立 `notes-project` 與 `qa` Workspace，允許 `notes.summarize` 能力、`assistant` 模型與 `local` 資源池。建立 `notes-summary` 公司 Agent 時指定 `model_id: "assistant"`、`model_route: "node_direct"` 和 `model_requests: 2`，再將它分配給 `qa`。節點報到後，消費端以 `agent_id: "notes-summary"` 送件。符合派工條件時 `/claim` 回 `200`，`assignment` 含 `model_route: "node_direct"`。[Agent 建立與分配](http-v1.md#公司-agent-目錄與-project-agent)
 
 `POST /v1/admin/nodes`
 
 ```json
-{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"project_ids":["notes-project"]}
+{"id":"notes-local-worker","name":"Notes local worker","kind":"worker","mode":"managed","model_route":"node_direct","pool_id":"local","capacity":1,"projects":[{"workspace_id":"ws-notes","project_id":"pr-notes"}]}
 ```
 
 `PUT /v1/admin/projects/notes-project/models/assistant`
@@ -82,7 +82,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 
 `projects.<project_id>.models` 只用於 `node_direct`，以 `model_id` 查找完整 Chat Completions URL、供應商模型名稱及 Bearer 環境變數。節點按 Project 隔離同名模型，以有效端點與存在的憑證產生 `ready_models`，作業時以該 attempt 的 Project 和 model ID 精確查找，使用系統 TLS 信任根並拒絕重新導向。端點須使用 HTTPS，測試 fixture 可用 loopback HTTP。設定缺漏不得標記該模型就緒。`gateway` 使用既有 `ready_model_ids` 與 Gateway 模型設定。Manager 可從既有節點設定加上 `kind: "manager"`、`model_route: "gateway"` 後，以核發的 Manager 身分啟動。`tool_urls`、`mcp`、`result_url` 與 callback `token_env` 沿用[既有 runtime 配置與格式](../runtime/README.md#獨立節點)。
 
-設定由部署者持有。任務或 Agent 無法覆寫路由、provider 設定、節點憑證、工具或結果端點。啟動以 `register` 回應中的 `agent` 及後續心跳確認報到，依回傳的 TTL 及 heartbeat interval 管理租約。停止時先停派新件，再停止工作並對帳已知 attempt。重啟用相同身分前須確認前一個程序已停止，重新報到後先核對舊租約再領件。
+設定由部署者持有。任務或 Agent 無法覆寫路由、provider 設定、節點憑證、工具或結果端點。啟動以 `register` 回應中的 `agent` 及後續心跳確認報到，依回傳的 TTL 及 session 的租約續期間隔管理租約。停止時先停派新件，再停止工作並對帳已知 attempt。重啟用相同身分前須確認前一個程序已停止，重新報到後先核對舊租約再領件。
 
 ## 受管模型呼叫
 
@@ -105,7 +105,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 
 ### 受管模型帳務與路由嘗試
 
-支援帳務的 `node_direct` runtime 在報到、心跳、領件與模型請求帶 `X-Gateway-Model-Accounting: 1`。預留另帶 `X-Gateway-Model-Binding-SHA256`，以核對核准的供應商綁定。舊版節點與 Gateway 沿用上方 v1 協定。只有回應帶有 `accounting_version: 1` 時，runtime 才使用下列分階段協定。硬上限下，直連必須使用此協定並核對綁定。
+支援帳務的 `node_direct` runtime 在報到、心跳、領件與模型請求帶 `X-Gateway-Model-Accounting: 1`。預留另帶 `X-Gateway-Model-Binding-SHA256`，以核對核准的供應商綁定。只有回應帶有 `accounting_version: 1` 時，runtime 才使用下列分階段協定。硬上限下，直連必須使用此協定並核對綁定。
 
 | 方法 | 行為 |
 | --- | --- |
@@ -119,7 +119,7 @@ runtime 套用核准的 `max_tokens` 或 `max_completion_tokens`，由供應商�
 
 受管請求以 `(attempt_id, request_id)` 關聯原始請求摘要及模型請求額度。每次路由嘗試使用 `(attempt_id, request_id, route_attempt)` 識別，從 1 依序遞增。Reserve 固定該次核准的 `route_key`、價目及計費週期，Start 提交後才回一次性送出許可，Reconcile 由 `POST /settle` 接受該次結果與可取得的用量。Reserve 和 Start 重送皆讀該次嘗試的狀態，已釋放的回 `not_sent`。摘要或已綁定的路由鍵衝突回 409。先前的送出許可與 token 無法透過重送重新取得。
 
-支援備援的直連 runtime 在第一次 `POST /reserve` 加上 `X-Gateway-Model-Fallback`，值為本次請求所需的 `chat` 或 `chat_tools`。初次 body 使用 E5 格式，會套用 `route_attempt: 1` 與 `route_key: "primary"`。Gateway 核對主綁定摘要及 Project 模型政策。符合備援配置時，回應另含 `route_key`、`route_deadline` 及按核准順序排列的 `next_route_keys`。沒有核准的後續目標時省略 `next_route_keys`。未協商備援時沿用上方 v1 或 E5 格式。
+支援備援的直連 runtime 在第一次 `POST /reserve` 加上 `X-Gateway-Model-Fallback`，值為本次請求所需的 `chat` 或 `chat_tools`。初次 body 使用 E5 格式，會套用 `route_attempt: 1` 與 `route_key: "primary"`。Gateway 核對主綁定摘要及 Project 模型政策。符合備援配置時，回應另含 `route_key`、`route_deadline` 及按核准順序排列的 `next_route_keys`。沒有核准的後續目標時省略 `next_route_keys`。未協商備援時使用 E5 格式。
 
 | 請求 | 備援協定增加的欄位與行為 |
 | --- | --- |
@@ -165,14 +165,12 @@ runtime 套用核准的 `max_tokens` 或 `max_completion_tokens`，由供應商�
 
 用 `node_id`、`attempt_id`、`request_id`、`model_route` 與結果碼關聯放行及結算的稽核紀錄。provider 錯誤以去識別的錯誤碼回報，回應、稽核、日誌與結果不得包含憑證、Authorization 標頭或原始 provider 錯誤本文。
 
-## 舊節點升級與契約案例
-
-先升級同一資料庫的 Gateway 實例，再以新身分啟用直連或外部節點。既有 `managed`、`self_managed` 節點分別視為 `gateway`、`none`，既有模型預設 `routes: ["gateway"]`。保留原 node ID、token、`ready_model_ids`、模型憑證、工作與模型收據、租約版本及已用與預留額度。既有 `/model`、`/claim`、心跳與 `/finish` 輸入沿用原格式。升級 Worker runtime 後可讀取公司 Agent 的 Harness、領域指示與 Skill 快照。[消費端切換與回復](http-v1.md#升級與回復)
+## 直連故障與契約案例
 
 直連故障時先讓故障節點進入 `draining`，完成原 attempt 對帳。若 Gateway 達不到 provider，相關模型維持 `node_direct` 路由，待合格節點就緒再派工。使用 Gateway 模型路由的既有節點照常領取符合原配置的任務。
 
 | 驗收 | 正例 | 反例 |
 | --- | --- | --- |
 | A2 | 先確認 Gateway 無法連 fixture provider，僅開 `node_direct`。用已分配 Agent ID 送件，核對一次 provider 呼叫、同一 attempt 的模型收據，以及原使用者可讀的 `result_ref`。更換節點後，原請求重送仍回原任務，同一 Agent 可接受新工作。Gateway 掛於子路徑時，`gateway_url` 須包含該前綴。 | 移除該 Project 的就緒模型，claim 回 204、任務排隊。復原就緒後若 provider 中斷，對帳為 `unknown` 或 `failed`，Gateway 無 provider 呼叫。另一個 Project 的同名模型無法使任務就緒。 |
-| A3 | 舊設定的節點用 `/model` 完成任務且重送不再次呼叫 provider。直連 attempt 預留兩次，`succeeded` 一次、`unknown` 一次，重送後回收仍只增加兩次已使用額度。 | 兩條路徑對使用者取消後的新呼叫回 `409 stale_lease`，超出額度回 `409 model_budget_exhausted`。更換直連摘要回 `409 idempotency_conflict`。直連 provider 失敗時可關聯收據，回應及紀錄不含憑證。 |
+| A3 | `gateway` 路由的節點用 `/model` 完成任務且重送不再次呼叫 provider。直連 attempt 預留兩次，`succeeded` 一次、`unknown` 一次，重送後回收仍只增加兩次已使用額度。 | 兩條路徑對使用者取消後的新呼叫回 `409 stale_lease`，超出額度回 `409 model_budget_exhausted`。更換直連摘要回 `409 idempotency_conflict`。直連 provider 失敗時可關聯收據，回應及紀錄不含憑證。 |
 | A5 | `manager/gateway` 與 `worker/node_direct` 各以獨立 ID、token 及設定報到。停止其中一個，另一個繼續心跳。重啟以原身分完成對帳再領件，兩者皆由節點主動連出。 | 用 Manager token 呼叫 Worker 的節點路徑回 `404 not_found`。以 Worker 的 token 提報 `kind: "manager"` 回 `409 invalid_state`。`/corgi` 路徑誤寫、TLS 未信任或憑證失效時皆無法完成報到。 |
