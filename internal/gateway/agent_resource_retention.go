@@ -13,7 +13,7 @@ const purgeAgentResourceBodySQL = `WITH selected AS MATERIALIZED (
 		WHERE gateway_agent_resource_has_reference(s.agent_resources,v.resource_id,v.revision))
 	AND NOT EXISTS (SELECT 1 FROM gateway_release_drafts d
 		WHERE d.published_revision=0 AND gateway_agent_resource_has_reference(d.settings,v.resource_id,v.revision))
-	AND NOT EXISTS (SELECT 1 FROM gateway_workbench_live_resource_settings w
+	AND NOT EXISTS (SELECT 1 FROM gateway_publication_live_resource_settings w
 		WHERE gateway_agent_resource_has_reference(w.settings,v.resource_id,v.revision))
 	AND NOT EXISTS (SELECT 1 FROM gateway_tasks t WHERE t.payload_purged_at IS NULL
 		AND t.agent_snapshot ? 'agent_resources'

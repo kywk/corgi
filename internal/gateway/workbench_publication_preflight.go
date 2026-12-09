@@ -87,15 +87,14 @@ func workbenchNewArchivedReference(before, after *workbenchPublicationSettings, 
 }
 
 func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before, after releaseSettings) (ReleasePreflight, []byte, error) {
-	legacy := d.Target.Scope
-	scope := op.workbenchPathScope()
+	scope := d.Target.Scope
 	out := ReleasePreflight{
 		DraftID: d.DraftID, DraftVersion: d.DraftVersion, BaseRevision: d.BaseRevision,
 		AuthorID: d.AuthorID, ChangeReasonCode: d.ChangeReasonCode, At: op.now,
 		AffectedWorkspaces: []Scope{scope}, WorkspaceChecks: []releaseWorkspaceCheck{},
 		Changes: releaseChanges(before.json(), after.json()), ApprovalRequired: true,
 	}
-	project, version, projectErr := op.workbenchReleaseProject(legacy)
+	project, version, projectErr := op.workbenchReleaseProject(scope)
 	if projectErr != nil && !errors.Is(projectErr, errPolicy) {
 		return out, nil, projectErr
 	}
@@ -131,7 +130,7 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 			}
 			if resolveErr == nil {
 				var config WorkbenchAttemptConfiguration
-				config, resolveErr = op.workbenchConfiguration(project, legacy, settings, d.BaseRevision+1, target, agentID, time.Time{})
+				config, resolveErr = op.workbenchConfiguration(project, scope, settings, d.BaseRevision+1, target, agentID, time.Time{})
 				if resolveErr == nil {
 					deps.Snapshots = append(deps.Snapshots, jsonHash(config.Snapshot))
 					effective = append(effective, workbenchEffectiveRefs(resolvedResourceConfiguration{

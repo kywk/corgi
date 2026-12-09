@@ -322,10 +322,13 @@ func (op *operation) lookupAgentResourceVersion(projectID string, ref AgentResou
 // the caller's transaction. The caller authorizes the target and decides whether
 // an archived or revoked version is usable for its specific operation.
 func (op *operation) resolveAgentResourceVersion(target Scope, ref AgentResourceReference) (AgentResourceVersionLookup, error) {
-	if !target.valid() {
-		return AgentResourceVersionLookup{}, invalid("Invalid resource target scope")
+	if !target.valid() || !validID(ref.ResourceID) || ref.Revision < 1 {
+		return AgentResourceVersionLookup{}, invalid("Invalid resource scope or reference")
 	}
-	return op.lookupAgentResourceVersion(target.ProjectID, ref, true, true)
+	return scanAgentResourceVersion(op.row(`SELECT `+agentResourceVersionFields+
+		`CASE WHEN v.body_purged_at IS NULL THEN v.settings END`+agentResourceVersionData+`
+		WHERE r.id=$1 AND v.revision=$2 AND (r.workspace_id IS NULL OR (r.workspace_id=$3 AND r.project_id=$4))`,
+		ref.ResourceID, ref.Revision, target.WorkspaceID, target.ProjectID))
 }
 
 func getAgentResourceVersion(op *operation, projectID string) (reply, error) {

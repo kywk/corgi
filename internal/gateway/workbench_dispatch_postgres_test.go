@@ -61,8 +61,6 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 		return WorkbenchAttemptConfiguration{}, errPolicy
 	}
 	snapshot, err := op.snapshotCompanyAgent(p, assignment)
-	ref := s.fixture.Bindings[agent]
-	snapshot.ProviderID, snapshot.ModelID = ref.Provider, ref.Model
 	return WorkbenchAttemptConfiguration{PublicationRevision: published, Target: WorkbenchTarget(request),
 		Snapshot: snapshot, scope: scope}, err
 }
@@ -106,15 +104,20 @@ func pw06Setup(f fixture, concurrency int, requestBudget int64) (fixture, fixtur
 	policy.MaxConcurrency, policy.ModelRequestBudget = concurrency, requestBudget
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
 	db := f.releaseDB()
-	for i, agent := range s.fixture.Publication.Groups["chain"].Agents {
-		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-			"id": agent, "name": agent, "enabled": true, "capability": "work", "model_route": "gateway",
-			"model_id": s.fixture.Bindings[agent].Model, "model_requests": 1, "tools": []string{"records.read"},
-			"harness": "pinned " + agent, "pricing": AgentPricing{"fixed", int64(100 + i), "TWD"},
-		})
-		seedConsumerAgent(t, db, scope, agent)
-	}
 	return f, second, db, seedConsumerKey(t, db, scope, ""), s
+}
+
+func (s *pw06TestPublications) seedAgents(f fixture, db *sql.DB) {
+	f.t.Helper()
+	for i, agent := range s.fixture.Publication.Groups["chain"].Agents {
+		ref := s.fixture.Bindings[agent]
+		snapshot := consumerFixtureSnapshot(agent, "work", 1)
+		snapshot.ProviderID, snapshot.ModelID = ref.Provider, ref.Model
+		snapshot.Harness, snapshot.Tools = "pinned "+agent, []string{"records.read"}
+		snapshot.Pricing = AgentPricing{"fixed", int64(100 + i), "TWD"}
+		f.addConsumerAgent(snapshot)
+		seedConsumerAgent(f.t, db, s.fixture.Scope, agent)
+	}
 }
 
 func pw06Node(f fixture, scope Scope, id string) string {
@@ -146,6 +149,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			for _, ref := range source.fixture.Bindings {
 				seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: ref.Provider, ModelID: ref.Model})
 			}
+			source.seedAgents(a, db)
 			catalog := unpack[struct {
 				Revision int64                  `json:"publication_revision"`
 				Targets  []workbenchTargetRoute `json:"targets"`
@@ -281,6 +285,7 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 		f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+ref.Provider, testAdmin, "", map[string]bool{"enabled": true})
 		ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 	}
+	source.seedAgents(f, db)
 	token := pw06Node(f, scope, "worker")
 	claim := func(g fixture, id, requestID string) assignment {
 		r := g.want(200, "POST", "/nodes/worker/claim", token, "", map[string]string{"request_id": requestID, "task_id": id})

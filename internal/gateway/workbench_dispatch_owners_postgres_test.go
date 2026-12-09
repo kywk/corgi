@@ -19,17 +19,15 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	})
 	// Independent Gateways use the owners installed by Open and share the schema.
 	f, other := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
-	legacy := Scope{ProjectID: "pw10-legacy", WorkspaceID: "qa"}
 	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
-	projectPath := "/admin/projects/" + legacy.ProjectID
+	projectPath := "/admin/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID
+	publicationPath := projectPath + "/publication"
 	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
 	const primary, backup, groupID = "pw10-primary", "pw10-backup", "pw10-group"
-	const primaryAlias, backupAlias = "assist", "assist-backup"
 	policy := basicPolicy()
-	policy.ModelIDs = []string{primaryAlias, backupAlias}
+	policy.ModelIDs = []string{"summary-v1"}
 	policy.ModelRequestBudget = 4
-	f.project(legacy.ProjectID, policy, policy, legacy.WorkspaceID)
-	pw07Map(t, f, legacy, scope)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
 	grant := func(g fixture, provider string, enabled bool) {
 		t.Helper()
 		g.releaseWant(200, "PUT", grantPath+provider, policyTestAuthor, map[string]bool{"enabled": enabled})
@@ -40,10 +38,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	t.Cleanup(primaryUpstream.Close)
 	t.Cleanup(backupUpstream.Close)
 	for _, source := range []struct {
-		id, alias, url string
-		fee            int64
+		id, url string
+		fee     int64
 	}{
-		{primary, primaryAlias, primaryUpstream.URL, 110}, {backup, backupAlias, backupUpstream.URL, 120},
+		{primary, primaryUpstream.URL, 110}, {backup, backupUpstream.URL, 120},
 	} {
 		path := providerAdminPath + "/" + source.id
 		f.want(200, "PUT", path, testAdmin, "", map[string]any{
@@ -58,9 +56,9 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		ea6Price(f, model, routeGateway, "primary", "", 5)
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
 			"id": source.id, "name": source.id, "enabled": true, "capability": "work", "model_route": routeGateway,
-			"model_id": source.alias, "model_requests": 1, "pricing": AgentPricing{Kind: "fixed", AmountMinor: source.fee, Currency: "TWD"},
+			"provider_id": source.id, "model_id": "summary-v1", "model_requests": 1, "pricing": AgentPricing{Kind: "fixed", AmountMinor: source.fee, Currency: "TWD"},
 		})
-		f.assignAgent(legacy.ProjectID, legacy.WorkspaceID, source.id)
+		f.want(200, "PUT", projectPath+"/agents/"+source.id, testAdmin, "", map[string]bool{"allow_project_customization": false})
 	}
 	primaryPolicy, primaryRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-first-skill", "First member skill")
 	_, backupRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-next-skill", "Backup member skill")
@@ -78,12 +76,12 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	publish := func(base int64) int64 {
 		t.Helper()
-		path := pw07PublicationPath(scope)
+		path := publicationPath
 		d := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "pw10-review", settings)))
 		return pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer).Revision
 	}
 	firstRevision := publish(0)
-	key := f.key(legacy.ProjectID, legacy.WorkspaceID).Token
+	key := f.key(scope.WorkspaceID, scope.ProjectID).Token
 	checkTargets := func(revision int64, ids ...string) {
 		t.Helper()
 		out := unpack[struct {
@@ -101,7 +99,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	checkTargets(firstRevision, primary, groupID)
 	const node = "pw10-worker"
 	nodePath := "/nodes/" + node
-	worker := f.node(node, "managed", legacy.ProjectID)
+	worker := f.node(node, "managed", scope.WorkspaceID)
 	f.want(200, "POST", nodePath+"/register", worker, "", map[string]any{
 		"capabilities": []string{"work"}, "ready_model_ids": policy.ModelIDs,
 		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
@@ -189,7 +187,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsUsed != 1 || p.ModelRequestsReserved != 0 {
 		t.Fatalf("model request accounting after replay: used=%d reserved=%d", p.ModelRequestsUsed, p.ModelRequestsReserved)
 	}
-	costPath := "/admin/costs?project_id=" + legacy.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
+	costPath := "/admin/costs?workspace_id=" + scope.WorkspaceID + "&project_id=" + scope.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
 	costs := unpack[costPage](t, f.want(200, "GET", costPath, testAdmin, "", nil))
 	if len(costs.Entries) != 1 || costs.Entries[0].AgentID != primary || costs.Entries[0].EffectiveAgentID == nil || *costs.Entries[0].EffectiveAgentID != backup || costs.Entries[0].TaskFee == nil || *costs.Entries[0].TaskFee != "120" {
 		t.Fatalf("Group success did not charge exactly one fee for the backup Agent: %+v", costs.Entries)
@@ -211,7 +209,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	if replay := other.submit(key, direct); replay != directID {
 		t.Fatalf("Group pause affected the direct target: %s", replay)
 	}
-	checkFault(t, other.releaseWant(404, "POST", pw07PublicationPath(scope)+"/effective-resources", policyTestAuthor,
+	checkFault(t, other.releaseWant(404, "POST", publicationPath+"/effective-resources", policyTestAuthor,
 		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
 	notSent(other, beforePause)
 	stopped := pw06Trace(f, key, beforePause.TaskID)
@@ -259,7 +257,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 
 	// Only the prior attempt used primaryRef. Its fence must still cover the Group result.
 	f.releaseWant(202, "POST", primaryPolicy+"/emergency-disable", policyTestAuthor, map[string]any{
-		"scope":   agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{legacy.ProjectID}},
+		"scope":   agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{scope.ProjectID}},
 		"confirm": true, "idempotency_key": "pw10-disable", "reason": "fixture-incident",
 	})
 	if blocked := pw06Trace(other, key, groupTask); blocked.Task.ResultRef != "" || blocked.Task.Status != "succeeded" {

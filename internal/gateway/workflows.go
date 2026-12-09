@@ -127,7 +127,7 @@ func withinWorkflowParent(child, parent CompanyAgentSnapshot) bool {
 	return child.Capability == parent.Capability && child.Harness == parent.Harness &&
 		withinParentResources(workflowStandardResources(child), workflowStandardResources(parent)) &&
 		subset(child.Tools, parent.Tools) && subset(child.Skills, parent.Skills) &&
-		(child.ModelRoute == routeNone || child.ModelRoute == parent.ModelRoute && child.ProviderID == parent.ProviderID && child.ModelID == parent.ModelID)
+		child.ModelRoute == parent.ModelRoute && child.ProviderID == parent.ProviderID && child.ModelID == parent.ModelID
 }
 
 func workflowStandardResources(snapshot CompanyAgentSnapshot) *agentresources.Manifest {

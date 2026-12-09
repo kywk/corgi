@@ -16,19 +16,19 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, "qa", "ops")
-	key := f.key("alpha", "qa").Token
-	admin := f.workspaceAdmin("alpha")
+	issued := f.key("alpha", "qa")
+	key := issued.Token
 	const catalog = "/admin/company-agents/" + testAgent
-	f.addAgent(testAgent, "work", routeGateway, 1, "records.read")
 	initialPrice := AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"}
 	input := taskInput("ordered-task")
 	checkFault(t, f.want(404, "POST", "/tasks", key, "alice", input), "not_found")
 	db := f.releaseDB()
-	seedConsumerAgent(t, db, scope, testAgent)
 	initial := consumerFixtureSnapshot(testAgent, "work", 1)
 	initial.Harness, initial.DomainInstructions, initial.Pricing = "Original platform instructions.", "Use local terminology.", initialPrice
 	initial.Tools, initial.Skills = []string{"records.read"}, []string{"screen"}
 	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: initial.ProviderID, ModelID: initial.ModelID})
+	f.addConsumerAgent(initial)
+	seedConsumerAgent(t, db, scope, testAgent)
 	publication := consumerFixturePublication{scope: {initial}}
 	f, other := pw06Start(f, publication), pw06Start(f, publication)
 	f.want(404, "GET", "/agents?workspace_id=qa", key, "alice", nil)
@@ -41,7 +41,7 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 		body[field] = nil
 		checkFault(t, f.want(400, "POST", "/tasks", key, "alice", body), "invalid_request")
 	}
-	checkFault(t, f.want(403, "POST", "/tasks", admin, "alice", input), "forbidden")
+	checkFault(t, f.want(403, "POST", "/tasks", testAdmin, "alice", input), "forbidden")
 	checkCharge := func(id string, count int, price AgentPricing) {
 		t.Helper()
 		var gotCount int
@@ -67,6 +67,11 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	first := f.claim(200, originalNode, originalToken, "first")
 	checkOriginalWork(first, id)
 	checkCharge(id, 0, AgentPricing{})
+	rotationPath := "/admin/workspaces/alpha/projects/qa/keys/" + issued.Key.ID + "/rotate"
+	rotated := unpack[issuedKey](t, f.want(201, "POST", rotationPath, testAdmin, "", nil))
+	releaseExec(t, db, `UPDATE gateway_keys SET expires_at=clock_timestamp() WHERE id=$1`, issued.Key.ID)
+	f.want(401, "GET", "/tasks/"+id, key, "alice", nil)
+	key = rotated.Token
 
 	newPrice := AgentPricing{Kind: "fixed", AmountMinor: 325, Currency: "USD"}
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{

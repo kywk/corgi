@@ -494,11 +494,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	policy.ModelIDs, limits.ModelIDs = []string{"assist", metered.ModelID}, []string{"assist", metered.ModelID}
 	f.project("alpha", policy, limits, "qa")
 	f.project("beta", policy, limits, "qa")
-	f.addAgent("metered", "work", routeGateway, 2)
-	f.addAgent(testAgent, "work", routeGateway, 1)
 	db := f.releaseDB()
-	seedConsumerAgent(t, db, alphaScope, "metered")
-	seedConsumerAgent(t, db, betaScope, testAgent)
 	const providerKey = "synthetic-provider-credential"
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -523,6 +519,10 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	for _, scope := range []Scope{alphaScope, betaScope} {
 		f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	}
+	f.addConsumerAgent(metered)
+	f.addConsumerAgent(plainSnapshot)
+	seedConsumerAgent(t, db, alphaScope, "metered")
+	seedConsumerAgent(t, db, betaScope, testAgent)
 	alpha, beta := f.key("alpha", "qa").Token, f.key("beta", "qa").Token
 	node := f.node("node", "managed", "alpha", "beta")
 	self := f.node("external", "self_managed", "alpha")
@@ -697,7 +697,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 		f.project(p.project, policy, policy, "qa")
 		scope := Scope{WorkspaceID: p.project, ProjectID: "qa"}
 		seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
-		f.addAgent(p.capability, p.capability, routeGateway, 1)
+		f.addConsumerAgent(publication[scope][0])
 		seedConsumerAgent(t, db, scope, p.capability)
 		p.projectKey = seedConsumerKey(t, db, scope, "").Token
 		p.nodeKey = f.node(p.node, "managed", p.project)
@@ -818,12 +818,12 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
 	f.project("alpha", policy, policy, "qa")
-	f.addAgent("over-budget", "work", routeGateway, 2)
-	f.addAgent(testAgent, "work", routeGateway, 1)
 	db := f.releaseDB()
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	f.addConsumerAgent(consumerFixtureSnapshot("over-budget", "work", 2))
+	f.addConsumerAgent(consumerFixtureSnapshot(testAgent, "work", 1))
 	seedConsumerAgent(t, db, scope, "over-budget")
 	seedConsumerAgent(t, db, scope, testAgent)
-	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	key := seedConsumerKey(t, db, scope, "").Token
 	for i := range claimCandidatePageSize {
 		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
@@ -857,16 +857,16 @@ func TestPostgresClaimByTask(t *testing.T) {
 	alpha.ModelRequestBudget, beta.ModelRequestBudget = 10, 10
 	f.project("alpha", alpha, alpha, "qa", "ops")
 	f.project("beta", beta, beta, "qa")
-	f.addAgent(testAgent, "work", routeGateway, 1)
-	f.addAgent("other-agent", "other-capability", routeGateway, 1)
 	db := f.releaseDB()
+	for _, workspaceID := range []string{alphaScope.WorkspaceID, betaScope.WorkspaceID} {
+		seedConsumerModel(t, db, workspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	}
+	f.addConsumerAgent(common)
+	f.addConsumerAgent(publication[alphaScope][1])
 	seedConsumerAgent(t, db, alphaScope, testAgent)
 	seedConsumerAgent(t, db, opsScope, testAgent)
 	seedConsumerAgent(t, db, betaScope, testAgent)
 	seedConsumerAgent(t, db, alphaScope, "other-agent")
-	for _, workspaceID := range []string{alphaScope.WorkspaceID, betaScope.WorkspaceID} {
-		seedConsumerModel(t, db, workspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
-	}
 	alphaKey := seedConsumerKey(t, db, alphaScope, "").Token
 	opsKey := seedConsumerKey(t, db, opsScope, "").Token
 	betaKey := seedConsumerKey(t, db, betaScope, "").Token

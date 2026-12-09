@@ -49,7 +49,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 
 ## 常駐 session 與 Manager 模式
 
-節點只透過主動連出的常駐 session 連線：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的 `external_models` 限制可派的群組。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
+節點只透過主動連出的常駐 session 連線：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的固定 `provider_id` 與 `model_id` 指定外部 MCP AI Manager Provider 與其宣告的模型。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
 
 ## 節點設定 v1
 

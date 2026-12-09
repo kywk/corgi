@@ -104,7 +104,10 @@ func scanTask(row scanner) (taskState, error) {
 func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 	t.AgentSnapshot = snapshot
 	t.ModelRoute, t.agentResources, t.resourcePolicy = snapshot.ModelRoute, snapshot.Resources, snapshot.ResourcePolicy
-	t.externalModels = snapshot.ExternalModels
+	t.externalModels = nil
+	if snapshot.ModelRoute == routeExternal {
+		t.externalModels = []string{snapshot.ModelID}
+	}
 }
 
 func (g *Gateway) taskRoutes() {
@@ -154,7 +157,13 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 		return err
 	}
 	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
-	if snapshot.ModelID != "" {
+	modelID := ref.ModelID
+	if snapshot.ModelRoute == routeExternal {
+		if err := op.requireProviderModel(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, ref); err != nil {
+			return err
+		}
+		modelID = ""
+	} else if modelID != "" {
 		if !ref.valid() {
 			return errPolicy
 		}
@@ -175,7 +184,7 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,$19)`,
 		id, p.ID, p.WorkspaceID, op.actor.UserID, keyID, snapshot.Capability, pq.Array(snapshot.Tools),
-		snapshot.ModelID, snapshot.ModelRequests, []byte(input), p.Background, p.PolicyVersion,
+		modelID, snapshot.ModelRequests, []byte(input), p.Background, p.PolicyVersion,
 		idempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot, op.actor.keyLineageID)
 	if err != nil {
 		return err

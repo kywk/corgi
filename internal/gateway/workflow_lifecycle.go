@@ -83,7 +83,7 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 		WHEN t1.status='succeeded' AND t1.result_ref='' THEN 'workflow_summary_missing'
 		WHEN t1.status IN ('cancelling','cancelled') THEN t1.reason_code
 		WHEN t2.status IN ('cancelling','cancelled') THEN t2.reason_code
-		WHEN w.status<>'active' OR project.status='archived' OR k.revoked_at IS NOT NULL OR k.expires_at <= $1 THEN 'policy_revoked'
+		WHEN w.status<>'active' OR project.status='archived' OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 		WHEN t2.attempt_id IS NULL AND r.approval_deadline <= $1 THEN 'workflow_expired'
 		WHEN t2.attempt_id IS NULL AND (project.policy_version <> p.policy_version OR EXISTS (
 			SELECT 1 FROM (
@@ -95,7 +95,7 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 				WHERE s.workspace_id=r.workspace_id AND s.project_id=r.project_id AND s.agent_id=pins.agent_id
 				AND a.enabled AND a.deleted_at IS NULL AND pins.agent_revision=(
 					SELECT max(v.revision) FROM gateway_release_revisions v
-					WHERE v.project_id='' AND v.workspace_id='' AND v.agent_id=s.agent_id)
+					WHERE v.workspace_id IS NULL AND v.project_id IS NULL AND v.agent_id=s.agent_id)
 				AND pins.assignment_revision=(
 					SELECT max(v.revision) FROM gateway_release_revisions v
 					WHERE v.project_id=s.project_id AND v.workspace_id=s.workspace_id AND v.agent_id=s.agent_id)

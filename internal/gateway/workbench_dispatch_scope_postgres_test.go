@@ -14,22 +14,24 @@ func seedConsumerKey(t *testing.T, db *sql.DB, scope Scope, lineage string) issu
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := randomID(projectKeyPrefix)
+	key, err := newProjectKeyToken()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if lineage == "" {
 		lineage = id
 	}
-	releaseExec(t, db, `INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,lineage_id)
-		VALUES ($1,$2,$3,'fixture', $4,clock_timestamp(),$5)`, id, scope.WorkspaceID, scope.ProjectID, tokenHash(key), lineage)
+	releaseExec(t, db, `INSERT INTO gateway_keys (id,workspace_id,project_id,name,token_hash,created_at,expires_at,lineage_id,
+		environment,owner_actor_id,owning_team)
+		VALUES ($1,$2,$3,'fixture',$4,clock_timestamp(),clock_timestamp()+interval '1 day',$5,'non_prod','fixture-owner','fixture-team')`,
+		id, scope.WorkspaceID, scope.ProjectID, tokenHash(key), lineage)
 	return issuedKey{Key: ProjectKey{ID: id, LineageID: lineage}, Token: key}
 }
 
 func seedConsumerAgent(t *testing.T, db *sql.DB, scope Scope, agentID string) {
 	t.Helper()
-	releaseExec(t, db, `INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,allow_project_customization)
-		VALUES ($1,$2,$3,false)`, scope.WorkspaceID, scope.ProjectID, agentID)
+	releaseExec(t, db, `INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,provider_id,model_id,allow_project_customization)
+		SELECT $1,$2,a.id,a.provider_id,a.model_id,false FROM gateway_company_agents a WHERE a.id=$3`, scope.WorkspaceID, scope.ProjectID, agentID)
 }
 
 func seedConsumerModel(t *testing.T, db *sql.DB, workspaceID string, ref ProviderModelRef) {
@@ -71,5 +73,16 @@ func (consumerFixturePublication) binding(op *operation, scope Scope, ref Provid
 
 func consumerFixtureSnapshot(agent, capability string, requests int64) CompanyAgentSnapshot {
 	return CompanyAgentSnapshot{AgentID: agent, Capability: capability, ProviderID: "fixture-provider", ModelID: "assist",
-		ModelRoute: routeGateway, ModelRequests: requests, AgentRevision: 1, AssignmentRevision: 1, PolicyVersion: 1, Tools: []string{}}
+		ModelRoute: routeGateway, ModelRequests: requests, AgentRevision: 1, AssignmentRevision: 1, PolicyVersion: 1,
+		Tools: []string{}, Skills: []string{}, Pricing: AgentPricing{Kind: "free"}}
+}
+
+func (f fixture) addConsumerAgent(snapshot CompanyAgentSnapshot) {
+	f.t.Helper()
+	f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
+		"id": snapshot.AgentID, "name": snapshot.AgentID, "enabled": true, "capability": snapshot.Capability,
+		"provider_id": snapshot.ProviderID, "model_id": snapshot.ModelID, "model_route": snapshot.ModelRoute,
+		"model_requests": snapshot.ModelRequests, "tools": snapshot.Tools, "harness": snapshot.Harness, "skills": snapshot.Skills,
+		"pricing": snapshot.Pricing,
+	})
 }

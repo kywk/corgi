@@ -44,12 +44,13 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 		ARRAY(SELECT DISTINCT COALESCE(e.policy_revision,0)
 			FROM gateway_agent_resource_policy_emergency_blocks b
 			JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
-			WHERE b.resource_id=r.id AND (b.project_id IS NULL OR (b.workspace_id=$1 AND b.project_id=$2))
+			WHERE b.resource_id=r.id AND (b.workspace_id IS NULL OR (b.workspace_id=$1 AND b.project_id=$2))
 			AND b.restored_by_revision IS NULL)
 		FROM gateway_agent_resources r
 		LEFT JOIN gateway_agent_resource_policy_current c ON c.resource_id=r.id
-		LEFT JOIN gateway_agent_resource_policy_selections s ON s.resource_id=r.id AND s.workspace_id=$1 AND s.project_id=$2
-		WHERE r.project_id IS NULL ORDER BY r.id COLLATE "C"`, scope.WorkspaceID, scope.ProjectID)
+		LEFT JOIN gateway_agent_resource_policy_selections s
+			ON s.resource_id=r.id AND s.workspace_id=$1 AND s.project_id=$2
+		WHERE r.workspace_id IS NULL ORDER BY r.id COLLATE "C"`, scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -543,17 +544,17 @@ func (op *operation) checkWorkflowResourceFences(task taskState) error {
 	if revoked {
 		return errResourceRevoked
 	}
-	return op.checkResourcePolicyEmergency(task.ProjectID, task.CreatedAt, ids)
+	return op.checkResourcePolicyEmergency(Scope{WorkspaceID: task.WorkspaceID, ProjectID: task.ProjectID}, task.CreatedAt, ids)
 }
 
-func (op *operation) checkResourcePolicyEmergency(projectID string, pinnedAt time.Time, resourceIDs []string) error {
+func (op *operation) checkResourcePolicyEmergency(scope Scope, pinnedAt time.Time, resourceIDs []string) error {
 	var blocked bool
 	err := op.row(`SELECT EXISTS (
 		SELECT 1 FROM gateway_agent_resource_policy_emergency_blocks b
 		JOIN gateway_agent_resource_policy_emergencies e ON e.id=b.operation_id AND e.resource_id=b.resource_id
-		WHERE b.resource_id=ANY($1::text[]) AND (b.project_id IS NULL OR b.project_id=$2)
-			AND (b.restored_by_revision IS NULL OR e.created_at >= $3)
-	)`, pq.Array(resourceIDs), projectID, pinnedAt).Scan(&blocked)
+		WHERE b.resource_id=ANY($1::text[]) AND (b.workspace_id IS NULL OR (b.workspace_id=$2 AND b.project_id=$3))
+			AND (b.restored_by_revision IS NULL OR e.created_at >= $4)
+	)`, pq.Array(resourceIDs), scope.WorkspaceID, scope.ProjectID, pinnedAt).Scan(&blocked)
 	if err != nil {
 		return err
 	}

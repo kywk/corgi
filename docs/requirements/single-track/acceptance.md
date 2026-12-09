@@ -86,6 +86,9 @@
 | `examples/embedded` 舊 Project 模型路徑、`provider_driver.py` 舊路徑（t07 回報） | 改寫 | 14、15 |
 | Key 複核與租約 sweep 殘留 `workspace_ids` 查詢（t07 回報） | 清除 | 05 |
 | A2A 可見範圍（t06 提問） | Agent 設定只約束 SendMessage 的建立目標；讀取與操作採所有者範圍，不限建立管道 | 06 |
+| 管理台公司 Agent 表單、評估、任務比較的新欄位（t08 回報） | 第二階段對接 | 13 |
+| 節點群組測試與 `manager-pools` fixture 的舊外部模型陣列（t08 回報） | 改為固定 Provider／Model 組合 | 15 |
+| Host 身分回呼共用切片可能競態（t08 回報） | 回呼結果在 Gateway 端複製後再填值 | 12 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查

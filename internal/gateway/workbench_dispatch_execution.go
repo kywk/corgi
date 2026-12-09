@@ -20,8 +20,8 @@ func (op *operation) checkWorkbenchConsumer(t taskState, d workbenchDispatchStat
 	) AND EXISTS (
 		SELECT 1 FROM gateway_keys k
 		WHERE k.id=$3 AND k.workspace_id=$1 AND k.project_id=$2
-			AND k.lineage_id=$4 AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$5)
-	)`, t.WorkspaceID, t.ProjectID, t.keyID, t.keyLineageID, op.now).Scan(&active)
+			AND k.lineage_id=$4 AND k.revoked_at IS NULL
+	)`, t.WorkspaceID, t.ProjectID, t.keyID, t.keyLineageID).Scan(&active)
 	if err != nil {
 		return err
 	}

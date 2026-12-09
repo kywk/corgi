@@ -183,7 +183,8 @@ const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
 	CASE WHEN a.agent_resource_manifest_sha256 IS NOT NULL THEN a.claimed_at END AS resource_dispatched_at,
-	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_model,t.agent_snapshot->'external_models'` + taskOperationsColumns + `
+	a.agent_resource_load_receipt,a.worker_pool,a.worker_slot,a.worker_model,
+	CASE WHEN t.agent_snapshot->>'model_route'='external' THEN jsonb_build_array(t.agent_snapshot->>'model_id') END` + taskOperationsColumns + `
 	FROM gateway_tasks t
 	LEFT JOIN gateway_policy_versions v ON t.status='queued' AND v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id` + taskOperationsJoins

@@ -93,7 +93,7 @@ func (m workbenchRouteMounts) empty() bool {
 
 // Check emergency fences before precedence, so a declared route cannot hide
 // a blocked reference behind a higher-priority mount.
-func (op *operation) checkWorkbenchResourcePins(project string, refs []agentresources.Ref, admittedAt time.Time, replay bool) error {
+func (op *operation) checkWorkbenchResourcePins(scope Scope, refs []agentresources.Ref, admittedAt time.Time, replay bool) error {
 	if len(refs) == 0 {
 		return nil
 	}
@@ -104,17 +104,18 @@ func (op *operation) checkWorkbenchResourcePins(project string, refs []agentreso
 	if admittedAt.IsZero() {
 		admittedAt = op.now
 	}
-	if err := op.checkResourcePolicyEmergency(project, admittedAt, ids); err != nil {
+	if err := op.checkResourcePolicyEmergency(scope, admittedAt, ids); err != nil {
 		return err
 	}
 	if replay {
-		return nil // The legacy v1 receipt remains readable after version revocation.
+		return nil // An accepted task's receipt remains readable after version revocation.
 	}
 	var revoked bool
 	if err := op.row(`SELECT EXISTS (SELECT 1 FROM unnest($1::text[],$2::bigint[]) AS p(resource_id,revision)
 		JOIN gateway_agent_resource_revocations r USING(resource_id,revision)
-		JOIN gateway_agent_resources owner ON owner.id=p.resource_id AND (owner.project_id IS NULL OR owner.project_id=$3))`,
-		pq.Array(ids), pq.Array(revisions), project).Scan(&revoked); err != nil {
+		JOIN gateway_agent_resources owner ON owner.id=p.resource_id
+		AND (owner.workspace_id IS NULL OR (owner.workspace_id=$3 AND owner.project_id=$4)))`,
+		pq.Array(ids), pq.Array(revisions), scope.WorkspaceID, scope.ProjectID).Scan(&revoked); err != nil {
 		return err
 	}
 	if revoked {
@@ -123,28 +124,31 @@ func (op *operation) checkWorkbenchResourcePins(project string, refs []agentreso
 	return nil
 }
 
-func (op *operation) workbenchConfiguration(p Project, legacy Scope, settings *workbenchPublicationSettings, revision int64,
+func (op *operation) workbenchConfiguration(p Project, scope Scope, settings *workbenchPublicationSettings, revision int64,
 	target WorkbenchTarget, agentID string, admittedAt time.Time) (WorkbenchAttemptConfiguration, error) {
 	if !slices.Contains(settings.members(target), agentID) {
 		return WorkbenchAttemptConfiguration{}, errNotFound
 	}
 	pin := settings.Agents[agentID]
-	s, err := op.workbenchPinnedAssignment(legacy, agentID, pin)
+	s, err := op.workbenchPinnedAssignment(scope, agentID, pin)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
 	if !s.Agent.allowedBy(p.Policy) || !subset(s.Customization.Skills, s.Agent.Skills) {
 		return WorkbenchAttemptConfiguration{}, errPolicy
 	}
+	if err := op.requireAgentModel(scope.WorkspaceID, s.Agent); err != nil {
+		return WorkbenchAttemptConfiguration{}, err
+	}
 	mounts := workbenchRouteMounts{agent: pin.Resources}
 	if target.Type == "group" {
 		mounts.group = settings.Groups[target.ID].Resources
 	}
 	refs := mounts.references()
-	if err := op.checkWorkbenchResourcePins(p.ID, refs, admittedAt, false); err != nil {
+	if err := op.checkWorkbenchResourcePins(scope, refs, admittedAt, false); err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(scope, s.Agent)
 	if err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
@@ -159,14 +163,14 @@ func (op *operation) workbenchConfiguration(p Project, legacy Scope, settings *w
 	if !admittedAt.IsZero() {
 		// A candidate selected on retry may use a different set of pins from
 		// the initial Agent, including inherited and policy-added resources.
-		if err := op.checkWorkbenchResourcePins(p.ID, workbenchEffectiveRefs(resources), admittedAt, false); err != nil {
+		if err := op.checkWorkbenchResourcePins(scope, workbenchEffectiveRefs(resources), admittedAt, false); err != nil {
 			return WorkbenchAttemptConfiguration{}, err
 		}
 	}
 	snapshot := s.snapshot(p.PolicyVersion)
 	snapshot.Resources, snapshot.ResourcePolicy, snapshot.Tools = resources.manifest, resources.policy, resources.tools
 	snapshot.WorkbenchResourcePins = refs
-	return WorkbenchAttemptConfiguration{PublicationRevision: revision, Target: target, Snapshot: snapshot, scope: legacy}, nil
+	return WorkbenchAttemptConfiguration{PublicationRevision: revision, Target: target, Snapshot: snapshot, scope: scope}, nil
 }
 
 // pinWorkbenchAttemptResources adds the candidate's fences to an existing

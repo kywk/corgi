@@ -70,16 +70,20 @@ func TestPostgresA2A(t *testing.T) {
 	if res, err := f.exchangeAt("GET", "/.well-known/agent-card.json", "", "", nil); err != nil || res.code != 404 {
 		t.Fatalf("A2A discovery must be opt-in: %+v %v", res, err)
 	}
-	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "other")
-	f.project("beta", basicPolicy(), basicPolicy(), "qa")
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
+	policy := basicPolicy()
+	policy.ModelRequestBudget = 20
+	f.project("alpha", policy, policy, "qa", "other")
+	f.project("beta", policy, policy, "qa")
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	db := f.releaseDB()
 	const httpAgent = "published-http-agent"
-	f.addAgent(httpAgent, "work", routeGateway, 1)
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	a2aSnapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	a2aSnapshot.Tools = []string{"records.read"}
+	f.addConsumerAgent(a2aSnapshot)
+	f.addConsumerAgent(consumerFixtureSnapshot(httpAgent, "work", 1))
 	seedConsumerAgent(t, db, scope, httpAgent)
 	seedConsumerAgent(t, db, scope, testAgent)
-	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	ownerKey := seedConsumerKey(t, db, scope, "")
 	alice := ownerKey.Token
 	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: "alpha", ProjectID: "other"}, "").Token
@@ -87,7 +91,7 @@ func TestPostgresA2A(t *testing.T) {
 	otherLineage := seedConsumerKey(t, db, scope, "").Token
 	rotatedKey := seedConsumerKey(t, db, scope, ownerKey.Key.LineageID).Token
 	const node = "private-worker"
-	worker := f.node(node, "self_managed", "alpha")
+	worker := f.node(node, "managed", "alpha")
 	f.config.A2A = &A2AConfig{
 		PublicURL: "https://agent.example.test/a2a", ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID, AgentID: testAgent,
 		Description: "Runs the fixture capability",

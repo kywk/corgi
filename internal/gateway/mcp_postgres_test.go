@@ -136,7 +136,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			var grant runtime.ToolGrant
 			if json.Unmarshal(req.Params.Meta[runtime.MCPGrantMetaKey], &grant) != nil || req.Params.Name != "records.lookup" || string(req.Params.Arguments) != args ||
 				grant.ID == "" || grant.TaskID == "" || grant.AttemptID == "" ||
-				grant.ProjectID != "alpha" || grant.WorkspaceID != "qa" || grant.UserID != "alice" || grant.ToolID != "records.read" {
+				grant.ProjectID != scope.ProjectID || grant.WorkspaceID != scope.WorkspaceID || grant.UserID != "alice" || grant.ToolID != "records.read" {
 				t.Error("MCP invocation did not retain the authorized tool, arguments, and scope")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -219,7 +219,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	provider := ea5SetupOpenAIModel(t, f, snapshot.ProviderID, model.URL, "fixture-model-key", snapshot.ModelID, []string{routeGateway}, nil)
 	f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+provider.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	const nodeID = "mcp-worker"
-	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
+	f.addConsumerAgent(snapshot)
 	seedConsumerAgent(t, f.releaseDB(), scope, testAgent)
 	nodeToken := f.node(nodeID, "managed", "alpha")
 	for _, tc := range []struct {
@@ -242,6 +242,8 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		{name: "changed-arguments", key: qaKey, fault: "idempotency_conflict", arguments: `{"note_id":"changed"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := f
+			f.t = t
 			input := taskInput(tc.name)
 			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
 			f.submit(qaKey, input)

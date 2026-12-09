@@ -142,7 +142,7 @@ func (op *operation) consumerKeyProject(identity ConsumerIdentity) (Project, err
 	var lineageID string
 	var suspended bool
 	err := op.row(`SELECT workspace_id,project_id,lineage_id,suspended_at IS NOT NULL
-		FROM gateway_keys WHERE id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)`,
+		FROM gateway_keys WHERE id=$1 AND revoked_at IS NULL AND expires_at>$2`,
 		identity.SourceKeyID, op.now).Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
 	if err != nil {
 		return Project{}, authFailure(err)

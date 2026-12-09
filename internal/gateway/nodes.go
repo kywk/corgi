@@ -824,7 +824,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			AND ((d.task_id IS NOT NULL AND $8='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
 				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$8)
 				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $9)
-				AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ? $10)))
+				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external' OR t.agent_snapshot->>'model_id'=$10)))
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			node.ID, pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
 			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute,

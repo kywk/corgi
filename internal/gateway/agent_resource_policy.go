@@ -53,7 +53,7 @@ func implicitAgentResourcePolicy(resourceID string) AgentResourcePolicy {
 func (op *operation) loadAgentResourcePolicy(resourceID string) (storedAgentResourcePolicy, error) {
 	p := storedAgentResourcePolicy{AgentResourcePolicy: implicitAgentResourcePolicy(resourceID)}
 	var revision int64
-	err := op.row(`SELECT COALESCE(c.revision,0),COALESCE(c.draft_version,0),COALESCE(c.legacy_resource,false)
+	err := op.row(`SELECT COALESCE(c.revision,0),COALESCE(c.draft_version,0),false
 		FROM gateway_agent_resources r LEFT JOIN gateway_agent_resource_policy_current c ON c.resource_id=r.id
 		WHERE r.id=$1 AND r.project_id IS NULL`, resourceID).Scan(&revision, &p.DraftVersion, &p.LegacyResource)
 	if err != nil {

@@ -131,7 +131,7 @@ func previewResourceProblem(err error, field string) (AgentResourceProblem, bool
 }
 
 func previewAgentResources(op *operation) (reply, error) {
-	target, err := op.releaseTarget(workbenchPublish)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -163,6 +163,8 @@ func previewAgentResources(op *operation) (reply, error) {
 		next, previous = active, &active
 	} else if !errors.Is(err, errNotFound) {
 		return reply{}, err
+	} else if *input.AssignmentRevision > 0 {
+		return reply{}, errNotFound
 	}
 	if next.Revision != *input.AssignmentRevision {
 		return reply{}, errVersion
@@ -215,7 +217,7 @@ func previewAgentResources(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(target.Scope, next.Agent)
 	if err != nil {
 		return reply{}, err
 	}
