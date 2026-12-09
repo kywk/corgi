@@ -76,6 +76,7 @@
 | worker-mcp 同步心跳（t10 回報） | 拆為 ticket 10b：同步確認改走既有 session 的 `heartbeat`／`seq` 確認，刪除 HTTP 心跳退回 | 10b |
 | `PolicyProtocolHeader`、ready package 缺 `workspace_id`（t10 回報） | 移除標頭讀取並補 `workspace_id` | 09 |
 | `provider_driver.py` 舊 API（t10 回報） | 重寫或刪除 | 15 |
+| `op.emit` 缺 `workspace_id` 導致治理交易回滾（t05 回報） | 授權 05 依 `consumer-events-v1.md` 對齊 emit 與 outbox 寫入；投遞、重送、訂閱與查詢仍屬 12 | 05、12 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
