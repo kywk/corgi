@@ -367,4 +367,16 @@ func TestPostgresAdminWorkflowScope(t *testing.T) {
 	checkFault(t, f.want(404, "GET", path+"/"+runs["beta"].ID, admin, "", nil), "not_found")
 	checkFault(t, f.want(400, "GET", path+"?project_id=qa", admin, "", nil), "invalid_request")
 	checkFault(t, f.want(403, "GET", path+filter, testAdminPrefix+workbenchAudit+"|alpha", "", nil), "forbidden")
+
+	const reader = testAdminPrefix + workbenchSuperadmin + "|"
+	before := unpack[struct{ Runs []workflowRun }](t, f.want(200, "GET", path, reader, "", nil))
+	if len(before.Runs) != 2 {
+		t.Fatalf("want two Workflow runs before revocation, got %d", len(before.Runs))
+	}
+	f.revokeFixtureAction(db, "test-superadmin-", workbenchSettingsRead, scopes[0])
+	after := unpack[struct{ Runs []workflowRun }](t, f.want(200, "GET", path, reader, "", nil))
+	if len(after.Runs) != 1 || after.Runs[0].ID != runs["beta"].ID {
+		t.Fatalf("want only the other Workspace's Workflow run, got %+v", after.Runs)
+	}
+	checkFault(t, f.want(404, "GET", path+"/"+runs["alpha"].ID, reader, "", nil), "not_found")
 }

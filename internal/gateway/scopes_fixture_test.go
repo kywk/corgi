@@ -43,6 +43,15 @@ func seedScope(t testing.TB, db *sql.DB, workspaceID, projectID string) {
 	}
 }
 
+func (f fixture) revokeFixtureAction(db *sql.DB, actor, action string, scope Scope) {
+	f.t.Helper()
+	releaseExec(f.t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ($1,'fixture',$1)
+		ON CONFLICT (id) DO NOTHING`, actor)
+	f.want(204, "PUT", "/admin/actors/"+actor+"/grant-revocations", testAdmin, "", map[string]any{
+		"permission": action, "scope": scope, "revoked": true, "reason": "Fixture action revocation",
+	})
+}
+
 func (f fixture) externalProvider(workspace, id string, models ...string) {
 	f.t.Helper()
 	path := providerAdminPath + "/" + id

@@ -88,6 +88,17 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 		len(usage.Usage[0].Fields) != 1 || usage.Usage[0].Fields[0] != "/customization/agent_resources/project_skill_refs/0" {
 		t.Fatalf("unexpected usage: %+v", usage)
 	}
+	usagePath := projectPath + "/usage?revision=1"
+	readUsage := func() agentResourceUsagePage {
+		return unpack[agentResourceUsagePage](t, f.releaseWant(200, "GET", usagePath, policyTestReviewer, nil))
+	}
+	if before := readUsage(); before.Total != 1 || len(before.Usage) != 1 {
+		t.Fatalf("expected one usage before revocation: %+v", before)
+	}
+	f.revokeFixtureAction(f.releaseDB(), policyTestReviewer, workbenchSettingsRead, Scope{WorkspaceID: "alpha", ProjectID: "qa"})
+	if after := readUsage(); after.Total != 0 || len(after.Usage) != 0 {
+		t.Fatalf("resource usage includes the revoked Project: %+v", after)
+	}
 
 	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, agentID)
 	submitted := resourceTaskInput("resource-snapshot-one", a.ID)

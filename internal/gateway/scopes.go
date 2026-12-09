@@ -3,11 +3,8 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // Workspace ⊃ Project is the only scope model. Every scoped row is owned by
@@ -80,17 +77,9 @@ func (op *operation) visibleWorkspaces(action string) (all bool, ids []string) {
 	return op.allowedWorkspaces(Gate(action).actions())
 }
 
-// scopeFilterSQL restricts a query to the Workspaces returned by visibleWorkspaces.
+// scopeFilterSQL filters Workspace rows, whose Project ID is empty.
 func (op *operation) scopeFilterSQL(action, column string, args *[]any) string {
-	all, ids := op.visibleWorkspaces(action)
-	if all {
-		return "TRUE"
-	}
-	if len(ids) == 0 {
-		return "FALSE"
-	}
-	*args = append(*args, pq.Array(ids))
-	return column + "=ANY($" + strconv.Itoa(len(*args)) + "::text[])"
+	return op.scopeFilter(Gate(action), args, column, "''")
 }
 
 func (op *operation) workspaceRecord(id string) (WorkspaceRecord, error) {
@@ -291,8 +280,11 @@ func listProjects(op *operation) (reply, error) {
 	if err := op.authorizeScope(workbenchSettingsRead, workspaceID, ""); err != nil {
 		return reply{}, err
 	}
+	args := []any{workspaceID}
+	filter := op.scopeFilter(workbenchSettingsRead, &args, "workspace_id", "id")
+	from := ` FROM gateway_projects WHERE workspace_id=$1 AND ` + filter + ` ORDER BY id`
 	if op.menuView() {
-		rows, err := op.rows(`SELECT id,workspace_id,name FROM gateway_projects WHERE workspace_id=$1 ORDER BY id`, workspaceID)
+		rows, err := op.rows(`SELECT id,workspace_id,name`+from, args...)
 		if err != nil {
 			return reply{}, err
 		}
@@ -302,7 +294,7 @@ func listProjects(op *operation) (reply, error) {
 		})
 		return respond(http.StatusOK, map[string][]projectMenu{"projects": items}), err
 	}
-	rows, err := op.rows(`SELECT `+projectFields+` FROM gateway_projects WHERE workspace_id=$1 ORDER BY id`, workspaceID)
+	rows, err := op.rows(`SELECT `+projectFields+from, args...)
 	if err != nil {
 		return reply{}, err
 	}

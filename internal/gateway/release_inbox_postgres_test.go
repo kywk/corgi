@@ -15,6 +15,7 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	grants := map[string][]RoleAssignment{
 		author:      {{Role: workbenchSuperadmin}},
 		reviewer:    {{Role: workbenchSuperadmin}},
+		"platform":  {{Role: workbenchSuperadmin}},
 		"workspace": {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
 		"mixed":     {{Role: workbenchWorkspaceAdmin, Scope: alpha}, {Role: workbenchWorkspaceAdmin, Scope: beta}},
 		"overlap":   {{Role: workbenchWorkspaceAdmin, Scope: alpha}, {Role: workbenchWorkspaceManager, Scope: alpha}},
@@ -141,6 +142,31 @@ func TestPostgresReleaseInbox(t *testing.T) {
 		for _, query := range []string{"?project_id=qa", "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=qa&project_id=ops"} {
 			checkFault(t, f.releaseWant(400, "GET", inbox+query, author, nil), "invalid_request")
 		}
+	})
+
+	t.Run("Project action revocations", func(t *testing.T) {
+		db := f.releaseDB()
+		scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+		for _, suffix := range []string{"/drafts", "/revisions", "/agent-revisions"} {
+			list := f.releaseWant(200, "GET", alphaAgent+suffix, "mixed", nil)
+			page := unpack[struct {
+				Drafts    []ReleaseDraft
+				Revisions []ReleaseRevision
+			}](t, list)
+			if len(page.Drafts)+len(page.Revisions) == 0 {
+				t.Fatalf("%s: expected a visible release record", suffix)
+			}
+		}
+		f.revokeFixtureAction(db, "mixed", workbenchPublish, scope)
+		check(read("mixed", ""), 2, 2, betaDraft.DraftID, opsDraft.DraftID)
+		check(read("mixed", "?workspace_id=alpha"), 1, 1, opsDraft.DraftID)
+		for _, suffix := range []string{"/drafts", "/revisions", "/agent-revisions"} {
+			checkFault(t, f.releaseWant(403, "GET", alphaAgent+suffix, "mixed", nil), "forbidden")
+			f.releaseWant(200, "GET", betaAgent+suffix, "mixed", nil)
+		}
+		f.revokeFixtureAction(db, "platform", workbenchPlatformPolicyWrite, scope)
+		check(read("platform", "?view=counts"), 4, 5)
+		check(read("platform", "?workspace_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
 	})
 
 	t.Run("cursor and state transitions", func(t *testing.T) {

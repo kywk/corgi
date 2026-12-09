@@ -71,7 +71,7 @@ func listEnterpriseAudit(op *operation) (reply, error) {
 		at, id = cursor.at, cursor.id
 	}
 	args := []any{filterJSON, scope.ProjectID, scope.WorkspaceID, keyword, at, id, limit + 1}
-	access := op.reportRowFilter(workbenchAuditRead, &args, "e.workspace_id", "e.project_id")
+	access := op.scopeFilter(workbenchAuditRead, &args, "e.workspace_id", "e.project_id")
 	page, err := op.readAuditEventPage(args, access, limit)
 	return respond(200, page), err
 }

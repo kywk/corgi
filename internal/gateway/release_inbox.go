@@ -85,7 +85,7 @@ func getReleaseInbox(op *operation) (reply, error) {
 
 func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 	globalPlatform := op.authorize(workbenchPlatformPolicyWrite, Scope{}) == nil && op.authorize(op.gate, Scope{}) == nil
-	args := []any{scope.ProjectID, scope.WorkspaceID, globalPlatform, op.actor.Actor.ID, string(op.gate)}
+	args := []any{scope.ProjectID, scope.WorkspaceID, globalPlatform}
 	visible := op.scopeFilter(op.gate, &args, "d.workspace_id", "d.project_id")
 	platform := op.scopeFilter(workbenchPlatformPolicyWrite, &args, "d.workspace_id", "d.project_id")
 	// Catalog drafts require a global platform grant. Assignment drafts also
@@ -94,8 +94,6 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 		LEFT JOIN gateway_company_agents a ON a.id=d.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR d.project_id=$1) AND ($2='' OR d.workspace_id=$2)
 		AND ((d.workspace_id IS NULL AND $3) OR (d.workspace_id IS NOT NULL AND ` + visible + `
-			AND NOT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations v WHERE v.actor_id=$4 AND v.permission=$5
-				AND v.workspace_id=d.workspace_id AND v.project_id=d.project_id)
 			AND a.id IS NOT NULL AND EXISTS (
 				SELECT 1 FROM gateway_projects p WHERE p.workspace_id=d.workspace_id AND p.id=d.project_id
 			)
@@ -118,13 +116,11 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 
 func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, position *releaseInboxPosition) (releaseInbox, error) {
 	out := releaseInbox{Scope: scope, ObservedAt: op.now, Drafts: []releaseInboxDraft{}}
-	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID, op.actor.Actor.ID, string(op.gate)}
+	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID}
 	visible := op.scopeFilter(op.gate, &assignmentArgs, "s.workspace_id", "s.project_id")
 	if err := op.row(`SELECT count(*) FROM gateway_project_agents s
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2)
-		AND NOT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations v WHERE v.actor_id=$3 AND v.permission=$4
-			AND v.workspace_id=s.workspace_id AND v.project_id=s.project_id)
 		AND `+visible,
 		assignmentArgs...).Scan(&out.AssignmentCount); err != nil {
 		return out, err
