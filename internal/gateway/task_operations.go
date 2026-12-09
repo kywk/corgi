@@ -8,7 +8,6 @@ type operationsTarget struct {
 }
 
 type taskOperations struct {
-	WorkbenchScope   *Scope            `json:"workbench_scope"`
 	Target           *operationsTarget `json:"target"`
 	EffectiveAgentID *string           `json:"effective_agent_id"`
 	ExecutionKind    string            `json:"execution_kind"`
@@ -72,7 +71,7 @@ const (
 		CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END)`
 )
 
-const taskOperationsColumns = `, t.project_id AS workbench_project_id,t.workspace_id AS workbench_workspace_id,
+const taskOperationsColumns = `, d.task_id IS NOT NULL AS dispatched,
 	` + taskTargetType + ` AS target_type,` + taskTargetID + ` AS target_id,
 	` + taskEffectiveAgent + ` AS effective_agent_id,` + taskExecutionKind + ` AS execution_kind,d.publication_revision,
 	COALESCE(wr.id,ws.run_id) AS workflow_run_id,ws.step AS workflow_step`

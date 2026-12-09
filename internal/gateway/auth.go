@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +53,7 @@ func (g *Gateway) hostIdentity(r *http.Request, gate Gate) (principal, error) {
 		if identity.Actor.Kind != "human" || !validID(identity.Actor.ID) {
 			return principal{}, errUnauthenticated
 		}
+		identity.Assignments = slices.Clone(identity.Assignments)
 		for i, a := range identity.Assignments {
 			if !validAssignment(a) {
 				return principal{}, errUnauthenticated

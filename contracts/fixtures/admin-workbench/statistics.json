@@ -49,7 +49,7 @@
         "source": "external", "at_basis": "task_created", "entry_count": 1, "currency": null,
         "successful_task_fees_minor": null, "input_tokens": null, "output_tokens": null,
         "estimated_cost_micros": null, "held_micros": null,
-        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 1, "external_attempts": 0
+        "unresolved_model_attempts": 0, "incomplete_usage_attempts": 0, "external_attempts": 1
       }
     ],
     "availability": {"tasks": "available", "first_wait": "partial", "costs": "partial"}
@@ -117,7 +117,7 @@
   "by_price_version": {"current": [], "previous": []},
   "budgets": [
     {
-      "project_id": "alpha", "currency": "USD", "period": "day", "mode": "shadow",
+      "workspace_id": "alpha", "project_id": "qa", "currency": "USD", "period": "day", "mode": "shadow",
       "warning_micros": "1000", "limit_micros": "2000",
       "period_start": "2025-05-06T00:00:00Z", "period_end": "2025-05-07T00:00:00Z",
       "estimated_cost_micros": "0", "held_micros": "0", "status": "normal"

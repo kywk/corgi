@@ -43799,6 +43799,18 @@
           "event_types",
           "enabled"
         ],
+        "if": {
+          "required": ["project_id"],
+          "properties": {
+            "project_id": {"type": "string"}
+          }
+        },
+        "then": {
+          "required": ["workspace_id"],
+          "properties": {
+            "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+          }
+        },
         "properties": {
           "url": {
             "type": "string",
@@ -43811,6 +43823,16 @@
               "$ref": "#/components/schemas/ConsumerEventType"
             },
             "uniqueItems": true
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "project_id": {
             "anyOf": [
@@ -43834,9 +43856,22 @@
           "id",
           "url",
           "event_types",
+          "workspace_id",
           "project_id",
           "enabled"
         ],
+        "if": {
+          "required": ["project_id"],
+          "properties": {
+            "project_id": {"type": "string"}
+          }
+        },
+        "then": {
+          "required": ["workspace_id"],
+          "properties": {
+            "workspace_id": {"$ref": "#/components/schemas/Identifier"}
+          }
+        },
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Identifier"
@@ -43852,6 +43887,16 @@
               "$ref": "#/components/schemas/ConsumerEventType"
             },
             "uniqueItems": true
+          },
+          "workspace_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "project_id": {
             "anyOf": [

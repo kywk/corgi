@@ -34,6 +34,8 @@ type eventDelivery struct {
 }
 
 const eventDeliveryFields = `d.id, d.event_id, d.status, d.attempts, d.last_status, d.next_attempt_at`
+const eventDeliveryScopePredicate = `(s.workspace_id IS NULL OR s.workspace_id=e.workspace_id)
+	AND (s.project_id IS NULL OR s.project_id=e.project_id)`
 
 func scanEventDelivery(row scanner) (eventDelivery, error) {
 	var d eventDelivery
@@ -44,14 +46,14 @@ func scanEventDelivery(row scanner) (eventDelivery, error) {
 
 func listEventDeliveries(op *operation) (reply, error) {
 	id := op.request.PathValue("id")
-	projectID, err := op.authorizedEventSubscription(id, false)
+	scope, err := op.authorizedEventSubscription(id, false)
 	if err != nil {
 		return reply{}, err
 	}
 	rows, err := op.rows(`SELECT `+eventDeliveryFields+` FROM gateway_event_deliveries d
 		JOIN gateway_event_outbox e ON e.id=d.event_id
-		WHERE d.subscription_id=$1 AND ($2::text IS NULL OR e.project_id=$2)
-		ORDER BY d.queued_at DESC, d.id DESC`, id, projectID)
+		WHERE d.subscription_id=$1 AND ($2='' OR e.workspace_id=$2) AND ($3='' OR e.project_id=$3)
+		ORDER BY d.queued_at DESC, d.id DESC`, id, scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
@@ -73,20 +75,21 @@ func listEventDeliveries(op *operation) (reply, error) {
 }
 
 func redeliverEvent(op *operation) (reply, error) {
-	scopes, err := op.eventSubscriptionScopes()
-	if err != nil {
-		return reply{}, err
-	}
 	id := op.request.PathValue("id")
-	var projectID *string
-	err = op.row(`SELECT s.project_id FROM gateway_event_deliveries d
+	if !validID(id) {
+		return reply{}, errNotFound
+	}
+	var subscription, event Scope
+	err := op.row(`SELECT COALESCE(s.workspace_id,''), COALESCE(s.project_id,''), e.workspace_id, e.project_id
+		FROM gateway_event_deliveries d
 		JOIN gateway_event_subscriptions s ON s.id=d.subscription_id
 		JOIN gateway_event_outbox e ON e.id=d.event_id
-		WHERE d.id=$1 AND (s.project_id IS NULL OR s.project_id=e.project_id)`, id).Scan(&projectID)
+		WHERE d.id=$1 AND `+eventDeliveryScopePredicate+` FOR SHARE OF s`, id).
+		Scan(&subscription.WorkspaceID, &subscription.ProjectID, &event.WorkspaceID, &event.ProjectID)
 	if err != nil {
 		return reply{}, missing(err)
 	}
-	if err := authorizeEventProject(scopes, projectID); err != nil {
+	if err := op.authorizeWholeScope(workbenchEventSubscriptionWrite, subscription); err != nil {
 		return reply{}, err
 	}
 	delivery, err := scanEventDelivery(op.row(`UPDATE gateway_event_deliveries d
@@ -96,9 +99,7 @@ func redeliverEvent(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.ResourceID = id
-	if projectID != nil {
-		op.event.ProjectID = *projectID
-	}
+	op.event.WorkspaceID, op.event.ProjectID = event.WorkspaceID, event.ProjectID
 	return respond(http.StatusAccepted, delivery), nil
 }
 
@@ -167,7 +168,7 @@ func (o eventOutlet) deliverNext(ctx context.Context) (bool, error) {
 		JOIN gateway_event_outbox e ON e.id=d.event_id
 		JOIN gateway_event_subscriptions s ON s.id=d.subscription_id
 		WHERE d.status='pending' AND d.next_attempt_at <= $1
-		AND (d.first_attempt_at <= $2 OR (s.enabled AND (s.project_id IS NULL OR s.project_id=e.project_id)))
+		AND (d.first_attempt_at <= $2 OR (s.enabled AND `+eventDeliveryScopePredicate+`))
 		ORDER BY d.next_attempt_at, d.id LIMIT 1
 		FOR UPDATE OF d SKIP LOCKED FOR SHARE OF s SKIP LOCKED`, now, now.Add(-eventRetryWindow)).
 		Scan(&d.id, &d.eventID, &d.subscriptionID, &d.url, &d.retryAttempts, &d.firstAttemptAt, &d.body)

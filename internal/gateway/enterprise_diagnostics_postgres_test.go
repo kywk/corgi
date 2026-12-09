@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const (
@@ -67,23 +69,56 @@ func ea3Exec(t *testing.T, db *sql.DB, query string, args ...any) {
 	}
 }
 
+// Use a fixed catalog while resolving the selected Agent through the same
+// resource policy and Project settings as a published target.
+type ea3DispatchPublication struct{ consumerFixturePublication }
+
+func (p ea3DispatchPublication) resolve(op *operation, scope Scope, target WorkbenchTaskTarget, agent string,
+	revision int64, admitted time.Time) (WorkbenchAttemptConfiguration, error) {
+	config, err := p.consumerFixturePublication.resolve(op, scope, target, agent, revision, admitted)
+	if err != nil {
+		return config, err
+	}
+	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
+	if err != nil {
+		return config, err
+	}
+	config.Snapshot, err = op.resolveCompanyAgent(project, scope.WorkspaceID, agent)
+	return config, err
+}
+
+func ea3Readiness(f fixture, node, token string, models []string) {
+	f.t.Helper()
+	caps := resourceCapabilities(agentresources.MaxResolveBytes)
+	f.beat("/nodes/"+node, token, map[string]any{"ready_model_ids": models, "agent_resource_capabilities": &caps})
+}
+
+func ea3ReportLoaded(f fixture, node, token string, a assignment) {
+	f.t.Helper()
+	if a.AssignmentWork == nil || a.PolicyAgentResources == nil {
+		f.t.Fatal("attempt did not receive its resource policy")
+	}
+	f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/agent-resources/loaded", token, "", map[string]any{
+		"lease_version": a.LeaseVersion, "event_id": "loaded", "status": "loaded",
+		"manifest_sha256": a.PolicyAgentResources.ManifestSHA256, "policy_snapshot_digest": a.PolicyAgentResources.PolicySnapshotDigest,
+	})
+}
+
 // Compare diagnostics and targeted claims while all scheduling facts are fixed.
 func TestPostgresSchedulingEligibility(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
-	f.base = f.start()
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f, app := startConsumerLineageFixture(f, resourceNodeAdmin("first", "second"), nil)
+	app.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}}}
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 10
 	f.project("alpha", policy, policy, "qa")
-	f.gatewayModel("alpha", true)
-	f.addAgent(testAgent, "work", routeGateway, 1)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedConsumerModel(t, app.db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	f.addConsumerAgent(consumerFixtureSnapshot(testAgent, "work", 1))
+	seedConsumerAgent(t, app.db, scope, testAgent)
 	key := f.key("alpha", "qa").Token
-	first := f.node("first", "managed", "alpha")
-	report := func(id, token string, ready []string) {
-		t.Helper()
-		f.want(200, "POST", "/nodes/"+id+"/heartbeat", token, "", map[string]any{"ready_model_ids": ready})
-	}
+	first := stNodeWithReady(f, "first", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
 	checkQueue := func(task, wantReason string) {
 		t.Helper()
 		response := f.want(200, "GET", "/admin/tasks/"+task+"/diagnostics", testAdmin, "", nil)
@@ -99,11 +134,11 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 	}
 
 	task := f.submit(key, taskInput("eligibility"))
-	report("first", first, []string{})
+	ea3Readiness(f, "first", first, []string{})
 	checkQueue(task, reasonModelNotReady)
 	target(204, "first", first, "not-ready", task)
 
-	report("first", first, []string{"assist"})
+	ea3Readiness(f, "first", first, []string{"assist"})
 	checkQueue(task, "")
 	claimed := unpack[map[string]assignment](t, target(200, "first", first, "ready", task))["assignment"]
 	if claimed.TaskID != task {
@@ -112,8 +147,8 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 
 	// The first node has no free slot and the second has no ready model.
 	// Capacity takes precedence even though the project still has a slot.
-	second := f.node("second", "managed", "alpha")
-	report("second", second, []string{})
+	second := stNodeWithReady(f, "second", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	ea3Readiness(f, "second", second, []string{})
 	queued := f.submit(key, taskInput("mixed-blockers"))
 	checkQueue(queued, reasonCapacity)
 	target(204, "first", first, "full", queued)
@@ -121,58 +156,69 @@ func TestPostgresSchedulingEligibility(t *testing.T) {
 }
 
 func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
-	f := postgresFixture(t)
-	policy := basicPolicy()
-	policy.ModelRequestBudget, policy.MaxConcurrency = 12, 3
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
-	alpha := f.key("alpha", "qa").Token
-	beta := f.key("beta", "qa").Token
-	db := adminTaskFixtureDB(t, f)
+	f := newPostgresFixture(t)
+	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	other := Scope{WorkspaceID: "beta", ProjectID: "qa"}
 	identity := func(r *http.Request) (AdminIdentity, error) {
-		scope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
 		id := r.Header.Get("X-EA3-Actor")
+		assignment := RoleAssignment{Scope: Scope{WorkspaceID: scope.WorkspaceID}}
 		switch id {
 		case "operator":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{{Role: workbenchWorkspaceManager, Scope: scope}}}, nil
+			assignment.Role = workbenchBusinessManager
 		case "exporter":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{
-				{Role: workbenchAudit, Scope: scope, Permissions: []string{PermissionAuditExport}},
-			}}, nil
+			assignment.Role = workbenchAudit
+			assignment.Permissions = []string{PermissionAuditExport}
 		default:
 			return AdminIdentity{}, nil
 		}
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: []RoleAssignment{assignment}}, nil
 	}
-	f, _ = ea3OpenScoped(t, f, identity)
+	const node = "alpha-node"
+	admin := resourceNodeAdmin(node, "alpha-extra")
+	admin.Identity = identity
+	f, app := startConsumerLineageFixture(f, admin, nil)
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
+	snapshot.AgentRevision = 2
+	snapshot.Tools = []string{"records.read"}
+	snapshot.Harness = ea3Instruction
+	snapshot.Pricing = AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"}
+	app.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{scope: {snapshot}, other: {snapshot}}}
+	policy := basicPolicy()
+	policy.ModelRequestBudget, policy.MaxConcurrency = 12, 3
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
+	f.project(other.WorkspaceID, policy, policy, other.ProjectID)
+	alpha := f.key(scope.WorkspaceID, scope.ProjectID).Token
+	beta := f.key(other.WorkspaceID, other.ProjectID).Token
+	db := app.db
 
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+ea3Credential {
 			t.Error("model fixture did not receive the synthetic credential")
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"choices":[{"message":{"content":"%s"}}]}`, ea3Response)
+		if r.URL.Path == "/models" {
+			fmt.Fprint(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
+		fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}],"usage":{"prompt_tokens":2,"completion_tokens":1}}`, ea3Response)
 	}))
 	defer model.Close()
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "endpoint": model.URL, "model": "synthetic", "enabled": true, "credential": ea3Credential,
-	})
-	f.gatewayModel("beta", true)
-	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
-	f.want(200, "PATCH", "/admin/company-agents/"+testAgent, testAdmin, "", map[string]any{
-		"harness": ea3Instruction, "pricing": AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"},
-	})
-	for _, project := range []string{"alpha", "beta"} {
-		f.assignAgent(project, "qa", testAgent)
+	configured := ea5SetupOpenAIModel(t, f, snapshot.ProviderID, model.URL, ea3Credential, snapshot.ModelID, []string{routeGateway}, nil)
+	ea5Price(t, f, configured, routeGateway, primaryModelRoute, "TWD", "", 1, time.Now().Add(-time.Hour), "1", "1", 20)
+	for _, target := range []Scope{scope, other} {
+		f.want(200, "PUT", "/admin/workspaces/"+target.WorkspaceID+"/provider-grants/"+snapshot.ProviderID,
+			testAdmin, "", map[string]bool{"enabled": true})
+	}
+	f.addConsumerAgent(snapshot)
+	f.want(200, "PATCH", companyAgentCatalogPath+"/"+testAgent, testAdmin, "", map[string]any{"harness": ea3Instruction + " v2"})
+	for _, target := range []Scope{scope, other} {
+		seedConsumerAgent(t, db, target, testAgent)
 	}
 
-	const node = "alpha-node"
 	const nodePath = "/nodes/" + node
-	token := f.node(node, "managed", "alpha")
-	report := func(node, token string, ids []string) {
-		t.Helper()
-		f.want(200, "POST", "/nodes/"+node+"/heartbeat", token, "", map[string]any{"ready_model_ids": ids})
-	}
-	report(node, token, []string{})
+	token := stNodeWithReady(f, node, routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	ea3Readiness(f, node, token, []string{})
 	input := taskInput("diagnose-task")
 	input.Input = json.RawMessage(`{"text":"` + ea3Input + `"}`)
 	taskID := f.submit(alpha, input)
@@ -180,14 +226,14 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	diagPath := "/admin/tasks/" + taskID + "/diagnostics"
 	diagnose := func() taskDiagnostic {
 		t.Helper()
-		res := ea3Scoped(t, f, 200, "GET", diagPath+"?project_id=alpha&workspace_id=qa", "operator", nil)
+		res := ea3Scoped(t, f, 200, "GET", diagPath+"?workspace_id=alpha&project_id=qa", "operator", nil)
 		ea3NoSensitive(t, res, token, alpha, beta)
 		return unpack[taskDiagnostic](t, res)
 	}
 	diagnostic := diagnose()
 	if diagnostic.Queue == nil || diagnostic.Queue.ReasonCode != reasonModelNotReady ||
 		diagnostic.Queue.Readiness == nil || diagnostic.Queue.Readiness.NodeID != node ||
-		diagnostic.Queue.Readiness.ReasonCode != "node_model_not_reported" || diagnostic.Config.ModelVersion != 1 ||
+		diagnostic.Queue.Readiness.ReasonCode != "node_model_not_reported" || diagnostic.Config.ModelVersion != configured.Version ||
 		diagnostic.Config.AgentRevision != 2 || diagnostic.Config.AssignmentRevision != 1 ||
 		diagnostic.Config.PolicyVersion != 1 || diagnostic.Task.Attempt != nil || diagnostic.Task.UserID != "" ||
 		len(diagnostic.Attempts) != 0 ||
@@ -196,26 +242,27 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 		}) {
 		t.Fatalf("missing queued model and node diagnosis: %+v", diagnostic)
 	}
-	list := ea3Scoped(t, f, 200, "GET", "/admin/tasks?project_id=alpha&workspace_id=qa&status=queued&reason_code=model_not_ready",
+	list := ea3Scoped(t, f, 200, "GET", "/admin/tasks?workspace_id=alpha&project_id=qa&status=queued&reason_code=model_not_ready",
 		"operator", nil)
 	wantAdminTaskIDs(t, unpack[adminTaskPage](t, list).Tasks, taskID)
 	ea3Scoped(t, f, 404, "GET", "/admin/tasks/"+betaID+"/diagnostics", "operator", nil)
 	ea3Scoped(t, f, 403, "GET", diagPath, "exporter", nil)
-	checkFault(t, f.want(404, "GET", diagPath+"?project_id=beta&workspace_id=qa", testAdmin, "", nil), "not_found")
-	otherNode := f.node("alpha-extra", "managed", "alpha")
-	report("alpha-extra", otherNode, []string{})
+	checkFault(t, f.want(404, "GET", diagPath+"?workspace_id=beta&project_id=qa", testAdmin, "", nil), "not_found")
+	otherNode := stNodeWithReady(f, "alpha-extra", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	ea3Readiness(f, "alpha-extra", otherNode, []string{})
 	diagnostic = diagnose()
 	if diagnostic.Queue == nil || diagnostic.Queue.Readiness == nil || diagnostic.Queue.Readiness.NodeID != "" ||
 		diagnostic.Queue.Readiness.ReasonCode != "no_candidate_reported_model_ready" {
 		t.Fatalf("queued diagnosis attributed an ambiguous node: %+v", diagnostic.Queue)
 	}
 
-	report(node, token, []string{"assist"})
+	ea3Readiness(f, node, token, []string{"assist"})
 	attempt := f.claim(200, node, token, "diagnose-claim")
 	if attempt.TaskID != taskID {
 		t.Fatalf("claimed %s, want %s", attempt.TaskID, taskID)
 	}
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 1, "policy": policy})
+	ea3ReportLoaded(f, node, token, attempt)
+	f.want(200, "PUT", releaseProjectPath(scope)+"/policy", testAdmin, "", map[string]any{"expected_version": 1, "policy": policy})
 	attemptPath := nodePath + "/attempts/" + attempt.AttemptID
 	f.want(200, "POST", attemptPath+"/model", token, "", modelCall{
 		Version: attempt.LeaseVersion, RequestID: "model-1",
@@ -234,7 +281,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	f.finish(200, node, token, attempt, "succeeded", ea3Result)
 	diagnostic = diagnose()
 	if len(diagnostic.Attempts) != 1 || diagnostic.Attempts[0].ID != attempt.AttemptID ||
-		diagnostic.Attempts[0].ModelVersion != 1 || diagnostic.Attempts[0].ClaimedAt == nil ||
+		diagnostic.Attempts[0].ModelVersion != configured.Version || diagnostic.Attempts[0].ClaimedAt == nil ||
 		diagnostic.Attempts[0].Readiness == nil || diagnostic.Attempts[0].Readiness.NodeID != node ||
 		!slices.Equal(diagnostic.Attempts[0].ModelReceipts, []diagnosticReceipt{{"model-1", modelSucceeded}}) {
 		t.Fatalf("missing attempt or model receipt: %+v", diagnostic.Attempts)
@@ -252,9 +299,9 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	auditPath := "/admin/audit/events?task_id=" + taskID
 	audit := f.want(200, "GET", auditPath, testAdmin, "", nil)
 	ea3NoSensitive(t, audit, token, alpha, beta)
-	ea3NoSensitive(t, f.want(200, "GET", "/admin/audit?project_id=alpha&limit=200", testAdmin, "", nil), token, alpha, beta)
+	ea3NoSensitive(t, f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa&limit=200", testAdmin, "", nil), token, alpha, beta)
 	checkpoint := unpack[auditCheckpoint](t, ea3Scoped(t, f, 201, "POST", "/admin/audit/exports", "exporter",
-		map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "query": eventFilters{TaskID: taskID}}))
+		map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "query": eventFilters{TaskID: taskID}}))
 	delivery := ea3Scoped(t, f, 200, "GET", "/admin/audit/exports/"+checkpoint.ID, "exporter", nil)
 	ea3NoSensitive(t, delivery, token, alpha, beta)
 	if len(unpack[auditDelivery](t, delivery).Events) == 0 {
@@ -272,6 +319,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	if unknownAttempt.TaskID != unknown {
 		t.Fatalf("claimed %s, want %s", unknownAttempt.TaskID, unknown)
 	}
+	ea3ReportLoaded(f, node, token, unknownAttempt)
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status,response)
 		VALUES ($1,'unreconciled',$2,'unknown',$2)`, unknownAttempt.AttemptID, []byte(ea3Response))
 	f.finish(200, node, token, unknownAttempt, "failed", "")
@@ -284,7 +332,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	ea3Exec(t, db, `UPDATE gateway_tasks SET updated_at=$1 WHERE id IN ($2,$3,$4,$5)`, old, taskID, unknown, active, betaID)
 	ea3Exec(t, db, `UPDATE gateway_attempts SET reclaimed_at=$1 WHERE id IN ($2,$3)`, old, attempt.AttemptID, unknownAttempt.AttemptID)
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "", map[string]any{
-		"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "audit_before": old.Add(time.Hour),
+		"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "audit_before": old.Add(time.Hour),
 	})
 	var originalInput string
 	if err := db.QueryRow(`SELECT convert_from(input,'UTF8') FROM gateway_tasks WHERE id=$1`, taskID).Scan(&originalInput); err != nil ||
@@ -295,10 +343,10 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	// Force the audit UPDATE to fail after the task class has been processed.
 	// The request must retain both classes and still record the failed batch.
 	ea3Exec(t, db, `INSERT INTO gateway_audit (at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version)
-		VALUES ($1,'fixture.expired','ok','alpha','qa','','','','','',1)`, old)
+		VALUES ($1,'fixture.expired','ok','qa','alpha','','','','','',1)`, old)
 	ea3Exec(t, db, `ALTER TABLE gateway_audit ADD CONSTRAINT ea3_audit_purge_failure CHECK (audit_retained) NOT VALID`)
 	checkFault(t, f.want(500, "POST", "/admin/retention/purge", testAdmin, "", map[string]any{
-		"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "task_payload_before": old.Add(time.Hour),
+		"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "task_payload_before": old.Add(time.Hour),
 		"task_replay_before": old.Add(time.Hour), "audit_before": old.Add(time.Hour),
 	}), "internal_error")
 	ea3Exec(t, db, `ALTER TABLE gateway_audit DROP CONSTRAINT ea3_audit_purge_failure`)
@@ -313,7 +361,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	purge := func(replayCutoff time.Time, count int64) retentionReport {
 		t.Helper()
 		res := f.want(200, "POST", "/admin/retention/purge", testAdmin, "", map[string]any{
-			"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "task_payload_before": old.Add(time.Hour), "task_replay_before": replayCutoff,
+			"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "task_payload_before": old.Add(time.Hour), "task_replay_before": replayCutoff,
 		})
 		report := unpack[retentionReport](t, res)
 		if len(report.Results) != 1 || report.Results[0].Class != "task_payload" || report.Results[0].Count != count {
@@ -331,21 +379,21 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 			t.Fatalf("task payload retention for %s: %v (%v)", id, wasPurged, err)
 		}
 	}
-	var inputJSON, background, snapshot, reference string
+	var inputJSON, background, retainedSnapshot, reference string
 	var emptyResponse bool
 	if err := db.QueryRow(`SELECT convert_from(t.input,'UTF8'),t.background,t.agent_snapshot::text,t.result_ref,m.response IS NULL
 		FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id JOIN gateway_model_calls m ON m.attempt_id=a.id
-		WHERE t.id=$1 AND m.request_id='model-1'`, taskID).Scan(&inputJSON, &background, &snapshot, &reference, &emptyResponse); err != nil ||
-		inputJSON != "null" || background != "" || reference != "" || !emptyResponse || strings.Contains(snapshot, ea3Instruction) {
+		WHERE t.id=$1 AND m.request_id='model-1'`, taskID).Scan(&inputJSON, &background, &retainedSnapshot, &reference, &emptyResponse); err != nil ||
+		inputJSON != "null" || background != "" || reference != "" || !emptyResponse || strings.Contains(retainedSnapshot, ea3Instruction) {
 		t.Fatalf("expired content remained in the task or model cache (%v)", err)
 	}
 	var amount int64
 	var currency string
 	if err := db.QueryRow("SELECT amount_minor,currency FROM gateway_task_charges WHERE task_id=$1", taskID).Scan(&amount, &currency); err != nil ||
-		amount != 125 || currency != "TWD" || !strings.Contains(snapshot, `"amount_minor": 125`) {
-		t.Fatalf("charge or price snapshot changed: %d %s, %s (%v)", amount, currency, snapshot, err)
+		amount != 125 || currency != "TWD" || !strings.Contains(retainedSnapshot, `"amount_minor": 125`) {
+		t.Fatalf("charge or price snapshot changed: %d %s, %s (%v)", amount, currency, retainedSnapshot, err)
 	}
-	archived := unpack[CompanyAgentSnapshot](t, wireResponse{body: []byte(snapshot)})
+	archived := unpack[CompanyAgentSnapshot](t, wireResponse{body: []byte(retainedSnapshot)})
 	if archived.AgentRevision != 2 || archived.AssignmentRevision != 1 || archived.PolicyVersion != 1 {
 		t.Fatalf("task retention changed the frozen release or policy versions: %+v", archived)
 	}
@@ -360,7 +408,7 @@ func TestPostgresEA3TaskDiagnosticsAndRetention(t *testing.T) {
 	if current := f.task(alpha, active); current.Status != "running" || current.Attempt == nil || current.Attempt.ID != activeAttempt.AttemptID {
 		t.Fatalf("retention changed the active lease: %+v", current)
 	}
-	audit = f.want(200, "GET", "/admin/audit/events?project_id=alpha&workspace_id=qa&q="+purged.BatchID, testAdmin, "", nil)
+	audit = f.want(200, "GET", "/admin/audit/events?workspace_id=alpha&project_id=qa&q="+purged.BatchID, testAdmin, "", nil)
 	purgeEvents := unpack[auditEventPage](t, audit).Events
 	if len(purgeEvents) != 1 || purgeEvents[0].Action != "retention.purge" || purgeEvents[0].PurgedCount == nil ||
 		*purgeEvents[0].PurgedCount != 1 || purgeEvents[0].ReasonCode != "expired" {
@@ -388,9 +436,9 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 		}
 		ea3Exec(t, db, `INSERT INTO gateway_audit
 			(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version,reason)
-			VALUES ($1,'legacy.seed','ok','alpha','qa','legacy-user',$2,'','','',1,$3),
-			      ($1,'legacy.seed','ok','alpha','ops','legacy-user','target-hidden-ops','','','',1,''),
-			      ($1,'legacy.seed','ok','beta','qa','legacy-user','target-hidden-beta','','','',1,'')`, eventAt, label, ea3LoginReason)
+			VALUES ($1,'fixture.seed','ok','qa','alpha','fixture-user',$2,'','','',1,$3),
+			      ($1,'fixture.seed','ok','ops','alpha','fixture-user','target-hidden-ops','','','',1,''),
+			      ($1,'fixture.seed','ok','qa','beta','fixture-user','target-hidden-beta','','','',1,'')`, eventAt, label, ea3LoginReason)
 	}
 
 	var revoked atomic.Bool
@@ -402,7 +450,7 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 		case "exporter":
 			grant = RoleAssignment{Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}, Permissions: []string{PermissionAuditExport}}
 			if revoked.Load() {
-				grant.Scope.ProjectID = "beta"
+				grant.Scope.WorkspaceID = "beta"
 			}
 		case "operator":
 			grant = RoleAssignment{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}
@@ -415,42 +463,83 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 
 	const audit = "/admin/audit/events"
 	ea3Scoped(t, f, 403, "GET", audit, "operator", nil)
-	ea3Scoped(t, f, 404, "GET", audit+"?project_id=beta&workspace_id=qa", "auditor", nil)
-	ea3Scoped(t, f, 404, "GET", audit+"?project_id=alpha&workspace_id=ops", "auditor", nil)
-	firstWire := ea3Scoped(t, f, 200, "GET", audit+"?action=legacy.seed&q=TARGET&limit=1", "auditor", nil)
+	ea3Scoped(t, f, 404, "GET", audit+"?workspace_id=beta&project_id=qa", "auditor", nil)
+	ea3Scoped(t, f, 404, "GET", audit+"?workspace_id=unknown&project_id=qa", "auditor", nil)
+	firstWire := ea3Scoped(t, f, 200, "GET", audit+"?workspace_id=alpha&project_id=qa&action=fixture.seed&q=TARGET&limit=1", "auditor", nil)
 	ea3NoSensitive(t, firstWire)
 	first := unpack[auditEventPage](t, firstWire)
 	if len(first.Events) != 1 || first.NextCursor == "" || first.Events[0].Actor != nil ||
-		first.Events[0].Scope != (Scope{WorkspaceID: "qa", ProjectID: "alpha"}) || !first.Events[0].At.Equal(targetAt) {
+		first.Events[0].Scope != (Scope{WorkspaceID: "alpha", ProjectID: "qa"}) || !first.Events[0].At.Equal(targetAt) {
 		t.Fatalf("missing authorized keyword match after over 50 unfiltered rows: %s", firstWire.body)
 	}
-	secondWire := ea3Scoped(t, f, 200, "GET", audit+"?action=legacy.seed&q=TARGET&limit=1&cursor="+first.NextCursor, "auditor", nil)
+	secondWire := ea3Scoped(t, f, 200, "GET", audit+"?workspace_id=alpha&project_id=qa&action=fixture.seed&q=TARGET&limit=1&cursor="+first.NextCursor, "auditor", nil)
 	second := unpack[auditEventPage](t, secondWire)
 	if len(second.Events) != 1 || second.NextCursor != "" || first.Events[0].EventID <= second.Events[0].EventID ||
 		first.Events[0].TaskID == second.Events[0].TaskID || second.Events[0].Scope != first.Events[0].Scope {
 		t.Fatalf("unstable authorized equal-time page: %s → %s", firstWire.body, secondWire.body)
 	}
-	legacy := unpack[map[string][]AuditEvent](t, f.want(200, "GET", "/admin/audit?project_id=alpha&limit=1", testAdmin, "", nil))["events"]
-	if len(legacy) != 1 || legacy[0].ID <= 0 {
-		t.Fatalf("legacy audit ID contract changed: %+v", legacy)
+	numbered := unpack[map[string][]AuditEvent](t, f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa&limit=1", testAdmin, "", nil))["events"]
+	if len(numbered) != 1 || numbered[0].ID <= 0 {
+		t.Fatalf("invalid audit ID: %+v", numbered)
 	}
 	more := unpack[map[string][]AuditEvent](t, f.want(200, "GET",
-		fmt.Sprintf("/admin/audit?project_id=alpha&limit=1&after_id=%d", legacy[0].ID), testAdmin, "", nil))["events"]
-	if len(more) != 1 || more[0].ID <= legacy[0].ID {
-		t.Fatalf("legacy cursor order changed: %+v then %+v", legacy, more)
+		fmt.Sprintf("/admin/audit?workspace_id=alpha&project_id=qa&limit=1&after_id=%d", numbered[0].ID), testAdmin, "", nil))["events"]
+	if len(more) != 1 || more[0].ID <= numbered[0].ID {
+		t.Fatalf("audit cursor order changed: %+v then %+v", numbered, more)
 	}
 
 	const exports = "/admin/audit/exports"
+	t.Run("workspace snapshot and action revocation", func(t *testing.T) {
+		workspace := Scope{WorkspaceID: "alpha"}
+		add := func(scope Scope, taskID string) {
+			t.Helper()
+			ea3Exec(t, db, `INSERT INTO gateway_audit
+				(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version)
+				VALUES ($1,'fixture.scope','ok',$2,$3,'',$4,'','','',1)`, at.Add(2*time.Hour), scope.ProjectID, scope.WorkspaceID, taskID)
+		}
+		add(workspace, "workspace-event")
+		add(Scope{WorkspaceID: "alpha", ProjectID: "ops"}, "project-event")
+		add(Scope{WorkspaceID: "beta", ProjectID: "ops"}, "foreign-event")
+		add(Scope{}, "global-event")
+		list := audit + "?workspace_id=alpha&action=fixture.scope"
+		visible := unpack[auditEventPage](t, ea3Scoped(t, f, 200, "GET", list, "exporter", nil))
+		if len(visible.Events) != 2 || !slices.ContainsFunc(visible.Events, func(e enterpriseEvent) bool {
+			return e.TaskID == "workspace-event" && e.Scope == workspace
+		}) {
+			t.Fatalf("unexpected audit events at Workspace scope: %+v", visible.Events)
+		}
+		checkpoint := unpack[auditCheckpoint](t, ea3Scoped(t, f, 201, "POST", exports, "exporter", map[string]any{
+			"scope": workspace, "query": eventFilters{Action: "fixture.scope"}, "snapshot": true,
+		}))
+		if checkpoint.Scope != workspace || !checkpoint.Snapshot {
+			t.Fatalf("unexpected snapshot checkpoint: %+v", checkpoint)
+		}
+		add(workspace, "post-snapshot")
+		path := exports + "/" + checkpoint.ID
+		page := unpack[auditDelivery](t, ea3Scoped(t, f, 200, "GET", path, "exporter", nil))
+		if len(page.Events) != 2 || page.Events[0].TaskID != "workspace-event" || page.Events[1].TaskID != "project-event" {
+			t.Fatalf("unexpected Workspace snapshot: %+v", page.Events)
+		}
+		ea3Exec(t, db, `INSERT INTO gateway_admin_actors (id,issuer,subject) VALUES ('actor-exporter','fixture','exporter')`)
+		ea3Exec(t, db, `INSERT INTO gateway_admin_grant_revocations (actor_id,permission,workspace_id,project_id)
+			VALUES ('actor-exporter','audit.read','alpha','ops')`)
+		visible = unpack[auditEventPage](t, ea3Scoped(t, f, 200, "GET", list, "exporter", nil))
+		if len(visible.Events) != 2 || slices.ContainsFunc(visible.Events, func(e enterpriseEvent) bool { return e.Scope.ProjectID != "" }) {
+			t.Fatalf("audit returned an event after Project action revocation: %+v", visible.Events)
+		}
+		ea3Scoped(t, f, 403, "GET", path, "exporter", nil)
+		ea3Scoped(t, f, 403, "POST", path+"/ack", "exporter", map[string]string{"cursor": page.DeliveryCursor})
+	})
 	create := func(source fixture, query eventFilters) auditCheckpoint {
 		t.Helper()
 		return unpack[auditCheckpoint](t, ea3Scoped(t, source, 201, "POST", exports, "exporter",
-			map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "query": query}))
+			map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "query": query}))
 	}
-	ea3Scoped(t, f, 403, "POST", exports, "auditor", map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}})
-	ea3Scoped(t, f, 404, "POST", exports, "exporter", map[string]any{"scope": Scope{WorkspaceID: "", ProjectID: "alpha"}})
-	ea3Scoped(t, f, 404, "POST", exports, "exporter", map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "beta"}})
-	ea3Scoped(t, f, 400, "POST", exports, "exporter", map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "query": map[string]string{"q": ea3Input}})
-	c := create(f, eventFilters{Action: "legacy.seed"})
+	ea3Scoped(t, f, 403, "POST", exports, "auditor", map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}})
+	ea3Scoped(t, f, 400, "POST", exports, "exporter", map[string]any{"scope": Scope{ProjectID: "qa"}})
+	ea3Scoped(t, f, 404, "POST", exports, "exporter", map[string]any{"scope": Scope{WorkspaceID: "beta", ProjectID: "qa"}})
+	ea3Scoped(t, f, 400, "POST", exports, "exporter", map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "query": map[string]string{"q": ea3Input}})
+	c := create(f, eventFilters{Action: "fixture.seed"})
 	otherQuery := create(f, eventFilters{TaskID: "no-matching-events"})
 	acked := create(f, eventFilters{TaskID: "target-00", From: &targetAt, Before: &at})
 	ackedPath := exports + "/" + acked.ID
@@ -498,12 +587,12 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 	retention := "/admin/retention/purge"
 	ea3Scoped(t, f, 403, "POST", retention, "auditor", map[string]any{"scope": Scope{}, "audit_before": at.Add(time.Hour)})
 	auditOnly := unpack[retentionReport](t, f.want(200, "POST", retention, testAdmin, "", map[string]any{
-		"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "audit_before": at.Add(time.Hour),
+		"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "audit_before": at.Add(time.Hour),
 	}))
 	if len(auditOnly.Results) != 1 || auditOnly.Results[0].Count != 54 {
 		t.Fatalf("audit cleanup did not honor its independent scope and cutoff: %+v", auditOnly)
 	}
-	if gone := unpack[auditEventPage](t, ea3Scoped(t, f, 200, "GET", audit+"?action=legacy.seed", "auditor", nil)); len(gone.Events) != 0 {
+	if gone := unpack[auditEventPage](t, ea3Scoped(t, f, 200, "GET", audit+"?workspace_id=alpha&project_id=qa&action=fixture.seed", "auditor", nil)); len(gone.Events) != 0 {
 		t.Fatalf("expired events remain visible in audit: %+v", gone)
 	}
 	if resent := ea3Scoped(t, f, 200, "GET", path, "exporter", nil); !bytes.Equal(resent.body, nextWire.body) {
@@ -513,19 +602,19 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 		t.Helper()
 		f.want(200, "POST", retention, testAdmin, "", map[string]any{"scope": scope, "export_before": at.Add(time.Hour)})
 	}
-	purgeExport(Scope{WorkspaceID: "qa", ProjectID: "beta"})
+	purgeExport(Scope{WorkspaceID: "beta", ProjectID: "qa"})
 	ea3Scoped(t, f, 200, "GET", path, "exporter", nil)
-	purgeExport(Scope{WorkspaceID: "qa", ProjectID: "alpha"})
+	purgeExport(Scope{WorkspaceID: "alpha", ProjectID: "qa"})
 	checkFault(t, ea3Scoped(t, f, 410, "GET", path, "exporter", nil), "cursor_expired")
 	checkFault(t, ea3Scoped(t, f, 410, "POST", path+"/ack", "exporter", map[string]string{"cursor": next.DeliveryCursor}), "cursor_expired")
 	ea3Scoped(t, f, 200, "GET", exports+"/"+otherQuery.ID, "exporter", nil)
 	ea3Scoped(t, f, 200, "GET", ackedPath, "exporter", nil)
-	rebuilt := create(f, eventFilters{Action: "legacy.seed"})
+	rebuilt := create(f, eventFilters{Action: "fixture.seed"})
 	if remaining := unpack[auditDelivery](t, ea3Scoped(t, f, 200, "GET", exports+"/"+rebuilt.ID, "exporter", nil)); len(remaining.Events) != 0 {
 		t.Fatalf("new checkpoint read beyond retained boundary: %+v", remaining)
 	}
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE project_id='alpha' AND workspace_id='qa' AND action='legacy.seed'`).
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE project_id='qa' AND workspace_id='alpha' AND action='fixture.seed'`).
 		Scan(&count); err != nil || count != 0 {
 		t.Fatalf("events beyond both retention windows remain on disk: %d (%v)", count, err)
 	}
@@ -533,21 +622,23 @@ func TestPostgresEA3AuditSearchExportAndExpiry(t *testing.T) {
 
 func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	const author, reviewer, auditor, otherAuditor, operator = "author", "reviewer", "auditor-alpha", "auditor-beta", "operator"
-	scope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	f := postgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		author:       {{Role: workbenchSuperadmin}},
-		reviewer:     {{Role: workbenchWorkspaceAdmin, Scope: scope}},
-		auditor:      {{Role: workbenchAudit, Scope: scope, Permissions: []string{PermissionAuditExport}}},
+		reviewer:     {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
+		auditor:      {{Role: workbenchAudit, Scope: Scope{WorkspaceID: scope.WorkspaceID}, Permissions: []string{PermissionAuditExport}}},
 		otherAuditor: {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "beta"}}},
-		operator:     {{Role: workbenchWorkspaceManager, Scope: scope}},
+		operator:     {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
 	}))
 	policy := basicPolicy()
+	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, "qa")
 	f.project("beta", policy, policy, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	target := "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
-	for _, project := range []string{"alpha", "beta"} {
-		path := "/admin/projects/" + project + "/workspaces/qa/agents/" + testAgent
+	seedResourceGatewayModel(t, f, "alpha", "beta")
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", resourceGatewayAgent(testAgent))
+	target := releaseProjectPath(scope) + "/agents/" + testAgent
+	for _, workspace := range []string{"alpha", "beta"} {
+		path := releaseProjectPath(Scope{WorkspaceID: workspace, ProjectID: "qa"}) + "/agents/" + testAgent
 		f.want(200, "PUT", path, testAdmin, "", map[string]bool{"allow_project_customization": true})
 	}
 	token := f.key("alpha", "qa").Token
@@ -562,6 +653,14 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	f.releaseWant(200, "POST", path+"/preflight", author, releaseExpected(2))
 	f.releaseWant(200, "POST", path+"/approve", reviewer, releaseExpected(2))
 	published := unpack[ReleaseRevision](t, f.releaseWant(200, "POST", path+"/publish", author, releaseExpected(2)))
+	publicationPath := pw07PublicationPath(scope)
+	publication := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", publicationPath+"/drafts", author,
+		releaseBody(0, "proposal", workbenchPublicationSettings{
+			DirectAgentIDs: []string{testAgent},
+			Groups:         map[string]workbenchGroup{},
+			Agents:         map[string]workbenchAgentPin{testAgent: {CompanyRevision: 1, AssignmentRevision: published.Revision}},
+		})))
+	pw07Publish(t, f, publication, publicationPath, author, reviewer)
 	taskID := f.submit(token, taskInput("published-config"))
 
 	restore := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", target+"/revisions/1/restore", author, createReleaseRequest{
@@ -618,7 +717,7 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	if got := unpack[auditEventPage](t, invisible); len(got.Events) != 0 {
 		t.Fatalf("same-name Workspace saw another Project's release: %s", invisible.body)
 	}
-	f.releaseWant(404, "GET", audit+"?project_id=alpha&workspace_id=qa", otherAuditor, nil)
+	f.releaseWant(404, "GET", audit+"?workspace_id=alpha&project_id=qa", otherAuditor, nil)
 
 	checkpoint := unpack[auditCheckpoint](t, f.releaseWant(201, "POST", "/admin/audit/exports", auditor, map[string]any{
 		"scope": scope, "query": eventFilters{Action: "revision.rollback"},

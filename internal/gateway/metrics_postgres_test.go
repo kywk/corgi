@@ -30,9 +30,10 @@ func TestPostgresSweepUsesInjectedClock(t *testing.T) {
 
 	policy := basicPolicy()
 	f.project("alpha", policy, policy, "qa")
-	f.node("resource-fixture", "self_managed", "alpha")
-	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", "", "", map[string]string{
-		"workspace_id": "qa", "node_id": "resource-fixture", "idempotency_key": "clock-fixture",
+	token := f.key("alpha", "qa").Token
+	stNodeWithReady(f, "resource-fixture", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	lease := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "alice", map[string]string{
+		"node_id": "resource-fixture", "idempotency_key": "clock-fixture",
 	}))
 	if want := start.Add(f.config.LeaseTTL); !lease.ExpiresAt.Equal(want) {
 		t.Fatalf("lease expires at %s, want %s", lease.ExpiresAt, want)
@@ -67,9 +68,11 @@ func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	g.stop()
+	g.background.Wait()
 
 	var tableOID int
-	if err := g.db.QueryRowContext(ctx, `SELECT 'gateway_projects'::regclass::oid`).Scan(&tableOID); err != nil {
+	if err := g.db.QueryRowContext(ctx, `SELECT 'gateway_tasks'::regclass::oid`).Scan(&tableOID); err != nil {
 		t.Fatal(err)
 	}
 	lock, err := g.db.BeginTx(ctx, nil)
@@ -77,12 +80,12 @@ func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Rollback()
-	if _, err := lock.ExecContext(ctx, `LOCK TABLE gateway_projects IN ACCESS EXCLUSIVE MODE`); err != nil {
+	if _, err := lock.ExecContext(ctx, `LOCK TABLE gateway_tasks IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
 
 	read := func(requestContext context.Context) *httptest.ResponseRecorder {
-		r := httptest.NewRequest(http.MethodGet, "/v1/admin/projects?view=menu", nil).WithContext(requestContext)
+		r := httptest.NewRequest(http.MethodGet, "/v1/admin/statistics", nil).WithContext(requestContext)
 		r.Header.Set("Authorization", "Bearer "+testAdmin)
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, r)
@@ -150,9 +153,9 @@ func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
 	var metrics metricText
 	g.metrics.writeProcessMetrics(&metrics)
 	for _, sample := range []string{
-		`corgi_gateway_http_requests_total{route="GET /v1/admin/projects",status_class="2xx"} 1`,
-		`corgi_gateway_http_requests_total{route="GET /v1/admin/projects",status_class="5xx"} 1`,
-		`corgi_gateway_http_request_duration_seconds_count{route="GET /v1/admin/projects"} 2`,
+		`corgi_gateway_http_requests_total{route="GET /v1/admin/statistics",status_class="2xx"} 1`,
+		`corgi_gateway_http_requests_total{route="GET /v1/admin/statistics",status_class="5xx"} 1`,
+		`corgi_gateway_http_request_duration_seconds_count{route="GET /v1/admin/statistics"} 2`,
 	} {
 		if !strings.Contains(metrics.String(), "\n"+sample+"\n") {
 			t.Errorf("metrics omitted %s", sample)
@@ -163,15 +166,16 @@ func TestPostgresMetricsAdminReadCancellation(t *testing.T) {
 func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 30 * time.Second
-	exporterScope := Scope{ProjectID: "alpha", WorkspaceID: "qa"}
-	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
+	exporterScope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	admin := resourceNodeAdmin("task-fixture")
+	admin.Identity = func(r *http.Request) (AdminIdentity, error) {
 		if r.Header.Get("X-EA3-Actor") != "exporter" {
 			return AdminIdentity{}, nil
 		}
 		return AdminIdentity{Actor: Actor{Kind: "human", ID: "fixture-exporter"}, Assignments: []RoleAssignment{
-			{Role: workbenchAudit, Scope: exporterScope, Permissions: []string{PermissionAuditExport}},
+			{Role: workbenchAudit, Scope: Scope{WorkspaceID: exporterScope.WorkspaceID}, Permissions: []string{PermissionAuditExport}},
 		}}, nil
-	}}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	g, err := OpenWithMetrics(ctx, f.config, admin)
@@ -179,6 +183,8 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.Close()
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	g.workbenchDispatch = ea3DispatchPublication{consumerFixturePublication{exporterScope: {snapshot}}}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/", g.Handler())
 	mux.Handle("/monitor", g.MetricsHandler())
@@ -187,18 +193,21 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	f.base = server.URL
 
 	policy := basicPolicy()
-	policy.MaxConcurrency = 2
+	policy.MaxConcurrency, policy.ModelRequestBudget = 2, 2
 	f.project("alpha", policy, policy, "qa")
-	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedConsumerModel(t, g.db, "alpha", ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID})
+	f.addConsumerAgent(snapshot)
+	seedConsumerAgent(t, g.db, exporterScope, testAgent)
 	token := f.key("alpha", "qa").Token
-	node := f.node("task-fixture", "self_managed", "alpha")
-	f.node("resource-fixture", "self_managed", "alpha")
+	projects := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	node := stNodeWithReady(f, "task-fixture", routeGateway, []string{"assist"}, projects)
+	ea3Readiness(f, "task-fixture", node, []string{"assist"})
+	stNodeWithReady(f, "resource-fixture", routeGateway, nil, projects)
 	task := f.submit(token, taskInput("synthetic-key"))
 	active := f.claim(http.StatusOK, "task-fixture", node, "claim-fixture")
 	f.claim(http.StatusOK, "task-fixture", node, "claim-fixture")
 	resource := unpack[ResourceLease](t, f.want(http.StatusCreated, "POST", "/resources/leases", token, "alice", map[string]string{
-		"workspace_id": "qa", "node_id": "resource-fixture", "idempotency_key": "lease-fixture",
+		"node_id": "resource-fixture", "idempotency_key": "lease-fixture",
 	}))
 	f.task(token, task)
 
@@ -265,16 +274,16 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	}
 
 	const exports = "/admin/audit/exports"
-	const action = "legacy.seed"
+	const action = "fixture.seed"
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	ea3Exec(t, g.db, `INSERT INTO gateway_audit
 		(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version,audit_retained,export_retained)
-		VALUES ($1,$2,'ok','alpha','qa','','synthetic-export-event','','','',1,false,true),
-		       ($1,$2,'ok','alpha','qa','','second-event','','','',1,true,true),
-		       ($1,$2,'ok','alpha','ops','','other-workspace','','','',1,true,true),
-		       ($1,$2,'ok','beta','qa','','other-project','','','',1,true,true),
-		       ($1,$2,'ok','alpha','qa','','export-purged','','','',1,true,false),
-		       ($1,'different.action','ok','alpha','qa','','other-action','','','',1,true,true)`, at, action)
+		VALUES ($1,$2,'ok','qa','alpha','','synthetic-export-event','','','',1,false,true),
+		       ($1,$2,'ok','qa','alpha','','second-event','','','',1,true,true),
+		       ($1,$2,'ok','qa','beta','','other-workspace','','','',1,true,true),
+		       ($1,$2,'ok','ops','alpha','','other-project','','','',1,true,true),
+		       ($1,$2,'ok','qa','alpha','','export-purged','','','',1,true,false),
+		       ($1,'different.action','ok','qa','alpha','','other-action','','','',1,true,true)`, at, action)
 	create := func(filters eventFilters) auditCheckpoint {
 		return unpack[auditCheckpoint](t, ea3Scoped(t, f, 201, "POST", exports, "exporter",
 			map[string]any{"scope": exporterScope, "query": filters}))
@@ -298,6 +307,6 @@ func TestPostgresMetricsCommittedLeasesAndBacklog(t *testing.T) {
 	ea3Scoped(t, f, 410, "GET", path, "exporter", nil)
 	ea3Exec(t, g.db, `INSERT INTO gateway_audit
 		(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version)
-		VALUES ($1,$2,'ok','alpha','qa','','second-event','','','',1)`, at.Add(time.Minute), action)
+		VALUES ($1,$2,'ok','qa','alpha','','second-event','','','',1)`, at.Add(time.Minute), action)
 	readMetrics(`corgi_gateway_export_backlog_events 0`)
 }

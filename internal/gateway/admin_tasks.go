@@ -112,7 +112,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 	}
 	if !query.Has("limit") && !query.Has("cursor") && !query.Has("status") && !query.Has("q") && !query.Has("reason_code") &&
 		!query.Has("agent_id") && !query.Has("from") && !query.Has("before") && query.Get("view") != "statistics" &&
-		!query.Has("workbench_workspace_id") && !query.Has("workbench_project_id") && opts.operationsTaskFilter == (operationsTaskFilter{}) && opts.providerID == "" {
+		opts.operationsTaskFilter == (operationsTaskFilter{}) && opts.providerID == "" {
 		return opts, nil
 	}
 	if opts.agentID, err = queryAgentID(query); err != nil {
@@ -200,22 +200,18 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var expiry, dispatchedAt *time.Time
 	var resources, policy, loadReceipt, externalModels []byte
 	var worker AttemptWorker
-	var workbenchProject, workbenchWorkspace, targetType, targetID *string
+	var targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
 		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
 		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerModel, &externalModels,
-		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
+		&t.workbench, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)
 	if err != nil {
 		return t, missing(err)
 	}
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
-	if workbenchProject != nil && workbenchWorkspace != nil {
-		t.WorkbenchScope = &Scope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
-		t.workbench = true
-	}
 	if targetType != nil && targetID != nil {
 		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}
 	}
@@ -247,45 +243,35 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	return t, nil
 }
 
-type adminTaskViews map[string]*schedulingProject
+type adminTaskViews map[Scope]*schedulingProject
 
 func (views adminTaskViews) taskView(op *operation, t adminTaskRow) (adminTask, error) {
-	if op.authorize(workbenchProjectWrite, Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) != nil {
+	scope := Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}
+	if !op.can(workbenchProjectWrite, scope) {
 		t.UserID = ""
 	}
 	if t.Status != "queued" {
 		return adminTask{Task: t.Task, taskOperations: t.taskOperations}, nil
 	}
-	view := views[t.ProjectID]
+	view := views[scope]
 	if view == nil {
 		project, err := op.project(t.WorkspaceID, t.ProjectID)
 		if err != nil {
 			return adminTask{}, err
 		}
 		view = &schedulingProject{project: project}
-		views[t.ProjectID] = view
+		views[scope] = view
 	}
 	task, err := view.taskView(op, t.taskState)
 	return adminTask{Task: task, taskOperations: t.taskOperations}, err
 }
 
 func getAdminTask(op *operation) (reply, error) {
-	query, err := url.ParseQuery(op.request.URL.RawQuery)
-	if err != nil {
-		return reply{}, invalid("Invalid task query")
-	}
-	scope, err := op.operationsReadScope(query, workbenchSettingsRead)
+	query, err := eventQueryValues(op.request.URL.RawQuery, "workspace_id", "project_id")
 	if err != nil {
 		return reply{}, err
 	}
-	id := op.request.PathValue("id")
-	if !validID(id) {
-		return reply{}, errNotFound
-	}
-	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
-	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
-		AND ($3='' OR t.workspace_id=$3) AND `+allowed, args...))
+	t, err := op.readAdminTask(query)
 	if err != nil {
 		return reply{}, err
 	}
@@ -293,34 +279,40 @@ func getAdminTask(op *operation) (reply, error) {
 	return respond(200, view), err
 }
 
+func (op *operation) readAdminTask(query url.Values) (adminTaskRow, error) {
+	if _, err := op.reportScope(query, op.gate); err != nil {
+		return adminTaskRow{}, err
+	}
+	id := op.request.PathValue("id")
+	if !validID(id) {
+		return adminTaskRow{}, errNotFound
+	}
+	args := []any{id}
+	allowed := op.reportRowFilter(op.gate, &args, "t.workspace_id", "t.project_id")
+	return scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1 AND `+allowed, args...))
+}
+
 func listTasks(op *operation) (reply, error) {
-	query, err := url.ParseQuery(op.request.URL.RawQuery)
-	if err != nil {
-		return reply{}, invalid("Invalid task query")
-	}
-	statisticsView := query.Get("view") == "statistics"
-	if statisticsView {
-		op.gate = workbenchStatistics
-	}
-	scope, err := op.operationsReadScope(query, op.gate)
+	query, err := eventQueryValues(op.request.URL.RawQuery, "workspace_id", "project_id", "view", "limit", "cursor",
+		"status", "q", "reason_code", "agent_id", "from", "before", "target_type", "target_id",
+		"execution_kind", "effective_agent_id", "provider_id")
 	if err != nil {
 		return reply{}, err
 	}
-	if statisticsView {
-		if err := op.requireExistingScope(scope); err != nil {
-			return reply{}, err
-		}
+	if query.Get("view") == "statistics" {
+		op.gate = workbenchStatistics
+	}
+	scope, err := op.reportScope(query, op.gate)
+	if err != nil {
+		return reply{}, err
 	}
 	opts, err := parseAdminTaskQuery(query)
 	if err != nil {
 		return reply{}, err
 	}
-	if opts.limit == 0 && len(op.assignmentsWithRole(workbenchSuperadmin, workbenchWorkspaceAdmin)) == 0 {
-		opts.limit = defaultTaskPageLimit
-	}
 	page := adminTaskPage{Tasks: make([]adminTask, 0, opts.limit)}
 	views := make(adminTaskViews)
-	batchSize := 0 // An omitted page size keeps the original v1 list behavior.
+	batchSize := 0
 	if opts.limit != 0 {
 		batchSize = opts.limit + 1
 		if opts.canMatchQueueReason || opts.queuedReason {
@@ -386,7 +378,7 @@ func (op *operation) adminTaskPageReply(page adminTaskPage) (reply, error) {
 		CROSS JOIN LATERAL (
 			SELECT sum(l.input_tokens)::text AS input_tokens,sum(l.output_tokens)::text AS output_tokens
 			FROM gateway_attempts prior JOIN gateway_model_ledger l ON l.attempt_id=prior.id
-			WHERE prior.task_id=t.id AND l.project_id=t.project_id AND l.state<>'released'
+			WHERE prior.task_id=t.id AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id AND l.state<>'released'
 		) token_usage`, pq.Array(taskIDs), op.now)
 	if err != nil {
 		return reply{}, err
@@ -429,7 +421,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 		args = append(args, cursor.createdAt, cursor.id)
 		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
-	filtered += " AND " + op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
+	filtered += " AND " + op.reportRowFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	for _, f := range []struct{ expr, value string }{
 		{taskTargetType, opts.targetType}, {taskTargetID, opts.targetID},
 		{taskExecutionKind, opts.executionKind}, {taskEffectiveAgent, opts.effectiveAgentID}, {"da.provider_id", opts.providerID},

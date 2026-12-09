@@ -18,7 +18,7 @@ func TestAdminTaskQuery(t *testing.T) {
 		limit                  int
 		matchQueueReason       bool
 	}{
-		{query: "project_id=alpha"},
+		{query: "workspace_id=alpha&project_id=qa"},
 		{query: "limit=200&status=queued&q=%20CAPACITY%20", status: "queued", keyword: "capacity", limit: 200, matchQueueReason: true},
 		{query: "status=failed&q=CAPACITY", status: "failed", keyword: "capacity", limit: 50},
 		{query: "q=%EF%BB%BFWork%E2%80%83", keyword: "work", limit: 50},
@@ -84,8 +84,8 @@ func seedAdminTask(t *testing.T, db *sql.DB, task Task, model string, requests i
 		task.WorkspaceID = "qa"
 	}
 	_, err := db.Exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,capability,tools,model_id,model_requests,
-		input,resume_input,background,policy_version,status,reason_code,result_ref,prior_result_ref,idempotency_key,request_hash,created_at,updated_at)
-		VALUES ($1,$2,$3,'fixture-user',$4,ARRAY[]::text[],$5,$6,$7,$7,'private-context',1,$8,$9,$10,'private-prior',$1,$7,$11,$11)`,
+		input,resume_input,background,policy_version,status,reason_code,result_ref,prior_result_ref,idempotency_key,request_hash,created_at,updated_at,key_lineage_id)
+		VALUES ($1,$2,$3,'fixture-user',$4,ARRAY[]::text[],$5,$6,$7,$7,'private-context',1,$8,$9,$10,'private-prior',$1,$7,$11,$11,'fixture-lineage')`,
 		task.ID, task.ProjectID, task.WorkspaceID, task.Capability, model, requests, []byte(`"private-input"`), task.Status, task.ReasonCode, task.ResultRef, task.CreatedAt)
 	if err != nil {
 		t.Fatal(err)
@@ -112,11 +112,11 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2025, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	for _, task := range []Task{
-		{ID: "task-09", ProjectID: "alpha", Status: "succeeded", CreatedAt: at.Add(time.Second)},
-		{ID: "task-10", ProjectID: "alpha", Status: "queued", CreatedAt: at},
-		{ID: "task-11", ProjectID: "beta", Status: "failed", ReasonCode: "execution_failed", CreatedAt: at},
-		{ID: "task-12", ProjectID: "alpha", Status: "cancelled", ReasonCode: "cancelled", CreatedAt: at},
-		{ID: "task-13", ProjectID: "alpha", Status: "succeeded", ResultRef: "private-result", CreatedAt: at.Add(-time.Second)},
+		{ID: "task-09", WorkspaceID: "alpha", ProjectID: "qa", Status: "succeeded", CreatedAt: at.Add(time.Second)},
+		{ID: "task-10", WorkspaceID: "alpha", ProjectID: "qa", Status: "queued", CreatedAt: at},
+		{ID: "task-11", WorkspaceID: "beta", ProjectID: "qa", Status: "failed", ReasonCode: "execution_failed", CreatedAt: at},
+		{ID: "task-12", WorkspaceID: "alpha", ProjectID: "qa", Status: "cancelled", ReasonCode: "cancelled", CreatedAt: at},
+		{ID: "task-13", WorkspaceID: "alpha", ProjectID: "qa", Status: "succeeded", ResultRef: "private-result", CreatedAt: at.Add(-time.Second)},
 	} {
 		seedAdminTask(t, db, task, "", 0)
 	}
@@ -128,7 +128,7 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 	if first.NextCursor == "" {
 		t.Fatal("first page did not return a cursor")
 	}
-	seedAdminTask(t, db, Task{ID: "task-00", ProjectID: "beta", Status: "succeeded", CreatedAt: at.Add(2 * time.Second)}, "", 0)
+	seedAdminTask(t, db, Task{ID: "task-00", WorkspaceID: "beta", ProjectID: "qa", Status: "succeeded", CreatedAt: at.Add(2 * time.Second)}, "", 0)
 	second := read("limit=2&cursor="+url.QueryEscape(first.NextCursor), testAdmin)
 	wantAdminTaskIDs(t, second.Tasks, "task-11", "task-12")
 	if second.NextCursor == "" {
@@ -149,24 +149,26 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 		t.Fatal("there is no next page after an exact-size final page")
 	}
 
-	legacy := f.want(200, "GET", "/admin/tasks?project_id=alpha", admin, "", nil)
-	wantAdminTaskIDs(t, unpack[adminTaskPage](t, legacy).Tasks, "task-09", "task-10", "task-12", "task-13")
-	if fields := unpack[map[string]json.RawMessage](t, legacy); len(fields) != 1 || fields["tasks"] == nil {
-		t.Fatalf("legacy envelope changed: %s", legacy.body)
+	scopedPage := f.want(200, "GET", "/admin/tasks?workspace_id=alpha&project_id=qa", admin, "", nil)
+	wantAdminTaskIDs(t, unpack[adminTaskPage](t, scopedPage).Tasks, "task-09", "task-10", "task-12", "task-13")
+	if fields := unpack[map[string]json.RawMessage](t, scopedPage); len(fields) != 1 || fields["tasks"] == nil {
+		t.Fatalf("unexpected unpaged envelope: %s", scopedPage.body)
 	}
 	detail := f.want(200, "GET", "/admin/tasks/task-13", admin, "", nil)
 	if got := unpack[Task](t, detail); got.ID != "task-13" || got.Status != "succeeded" || got.UserID != "fixture-user" {
 		t.Fatalf("wrong exact task: %+v", got)
 	}
-	for _, response := range []wireResponse{legacy, detail} {
-		if strings.Contains(string(response.body), "private-") || strings.Contains(string(response.body), "result_ref") {
+	for _, response := range []wireResponse{scopedPage, detail} {
+		if strings.Contains(string(response.body), "private-") || strings.Contains(string(response.body), "result_ref") || strings.Contains(string(response.body), "workbench_scope") {
 			t.Fatalf("Admin response exposed private task fields: %s", response.body)
 		}
 	}
 	checkFault(t, f.want(404, "GET", "/admin/tasks/task-11", admin, "", nil), "not_found")
 	checkFault(t, f.want(404, "GET", "/admin/tasks/task-13-other", admin, "", nil), "not_found")
-	checkFault(t, f.want(404, "GET", "/admin/tasks?project_id=beta&limit=1", admin, "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", "/admin/tasks?workspace_id=beta&project_id=qa&limit=1", admin, "", nil), "not_found")
 	checkFault(t, f.want(400, "GET", "/admin/tasks?limit=201", testAdmin, "", nil), "invalid_request")
+	checkFault(t, f.want(400, "GET", "/admin/tasks?project_id=qa", admin, "", nil), "invalid_request")
+	checkFault(t, f.want(403, "GET", "/admin/tasks", testAdminPrefix+workbenchAudit+"|alpha", "", nil), "forbidden")
 }
 
 func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
@@ -175,37 +177,36 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 	f.project("alpha", policy, policy, "qa")
 	f.project("beta", policy, policy, "qa")
 	admin := f.workspaceAdmin("alpha")
-	f.node("statistics-node", "managed", "alpha", "beta")
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
-	for i, task := range []struct{ id, project, status, model string }{
+	for i, task := range []struct{ id, workspace, status, model string }{
 		{"fallback", "alpha", "succeeded", "backup-binding"},
 		{"unclaimed", "alpha", "queued", "assist"},
-		{"legacy", "alpha", "succeeded", "legacy-binding"},
+		{"unreported", "alpha", "succeeded", "unreported-binding"},
 		{"partial", "alpha", "succeeded", "assist"},
 		{"other-scope", "beta", "succeeded", "assist"},
 	} {
 		seedAdminTask(t, db, Task{
-			ID: task.id, ProjectID: task.project, Status: task.status, CreatedAt: at.Add(-time.Duration(i) * time.Second),
+			ID: task.id, WorkspaceID: task.workspace, ProjectID: "qa", Status: task.status, CreatedAt: at.Add(-time.Duration(i) * time.Second),
 		}, task.model, 0)
 	}
 	first := seedStatisticsAttempt(t, db, "fallback", 1, at.Add(time.Second), routeGateway)
 	second := seedStatisticsAttempt(t, db, "fallback", 2, at.Add(10*time.Second), routeGateway)
 	resumed := seedStatisticsAttempt(t, db, "fallback", 3, at.Add(time.Minute), routeGateway)
-	legacy := seedStatisticsAttempt(t, db, "legacy", 1, nil, routeGateway)
+	unreported := seedStatisticsAttempt(t, db, "unreported", 1, nil, routeGateway)
 	partial := seedStatisticsAttempt(t, db, "partial", 1, at, routeGateway)
 	other := seedStatisticsAttempt(t, db, "other-scope", 1, at, routeGateway)
 	ea3Exec(t, db, `UPDATE gateway_attempts SET reclaimed_at=claimed_at+CASE id
 		WHEN $1 THEN interval '1800 milliseconds' WHEN $2 THEN interval '700 milliseconds'
 		WHEN $3 THEN interval '500 milliseconds' ELSE interval '0' END
 		WHERE id IN ($1,$2,$3,$4)`, first, second, resumed, partial)
-	seedScope(t, db, "alpha-team", "alpha-project")
 	ea3Exec(t, db, `INSERT INTO gateway_dispatches
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		 provider_id,provider_model_id,model_version,initial_snapshot) VALUES
-		('fallback','alpha-team','alpha-project','group','chain',1,'ordered',ARRAY['primary','backup'],1,
+		('fallback','alpha','qa','group','chain',1,'ordered',ARRAY['primary','backup'],1,
 		 'boreal','backup-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"primary-binding"}}'),
-		('unclaimed','alpha-team','alpha-project','agent','primary',1,'ordered',ARRAY['primary'],0,
+		('unclaimed','alpha','qa','agent','primary',1,'ordered',ARRAY['primary'],0,
 		 'atlas','primary-model',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"assist"}}')`)
 	ea3Exec(t, db, `INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome) VALUES
@@ -216,18 +217,21 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 		($1,'shared-request',''::bytea,'failed',NULL),
 		($2,'shared-request',''::bytea,'succeeded',NULL),
 		($3,'shared-request',''::bytea,'succeeded',NULL),($3,'partial',''::bytea,'unknown',NULL),
-		($4,'legacy-receipt',''::bytea,'succeeded','private-model-response'::bytea),
-		($5,'zero',''::bytea,'succeeded',NULL),($6,'other-scope',''::bytea,'succeeded',NULL)`, first, second, resumed, legacy, partial, other)
+		($4,'unreported-receipt',''::bytea,'succeeded','private-model-response'::bytea),
+		($5,'zero',''::bytea,'succeeded',NULL),($6,'other-scope',''::bytea,'succeeded',NULL)`, first, second, resumed, unreported, partial, other)
+	seedConsumerModel(t, db, "alpha", ProviderModelRef{ProviderID: "atlas", ModelID: "primary-model"})
+	seedConsumerModel(t, db, "alpha", ProviderModelRef{ProviderID: "boreal", ModelID: "backup-model"})
+	seedConsumerModel(t, db, "alpha", ProviderModelRef{ProviderID: "atlas", ModelID: "assist"})
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
-		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,reserved_at,
+		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,reserved_at,
 		 period_start,period_end,state,outcome,reason_code,input_tokens,output_tokens) VALUES
-		($1,'shared-request',1,'primary','alpha','primary-binding',1,'gateway',$6,$6,$7,'released','not_sent','provider_connect_failed',NULL,NULL),
-		($2,'shared-request',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,2),
-		($3,'shared-request',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'released','not_sent','not_sent',NULL,NULL),
-		($3,'shared-request',2,'fallback','alpha','backup-binding',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,0),
-		($3,'partial',1,'primary','alpha','backup-binding',1,'gateway',$6,$6,$7,'pending','unknown','outcome_unknown',7,NULL),
-		($4,'zero',1,'primary','alpha','assist',1,'gateway',$6,$6,$7,'pending','succeeded','usage_unreported',NULL,0),
-		($5,'other-scope',1,'primary','beta','assist',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',900,90)`,
+		($1,'shared-request',1,'primary','alpha','qa','atlas','primary-model',1,'gateway',$6,$6,$7,'released','not_sent','provider_connect_failed',NULL,NULL),
+		($2,'shared-request',1,'primary','alpha','qa','boreal','backup-model',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,2),
+		($3,'shared-request',1,'primary','alpha','qa','boreal','backup-model',1,'gateway',$6,$6,$7,'released','not_sent','not_sent',NULL,NULL),
+		($3,'shared-request',2,'fallback','alpha','qa','boreal','backup-model',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',5,0),
+		($3,'partial',1,'primary','alpha','qa','boreal','backup-model',1,'gateway',$6,$6,$7,'pending','unknown','outcome_unknown',7,NULL),
+		($4,'zero',1,'primary','alpha','qa','atlas','assist',1,'gateway',$6,$6,$7,'pending','succeeded','usage_unreported',NULL,0),
+		($5,'other-scope',1,'primary','beta','qa','atlas','assist',1,'gateway',$6,$6,$7,'settled','succeeded','price_unavailable',900,90)`,
 		first, second, resumed, partial, other, at, at.Add(time.Hour))
 
 	checkSummary := func(task adminTask, want taskExecutionSummary) {
@@ -246,7 +250,7 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 	}
 	checkSummary(page.Tasks[0], expected)
 	canonical := unpack[adminTaskPage](t, f.want(200, "GET",
-		"/admin/tasks?workbench_workspace_id=alpha-team&workbench_project_id=alpha-project&limit=1", testAdmin, "", nil))
+		"/admin/tasks?workspace_id=alpha&project_id=qa&limit=1", testAdmin, "", nil))
 	wantAdminTaskIDs(t, canonical.Tasks, "fallback")
 	checkSummary(canonical.Tasks[0], expected)
 	if agent := page.Tasks[0].EffectiveAgentID; agent == nil || *agent != "backup" {
@@ -258,14 +262,14 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 	}
 	wire := f.want(200, "GET", "/admin/tasks?limit=2&cursor="+url.QueryEscape(page.NextCursor), admin, "", nil)
 	last := unpack[adminTaskPage](t, wire)
-	wantAdminTaskIDs(t, last.Tasks, "legacy", "partial")
-	legacyModel, partialModel, zeroTokens, zeroMS := "legacy-binding", "assist", "0", int64(0)
-	checkSummary(last.Tasks[0], taskExecutionSummary{ModelID: &legacyModel})
+	wantAdminTaskIDs(t, last.Tasks, "unreported", "partial")
+	unreportedModel, partialModel, zeroTokens, zeroMS := "unreported-binding", "assist", "0", int64(0)
+	checkSummary(last.Tasks[0], taskExecutionSummary{ModelID: &unreportedModel})
 	checkSummary(last.Tasks[1], taskExecutionSummary{ModelID: &partialModel, DurationMS: &zeroMS, OutputTokens: &zeroTokens})
 	if last.NextCursor != "" || strings.Contains(string(wire.body), "private-model-response") {
 		t.Fatalf("unexpected final page: %s", wire.body)
 	}
-	f.want(404, "GET", "/admin/tasks?project_id=beta&limit=1", admin, "", nil)
+	f.want(404, "GET", "/admin/tasks?workspace_id=beta&project_id=qa&limit=1", admin, "", nil)
 }
 
 func TestPostgresAdminTaskSearch(t *testing.T) {
@@ -281,10 +285,10 @@ func TestPostgresAdminTaskSearch(t *testing.T) {
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
 	for i := 0; i < defaultTaskPageLimit+5; i++ {
-		seedAdminTask(t, db, Task{ID: fmt.Sprintf("task-new-%02d", i), ProjectID: "alpha", Status: "queued", CreatedAt: at}, "", 0)
+		seedAdminTask(t, db, Task{ID: fmt.Sprintf("task-new-%02d", i), WorkspaceID: "alpha", ProjectID: "qa", Status: "queued", CreatedAt: at}, "", 0)
 	}
 	for _, id := range []string{"task-paused-1", "task-paused-2"} {
-		seedAdminTask(t, db, Task{ID: id, ProjectID: "paused", Status: "queued", CreatedAt: at.Add(-time.Second)}, "", 0)
+		seedAdminTask(t, db, Task{ID: id, WorkspaceID: "paused", ProjectID: "qa", Status: "queued", CreatedAt: at.Add(-time.Second)}, "", 0)
 	}
 	read := func(query string) adminTaskPage {
 		return unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?"+query, testAdmin, "", nil))
@@ -301,9 +305,9 @@ func TestPostgresAdminTaskSearch(t *testing.T) {
 		t.Fatalf("unexpected cursor on last matching task: %q", last.NextCursor)
 	}
 
-	seedAdminTask(t, db, Task{ID: "task-review", ProjectID: "beta", Capability: "Review_Doc", Status: "failed",
+	seedAdminTask(t, db, Task{ID: "task-review", WorkspaceID: "beta", ProjectID: "qa", Capability: "Review_Doc", Status: "failed",
 		ReasonCode: "execution_failed", CreatedAt: at}, "", 0)
-	for _, query := range []string{"q=REVIEW_DOC", "q=EXECUTION_FAIL&status=failed", "q=Q%41&project_id=beta"} {
+	for _, query := range []string{"q=REVIEW_DOC", "q=EXECUTION_FAIL&status=failed", "q=Q%41&workspace_id=beta&project_id=qa"} {
 		wantAdminTaskIDs(t, read(query).Tasks, "task-review")
 	}
 	for _, query := range []string{"q=%25", "q=review%25doc", "q=fixture-user", "q=private-input", "q=REVIEW_DOC&status=queued"} {
@@ -312,26 +316,55 @@ func TestPostgresAdminTaskSearch(t *testing.T) {
 		}
 	}
 
-	for i, project := range []string{"alpha", "beta", "alpha"} {
-		seedAdminTask(t, db, Task{ID: fmt.Sprintf("task-model-%d", i), ProjectID: project, Status: "queued", CreatedAt: at}, "assist", 1)
-	}
-	model := map[string]any{"name": "Assist", "endpoint": "https://example.test/provider", "model": "assist", "enabled": true, "credential": "fixture-model"}
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", model)
-	node := f.node("Runner-Blue", "managed", "alpha", "beta")
-	modelPage := read("q=TASK-MODEL")
-	wantAdminTaskIDs(t, modelPage.Tasks, "task-model-0", "task-model-1", "task-model-2")
-	if modelPage.Tasks[0].ReasonCode != "" || modelPage.Tasks[1].ReasonCode != reasonModelNotReady || modelPage.Tasks[2].ReasonCode != "" {
-		t.Fatalf("model readiness crossed project scope or differed between tasks: %+v", modelPage.Tasks)
-	}
-	assignment := f.claim(200, "Runner-Blue", node, "admin-task-search")
-	f.finish(200, "Runner-Blue", node, assignment, "failed", "")
-	match := read("q=RUNNER-BLUE&status=failed")
-	wantAdminTaskIDs(t, match.Tasks, assignment.TaskID)
-	if attempt := match.Tasks[0].Attempt; attempt == nil || attempt.ID != assignment.AttemptID || attempt.LeaseVersion != assignment.LeaseVersion {
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "beta", ProjectID: "qa"})
+	attemptID := seedStatisticsAttempt(t, db, "task-review", 1, at, routeNone)
+	match := read("q=STATISTICS-NODE&status=failed")
+	wantAdminTaskIDs(t, match.Tasks, "task-review")
+	if attempt := match.Tasks[0].Attempt; attempt == nil || attempt.ID != attemptID || attempt.LeaseVersion != 1 {
 		t.Fatalf("attempt projection is incomplete: %+v", attempt)
 	}
-	f.want(200, "PUT", "/admin/projects/beta/models/assist", testAdmin, "", model)
-	if got := read("q=TASK-MODEL-1").Tasks; len(got) != 1 || got[0].ReasonCode != "" {
-		t.Fatalf("model readiness persisted across requests: %+v", got)
+}
+
+func TestPostgresAdminWorkflowScope(t *testing.T) {
+	f := postgresFixture(t)
+	db := adminTaskFixtureDB(t, f)
+	policy := basicPolicy()
+	policy.ModelRequestBudget = 12
+	scopes := []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "beta", ProjectID: "qa"}}
+	for _, scope := range scopes {
+		f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
+		seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	}
+	for _, snapshot := range []CompanyAgentSnapshot{
+		consumerFixtureSnapshot("workflow-parent", "work", 3),
+		consumerFixtureSnapshot("document-summary", "work", 1),
+		consumerFixtureSnapshot("handoff-draft", "work", 1),
+	} {
+		f.addConsumerAgent(snapshot)
+		for _, scope := range scopes {
+			seedConsumerAgent(t, db, scope, snapshot.AgentID)
+		}
+	}
+	runs := make(map[string]workflowRun)
+	for _, scope := range scopes {
+		key := f.key(scope.WorkspaceID, scope.ProjectID).Token
+		runs[scope.WorkspaceID] = unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", key, "alice", ea7StartBody("report-run")))
+	}
+	const path = "/admin/workflow-runs"
+	const filter = "?workspace_id=alpha&project_id=qa"
+	admin := f.workspaceAdmin("alpha")
+	for _, suffix := range []string{"", filter} {
+		page := unpack[struct{ Runs []workflowRun }](t, f.want(200, "GET", path+suffix, admin, "", nil))
+		if len(page.Runs) != 1 || page.Runs[0].ID != runs["alpha"].ID ||
+			page.Runs[0].Scope != (Scope{WorkspaceID: "alpha", ProjectID: "qa"}) {
+			t.Fatalf("workflow list crossed its Workspace/Project scope: %+v", page.Runs)
+		}
+	}
+	detail := unpack[workflowRun](t, f.want(200, "GET", path+"/"+runs["alpha"].ID+filter, admin, "", nil))
+	if detail.Scope != scopes[0] {
+		t.Fatalf("workflow detail returned the wrong scope: %+v", detail.Scope)
+	}
+	checkFault(t, f.want(404, "GET", path+"/"+runs["beta"].ID, admin, "", nil), "not_found")
+	checkFault(t, f.want(400, "GET", path+"?project_id=qa", admin, "", nil), "invalid_request")
+	checkFault(t, f.want(403, "GET", path+filter, testAdminPrefix+workbenchAudit+"|alpha", "", nil), "forbidden")
 }
