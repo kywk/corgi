@@ -19,7 +19,9 @@ import (
 	"github.com/whippet/corgi/internal/testdb"
 )
 
+const ga10Workspace = "reports"
 const ga10Project = "sample-project"
+const ga10ProjectPath = "/v1/admin/workspaces/" + ga10Workspace + "/projects/" + ga10Project
 const ga10Subscription = "/v1/admin/event-subscriptions/ga10-receiver"
 
 func governanceTestConfig(t *testing.T) gateway.Config {
@@ -100,13 +102,15 @@ type consumerEventKey struct {
 
 func issueConsumerEventKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
 	t.Helper()
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects",
-		map[string]any{"id": ga10Project, "name": "事件驗收專案", "limits": map[string]any{"workspace_ids": []string{"reports"}}}, 201, nil)
-	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/projects/"+ga10Project+"/workspaces/reports",
-		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces",
+		map[string]any{"id": ga10Workspace, "name": "Reports"}, 201, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces/"+ga10Workspace+"/projects",
+		map[string]any{"id": ga10Project, "name": "事件驗收專案"}, 201, nil)
 	var issued consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects/"+ga10Project+"/keys",
-		map[string]any{"name": "fixture-key", "workspace_ids": []string{"reports"}}, 201, &issued)
+	ga10API(t, ctx, base, http.MethodPost, ga10ProjectPath+"/keys", map[string]any{
+		"name": "fixture-key", "environment": "non_prod", "owner_actor_id": "ga10-operator",
+		"owning_team": "qa", "description": "Event delivery fixture",
+	}, 201, &issued)
 	return issued
 }
 
@@ -158,16 +162,24 @@ func TestGA10EventOutlet(t *testing.T) {
 	}))
 	defer server.Close()
 
-	var subscription struct{ Secret string }
+	var subscription struct {
+		Secret      string
+		WorkspaceID string `json:"workspace_id"`
+		ProjectID   string `json:"project_id"`
+	}
 	ga10API(t, ctx, primary, http.MethodPut, ga10Subscription, map[string]any{
-		"url": server.URL + "/events", "project_id": ga10Project, "event_types": []string{"key.revoked"}, "enabled": true,
+		"url": server.URL + "/events", "workspace_id": ga10Workspace, "project_id": ga10Project,
+		"event_types": []string{"key.revoked"}, "enabled": true,
 	}, 200, &subscription)
+	if subscription.WorkspaceID != ga10Workspace || subscription.ProjectID != ga10Project {
+		t.Fatal("subscription response lost the selected scope")
+	}
 	handler, err := receiver.Handler(state, [][]byte{[]byte(subscription.Secret)})
 	if err != nil {
 		t.Fatal("start signing example failed")
 	}
 	verified.Store(&receiverHandler{handler})
-	ga10API(t, ctx, primary, http.MethodDelete, "/v1/admin/projects/"+ga10Project+"/keys/"+keyID, nil, 204, nil)
+	ga10API(t, ctx, primary, http.MethodDelete, ga10ProjectPath+"/keys/"+keyID, nil, 204, nil)
 
 	first := waitConsumerEventDelivery(t, ctx, peer, ga10Subscription, 1)
 	if first.EventID == "" || calls.Load() != 1 {

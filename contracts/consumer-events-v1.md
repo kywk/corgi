@@ -50,12 +50,14 @@ Gateway 以 JSON POST 投遞事件，`Content-Type` 為 `application/json`。時
 
 | 方法與後綴 | 請求 | 成功回應 |
 | --- | --- | --- |
-| PUT `/event-subscriptions/{id}` | `url`、`event_types`、選用 `project_id`、`enabled` | 200 EventSubscription。首次建立時另附一次性 `secret` |
+| PUT `/event-subscriptions/{id}` | `url`、`event_types`、`enabled`、選用 `workspace_id` 與 `project_id` | 200 EventSubscription。首次建立時另附一次性 `secret` |
 | POST `/event-subscriptions/{id}/rotate-secret` | | 200，含一次性 `secret` |
 | GET `/event-subscriptions/{id}/deliveries` | | 200 `{deliveries:[EventDelivery]}` |
 | POST `/event-deliveries/{id}/redeliver` | | 202 EventDelivery，重新排入投遞 |
 
-EventSubscription 包含 `id`、`url`、`event_types`、`project_id`、`enabled`。`project_id` 省略或為 `null` 表示訂閱未限制為單一 Project，仍須符合有效授權範圍。訂閱網址必須使用 HTTPS。隔離測試可依 Gateway 設定開放 HTTP loopback。
+EventSubscription 包含 `id`、`url`、`event_types`、`workspace_id`、`project_id`、`enabled`。範圍欄位未指定時，請求可省略或填入 `null`，回應使用 `null`。指定 `project_id` 時須同時提供 `workspace_id`。只指定 Workspace 時，匹配該 Workspace 本身及其下所有 Project 的事件。兩個欄位都未指定時使用全域範圍。管理訂閱與投遞需要所選範圍的有效授權。
+
+訂閱網址必須使用 HTTPS。隔離測試可依 Gateway 設定開放 HTTP loopback。
 
 EventDelivery 包含 `id`、`event_id`、`status`、`attempts`、`last_status`、`next_attempt_at`。`status` 為 `pending`、`delivered` 或 `dead`。`last_status` 為上次 HTTP 狀態，尚未收到回應時為 `null`。`next_attempt_at` 只對待投遞紀錄有值。
 

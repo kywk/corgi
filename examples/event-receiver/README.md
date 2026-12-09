@@ -17,7 +17,9 @@ go test ./examples/event-receiver/...
 
 ## 試跑閒置處理與到期提醒
 
-先以 Flyway 建立資料庫 schema，再以 [訂閱範例](key-lifecycle-subscription.json) 建立要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的訂閱。用已設定 `GATEWAY_DATABASE_URL` 的環境執行唯讀報表。回應中的 `action` 是預計產生的事件，`days_before_expiry` 只在到期提醒列中出現。
+先以 Flyway 建立資料庫 schema，再將 [訂閱範例](key-lifecycle-subscription.json) 送到 `PUT /v1/admin/event-subscriptions/key-lifecycle`。`workspace_id` 與 `project_id` 一起指定要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的 Project。若要訂閱整個 Workspace，提供 `workspace_id` 並省略 `project_id`。
+
+用已設定 `GATEWAY_DATABASE_URL` 的環境執行唯讀報表。回應中的 `action` 是預計產生的事件，`days_before_expiry` 只在到期提醒列中出現。
 
 ```sh
 go run ./cmd/consumer-key-idle-report

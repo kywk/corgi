@@ -1,6 +1,7 @@
 {
   "url": "https://receiver.example.invalid/events",
   "event_types": ["key.idle", "key.expiring", "key.suspended"],
+  "workspace_id": "reports",
   "project_id": "sample-project",
   "enabled": true
 }

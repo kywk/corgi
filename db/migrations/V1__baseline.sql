@@ -1676,7 +1676,8 @@ BEGIN
     INSERT INTO gateway_event_deliveries (subscription_id, event_id, next_attempt_at, queued_at)
     SELECT id, event_id, p_occurred_at, p_occurred_at FROM gateway_event_subscriptions
     WHERE enabled AND p_type = ANY(event_types)
-        AND (workspace_id IS NULL OR (workspace_id = p_workspace AND project_id = p_project));
+        AND (workspace_id IS NULL OR workspace_id = p_workspace)
+        AND (project_id IS NULL OR project_id = p_project);
 END;
 $$;
 
@@ -2768,8 +2769,8 @@ CREATE TABLE gateway_audit_checkpoints (
     delivered_id bigint,
     delivery_cursor text,
     expired_at timestamp with time zone,
-    workbench_selection jsonb,
-    CONSTRAINT gateway_audit_checkpoints_check CHECK (((project_id <> ''::text) OR (workspace_id = ''::text))),
+    through_id bigint,
+    CONSTRAINT gateway_audit_checkpoints_scope CHECK (project_id = '' OR workspace_id <> ''),
     CONSTRAINT gateway_audit_checkpoints_check1 CHECK (((delivered_id IS NULL) = (delivery_cursor IS NULL))),
     CONSTRAINT gateway_audit_checkpoints_check2 CHECK (((delivered_id IS NULL) OR (delivered_id > acknowledged_id)))
 );
@@ -2796,7 +2797,8 @@ CREATE TABLE gateway_event_outbox (
     event_type text NOT NULL,
     workspace_id text NOT NULL,
     project_id text NOT NULL,
-    body bytea NOT NULL
+    body bytea NOT NULL,
+    CONSTRAINT gateway_event_outbox_workspace CHECK (workspace_id <> '')
 );
 
 CREATE TABLE gateway_event_subscription_secrets (
@@ -2812,7 +2814,7 @@ CREATE TABLE gateway_event_subscriptions (
     workspace_id text,
     project_id text,
     enabled boolean NOT NULL,
-    CONSTRAINT gateway_event_subscriptions_scope_pair CHECK (((workspace_id IS NULL) = (project_id IS NULL)))
+    CONSTRAINT gateway_event_subscriptions_scope CHECK (project_id IS NULL OR workspace_id IS NOT NULL)
 );
 
 ALTER TABLE ONLY gateway_audit_checkpoints

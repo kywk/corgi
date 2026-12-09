@@ -1,10 +1,6 @@
 package gateway
 
-import (
-	"encoding/json"
-	"fmt"
-	"log"
-)
+import "log"
 
 func (g *Gateway) enterpriseDiagnosticsRoutes() {
 	g.route("GET /v1/admin/tasks/{id}/diagnostics", workbenchSettingsRead, "", getTaskDiagnostics)
@@ -17,11 +13,7 @@ func (g *Gateway) enterpriseDiagnosticsRoutes() {
 }
 
 func getTaskDiagnostics(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id", "cursor", "limit")
-	if err != nil {
-		return reply{}, err
-	}
-	scope, err := op.operationsReadScope(q, workbenchSettingsRead)
+	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "cursor", "limit")
 	if err != nil {
 		return reply{}, err
 	}
@@ -33,18 +25,11 @@ func getTaskDiagnostics(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	id := op.request.PathValue("id")
-	if !validID(id) {
-		return reply{}, errNotFound
-	}
-	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
-	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1
-		AND ($2='' OR t.project_id=$2) AND ($3='' OR t.workspace_id=$3) AND (`+access+`)`, args...))
+	t, err := op.readAdminTask(q)
 	if err != nil {
 		return reply{}, err
 	}
-	if op.authorize(workbenchProjectWrite, Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) != nil {
+	if !op.can(workbenchProjectWrite, Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) {
 		t.UserID = ""
 	}
 	diagnostic, err := op.taskDiagnostics(t, position, limit)
@@ -57,7 +42,6 @@ func listEnterpriseAudit(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	var selection *workbenchAuditSelection
 	scope, err := op.reportScope(q, workbenchAuditRead)
 	if err != nil {
 		return reply{}, err
@@ -87,17 +71,7 @@ func listEnterpriseAudit(op *operation) (reply, error) {
 		at, id = cursor.at, cursor.id
 	}
 	args := []any{filterJSON, scope.ProjectID, scope.WorkspaceID, keyword, at, id, limit + 1}
-	var access string
-	if selection != nil {
-		encoded, err := json.Marshal(selection)
-		if err != nil {
-			return reply{}, err
-		}
-		args = append(args, string(encoded))
-		access = workbenchAuditPredicate(fmt.Sprintf("$%d::jsonb", len(args)))
-	} else {
-		access = op.scopeFilter(op.gate, &args, "e.workspace_id", "e.project_id")
-	}
+	access := op.reportRowFilter(workbenchAuditRead, &args, "e.workspace_id", "e.project_id")
 	page, err := op.readAuditEventPage(args, access, limit)
 	return respond(200, page), err
 }
@@ -107,63 +81,41 @@ func createAuditExport(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	var body struct {
-		Scope          *Scope       `json:"scope"`
-		WorkbenchScope *Scope       `json:"workbench_scope"`
-		Query          eventFilters `json:"query"`
-		Snapshot       bool         `json:"snapshot"`
+		Scope    *Scope       `json:"scope"`
+		Query    eventFilters `json:"query"`
+		Snapshot bool         `json:"snapshot"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if (body.Scope == nil) == (body.WorkbenchScope == nil) || body.Scope != nil && !body.Scope.valid() ||
-		body.WorkbenchScope != nil && !body.WorkbenchScope.valid() {
-		return reply{}, invalid("Provide one valid scope for audit export")
+	if body.Scope == nil || !body.Scope.valid() {
+		return reply{}, invalid("Provide a valid scope for audit export")
 	}
-	var selection *workbenchAuditSelection
-	var eventScope Scope
-	actor := op.actor.Actor
-	if body.WorkbenchScope != nil {
-		decision, err := op.decide(PermissionAuditExport, *body.WorkbenchScope)
-		if err != nil {
-			return reply{}, err
-		}
-		selected, err := op.workbenchAuditSelection(decision.Scope)
-		if err != nil {
-			return reply{}, err
-		}
-		selection = &selected
-		eventScope.WorkspaceID = decision.Scope.WorkspaceID
-		if len(decision.AssignmentIDs) != 0 {
-			actor.Role = workbenchAudit
-			if op.hasAction(workbenchAssign) {
-				actor.Role = workbenchSuperadmin
-			}
-		}
-	} else {
-		if err := op.authorize(gateSession, *body.Scope); err != nil {
-			return reply{}, err
-		}
-		eventScope = *body.Scope
-		for _, grant := range op.assignmentsWithRole() {
-			if grant.Scope.covers(eventScope) {
-				actor.Role = grant.Role
-				break
-			}
-		}
+	scope := *body.Scope
+	if err := op.authorizeAuditExport(scope); err != nil {
+		return reply{}, err
 	}
 	if err := body.Query.validate(); err != nil {
 		return reply{}, err
 	}
-	c, err := op.createAuditCheckpoint(body.Scope, selection, body.Query, body.Snapshot)
+	c, err := op.createAuditCheckpoint(scope, body.Query, body.Snapshot)
 	if err != nil {
 		return reply{}, err
 	}
+	actor := op.actor.Actor
 	_, err = op.exec(`INSERT INTO gateway_audit
 		(at,action,outcome,project_id,workspace_id,user_id,task_id,attempt_id,node_id,tool_id,policy_version,
 		 actor_kind,actor_id,actor_role,batch_id,window_start_at,cutoff_at)
 		VALUES ($1,'audit.export','ok',$2,$3,'','','','','',0,$4,$5,$6,$7,$8,$9)`,
-		op.now, eventScope.ProjectID, eventScope.WorkspaceID, actor.Kind, actor.ID, actor.Role, c.ID, body.Query.From, body.Query.Before)
+		op.now, scope.ProjectID, scope.WorkspaceID, actor.Kind, actor.ID, actor.Role, c.ID, body.Query.From, body.Query.Before)
 	return respond(201, c), err
+}
+
+func (op *operation) authorizeAuditExport(scope Scope) error {
+	if err := op.authorizeWholeScope(workbenchAuditRead, scope); err != nil {
+		return err
+	}
+	return op.authorizeWholeScope(PermissionAuditExport, scope)
 }
 
 func (op *operation) authorizedCheckpoint() (auditCheckpoint, error) {
@@ -175,11 +127,7 @@ func (op *operation) authorizedCheckpoint() (auditCheckpoint, error) {
 	if err != nil {
 		return auditCheckpoint{}, err
 	}
-	if checkpoint.WorkbenchScope != nil {
-		_, err := op.decide(PermissionAuditExport, *checkpoint.WorkbenchScope)
-		return checkpoint, err
-	}
-	return checkpoint, op.authorize(gateSession, *checkpoint.Scope)
+	return checkpoint, op.authorizeAuditExport(checkpoint.Scope)
 }
 
 func getAuditExport(op *operation) (reply, error) {
@@ -233,6 +181,9 @@ func purgeEnterpriseRetention(op *operation) (reply, error) {
 	}
 	if body.Scope == nil || !body.Scope.valid() {
 		return reply{}, invalid("A valid retention scope is required")
+	}
+	if err := op.requireExistingScope(*body.Scope); err != nil {
+		return reply{}, err
 	}
 	classes, err := body.retentionCutoffs.classes(op.now)
 	if err != nil {
