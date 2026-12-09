@@ -1,5 +1,5 @@
 import { json } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import type { AgentResourceRef, ManualAgentSkill } from './agent-resource-config';
 import type { AgentResourceManifestMetadata } from './agent-resource-metadata';
 import type { PolicySnapshot } from './agent-resource-policy/api';
@@ -61,14 +61,14 @@ interface ProviderGrant {
 }
 
 const part = encodeURIComponent;
-const providerPath = (id: string) => `/workbench/providers/${part(id)}`;
-const workspacePath = (id: string) => `/workbench/workspaces/${part(id)}`;
+const providerPath = (id: string) => `/providers/${part(id)}`;
+const workspacePath = (id: string) => `/workspaces/${part(id)}`;
 const grantPath = (id: string) => `${workspacePath(id)}/provider-grants`;
 
 export function providerAPI(request: AdminRequest) {
   return {
     list: async (signal: AbortSignal) =>
-      (await request<{ providers: Provider[] }>('/workbench/providers', { signal })).providers,
+      (await request<{ providers: Provider[] }>('/providers', { signal })).providers,
     save: (id: string, body: ProviderSettings) => request<Provider>(providerPath(id), json('PUT', body)),
     issueCredential: (id: string) => request<IssuedCredential>(`${providerPath(id)}/credentials`, json('POST', { credential_type: 'bearer' })),
     rotateCredential: (id: string, credentialId: string, overlap_seconds: number) =>
@@ -107,8 +107,8 @@ interface PermissionDecision {
   reason_code: string;
 }
 
-const rolesPath = '/workbench/role-assignments';
-const actorPath = (id: string) => `/workbench/actors/${part(id)}`;
+const rolesPath = '/role-assignments';
+const actorPath = (id: string) => `/actors/${part(id)}`;
 
 export function identityAPI(request: AdminRequest) {
   return {
@@ -123,8 +123,8 @@ export function identityAPI(request: AdminRequest) {
     effective: (action: string, scope: WorkbenchScope) => {
       const query = new URLSearchParams({ action });
       if (scope.workspace_id) query.set('workspace_id', scope.workspace_id);
-      if (scope.project_id) query.set('project_id', scope.project_id);
-      return request<PermissionDecision>(`/workbench/effective-permissions?${query}`);
+      if (scope.workspace_id && scope.project_id) query.set('project_id', scope.project_id);
+      return request<PermissionDecision>(`/effective-permissions?${query}`);
     },
   };
 }
@@ -190,8 +190,7 @@ export function publicationAPI(request: AdminRequest) {
 export interface AuditCheckpoint {
   checkpoint_id: string;
   cursor: string;
-  scope?: WorkbenchScope;
-  workbench_scope?: WorkbenchScope;
+  scope?: AdminScope;
 }
 
 interface AuditDelivery {
@@ -213,8 +212,13 @@ export type AuditExportFilters = Partial<{
 export function auditExportAPI(request: AdminRequest) {
   const path = '/audit/exports';
   return {
-    create: (scope: WorkbenchScope, query: AuditExportFilters, canonical: boolean) => request<AuditCheckpoint>(
-      path, json('POST', { [canonical ? 'workbench_scope' : 'scope']: scope, query })),
+    create: (scope: WorkbenchScope, query: AuditExportFilters) => request<AuditCheckpoint>(
+      path, json('POST', {
+        scope: scope.workspace_id
+          ? { workspace_id: scope.workspace_id, ...(scope.project_id ? { project_id: scope.project_id } : {}) }
+          : {},
+        query,
+      })),
     read: (id: string, signal: AbortSignal) => request<AuditDelivery>(`${path}/${part(id)}?limit=50`, { signal }),
     acknowledge: (id: string, cursor: string) =>
       request<AuditCheckpoint>(`${path}/${part(id)}/ack`, json('POST', { cursor })),

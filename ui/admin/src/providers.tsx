@@ -1,14 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { AdminForm, DateTime, field, identifier, Panel, ReadFeedback, TextField, useAdminAction, useAdminRead } from './components';
 import { ConnectionSummary, ProviderCredentials } from './outbound-sessions-view';
+import { scopedHref } from './routes';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { DetailHeader } from './workbench-shell';
 import { providerAPI } from './workbench-api';
 import type { Provider, ProviderConnectionMode, ProviderKind } from './workbench-api';
-import { workbenchHref } from './workbench-auth';
-import type { WorkbenchScope } from './workbench-auth';
 
 const kinds: Record<ProviderKind, string> = { openai_compatible: 'OpenAI 相容 API', mcp_manager: 'MCP AI Manager' };
 const syncLabels: Record<string, string> = { pending: '待同步', succeeded: '同步成功', failed: '同步失敗' };
@@ -16,16 +15,15 @@ const syncLabels: Record<string, string> = { pending: '待同步', succeeded: '�
 type ProviderAPI = ReturnType<typeof providerAPI>;
 
 export function ProvidersPage({ request, scope, id, detail, creating, canReadCatalog, canConfigure, canGrant }: {
-  request: AdminRequest; scope: WorkbenchScope; id: string; detail?: string; creating: boolean; canConfigure: boolean; canGrant: boolean;
-  canReadCatalog: boolean;
+  request: AdminRequest; scope: AdminScope; id: string; detail?: string; creating: boolean; canReadCatalog: boolean; canConfigure: boolean; canGrant: boolean;
 }) {
   const api = useMemo(() => providerAPI(request), [request]);
   const providers = useAdminRead(api.list, undefined, canReadCatalog);
   const workspace = scope.workspace_id;
   const readGrants = useCallback((signal: AbortSignal) => api.grants(workspace!, signal), [api, workspace]);
   const grants = useAdminRead(readGrants, undefined, Boolean(workspace && canGrant));
-  const list = workbenchHref('providers', scope);
-  const href = (id: string, view?: string) => workbenchHref('providers', scope, id, view);
+  const list = scopedHref('providers', scope);
+  const href = (id: string, view?: string) => scopedHref('providers', scope, id, view);
   const selected = providers.data?.find(provider => provider.id === id);
   const createQuery = list.includes('?') ? '&create=1' : '?create=1';
   return <>

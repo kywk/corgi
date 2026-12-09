@@ -19,7 +19,7 @@ interface WorkspacePreflight {
   };
 }
 
-const preflightPath = '/workbench/rudy/workspaces/preflights';
+const preflightPath = '/rudy/workspaces/preflights';
 
 export function RudyWorkspace({ request, visible }: { request: AdminRequest; visible: readonly { id: string }[] }) {
   const { query } = useRoute();
@@ -83,7 +83,7 @@ export function RudyWorkspace({ request, visible }: { request: AdminRequest; vis
           <Button type="submit" variant="primary" disabled={action.busy}>確認建立 Workspace</Button>
         </form> : null}
         {receipt.applied_at ? <div>
-          <a href={adminHref('workbench', { query: { workbench_workspace_id: receipt.workspace_id } })} onClick={event => {
+          <a href={adminHref('projects', { query: { workspace_id: receipt.workspace_id } })} onClick={event => {
             if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || visible.some(item => item.id === receipt.workspace_id)) return;
             event.preventDefault();
             window.history.replaceState(window.history.state, '', event.currentTarget.href);

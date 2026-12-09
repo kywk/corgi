@@ -1,12 +1,10 @@
 import type { AgentTaskStatus } from '@agent-gateway/ui';
 import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
-import type { WorkbenchSession } from './workbench-auth';
+import type { WorkbenchAssignment, WorkbenchWorkspace } from './workbench-auth';
 import type { AttemptTrace, WorkerPool } from './outbound-sessions';
-import type { ProviderModelRef } from './workbench-api';
 import type { GovernanceSettings } from './governance-settings';
 
 export interface Policy {
-  workspace_ids: string[];
   capabilities: string[];
   tools: string[];
   resource_pools: string[];
@@ -18,6 +16,7 @@ export interface Policy {
 export type ProjectStatus = 'active' | 'suspended' | 'archived';
 
 export interface Project {
+  workspace_id: string;
   id: string;
   name: string;
   background: string;
@@ -29,24 +28,26 @@ export interface Project {
   status?: ProjectStatus;
   status_reason?: string | null;
   status_changed_at?: string | null;
+  created_at?: string;
 }
+
+export type WorkspaceStatus = 'active' | 'archived';
 
 export interface Workspace {
   id: string;
-  project_id: string;
   name: string;
-  enabled: boolean;
+  status: WorkspaceStatus;
+  created_at: string;
 }
 
 export interface KeyEntry {
+  workspace_id: string;
   id: string;
   lineage_id?: string;
   supersedes_key_id?: string | null;
   revoke_after?: string | null;
   project_id: string;
   name: string;
-  role: 'project' | 'project_admin';
-  workspace_ids: string[];
   created_at: string;
   expires_at: string | null;
   revoked_at: string | null;
@@ -64,18 +65,11 @@ export interface KeyEntry {
 }
 export type KeyEnvironment = 'prod' | 'non_prod';
 export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };
-export type KeyIssue = Pick<KeyEntry, 'name' | 'role' | 'workspace_ids'> & KeyMetadataEdit & { environment: KeyEnvironment };
-export type AdminRole = 'platform_admin' | 'project_admin' | 'operator' | 'auditor';
-export type LoginRole = Extract<AdminRole, 'platform_admin' | 'project_admin'>;
+export type KeyIssue = Pick<KeyEntry, 'name'> & KeyMetadataEdit & { environment: KeyEnvironment };
 
 export interface AdminScope {
-  project_id?: string;
   workspace_id?: string;
-}
-
-export interface ReportScope extends AdminScope {
-  workbench_workspace_id?: string;
-  workbench_project_id?: string;
+  project_id?: string;
 }
 
 export interface AdminActor {
@@ -84,32 +78,11 @@ export interface AdminActor {
   role?: string;
 }
 
-export interface AdminGrant {
-  role: AdminRole;
-  scope: AdminScope;
-  permissions?: string[];
-}
-
 export interface AdminSession {
-  role: AdminRole;
-  actor?: AdminActor;
-  grants?: AdminGrant[];
-  workbench?: WorkbenchSession;
+  actor: AdminActor;
+  assignments: WorkbenchAssignment[];
+  workspaces: WorkbenchWorkspace[];
 }
-
-export interface Model {
-  id: string;
-  project_id: string;
-  name: string;
-  endpoint: string;
-  model: string;
-  enabled: boolean;
-  credential_configured: boolean;
-  version: number;
-  provider_model?: ProviderModelRef;
-}
-export type ModelSettings = Pick<Model, 'name' | 'enabled'> &
-  (Pick<Model, 'endpoint' | 'model'> & { credential?: string } | { provider_model: ProviderModelRef });
 
 export type AgentModelRoute = 'none' | 'gateway' | 'node_direct' | 'external';
 
@@ -168,6 +141,11 @@ export interface WorkspaceAgentAssignment extends WorkspaceAssignmentSettings {
   revision?: number;
 }
 
+export interface NodeProjectScope {
+  workspace_id: string;
+  project_id: string;
+}
+
 export interface GatewayNode {
   node_id: string;
   name: string;
@@ -180,16 +158,15 @@ export interface GatewayNode {
   available_slots: number;
   last_heartbeat_at: string | null;
   capacity: number;
-  project_ids: string[];
+  projects: NodeProjectScope[];
   enabled: boolean;
-  // node-sessions-v1：舊 Gateway 不回傳以下欄位
   connection_state?: string | null;
   transport?: string | null;
   last_seen_at?: string | null;
   session_epoch?: number | null;
   worker_pools?: WorkerPool[] | null;
 }
-export type NodeSettings = Pick<GatewayNode, 'name' | 'kind' | 'mode' | 'pool_id' | 'capacity' | 'project_ids'>;
+export type NodeSettings = Pick<GatewayNode, 'name' | 'kind' | 'mode' | 'pool_id' | 'capacity' | 'projects'>;
 
 export interface ResourcePool {
   pool_id: string;
@@ -213,7 +190,6 @@ export interface GatewayTask {
   updated_at: string;
   reason_code?: string;
   attempt?: { attempt_id: string; node_id: string; lease_version: number; expires_at: string } & AttemptTrace;
-  workbench_scope?: AdminScope | null;
   target?: { type: 'agent' | 'group'; id: string } | null;
   effective_agent_id?: string | null;
   execution_summary?: {
@@ -230,8 +206,8 @@ export interface GatewayTask {
 }
 
 export interface TaskPageQuery {
-  project: string;
   workspace?: string;
+  project?: string;
   status: GatewayTask['status'] | '';
   query: string;
   reason?: string;
@@ -241,8 +217,6 @@ export interface TaskPageQuery {
   view?: 'statistics';
   cursor?: string;
   limit: number;
-  workbenchWorkspace?: string;
-  workbenchProject?: string;
   targetType?: string;
   targetId?: string;
   effectiveAgentId?: string;
@@ -319,12 +293,11 @@ export function describeAdminError(error: unknown): string {
 }
 
 const pathPart = encodeURIComponent;
-const projectPath = (id: string) => `/projects/${pathPart(id)}`;
-const workspacePath = (project: string, workspace: string) => `${projectPath(project)}/workspaces/${pathPart(workspace)}`;
-const assignmentPath = (project: string, workspace: string, agent: string) => `${workspacePath(project, workspace)}/agents/${pathPart(agent)}`;
+const workspacePath = (id: string) => `/workspaces/${pathPart(id)}`;
+const projectPath = (workspace: string, project: string) => `${workspacePath(workspace)}/projects/${pathPart(project)}`;
+const assignmentPath = (workspace: string, project: string, agent: string) => `${projectPath(workspace, project)}/agents/${pathPart(agent)}`;
 const companyAgentPath = (id: string) => `/company-agents/${pathPart(id)}`;
 export const json = (method: string, body: unknown, headers?: HeadersInit) => ({ method, body: JSON.stringify(body), headers });
-const createOnlyHeaders = { 'If-None-Match': '*' };
 
 // The catalog uses JSON integers with an int64 range. Keep both quantities exact in the editor.
 export function agentConfigJSON(method: string, body: unknown) {
@@ -370,10 +343,8 @@ export interface EventDelivery {
 
 export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: () => void) {
   let sessionGeneration = 0;
-  let projectAdminKey: string | undefined;
 
   function clearSession() {
-    projectAdminKey = undefined;
     sessionGeneration += 1;
   }
 
@@ -381,7 +352,6 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
     const generation = sessionGeneration;
     const headers = new Headers(options.headers);
     if (options.body !== undefined && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-    if (projectAdminKey && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${projectAdminKey}`);
     const response = await fetch(`./v1/admin${path}`, {
       ...options,
       credentials: 'same-origin',
@@ -409,20 +379,11 @@ export function createAdminClient(onUnauthorized: () => void, onAccessDenied?: (
     ...adminResources(request),
     clearSession,
     session: (signal: AbortSignal) => request<AdminSession>('/session', { signal }),
-    async login(token: string, role: LoginRole) {
-      const options = role === 'project_admin' ? { headers: { Authorization: `Bearer ${token}` } }
-        : json('POST', { admin_token: token });
-      const session = await request<AdminSession>('/session', options);
-      if (session.role !== role) throw new AdminError(403, 'forbidden');
-      projectAdminKey = role === 'project_admin' ? token : undefined;
+    async login(token: string, reason?: string) {
+      const body = reason ? { admin_token: token, reason } : { admin_token: token };
+      const session = await request<AdminSession>('/session', json('POST', body));
       sessionGeneration += 1;
-      // The bootstrap POST sets the cookie. PW03 exposes the current projection on GET.
-      try {
-        return role === 'project_admin' ? session : await request<AdminSession>('/session');
-      } catch (error) {
-        clearSession();
-        throw error;
-      }
+      return session;
     },
     async logout() {
       try {
@@ -448,17 +409,22 @@ export function adminResources(request: AdminRequest) {
     redeliverEvent: (id: string) =>
       request<EventDelivery>(`/event-deliveries/${pathPart(id)}/redeliver`, { method: 'POST' }),
     request,
-    projects: async (signal: AbortSignal) => (await request<{ projects: Project[] }>('/projects', { signal })).projects,
-    project: (id: string, signal: AbortSignal) => request<Project>(projectPath(id), { signal }),
-    createProject: (body: Pick<Project, 'id' | 'name' | 'background'>) => request<Project>('/projects', json('POST', body)),
-    updateProject: (id: string, body: Pick<Project, 'name' | 'background'>) => request<Project>(projectPath(id), json('PATCH', body)),
-    setProjectStatus: (id: string, status: ProjectStatus, reason: string) =>
-      request<Project>(`${projectPath(id)}/status`, json('PUT', { status, reason })),
-    workspaces: async (id: string, signal: AbortSignal) =>
-      (await request<{ workspaces: Workspace[] }>(`${projectPath(id)}/workspaces`, { signal })).workspaces,
-    saveWorkspace: (project: string, workspace: string, body: Pick<Workspace, 'name' | 'enabled'>, createOnly = false) =>
-      request<Workspace>(workspacePath(project, workspace),
-        json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
+    workspaces: async (signal: AbortSignal) =>
+      (await request<{ workspaces: Workspace[] }>('/workspaces', { signal })).workspaces,
+    workspace: (id: string, signal: AbortSignal) => request<Workspace>(workspacePath(id), { signal }),
+    createWorkspace: (body: Pick<Workspace, 'id' | 'name'>) => request<Workspace>('/workspaces', json('POST', body)),
+    updateWorkspace: (id: string, body: Pick<Workspace, 'name'>) => request<Workspace>(workspacePath(id), json('PATCH', body)),
+    setWorkspaceStatus: (id: string, status: WorkspaceStatus, reason: string) =>
+      request<Workspace>(`${workspacePath(id)}/status`, json('PUT', { status, reason })),
+    projects: async (workspace: string, signal: AbortSignal) =>
+      (await request<{ projects: Project[] }>(`${workspacePath(workspace)}/projects`, { signal })).projects,
+    project: (workspace: string, id: string, signal: AbortSignal) => request<Project>(projectPath(workspace, id), { signal }),
+    createProject: (workspace: string, body: Pick<Project, 'id' | 'name' | 'background'>) =>
+      request<Project>(`${workspacePath(workspace)}/projects`, json('POST', body)),
+    updateProject: (workspace: string, id: string, body: Pick<Project, 'name' | 'background'>) =>
+      request<Project>(projectPath(workspace, id), json('PATCH', body)),
+    setProjectStatus: (workspace: string, id: string, status: ProjectStatus, reason: string) =>
+      request<Project>(`${projectPath(workspace, id)}/status`, json('PUT', { status, reason })),
     companyAgents: async (signal: AbortSignal) =>
       (await request<{ agents: CompanyAgent[] }>('/company-agents', { signal }, readAgentConfig)).agents,
     companyAgent: (id: string, signal: AbortSignal) => request<CompanyAgent>(companyAgentPath(id), { signal }, readAgentConfig),
@@ -466,46 +432,41 @@ export function adminResources(request: AdminRequest) {
     updateCompanyAgent: (id: string, body: Partial<CompanyAgentSettings>) =>
       request<CompanyAgent>(companyAgentPath(id), agentConfigJSON('PATCH', body), readAgentConfig),
     deleteCompanyAgent: (id: string) => request<void>(companyAgentPath(id), { method: 'DELETE' }),
-    workspaceAgents: async (project: string, workspace: string, signal: AbortSignal) =>
-      (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${workspacePath(project, workspace)}/agents`, { signal }, readAgentConfig)).assignments,
-    assignCompanyAgent: (project: string, workspace: string, agent: string, allow: boolean, delegation?: AgentResourceDelegation) =>
-      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent),
+    workspaceAgents: async (workspace: string, project: string, signal: AbortSignal) =>
+      (await request<{ assignments: WorkspaceAgentAssignment[] }>(`${projectPath(workspace, project)}/agents`, { signal }, readAgentConfig)).assignments,
+    assignCompanyAgent: (workspace: string, project: string, agent: string, allow: boolean, delegation?: AgentResourceDelegation) =>
+      request<WorkspaceAgentAssignment>(assignmentPath(workspace, project, agent),
         json('PUT', { allow_project_customization: allow, agent_resource_delegation: delegation }), readAgentConfig),
-    customizeCompanyAgent: (project: string, workspace: string, agent: string, body: AgentCustomization) =>
-      request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body), readAgentConfig),
-    revokeCompanyAgent: (project: string, workspace: string, agent: string) =>
-      request<void>(assignmentPath(project, workspace, agent), { method: 'DELETE' }),
-    savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Project['limits'] }) =>
-      request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
-    keys: async (id: string, signal: AbortSignal) =>
-      (await request<{ keys: KeyEntry[] }>(`${projectPath(id)}/keys`, { signal })).keys,
-    issueKey: (id: string, body: KeyIssue) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(id)}/keys`, json('POST', body)),
-    updateKeyMetadata: (project: string, key: string, body: Partial<KeyMetadataEdit> & Pick<KeyEntry, 'rate_limit_rps' | 'max_concurrency'>) =>
-      request<KeyEntry>(`${projectPath(project)}/keys/${pathPart(key)}`, json('PATCH', body)),
-    rotateKey: (project: string, key: string, overlapDays?: number) =>
-      request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`,
-        json('POST', { overlap_days: overlapDays })),
-    revokeKey: (project: string, key: string) =>
-      request<void>(`${projectPath(project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
+    customizeCompanyAgent: (workspace: string, project: string, agent: string, body: AgentCustomization) =>
+      request<WorkspaceAgentAssignment>(assignmentPath(workspace, project, agent), json('PATCH', body), readAgentConfig),
+    revokeCompanyAgent: (workspace: string, project: string, agent: string) =>
+      request<void>(assignmentPath(workspace, project, agent), { method: 'DELETE' }),
+    savePolicy: (workspace: string, project: string, body: { expected_version: number; policy: Policy; limits?: Project['limits'] }) =>
+      request<Project>(`${projectPath(workspace, project)}/policy`, json('PUT', body)),
+    keys: async (workspace: string, project: string, signal: AbortSignal) =>
+      (await request<{ keys: KeyEntry[] }>(`${projectPath(workspace, project)}/keys`, { signal })).keys,
+    issueKey: (workspace: string, project: string, body: KeyIssue) =>
+      request<{ key: KeyEntry; token: string }>(`${projectPath(workspace, project)}/keys`, json('POST', body)),
+    updateKeyMetadata: (workspace: string, project: string, key: string, body: Partial<KeyMetadataEdit> & Pick<KeyEntry, 'rate_limit_rps' | 'max_concurrency'>) =>
+      request<KeyEntry>(`${projectPath(workspace, project)}/keys/${pathPart(key)}`, json('PATCH', body)),
+    rotateKey: (workspace: string, project: string, key: string, overlapDays?: number) =>
+      request<{ key: KeyEntry; token: string }>(`${projectPath(workspace, project)}/keys/${pathPart(key)}/rotate`,
+        overlapDays === undefined ? { method: 'POST' } : json('POST', { overlap_days: overlapDays })),
+    revokeKey: (workspace: string, project: string, key: string) =>
+      request<void>(`${projectPath(workspace, project)}/keys/${pathPart(key)}`, { method: 'DELETE' }),
     governanceSettings: (signal: AbortSignal) => request<GovernanceSettings>('/governance-settings', { signal }),
     saveGovernanceSettings: (body: GovernanceSettings) => request<GovernanceSettings>('/governance-settings', json('PUT', body)),
-    models: async (id: string, signal: AbortSignal) =>
-      (await request<{ models: Model[] }>(`${projectPath(id)}/models`, { signal })).models,
-    saveModel: (project: string, model: string, body: ModelSettings, createOnly = false) =>
-      request<Model>(`${projectPath(project)}/models/${pathPart(model)}`,
-        json('PUT', body, createOnly ? createOnlyHeaders : undefined)),
     nodes: async (signal: AbortSignal) => (await request<{ nodes: GatewayNode[] }>('/nodes', { signal })).nodes,
     createNode: (body: NodeSettings & { id: string }) => request<{ node: GatewayNode; token: string }>('/nodes', json('POST', body)),
     updateNode: (id: string, body: NodeSettings & { enabled: boolean }) => request<GatewayNode>(`/nodes/${pathPart(id)}`, json('PUT', body)),
     resourcePool: (id: string, signal: AbortSignal) => request<ResourcePool>(`/resource-pools/${pathPart(id)}`, { signal }),
     saveResourcePool: (id: string, capacity: ResourcePool['capacity']) =>
       request<ResourcePool>(`/resource-pools/${pathPart(id)}`, json('PUT', { capacity })),
-    tasks: ({ project, workspace, status, query, reason, agentId, from, before, view, cursor, limit,
-      workbenchWorkspace, workbenchProject, targetType, targetId, effectiveAgentId, executionKind }: TaskPageQuery, signal: AbortSignal) => {
+    tasks: ({ workspace, project, status, query, reason, agentId, from, before, view, cursor, limit,
+      targetType, targetId, effectiveAgentId, executionKind }: TaskPageQuery, signal: AbortSignal) => {
       const params = new URLSearchParams({ limit: String(limit) });
-      if (project) params.set('project_id', project);
       if (workspace) params.set('workspace_id', workspace);
+      if (workspace && project) params.set('project_id', project);
       if (status) params.set('status', status);
       if (query) params.set('q', query);
       if (reason) params.set('reason_code', reason);
@@ -514,26 +475,22 @@ export function adminResources(request: AdminRequest) {
       if (before) params.set('before', before);
       if (view) params.set('view', view);
       if (cursor) params.set('cursor', cursor);
-      if (workbenchWorkspace) params.set('workbench_workspace_id', workbenchWorkspace);
-      if (workbenchProject) params.set('workbench_project_id', workbenchProject);
       if (targetType) params.set('target_type', targetType);
       if (targetId) params.set('target_id', targetId);
       if (effectiveAgentId) params.set('effective_agent_id', effectiveAgentId);
       if (executionKind) params.set('execution_kind', executionKind);
       return request<TaskPage>(`/tasks?${params}`, { signal });
     },
-    task: (id: string, signal: AbortSignal, scope?: ReportScope) => {
+    task: (id: string, signal: AbortSignal, scope?: AdminScope) => {
       const params = new URLSearchParams();
-      if (scope?.project_id) params.set('project_id', scope.project_id);
       if (scope?.workspace_id) params.set('workspace_id', scope.workspace_id);
-      if (scope?.workbench_workspace_id) params.set('workbench_workspace_id', scope.workbench_workspace_id);
-      if (scope?.workbench_project_id) params.set('workbench_project_id', scope.workbench_project_id);
+      if (scope?.workspace_id && scope.project_id) params.set('project_id', scope.project_id);
       return request<GatewayTask>(`/tasks/${pathPart(id)}${params.size ? `?${params}` : ''}`, { signal });
     },
-    audit: async (project: string, after: number, limit: number, signal: AbortSignal, workspace?: string) => {
+    audit: async (after: number, limit: number, signal: AbortSignal, scope?: AdminScope) => {
       const params = new URLSearchParams({ after_id: String(after), limit: String(limit) });
-      if (project) params.set('project_id', project);
-      if (workspace) params.set('workspace_id', workspace);
+      if (scope?.workspace_id) params.set('workspace_id', scope.workspace_id);
+      if (scope?.workspace_id && scope.project_id) params.set('project_id', scope.project_id);
       return (await request<{ events: AuditEvent[] }>(`/audit?${params}`, { signal })).events;
     },
   };

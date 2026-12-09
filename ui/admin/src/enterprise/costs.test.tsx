@@ -8,9 +8,9 @@ import { CostPage } from './costs';
 import { gatewayEnterprise } from './scoped-client';
 
 test('成本深連結帶回 Key 譜系與彙總方式', () => {
-  const scope = { project_id: 'sample-project' };
+  const scope = { workspace_id: 'ws-notes', project_id: 'pr-notes' };
   const route: AdminRoute = {
-    page: 'costs', id: '', isEntry: false, notFound: false, scope,
+    page: 'costs', id: '', detail: '', isEntry: false, notFound: false, scope,
     query: new URLSearchParams('key_lineage_id=key-sample-root&group_by=key_lineage'),
   };
   const render = () => renderToStaticMarkup(<CostPage scope={scope} route={route} onAccessLost={() => {}}
@@ -32,7 +32,8 @@ test('成本 API 客戶端傳遞譜系、分組、查詢期間與分頁', async 
   const client = gatewayEnterprise(adminResources(request), request);
   assert.ok(client.costs);
   const filters = {
-    workbench_project_id: 'sample-project',
+    workspace_id: 'ws-notes',
+    project_id: 'pr-notes',
     key_lineage_id: 'key:sample-root',
     group_by: 'key_lineage',
     before: '2026-01-31T00:00:00Z',

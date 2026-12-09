@@ -5,42 +5,42 @@ import { DateTime, Panel, ReadFeedback, useAdminAction, useAdminRead } from './c
 import { useAccessRecovery } from './enterprise/scoped-client';
 import { attestKeyReview, canAttestKeyReview, keyReviewScopes, readKeyReviews, reviewStatuses } from './key-review-api';
 import type { KeyReview, ReviewOutcome, ReviewStatus } from './key-review-api';
-import type { WorkbenchScope } from './workbench-auth';
 import './key-reviews.css';
 
 const outcomes = { keep: '保留', revoke: '撤銷' } as const;
+type AttestableReview = KeyReview & { workspace_id: string };
 
-export function KeyReviewsPage({ request, session, legacy = {}, canonical = {}, onAccessLost }: {
-  request: AdminRequest; session: AdminSession; legacy?: AdminScope; canonical?: WorkbenchScope; onAccessLost: () => void;
+export function KeyReviewsPage({ request, session, scope = {}, onAccessLost, embedded = false }: {
+  request: AdminRequest; session: AdminSession; scope?: AdminScope; onAccessLost: () => void; embedded?: boolean;
 }) {
   const [status, setStatus] = useState<ReviewStatus>('due');
-  const [target, setTarget] = useState<KeyReview>();
+  const [target, setTarget] = useState<AttestableReview>();
   const [message, setMessage] = useState('');
   const statusControl = useRef<HTMLFieldSetElement>(null);
   const statusName = useId();
-  const { project_id: project, workspace_id: workspace } = legacy;
-  const { project_id: canonicalProject, workspace_id: canonicalWorkspace } = canonical;
+  const { workspace_id: workspace, project_id: project } = scope;
   const read = useCallback(async (signal: AbortSignal) => {
-    const scopes = keyReviewScopes(session, { project_id: project, workspace_id: workspace },
-      { project_id: canonicalProject, workspace_id: canonicalWorkspace });
-    const lists = await Promise.all(scopes.map(scope => readKeyReviews(request, scope, status, signal)));
-    const rows = new Map<string, { review: KeyReview; canAttest: boolean }>();
+    const scopes = keyReviewScopes(session, { workspace_id: workspace, project_id: project });
+    const lists = await Promise.all(scopes.map(item => readKeyReviews(request, item, status, signal)));
+    const rows = new Map<string, { review: KeyReview; workspaceId?: string; canAttest: boolean }>();
     lists.forEach((reviews, index) => {
+      const ws = reviews[0]?.workspace_id ?? scopes[index].workspace_id;
       for (const review of reviews) {
-        const scope = { project_id: review.project_id, workspace_id: scopes[index].workspace_id };
-        const canAttest = rows.get(review.id)?.canAttest || canAttestKeyReview(session, scope);
-        rows.set(review.id, { review, canAttest });
+        const reviewWorkspace = review.workspace_id ?? ws;
+        const reviewScope = { workspace_id: reviewWorkspace, project_id: review.project_id };
+        const canAttest = Boolean(reviewWorkspace && (rows.get(review.id)?.canAttest || canAttestKeyReview(session, reviewScope)));
+        rows.set(review.id, { review, workspaceId: reviewWorkspace, canAttest });
       }
     });
     return [...rows.values()].sort((a, b) => Date.parse(a.review.due_at) - Date.parse(b.review.due_at) ||
       a.review.id.localeCompare(b.review.id));
-  }, [request, session, project, workspace, canonicalProject, canonicalWorkspace, status]);
+  }, [request, session, workspace, project, status]);
   const resource = useAdminRead(read);
   const denied = useAccessRecovery(resource.failure, onAccessLost);
   if (denied) return null;
 
   return <div className="key-reviews">
-    <PageHeader title="Key 定期複核" />
+    {!embedded ? <PageHeader title="Key 定期複核" /> : null}
     <Panel title="複核清單" flush>
       <div className="ag-panel-body">
         <fieldset className="admin-options" ref={statusControl}>
@@ -61,8 +61,9 @@ export function KeyReviewsPage({ request, session, legacy = {}, canonical = {}, 
       {resource.data?.length ? <DataTable caption="Key 定期複核清單" className="admin-keys-table">
         <thead><tr><th scope="col">Project／譜系</th><th scope="col">到期與狀態</th>
           <th scope="col">{status === 'done' ? '確認紀錄' : '操作'}</th></tr></thead>
-        <tbody>{resource.data.map(({ review, canAttest }) => <tr key={review.id} role="row">
+        <tbody>{resource.data.map(({ review, workspaceId, canAttest }) => <tr key={review.id} role="row">
           <th scope="row" role="rowheader">{review.project_id}
+            {workspaceId ? <code className="admin-subline">{workspaceId}</code> : null}
             <span className="admin-subline">譜系 <code>{review.lineage_id}</code></span>
           </th>
           <td role="cell">
@@ -79,7 +80,8 @@ export function KeyReviewsPage({ request, session, legacy = {}, canonical = {}, 
               <div><dt>確認者</dt><dd>{review.attested_by}</dd></div>
               <div><dt>確認時間</dt><dd><DateTime value={review.attested_at} utc /></dd></div>
               <div><dt>備註</dt><dd className="key-review-note">{review.note}</dd></div>
-            </dl> : canAttest ? <Button compact aria-label={`確認複核 ${review.lineage_id}`} onClick={() => setTarget(review)}>
+            </dl> : canAttest && workspaceId ? <Button compact aria-label={`確認複核 ${review.lineage_id}`}
+              onClick={() => setTarget({ ...review, workspace_id: workspaceId })}>
               確認複核
             </Button> : <span className="ag-hint">—</span>}
           </td>
@@ -96,7 +98,7 @@ export function KeyReviewsPage({ request, session, legacy = {}, canonical = {}, 
 }
 
 function KeyReviewDialog({ review, request, onDismiss, onSaved }: {
-  review: KeyReview; request: AdminRequest; onDismiss: () => void; onSaved: (review: KeyReview) => void;
+  review: AttestableReview; request: AdminRequest; onDismiss: () => void; onSaved: (review: KeyReview) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const note = useRef<HTMLTextAreaElement>(null);

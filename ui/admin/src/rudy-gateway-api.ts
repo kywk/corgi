@@ -52,7 +52,7 @@ type VerifyInput = Pick<RudyVerification, 'model_id' | 'connection_version' | 'h
   accept_unknown_usage: boolean;
 };
 
-const path = '/workbench/rudy/gateway';
+const path = '/rudy/gateway';
 
 export function rudyGatewayAPI(request: AdminRequest) {
   return {

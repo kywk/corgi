@@ -1,10 +1,9 @@
 import { createContext, useContext, useLayoutEffect } from 'react';
 import { Button } from '@agent-gateway/ui';
 import type { AdminScope } from './api';
-import type { WorkbenchScope } from './workbench-auth';
 
 export interface RudyPageContext {
-  scope?: WorkbenchScope;
+  scope?: AdminScope;
   providerId?: string;
   modelId?: string;
   taskId?: string;
@@ -13,7 +12,6 @@ export interface RudyPageContext {
   verificationWorkId?: string;
   sandboxRunId?: string;
   draft?: { kind: 'gateway' | 'resource'; id: string; version: number };
-  legacyScope?: AdminScope;
 }
 
 interface RudyAccess {

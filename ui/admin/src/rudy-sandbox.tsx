@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, Field, Notice, StatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import type { ResourceDraft } from './agent-resources-api';
 import { DateTime, Panel, ReadFeedback, field, useAdminAction, useAdminRead } from './components';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
@@ -61,9 +61,9 @@ function costCap(text: string) {
   return (BigInt(whole) * 1000000n + BigInt(fragment.padEnd(6, '0'))).toString();
 }
 
-export function RudySandbox({ request, project, resource, draft, actorId, runId, href, releaseHref, reloadDraft }: {
+export function RudySandbox({ request, scope, resource, draft, actorId, runId, href, releaseHref, reloadDraft }: {
   request: AdminRequest;
-  project: string;
+  scope: Required<AdminScope>;
   resource: string;
   draft?: ResourceDraft;
   actorId?: string;
@@ -72,7 +72,7 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
   releaseHref: string;
   reloadDraft: () => void;
 }) {
-  const api = useMemo(() => rudySandboxAPI(request, project, resource), [request, project, resource]);
+  const api = useMemo(() => rudySandboxAPI(request, scope, resource), [request, scope, resource]);
   const history = useAdminRead(api.runs, 5000);
   const compare = useAdminRead(api.evidence, 4000, Boolean(actorId && draft && !runId && !draft.settings.package));
   const [editing, setEditing] = useState(false);
@@ -85,8 +85,8 @@ export function RudySandbox({ request, project, resource, draft, actorId, runId,
   const start = useAdminAction();
   const run = selected.data;
   const runWorkspace = run?.workspace_id;
-  const source = useMemo(() => runId && runWorkspace ? { sandboxRunId: runId, legacyScope: { project_id: project, workspace_id: runWorkspace } } : undefined,
-    [runId, project, runWorkspace]);
+  const source = useMemo(() => runId && runWorkspace ? { sandboxRunId: runId, scope: { project_id: scope.project_id, workspace_id: runWorkspace } } : undefined,
+    [runId, scope.project_id, runWorkspace]);
   useRudyPageContext(source);
   const canStart = run?.status === 'prepared' && Boolean(actorId && actorId === run.requested_by &&
     (run.baseline_revision || draft?.draft_version === run.draft.draft_version));

@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from '../api';
-import type { ReportScope } from '../api';
+import type { AdminScope, AdminSession } from '../api';
 import { field, identifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, scopeQuery } from '../routes';
 import type { AdminRoute } from '../routes';
+import { hasScopedAction } from '../workbench-access';
+import { workbenchAction } from '../workbench-auth';
 import { atBasisLabels, BudgetAlerts, budgetLabels, count as ledgerCount, money, queryDate, sourceLabels } from './costs';
-import { canList, hasGrant, managementRoles } from './model';
-import type { EnterpriseResources, ScopedSession } from './model';
+import type { EnterpriseResources } from './model';
 import { agentFilter, agentFilterQuery, overviewReturn, utcBoundary } from './overview-links';
 import type { OverviewCost, OverviewPeriod, OverviewReport, OverviewTasks, OverviewWindow } from './overview-model';
 import { OverviewTrend } from './overview-trend';
@@ -46,8 +47,8 @@ function duration(ms: number) {
   return `${number.format(Math.floor(ms / 60_000))} 分 ${Math.floor(ms % 60_000 / 1000)} 秒`;
 }
 
-function scopedQuery(scope: ReportScope) {
-  return { ...scopeQuery(scope), all: scope.project_id || scope.workbench_workspace_id ? undefined : '1' };
+function scopedQuery(scope: AdminScope) {
+  return { ...scopeQuery(scope), all: scope.workspace_id ? undefined : '1' };
 }
 
 function DrillValue({ id, href, label, children }: {
@@ -233,23 +234,22 @@ function CostBreakdown({ costs, value, caption }: {
   </DataTable> : <EmptyState heading="h3" title="此期間沒有成本紀錄" />;
 }
 
-export function OverviewPage({ route, scope, session, resources, onAccessLost, workbenchLinks }: {
-  route: AdminRoute; scope: ReportScope; session: ScopedSession; resources: EnterpriseResources; onAccessLost: () => void;
-  workbenchLinks?: { tasks: boolean; costs: boolean };
+export function OverviewPage({ route, scope, session, resources, onAccessLost }: {
+  route: AdminRoute; scope: AdminScope; session: AdminSession; resources: EnterpriseResources; onAccessLost: () => void;
 }) {
-  const { project_id, workspace_id, workbench_workspace_id, workbench_project_id } = scope;
+  const { project_id, workspace_id } = scope;
   const from = queryDate(route.query.get('from') ?? '');
   const before = queryDate(route.query.get('before') ?? '');
   const agent = agentFilter(route.query);
   const currency = route.query.get('currency') || undefined;
   const agentOffset = route.query.get('agent_offset') || undefined;
   const read = useCallback((signal: AbortSignal) => resources.overview!({
-    project_id, workspace_id, workbench_workspace_id, workbench_project_id, from, before, agent_id: agent, currency, agent_offset: agentOffset,
-  }, signal), [resources, project_id, workspace_id, workbench_workspace_id, workbench_project_id, from, before, agent, currency, agentOffset]);
+    workspace_id, project_id: workspace_id ? project_id : undefined, from, before, agent_id: agent, currency, agent_offset: agentOffset,
+  }, signal), [resources, workspace_id, project_id, from, before, agent, currency, agentOffset]);
   const result = useAdminRead(read, undefined, Boolean(resources.overview));
   const failure = result.failure;
-  const unavailable = !resources.overview || failure instanceof AdminError && (
-    failure.status === 404 && (!failure.code || !project_id && !workbench_workspace_id) || failure.status === 501);
+  const unavailable = !resources.overview || failure instanceof AdminError &&
+    (failure.status === 404 && !failure.code && !workspace_id || failure.status === 501);
   const denied = useAccessRecovery(unavailable ? undefined : failure, onAccessLost);
   const report = result.data;
   const requestedFocus = route.query.get('focus');
@@ -265,7 +265,7 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost, w
   }, [report, requestedFocus]);
 
   if (denied) return null;
-  const heading = <PageHeader title={workbench_project_id ? '專案統計' : workbench_workspace_id ? 'Workspace 統計' : '公司概況'}
+  const heading = <PageHeader title={project_id ? '專案統計' : workspace_id ? 'Workspace 統計' : '公司概況'}
     actions={report ? <Button disabled={result.loading} onClick={result.reload}>重新整理</Button> : null} />;
   if (unavailable) return <div className="company-overview">{heading}
     <EmptyState title="此 Gateway 尚未提供營運統計" />
@@ -287,16 +287,15 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost, w
   const currentQuery = { ...scopedQuery(scope), from: current.from, before: current.before, ...agentFilterQuery(agent), currency };
   const origin = { ...currentQuery, agent_offset: agentOffset };
   const overviewHref = (focus: string) => adminHref('overview', { query: { ...origin, focus } });
-  const hasManagementAccess = canList(session.grants, managementRoles, scope);
-  const canOpenTasks = (workbenchLinks?.tasks ?? hasManagementAccess) && Boolean(resources.tasks);
-  const canOpenCosts = (workbenchLinks?.costs ?? hasManagementAccess) && Boolean(resources.costs);
+  const canOpenTasks = hasScopedAction(session, scope, 'settings.read', 'statistics.read', 'cost.read') && Boolean(resources.tasks);
+  const canOpenCosts = hasScopedAction(session, scope, 'cost.read') && Boolean(resources.costs);
   function taskHref(id: string, { from, before }: OverviewWindow, agentId = agent, status?: string) {
     return canOpenTasks ? adminHref('tasks', { query: {
       ...scopedQuery(scope), from, before, ...agentFilterQuery(agentId), view: 'statistics', status, return_to: overviewHref(id),
     } }) : undefined;
   }
   function costHref(id: string, { from, before }: OverviewWindow, filters: Record<string, string | undefined>, target = scope) {
-    return canOpenCosts && (target === scope && workbenchLinks || canList(session.grants, managementRoles, target)) ? adminHref('costs', { query: {
+    return canOpenCosts && hasScopedAction(session, target, 'cost.read') ? adminHref('costs', { query: {
       ...scopedQuery(target), from, before, ...agentFilterQuery(agent), ...filters, return_to: overviewHref(id),
     } }) : undefined;
   }
@@ -318,7 +317,12 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost, w
 
   const knownTasks = current.availability.tasks !== 'unavailable';
   const queued = knownTasks ? current.tasks.queued : 0;
-  const budgets = report.budgets.filter(budget => hasGrant(session.grants, managementRoles, { project_id: budget.project_id }));
+  const budgets = report.budgets.filter(budget => {
+    const budgetScope = { workspace_id: budget.workspace_id ?? scope.workspace_id, project_id: budget.project_id };
+    return budgetScope.workspace_id
+      ? workbenchAction(session, 'cost.read', budgetScope) || workbenchAction(session, 'budget.write', budgetScope)
+      : hasScopedAction(session, { project_id: budget.project_id }, 'cost.read', 'budget.write');
+  });
   const alerts = budgets.filter(budget => budget.status !== 'normal');
   const hasPending = queued > 0 || alerts.length > 0;
   const pageHref = (position: number) => adminHref('overview', {
@@ -327,9 +331,8 @@ export function OverviewPage({ route, scope, session, resources, onAccessLost, w
   return <div className="company-overview">
     {heading}{queryForm}
     <div className="overview-context">
-      <span>範圍 {workbench_workspace_id ? <><code>{workbench_workspace_id}</code>
-        {workbench_project_id ? <>／<code>{workbench_project_id}</code></> : null}</>
-        : project_id ? <><code>{project_id}</code>{workspace_id ? <>／<code>{workspace_id}</code></> : null}</> : '全部已授權範圍'}</span>
+      <span>範圍 {workspace_id ? <><code>{workspace_id}</code>
+        {project_id ? <>／<code>{project_id}</code></> : null}</> : '全部已授權範圍'}</span>
       <span>本期 {windowLabel(current)}（UTC，含起點、至終點前）</span>
       <span>等長前期 {windowLabel(previous)}（UTC）</span>
       <span>更新時間 <time dateTime={report.observed_at}>{utcTime.format(new Date(report.observed_at))}</time> UTC</span>

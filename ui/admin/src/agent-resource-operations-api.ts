@@ -1,5 +1,5 @@
 import { json } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import type { ResourceProblem, ResourceVersion } from './agent-resources-api';
 import type { ReleaseTarget } from './enterprise/model';
 
@@ -48,9 +48,9 @@ export interface ResourceUpgradePreview extends UpgradeReceipt {
 export const releaseTargetKey = ({ project_id, workspace_id, agent_id }: ReleaseTarget) =>
   JSON.stringify([project_id, workspace_id, agent_id]);
 
-export function agentResourceOperationsAPI(request: AdminRequest, id: string, projectId?: string) {
-  const scope = projectId ? `/projects/${encodeURIComponent(projectId)}` : '';
-  const path = `${scope}/agent-resources/${encodeURIComponent(id)}`;
+export function agentResourceOperationsAPI(request: AdminRequest, id: string, scope?: Required<AdminScope>) {
+  const prefix = scope ? `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}` : '';
+  const path = `${prefix}/agent-resources/${encodeURIComponent(id)}`;
 
   function usage(revision: number | undefined, cursor: string | undefined, signal?: AbortSignal, limit = 12) {
     const query = new URLSearchParams({ limit: String(limit) });

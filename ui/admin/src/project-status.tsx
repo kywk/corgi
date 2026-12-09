@@ -41,7 +41,7 @@ export function ProjectStatusPanel({ project, status, client, editable, onSaved,
     {status === 'archived' ? <p className="ag-hint">此 Project 已封存，僅供查閱。</p> : null}
     <div role="status">{message}</div>
     {target ? <ProjectStatusDialog project={project} target={target}
-      onSave={reason => client.setProjectStatus(project.id, target, reason)} onDismiss={() => setTarget(undefined)}
+      onSave={reason => client.setProjectStatus(project.workspace_id, project.id, target, reason)} onDismiss={() => setTarget(undefined)}
       onReload={onReload} onSaved={saved => {
         focusHeading.current = saved.status === 'archived';
         setMessage(`Project ${statusLabels[target]}。`);

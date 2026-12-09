@@ -16,14 +16,20 @@ test('訂閱表單提供凍結目錄的所有事件類型與投遞深連結', ()
   assert.doesNotMatch(html, /admin-token-value/);
 });
 
-test('事件訂閱入口只提供具 Project 或全域範圍的平台管理者', () => {
-  assert.equal(canManageEventSubscriptions({ role: 'platform_admin', grants: [
-    { role: 'platform_admin', scope: { project_id: 'reports' } },
-  ] }), true);
-  assert.equal(canManageEventSubscriptions({ role: 'platform_admin', grants: [
-    { role: 'platform_admin', scope: { project_id: 'reports', workspace_id: 'qa' } },
-  ] }), false);
-  assert.equal(canManageEventSubscriptions({ role: 'project_admin', grants: [
-    { role: 'project_admin', scope: { project_id: 'reports' } },
-  ] }), false);
+test('事件訂閱入口只提供具全域事件訂閱權限的角色', () => {
+  assert.equal(canManageEventSubscriptions({
+    actor: { kind: 'human', id: 'pw01-owner', role: 'superadmin' },
+    workspaces: [],
+    assignments: [{ id: 'platform', role: 'superadmin', scope: {}, revision: 1, actions: ['event.subscription.write'] }],
+  }), true);
+  assert.equal(canManageEventSubscriptions({
+    actor: { kind: 'human', id: 'pw01-scoped', role: 'workspace admin' },
+    workspaces: [{ id: 'ws-notes', project_ids: ['pr-notes'] }],
+    assignments: [{ id: 'notes', role: 'workspace admin', scope: { workspace_id: 'ws-notes' }, revision: 1, actions: ['event.subscription.write'] }],
+  }), false);
+  assert.equal(canManageEventSubscriptions({
+    actor: { kind: 'human', id: 'pw01-admin', role: 'workspace admin' },
+    workspaces: [{ id: 'ws-notes', project_ids: ['pr-notes'] }],
+    assignments: [{ id: 'notes', role: 'workspace admin', scope: { workspace_id: 'ws-notes' }, revision: 1, actions: ['key.issue'] }],
+  }), false);
 });

@@ -6,15 +6,14 @@ import type { AdminSession } from './api';
 import { LoginForm, LoginScreen } from './admin-login';
 import { useAdminRead } from './components';
 import { clearAgentWorkbench } from './enterprise/agent-workbench';
-import { GatewayConsole } from './enterprise/console';
-import { legacyConsoleRole } from './workbench-access';
+import { WorkbenchConsole } from './workbench-console';
 import '@agent-gateway/ui/styles.css';
 import './styles.css';
 
 type Session = 'checking' | 'anonymous' | AdminSession | { error: string };
 
 function isAuthenticated(session: Session): session is AdminSession {
-  return typeof session === 'object' && 'role' in session;
+  return typeof session === 'object' && 'actor' in session && 'assignments' in session;
 }
 
 function sessionDenied(error: unknown) {
@@ -80,9 +79,7 @@ function GatewayAdmin() {
   }, [checkAccess, refresh]);
 
   if (isAuthenticated(session)) {
-    const legacyRole = legacyConsoleRole(session);
-    const grants = session.grants ?? (legacyRole ? [{ role: legacyRole, scope: {} }] : []);
-    return <GatewayConsole connection={client} session={{ ...session, grants }} legacyRole={legacyRole}
+    return <WorkbenchConsole connection={client} session={session}
       onLogout={async () => {
         await client.logout();
         clearAgentWorkbench();

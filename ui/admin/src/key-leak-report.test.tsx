@@ -30,19 +30,22 @@ test('leak report posts the candidate in the body and returns the result', async
   assert.deepEqual(await client.reportKeyLeak(candidate, 'synthetic-scan'), { matched: false });
 });
 
-test('leak report entry requires a platform grant or an effective workbench action', () => {
-  assert.equal(canReportKeyLeak({ role: 'platform_admin', grants: [{ role: 'platform_admin', scope: {} }] }), true);
-  const session: AdminSession = { role: 'auditor', grants: [{ role: 'auditor', scope: {} }] };
+test('leak report entry requires superadmin or an effective key.leak.report action', () => {
+  const base = { actor: { kind: 'human' as const, id: 'pw01-reviewer', role: 'audit' }, workspaces: [] };
+  assert.equal(canReportKeyLeak({
+    actor: { kind: 'human', id: 'pw01-owner', role: 'superadmin' },
+    workspaces: [],
+    assignments: [{ id: 'platform', role: 'superadmin', scope: {}, revision: 1, actions: ['key.leak.report'] }],
+  }), true);
+  const session: AdminSession = {
+    ...base,
+    assignments: [{ id: 'audit-only', role: 'audit', scope: {}, revision: 1, actions: ['audit.read'] }],
+  };
   assert.equal(canReportKeyLeak(session), false);
-  assert.equal(canReportKeyLeak({ ...session, grants: [{
-    role: 'auditor', scope: { project_id: 'sample-project' }, permissions: ['key.leak.report'],
-  }] }), true);
   const assignment = {
-    id: 'fixture-assignment', role: 'audit' as const, scope: { workspace_id: 'fixture-workspace' },
+    id: 'fixture-assignment', role: 'audit' as const, scope: { workspace_id: 'ws-notes' },
     revision: 1, actions: ['audit.read', 'key.leak.report'],
   };
-  assert.equal(canReportKeyLeak({ ...session, workbench: { workspaces: [], assignments: [assignment] } }), true);
-  assert.equal(canReportKeyLeak({ ...session, workbench: { workspaces: [], assignments: [
-    { ...assignment, revoked_at: '2026-12-08T00:00:00Z' },
-  ] } }), false);
+  assert.equal(canReportKeyLeak({ ...base, assignments: [assignment] }), true);
+  assert.equal(canReportKeyLeak({ ...base, assignments: [{ ...assignment, revoked_at: '2026-12-08T00:00:00Z' }] }), false);
 });

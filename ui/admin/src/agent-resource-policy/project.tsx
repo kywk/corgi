@@ -2,12 +2,12 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Button, DataTable, EmptyState, Field } from '@agent-gateway/ui';
 import { AdminError } from '../api';
-import type { AdminActor, AdminRequest } from '../api';
+import type { AdminActor, AdminRequest, AdminScope } from '../api';
 import { agentResourcesAPI, resourceKindLabel } from '../agent-resources-api';
 import { field, idHint, identifier, isIdentifier, Panel, TextField, useAdminAction, useAdminRead } from '../components';
 import { useScopedClient } from '../enterprise/scoped-client';
 import { agentResourcesHref, useRoute } from '../routes';
-import { policyNeedsReload, policyUnavailable, projectResourcePolicyAPI } from './api';
+import { policyNeedsReload, projectResourcePolicyAPI } from './api';
 import type { EffectiveResource, ProjectSelection } from './api';
 import { PolicyFailure, PolicyReadFeedback, PolicyStateBadge, policyReason, selectionLabels } from './presentation';
 import './policy.css';
@@ -16,8 +16,8 @@ const effectiveLabels: Record<NonNullable<EffectiveResource['effective_state']>,
   enabled: '已套用', disabled: '已停用', conditional: '依條件套用', blocked: '已封鎖',
 };
 
-export function ProjectEffectiveResources({ project, request, actor, legacy }: {
-  project: string; request: AdminRequest; actor?: AdminActor; legacy: ReactNode;
+export function ProjectEffectiveResources({ scope, request, actor }: {
+  scope: Required<AdminScope>; request: AdminRequest; actor?: AdminActor;
 }) {
   const { query } = useRoute();
   const cursor = query.get('cursor') || undefined;
@@ -26,8 +26,8 @@ export function ProjectEffectiveResources({ project, request, actor, legacy }: {
   const kind = kindParam === 'harness' || kindParam === 'skill' ? kindParam : undefined;
   const q = query.get('q') || undefined;
   const { request: scoped } = useScopedClient({ request });
-  const api = useMemo(() => projectResourcePolicyAPI(scoped, project), [scoped, project]);
-  const library = useMemo(() => agentResourcesAPI(scoped, project), [scoped, project]);
+  const api = useMemo(() => projectResourcePolicyAPI(scoped, scope), [scoped, scope]);
+  const library = useMemo(() => agentResourcesAPI(scoped, scope), [scoped, scope]);
   const read = useAdminRead(useCallback(signal => api.list({ kind, q, cursor }, signal), [api, kind, q, cursor]));
   const local = useAdminRead(useCallback(signal => library.list({ kind, q, cursor: localCursor, status: 'active' }, signal),
     [library, kind, q, localCursor]));
@@ -35,13 +35,12 @@ export function ProjectEffectiveResources({ project, request, actor, legacy }: {
   const [message, setMessage] = useState('');
   const selectionAction = useAdminAction();
   const namedManager = actor?.kind === 'human' && Boolean(actor.id);
-  const ownHref = agentResourcesHref(project, { library: 'own' });
-  const href = agentResourcesHref(project);
-  const page = (platform?: string, own?: string) => agentResourcesHref(project, { q, kind, cursor: platform, own_cursor: own });
+  const ownHref = agentResourcesHref(scope, { library: 'own' });
+  const href = agentResourcesHref(scope);
+  const page = (platform?: string, own?: string) => agentResourcesHref(scope, { q, kind, cursor: platform, own_cursor: own });
   const platformRows = read.data?.resources ?? [];
   const localRows = local.data?.resources ?? [];
 
-  if (policyUnavailable(read.failure)) return legacy;
   return <div className="policy-workspace">
     <header className="ag-page-header">
       <div><h2>Harness 與 Skill</h2></div>
@@ -53,7 +52,7 @@ export function ProjectEffectiveResources({ project, request, actor, legacy }: {
           onSubmit={event => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            window.location.hash = agentResourcesHref(project, { q: field(data, 'q').trim(), kind: field(data, 'kind') });
+            window.location.hash = agentResourcesHref(scope, { q: field(data, 'q').trim(), kind: field(data, 'kind') });
           }}>
           <Field label="資源名稱">{control => <input {...control} type="search" name="q" defaultValue={q} maxLength={128} onInput={event => {
             const input = event.currentTarget;
@@ -72,8 +71,7 @@ export function ProjectEffectiveResources({ project, request, actor, legacy }: {
         {selectionAction.failure instanceof AdminError && [403, 404].includes(selectionAction.failure.status) ?
           <PolicyFailure failure={selectionAction.failure} /> : null}
       </div>
-      {read.data?.mode === 'legacy' ? <p className="policy-panel-padding ag-hint">此 Project 沿用既有 Agent／Workspace 委派設定。</p> : null}
-      {read.data?.mode === 'enforced' && !namedManager ? <p className="policy-panel-padding ag-hint">使用具名管理者帳號登入後即可調整 Project 選擇。</p> : null}
+      {!namedManager ? <p className="policy-panel-padding ag-hint">使用具名管理者帳號登入後即可調整 Project 選擇。</p> : null}
       {platformRows.length || localRows.length ? <DataTable caption="Project 生效資源" className="policy-table policy-project-table">
         <thead><tr><th scope="col">資源與用途</th><th scope="col">來源與版本</th><th scope="col">套用理由</th><th scope="col">Project 選擇</th></tr></thead>
         <tbody>{platformRows.map(resource => {
@@ -113,7 +111,7 @@ export function ProjectEffectiveResources({ project, request, actor, legacy }: {
           </EffectiveResourceRow>;
         })}
         {localRows.map(resource => <tr key={`owned-${resource.resource_id}`}>
-          <th scope="row"><a className="admin-row-link" href={agentResourcesHref(project, {
+          <th scope="row"><a className="admin-row-link" href={agentResourcesHref(scope, {
             library: 'own', resource_id: resource.resource_id, revision: resource.latest_revision ? String(resource.latest_revision) : undefined,
           })}>{resource.name}</a><span className="admin-subline">{resourceKindLabel[resource.kind]}</span>
             {resource.description ? <span className="admin-subline policy-purpose">{resource.description}</span> : null}</th>
@@ -143,8 +141,7 @@ function EffectiveResourceRow({ resource, active, canChange, busy, onEdit, child
   resource: EffectiveResource; active: boolean; canChange: boolean; busy: boolean; onEdit: () => void; children: ReactNode;
 }) {
   const id = useId();
-  const source = resource.policy_source === 'project_override' ? '平台 · Project 例外'
-    : resource.policy_source === 'baseline' ? '平台 · 基準' : '平台 · 既有委派';
+  const source = resource.policy_source === 'project_override' ? '平台 · Project 例外' : '平台 · 基準';
   const revisions = resource.resource_revision ? [resource.resource_revision] : resource.eligible_revisions ?? [];
   const effective = resource.effective_state && effectiveLabels[resource.effective_state];
   return <>
