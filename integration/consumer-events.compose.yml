@@ -16,6 +16,20 @@ services:
       timeout: 2s
       retries: 30
 
+  flyway:
+    image: flyway/flyway:13.13.0
+    network_mode: service:postgres
+    environment:
+      FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/corgi
+      FLYWAY_USER: corgi
+    command: [-configFiles=/flyway/conf/flyway.toml, -locations=filesystem:/flyway/sql, migrate]
+    volumes:
+      - ../db/migrations:/flyway/sql:ro
+      - ../db/flyway.toml:/flyway/conf/flyway.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   acceptance:
     build:
       context: ..
@@ -25,6 +39,7 @@ services:
     command: [acceptance, -test.v, -test.timeout=4m, '-test.run=${CORGI_CONSUMER_EVENT_TESTS:-^TestGA10EventOutlet$}']
     environment:
       GATEWAY_TEST_DATABASE_URL: 'postgres://corgi@/corgi?host=%2Fvar%2Frun%2Fpostgresql&sslmode=disable'
+      GATEWAY_TEST_TEMPLATE_DATABASE: corgi # 由 flyway 服務套用；測試以它為範本複製
       GATEWAY_TEST_KEY_IDLE_REPORT: /usr/local/bin/consumer-key-idle-report
     volumes:
       - pgsocket:/var/run/postgresql:ro
@@ -33,8 +48,8 @@ services:
       - ../examples/event-receiver:/fixtures/examples/event-receiver:ro
       - ../examples/consumer-costs:/fixtures/examples/consumer-costs:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
 volumes:
   pgsocket:

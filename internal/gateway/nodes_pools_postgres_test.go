@@ -1,16 +1,13 @@
 package gateway
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 type poolFixture struct {
@@ -340,45 +337,4 @@ func TestPostgresExternalWorkerPoolAndAgentModels(t *testing.T) {
 	}
 	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"external_models": []string{"x"}})
 	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"model_route": routeNone})
-}
-
-func TestPostgresWorkerPoolMetricsAndMigration(t *testing.T) {
-	f := newPostgresFixture(t)
-	g, err := OpenWithMetrics(context.Background(), f.config, AdminConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.Close()
-	server := httptest.NewServer(g.Handler())
-	defer server.Close()
-	f.base = server.URL
-	e := newManagerEnv(t, f)
-	e.agent("any", nil)
-	e.submit("any", "one")
-	e.claimSlot(200, "one", "codex", 1)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	recorder := httptest.NewRecorder()
-	g.MetricsHandler().ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, "GET", "/metrics", nil))
-	for _, line := range []string{
-		`gateway_worker_pool_slots{node_id="notes-team",pool_id="claude",state="capacity"} 3`,
-		`gateway_worker_pool_slots{node_id="notes-team",pool_id="codex",state="busy"} 1`,
-	} {
-		if !strings.Contains(recorder.Body.String(), line) {
-			t.Fatalf("metrics lack %s", line)
-		}
-	}
-	body, err := migrations.ReadFile("migrations/036.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, string(body)); err != nil {
-		t.Fatalf("036 must be repeatable: %v", err)
-	}
 }

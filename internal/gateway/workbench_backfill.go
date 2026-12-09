@@ -65,8 +65,8 @@ func BackfillWorkbenchScopes(ctx context.Context, db *sql.DB, candidates []Workb
 		}
 	}
 	g := &Gateway{db: db}
-	if err := g.migrate(ctx); err != nil {
-		return WorkbenchBackfillReport{}, fmt.Errorf("expand gateway schema: %w", err)
+	if err := g.checkSchemaVersion(ctx); err != nil {
+		return WorkbenchBackfillReport{}, fmt.Errorf("check gateway schema: %w", err)
 	}
 	tx, now, err := g.transaction(ctx)
 	if err != nil {

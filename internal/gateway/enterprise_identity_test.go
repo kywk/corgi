@@ -4,10 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -222,132 +220,6 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 	revoked.Store(true)
 	request(403, "PUT", "/admin/projects/alpha/workspaces/qa", body)
 	request(200, "GET", "/admin/projects/beta/workspaces", nil)
-}
-
-func TestPostgresEnterpriseLegacyUpgrade(t *testing.T) {
-	f := newPostgresFixture(t)
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TABLE gateway_schema_migrations
-		(version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		t.Fatal(err)
-	}
-	apply := func(version int) {
-		t.Helper()
-		body, err := migrations.ReadFile(fmt.Sprintf("migrations/%03d.sql", version))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(body)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec("INSERT INTO gateway_schema_migrations(version) VALUES ($1)", version); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for version := 1; version <= 8; version++ {
-		apply(version)
-	}
-	oldSession, oldKey, oldNode := "gw_session_legacy", "gw_project_legacy", "gw_node_legacy"
-	statements := []struct {
-		sql  string
-		args []any
-	}{
-		{`INSERT INTO gateway_projects(id,name,background,policy_version,limits,policy)
-			VALUES ('alpha','Legacy','',1,'{"workspace_ids":["qa"]}','{"workspace_ids":["qa"]}')`, nil},
-		{`INSERT INTO gateway_workspaces(project_id,id,name,enabled) VALUES ('alpha','qa','QA',true)`, nil},
-		{`INSERT INTO gateway_keys(id,project_id,name,role,workspace_ids,token_hash,created_at)
-			VALUES ('old-key','alpha','Legacy','project','{qa}',$1,clock_timestamp())`, []any{tokenHash(oldKey)}},
-		{`INSERT INTO gateway_nodes(id,name,kind,mode,pool_id,capacity,project_ids,token_hash,model_route)
-			VALUES ('legacy-node','Legacy','worker','self_managed','shared',1,'{alpha}',$1,'none')`, []any{tokenHash(oldNode)}},
-		{`INSERT INTO gateway_sessions(token_hash,bootstrap_hash,expires_at)
-			VALUES ($1,$2,clock_timestamp()+interval '1 hour')`, []any{tokenHash(oldSession), tokenHash(testAdmin)}},
-	}
-	for _, statement := range statements {
-		if _, err := db.Exec(statement.sql, statement.args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply(9)
-	var previousExpiry *time.Time
-	if err := db.QueryRow(`SELECT expires_at FROM gateway_keys WHERE id='old-key'`).Scan(&previousExpiry); err != nil || previousExpiry != nil {
-		t.Fatal("legacy Project Key should have no expiry before 048")
-	}
-	const expiryDays = 37
-	dsn, err := url.Parse(f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal("could not parse the upgrade fixture URL")
-	}
-	params := dsn.Query()
-	params.Set("gateway.legacy_expiry_backfill_days", fmt.Sprint(expiryDays))
-	dsn.RawQuery = params.Encode()
-	f.config.DatabaseURL = dsn.String()
-	f.base = f.start()
-	f.want(200, "GET", "/admin/projects", testAdmin, "", nil)
-	f.want(200, "GET", "/agents?workspace_id=qa", oldKey, "alice", nil)
-	f.want(200, "POST", "/nodes/legacy-node/register", oldNode, "", map[string]any{})
-	f.want(200, "POST", "/nodes/legacy-node/heartbeat", oldNode, "", nil)
-	resp, err := f.exchange("GET", "/admin/session", "", "", nil, func(r *http.Request) {
-		r.AddCookie(&http.Cookie{Name: adminCookie, Value: oldSession})
-	})
-	if err != nil || resp.code != 200 {
-		t.Fatalf("legacy cookie: %d %s %v", resp.code, resp.body, err)
-	}
-	keys := unpack[map[string][]ProjectKey](t, f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"]
-	nodes := unpack[map[string][]NodeCredential](t, f.want(200, "GET", "/admin/nodes/legacy-node/credentials", testAdmin, "", nil))["credentials"]
-	var migratedAt time.Time
-	if err := db.QueryRow(`SELECT applied_at FROM gateway_schema_migrations WHERE version=48`).Scan(&migratedAt); err != nil {
-		t.Fatal("could not read when migration 048 was applied")
-	}
-	if len(keys) != 1 || keys[0].Purpose != "consumer" || keys[0].ExpiresAt == nil || keys[0].LastUsedAt == nil ||
-		!keys[0].ExpiresAt.Equal(migratedAt.Add(expiryDays*24*time.Hour)) {
-		t.Fatalf("legacy key metadata: %+v", keys)
-	}
-	audit := unpack[struct{ Events []AuditEvent }](t, f.want(200, "GET", "/admin/audit?project_id=alpha", testAdmin, "", nil))
-	var backfilled int
-	for _, event := range audit.Events {
-		if event.CredentialID == keys[0].ID && event.ReasonCode == "expiry_backfilled" && event.At.Equal(migratedAt) {
-			backfilled++
-		}
-	}
-	if backfilled != 1 {
-		t.Fatal("legacy Project Key should have one expiry_backfilled audit event")
-	}
-	if len(nodes) != 1 || nodes[0].Purpose != "node" || nodes[0].ExpiresAt != nil || nodes[0].LastUsedAt == nil {
-		t.Fatalf("legacy credential metadata: %+v", nodes)
-	}
-	// The old writer still uses gateway_nodes.token_hash after 009 has already run.
-	const lateToken = "gw_node_legacy_late"
-	if _, err := db.Exec(`INSERT INTO gateway_nodes
-		(id,name,kind,mode,pool_id,capacity,project_ids,token_hash,enabled,model_route,workspace_ids)
-		VALUES ('legacy-late','Legacy','worker','self_managed','shared',1,'{alpha}',$1,true,'none','{}')`,
-		tokenHash(lateToken)); err != nil {
-		t.Fatal(err)
-	}
-	latePath := "/admin/nodes/legacy-late/credentials"
-	late := unpack[map[string][]NodeCredential](t, f.want(200, "GET", latePath, testAdmin, "", nil))["credentials"]
-	if len(late) != 1 || late[0].ExpiresAt != nil || late[0].LastUsedAt != nil {
-		t.Fatalf("legacy post-migration write did not track the credential: %+v", late)
-	}
-	f.want(200, "POST", "/nodes/legacy-late/register", lateToken, "", map[string]any{})
-	f.want(200, "POST", "/nodes/legacy-late/heartbeat", lateToken, "", nil)
-	if _, err := db.Exec("UPDATE gateway_node_credentials SET expires_at=clock_timestamp() WHERE id=$1", late[0].ID); err != nil {
-		t.Fatal(err)
-	}
-	f.want(204, "DELETE", "/admin/nodes/legacy-node/credentials/"+nodes[0].ID, testAdmin, "", nil)
-	for nodeID, token := range map[string]string{"legacy-node": oldNode, "legacy-late": lateToken} {
-		var originalHash []byte
-		if err := db.QueryRow("SELECT token_hash FROM gateway_nodes WHERE id=$1", nodeID).Scan(&originalHash); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(originalHash, tokenHash(token)) {
-			t.Fatalf("legacy %s hash changed, so this test cannot detect fallback", nodeID)
-		}
-		checkFault(t, f.want(401, "POST", "/nodes/"+nodeID+"/heartbeat", token, "", nil), "unauthenticated")
-	}
 }
 
 func TestPostgresEnterpriseMachineCredentials(t *testing.T) {

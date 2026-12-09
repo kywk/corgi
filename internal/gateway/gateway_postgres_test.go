@@ -3,19 +3,17 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 const testAdmin = "local-gateway-test-admin"
@@ -36,40 +34,9 @@ func postgresFixture(t *testing.T) fixture {
 
 func newPostgresFixture(t *testing.T) fixture {
 	t.Helper()
-	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set GATEWAY_TEST_DATABASE_URL to a PostgreSQL test database")
-	}
-	dsn, err := url.Parse(raw)
-	if err != nil || (dsn.Scheme != "postgres" && dsn.Scheme != "postgresql") {
-		t.Fatal("GATEWAY_TEST_DATABASE_URL must be a PostgreSQL URL")
-	}
-	db, err := sql.Open("postgres", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := randomID("gateway_test_")
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := strings.ToLower(strings.ReplaceAll(id, "-", "_"))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := db.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-		db.Close()
-	})
-	params := dsn.Query()
-	params.Set("search_path", schema)
-	dsn.RawQuery = params.Encode()
+	dsn := testdb.New(t)
 	return fixture{t: t, config: Config{
-		DatabaseURL: dsn.String(), AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 		Identity: func(r *http.Request) (Identity, error) {
 			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {

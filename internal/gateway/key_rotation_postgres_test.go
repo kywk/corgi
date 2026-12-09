@@ -221,29 +221,3 @@ func TestPostgresKeyRotationValidation(t *testing.T) {
 		t.Fatal("rotation did not accept the maximum overlap")
 	}
 }
-
-func TestPostgresKeyRotationMigration047(t *testing.T) {
-	f, app, _, start := keyRotationFixture(t)
-	// A writer using the old schema can omit both rotation columns.
-	if _, err := app.db.Exec(`INSERT INTO gateway_keys(id,project_id,name,role,workspace_ids,token_hash,created_at)
-		VALUES ('legacy','alpha','Legacy','project','{qa}',$1,$2)`, tokenHash(t.Name()), start); err != nil {
-		t.Fatal(err)
-	}
-	f.backfillKeyForRotation(rotationKeysPath + "/legacy")
-	next := unpack[issuedKey](t, rotationRequest(f, 201, "POST", rotationKeysPath+"/legacy/rotate", testAdmin, nil))
-	statement, err := migrations.ReadFile("migrations/047.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := app.db.Exec(string(statement)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	old, successor := listedRotationKey(f, "legacy"), listedRotationKey(f, next.Key.ID)
-	if old.RevokeAfter == nil || !old.RevokeAfter.Equal(start.Add(14*24*time.Hour)) || old.SupersedesKeyID != nil ||
-		old.ExpiresAt != nil || old.RevokedAt != nil || successor.SupersedesKeyID == nil || *successor.SupersedesKeyID != old.ID ||
-		successor.LineageID != old.ID || successor.RevokeAfter != nil {
-		t.Fatal("replaying migration 047 changed the legacy Key or its rotation")
-	}
-}

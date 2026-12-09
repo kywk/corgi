@@ -28,6 +28,21 @@ services:
       timeout: 2s
       retries: 45
 
+  flyway:
+    image: flyway/flyway:13.13.0
+    network_mode: service:postgres
+    environment:
+      FLYWAY_URL: jdbc:postgresql://127.0.0.1:5432/corgi
+      FLYWAY_USER: corgi
+      FLYWAY_PASSWORD: n6-fixture-postgres
+    command: [-configFiles=/flyway/conf/flyway.toml, -locations=filesystem:/flyway/sql, migrate]
+    volumes:
+      - ../db/migrations:/flyway/sql:ro
+      - ../db/flyway.toml:/flyway/conf/flyway.toml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   gateway:
     <<: *harness
     command: [gateway-fixture]
@@ -36,8 +51,8 @@ services:
       - postgres-socket:/var/run/postgresql:ro
       - gateway-socket:/gateway
     depends_on:
-      postgres:
-        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
 
   acceptance:
     <<: *harness

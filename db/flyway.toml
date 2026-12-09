@@ -1,0 +1,6 @@
+# Flyway 設定。連線資訊只從環境變數讀取：FLYWAY_URL、FLYWAY_USER、FLYWAY_PASSWORD。
+[flyway]
+locations = ["filesystem:db/migrations"]
+validateMigrationNaming = true
+cleanDisabled = true
+baselineOnMigrate = false

@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"sync/atomic"
@@ -19,6 +16,7 @@ import (
 
 	receiver "github.com/whippet/corgi/examples/event-receiver"
 	"github.com/whippet/corgi/internal/gateway"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 const ga10Project = "sample-project"
@@ -26,40 +24,12 @@ const ga10Subscription = "/v1/admin/event-subscriptions/ga10-receiver"
 
 func governanceTestConfig(t *testing.T) gateway.Config {
 	t.Helper()
-	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set GATEWAY_TEST_DATABASE_URL to an isolated PostgreSQL database")
-	}
-	dsn, err := url.Parse(raw)
-	if err != nil || (dsn.Scheme != "postgres" && dsn.Scheme != "postgresql") {
-		t.Fatal("invalid PostgreSQL test configuration")
-	}
-	db, err := sql.Open("postgres", raw)
-	if err != nil {
-		t.Fatal("open PostgreSQL fixture failed")
-	}
-	t.Cleanup(func() { db.Close() })
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal("generate schema name failed")
-	}
-	schema := "corgi_governance_" + hex.EncodeToString(nonce[:])
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal("create isolated governance schema failed")
-	}
-	t.Cleanup(func() {
-		if _, err := db.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error("remove isolated governance schema failed")
-		}
-	})
-	params := dsn.Query()
-	params.Set("search_path", schema)
-	dsn.RawQuery = params.Encode()
+	dsn := testdb.New(t)
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal("generate fixture encryption key failed")
 	}
-	return gateway.Config{DatabaseURL: dsn.String(), EncryptionKey: key}
+	return gateway.Config{DatabaseURL: dsn, EncryptionKey: key}
 }
 
 func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator string) string {

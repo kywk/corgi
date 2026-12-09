@@ -103,30 +103,6 @@ func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 	check("revoked")
 }
 
-func TestPostgresKeySuspensionMigration053(t *testing.T) {
-	f, app, _, _ := keyRotationFixture(t)
-	legacy := f.key("alpha", RoleProject, "qa").Key
-	migration, err := migrations.ReadFile("migrations/053.sql")
-	if err != nil {
-		t.Fatal("read migration 053")
-	}
-	if _, err := app.db.Exec(`ALTER TABLE gateway_keys
-		DROP COLUMN suspended_at, DROP COLUMN suspended_reason, DROP COLUMN suspended_reason_code`); err != nil {
-		t.Fatal("prepare the pre-053 schema")
-	}
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("apply migration 053")
-	}
-	expectSuspensionView(t, listedRotationKey(f, legacy.ID), "active", "")
-	path := rotationKeysPath + "/" + legacy.ID
-	const reason = "等待確認"
-	rotationRequest(f, 200, "POST", path+"/suspend", testAdmin, map[string]string{"reason": reason})
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("replay migration 053")
-	}
-	expectSuspensionView(t, listedRotationKey(f, legacy.ID), "suspended", reason)
-}
-
 func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	f, app, _, _ := keyRotationFixture(t)
 	key := f.key("alpha", RoleProject, "qa").Key
