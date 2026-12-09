@@ -113,6 +113,9 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		t.Fatal("resuming the Project did not allow the next task to run")
 	}
 	keyless := f.submit("", taskInput("embedded-before-archive"))
+	keyReason := map[string]string{"reason": "Test Key state before and after archive"}
+	f.want(200, "POST", projectPath+"/keys/"+primary.Key.ID+"/suspend", testAdmin, "", keyReason)
+	checkConsumerFault("key-suspended", "/tasks", primary, taskInput("key-paused-before-archive"))
 
 	archive := map[string]string{"status": projectArchived, "reason": *wantStatus(projectArchived).StatusReason}
 	setStatus(archive)
@@ -128,8 +131,12 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		t.Fatal("archive changed a different Project's task")
 	}
 	keys := unpack[struct{ Keys []ProjectKey }](t, peer.want(200, "GET", projectPath+"/keys", testAdmin, "", nil)).Keys
-	if len(keys) != 3 || slices.ContainsFunc(keys, func(key ProjectKey) bool { return key.RevokedAt == nil }) {
+	if len(keys) != 3 || slices.ContainsFunc(keys, func(key ProjectKey) bool { return key.RevokedAt == nil || key.Status != "revoked" }) {
 		t.Fatal("archive did not revoke every Project Key")
+	}
+	for _, action := range []string{"/suspend", "/resume"} {
+		checkFault(t, peer.want(409, "POST", projectPath+"/keys/"+primary.Key.ID+action, testAdmin, "", keyReason), "invalid_state")
+		checkFault(t, peer.want(404, "POST", projectPath+"/keys/"+other.Key.ID+action, testAdmin, "", keyReason), "not_found")
 	}
 	if archived := readProject(); archived.Status != projectArchived || archived.StatusReason == nil || *archived.StatusReason != archive["reason"] {
 		t.Fatal("archive did not persist across Gateway instances")

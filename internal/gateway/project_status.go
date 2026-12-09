@@ -37,8 +37,11 @@ func (p Project) checkWritable() error {
 }
 
 func (op *operation) checkProjectManagement(p Project) error {
-	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead || op.workbenchAccess.action == workbenchKeyIssue {
-		// Key writes check the archived state after authorizing the Key or its requested scope.
+	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
+		return nil
+	}
+	if op.workbenchAccess.action == workbenchKeyIssue || op.workbenchAccess.action == workbenchKeySuspend {
+		// Key handlers authorize the Key's scope before checking whether the change is allowed.
 		return nil
 	}
 	return p.checkWritable()

@@ -160,13 +160,22 @@ func (op *operation) bearer(token string) (principal, error) {
 	var actor principal
 	switch {
 	case strings.HasPrefix(token, projectKeyPrefix):
-		err := op.row(`UPDATE gateway_keys SET last_used_at=$2
-			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
-			AND (token_format='v1' OR $3)
-			RETURNING id,COALESCE(lineage_id,id),project_id,role,workspace_ids`, hash, op.now, validProjectKeyV2(token)).
-			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs))
+		var suspended bool
+		err := op.row(`WITH matched AS (
+			SELECT id,COALESCE(lineage_id,id) AS lineage_id,project_id,role,workspace_ids,suspended_at
+			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
+			AND (token_format='v1' OR $3) FOR UPDATE
+		), used AS (
+			UPDATE gateway_keys SET last_used_at=$2 FROM matched
+			WHERE gateway_keys.id=matched.id AND matched.suspended_at IS NULL
+		)
+		SELECT id,lineage_id,project_id,role,workspace_ids,suspended_at IS NOT NULL FROM matched`, hash, op.now, validProjectKeyV2(token)).
+			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs), &suspended)
 		if err != nil {
 			return principal{}, authFailure(err)
+		}
+		if suspended {
+			return principal{}, errCredentialSuspended
 		}
 		actor.credentialID = actor.keyID
 		if actor.Role == RoleProject {

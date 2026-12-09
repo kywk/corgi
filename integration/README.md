@@ -154,6 +154,27 @@ GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
 
 PT 譜系案例沿用舊版核發請求，並在輪替前補齊中繼資料。
 
+### Key 暫停與恢復（GA7）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例驗證暫停原因、恢復原因、稽核、跨 Workspace 拒絕、053 遷移重跑，以及持有租約的 Worker 在暫停後仍可提交結果。跨元件案例啟動共享資料庫的兩個 Gateway 與本機收端，確認暫停、恢復事件與重複暫停的處理。
+
+```sh
+go test -race -count=1 ./internal/gateway -run 'TestPostgres(KeySuspension|PW03WorkbenchRBAC)'
+go test ./examples/embedded -run TestHostSuspendedSubmission
+```
+
+先建置管理台並安裝 Chromium。設定 `GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR` 與 `GATEWAY_TEST_BROWSER_PYTHON` 後，整合測試會加跑 1280px 與 390px 的鍵盤操作，檢查原因必填、取消、焦點返回、暫停原因與恢復狀態。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 ./integration -run '^TestGA7ConsumerKeySuspension'
+```
+
 ### Project 狀態（GA7）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向專用 PostgreSQL。Project 案例用兩個 Gateway 核對平台管理者權限、暫停期間的任務與租約、封存後的 Key 撤銷、任務取消及狀態不可回復。遷移案例驗證既有 Project 的 `active` 預設值與 054 重跑。瀏覽器以[內嵌範例的請求](../examples/embedded/project-status.json)操作正式管理台，在 390px 用鍵盤完成暫停、恢復、取消封存與二次確認封存。

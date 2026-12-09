@@ -132,7 +132,7 @@ export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, en
       {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
         reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly || archived} /> : null}
       {active === 'keys' && project ? <ProjectKeys key={archived ? 'archived' : 'editable'} client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
-        workspaceId={workspaceId} /> : null}
+        workspaceId={workspaceId} session={session} /> : null}
       {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} readOnly={archived} /> : null}
     </> : null}
   </>;
