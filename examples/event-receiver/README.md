@@ -17,7 +17,7 @@ go test ./examples/event-receiver/...
 
 ## 試跑閒置處理與到期提醒
 
-先以 Flyway 建立資料庫 schema，再將 [訂閱範例](key-lifecycle-subscription.json) 送到 `PUT /v1/admin/event-subscriptions/key-lifecycle`。`workspace_id` 與 `project_id` 一起指定要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的 Project。若要訂閱整個 Workspace，提供 `workspace_id` 並省略 `project_id`。
+先以 Flyway 建立資料庫 schema，再由具訂閱管理權限的身分將 [訂閱範例](key-lifecycle-subscription.json) 送到 `PUT /v1/admin/event-subscriptions/key-lifecycle`。`workspace_id` 與 `project_id` 一起指定要接收 `key.idle`、`key.expiring` 和 `key.suspended` 的 Project。若要訂閱整個 Workspace，提供 `workspace_id` 並省略 `project_id`。
 
 用已設定 `GATEWAY_DATABASE_URL` 的環境執行唯讀報表。回應中的 `action` 是預計產生的事件，`days_before_expiry` 只在到期提醒列中出現。
 
@@ -30,3 +30,5 @@ go run ./cmd/consumer-key-idle-report
 管理台 Project 的「API Keys」可用「生命週期」篩選閒置或 30 天內到期的 Key。具平台治理設定讀取權限的使用者可依目前閒置門檻篩選有效 Key。
 
 [事件契約](../../contracts/consumer-events-v1.md#事件目錄) · [GA13 驗收](../../integration/README.md#消費端-key-閒置與到期提醒ga13)
+
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./integration -run '^TestGA13KeyLifecycleSweep$'` 驗證投遞。

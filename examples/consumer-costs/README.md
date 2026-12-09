@@ -1,6 +1,6 @@
 # 依 Key 譜系查詢成本
 
-先登入管理台並選擇具成本讀取權限的 Project。以下使用合成的 `sample-project` 與 TWD 帳務資料。以已登入的同源 HTTP 客戶端送出查詢。
+先登入管理台，選擇 `reports` Workspace 中具成本讀取權限的 `sample-project`。以下使用合成的 Project Key 與 TWD 帳務資料。以已登入的同源 HTTP 客戶端送出查詢。
 
 ```http
 GET /v1/admin/costs?workspace_id=reports&project_id=sample-project&currency=TWD&group_by=key_lineage
@@ -30,3 +30,9 @@ Content-Type: application/json
 用相同路徑送出 `DELETE` 可移除該幣別的門檻。路徑填 Key ID。輪替前後任一支同譜系 Key 都會更新同一筆設定。金額包含已入帳的任務費與可估算的模型費用，同幣別累計超過門檻時，每週期發出一次 `key.cost_warning`，請求仍可繼續。
 
 訂閱 `budget.warning` 和 `budget.exhausted` 可收到 Project 預算事件。事件的 `estimated_micros` 是門檻判斷採用的估算成本加未結算預留。達警示門檻時發出 `budget.warning`，達硬上限時發出 `budget.exhausted`。 [事件契約](../../contracts/consumer-events-v1.md#事件目錄) · [驗章範例](../event-receiver/README.md) · [GA15 驗收](../../integration/README.md#消費端成本警示ga15)
+
+在允許測試 fixture 複製 Flyway 資料庫的隔離環境，從儲存庫根目錄重跑譜系成本及預算警示。
+
+```sh
+go test -count=1 ./integration -run '^TestGA1(4CostLineage|5CostAlerts)$'
+```

@@ -1,12 +1,12 @@
 # 文件交接工作流試點
 
-正式宿主待簽認。合成案例使用隔離的 PostgreSQL schema、本機 Gateway、模擬節點 HTTP 請求與本機模型回應。
+正式宿主待簽認。合成案例使用由 Flyway 建立的隔離 PostgreSQL 測試資料庫、本機 Gateway、模擬節點 HTTP 請求與本機模型回應。
 
 ## 宿主流程
 
-宿主保留 `document-handoff` 第 7 版定義。原使用者 `alice` 提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。兩個子任務均在 `alpha / qa` 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
+宿主保留 `document-handoff` 第 7 版定義。原使用者 `alice` 提供合成文件，摘要 Agent 產生摘要參照，指定主管 `manager` 核准後才派送交接草稿。Project Key 屬於 Workspace `alpha` 的 Project `qa`，父任務與兩個子任務都在此 Project 執行。父 Agent 允許三筆模型請求，兩個子任務各預留一筆，剩餘一筆可供摘要補件使用。
 
-1. 宿主以原使用者身分呼叫 `POST /v1/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
+1. 宿主帶 Project Key 與原使用者的 `X-Gateway-User-ID`，從 `GET /v1/targets` 核對發布的父 Agent、摘要 Agent 與草稿 Agent，再呼叫 `POST /v1/workflow-runs`。可用下列指令產生一天後的 UTC 核准期限，將輸出填入請求的 `approval_deadline`。
 
    ```sh
    python3 -c 'from datetime import datetime, timedelta, timezone; print((datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"))'
@@ -14,7 +14,6 @@
 
    ```json
    {
-     "workspace_id": "qa",
      "workflow_id": "document-handoff",
      "workflow_version": 7,
      "parent_agent_id": "workflow-parent",
@@ -51,9 +50,11 @@
    {"workflow_version":7,"event_id":"draft-verified-1","task_id":"task-fixture","attempt_id":"attempt-fixture","outcome":"applied"}
    ```
 
+以原使用者和同一 Project Key 呼叫 `GET /v1/tasks/{id}` 查詢父任務或子任務。只有獨立的一般送件使用 `POST /v1/tasks`，例如 `{"target":{"type":"agent","id":"document-summary"},"input":{"doc":"合成交接文件"},"idempotency_key":"standalone-summary"}`。
+
 ## 本機驗證
 
-設定 `GATEWAY_TEST_DATABASE_URL` 指向本機測試 PostgreSQL。測試使用現有 fixture 自動建立和清除隔離 schema。HTTP 呼叫與完整序列可參考測試原始碼。[EA7 PostgreSQL fixture](../../internal/gateway/workflows_postgres_test.go)
+設定 `GATEWAY_TEST_DATABASE_URL` 指向本機測試 PostgreSQL。測試 fixture 會從 Flyway 範本建立並清除獨立測試資料庫。HTTP 呼叫與完整序列可參考測試原始碼。[EA7 PostgreSQL fixture](../../internal/gateway/workflows_postgres_test.go)
 
 ```sh
 go test -race ./internal/gateway -run '^TestPostgresEA7Workflow(Replay|Stops|Completes)' -count=1

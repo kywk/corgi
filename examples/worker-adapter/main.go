@@ -59,8 +59,12 @@ func main() {
 		return "results/" + a.AttemptID, nil
 	}
 	assignment := runtime.Assignment{
-		Lease: runtime.Lease{AttemptID: "attempt-example", LeaseVersion: 1},
-		Input: json.RawMessage(`{"text":"one two three"}`),
+		Lease:       runtime.Lease{AttemptID: "attempt-example", LeaseVersion: 1},
+		TaskID:      "task-example",
+		WorkspaceID: "example-team",
+		ProjectID:   "word-count",
+		UserID:      "example-user",
+		Input:       json.RawMessage(`{"text":"one two three"}`),
 	}
 	outcome, _ := newWorker(countWords, store)(context.Background(), assignment)
 	fmt.Println(outcome.Status, outcome.ResultRef, results[assignment.AttemptID])

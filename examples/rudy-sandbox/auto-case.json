@@ -1,5 +1,4 @@
 {
-  "workspace_id": "qa",
   "draft_version": 1,
   "idempotency_key": "sandbox-auto-first-case",
   "cost_cap_micros": "200000",
