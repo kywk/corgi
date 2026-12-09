@@ -131,7 +131,7 @@ func previewResourceProblem(err error, field string) (AgentResourceProblem, bool
 }
 
 func previewAgentResources(op *operation) (reply, error) {
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
 	if err != nil {
 		return reply{}, err
 	}
@@ -168,9 +168,9 @@ func previewAgentResources(op *operation) (reply, error) {
 		return reply{}, errVersion
 	}
 
-	permissions := op.authorize(target.Scope, RolePlatformAdmin) == nil
+	permissions := op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil
 	if input.Catalog != nil {
-		if err := op.authorize(Scope{}, RolePlatformAdmin); err != nil {
+		if err := op.authorize(workbenchPlatformPolicyWrite, Scope{}); err != nil {
 			return reply{}, err
 		}
 		candidate, err := decodeReleaseSettings(ReleaseTarget{AgentID: target.AgentID}, input.Catalog)

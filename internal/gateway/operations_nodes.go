@@ -19,7 +19,7 @@ type operationsNode struct {
 }
 
 func listOperationsNodes(op *operation) (reply, error) {
-	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id")
+	q, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -27,20 +27,8 @@ func listOperationsNodes(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if selection := op.workbenchReportScope; selection != nil {
-		if selection.ProjectID == "" {
-			return reply{}, invalid("Node capacity requires a Workbench Project")
-		}
-		err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-			WHERE project_id=$1 AND workspace_id=$2`, selection.ProjectID, selection.WorkspaceID).
-			Scan(&scope.ProjectID, &scope.WorkspaceID)
-		if err != nil {
-			return reply{}, missing(err)
-		}
-	} else if scope.ProjectID == "" {
+	if scope.ProjectID == "" {
 		return reply{}, invalid("Node capacity requires a Project")
-	} else if err := op.authorize(scope); err != nil {
-		return reply{}, err
 	}
 	project, err := op.project(scope.ProjectID)
 	if err != nil {

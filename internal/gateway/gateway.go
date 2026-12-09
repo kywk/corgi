@@ -20,21 +20,12 @@ import (
 	schema "github.com/whippet/corgi/db"
 )
 
-type Role string
-
-const (
-	RolePlatformAdmin Role = "platform_admin"
-	RoleProjectAdmin  Role = "project_admin"
-	RoleProject       Role = "project"
-	roleNode          Role = "node"
-)
-
-// Identity is an assertion from a trusted host's authentication layer.
+// Identity is a consumer assertion from a trusted host's authentication layer.
+// The empty identity defers to Gateway credentials.
 type Identity struct {
-	Role         Role
-	ProjectID    string
-	WorkspaceIDs []string
-	UserID       string
+	WorkspaceID string
+	ProjectID   string
+	UserID      string
 }
 
 // IdentityProvider returns an empty identity to defer to Gateway credentials.
@@ -46,7 +37,9 @@ const defaultDBMaxOpenConns = 40
 
 type Config struct {
 	DatabaseURL       string
-	AdminToken        string
+	// BootstrapToken is GATEWAY_BOOTSTRAP_TOKEN: a bootstrap credential for
+	// creating the first superadmin and for automation.
+	BootstrapToken    string
 	EncryptionKey     []byte
 	AdminOrigin       string
 	Identity          IdentityProvider
@@ -95,7 +88,6 @@ type Gateway struct {
 	identity         IdentityProvider
 	adminIdentity    AdminIdentityProvider
 	adminBasePath    string
-	workbenchScopes  bool
 	bootstrap        []bootstrapCredential
 	oidc             *oidcLogin
 	a2a              *a2aAgent
@@ -161,15 +153,15 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err != nil {
 		return nil, err
 	}
-	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
+	if cfg.BootstrapToken == "" && admin.Identity == nil && admin.OIDC == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
-		return nil, fmt.Errorf("configure admin credentials, OIDC or a host identity provider")
+		return nil, fmt.Errorf("configure a bootstrap credential, OIDC or a host admin identity provider")
 	}
 	basePath, adminOrigin, oidc, err := configureOIDC(ctx, admin, cfg.AdminOrigin)
 	if err != nil {
 		return nil, err
 	}
-	bootstrap, err := configuredBootstrap(cfg.AdminToken, admin)
+	bootstrap, err := configuredBootstrap(cfg.BootstrapToken, admin)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +243,6 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
 	}
-	g.workbenchScopes = true
 	if err := g.registerBootstrap(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway admin credentials: %w", err)

@@ -130,21 +130,19 @@ func (p *workbenchPublicationSettings) members(target WorkbenchTarget) []string 
 }
 
 func (g *Gateway) workbenchPublicationRoutes() {
-	publish := workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin)
-	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin, workbenchPublish)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication", RoleProjectAdmin, "", getWorkbenchPublication, read)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "", listReleaseDrafts, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", RoleProjectAdmin, "workbench.publication.draft.create", createReleaseDraft, publish)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "", getReleaseDraft, publish)
-	g.route("PATCH /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", RoleProjectAdmin, "workbench.publication.draft.update", updateReleaseDraft, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/preflight", RoleProjectAdmin, "", preflightReleaseDraft, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/approve", RoleProjectAdmin, "workbench.publication.approve", approveReleaseDraft, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/reject", RoleProjectAdmin, "workbench.publication.reject", rejectReleaseDraft, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/publish", RoleProjectAdmin, "workbench.publication.publish", publishReleaseDraft, publish)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions", RoleProjectAdmin, "", listReleaseRevisions, read)
-	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}", RoleProjectAdmin, "", getReleaseRevision, read)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}/restore", RoleProjectAdmin, "workbench.publication.draft.restore", restoreReleaseDraft, publish)
-	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/effective-resources", RoleProjectAdmin, "", getWorkbenchEffectiveResources, publish)
+	read := workbenchWorkspaceRoute(workbenchSettingsRead, workbenchWorkspaceAdmin, workbenchPublish)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", workbenchPublish, "", listReleaseDrafts)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts", workbenchPublish, "workbench.publication.draft.create", createReleaseDraft)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", workbenchPublish, "", getReleaseDraft)
+	g.route("PATCH /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}", workbenchPublish, "workbench.publication.draft.update", updateReleaseDraft)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/preflight", workbenchPublish, "", preflightReleaseDraft)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/approve", workbenchPublish, "workbench.publication.approve", approveReleaseDraft)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/reject", workbenchPublish, "workbench.publication.reject", rejectReleaseDraft)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/drafts/{draft_id}/publish", workbenchPublish, "workbench.publication.publish", publishReleaseDraft)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions", workbenchSettingsRead + " or " + workbenchPublish, "", listReleaseRevisions)
+	g.route("GET /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}", workbenchSettingsRead + " or " + workbenchPublish, "", getReleaseRevision)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/revisions/{revision}/restore", workbenchPublish, "workbench.publication.draft.restore", restoreReleaseDraft)
+	g.route("POST /v1/admin/workbench/workspaces/{workbench_workspace_id}/projects/{workbench_project_id}/publication/effective-resources", workbenchPublish, "", getWorkbenchEffectiveResources)
 }
 
 func (op *operation) workbenchPathScope() Scope {
@@ -158,7 +156,7 @@ func (op *operation) workbenchLegacyScope(scope Scope) (Scope, error) {
 	return legacy, missing(err)
 }
 
-func (op *operation) workbenchReleaseTarget(roles ...Role) (ReleaseTarget, error) {
+func (op *operation) workbenchReleaseTarget(roles ...string) (ReleaseTarget, error) {
 	scope := op.workbenchPathScope()
 	if !validWorkbenchScope(scope) {
 		return ReleaseTarget{}, invalid("Invalid Workbench scope")
@@ -192,10 +190,10 @@ func (op *operation) projectWorkbenchPublicationRead(v *ReleaseRevision) error {
 	// The read route's translated grants can include settings.read. Determine
 	// publishing access from the original grants in this target's scope.
 	legacy := v.Target.Scope
-	canPublish := slices.ContainsFunc(op.actor.Grants, func(grant Grant) bool {
-		return (grant.Role == RolePlatformAdmin || grant.Role == RoleProjectAdmin) && grant.Scope.covers(legacy)
-	}) || slices.ContainsFunc(op.actor.workbenchAssignments, func(a workbenchAssignment) bool {
-		return a.allows(workbenchPublish) && a.covers(workbenchScope{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID})
+	canPublish := slices.ContainsFunc(op.actor.Assignments, func(grant RoleAssignment) bool {
+		return (grant.Role == workbenchSuperadmin || grant.Role == workbenchWorkspaceAdmin) && grant.Scope.covers(legacy)
+	}) || slices.ContainsFunc(op.actor.Assignments, func(a RoleAssignment) bool {
+		return a.allows(workbenchPublish) && a.covers(Scope{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID})
 	})
 	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
 	if canPublish {
@@ -222,7 +220,7 @@ func (op *operation) projectWorkbenchPublicationRead(v *ReleaseRevision) error {
 }
 
 func getWorkbenchPublication(op *operation) (reply, error) {
-	target, err := op.workbenchReleaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.workbenchReleaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin)
 	if err != nil {
 		return reply{}, err
 	}
@@ -329,7 +327,7 @@ func (op *operation) resolveWorkbenchAttempt(scope Scope, target WorkbenchTarget
 }
 
 func getWorkbenchEffectiveResources(op *operation) (reply, error) {
-	if _, err := op.workbenchReleaseTarget(RolePlatformAdmin, RoleProjectAdmin); err != nil {
+	if _, err := op.workbenchReleaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -454,7 +452,7 @@ func (op *operation) workbenchLegacyResourceFence(p Project, workspaceID, agentI
 	if err := op.checkWorkbenchResourcePins(p.ID, pin.Resources.references(), time.Time{}, replay); err != nil {
 		return err
 	}
-	assignment, err := op.workbenchPinnedAssignment(Scope{p.ID, workspaceID}, agentID, pin)
+	assignment, err := op.workbenchPinnedAssignment(Scope{WorkspaceID: workspaceID, ProjectID: p.ID}, agentID, pin)
 	var fault *apiError
 	if errors.As(err, &fault) && (fault.Code == errNotFound.Code || fault.Code == errPolicy.Code) {
 		return nil

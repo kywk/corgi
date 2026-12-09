@@ -64,7 +64,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
 	peer, second := startConsumerLineageFixture(f, AdminConfig{Identity: func(*http.Request) (AdminIdentity, error) {
 		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Grants: []Grant{{
-			Role: RoleAuditor, Scope: Scope{"alpha", "qa"}, Permissions: []string{PermissionAuditExport},
+			Role: RoleAuditor, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Permissions: []string{PermissionAuditExport},
 		}}}, nil
 	}}, func() time.Time { return time.Unix(clock.Load(), 0) })
 	legacy := f.key("alpha", RoleProject, "qa")
@@ -191,7 +191,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	}
 
 	checkpoint := unpack[auditCheckpoint](t, rotationRequest(peer, 201, "POST", "/admin/audit/exports", "", map[string]any{
-		"scope": Scope{"alpha", "qa"}, "query": eventFilters{Action: auditKeyReview, Outcome: "ok"}, "snapshot": true,
+		"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "query": eventFilters{Action: auditKeyReview, Outcome: "ok"}, "snapshot": true,
 	}))
 	delivery := rotationRequest(peer, 200, "GET", "/admin/audit/exports/"+checkpoint.ID, "", nil)
 	wantAudit := map[string]string{
@@ -201,7 +201,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	}
 	for _, event := range unpack[auditDelivery](t, delivery).Events {
 		id := event.ResourceID + "/" + event.ReasonCode
-		if event.CredentialID == "" || wantAudit[id] != event.CredentialID || event.Scope != (Scope{"alpha", "qa"}) || event.Actor == nil {
+		if event.CredentialID == "" || wantAudit[id] != event.CredentialID || event.Scope != (Scope{WorkspaceID: "qa", ProjectID: "alpha"}) || event.Actor == nil {
 			t.Fatal("unexpected or duplicate exported review record")
 		}
 		delete(wantAudit, id)
@@ -294,7 +294,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	login := func(subject, role string) *http.Client {
 		t.Helper()
 		rotationRequest(f, 201, "PUT", "/admin/workbench/role-assignments/"+subject, testAdmin, map[string]any{
-			"subject": subject, "role": role, "scope": workbenchScope{WorkspaceID: "review-team"}, "reason": " review fixture ",
+			"subject": subject, "role": role, "scope": Scope{WorkspaceID: "review-team"}, "reason": " review fixture ",
 		})
 		idp.workbenchIdentity(subject, nil)
 		client := enterpriseBrowserClient(t)

@@ -75,14 +75,14 @@ func lifecycleChanges(before, after AgentLifecycle) []ReleaseChange {
 }
 
 func (op *operation) canReadAgentLifecycle() bool {
-	return op.authorizePermission(PermissionAgentLifecycleRead, Scope{}, RolePlatformAdmin, RoleAuditor) == nil
+	return op.authorize(workbenchAgentWrite+" or "+workbenchAuditRead, Scope{}) == nil
 }
 
 func (op *operation) requireAgentLifecycleEdit(target ReleaseTarget) error {
 	if target.ProjectID != "" || !op.namedReleaseActor() {
 		return errForbidden
 	}
-	return op.authorizePermission(PermissionAgentLifecycleEdit, target.Scope, RolePlatformAdmin)
+	return op.authorize(workbenchAgentWrite, target.Scope)
 }
 
 func (op *operation) validateAgentLifecycleOwner(owner *string) error {
@@ -141,7 +141,7 @@ type AgentLifecycleChange struct {
 	Changes      []ReleaseChange `json:"changes"`
 }
 
-func (op *operation) auditAgentLifecycle(grant Grant, baseRevision int64, changes []ReleaseChange) {
+func (op *operation) auditAgentLifecycle(grant RoleAssignment, baseRevision int64, changes []ReleaseChange) {
 	if len(changes) != 0 {
 		op.event.LifecycleChange = &AgentLifecycleChange{Scope: grant.Scope, BaseRevision: baseRevision, Changes: changes}
 	}

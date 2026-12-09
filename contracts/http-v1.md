@@ -13,7 +13,7 @@
 | Agent 資源 | [Agent 資源 v1](agent-resources-v1.md)、[Agent 資源政策](agent-resource-policy.md)、[runtime manifest v2](agent-resource-runtime-v2.md) |
 | 消費端治理 | [消費端事件 v1](consumer-events-v1.md)，Key、申請單、複核與成本見本文[消費端治理管理路由](#消費端治理管理路由) |
 
-獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至已由 Flyway 建立 schema 的 PostgreSQL，啟動時檢查 Flyway 版本與預期一致，不一致即拒絕啟動並說明目前與預期版本。以 `GATEWAY_ADMIN_TOKEN` 設定 bootstrap 憑證，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, AdminToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。
+獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至已由 Flyway 建立 schema 的 PostgreSQL，啟動時檢查 Flyway 版本與預期一致，不一致即拒絕啟動並說明目前與預期版本。以 `GATEWAY_BOOTSTRAP_TOKEN` 設定 bootstrap 憑證，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, BootstrapToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。
 
 ## 通用格式與身分
 
@@ -293,7 +293,7 @@ Project Key 包含 `id`、`workspace_id`、`project_id`、`name`、`created_at`�
 
 輪替核發同一範圍的新憑證，回應只提供一次 token。各自到期或撤銷前可並行使用。到期或撤銷後，下一次使用該憑證回 401。
 
-部署設定的額外 bootstrap Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和 `GATEWAY_ADMIN_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依已失效憑證建立的 cookie 也會在該憑證失效後被拒絕。
+部署設定的額外 bootstrap Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和 `GATEWAY_BOOTSTRAP_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依已失效憑證建立的 cookie 也會在該憑證失效後被拒絕。
 
 ### 消費端治理管理路由
 

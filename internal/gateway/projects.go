@@ -49,7 +49,6 @@ type ProjectKey struct {
 	LineageID    string     `json:"lineage_id"`
 	ProjectID    string     `json:"project_id"`
 	Name         string     `json:"name"`
-	Role         Role       `json:"role"`
 	Purpose      string     `json:"purpose"`
 	WorkspaceIDs []string   `json:"workspace_ids"`
 	CreatedAt    time.Time  `json:"created_at"`
@@ -65,28 +64,27 @@ type ProjectKey struct {
 }
 
 func (g *Gateway) projectRoutes() {
-	g.route("GET /v1/admin/projects", adminScopeRead, "", listProjects, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
-	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
-	g.route("PUT /v1/admin/projects/{project_id}/status", RolePlatformAdmin, "project.status.update", setProjectStatus)
-	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
-	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
-	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace, workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin))
-	keyAccess := workbenchWorkspaceRoute(workbenchKeyIssue, RoleProjectAdmin)
-	g.route("GET /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "", listKeys, keyAccess)
-	g.route("POST /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "key.issue", issueKey, keyAccess)
-	g.route("PATCH /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.metadata.update", updateKeyMetadata, keyAccess)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", RoleProjectAdmin, "key.rotate", rotateGovernedKey, keyAccess)
-	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", RoleProjectAdmin, "key.revoke", revokeKey, keyAccess)
+	g.route("GET /v1/admin/projects", workbenchSettingsRead, "", listProjects)
+	g.route("POST /v1/admin/projects", workbenchProjectWrite, "project.create", createProject)
+	g.route("GET /v1/admin/projects/{project_id}", workbenchSettingsRead, "", getProject)
+	g.route("PATCH /v1/admin/projects/{project_id}", workbenchProjectWrite, "project.update", updateProject)
+	g.route("PUT /v1/admin/projects/{project_id}/status", workbenchProjectWrite, "project.status.update", setProjectStatus)
+	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", workbenchPlatformPolicyWrite, "project.legacy_visibility", setLegacyVisibility)
+	g.route("PUT /v1/admin/projects/{project_id}/policy", workbenchProjectWrite, "policy.update", updatePolicy)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces", workbenchSettingsRead, "", listWorkspaces)
+	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", workbenchProjectWrite, "workspace.put", putWorkspace)
+	g.route("GET /v1/admin/projects/{project_id}/keys", workbenchKeyIssue, "", listKeys)
+	g.route("POST /v1/admin/projects/{project_id}/keys", workbenchKeyIssue, "key.issue", issueKey)
+	g.route("PATCH /v1/admin/projects/{project_id}/keys/{key_id}", workbenchKeyIssue, "key.metadata.update", updateKeyMetadata)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate", workbenchKeyIssue, "key.rotate", rotateGovernedKey)
+	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}", workbenchKeyIssue, "key.revoke", revokeKey)
 	g.keySuspensionRoutes()
 	g.keyReviewRoutes()
 	g.keyRequestRoutes()
 	g.keyLeakRoutes()
-	g.route("GET /v1/admin/projects/{project_id}/models", RolePlatformAdmin, "", listModels, workbenchProjectRoute(workbenchProviderRead, RoleProjectAdmin, workbenchSettingsRead))
-	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", RolePlatformAdmin, "model.put", putModel)
-	g.route("GET /v1/admin/audit", adminAuditRead, "", listAudit, workbenchWorkspaceRoute(workbenchAuditRead, RoleAuditor))
+	g.route("GET /v1/admin/projects/{project_id}/models", workbenchProviderRead + " or " + workbenchSettingsRead, "", listModels)
+	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", workbenchProviderSettingsWrite, "model.put", putModel)
+	g.route("GET /v1/admin/audit", workbenchAuditRead, "", listAudit)
 	g.governanceSettingsRoutes()
 }
 
@@ -149,7 +147,7 @@ type projectMenu struct {
 
 func (op *operation) menuOnly() bool {
 	return op.request.URL.Query().Get("view") == "menu" ||
-		len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0
+		len(op.assignmentsWithRole(workbenchSuperadmin, workbenchWorkspaceAdmin)) == 0
 }
 
 func listProjects(op *operation) (reply, error) {
@@ -158,7 +156,7 @@ func listProjects(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	args := []any{id}
-	allowed := op.scopeFilter("p.id", "", &args)
+	allowed := op.scopeFilter(op.gate, &args, "", "p.id")
 	filter := " FROM gateway_projects p WHERE ($1='' OR p.id=$1) AND " + allowed + " ORDER BY p.id"
 	if op.menuOnly() {
 		rows, err := op.rows("SELECT id,name"+filter, args...)
@@ -178,7 +176,7 @@ func listProjects(op *operation) (reply, error) {
 	}
 	projects, err := collect(rows, func(row scanner) (any, error) {
 		project, err := scanProject(row)
-		if err != nil || op.authorize(Scope{ProjectID: project.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
+		if err != nil || op.authorize(workbenchProjectWrite, Scope{ProjectID: project.ID}) == nil {
 			return project, err
 		}
 		return projectMenu{project.ID, project.Name}, nil
@@ -320,7 +318,7 @@ func updatePolicy(op *operation) (reply, error) {
 		return reply{}, errVersion
 	}
 	if body.Limits != nil {
-		if op.actor.Role != RolePlatformAdmin {
+		if op.actor.Actor.Role != workbenchSuperadmin {
 			return reply{}, errForbidden
 		}
 		if body.Limits.RateLimitRPS == nil {
@@ -382,7 +380,7 @@ func listWorkspaces(op *operation) (reply, error) {
 		return reply{}, missing(err)
 	}
 	args := []any{projectID}
-	allowed := op.scopeFilter("w.project_id", "w.id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "w.id", "w.project_id")
 	filter := " FROM gateway_workspaces w WHERE w.project_id=$1 AND " + allowed + " ORDER BY w.id"
 	if op.menuOnly() {
 		rows, err := op.rows("SELECT id,project_id,name"+filter, args...)
@@ -402,7 +400,7 @@ func listWorkspaces(op *operation) (reply, error) {
 	}
 	workspaces, err := collect(rows, func(row scanner) (any, error) {
 		w, err := scanWorkspace(row)
-		if err != nil || op.authorize(Scope{w.ProjectID, w.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
+		if err != nil || op.authorize(workbenchProjectWrite, Scope{WorkspaceID: w.ID, ProjectID: w.ProjectID}) == nil {
 			return w, err
 		}
 		return workspaceMenu{w.ID, w.ProjectID, w.Name}, nil
@@ -426,7 +424,7 @@ func putWorkspace(op *operation) (reply, error) {
 	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
 		return reply{}, invalid("Invalid workspace id, name or enabled state")
 	}
-	if op.actor.Role != RolePlatformAdmin && !slices.Contains(p.Limits.WorkspaceIDs, id) {
+	if op.actor.Actor.Role != workbenchSuperadmin && !slices.Contains(p.Limits.WorkspaceIDs, id) {
 		return reply{}, errNotFound
 	}
 	op.event.WorkspaceID = id
@@ -444,7 +442,7 @@ func putWorkspace(op *operation) (reply, error) {
 }
 
 func (op *operation) workspace(id string, cleanup bool) (Project, error) {
-	if !slices.Contains(op.actor.WorkspaceIDs, id) {
+	if op.actor.WorkspaceID != id {
 		return Project{}, errNotFound
 	}
 	p, err := op.project(op.actor.ProjectID)
@@ -462,11 +460,11 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason,rate_limit_rps,max_concurrency,handover_state`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason,rate_limit_rps,max_concurrency,handover_state`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
-	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
+	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Purpose, pq.Array(&k.WorkspaceIDs),
 		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
 		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason,
 		&k.RateLimitRPS, &k.MaxConcurrency, &k.HandoverState)
@@ -488,7 +486,7 @@ func listKeys(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	keys, err := collect(rows, op.scanKey)
-	if err == nil && op.authorize(Scope{ProjectID: p.ID}) != nil {
+	if err == nil && op.authorize(gateSession, Scope{ProjectID: p.ID}) != nil {
 		keys = slices.DeleteFunc(keys, func(key ProjectKey) bool { return op.authorizeKeyWorkspaces(key) != nil })
 	}
 	return respond(200, map[string][]ProjectKey{"keys": keys}), err
@@ -501,7 +499,7 @@ func issueKey(op *operation) (reply, error) {
 	}
 	var body struct {
 		Name         string     `json:"name"`
-		Role         Role       `json:"role"`
+		Purpose      string     `json:"purpose"`
 		WorkspaceIDs []string   `json:"workspace_ids"`
 		ExpiresAt    *time.Time `json:"expires_at"`
 		keyMetadataInput
@@ -509,20 +507,17 @@ func issueKey(op *operation) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if body.Role == "" {
-		body.Role = RoleProject
+	if body.Purpose == "" {
+		body.Purpose = "consumer"
 	}
-	if !validLabel(body.Name, 256) || (body.Role != RoleProject && body.Role != RoleProjectAdmin) {
-		return reply{}, invalid("Invalid key name or role")
-	}
-	if body.Role == RoleProjectAdmin && op.authorize(Scope{ProjectID: p.ID}, RolePlatformAdmin) != nil {
-		return reply{}, errForbidden
+	if !validLabel(body.Name, 256) || body.Purpose != "consumer" {
+		return reply{}, invalid("Invalid key name or purpose: keys only have consumer purpose")
 	}
 	workspaces, err := ids(body.WorkspaceIDs)
 	if err != nil {
 		return reply{}, err
 	}
-	key := ProjectKey{ProjectID: p.ID, Name: body.Name, Role: body.Role, WorkspaceIDs: workspaces}
+	key := ProjectKey{ProjectID: p.ID, Name: body.Name, Purpose: "consumer", WorkspaceIDs: workspaces}
 	if err := op.authorizeKeyWorkspaces(key); err != nil {
 		return reply{}, err
 	}
@@ -530,19 +525,7 @@ func issueKey(op *operation) (reply, error) {
 }
 
 func (op *operation) authorizeKeyWorkspaces(key ProjectKey) error {
-	if op.authorize(Scope{ProjectID: key.ProjectID}) == nil {
-		return nil
-	}
-	if key.Role != RoleProject || len(key.WorkspaceIDs) != 1 {
-		return errNotFound
-	}
-	// Each confirmed legacy pair represents one canonical consumer Project.
-	if !slices.ContainsFunc(op.workbenchGrants, func(grant Grant) bool {
-		return grant.Scope.covers(Scope{key.ProjectID, key.WorkspaceIDs[0]})
-	}) {
-		return errNotFound
-	}
-	return nil
+	return op.authorize(workbenchKeyIssue, keyScope(key.ProjectID, key))
 }
 
 func (op *operation) manageKey() (Project, ProjectKey, error) {
@@ -554,9 +537,6 @@ func (op *operation) manageKey() (Project, ProjectKey, error) {
 		p.ID, op.request.PathValue("key_id")))
 	if err == nil {
 		err = op.authorizeKeyWorkspaces(key)
-	}
-	if err == nil && key.Role == RoleProjectAdmin && op.authorize(Scope{ProjectID: p.ID}, RolePlatformAdmin) != nil {
-		err = errForbidden
 	}
 	if err == nil {
 		err = p.checkWritable()
@@ -574,9 +554,8 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if !subset(key.WorkspaceIDs, p.Limits.WorkspaceIDs) {
 		return reply{}, errPolicy
 	}
-	if (key.Role == RoleProject && len(key.WorkspaceIDs) == 0) ||
-		(key.Role == RoleProjectAdmin && len(key.WorkspaceIDs) != 0) {
-		return reply{}, invalid("Consumer keys require workspace_ids and admin keys use project scope")
+	if len(key.WorkspaceIDs) == 0 {
+		return reply{}, invalid("Consumer keys require workspace_ids")
 	}
 	var count int
 	if err := op.row(`SELECT count(*) FROM gateway_workspaces WHERE project_id=$1 AND id=ANY($2)`,
@@ -601,9 +580,9 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 	if err != nil {
 		return reply{}, err
 	}
-	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format,
+	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format,
 		environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING `+keyFields, id, key.ProjectID, key.Name,
 		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID, projectKeyFormatV2,
 		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description, key.RateLimitRPS, key.MaxConcurrency))
 	if err != nil {

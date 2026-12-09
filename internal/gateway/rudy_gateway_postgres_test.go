@@ -389,7 +389,7 @@ func TestPostgresRudyGatewayBrowser(t *testing.T) {
 	plainBase := f.base
 	f.base += "/corgi"
 	f.want(201, "PUT", "/admin/workbench/role-assignments/rudy-browser-platform", testAdmin, "", map[string]any{
-		"group_id": "rudy-browser-admin", "role": "superadmin", "scope": workbenchScope{}, "reason": "Rudy fixture",
+		"group_id": "rudy-browser-admin", "role": "superadmin", "scope": Scope{}, "reason": "Rudy fixture",
 	})
 	idp.workbenchIdentity("rudy-browser-operator", []string{"rudy-browser-admin"})
 	source := &rudyTestUpstream{}

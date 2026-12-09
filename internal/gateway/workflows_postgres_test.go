@@ -19,7 +19,7 @@ import (
 const workflowFixtureSecret = "synthetic-document-body"
 
 func ea7AdminConfig() AdminConfig {
-	scope := Scope{"alpha", "qa"}
+	scope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
 	approval := Grant{Role: RoleProjectAdmin, Scope: scope, Permissions: []string{PermissionWorkflowApprove}}
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-EA7-Actor")
@@ -243,7 +243,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "",
-		map[string]any{"scope": Scope{"alpha", "qa"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
+		map[string]any{"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
 	if f.task(consumer, taskID).ResultRef != "fixture:summary" {
 		t.Fatal("E3 retention removed the summary needed for an open run")
 	}

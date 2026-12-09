@@ -228,7 +228,7 @@ func (op *operation) workbenchMountEntry(r *manifestResolution, s WorkspaceAgent
 	if err != nil {
 		return agentresources.Entry{}, "", err
 	}
-	v, err := op.checkedResource(Scope{s.ProjectID, s.WorkspaceID}, ref, kind, false)
+	v, err := op.checkedResource(Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}, ref, kind, false)
 	if err != nil {
 		return agentresources.Entry{}, "", referenceProblem(err, field)
 	}

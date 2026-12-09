@@ -21,7 +21,7 @@ type agentResourcePolicyAuthority struct {
 
 func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyAuthority, error) {
 	a := agentResourcePolicyAuthority{CredentialID: op.actor.credentialID}
-	if op.hasWorkbenchAction(workbenchAssign) && !op.legacyGlobalWorkbenchAction(workbenchAssign) {
+	if op.hasAction(workbenchAssign) && !op.legacyGlobalWorkbenchAction(workbenchAssign) {
 		a.Workbench = true
 		return a, nil
 	}
@@ -33,7 +33,7 @@ func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyA
 	return a, nil
 }
 
-func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role Role) (bool, error) {
+func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role string) (bool, error) {
 	var revoked bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations WHERE actor_id=$1
 		AND role=$2 AND project_id='' AND workspace_id='' AND permission='')`, actorID, role).Scan(&revoked)
@@ -41,11 +41,11 @@ func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role Role) 
 }
 
 func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentResourcePolicyAuthority) (bool, error) {
-	if actor.Kind != "human" || actor.Role != RolePlatformAdmin || !validID(actor.ID) {
+	if actor.Kind != "human" || actor.Role != workbenchSuperadmin || !validID(actor.ID) {
 		return false, nil
 	}
 	if a.Workbench {
-		return op.workbenchReviewAuthorized(actor.ID, Scope{}, workbenchProjectRoute(workbenchAssign, RolePlatformAdmin))
+		return op.workbenchReviewAuthorized(actor.ID, Scope{}, workbenchProjectRoute(workbenchAssign, workbenchSuperadmin))
 	}
 	revoked, err := op.agentResourcePolicyGrantRevoked(actor.ID, actor.Role)
 	if err != nil || revoked {
@@ -77,8 +77,8 @@ func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentReso
 		return false, err
 	}
 	grants, err := op.oidcGrants(actor.ID, a.OIDCGroups)
-	return slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Role == RolePlatformAdmin && g.Scope == (Scope{})
+	return slices.ContainsFunc(grants, func(g RoleAssignment) bool {
+		return g.Role == workbenchSuperadmin && g.Scope == (Scope{})
 	}), err
 }
 

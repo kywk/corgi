@@ -8,7 +8,7 @@ type operationsTarget struct {
 }
 
 type taskOperations struct {
-	WorkbenchScope   *workbenchScope   `json:"workbench_scope"`
+	WorkbenchScope   *Scope   `json:"workbench_scope"`
 	Target           *operationsTarget `json:"target"`
 	EffectiveAgentID *string           `json:"effective_agent_id"`
 	ExecutionKind    string            `json:"execution_kind"`

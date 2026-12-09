@@ -109,7 +109,7 @@ func releaseBody(base int64, reason string, settings any) map[string]any {
 
 func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	const platform, reviewer, auditor = "release-root", "release-reviewer", "release-auditor"
-	projectScope := Scope{"alpha", "qa"}
+	projectScope := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
 	f := newPostgresFixture(t)
 	admin := releaseTestAdmin(map[string][]Grant{
 		platform: {{Role: RolePlatformAdmin}},
@@ -124,7 +124,7 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 		Issuer: provider.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: provider.callback,
 		GroupGrants: map[string][]Grant{
 			"notes-qa":   {{Role: RoleProjectAdmin, Scope: projectScope}},
-			"notes-demo": {{Role: RolePlatformAdmin, Scope: Scope{"beta", "qa"}}},
+			"notes-demo": {{Role: RolePlatformAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "beta"}}},
 		},
 	}
 	server.Config.Handler = openEnterprise(t, f.config, admin).Handler()

@@ -60,21 +60,19 @@ CREATE TABLE gateway_admin_actors (
     id text NOT NULL,
     issuer text NOT NULL,
     subject text NOT NULL,
-    workbench_groups text[] DEFAULT '{}'::text[] NOT NULL,
-    workbench_client_id text DEFAULT ''::text NOT NULL,
-    workbench_groups_issued_at timestamp with time zone,
-    workbench_pending_identity boolean DEFAULT false NOT NULL
+    oidc_groups text[] DEFAULT '{}'::text[] NOT NULL,
+    oidc_client_id text DEFAULT ''::text NOT NULL,
+    oidc_groups_issued_at timestamp with time zone,
+    pending_identity boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE gateway_admin_grant_revocations (
     actor_id text NOT NULL,
-    role text NOT NULL,
-    project_id text NOT NULL,
-    workspace_id text NOT NULL,
     permission text NOT NULL,
-    CONSTRAINT gateway_admin_grant_revocations_check CHECK (((workspace_id = ''::text) OR (project_id <> ''::text))),
-    CONSTRAINT gateway_admin_grant_revocations_permission_check CHECK ((permission = ANY (ARRAY[''::text, 'audit.export'::text, 'agent.lifecycle.read'::text, 'agent.lifecycle.edit'::text, 'key.leak.report'::text]))),
-    CONSTRAINT gateway_admin_grant_revocations_role_check CHECK ((role = ANY (ARRAY['platform_admin'::text, 'project_admin'::text, 'operator'::text, 'auditor'::text])))
+    workspace_id text DEFAULT ''::text NOT NULL,
+    project_id text DEFAULT ''::text NOT NULL,
+    CONSTRAINT gateway_admin_grant_revocations_permission_check CHECK ((permission <> ''::text)),
+    CONSTRAINT gateway_admin_grant_revocations_scope_check CHECK (((project_id = ''::text) OR (workspace_id <> ''::text)))
 );
 
 CREATE TABLE gateway_bootstrap_credentials (
@@ -109,12 +107,12 @@ CREATE TABLE gateway_sessions (
     CONSTRAINT gateway_session_identity CHECK ((((source = 'bootstrap'::text) AND (actor_id = ''::text) AND (bootstrap_hash IS NOT NULL)) OR ((source = 'emergency'::text) AND (actor_id <> ''::text) AND (bootstrap_hash IS NOT NULL)) OR ((source = 'oidc'::text) AND (actor_id <> ''::text) AND (oidc_client_id <> ''::text) AND (bootstrap_hash IS NULL))))
 );
 
-CREATE TABLE gateway_workbench_assignment_revocations (
+CREATE TABLE gateway_role_assignment_revocations (
     assignment_id text NOT NULL,
     actor_id text NOT NULL
 );
 
-CREATE TABLE gateway_workbench_role_assignments (
+CREATE TABLE gateway_role_assignments (
     id text NOT NULL,
     role text NOT NULL,
     actor_id text,
@@ -125,13 +123,13 @@ CREATE TABLE gateway_workbench_role_assignments (
     revision bigint DEFAULT 1 NOT NULL,
     revoked_at timestamp with time zone,
     key_leak_report boolean DEFAULT false NOT NULL,
-    CONSTRAINT gateway_workbench_role_assignments_check CHECK ((((actor_id IS NOT NULL) AND (issuer IS NULL) AND (group_id IS NULL)) OR ((actor_id IS NULL) AND (issuer IS NOT NULL) AND (group_id IS NOT NULL)))),
-    CONSTRAINT gateway_workbench_role_assignments_check1 CHECK (((role <> 'superadmin'::text) OR (workspace_id = ''::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check2 CHECK (((role <> ALL (ARRAY['workspace admin'::text, 'workspace manager'::text])) OR (workspace_id <> ''::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check3 CHECK (((NOT audit_export) OR (role = 'audit'::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check4 CHECK (((NOT key_leak_report) OR (role = 'audit'::text))),
-    CONSTRAINT gateway_workbench_role_assignments_revision_check CHECK ((revision > 0)),
-    CONSTRAINT gateway_workbench_role_assignments_role_check CHECK ((role = ANY (ARRAY['superadmin'::text, 'ai manager'::text, 'workspace admin'::text, 'workspace manager'::text, 'business manager'::text, 'audit'::text])))
+    CONSTRAINT gateway_role_assignments_check CHECK ((((actor_id IS NOT NULL) AND (issuer IS NULL) AND (group_id IS NULL)) OR ((actor_id IS NULL) AND (issuer IS NOT NULL) AND (group_id IS NOT NULL)))),
+    CONSTRAINT gateway_role_assignments_check1 CHECK (((role <> 'superadmin'::text) OR (workspace_id = ''::text))),
+    CONSTRAINT gateway_role_assignments_check2 CHECK (((role <> ALL (ARRAY['workspace admin'::text, 'workspace manager'::text])) OR (workspace_id <> ''::text))),
+    CONSTRAINT gateway_role_assignments_check3 CHECK (((NOT audit_export) OR (role = 'audit'::text))),
+    CONSTRAINT gateway_role_assignments_check4 CHECK (((NOT key_leak_report) OR (role = 'audit'::text))),
+    CONSTRAINT gateway_role_assignments_revision_check CHECK ((revision > 0)),
+    CONSTRAINT gateway_role_assignments_role_check CHECK ((role = ANY (ARRAY['superadmin'::text, 'ai manager'::text, 'workspace admin'::text, 'workspace manager'::text, 'business manager'::text, 'audit'::text])))
 );
 
 ALTER TABLE ONLY gateway_admin_actors
@@ -141,7 +139,7 @@ ALTER TABLE ONLY gateway_admin_actors
     ADD CONSTRAINT gateway_admin_actors_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_admin_grant_revocations
-    ADD CONSTRAINT gateway_admin_grant_revocations_pkey PRIMARY KEY (actor_id, role, project_id, workspace_id, permission);
+    ADD CONSTRAINT gateway_admin_grant_revocations_pkey PRIMARY KEY (actor_id, permission, workspace_id, project_id);
 
 ALTER TABLE ONLY gateway_bootstrap_credentials
     ADD CONSTRAINT gateway_bootstrap_credentials_pkey PRIMARY KEY (id);
@@ -155,19 +153,19 @@ ALTER TABLE ONLY gateway_oidc_transactions
 ALTER TABLE ONLY gateway_sessions
     ADD CONSTRAINT gateway_sessions_pkey PRIMARY KEY (token_hash);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_pkey PRIMARY KEY (assignment_id, actor_id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_pkey PRIMARY KEY (assignment_id, actor_id);
 
-ALTER TABLE ONLY gateway_workbench_role_assignments
-    ADD CONSTRAINT gateway_workbench_role_assignments_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY gateway_role_assignments
+    ADD CONSTRAINT gateway_role_assignments_pkey PRIMARY KEY (id);
 
 CREATE INDEX gateway_oidc_transactions_expiry ON gateway_oidc_transactions USING btree (expires_at);
 
 CREATE INDEX gateway_sessions_actor ON gateway_sessions USING btree (actor_id) WHERE (actor_id <> ''::text);
 
-CREATE INDEX gateway_workbench_assignments_actor ON gateway_workbench_role_assignments USING btree (actor_id) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_role_assignments_actor ON gateway_role_assignments USING btree (actor_id) WHERE (revoked_at IS NULL);
 
-CREATE INDEX gateway_workbench_assignments_group ON gateway_workbench_role_assignments USING btree (issuer, group_id) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_role_assignments_group ON gateway_role_assignments USING btree (issuer, group_id) WHERE (revoked_at IS NULL);
 
 
 -- section: keys
@@ -2828,14 +2826,14 @@ CREATE UNIQUE INDEX gateway_event_subscription_current_secret ON gateway_event_s
 ALTER TABLE ONLY gateway_admin_grant_revocations
     ADD CONSTRAINT gateway_admin_grant_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES gateway_workbench_role_assignments(id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES gateway_role_assignments(id);
 
-ALTER TABLE ONLY gateway_workbench_role_assignments
-    ADD CONSTRAINT gateway_workbench_role_assignments_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
+ALTER TABLE ONLY gateway_role_assignments
+    ADD CONSTRAINT gateway_role_assignments_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
 
 -- section: keys/links

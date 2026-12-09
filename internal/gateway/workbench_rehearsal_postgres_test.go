@@ -29,7 +29,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 		writer:   {{Role: RolePlatformAdmin, Scope: legacy, Permissions: run}, {Role: RolePlatformAdmin, Scope: otherLegacy, Permissions: read}},
 		reader:   {{Role: RolePlatformAdmin, Scope: legacy, Permissions: read}},
 	})
-	admin.EvaluationScopes = []Scope{legacy, otherLegacy}
+	admin.EvaluationScopes = []Scope{WorkspaceID: otherLegacy, ProjectID: legacy}
 	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	const primary, backup = "pw09-primary", "pw09-backup"
 	const primaryAlias, backupAlias = "assist", "assist-backup"

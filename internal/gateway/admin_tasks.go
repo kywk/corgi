@@ -212,7 +212,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	asUTC(&t.CreatedAt)
 	asUTC(&t.UpdatedAt)
 	if workbenchProject != nil && workbenchWorkspace != nil {
-		t.WorkbenchScope = &workbenchScope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
+		t.WorkbenchScope = &Scope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
 	}
 	if targetType != nil && targetID != nil {
 		t.Target = &operationsTarget{Type: *targetType, ID: *targetID}
@@ -248,7 +248,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 type adminTaskViews map[string]*schedulingProject
 
 func (views adminTaskViews) taskView(op *operation, t adminTaskRow) (adminTask, error) {
-	if op.authorize(Scope{t.ProjectID, t.WorkspaceID}, RolePlatformAdmin, RoleProjectAdmin) != nil {
+	if op.authorize(workbenchProjectWrite, Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}) != nil {
 		t.UserID = ""
 	}
 	if t.Status != "queued" {
@@ -281,7 +281,7 @@ func getAdminTask(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	t, err := scanAdminTask(op.row(op.adminTaskSelect()+` WHERE t.id=$1 AND ($2='' OR t.project_id=$2)
 		AND ($3='' OR t.workspace_id=$3) AND `+allowed, args...))
 	if err != nil {
@@ -297,21 +297,10 @@ func listTasks(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid task query")
 	}
 	statisticsView := query.Get("view") == "statistics"
-	action := workbenchSettingsRead
 	if statisticsView {
-		action = workbenchStatistics
-		op.workbenchAccess = workbenchWorkspaceRoute(workbenchStatistics, RoleOperator)
-		op.workbenchGrants, err = op.workbenchLegacyGrants(op.workbenchAccess, "")
-		if err != nil {
-			return reply{}, err
-		}
-		// Match the grants used for the aggregate, including for actors with a broader operator grant.
-		op.gate = adminCostRead
-		if len(op.adminGrants("")) == 0 && !op.hasWorkbenchRouteAction() {
-			return reply{}, errForbidden
-		}
+		op.gate = workbenchStatistics
 	}
-	scope, err := op.operationsReadScope(query, action)
+	scope, err := op.operationsReadScope(query, op.gate)
 	if err != nil {
 		return reply{}, err
 	}
@@ -324,7 +313,7 @@ func listTasks(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if opts.limit == 0 && len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0 {
+	if opts.limit == 0 && len(op.assignmentsWithRole(workbenchSuperadmin, workbenchWorkspaceAdmin)) == 0 {
 		opts.limit = defaultTaskPageLimit
 	}
 	page := adminTaskPage{Tasks: make([]adminTask, 0, opts.limit)}
@@ -438,7 +427,7 @@ func (op *operation) adminTaskCandidates(scope Scope, opts adminTaskQuery, limit
 		args = append(args, cursor.createdAt, cursor.id)
 		cursorFilter = " AND t.created_at=$9 AND t.id>$10"
 	}
-	filtered += " AND " + op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	filtered += " AND " + op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	for _, f := range []struct{ expr, value string }{
 		{taskTargetType, opts.targetType}, {taskTargetID, opts.targetID},
 		{taskExecutionKind, opts.executionKind}, {taskEffectiveAgent, opts.effectiveAgentID}, {"da.provider_id", opts.providerID},

@@ -31,7 +31,7 @@ func (c *eventTestClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
 func eventTestGateway(t *testing.T, cfg Config, clock *eventTestClock) *Gateway {
 	t.Helper()
-	cfg.AdminToken, cfg.Identity = "", nil
+	cfg.BootstrapToken, cfg.Identity = "", nil
 	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		grant := Grant{Role: RolePlatformAdmin}
 		switch r.Header.Get("X-Fixture-Scope") {

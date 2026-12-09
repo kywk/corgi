@@ -23,14 +23,14 @@ const evaluationPath = "/admin/projects/alpha/workspaces/evaluation/agents/" + e
 func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseDraft) {
 	t.Helper()
 	f := newPostgresFixture(t)
-	scope := Scope{"alpha", "evaluation"}
+	scope := Scope{WorkspaceID: "evaluation", ProjectID: "alpha"}
 	grants := map[string][]Grant{
 		"evaluation-writer":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
 		"evaluation-peer":    {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
 		"evaluation-reader":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead}}},
 		"evaluation-revoked": {{Role: RolePlatformAdmin}},
 		"evaluation-other": {{Role: RolePlatformAdmin},
-			{Role: RolePlatformAdmin, Scope: Scope{"alpha", "qa"}, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
+			{Role: RolePlatformAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
 	}
 	admin := releaseTestAdmin(grants)
 	admin.EvaluationScopes = []Scope{scope}

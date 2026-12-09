@@ -17,7 +17,7 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	bKey := f.key("beta", RoleProject, "qa").Token
 	admin := f.key("alpha", RoleProjectAdmin).Token
 	db := adminTaskFixtureDB(t, f)
-	qa := Scope{"alpha", "qa"}
+	qa := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
 	const catalog = "/admin/company-agents/" + testAgent
 	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
 	const domain = "WB02-SYNTH-DOMAIN"

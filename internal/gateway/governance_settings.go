@@ -25,8 +25,8 @@ type GovernanceSettings struct {
 }
 
 func (g *Gateway) governanceSettingsRoutes() {
-	g.route("GET /v1/admin/governance-settings", adminSession, "", getGovernanceSettings)
-	g.route("PUT /v1/admin/governance-settings", adminSession, workbenchGovernanceSettingsWrite, putGovernanceSettings)
+	g.route("GET /v1/admin/governance-settings", gateSession, "", getGovernanceSettings)
+	g.route("PUT /v1/admin/governance-settings", workbenchGovernanceSettingsWrite, workbenchGovernanceSettingsWrite, putGovernanceSettings)
 }
 
 // loadGovernanceSettings reads the current policy within the caller's transaction.
@@ -41,7 +41,7 @@ func (op *operation) loadGovernanceSettings() (GovernanceSettings, error) {
 }
 
 func (op *operation) authorizeGovernanceSettings(action string) error {
-	_, err := op.authorizeWorkbench(action, workbenchScope{})
+	_, err := op.decide(action, Scope{})
 	if err == errNotFound {
 		// This route has a single platform-wide scope.
 		return errForbidden

@@ -172,7 +172,7 @@ func putWorkspaceAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.requireLegacyReleaseWrite(ReleaseTarget{Scope: Scope{w.ProjectID, w.ID}, AgentID: a.ID}); err != nil {
+	if err := op.requireLegacyReleaseWrite(ReleaseTarget{Scope: Scope{WorkspaceID: w.ID, ProjectID: w.ProjectID}, AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -293,7 +293,7 @@ func (c *AgentCustomization) normalize() error {
 }
 
 func (s WorkspaceAgentAssignment) releaseTarget() ReleaseTarget {
-	return ReleaseTarget{Scope: Scope{s.ProjectID, s.WorkspaceID}, AgentID: s.AgentID}
+	return ReleaseTarget{Scope: Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}, AgentID: s.AgentID}
 }
 
 func revokeWorkspaceAgent(op *operation) (reply, error) {

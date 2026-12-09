@@ -11,7 +11,7 @@ import (
 func TestPostgresReleaseInbox(t *testing.T) {
 	const inbox = "/admin/release-inbox"
 	const author, reviewer = "inbox-author", "inbox-reviewer"
-	alphaQA, betaQA := Scope{"alpha", "qa"}, Scope{"beta", "qa"}
+	alphaQA, betaQA := Scope{WorkspaceID: "qa", ProjectID: "alpha"}, Scope{WorkspaceID: "qa", ProjectID: "beta"}
 	grants := map[string][]Grant{
 		author:      {{Role: RolePlatformAdmin}},
 		reviewer:    {{Role: RolePlatformAdmin}},

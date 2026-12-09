@@ -59,37 +59,28 @@ func scanKeyRequest(row scanner) (keyRequest, error) {
 }
 
 func (g *Gateway) keyRequestRoutes() {
-	g.route("POST /v1/admin/projects/{project_id}/key-requests", adminSession, "key.request.submit", submitKeyRequest)
-	g.route("GET /v1/admin/key-requests", adminSession, "", listKeyRequests)
-	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve", adminSession, "key.request.approve", approveKeyRequest)
-	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject", adminSession, "key.request.reject", rejectKeyRequest)
-	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue", adminSession, "key.request.issue", issueRequestedKey)
+	g.route("POST /v1/admin/projects/{project_id}/key-requests", gateSession, "key.request.submit", submitKeyRequest)
+	g.route("GET /v1/admin/key-requests", gateSession, "", listKeyRequests)
+	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve", gateSession, "key.request.approve", approveKeyRequest)
+	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject", gateSession, "key.request.reject", rejectKeyRequest)
+	g.route("POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue", gateSession, "key.request.issue", issueRequestedKey)
 }
 
 func (op *operation) keyRequestScopes(action, projectID string) ([]Scope, error) {
-	roles := []Role{RolePlatformAdmin}
-	if action == workbenchKeyIssue {
-		roles = append(roles, RoleProjectAdmin)
-	}
-	grants := op.adminGrants("", roles...)
 	var scopes []Scope
-	for _, grant := range grants {
-		if grant.Scope == (Scope{}) {
+	for _, a := range op.actor.Assignments {
+		if !a.allows(action) {
+			continue
+		}
+		if a.Scope == (Scope{}) {
 			return []Scope{{}}, nil
 		}
-		scopes = append(scopes, grant.Scope)
+		scopes = append(scopes, a.Scope)
 	}
-	if !op.hasWorkbenchAction(action) {
-		if len(scopes) == 0 {
-			return nil, errForbidden
-		}
-		return scopes, nil
+	if len(scopes) == 0 {
+		return nil, errForbidden
 	}
-	mapped, err := op.workbenchLegacyGrants(workbenchWorkspaceRoute(action, RoleProjectAdmin), projectID)
-	for _, grant := range mapped {
-		scopes = append(scopes, grant.Scope)
-	}
-	return scopes, err
+	return scopes, nil
 }
 
 func keyRequestScopeVisible(scopes []Scope, target Scope) bool {
@@ -100,7 +91,7 @@ func keyRequestScopeVisible(scopes []Scope, target Scope) bool {
 
 func keyRequestScopeCovered(scopes []Scope, projectID string, workspaces []string) bool {
 	for _, workspaceID := range workspaces {
-		if !keyRequestScopeVisible(scopes, Scope{projectID, workspaceID}) {
+		if !keyRequestScopeVisible(scopes, Scope{WorkspaceID: workspaceID, ProjectID: projectID}) {
 			return false
 		}
 	}
@@ -178,8 +169,8 @@ func submitKeyRequest(op *operation) (reply, error) {
 		}
 		var originalWorkspaces []string
 		if err := op.row(`SELECT workspace_ids FROM gateway_keys
-			WHERE project_id=$1 AND id=$2 AND COALESCE(lineage_id,id)=id AND role=$3`,
-			p.ID, lineage, RoleProject).Scan(pq.Array(&originalWorkspaces)); err != nil {
+			WHERE project_id=$1 AND id=$2 AND COALESCE(lineage_id,id)=id AND purpose=$3`,
+			p.ID, lineage, "consumer").Scan(pq.Array(&originalWorkspaces)); err != nil {
 			return reply{}, missing(err)
 		}
 		if !keyRequestScopeCovered(scopes, p.ID, originalWorkspaces) {
@@ -212,7 +203,7 @@ func listKeyRequests(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	scope := Scope{q.Get("project_id"), q.Get("workspace_id")}
+	scope := Scope{WorkspaceID: q.Get("workspace_id"), ProjectID: q.Get("project_id")}
 	status := q.Get("status")
 	if !scope.valid() || q.Has("workspace_id") && scope.WorkspaceID == "" ||
 		q.Has("status") && !slices.Contains([]string{keyRequestPending, keyRequestApproved, keyRequestRejected, keyRequestExpired, keyRequestIssued}, status) {
@@ -367,7 +358,7 @@ func issueRequestedKey(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	key := ProjectKey{ProjectID: p.ID, Name: r.Name, Role: RoleProject, WorkspaceIDs: r.WorkspaceIDs,
+	key := ProjectKey{ProjectID: p.ID, Name: r.Name, Purpose: "consumer", WorkspaceIDs: r.WorkspaceIDs,
 		keyMetadata: keyMetadata{Environment: &r.Environment, OwnerActorID: &r.OwnerActorID, OwningTeam: &r.OwningTeam, Description: &r.Description}}
 	out, err := op.saveKey(p, key, r.ExpiresAt)
 	if err != nil {

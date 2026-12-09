@@ -43,7 +43,7 @@ func newLiveGateway(t *testing.T) *liveGateway {
 
 	g := &liveGateway{t: t, admin: "fixture-admin", seen: map[string]int{}, refuse: map[string]int{}}
 	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
-		DatabaseURL: dsn, AdminToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 	}, gateway.AdminConfig{})
 	if err != nil {

@@ -3,7 +3,6 @@ package gateway
 import (
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -15,24 +14,11 @@ type keyCostAlert struct {
 }
 
 func (g *Gateway) keyCostAlertRoutes() {
-	access := workbenchWorkspaceRoute(workbenchBudgetWrite, RoleProjectAdmin)
-	// A Key may be limited to a Workspace. Authorize its stored scope after
-	// authenticating the administrator and resolving mapped budget grants.
-	g.route("PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", adminSession, "key.cost_alert.put", putKeyCostAlert, access)
-	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", adminSession, "key.cost_alert.delete", deleteKeyCostAlert, access)
+	g.route("PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", workbenchBudgetWrite, "key.cost_alert.put", putKeyCostAlert)
+	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", workbenchBudgetWrite, "key.cost_alert.delete", deleteKeyCostAlert)
 }
 
 func (op *operation) costAlertKey() (ProjectKey, error) {
-	grants := op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)
-	if len(grants) == 0 && !op.hasWorkbenchRouteAction() {
-		return ProjectKey{}, errForbidden
-	}
-	projectID := op.request.PathValue("project_id")
-	if !slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Scope.ProjectID == "" || g.Scope.ProjectID == projectID
-	}) {
-		return ProjectKey{}, errNotFound
-	}
 	p, err := op.managedProject()
 	if err != nil {
 		return ProjectKey{}, err
@@ -42,18 +28,8 @@ func (op *operation) costAlertKey() (ProjectKey, error) {
 	if err != nil {
 		return ProjectKey{}, err
 	}
-	covers := func(workspaceID string) bool {
-		return slices.ContainsFunc(grants, func(g Grant) bool { return g.Scope.covers(Scope{p.ID, workspaceID}) })
-	}
-	if !covers("") {
-		if key.Role != RoleProject || len(key.WorkspaceIDs) == 0 {
-			return ProjectKey{}, errNotFound
-		}
-		for _, workspaceID := range key.WorkspaceIDs {
-			if !covers(workspaceID) {
-				return ProjectKey{}, errNotFound
-			}
-		}
+	if err := op.authorize(workbenchBudgetWrite, keyScope(p.ID, key)); err != nil {
+		return ProjectKey{}, err
 	}
 	op.event.ResourceID = key.ID
 	if len(key.WorkspaceIDs) == 1 {

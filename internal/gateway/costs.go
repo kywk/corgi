@@ -9,10 +9,10 @@ import (
 )
 
 func (g *Gateway) costRoutes() {
-	g.route("GET /v1/admin/costs", adminCostRead, "", listCosts, workbenchWorkspaceRoute(workbenchCostRead, RoleProjectAdmin))
-	g.route("POST /v1/admin/projects/{project_id}/models/{model_id}/prices", RolePlatformAdmin, "model.price", createModelPrice)
-	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", RolePlatformAdmin, "cost.budget", putCostBudgetWithEvents, workbenchProjectRoute(workbenchBudgetWrite, RoleProjectAdmin))
-	g.route("POST /v1/admin/projects/{project_id}/cost-reconciliations", RolePlatformAdmin, "model.reconcile", reconcileProjectModel)
+	g.route("GET /v1/admin/costs", workbenchCostRead, "", listCosts)
+	g.route("POST /v1/admin/projects/{project_id}/models/{model_id}/prices", workbenchModelPriceWrite, "model.price", createModelPrice)
+	g.route("PUT /v1/admin/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudgetWithEvents)
+	g.route("POST /v1/admin/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
 	g.keyCostAlertRoutes()
 }
 
@@ -25,7 +25,7 @@ type costEntry struct {
 	KeyID            *string           `json:"key_id"`
 	KeyLineageID     *string           `json:"key_lineage_id"`
 	AgentID          string            `json:"agent_id,omitempty"`
-	WorkbenchScope   *workbenchScope   `json:"workbench_scope"`
+	WorkbenchScope   *Scope   `json:"workbench_scope"`
 	Target           *operationsTarget `json:"target"`
 	EffectiveAgentID *string           `json:"effective_agent_id"`
 	ProviderID       *string           `json:"provider_id"`
@@ -94,7 +94,7 @@ type budgetAlert struct {
 }
 
 type costPage struct {
-	WorkbenchScope *workbenchScope  `json:"workbench_scope,omitempty"`
+	WorkbenchScope *Scope  `json:"workbench_scope,omitempty"`
 	Entries        []costEntry      `json:"entries"`
 	Totals         []costTotal      `json:"totals"`
 	ByPriceVersion []costPriceTotal `json:"by_price_version"`
@@ -182,7 +182,7 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 		filters.attemptID, filters.requestID, filters.routeAttempt, filters.routeKey, filters.priceVersion,
 		filters.targetType, filters.targetID, filters.executionKind, filters.effectiveAgentID, filters.providerID,
 		filters.keyLineageID}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
@@ -223,7 +223,7 @@ func scanCostEntry(row scanner) (costEntry, error) {
 		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &e.EffectiveAgentID, &e.ProviderID,
 		&e.ProviderModelID, &e.ExecutionKind, &e.InputRate, &e.OutputRate, &e.KeyID, &e.KeyLineageID)
 	if workbenchProject != nil && workbenchWorkspace != nil {
-		e.WorkbenchScope = &workbenchScope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
+		e.WorkbenchScope = &Scope{ProjectID: *workbenchProject, WorkspaceID: *workbenchWorkspace}
 	}
 	if targetType != nil && targetID != nil {
 		e.Target = &operationsTarget{Type: *targetType, ID: *targetID}
@@ -316,7 +316,7 @@ func listCosts(op *operation) (reply, error) {
 			return reply{}, invalid("Invalid offset")
 		}
 	}
-	out := costPage{Before: op.now.Add(time.Microsecond), WorkbenchScope: op.workbenchReportScope}
+	out := costPage{Before: op.now.Add(time.Microsecond)}
 	if value := query.Get("before"); value != "" {
 		out.Before, err = time.Parse(time.RFC3339Nano, value)
 		if err != nil {
@@ -410,12 +410,12 @@ func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, 
 }
 
 func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAlert, error) {
-	if scope.WorkspaceID != "" || op.workbenchReportScope != nil {
+	if scope.WorkspaceID != "" {
 		return []budgetAlert{}, nil
 	}
 	args := []any{op.now, scope.ProjectID, currency}
 	// A Project-wide alert is visible only to grants covering the whole Project.
-	allowed := op.scopeFilter("b.project_id", "''", &args)
+	allowed := op.scopeFilter(op.gate, &args, "''", "b.project_id")
 	rows, err := op.rows(`SELECT b.project_id,b.currency,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
 		v.estimate::text,v.hold::text,
 		CASE WHEN v.estimate+v.hold >= b.limit_micros

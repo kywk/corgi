@@ -18,7 +18,7 @@ type workbenchFixtureCase struct {
 	ID      string                   `json:"id"`
 	ActorID string                   `json:"actor_id"`
 	Action  string                   `json:"action"`
-	Scope   workbenchScope           `json:"scope"`
+	Scope   Scope           `json:"scope"`
 	Expect  workbenchFixtureDecision `json:"expect"`
 }
 
@@ -69,8 +69,8 @@ func TestPW03WorkbenchRBACFixture(t *testing.T) {
 			t.Fatalf("role %q actions = %v; want %v", role, workbenchRoleActions[role], actions)
 		}
 	}
-	resolve := func(scope workbenchScope) (workbenchScope, error) {
-		if scope == (workbenchScope{}) {
+	resolve := func(scope Scope) (Scope, error) {
+		if scope == (Scope{}) {
 			return scope, nil
 		}
 		workspace, exists := fixture.Workspaces[scope.WorkspaceID]

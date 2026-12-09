@@ -30,7 +30,7 @@ type statisticsQuery struct {
 
 type adminStatistics struct {
 	Scope           Scope               `json:"scope"`
-	WorkbenchScope  *workbenchScope     `json:"workbench_scope,omitempty"`
+	WorkbenchScope  *Scope     `json:"workbench_scope,omitempty"`
 	AgentID         *string             `json:"agent_id,omitempty"`
 	Currency        string              `json:"currency,omitempty"`
 	TimeZone        string              `json:"time_zone"`
@@ -162,11 +162,11 @@ func parseStatisticsQuery(query url.Values, now time.Time) (out statisticsQuery,
 }
 
 func (g *Gateway) getAdminStatistics(r *http.Request) (reply, error) {
-	return g.readAdminSnapshot(r, adminCostRead, getAdminStatistics, workbenchWorkspaceRoute(workbenchStatistics, RoleProjectAdmin))
+	return g.readAdminSnapshot(r, workbenchStatistics, getAdminStatistics)
 }
 
 func getAdminStatistics(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id", "workbench_project_id", "workbench_workspace_id",
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
 		"agent_id", "currency", "from", "before", "agent_limit", "agent_offset",
 		"target_type", "target_id", "effective_agent_id", "execution_kind", "provider_id")
 	if err != nil {
@@ -186,7 +186,7 @@ func getAdminStatistics(op *operation) (reply, error) {
 
 func (op *operation) readAdminStatistics(filters statisticsQuery) (adminStatistics, error) {
 	out := adminStatistics{
-		Scope: filters.Scope, WorkbenchScope: op.workbenchReportScope,
+		Scope: filters.Scope,
 		AgentID: filters.AgentID, Currency: filters.Currency, TimeZone: "UTC", ObservedAt: op.now,
 		AvailableGroups: []string{"day", "agent"},
 		Current:         statisticsPeriod{statisticsWindow: filters.Current, Costs: []statisticsCost{}},
@@ -243,7 +243,7 @@ const statisticsTaskFilter = `($1='' OR t.project_id=$1) AND ($2='' OR t.workspa
 	AND ($3::text IS NULL OR ` + taskOriginalAgent + `=$3)`
 
 func (op *operation) statisticsDispatchFilter(q statisticsQuery, args *[]any) string {
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", args)
+	allowed := op.scopeFilter(op.gate, args, "t.workspace_id", "t.project_id")
 	for _, f := range []struct{ expr, value string }{
 		{taskTargetType, q.targetType}, {taskTargetID, q.targetID}, {taskExecutionKind, q.executionKind},
 		{taskEffectiveAgent, q.effectiveAgentID}, {"da.provider_id", q.ProviderID},
@@ -261,9 +261,6 @@ func (op *operation) statisticsTaskQuery(q statisticsQuery) (string, []any) {
 		op.now, q.AgentLimit + 1, q.AgentOffset}
 	allowed := op.statisticsDispatchFilter(q, &args)
 	workspace := "t.project_id,t.workspace_id"
-	if op.workbenchReportScope != nil {
-		workspace = "'' AS project_id,'' AS workspace_id"
-	}
 	return `WITH samples AS (
 		SELECT t.created_at >= $5 AS is_current,
 			(CASE WHEN t.created_at >= $5 THEN NULLIF(` + taskOriginalAgent + `,'') END) COLLATE "C" AS agent_id,

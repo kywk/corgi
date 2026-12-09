@@ -42,7 +42,7 @@ func newRudyHistoryFixture(t *testing.T, ui http.Handler) rudyDiagnosisFixture {
 		{rudyHistoryAdmin, workbenchSuperadmin, ""},
 	} {
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+assignment.subject, testAdmin, "", map[string]any{
-			"subject": assignment.subject, "role": assignment.role, "scope": workbenchScope{WorkspaceID: assignment.workspace},
+			"subject": assignment.subject, "role": assignment.role, "scope": Scope{WorkspaceID: assignment.workspace},
 			"reason": "History fixture",
 		})
 	}

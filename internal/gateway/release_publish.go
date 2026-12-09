@@ -15,16 +15,16 @@ type ReleaseReview struct {
 	DraftVersion     int64     `json:"draft_version"`
 	PreflightID      string    `json:"preflight_id"`
 	ActorID          string    `json:"actor_id"`
-	ActorRole        Role      `json:"actor_role"`
+	ActorRole        string      `json:"actor_role"`
 	Scope            Scope     `json:"scope"`
 	At               time.Time `json:"at"`
 	ReasonCode       string    `json:"reason_code"`
 	ChangeReasonCode string    `json:"change_reason_code"`
 }
 
-func (op *operation) releaseVersionRequest() (storedReleaseDraft, Grant, error) {
+func (op *operation) releaseVersionRequest() (storedReleaseDraft, RoleAssignment, error) {
 	if !op.namedReleaseActor() {
-		return storedReleaseDraft{}, Grant{}, errForbidden
+		return storedReleaseDraft{}, RoleAssignment{}, errForbidden
 	}
 	d, grant, err := op.authorizedReleaseDraft()
 	if err != nil {
@@ -177,7 +177,7 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 	r := d.Review
 	if r == nil || r.ActorID == "" || r.ActorID == d.AuthorID || slices.Contains(d.editorIDs, r.ActorID) ||
 		r.DraftID != d.DraftID || r.DraftVersion != d.DraftVersion || r.PreflightID != d.Preflight.PreflightID ||
-		!r.Scope.covers(d.Target.Scope) || (r.ActorRole != RolePlatformAdmin && (d.platformOnly || r.ActorRole != RoleProjectAdmin)) {
+		!r.Scope.covers(d.Target.Scope) || (r.ActorRole != workbenchSuperadmin && (d.platformOnly || r.ActorRole != workbenchWorkspaceAdmin)) {
 		return false, nil
 	}
 	if d.reviewWorkbench {

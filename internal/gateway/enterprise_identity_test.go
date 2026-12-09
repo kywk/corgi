@@ -191,10 +191,10 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 			return AdminIdentity{}, nil
 		}
 		identity := AdminIdentity{Actor: Actor{Kind: "human", ID: "host-actor"}, Grants: []Grant{
-			{Role: RoleOperator, Scope: Scope{"beta", "qa"}},
+			{Role: RoleOperator, Scope: Scope{WorkspaceID: "qa", ProjectID: "beta"}},
 		}}
 		if !revoked.Load() {
-			identity.Grants = append(identity.Grants, Grant{Role: RoleProjectAdmin, Scope: Scope{"alpha", "qa"}})
+			identity.Grants = append(identity.Grants, Grant{Role: RoleProjectAdmin, Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}})
 		}
 		return identity, nil
 	}})

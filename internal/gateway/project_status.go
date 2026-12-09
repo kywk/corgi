@@ -40,7 +40,7 @@ func (op *operation) checkProjectManagement(p Project) error {
 	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
 		return nil
 	}
-	if op.workbenchAccess.action == workbenchKeyIssue || op.workbenchAccess.action == workbenchKeySuspend {
+	if op.gate == workbenchKeyIssue || op.gate == workbenchKeySuspend {
 		// Key handlers authorize the Key's scope before checking whether the change is allowed.
 		return nil
 	}

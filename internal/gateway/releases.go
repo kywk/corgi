@@ -33,45 +33,44 @@ type ReleaseRevision struct {
 
 func (g *Gateway) releaseRoutes() {
 	g.mux.HandleFunc("GET /v1/admin/release-inbox", routeHandler(g.getReleaseInbox))
-	g.route("GET /v1/admin/release-governance", RolePlatformAdmin, "", getReleaseGovernance)
-	g.route("PUT /v1/admin/release-governance", RolePlatformAdmin, "release.governance.update", putReleaseGovernance)
-	g.route("GET /v1/admin/projects/{project_id}/release-governance", RoleProjectAdmin, "", getReleaseGovernance)
-	g.route("PUT /v1/admin/projects/{project_id}/release-governance", RolePlatformAdmin, "release.governance.update", putReleaseGovernance)
+	g.route("GET /v1/admin/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
+	g.route("PUT /v1/admin/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
+	g.route("GET /v1/admin/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "", getReleaseGovernance)
+	g.route("PUT /v1/admin/projects/{project_id}/release-governance", workbenchPlatformPolicyWrite, "release.governance.update", putReleaseGovernance)
 
-	g.route("GET /v1/admin/company-agents/{agent_id}/drafts", RolePlatformAdmin, "", listReleaseDrafts)
-	g.route("POST /v1/admin/company-agents/{agent_id}/drafts", RolePlatformAdmin, "revision.draft.create", createReleaseDraft)
-	g.route("GET /v1/admin/company-agents/{agent_id}/drafts/{draft_id}", RolePlatformAdmin, "", getReleaseDraft)
-	g.route("PATCH /v1/admin/company-agents/{agent_id}/drafts/{draft_id}", RolePlatformAdmin, "revision.draft.update", updateReleaseDraft)
-	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/preflight", RolePlatformAdmin, "", preflightReleaseDraft)
-	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/approve", RolePlatformAdmin, "revision.approve", approveReleaseDraft)
-	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/reject", RolePlatformAdmin, "revision.reject", rejectReleaseDraft)
-	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/publish", RolePlatformAdmin, "revision.publish", publishReleaseDraft)
-	g.route("GET /v1/admin/company-agents/{agent_id}/revisions", adminAuditRead, "", listReleaseRevisions)
-	g.route("GET /v1/admin/company-agents/{agent_id}/revisions/{revision}", adminAuditRead, "", getReleaseRevision)
-	g.route("POST /v1/admin/company-agents/{agent_id}/revisions/{revision}/restore", RolePlatformAdmin, "revision.draft.create", restoreReleaseDraft)
+	g.route("GET /v1/admin/company-agents/{agent_id}/drafts", workbenchPlatformPolicyWrite, "", listReleaseDrafts)
+	g.route("POST /v1/admin/company-agents/{agent_id}/drafts", workbenchPlatformPolicyWrite, "revision.draft.create", createReleaseDraft)
+	g.route("GET /v1/admin/company-agents/{agent_id}/drafts/{draft_id}", workbenchPlatformPolicyWrite, "", getReleaseDraft)
+	g.route("PATCH /v1/admin/company-agents/{agent_id}/drafts/{draft_id}", workbenchPlatformPolicyWrite, "revision.draft.update", updateReleaseDraft)
+	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/preflight", workbenchPlatformPolicyWrite, "", preflightReleaseDraft)
+	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/approve", workbenchPlatformPolicyWrite, "revision.approve", approveReleaseDraft)
+	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/reject", workbenchPlatformPolicyWrite, "revision.reject", rejectReleaseDraft)
+	g.route("POST /v1/admin/company-agents/{agent_id}/drafts/{draft_id}/publish", workbenchPlatformPolicyWrite, "revision.publish", publishReleaseDraft)
+	g.route("GET /v1/admin/company-agents/{agent_id}/revisions", workbenchAuditRead, "", listReleaseRevisions)
+	g.route("GET /v1/admin/company-agents/{agent_id}/revisions/{revision}", workbenchAuditRead, "", getReleaseRevision)
+	g.route("POST /v1/admin/company-agents/{agent_id}/revisions/{revision}/restore", workbenchPlatformPolicyWrite, "revision.draft.create", restoreReleaseDraft)
 
-	publish := workbenchWorkspaceRoute(workbenchPublish, RoleProjectAdmin)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts", RoleProjectAdmin, "", listReleaseDrafts, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts", RoleProjectAdmin, "revision.draft.create", createReleaseDraft, publish)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}", RoleProjectAdmin, "", getReleaseDraft, publish)
-	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}", RoleProjectAdmin, "revision.draft.update", updateReleaseDraft, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/preflight", RoleProjectAdmin, "", preflightReleaseDraft, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/approve", RoleProjectAdmin, "revision.approve", approveReleaseDraft, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/reject", RoleProjectAdmin, "revision.reject", rejectReleaseDraft, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/publish", RoleProjectAdmin, "revision.publish", publishReleaseDraft, publish)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions", adminAuditRead, "", listReleaseRevisions, publish)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}", adminAuditRead, "", getReleaseRevision, publish)
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}/restore", RoleProjectAdmin, "revision.draft.create", restoreReleaseDraft, publish)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions", adminAuditRead, "", listLinkedCatalogRevisions, publish)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions/{revision}", adminAuditRead, "", getLinkedCatalogRevision, publish)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts", workbenchPublish, "", listReleaseDrafts)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts", workbenchPublish, "revision.draft.create", createReleaseDraft)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}", workbenchPublish, "", getReleaseDraft)
+	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}", workbenchPublish, "revision.draft.update", updateReleaseDraft)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/preflight", workbenchPublish, "", preflightReleaseDraft)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/approve", workbenchPublish, "revision.approve", approveReleaseDraft)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/reject", workbenchPublish, "revision.reject", rejectReleaseDraft)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/drafts/{draft_id}/publish", workbenchPublish, "revision.publish", publishReleaseDraft)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions", workbenchPublish, "", listReleaseRevisions)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}", workbenchPublish, "", getReleaseRevision)
+	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/revisions/{revision}/restore", workbenchPublish, "revision.draft.create", restoreReleaseDraft)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions", workbenchPublish, "", listLinkedCatalogRevisions)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-revisions/{revision}", workbenchPublish, "", getLinkedCatalogRevision)
 }
 
-func (op *operation) releaseTarget(roles ...Role) (ReleaseTarget, error) {
+func (op *operation) releaseTarget(roles ...string) (ReleaseTarget, error) {
 	if op.workbenchPathScope().ProjectID != "" {
 		return op.workbenchReleaseTarget(roles...)
 	}
 	target := ReleaseTarget{
-		Scope:   Scope{op.request.PathValue("project_id"), op.request.PathValue("workspace_id")},
+		Scope:   Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: op.request.PathValue("project_id")},
 		AgentID: op.request.PathValue("agent_id"),
 	}
 	if !target.Scope.valid() || !validID(target.AgentID) {
@@ -223,12 +222,12 @@ func (op *operation) latestReleaseRevision(target ReleaseTarget) (ReleaseRevisio
 
 func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 	if target.AgentID == workbenchPublicationSubject {
-		return op.authorize(target.Scope, RolePlatformAdmin, RoleProjectAdmin) == nil
+		return op.authorize(workbenchProjectWrite, target.Scope) == nil
 	}
-	if op.authorize(target.Scope, RolePlatformAdmin) == nil {
+	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil {
 		return true
 	}
-	if target.ProjectID == "" || op.authorize(target.Scope, RoleProjectAdmin) != nil {
+	if target.ProjectID == "" || op.authorize(workbenchProjectWrite, target.Scope) != nil {
 		return false
 	}
 	assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
@@ -237,19 +236,19 @@ func (op *operation) canReadReleaseSettings(target ReleaseTarget) bool {
 
 func (op *operation) releaseHistoryTarget() (ReleaseTarget, error) {
 	if op.request.PathValue("project_id") == "" && op.workbenchPathScope().ProjectID == "" {
-		return op.releaseTarget(RolePlatformAdmin, RoleAuditor)
+		return op.releaseTarget(workbenchSuperadmin, workbenchAudit)
 	}
-	return op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin, RoleAuditor)
+	return op.releaseTarget(workbenchSuperadmin, workbenchWorkspaceAdmin, workbenchAudit)
 }
 
 func (op *operation) releaseHistoryWhere(target ReleaseTarget, linked bool, args *[]any) string {
 	if linked {
-		allowed := op.scopeFilter("link.project_id", "link.workspace_id", args)
+		allowed := op.scopeFilter(op.gate, args, "link.workspace_id", "link.project_id")
 		return `FROM gateway_release_catalog_scopes link JOIN gateway_release_revisions r
 			ON r.project_id='' AND r.workspace_id='' AND r.agent_id=link.agent_id AND r.revision=link.revision
 			WHERE link.project_id=$1 AND link.workspace_id=$2 AND link.agent_id=$3 AND ` + allowed
 	}
-	allowed := op.scopeFilter("r.project_id", "r.workspace_id", args)
+	allowed := op.scopeFilter(op.gate, args, "r.workspace_id", "r.project_id")
 	return `FROM gateway_release_revisions r WHERE r.project_id=$1 AND r.workspace_id=$2 AND r.agent_id=$3 AND ` + allowed
 }
 

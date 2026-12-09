@@ -45,9 +45,9 @@ var (
 )
 
 func (g *Gateway) workbenchDispatchRoutes() {
-	g.route("GET /v1/workbench/targets", RoleProject, "", listWorkbenchTargets)
-	g.route("POST /v1/workbench/tasks", RoleProject, "task.create", createWorkbenchTask)
-	g.route("GET /v1/workbench/tasks/{id}", RoleProject, "", getWorkbenchDispatchTask)
+	g.route("GET /v1/workbench/targets", gateConsumer, "", listWorkbenchTargets)
+	g.route("POST /v1/workbench/tasks", gateConsumer, "task.create", createWorkbenchTask)
+	g.route("GET /v1/workbench/tasks/{id}", gateConsumer, "", getWorkbenchDispatchTask)
 }
 
 // The HTTP credential identifies exactly one confirmed Project using the PW02
@@ -60,7 +60,7 @@ func (op *operation) workbenchHTTPIdentity() (WorkbenchConsumerIdentity, error) 
 	if op.actor.keyID == "" {
 		return identity, errUnauthenticated
 	}
-	if len(op.actor.WorkspaceIDs) != 1 {
+	if op.actor.WorkspaceID == "" {
 		return identity, errNotFound
 	}
 	identity.SourceKeyID, identity.UserID = op.actor.keyID, op.actor.UserID
@@ -131,7 +131,7 @@ func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchCon
 	}
 	op.event = AuditEvent{At: now, Action: "task.create", Outcome: "ok",
 		UserID: identity.UserID, CredentialID: identity.SourceKeyID,
-		Actor: &Actor{Kind: "consumer", ID: identity.UserID, Role: RoleProject}}
+		Actor: &Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"}}
 	id, err := op.enqueueWorkbenchTask(identity, body)
 	if err != nil {
 		return "", err

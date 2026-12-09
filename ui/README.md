@@ -90,7 +90,7 @@ docker exec corgi-e2e-db pg_isready -h 127.0.0.1 -U corgi -d corgi
 
 ```sh
 GATEWAY_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disable' \
-GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin \
+GATEWAY_BOOTSTRAP_TOKEN=local-corgi-e2e-admin \
 GATEWAY_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
 GATEWAY_ADMIN_DIR=ui/admin/dist \
 GATEWAY_ADDR=127.0.0.1:4174 \
@@ -102,7 +102,7 @@ go run ./cmd/gateway
 
 ```sh
 curl --fail http://127.0.0.1:4174/healthz
-GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e
+GATEWAY_BOOTSTRAP_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e
 GATEWAY_TEST_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disable' \
   go test -race ./...
 ```
@@ -114,7 +114,7 @@ GATEWAY_TEST_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=
 公司 Agent 管理流程可獨立執行，使用相同的 Gateway 與瀏覽器參數。測試涵蓋平台目錄、Workspace 分配與 Project 自訂權限。
 
 ```sh
-GATEWAY_ADMIN_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:company-agents
+GATEWAY_BOOTSTRAP_TOKEN=local-corgi-e2e-admin npm --prefix ui run test:e2e:company-agents
 ```
 
 ### 測試相依盤點

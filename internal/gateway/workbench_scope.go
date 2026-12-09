@@ -1,45 +1,9 @@
 package gateway
 
-import (
-	"context"
-	"database/sql"
-	"errors"
-)
-
-// WorkbenchScopeMapping records a confirmed one-to-one migration. The legacy
-// Project contains the legacy Workspace. In Scope, the Workspace owns the Project.
-type WorkbenchScopeMapping struct {
-	LegacyScope Scope  `json:"legacy_scope"`
-	Scope       Scope  `json:"scope"`
-	Source      string `json:"source"`
-	ConfirmedBy string `json:"confirmed_by"`
-}
-
-const workbenchMappingFields = `legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by`
-
-func scanWorkbenchMapping(row scanner) (WorkbenchScopeMapping, error) {
-	var m WorkbenchScopeMapping
-	err := row.Scan(&m.LegacyScope.ProjectID, &m.LegacyScope.WorkspaceID,
-		&m.Scope.ProjectID, &m.Scope.WorkspaceID, &m.Source, &m.ConfirmedBy)
-	return m, missing(err)
-}
+import "context"
 
 func validWorkbenchScope(scope Scope) bool {
 	return validID(scope.ProjectID) && validID(scope.WorkspaceID)
-}
-
-// WorkbenchScopeForLegacy resolves the confirmed pair for trusted Gateway callers.
-func (g *Gateway) WorkbenchScopeForLegacy(ctx context.Context, legacy Scope) (WorkbenchScopeMapping, error) {
-	return scanWorkbenchMapping(g.db.QueryRowContext(ctx, `SELECT `+workbenchMappingFields+`
-		FROM gateway_workbench_scope_mappings WHERE legacy_project_id=$1 AND legacy_workspace_id=$2`,
-		legacy.ProjectID, legacy.WorkspaceID))
-}
-
-// LegacyScopeForWorkbench resolves the canonical v1 pair for trusted Gateway callers.
-func (g *Gateway) LegacyScopeForWorkbench(ctx context.Context, scope Scope) (WorkbenchScopeMapping, error) {
-	return scanWorkbenchMapping(g.db.QueryRowContext(ctx, `SELECT `+workbenchMappingFields+`
-		FROM gateway_workbench_scope_mappings WHERE project_id=$1 AND workspace_id=$2`,
-		scope.ProjectID, scope.WorkspaceID))
 }
 
 // WorkbenchConsumerIdentity is supplied by trusted code after verifying a
@@ -51,6 +15,8 @@ type WorkbenchConsumerIdentity struct {
 	UserID      string
 }
 
+// workbenchConsumerScope checks the verified credential still exists and fixes
+// the actor's scope to its (workspace, project). Ticket 04 replaces this with its scope resolver.
 func (op *operation) workbenchConsumerScope(identity WorkbenchConsumerIdentity) (Scope, Project, error) {
 	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
 		return Scope{}, Project{}, errUnauthenticated
@@ -58,26 +24,19 @@ func (op *operation) workbenchConsumerScope(identity WorkbenchConsumerIdentity) 
 	if !validWorkbenchScope(identity.Scope) {
 		return Scope{}, Project{}, errNotFound
 	}
-	var legacy Scope
-	err := op.row(`SELECT COALESCE(s.legacy_project_id,''),COALESCE(s.legacy_workspace_id,'')
-		FROM gateway_keys k LEFT JOIN gateway_workbench_consumer_key_sources s
-			ON s.key_id=k.id AND s.project_id=$2 AND s.workspace_id=$3
-		WHERE k.id=$1 AND k.role='project' AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>$4)`,
-		identity.SourceKeyID, identity.Scope.ProjectID, identity.Scope.WorkspaceID, op.now).
-		Scan(&legacy.ProjectID, &legacy.WorkspaceID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Scope{}, Project{}, errUnauthenticated
-	}
+	var found bool
+	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3
+		AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$4))`,
+		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).Scan(&found)
 	if err != nil {
 		return Scope{}, Project{}, err
 	}
-	if legacy.ProjectID == "" {
-		return Scope{}, Project{}, errNotFound
+	if !found {
+		return Scope{}, Project{}, errUnauthenticated
 	}
-	op.actor.Identity = Identity{Role: RoleProject, ProjectID: legacy.ProjectID,
-		WorkspaceIDs: []string{legacy.WorkspaceID}, UserID: identity.UserID}
-	p, err := op.workspace(legacy.WorkspaceID, false)
-	return legacy, p, err
+	op.actor.Identity = Identity{WorkspaceID: identity.Scope.WorkspaceID, ProjectID: identity.Scope.ProjectID, UserID: identity.UserID}
+	p, err := op.workspace(identity.Scope.WorkspaceID, false)
+	return identity.Scope, p, err
 }
 
 // WorkbenchAgents lists the v1 direct targets visible to a verified replacement

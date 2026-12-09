@@ -24,7 +24,7 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 	assign := func(id, field, value string) {
 		t.Helper()
 		f.want(201, "PUT", "/admin/workbench/role-assignments/"+id, testAdmin, "", map[string]any{
-			"role": workbenchWorkspaceAdmin, "scope": workbenchScope{WorkspaceID: workspace},
+			"role": workbenchWorkspaceAdmin, "scope": Scope{WorkspaceID: workspace},
 			"reason": "GA11 fixture", field: value,
 		})
 	}

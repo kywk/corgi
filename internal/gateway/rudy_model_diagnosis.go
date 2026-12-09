@@ -10,11 +10,11 @@ import (
 const rudyDiagnoseModel = "rudy.model.diagnose"
 
 func (g *Gateway) rudyRoutes() {
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/model-diagnosis", adminSession, "", getRudyModelDiagnosis)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/model-diagnosis", gateSession, "", getRudyModelDiagnosis)
 }
 
 type rudyModelDiagnosis struct {
-	Scope     workbenchScope       `json:"scope"`
+	Scope     Scope       `json:"scope"`
 	CheckedAt time.Time            `json:"checked_at"`
 	Status    string               `json:"status"`
 	Blockers  []string             `json:"blockers"`
@@ -65,7 +65,7 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	scope := workbenchScope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: q.Get("project_id")}
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: q.Get("project_id")}
 	ref := ProviderModelRef{ProviderID: q.Get("provider_id"), ModelID: q.Get("model_id")}
 	taskID, attemptID := q.Get("task_id"), q.Get("attempt_id")
 	if !validID(scope.WorkspaceID) || q.Has("project_id") && !validID(scope.ProjectID) {
@@ -82,15 +82,15 @@ func getRudyModelDiagnosis(op *operation) (reply, error) {
 	return respond(http.StatusOK, result), err
 }
 
-func (op *operation) readRudyModelDiagnosis(scope workbenchScope, ref ProviderModelRef, taskID, attemptID string) (rudyModelDiagnosis, error) {
-	if _, err := op.authorizeWorkbench(rudyDiagnoseModel, scope); err != nil {
+func (op *operation) readRudyModelDiagnosis(scope Scope, ref ProviderModelRef, taskID, attemptID string) (rudyModelDiagnosis, error) {
+	if _, err := op.decide(rudyDiagnoseModel, scope); err != nil {
 		return rudyModelDiagnosis{}, err
 	}
 	result := rudyModelDiagnosis{Scope: scope, CheckedAt: op.now.UTC(), Status: "eligible", Blockers: []string{}, Actions: []string{}}
 	var alias string
 	var err error
 	if taskID != "" {
-		if _, err := op.authorizeWorkbench(workbenchSettingsRead, scope); err != nil {
+		if _, err := op.decide(workbenchSettingsRead, scope); err != nil {
 			return result, err
 		}
 		result.Task, ref, err = op.rudyTaskDiagnosis(&result.Scope, taskID, attemptID)
@@ -183,7 +183,7 @@ func (op *operation) rudyModelEvidence(workspace string, ref ProviderModelRef) (
 	return m, blockers, nil
 }
 
-func (op *operation) rudyProjectEvidence(scope workbenchScope, ref ProviderModelRef, alias string) (*rudyProjectEvidence, []string, error) {
+func (op *operation) rudyProjectEvidence(scope Scope, ref ProviderModelRef, alias string) (*rudyProjectEvidence, []string, error) {
 	p := &rudyProjectEvidence{}
 	err := op.row(`SELECT p.policy_version,w.enabled,COALESCE(p.policy->'workspace_ids' ? w.id,false),
 		COALESCE(a.id,''),COALESCE(a.version,0),COALESCE(a.enabled,false),COALESCE(a.allowed,false)
@@ -221,7 +221,7 @@ func (op *operation) rudyProjectEvidence(scope workbenchScope, ref ProviderModel
 
 // Read only metadata from the exact mapped task. A named attempt must belong to
 // that task and use its own snapshot, even when the task has since switched models.
-func (op *operation) rudyTaskDiagnosis(scope *workbenchScope, taskID, attemptID string) (*rudyTaskEvidence, ProviderModelRef, error) {
+func (op *operation) rudyTaskDiagnosis(scope *Scope, taskID, attemptID string) (*rudyTaskEvidence, ProviderModelRef, error) {
 	t := &rudyTaskEvidence{ID: taskID, AttemptID: attemptID}
 	var ref ProviderModelRef
 	err := op.row(`SELECT s.project_id,COALESCE(a.outcome,t.status),COALESCE(a.reason_code,t.reason_code),t.updated_at,

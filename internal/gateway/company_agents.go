@@ -188,18 +188,15 @@ func (c agentResourceColumn[T]) Value() (driver.Value, error) {
 }
 
 func (g *Gateway) companyAgentRoutes() {
-	g.route("GET /v1/admin/company-agents", RolePlatformAdmin, "", listCompanyAgentCatalog)
-	g.route("POST /v1/admin/company-agents", RolePlatformAdmin, "company_agent.create", createCompanyAgent)
-	g.route("GET /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "", getCompanyAgent)
-	g.route("PATCH /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "company_agent.update", updateCompanyAgent)
-	g.route("DELETE /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "company_agent.delete", deleteCompanyAgent)
-	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin, workbenchAgentWrite)
-	manage := workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents", RoleProjectAdmin, "", listWorkspaceAgents, read)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RoleProjectAdmin, "", getWorkspaceAgent, read)
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RolePlatformAdmin, "workspace_agent.put", putWorkspaceAgent, manage)
-	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RoleProjectAdmin, "workspace_agent.customize", customizeWorkspaceAgent, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
-	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RolePlatformAdmin, "workspace_agent.revoke", revokeWorkspaceAgent, manage)
+	g.route("GET /v1/admin/company-agents", workbenchPlatformPolicyWrite, "", listCompanyAgentCatalog)
+	g.route("POST /v1/admin/company-agents", workbenchPlatformPolicyWrite, "company_agent.create", createCompanyAgent)
+	g.route("GET /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "", getCompanyAgent)
+	g.route("PATCH /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.update", updateCompanyAgent)
+	g.route("DELETE /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.delete", deleteCompanyAgent)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchSettingsRead + " or " + workbenchAgentWrite, "", getWorkspaceAgent)
+	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
+	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
+	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
 	g.releaseRoutes()
 }
 

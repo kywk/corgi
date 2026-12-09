@@ -14,14 +14,13 @@ import (
 var errWorkflowExpired = &apiError{http.StatusConflict, "workflow_expired", "Workflow deadline has passed"}
 
 func (g *Gateway) workflowRoutes() {
-	g.route("POST /v1/workflow-runs", RoleProject, "workflow.start", startWorkflowRun)
-	g.route("GET /v1/workflow-runs/{run_id}", RoleProject, "", getWorkflowRun)
-	g.route("POST /v1/workflow-runs/{run_id}/steps/{step}/dispatch", RoleProject, "workflow.dispatch", dispatchWorkflowStep)
-	g.route("POST /v1/workflow-runs/{run_id}/reports", RoleProject, "workflow.report", reportWorkflowEffect)
-	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator)
-	g.route("GET /v1/admin/workflow-runs", adminTaskRead, "", listAdminWorkflowRuns, read)
-	g.route("GET /v1/admin/workflow-runs/{run_id}", adminTaskRead, "", getAdminWorkflowRun, read)
-	g.route("POST /v1/admin/workflow-runs/{run_id}/approval", RoleProjectAdmin, "workflow.approve", approveWorkflowRun)
+	g.route("POST /v1/workflow-runs", gateConsumer, "workflow.start", startWorkflowRun)
+	g.route("GET /v1/workflow-runs/{run_id}", gateConsumer, "", getWorkflowRun)
+	g.route("POST /v1/workflow-runs/{run_id}/steps/{step}/dispatch", gateConsumer, "workflow.dispatch", dispatchWorkflowStep)
+	g.route("POST /v1/workflow-runs/{run_id}/reports", gateConsumer, "workflow.report", reportWorkflowEffect)
+	g.route("GET /v1/admin/workflow-runs", workbenchSettingsRead, "", listAdminWorkflowRuns)
+	g.route("GET /v1/admin/workflow-runs/{run_id}", workbenchSettingsRead, "", getAdminWorkflowRun)
+	g.route("POST /v1/admin/workflow-runs/{run_id}/approval", workbenchWorkflowApprove, "workflow.approve", approveWorkflowRun)
 }
 
 type startWorkflow struct {
@@ -356,21 +355,21 @@ func approveWorkflowRun(op *operation) (reply, error) {
 	if body.WorkflowVersion < 1 || body.ApprovalVersion < 1 {
 		return reply{}, invalid("Positive workflow_version and approval_version are required")
 	}
-	if op.actor.Actor.Kind != "human" || len(op.adminGrants(PermissionWorkflowApprove)) == 0 {
+	if op.actor.Actor.Kind != "human" || len(op.adminGrants(workbenchWorkflowApprove)) == 0 {
 		return reply{}, errForbidden
 	}
 	run, err := op.adminWorkflow(Scope{})
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.authorizePermission(PermissionWorkflowApprove, run.view.Scope); err != nil {
+	if err := op.authorize(workbenchWorkflowApprove, run.view.Scope); err != nil {
 		return reply{}, err
 	}
 	op.setWorkflowEvent(run)
 	if op.actor.Actor.ID != run.approverID || op.actor.Actor.ID == run.userID {
 		return reply{}, errForbidden
 	}
-	for _, grant := range op.adminGrants(PermissionWorkflowApprove) {
+	for _, grant := range op.adminGrants(workbenchWorkflowApprove) {
 		if grant.Scope.covers(run.view.Scope) {
 			op.event.Actor.Role = grant.Role
 			break

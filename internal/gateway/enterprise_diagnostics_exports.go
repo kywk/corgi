@@ -12,7 +12,7 @@ var errAuditCursorExpired = &apiError{410, "cursor_expired", "Cursor is outside 
 type auditCheckpoint struct {
 	ID             string          `json:"checkpoint_id"`
 	Scope          *Scope          `json:"scope,omitempty"`
-	WorkbenchScope *workbenchScope `json:"workbench_scope,omitempty"`
+	WorkbenchScope *Scope `json:"workbench_scope,omitempty"`
 	Cursor         string          `json:"cursor"`
 	Snapshot       bool            `json:"snapshot,omitempty"`
 
@@ -52,7 +52,7 @@ var checkpointScopePredicate = `(CASE WHEN ` + checkpointWorkbenchSelection + ` 
 const checkpointSnapshotPredicate = `((c.filters->>'_through_id') IS NULL OR e.id<=(c.filters->>'_through_id')::bigint)`
 
 type workbenchAuditSelection struct {
-	Scope   workbenchScope `json:"scope"`
+	Scope   Scope `json:"scope"`
 	Global  bool           `json:"global,omitempty"`
 	Members []Scope        `json:"members"`
 }
@@ -64,8 +64,8 @@ func workbenchAuditPredicate(selection string) string {
 	))`, selection)
 }
 
-func (op *operation) workbenchAuditSelection(scope workbenchScope) (workbenchAuditSelection, error) {
-	selection := workbenchAuditSelection{Scope: scope, Global: scope == (workbenchScope{}), Members: []Scope{}}
+func (op *operation) workbenchAuditSelection(scope Scope) (workbenchAuditSelection, error) {
+	selection := workbenchAuditSelection{Scope: scope, Global: scope == (Scope{}), Members: []Scope{}}
 	if selection.Global {
 		return selection, nil
 	}

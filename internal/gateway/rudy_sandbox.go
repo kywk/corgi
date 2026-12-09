@@ -95,14 +95,14 @@ type rudySandboxUsage struct {
 }
 
 func (g *Gateway) rudySandboxRoutes() {
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options", agentResourceManagerRoles, "", rudySandboxOptions)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", nil, "", listRudySandboxRuns)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", agentResourceManagerRoles, "sandbox.preflight", prepareRudySandbox)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}", nil, "", getRudySandboxRun)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start", agentResourceManagerRoles, "sandbox.start", startRudySandbox)
-	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", roleNode, "sandbox.claim", claimRudySandbox)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options", agentResourceManagerGate, "", rudySandboxOptions)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", gateSession, "", listRudySandboxRuns)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", agentResourceManagerGate, "sandbox.preflight", prepareRudySandbox)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}", gateSession, "", getRudySandboxRun)
+	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start", agentResourceManagerGate, "sandbox.start", startRudySandbox)
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", gateNode, "sandbox.claim", claimRudySandbox)
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/model", routeHandler(g.handleRudySandboxModel))
-	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", roleNode, "sandbox.finish", finishRudySandbox)
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", gateNode, "sandbox.finish", finishRudySandbox)
 	g.rudySandboxTicketRoutes()
 }
 
@@ -189,7 +189,7 @@ func (op *operation) rudySandboxResourceRun(r storedAgentResource) (rudySandboxR
 	if run.ProjectID != r.ProjectID || run.Draft.ID != r.ResourceID {
 		return run, errNotFound
 	}
-	return run, op.authorize(run.Scope)
+	return run, op.authorize(gateSession, run.Scope)
 }
 
 func (op *operation) rudySandboxAudit(run rudySandboxRun) {
@@ -274,8 +274,8 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if err := validateRudySandboxRequest(req); err != nil {
 		return reply{}, err
 	}
-	scope := Scope{projectID, req.WorkspaceID}
-	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
+	scope := Scope{WorkspaceID: req.WorkspaceID, ProjectID: projectID}
+	if err := op.authorize(workbenchAgentWrite, scope); err != nil {
 		return reply{}, err
 	}
 	if err := op.requireExistingScope(scope); err != nil {
@@ -328,7 +328,7 @@ func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft s
 		return reply{}, err
 	}
 	run := rudySandboxRun{
-		Scope: Scope{resource.ProjectID, req.WorkspaceID}, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
+		Scope: Scope{WorkspaceID: req.WorkspaceID, ProjectID: resource.ProjectID}, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
 		Status: "prepared", CreatedAt: op.now, Deadline: op.now.Add(rudySandboxQuoteTTL),
 		rudySandboxDefinition: definition,
 		Cases:                 make([]rudysandbox.Result, 0, len(req.Cases)),
@@ -417,7 +417,7 @@ func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
 		return reply{}, err
 	}
 	args := []any{projectID, resource.ResourceID}
-	allowed := op.scopeFilter("project_id", "workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "workspace_id", "project_id")
 	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',
 		COALESCE((definition->>'baseline_revision')::bigint,0),created_at FROM gateway_rudy_sandbox_runs
 		WHERE project_id=$1 AND resource_id=$2 AND `+allowed+` ORDER BY created_at DESC,id DESC LIMIT 30`, args...)

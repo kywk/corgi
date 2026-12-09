@@ -32,11 +32,11 @@ type agentResourceUpload struct {
 }
 
 func (g *Gateway) agentResourcePackageRoutes() {
-	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft/attachments/{sha256}", agentResourceManagerRoles, "agent_resource.attachment.upload", putAgentResourceAttachment)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}/attachments/{sha256}", agentResourceManagerRoles, "", getAgentResourceAttachment)
-	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/attachments/{sha256}", agentResourceManagerRoles, "agent_resource.attachment.upload", putAgentResourceAttachment)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/attachments/{sha256}", agentResourceManagerRoles, "", getAgentResourceAttachment)
-	g.route("GET /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/attachments/{asset_id}", roleNode, "", getAttemptAgentResourceAttachment)
+	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft/attachments/{sha256}", agentResourceManagerGate, "agent_resource.attachment.upload", putAgentResourceAttachment)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}/attachments/{sha256}", agentResourceManagerGate, "", getAgentResourceAttachment)
+	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/attachments/{sha256}", agentResourceManagerGate, "agent_resource.attachment.upload", putAgentResourceAttachment)
+	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/attachments/{sha256}", agentResourceManagerGate, "", getAgentResourceAttachment)
+	g.route("GET /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/attachments/{asset_id}", gateNode, "", getAttemptAgentResourceAttachment)
 }
 
 func validateAgentResourceBinaryHeaders(r *http.Request) error {

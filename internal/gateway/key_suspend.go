@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strings"
 )
 
@@ -19,10 +18,9 @@ var (
 )
 
 func (g *Gateway) keySuspensionRoutes() {
-	access := workbenchWorkspaceRoute(workbenchKeySuspend, RoleProjectAdmin)
 	// The action is authorized against the stored Key scope in the handler.
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend", adminSession, workbenchKeySuspend, suspendKey, access)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/resume", adminSession, "key.resume", resumeKey, access)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend", workbenchKeySuspend, workbenchKeySuspend, suspendKey)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/resume", workbenchKeySuspend, "key.resume", resumeKey)
 }
 
 func (key ProjectKey) MarshalJSON() ([]byte, error) {
@@ -35,10 +33,6 @@ func (key ProjectKey) MarshalJSON() ([]byte, error) {
 }
 
 func (op *operation) authorizedKeyForSuspension() (ProjectKey, error) {
-	grants := append(op.adminGrants("", RolePlatformAdmin), op.workbenchGrants...)
-	if len(grants) == 0 && !op.hasWorkbenchAction(workbenchKeySuspend) {
-		return ProjectKey{}, errForbidden
-	}
 	p, err := op.managedProject()
 	if err != nil {
 		return ProjectKey{}, err
@@ -48,18 +42,8 @@ func (op *operation) authorizedKeyForSuspension() (ProjectKey, error) {
 	if err != nil {
 		return ProjectKey{}, err
 	}
-	covers := func(scope Scope) bool {
-		return slices.ContainsFunc(grants, func(grant Grant) bool { return grant.Scope.covers(scope) })
-	}
-	if !covers(Scope{ProjectID: p.ID}) {
-		if key.Role != RoleProject || len(key.WorkspaceIDs) == 0 {
-			return ProjectKey{}, errNotFound
-		}
-		for _, id := range key.WorkspaceIDs {
-			if !covers(Scope{ProjectID: p.ID, WorkspaceID: id}) {
-				return ProjectKey{}, errNotFound
-			}
-		}
+	if err := op.authorize(workbenchKeySuspend, keyScope(p.ID, key)); err != nil {
+		return ProjectKey{}, err
 	}
 	op.event.CredentialID = key.ID
 	if len(key.WorkspaceIDs) == 1 {

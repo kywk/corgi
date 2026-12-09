@@ -172,7 +172,7 @@ func (op *operation) loadProjectResourceMigration(projectID, id string) (project
 	return out, authority, err
 }
 
-func (op *operation) pageProjectResourceMigration(out projectResourceMigrationPreview, grant Grant, limit int, raw string) (reply, error) {
+func (op *operation) pageProjectResourceMigration(out projectResourceMigrationPreview, grant RoleAssignment, limit int, raw string) (reply, error) {
 	binding := []any{projectResourceMigrationPath, out.ProjectID, out.PreviewID, op.actor.Actor.ID, grant.Role, grant.Scope}
 	after, err := op.readProjectResourceCursor(raw, binding)
 	if err != nil {
@@ -222,7 +222,7 @@ func activateProjectResourceMigration(op *operation) (reply, error) {
 	}
 	actor := op.actor.Actor
 	actor.Role = grant.Role
-	if grant.Role != RolePlatformAdmin || !op.namedReleaseActor() {
+	if grant.Role != workbenchSuperadmin || !op.namedReleaseActor() {
 		if _, _, err := op.loadProjectResourceMigration(p.ID, input.PreviewID); err != nil {
 			return reply{}, err
 		}
@@ -337,9 +337,9 @@ func activateProjectResourceMigration(op *operation) (reply, error) {
 }
 
 func (op *operation) projectResourceMigrationAuthorActive(projectID string, p projectResourceMigrationPreview, a agentResourcePolicyAuthority) (bool, error) {
-	grant := Grant{Role: p.Author.Role, Scope: p.AuthorScope}
+	grant := RoleAssignment{Role: p.Author.Role, Scope: p.AuthorScope}
 	if p.Author.Kind != "human" || !validID(p.Author.ID) || !grant.Scope.covers(Scope{ProjectID: projectID}) ||
-		!validGrant(grant) || (grant.Role != RolePlatformAdmin && grant.Role != RoleProjectAdmin) {
+		!validGrant(grant) || (grant.Role != workbenchSuperadmin && grant.Role != workbenchWorkspaceAdmin) {
 		return false, nil
 	}
 	if grant.Scope == (Scope{}) {
@@ -365,7 +365,7 @@ func (op *operation) projectResourceMigrationAuthorActive(projectID string, p pr
 		return false, err
 	}
 	grants, err := op.oidcGrants(p.Author.ID, a.OIDCGroups)
-	return slices.ContainsFunc(grants, func(g Grant) bool {
+	return slices.ContainsFunc(grants, func(g RoleAssignment) bool {
 		return g.Role == grant.Role && g.Scope == grant.Scope
 	}), err
 }

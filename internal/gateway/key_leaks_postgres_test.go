@@ -240,7 +240,7 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	const subject = "ga9-auditor"
 	assign := func(want int, id, role string, permissions ...string) wireResponse {
 		return ga9Exchange(f, want, "PUT", assignments+id, testAdmin, "", map[string]any{
-			"role": role, "scope": workbenchScope{WorkspaceID: "ga9-workspace"}, "subject": subject,
+			"role": role, "scope": Scope{WorkspaceID: "ga9-workspace"}, "subject": subject,
 			"permissions": permissions, "reason": "GA9 fixture",
 		})
 	}

@@ -250,11 +250,11 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	}
 	request(reader, 403, "GET", publication, nil)
 	f.want(201, "PUT", assignments+"pw09-readers", testAdmin, "", map[string]any{
-		"role": workbenchBusinessManager, "scope": workbenchScope{WorkspaceID: intakeScope.WorkspaceID},
+		"role": workbenchBusinessManager, "scope": Scope{WorkspaceID: intakeScope.WorkspaceID},
 		"group_id": "pw09-readers", "reason": "verify scoped publication reads",
 	})
 	f.want(201, "PUT", assignments+"pw09-managers", testAdmin, "", map[string]any{
-		"role": workbenchWorkspaceManager, "scope": workbenchScope{WorkspaceID: "ws-records"},
+		"role": workbenchWorkspaceManager, "scope": Scope{WorkspaceID: "ws-records"},
 		"group_id": "pw09-managers", "reason": "verify action scope isolation",
 	})
 	scopedReader, _ := login("pw09-reader", []string{"pw09-readers"})
@@ -307,7 +307,7 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	}
 	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "note-event")
 	assertEvents(request(reviewer, 200, "GET", strings.Replace(q, "ws-notes", "ws-records", 1), nil), "alias-event", "record-event")
-	export := map[string]any{"workbench_scope": workbenchScope{WorkspaceID: "ws-notes"},
+	export := map[string]any{"workbench_scope": Scope{WorkspaceID: "ws-notes"},
 		"query": eventFilters{Action: "workbench.fixture"}, "snapshot": true}
 	request(reader, 403, "POST", "/audit/exports", export)
 	checkpoint := unpack[auditCheckpoint](t, request(reviewer, 201, "POST", "/audit/exports", export))
@@ -338,7 +338,7 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	assertEvents(request(reviewer, 200, "GET", q, nil), "intake-event", "late-fixture", "note-event")
 	f.want(200, "PUT", assignments+rbac.Revoke.AssignmentID, testAdmin, "", map[string]any{
 		"role": workbenchAudit, "actor_id": sessions["pw01-reviewer"].Actor.ID, "reason": "restore export grant",
-		"scope": workbenchScope{WorkspaceID: "ws-notes"}, "permissions": []string{PermissionAuditExport},
+		"scope": Scope{WorkspaceID: "ws-notes"}, "permissions": []string{PermissionAuditExport},
 	})
 	if retried := request(reviewer, 200, "GET", exportPath, nil); !bytes.Equal(retried.body, page.body) {
 		t.Fatal("restored exporter did not receive the same pending page")
@@ -375,7 +375,7 @@ func TestPostgresPW03WorkbenchRBAC(t *testing.T) {
 	body := map[string]string{"reason": "verify last administrator protection"}
 	checkFault(t, f.want(409, "POST", assignments+"platform/revoke", testAdmin, "", body), "last_superadmin")
 	f.want(201, "PUT", assignments+"second-owner", testAdmin, "", map[string]any{
-		"role": workbenchSuperadmin, "scope": workbenchScope{}, "subject": "second-owner", "reason": "second verified owner",
+		"role": workbenchSuperadmin, "scope": Scope{}, "subject": "second-owner", "reason": "second verified owner",
 	})
 	checkFault(t, f.want(409, "POST", assignments+"platform/revoke", testAdmin, "", body), "last_superadmin")
 	login("second-owner", nil)

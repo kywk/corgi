@@ -21641,7 +21641,7 @@
       "BootstrapBearer": {
         "type": "http",
         "scheme": "bearer",
-        "description": "部署時設定的 bootstrap 憑證（GATEWAY_ADMIN_TOKEN 及 bootstrap_tokens），僅供建立第一位 superadmin 與自動化。"
+        "description": "部署時設定的 bootstrap 憑證（GATEWAY_BOOTSTRAP_TOKEN 及 bootstrap_tokens），僅供建立第一位 superadmin 與自動化。"
       }
     },
     "parameters": {

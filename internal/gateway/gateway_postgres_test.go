@@ -36,7 +36,7 @@ func newPostgresFixture(t *testing.T) fixture {
 	t.Helper()
 	dsn := testdb.New(t)
 	return fixture{t: t, config: Config{
-		DatabaseURL: dsn, AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, BootstrapToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 		Identity: func(r *http.Request) (Identity, error) {
 			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {

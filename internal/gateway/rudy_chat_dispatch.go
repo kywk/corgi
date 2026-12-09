@@ -57,7 +57,7 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 		attempt := rudyChatAttempt{ProviderModelRef: route.ProviderModelRef, Position: i + 1, Status: "skipped", UsageStatus: "not_sent"}
 		var dispatch modelDispatch
 		var changed bool
-		_, err := g.execute(r, adminSession, "rudy.chat.route", func(op *operation) (reply, error) {
+		_, err := g.execute(r, gateSession, "rudy.chat.route", func(op *operation) (reply, error) {
 			op.event.RequestID, op.event.ResourceID, op.event.Revision = work.WorkID, route.ProviderID+"/"+route.ModelID, settings.Version
 			if err := op.setRudyChatAuditScope(&op.event, work.Scope); err != nil {
 				return reply{}, err
@@ -159,7 +159,7 @@ func (op *operation) saveRudyChatAttempts(id string, attempts []rudyChatAttempt)
 func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, credential, model string) ([]byte, string, error) {
 	// Keep the user question and typed Gateway evidence in an untrusted data message.
 	input, err := json.Marshal(struct {
-		Scope      workbenchScope     `json:"scope"`
+		Scope      Scope     `json:"scope"`
 		References rudyChatReferences `json:"references"`
 		Question   string             `json:"question"`
 	}{work.Scope, refs, work.private.Request.Question})
@@ -247,7 +247,7 @@ func (g *Gateway) finishRudyChatTurn(r *http.Request, work *storedRudyChatTurn) 
 		return err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, gateway: g, request: r, gate: adminSession}
+	op := operation{ctx: ctx, tx: tx, now: now, gateway: g, request: r, gate: gateSession}
 	var accounted int64
 	resource := "rudy-chat"
 	for _, attempt := range work.Attempts {
@@ -288,10 +288,10 @@ func (op *operation) finishRudyChatContent(work *storedRudyChatTurn) error {
 	if id := work.private.Request.ConversationID; id != "" {
 		// A conversation can be erased or its owner revoked during a provider call.
 		// Settlement remains official even when this private exchange cannot be appended.
-		host, err := op.gateway.hostIdentity(op.request, adminSession)
+		host, err := op.gateway.hostIdentity(op.request, gateSession)
 		if err == nil {
 			op.host = host
-			op.actor, err = op.authenticate(adminSession)
+			op.actor, err = op.authenticate(gateSession)
 		}
 		if err == nil && op.actor.Actor.ID == work.actor {
 			_, err = op.authorizeRudyChat(work.Scope)

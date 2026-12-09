@@ -331,7 +331,7 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	assign := func(workspace string) {
 		t.Helper()
 		f.want(201, http.MethodPut, "/admin/workbench/role-assignments/"+workspace, testAdmin, "", map[string]any{
-			"role": workbenchWorkspaceAdmin, "scope": workbenchScope{WorkspaceID: workspace}, "group_id": "reviewers", "reason": "GA8 fixture",
+			"role": workbenchWorkspaceAdmin, "scope": Scope{WorkspaceID: workspace}, "group_id": "reviewers", "reason": "GA8 fixture",
 		})
 	}
 	assign("ga8-qa")

@@ -73,18 +73,18 @@ type workbenchProviderGrant struct {
 }
 
 func (g *Gateway) workbenchProviderRoutes() {
-	g.route("GET /v1/admin/workbench/providers", adminSession, "", listWorkbenchProviders)
-	g.route("PUT /v1/admin/workbench/providers/{provider_id}", adminSession, "provider.settings.write", putWorkbenchProvider)
-	g.route("GET /v1/admin/workbench/providers/{provider_id}/models", adminSession, "", listWorkbenchProviderModels)
-	g.route("PUT /v1/admin/workbench/providers/{provider_id}/models/{model_id}", adminSession, "provider.model.write", putWorkbenchProviderModel)
+	g.route("GET /v1/admin/workbench/providers", gateSession, "", listWorkbenchProviders)
+	g.route("PUT /v1/admin/workbench/providers/{provider_id}", gateSession, "provider.settings.write", putWorkbenchProvider)
+	g.route("GET /v1/admin/workbench/providers/{provider_id}/models", gateSession, "", listWorkbenchProviderModels)
+	g.route("PUT /v1/admin/workbench/providers/{provider_id}/models/{model_id}", workbenchProviderSettingsWrite, "provider.model.write", putWorkbenchProviderModel)
 	g.mux.HandleFunc("POST /v1/admin/workbench/providers/{provider_id}/sync", routeHandler(g.syncWorkbenchProvider))
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/provider-grants", adminSession, "", listWorkbenchProviderGrants)
-	g.route("PUT /v1/admin/workbench/workspaces/{workspace_id}/provider-grants/{provider_id}", adminSession, "provider.grant.write", putWorkbenchProviderGrant)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/models", adminSession, "", listWorkbenchEligibleModels)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/provider-grants", gateSession, "", listWorkbenchProviderGrants)
+	g.route("PUT /v1/admin/workbench/workspaces/{workspace_id}/provider-grants/{provider_id}", gateSession, "provider.grant.write", putWorkbenchProviderGrant)
+	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/models", gateSession, "", listWorkbenchEligibleModels)
 }
 
 func (op *operation) authorizeProviderAction(action, workspaceID string) error {
-	_, err := op.authorizeWorkbench(action, workbenchScope{WorkspaceID: workspaceID})
+	_, err := op.decide(action, Scope{WorkspaceID: workspaceID})
 	return err
 }
 

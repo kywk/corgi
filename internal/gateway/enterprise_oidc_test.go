@@ -252,9 +252,9 @@ func enterpriseOIDCGateway(t *testing.T, f fixture, prefix string) oidcTestGatew
 	g := openEnterprise(t, f.config, AdminConfig{OIDC: &OIDCConfig{
 		Issuer: provider.issuer.String(), ClientID: testOIDCClient, ClientSecret: testOIDCSecret, RedirectURL: provider.callback,
 		GroupGrants: map[string][]Grant{
-			"notes-qa":   {{Role: RoleOperator, Scope: Scope{"notes-project", "qa"}}},
-			"notes-demo": {{Role: RoleOperator, Scope: Scope{"notes-project", "demo"}}},
-			"audit-qa":   {{Role: RoleAuditor, Scope: Scope{"notes-project", "qa"}, Permissions: []string{PermissionAuditExport}}},
+			"notes-qa":   {{Role: RoleOperator, Scope: Scope{WorkspaceID: "qa", ProjectID: "notes-project"}}},
+			"notes-demo": {{Role: RoleOperator, Scope: Scope{WorkspaceID: "demo", ProjectID: "notes-project"}}},
+			"audit-qa":   {{Role: RoleAuditor, Scope: Scope{WorkspaceID: "qa", ProjectID: "notes-project"}, Permissions: []string{PermissionAuditExport}}},
 		},
 	}})
 	mountExportAuthorizationFixture(g)
@@ -440,7 +440,7 @@ func TestPostgresEnterpriseOIDCScope(t *testing.T) {
 	}
 	enterpriseRequest(t, signIn, "GET", base+"/_fixture/audit/export?project_id=records-project&workspace_id=qa", nil, 404)
 	revoke := "/admin/actors/" + identity.Actor.ID + "/grant-revocations"
-	scope := Scope{"notes-project", "qa"}
+	scope := Scope{WorkspaceID: "qa", ProjectID: "notes-project"}
 	f.want(204, "PUT", revoke, testAdmin, "", map[string]any{
 		"role": RoleAuditor, "scope": scope, "revoked": true, "permission": PermissionAuditExport,
 	})

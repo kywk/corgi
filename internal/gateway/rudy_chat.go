@@ -27,16 +27,16 @@ var (
 )
 
 func (g *Gateway) rudyChatRoutes() {
-	g.route("GET /v1/admin/workbench/rudy/chat", adminSession, "", getRudyChatState)
+	g.route("GET /v1/admin/workbench/rudy/chat", gateSession, "", getRudyChatState)
 	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/chat/turns", routeHandler(g.postRudyChatTurn))
-	g.route("GET /v1/admin/workbench/rudy/chat/turns/{work_id}", adminSession, "", getRudyChatTurn)
-	g.route("GET /v1/admin/workbench/rudy/chat/settings", adminSession, "", getRudyChatSettings)
-	g.route("PUT /v1/admin/workbench/rudy/chat/settings", adminSession, "rudy.chat.settings.save", saveRudyChatSettings)
+	g.route("GET /v1/admin/workbench/rudy/chat/turns/{work_id}", gateSession, "", getRudyChatTurn)
+	g.route("GET /v1/admin/workbench/rudy/chat/settings", gateSession, "", getRudyChatSettings)
+	g.route("PUT /v1/admin/workbench/rudy/chat/settings", gateSession, "rudy.chat.settings.save", saveRudyChatSettings)
 	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/chat/settings/verifications", routeHandler(g.verifyRudyChatModel))
 }
 
 type rudyChatRequest struct {
-	Scope              workbenchScope  `json:"scope"`
+	Scope              Scope  `json:"scope"`
 	Context            rudyChatContext `json:"context"`
 	Question           string          `json:"question"`
 	ConversationID     string          `json:"conversation_id,omitempty"`
@@ -45,7 +45,7 @@ type rudyChatRequest struct {
 }
 
 type rudyChatState struct {
-	Scope            workbenchScope       `json:"scope"`
+	Scope            Scope       `json:"scope"`
 	CanAsk           bool                 `json:"can_ask"`
 	Quota            rudyValidationQuota  `json:"quota"`
 	Plan             rudyVerificationPlan `json:"plan"`
@@ -85,15 +85,15 @@ func (op *operation) chatGuidance(code string) *rudyChatGuidance {
 	return &guide
 }
 
-func (op *operation) authorizeRudyChat(scope workbenchScope) (workbenchScope, error) {
+func (op *operation) authorizeRudyChat(scope Scope) (Scope, error) {
 	if !scope.valid() || scope.ProjectID != "" && scope.WorkspaceID == "" {
 		return scope, invalid("Provide a Workspace and optional Project")
 	}
-	decision, err := op.authorizeWorkbench(rudyDiagnoseModel, scope)
+	decision, err := op.decide(rudyDiagnoseModel, scope)
 	return decision.Scope, err
 }
 
-func (op *operation) rudyChatPlan(settings rudyChatRouting, scope workbenchScope) (rudyVerificationPlan, string, error) {
+func (op *operation) rudyChatPlan(settings rudyChatRouting, scope Scope) (rudyVerificationPlan, string, error) {
 	if len(settings.Routes) == 0 {
 		return rudyVerificationPlan{}, "no_support_model", nil
 	}
@@ -120,7 +120,7 @@ func getRudyChatState(op *operation) (reply, error) {
 			return reply{}, invalid("Scope and conversation parameters must contain identifiers")
 		}
 	}
-	scope, err := op.authorizeRudyChat(workbenchScope{WorkspaceID: q.Get("workspace_id"), ProjectID: q.Get("project_id")})
+	scope, err := op.authorizeRudyChat(Scope{WorkspaceID: q.Get("workspace_id"), ProjectID: q.Get("project_id")})
 	if err != nil {
 		return reply{}, err
 	}
@@ -184,7 +184,7 @@ func (op *operation) replyRudyChatTurn(id string, status int) (reply, error) {
 func (g *Gateway) postRudyChatTurn(r *http.Request) (reply, error) {
 	var work storedRudyChatTurn
 	var routing rudyChatRouting
-	initial, err := g.execute(r, adminSession, "rudy.chat.submit", func(op *operation) (reply, error) {
+	initial, err := g.execute(r, gateSession, "rudy.chat.submit", func(op *operation) (reply, error) {
 		return op.prepareRudyChatTurn(&work, &routing)
 	})
 	if err != nil || work.WorkID == "" {
@@ -201,7 +201,7 @@ func (g *Gateway) postRudyChatTurn(r *http.Request) (reply, error) {
 	if err := g.finishRudyChatTurn(r.WithContext(finish), &work); err != nil {
 		return reply{}, err
 	}
-	return g.execute(r, adminSession, "", func(op *operation) (reply, error) {
+	return g.execute(r, gateSession, "", func(op *operation) (reply, error) {
 		return op.replyRudyChatTurn(work.WorkID, http.StatusCreated)
 	})
 }

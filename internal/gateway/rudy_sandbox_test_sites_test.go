@@ -78,7 +78,7 @@ func TestRudySandboxTestSiteRedirectAndReceipt(t *testing.T) {
 	}))
 	defer server.Close()
 	t.Setenv("CORGI_SANDBOX_SITE_FIXTURE", "synthetic-ticket-secret")
-	entry := RudySandboxTestSite{Scope: Scope{"alpha", "qa"}, ID: "test", Name: "Test site",
+	entry := RudySandboxTestSite{Scope: Scope{WorkspaceID: "qa", ProjectID: "alpha"}, ID: "test", Name: "Test site",
 		Endpoint: server.URL + "/tickets", CredentialEnv: "CORGI_SANDBOX_SITE_FIXTURE"}
 	sites, err := configureSandboxTestSites([]RudySandboxTestSite{entry}, bytes.Repeat([]byte{7}, 32))
 	if err != nil {
