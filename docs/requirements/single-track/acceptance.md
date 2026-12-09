@@ -77,6 +77,7 @@
 | `PolicyProtocolHeader`、ready package 缺 `workspace_id`（t10 回報） | 移除標頭讀取並補 `workspace_id` | 09 |
 | `provider_driver.py` 舊 API（t10 回報） | 重寫或刪除 | 15 |
 | `op.emit` 缺 `workspace_id` 導致治理交易回滾（t05 回報） | 授權 05 依 `consumer-events-v1.md` 對齊 emit 與 outbox 寫入；投遞、重送、訂閱與查詢仍屬 12 | 05、12 |
+| 送件稽核查 `gateway_models`、快照查政策模式表（t06 回報） | 06 依最終狀態機械修改：固定 enforced、模型改查 Provider 模型表；09、07 後續清理 | 06、07、09 |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
 
 ## 殘留檢查
