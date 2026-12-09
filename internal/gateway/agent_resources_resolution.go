@@ -174,7 +174,7 @@ func (op *operation) validateCatalogResources(before, next *CompanyAgent) error 
 		return nil
 	}
 	rows, err := op.rows(`SELECT s.project_id,s.workspace_id FROM gateway_project_agents s
-		WHERE s.agent_id=$1 ORDER BY s.project_id,s.workspace_id`, next.ID)
+		WHERE s.agent_id=$1 ORDER BY s.workspace_id,s.project_id`, next.ID)
 	if err != nil {
 		return err
 	}

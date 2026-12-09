@@ -158,7 +158,7 @@ func (op *operation) claimProviderModel(workspaceID, taskID, modelID, route stri
 	err := op.row(`SELECT COALESCE(d.provider_id,b.provider_id),COALESCE(d.provider_model_id,b.model_id),COALESCE(d.model_version,0)
 		FROM gateway_tasks t
 		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		WHERE t.id=$1 AND (b.task_id IS NOT NULL OR d.task_id IS NOT NULL)`, taskID).Scan(&ref.ProviderID, &ref.ModelID, &version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return schedulingModel{}, errPolicy
@@ -177,7 +177,7 @@ func (op *operation) attemptProviderModel(attemptID string) (ProviderModelRef, e
 	var ref ProviderModelRef
 	err := op.row(`SELECT COALESCE(d.provider_id,b.provider_id),COALESCE(d.provider_model_id,b.model_id)
 		FROM gateway_attempts a LEFT JOIN gateway_task_model_bindings b ON b.task_id=a.task_id
-		LEFT JOIN gateway_workbench_dispatch_attempts d ON d.attempt_id=a.id
+		LEFT JOIN gateway_dispatch_attempts d ON d.attempt_id=a.id
 		WHERE a.id=$1 AND (b.task_id IS NOT NULL OR d.attempt_id IS NOT NULL)`, attemptID).
 		Scan(&ref.ProviderID, &ref.ModelID)
 	if errors.Is(err, sql.ErrNoRows) {

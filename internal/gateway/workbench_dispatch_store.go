@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/lib/pq"
@@ -23,7 +21,7 @@ func (op *operation) workbenchDispatchState(taskID string) (workbenchDispatchSta
 	var d workbenchDispatchState
 	var skipped []byte
 	err := op.row(`SELECT workspace_id,project_id,target_type,target_id,publication_revision,candidate_ids,candidate_index,
-		provider_id,provider_model_id,model_version,skipped FROM gateway_workbench_dispatches WHERE task_id=$1`, taskID).
+		provider_id,provider_model_id,model_version,skipped FROM gateway_dispatches WHERE task_id=$1`, taskID).
 		Scan(&d.Scope.WorkspaceID, &d.Scope.ProjectID, &d.Target.Type, &d.Target.ID, &d.Revision, pq.Array(&d.CandidateIDs),
 			&d.Index, &d.Model.ProviderID, &d.Model.ModelID, &d.Model.Version, &skipped)
 	if err == nil {
@@ -48,7 +46,7 @@ func (op *operation) recordWorkbenchDispatch(taskID string, scope Scope, strateg
 	if err != nil {
 		return err
 	}
-	_, err = op.exec(`INSERT INTO gateway_workbench_dispatches
+	_, err = op.exec(`INSERT INTO gateway_dispatches
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		provider_id,provider_model_id,model_version,initial_snapshot,skipped)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
@@ -65,7 +63,7 @@ func (op *operation) appendWorkbenchSkips(taskID string, skipped []workbenchSkip
 	if err != nil {
 		return err
 	}
-	_, err = op.exec(`UPDATE gateway_workbench_dispatches SET skipped=skipped||$2::jsonb WHERE task_id=$1`, taskID, skips)
+	_, err = op.exec(`UPDATE gateway_dispatches SET skipped=skipped||$2::jsonb WHERE task_id=$1`, taskID, skips)
 	return err
 }
 
@@ -78,7 +76,7 @@ func (op *operation) projectWorkbenchCandidate(taskID string, c workbenchCandida
 	if err := op.appendWorkbenchSkips(taskID, skipped); err != nil {
 		return err
 	}
-	if _, err := op.exec(`UPDATE gateway_workbench_dispatches SET candidate_index=$2,provider_id=$3,provider_model_id=$4,
+	if _, err := op.exec(`UPDATE gateway_dispatches SET candidate_index=$2,provider_id=$3,provider_model_id=$4,
 		model_version=$5 WHERE task_id=$1`, taskID, c.index, c.Model.ProviderID, c.Model.ModelID, c.Model.Version); err != nil {
 		return err
 	}
@@ -106,10 +104,10 @@ func (op *operation) recordWorkbenchAttempt(t taskState, attemptID string, model
 	}
 	// Match the model version admitted for this candidate in the same
 	// transaction as the node lease and reservation.
-	result, err := op.exec(`INSERT INTO gateway_workbench_dispatch_attempts
+	result, err := op.exec(`INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot)
 		SELECT $2,d.task_id,d.candidate_index,d.provider_id,d.provider_model_id,d.model_version,t.agent_snapshot
-		FROM gateway_workbench_dispatches d JOIN gateway_tasks t ON t.id=d.task_id
+		FROM gateway_dispatches d JOIN gateway_tasks t ON t.id=d.task_id
 		WHERE d.task_id=$1 AND d.model_version=$3 AND d.candidate_ids[d.candidate_index+1]=t.agent_id`,
 		t.ID, attemptID, modelVersion)
 	if err != nil {
@@ -126,7 +124,7 @@ func (op *operation) recordWorkbenchAttempt(t taskState, attemptID string, model
 // reconciliation. Its Agent, model and policy always come from its own row.
 func (op *operation) loadWorkbenchAttemptSnapshot(a attemptState, t *taskState) error {
 	var raw []byte
-	if err := op.row(`SELECT agent_snapshot FROM gateway_workbench_dispatch_attempts WHERE attempt_id=$1 AND task_id=$2`,
+	if err := op.row(`SELECT agent_snapshot FROM gateway_dispatch_attempts WHERE attempt_id=$1 AND task_id=$2`,
 		a.ID, t.ID).Scan(&raw); err != nil {
 		return missing(err)
 	}
@@ -177,25 +175,18 @@ func scanWorkbenchAttemptView(row scanner) (workbenchAttemptView, error) {
 	return view, err
 }
 
-func getWorkbenchDispatchTask(op *operation) (reply, error) {
-	identity, err := op.workbenchHTTPIdentity()
+func getTask(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Task lookup does not accept query parameters")
+	}
+	t, p, err := op.ownedTask()
 	if err != nil {
 		return reply{}, err
 	}
-	legacy, p, err := op.workbenchConsumerScope(identity)
+	view, err := op.taskWithResult(t, p)
 	if err != nil {
 		return reply{}, err
 	}
-	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.project_id=$2 AND t.workspace_id=$3 AND t.user_id=$4`,
-		op.request.PathValue("id"), legacy.ProjectID, legacy.WorkspaceID, identity.UserID))
-	if err != nil {
-		return reply{}, err
-	}
-	view, err := op.consumerTaskView(t, p)
-	if err != nil {
-		return reply{}, err
-	}
-	view.ProjectID, view.WorkspaceID = identity.Scope.ProjectID, identity.Scope.WorkspaceID
 	if !t.workbench {
 		return respond(http.StatusOK, workbenchDispatchTaskView{Task: view}), nil
 	}
@@ -203,7 +194,7 @@ func getWorkbenchDispatchTask(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if d.Scope != identity.Scope {
+	if d.Scope != (Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}) {
 		return reply{}, errNotFound
 	}
 	rows, err := op.rows(`SELECT w.attempt_id,w.agent_snapshot->>'agent_id',w.provider_id,w.provider_model_id,w.model_version,
@@ -211,7 +202,7 @@ func getWorkbenchDispatchTask(op *operation) (reply, error) {
 		COALESCE((w.agent_snapshot->>'policy_version')::bigint,0),
 		CASE WHEN w.outcome='running' AND l.unresolved THEN 'unknown' ELSE w.outcome END,
 		CASE WHEN w.outcome='running' AND l.unresolved THEN 'outcome_unknown' ELSE w.reason_code END,COALESCE(l.pending,false)
-		FROM gateway_workbench_dispatch_attempts w JOIN gateway_attempts a ON a.id=w.attempt_id
+		FROM gateway_dispatch_attempts w JOIN gateway_attempts a ON a.id=w.attempt_id
 		CROSS JOIN LATERAL (SELECT bool_or(state='pending') AS pending,
 			bool_or(state='pending' AND outcome='unknown') AS unresolved
 			FROM gateway_model_ledger WHERE attempt_id=w.attempt_id) l
@@ -232,20 +223,4 @@ func getWorkbenchDispatchTask(op *operation) (reply, error) {
 		Target: d.Target, PublicationRevision: d.Revision, CandidateAgentIDs: d.CandidateIDs,
 		Skipped: d.Skipped, Attempts: attempts, PendingReconciliation: pending,
 	}}), nil
-}
-
-func (op *operation) authorizeWorkbenchLegacyReplay(taskID, projectID string) error {
-	d, err := op.workbenchDispatchState(taskID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	revision, route, err := op.currentWorkbenchRoute(d.Scope, d.Target)
-	if err != nil {
-		return err
-	}
-	_, _, err = op.selectWorkbenchCandidate(d.Scope, projectID, d.Target, revision, op.now, route.Agents, 0)
-	return err
 }

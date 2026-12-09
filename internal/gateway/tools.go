@@ -116,22 +116,27 @@ func consumeGrant(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	p, err := op.consumerProject()
+	if err != nil {
+		return reply{}, err
+	}
 	id := op.request.PathValue("id")
-	var attemptID, taskID, workspaceID, tool string
+	var attemptID, taskID, tool string
 	var hash []byte
 	var expiry time.Time
 	var used *time.Time
-	if err := op.row(`SELECT a.id,t.id,t.workspace_id,g.tool_id,g.args_hash,g.expires_at,g.used_at
+	if err := op.row(`SELECT a.id,t.id,g.tool_id,g.args_hash,g.expires_at,g.used_at
 		FROM gateway_tool_grants g JOIN gateway_attempts a ON a.id=g.attempt_id JOIN gateway_tasks t ON t.id=a.task_id
-		WHERE g.id=$1 AND t.project_id=$2 AND t.user_id=$3`, id, op.actor.ProjectID, op.actor.UserID).
-		Scan(&attemptID, &taskID, &workspaceID, &tool, &hash, &expiry, &used); err != nil {
+		WHERE g.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.user_id=$4`,
+		id, p.WorkspaceID, p.ID, op.actor.UserID).
+		Scan(&attemptID, &taskID, &tool, &hash, &expiry, &used); err != nil {
 		return reply{}, missing(err)
-	}
-	if _, err := op.workspace(workspaceID, false); err != nil {
-		return reply{}, err
 	}
 	t, err := op.task(taskID)
 	if err != nil {
+		return reply{}, err
+	}
+	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
 		return reply{}, err
 	}
 	a, err := scanAttempt(op.row(attemptSelect+" WHERE id=$1", attemptID))

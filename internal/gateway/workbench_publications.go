@@ -248,10 +248,11 @@ func (g *Gateway) WorkbenchPublishedCatalog(ctx context.Context, identity Workbe
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-	if _, _, err := op.workbenchConsumerScope(identity); err != nil {
+	p, err := op.consumerKeyProject(identity)
+	if err != nil {
 		return WorkbenchPublishedCatalog{}, err
 	}
-	return op.workbenchPublishedCatalog(identity.Scope)
+	return op.workbenchPublishedCatalog(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID})
 }
 
 // WorkbenchAttemptConfiguration combines the publication pin and a runtime

@@ -83,7 +83,7 @@ const taskOperationsJoins = `
 		ON ws.task_id=t.id AND sr.project_id=t.project_id AND sr.workspace_id=t.workspace_id`
 
 const operationsDispatchJoin = `
-	LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`
+	LEFT JOIN gateway_dispatches d ON d.task_id=t.id`
 
 const operationsDispatchJoins = operationsDispatchJoin + `
-	LEFT JOIN gateway_workbench_dispatch_attempts da ON da.task_id=t.id AND da.attempt_id=a.id`
+	LEFT JOIN gateway_dispatch_attempts da ON da.task_id=t.id AND da.attempt_id=a.id`

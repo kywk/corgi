@@ -210,8 +210,8 @@ func (op *operation) rudyTaskDiagnosis(scope *Scope, taskID, attemptID string) (
 		COALESCE(a.agent_snapshot->>'model_id',t.model_id),COALESCE(a.model_version,d.model_version,0),
 		COALESCE(a.provider_id,d.provider_id,''),COALESCE(a.provider_model_id,d.provider_model_id,'')
 		FROM gateway_tasks t
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id AND d.workspace_id=t.workspace_id AND d.project_id=t.project_id
-		LEFT JOIN gateway_workbench_dispatch_attempts a ON a.task_id=d.task_id AND a.attempt_id=$4
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id AND d.workspace_id=t.workspace_id AND d.project_id=t.project_id
+		LEFT JOIN gateway_dispatch_attempts a ON a.task_id=d.task_id AND a.attempt_id=$4
 		WHERE t.id=$1 AND t.workspace_id=$2 AND ($3='' OR t.project_id=$3) AND ($4='' OR a.attempt_id IS NOT NULL)`,
 		taskID, scope.WorkspaceID, scope.ProjectID, attemptID).
 		Scan(&scope.ProjectID, &t.Status, &t.ReasonCode, &t.UpdatedAt, &t.PublicationRevision, &t.PolicyVersion,

@@ -128,7 +128,7 @@ func TestPostgresAgentResourceNegotiationAndDispatch(t *testing.T) {
 		t.Fatal("legacy registration negotiated agent resources")
 	}
 	resourceInput := taskInput("with-resources")
-	resourceInput.AgentID = resourceDispatchAgent
+	resourceInput.Target.ID = resourceDispatchAgent
 	taskID := f.submit(key, resourceInput)
 	plainID := f.submit(key, taskInput("without-resources"))
 	claim := func(status int, claimID string) wireResponse {
@@ -235,7 +235,7 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 		"capabilities": []string{"work"}, "agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	input := taskInput("receipts")
-	input.AgentID = resourceDispatchAgent
+	input.Target.ID = resourceDispatchAgent
 	taskID := f.submit(key, input)
 	taskPath := "/admin/tasks/" + taskID
 	readConfig := func() taskAgentConfiguration {

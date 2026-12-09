@@ -54,7 +54,7 @@ func (op *operation) recordTaskEventDetails(id int64, e AuditEvent) error {
 		duration_ms=$4
 		FROM gateway_tasks t JOIN gateway_projects p ON p.workspace_id=t.workspace_id AND p.id=t.project_id
 		LEFT JOIN gateway_attempts a ON a.task_id=t.id AND a.id=$5
-		LEFT JOIN gateway_workbench_dispatch_attempts wa ON wa.attempt_id=a.id
+		LEFT JOIN gateway_dispatch_attempts wa ON wa.attempt_id=a.id
 		WHERE e.id=$1 AND t.id=e.task_id AND t.project_id=e.project_id AND t.workspace_id=e.workspace_id`,
 		id, detail.policyDecision, detail.reason, detail.durationMS, e.AttemptID)
 	if err != nil {

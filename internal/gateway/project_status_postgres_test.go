@@ -51,7 +51,7 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	worker := f.node("worker", "self_managed", "alpha")
 	f.node("external", "self_managed", "alpha")
 	const leases = "/resources/leases"
-	leaseRequest := map[string]string{"workspace_id": "alpha", "node_id": "external", "idempotency_key": "before-pause"}
+	leaseRequest := map[string]string{"node_id": "external", "idempotency_key": "before-pause"}
 	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, secondary.Token, "alice", leaseRequest))
 	first := seedGovernedTask(t, app, primary.Key, governedTask("before-pause"), nil)
 	work := f.claim(200, "worker", worker, "before-pause")
@@ -100,11 +100,10 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	checkFault(t, peer.want(404, "GET", "/tasks/"+first, primary.Token, "bob", nil), "not_found")
 	checkConsumerFault("project-suspended-task", "/tasks", primary, governedTask("while-paused"))
 	checkConsumerFault("project-suspended-lease", leases, secondary, map[string]string{
-		"workspace_id": "alpha", "node_id": "external", "idempotency_key": "while-paused",
+		"node_id": "external", "idempotency_key": "while-paused",
 	})
 	f.finish(200, "worker", worker, work, "succeeded", "result/before-pause")
 	otherInput := governedTask("other-project")
-	otherInput.WorkspaceID = "beta"
 	otherTask := seedGovernedTask(t, app, other.Key, otherInput, nil)
 	clock.advance(time.Minute)
 	setStatus(map[string]string{"status": projectActive, "reason": "Maintenance completed"})
@@ -113,7 +112,7 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 	if work.TaskID != running {
 		t.Fatal("resuming the Project did not allow the next task to run")
 	}
-	keyless := seedGovernedTask(t, app, ProjectKey{WorkspaceID: "alpha", ProjectID: "qa"}, governedTask("embedded-before-archive"), nil)
+	queued := seedGovernedTask(t, app, secondary.Key, governedTask("queued-before-archive"), nil)
 	keyReason := map[string]string{"reason": "Test Key state before and after archive"}
 	f.want(200, "POST", projectPath+"/keys/"+primary.Key.ID+"/suspend", testAdmin, "", keyReason)
 	checkConsumerFault("key-suspended", "/tasks", primary, governedTask("key-paused-before-archive"))
@@ -124,9 +123,9 @@ func TestPostgresGA7ProjectStatus(t *testing.T) {
 		checkConsumerFault("archived-project-key-revoked", "/tasks", key, governedTask("after-archive"))
 	}
 	peer.want(200, "GET", projectPath, scopedAdmin, "", nil)
-	peer.want(403, "POST", "/tasks", "", "", governedTask("embedded-after-archive"))
-	if got := peer.task("", keyless); got.Status != "cancelled" {
-		t.Fatal("archive did not cancel the embedded host's queued task")
+	peer.want(401, "POST", "/tasks", "", "", governedTask("embedded-after-archive"))
+	if got := unpack[Task](t, peer.want(200, "GET", "/admin/tasks/"+queued, testAdmin, "", nil)); got.Status != "cancelled" {
+		t.Fatal("archive did not cancel the queued task")
 	}
 	if got := peer.task(other.Token, otherTask); got.Status != "queued" {
 		t.Fatal("archive changed a different Project's task")

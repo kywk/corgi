@@ -68,7 +68,6 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 
 	beta := f.scopeKey("beta", "qa")
 	betaInput := governedTask("same-project-id-other-workspace")
-	betaInput.WorkspaceID = "beta"
 	betaTask := seedGovernedTask(t, app, beta.Key, betaInput, nil)
 	betaWorker := f.node("claim-beta-workspace", "self_managed", "beta")
 	if got := peer.claim(200, "claim-beta-workspace", betaWorker, "other-workspace"); got.TaskID != betaTask {

@@ -46,9 +46,9 @@ func seedReleaseTask(t *testing.T, db *sql.DB, scope Scope, id string, snapshot 
 	}
 	releaseExec(t, db, `INSERT INTO gateway_tasks
 		(id,workspace_id,project_id,user_id,capability,tools,model_id,model_requests,input,background,
-		 policy_version,status,idempotency_key,request_hash,created_at,updated_at,agent_id,agent_snapshot)
+		 policy_version,status,idempotency_key,request_hash,created_at,updated_at,agent_id,agent_snapshot,key_lineage_id)
 		SELECT $1,p.workspace_id,p.id,'alice',$4,COALESCE($5::text[],'{}'),$6,$7,'{}',p.background,
-		 p.policy_version,'queued',$1,$8,statement_timestamp(),statement_timestamp(),$9,$10
+		 p.policy_version,'queued',$1,$8,statement_timestamp(),statement_timestamp(),$9,$10,$1
 		FROM gateway_projects p WHERE p.workspace_id=$2 AND p.id=$3`,
 		id, scope.WorkspaceID, scope.ProjectID, agent.Capability, pq.Array(agent.Tools),
 		agent.ModelID, agent.ModelRequests, tokenHash(id), agent.AgentID, raw)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"time"
 
 	"github.com/lib/pq"
@@ -67,8 +66,8 @@ const taskSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id
 	t.tools,t.input,t.resume_input,t.background,t.prior_result_ref,t.model_id,t.model_requests,t.agent_snapshot,
 	a.id,a.node_id,a.lease_version,a.expires_at,COALESCE(a.model_route,''),a.agent_resource_manifest_sha256,
 	ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')),COALESCE(t.key_id,''),
-	EXISTS (SELECT 1 FROM gateway_workbench_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
-	COALESCE(t.key_lineage_id,'')
+	EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id),COALESCE(a.model_version,0),
+	t.key_lineage_id
 	FROM gateway_tasks t JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id`
 
@@ -112,7 +111,7 @@ func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 }
 
 func (g *Gateway) taskRoutes() {
-	g.route("GET /v1/agents", gateConsumer, "", listAgents)
+	g.route("GET /v1/targets", gateConsumer, "", listTargets)
 	g.route("POST /v1/tasks", gateConsumer, "task.create", createTask)
 	g.route("GET /v1/tasks/{id}", gateConsumer, "", getTask)
 	g.route("POST /v1/tasks/{id}/cancel", gateConsumer, "task.cancel", cancelTask)
@@ -120,145 +119,58 @@ func (g *Gateway) taskRoutes() {
 	g.route("GET /v1/admin/tasks", workbenchSettingsRead, "", listTasks)
 	g.route("GET /v1/admin/tasks/{id}", workbenchSettingsRead, "", getAdminTask)
 	g.route("POST /v1/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
-	g.workbenchDispatchRoutes()
 }
 
-func listAgents(op *operation) (reply, error) {
-	query, err := url.ParseQuery(op.request.URL.RawQuery)
-	id := query.Get("workspace_id")
-	if err != nil || len(query) != 1 || len(query["workspace_id"]) != 1 || !validID(id) {
-		return reply{}, invalid("A single workspace_id is required")
+func (op *operation) consumerProject() (Project, error) {
+	if op.actor.keyID == "" || op.actor.keyLineageID == "" {
+		return Project{}, errUnauthenticated
 	}
-	p, err := op.workspace(id, false)
+	scope := Scope{WorkspaceID: op.actor.WorkspaceID, ProjectID: op.actor.ProjectID}
+	if !validWorkbenchScope(scope) {
+		return Project{}, errNotFound
+	}
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
-		return reply{}, err
+		return Project{}, err
 	}
-	agents, err := op.listCompanyAgents(p, id)
-	return respond(200, map[string][]CompanyAgentSummary{"agents": agents}), err
+	op.event.WorkspaceID, op.event.ProjectID, op.event.PolicyVersion = p.WorkspaceID, p.ID, p.PolicyVersion
+	return p, nil
 }
 
-type submitTask struct {
-	WorkspaceID    string          `json:"workspace_id"`
-	AgentID        string          `json:"agent_id"`
-	Input          json.RawMessage `json:"input"`
-	IdempotencyKey string          `json:"idempotency_key"`
-}
-
-func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []byte {
-	return jsonHash(struct {
-		UserID     string
-		Task       submitTask
-		A2AContext *string `json:",omitempty"`
-	}{userID, body, a2aContext})
-}
-
-func (op *operation) taskSubmission(workspaceID, projectID, key string) (string, []byte, error) {
+func (op *operation) taskSubmission(scope Scope, key string) (string, []byte, error) {
 	var id string
 	var hash []byte
-	err := op.row(`SELECT t.id,t.request_hash
-		FROM gateway_tasks t
-		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.idempotency_key=$3
-			AND (t.key_lineage_id=$4 OR $4='')
-		ORDER BY t.created_at,t.id LIMIT 1`, workspaceID, projectID, key, op.actor.keyLineageID).
-		Scan(&id, &hash)
+	err := op.row(`SELECT id,request_hash
+		FROM gateway_tasks
+		WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3
+			AND key_lineage_id=$4 AND idempotency_key=$5`,
+		scope.WorkspaceID, scope.ProjectID, op.actor.UserID, op.actor.keyLineageID, key).Scan(&id, &hash)
 	return id, hash, err
 }
 
-func createTask(op *operation) (reply, error) {
-	if op.request.URL.RawQuery != "" {
-		return reply{}, invalid("Task submission does not accept query parameters")
+func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnapshot, input json.RawMessage,
+	keyID, idempotencyKey string, hash []byte, a2aContext *string) error {
+	if keyID == "" || op.actor.keyLineageID == "" {
+		return errUnauthenticated
 	}
-	var body submitTask
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	if !validID(body.IdempotencyKey) {
-		return reply{}, invalid("Invalid task idempotency_key")
-	}
-	id, err := op.enqueueTask(body, nil)
-	if err != nil {
-		return reply{}, err
-	}
-	return accepted(id), nil
-}
-
-func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, error) {
-	if !validID(body.WorkspaceID) || !validID(body.AgentID) {
-		return "", invalid("Invalid task workspace_id or agent_id")
-	}
-	var err error
-	body.Input, err = canonicalJSON(body.Input)
-	if err != nil {
-		return "", err
-	}
-	p, err := op.workspace(body.WorkspaceID, false)
-	if err != nil {
-		return "", err
-	}
-	op.event.AgentID = body.AgentID
-	assignment, err := op.authorizedCompanyAgent(p, body.WorkspaceID, body.AgentID)
-	if err != nil {
-		return "", err
-	}
-	if err := p.checkCreation(); err != nil {
-		return "", err
-	}
-	hash := taskSubmissionHash(op.actor.UserID, body, a2aContext)
-	existingID, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, body.IdempotencyKey)
-	if err == nil {
-		if !bytes.Equal(hash, existingHash) {
-			return "", errConflict
-		}
-		op.event.TaskID = existingID
-		if err := op.authorizeWorkbenchLegacyReplay(existingID, p.ID); err != nil {
-			return "", err
-		}
-		// A completed v1 submission keeps its receipt after a version
-		// revocation. The emergency policy fence also covers replays.
-		if err := op.checkTaskResourcePolicyByID(existingID); err != nil && !errors.Is(err, errResourceRevoked) {
-			return "", err
-		}
-		if err := op.directAgentResourceFence(p, body.WorkspaceID, body.AgentID, true); err != nil {
-			return "", err
-		}
-		return existingID, nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	if err := op.directAgentResourceFence(p, body.WorkspaceID, body.AgentID, false); err != nil {
-		return "", err
-	}
-	snapshot, err := op.snapshotCompanyAgent(p, assignment)
-	if err != nil {
-		return "", err
-	}
-	id, err := randomID("task-")
-	if err != nil {
-		return "", err
-	}
-	if a2aContext != nil && *a2aContext == "" {
-		contextID, err := randomID("ctx-")
-		if err != nil {
-			return "", err
-		}
-		a2aContext = &contextID
-	}
-	if err := op.insertTask(id, p, body, snapshot, op.actor.keyID, hash, a2aContext); err != nil {
-		return "", err
-	}
-	op.event.TaskID = id
-	return id, nil
-}
-
-func (op *operation) insertTask(id string, p Project, body submitTask, snapshot CompanyAgentSnapshot, keyID string, hash []byte, a2aContext *string) error {
 	if err := p.checkCreation(); err != nil {
 		return err
 	}
-	var model schedulingModel
-	if snapshot.ModelID != "" {
-		var err error
-		model, err = op.findProviderModel(body.WorkspaceID, snapshot.ModelID, snapshot.ModelRoute)
+	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if !ref.valid() {
+		return errPolicy
+	}
+	modelID := ref.ModelID
+	if snapshot.ModelRoute == routeExternal {
+		if err := op.requireProviderModel(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, ref); err != nil {
+			return err
+		}
+		modelID = ""
+	} else {
+		model, err := op.schedulingProviderModel(p.WorkspaceID, ref)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !model.readyOn(snapshot.ModelRoute) {
+			return errPolicy
+		}
 		if err != nil {
 			return err
 		}
@@ -270,24 +182,21 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	_, err = op.exec(`INSERT INTO gateway_tasks (id,project_id,workspace_id,user_id,key_id,capability,tools,model_id,
 		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
 		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,
-			(SELECT lineage_id FROM gateway_keys WHERE id=$5))`,
-		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
-		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
-		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,$19)`,
+		id, p.ID, p.WorkspaceID, op.actor.UserID, keyID, snapshot.Capability, pq.Array(snapshot.Tools),
+		modelID, snapshot.ModelRequests, []byte(input), p.Background, p.PolicyVersion,
+		idempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot, op.actor.keyLineageID)
 	if err != nil {
 		return err
 	}
-	if model.enabled {
-		if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
-			id, model.providerID, model.modelID); err != nil {
-			return err
-		}
+	if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
+		id, ref.ProviderID, ref.ModelID); err != nil {
+		return err
 	}
 	if err := op.checkTaskResourcePolicyByID(id); err != nil {
 		return err
 	}
-	return op.notifyQueuedTask(p.ID, body.WorkspaceID, snapshot.Capability, snapshot.ModelRoute)
+	return op.notifyQueuedTask(p.ID, p.WorkspaceID, snapshot.Capability, snapshot.ModelRoute)
 }
 
 func accepted(id string) reply { return respond(202, map[string]string{"task_id": id}) }
@@ -297,19 +206,20 @@ func (op *operation) task(id string) (taskState, error) {
 }
 
 func (op *operation) ownedTask() (taskState, Project, error) {
-	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.project_id=$2 AND t.user_id=$3`,
-		op.request.PathValue("id"), op.actor.ProjectID, op.actor.UserID))
+	p, err := op.consumerProject()
+	if err != nil {
+		return taskState{}, Project{}, err
+	}
+	t, err := scanTask(op.row(taskSelect+` WHERE t.id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND t.user_id=$4`,
+		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID))
 	if err != nil {
 		return t, Project{}, err
 	}
-	p, err := op.workspace(t.WorkspaceID, false)
-	if err == nil {
-		err = op.authorizeConsumerLineage(t.keyLineageID)
+	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
+		return taskState{}, Project{}, err
 	}
-	if err == nil {
-		op.setTaskScope(t)
-	}
-	return t, p, err
+	op.setTaskScope(t)
+	return t, p, nil
 }
 
 func (op *operation) setTaskScope(t taskState) {
@@ -320,22 +230,6 @@ func (op *operation) setTaskScope(t taskState) {
 	if t.Attempt != nil {
 		e.AttemptID, e.NodeID = t.Attempt.ID, t.Attempt.NodeID
 	}
-}
-
-func getTask(op *operation) (reply, error) {
-	t, p, err := op.ownedTask()
-	if err != nil {
-		return reply{}, err
-	}
-	view, err := op.taskWithResult(t, p)
-	return respond(200, view), err
-}
-
-func (op *operation) consumerTaskView(t taskState, p Project) (Task, error) {
-	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
-		return Task{}, err
-	}
-	return op.taskWithResult(t, p)
 }
 
 func (op *operation) taskWithResult(t taskState, p Project) (Task, error) {
@@ -526,7 +420,7 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				THEN 'resource_policy_emergency_disabled'
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
-			WHEN w.status<>'active' OR k.revoked_at IS NOT NULL
+			WHEN w.status<>'active' OR p.status='archived' OR k.revoked_at IS NOT NULL
 				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
@@ -547,8 +441,8 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=n.id
 					AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 				OR NOT (p.policy->'resource_pools' ? n.pool_id)
-				OR (n.model_route='external' AND (EXISTS (
-					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard')))
+				OR (n.model_route='external' AND EXISTS (
+					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard'))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'
 					THEN a.agent_resource_policy_snapshot_digest IS NULL OR a.agent_resource_policy_snapshot_digest
@@ -579,8 +473,8 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		LEFT JOIN gateway_keys k ON k.id=t.key_id
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
-		LEFT JOIN gateway_workbench_dispatch_attempts da ON da.attempt_id=a.id
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_dispatch_attempts da ON da.attempt_id=a.id
 		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')

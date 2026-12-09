@@ -20,8 +20,8 @@ type schedulingKeyLimit struct {
 	limit     int64
 }
 
-const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
-const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.project_id=t.project_id`
+const schedulingKeyLimitFields = `t.key_lineage_id,COALESCE(k.max_concurrency,0)`
+const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.workspace_id=t.workspace_id AND k.project_id=t.project_id`
 
 func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
 	var key schedulingKeyLimit
@@ -80,8 +80,7 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	}
 	var count int64
 	err := op.row(`SELECT count(*) FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id
-		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.reclaimed_at IS NULL`,
-		v.project.WorkspaceID, v.project.ID, id).Scan(&count)
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.reclaimed_at IS NULL`, v.project.WorkspaceID, v.project.ID, id).Scan(&count)
 	if err == nil {
 		if v.lineageOccupied == nil {
 			v.lineageOccupied = make(map[string]int64)

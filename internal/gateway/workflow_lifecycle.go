@@ -62,7 +62,8 @@ func scanStoppedWorkflow(row scanner) (stoppedWorkflow, error) {
 const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.agent_id,
 	COALESCE(t1.id,''),COALESCE(t2.id,''),p.policy_version, stop.reason
 	FROM gateway_workflow_runs r JOIN gateway_tasks p ON p.id=r.parent_task_id
-	JOIN gateway_projects project ON project.id=r.project_id
+	JOIN gateway_projects project ON project.workspace_id=r.workspace_id AND project.id=r.project_id
+	JOIN gateway_workspaces w ON w.id=r.workspace_id
 	JOIN gateway_workflow_steps s1 ON s1.run_id=r.id AND s1.step=1
 	JOIN gateway_workflow_steps s2 ON s2.run_id=r.id AND s2.step=2
 	LEFT JOIN gateway_tasks t1 ON t1.id=s1.task_id
@@ -82,7 +83,7 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 		WHEN t1.status='succeeded' AND t1.result_ref='' THEN 'workflow_summary_missing'
 		WHEN t1.status IN ('cancelling','cancelled') THEN t1.reason_code
 		WHEN t2.status IN ('cancelling','cancelled') THEN t2.reason_code
-		WHEN k.revoked_at IS NOT NULL OR k.expires_at <= $1 THEN 'policy_revoked'
+		WHEN w.status<>'active' OR project.status='archived' OR k.revoked_at IS NOT NULL THEN 'policy_revoked'
 		WHEN t2.attempt_id IS NULL AND r.approval_deadline <= $1 THEN 'workflow_expired'
 		WHEN t2.attempt_id IS NULL AND (project.policy_version <> p.policy_version OR EXISTS (
 			SELECT 1 FROM (
@@ -91,10 +92,10 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 					(p.agent_snapshot->>'assignment_revision')::bigint
 			) pins WHERE NOT EXISTS (
 				SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
-				WHERE s.project_id=r.project_id AND s.workspace_id=r.workspace_id AND s.agent_id=pins.agent_id
+				WHERE s.workspace_id=r.workspace_id AND s.project_id=r.project_id AND s.agent_id=pins.agent_id
 				AND a.enabled AND a.deleted_at IS NULL AND pins.agent_revision=(
 					SELECT max(v.revision) FROM gateway_release_revisions v
-					WHERE v.project_id='' AND v.workspace_id='' AND v.agent_id=s.agent_id)
+					WHERE v.workspace_id IS NULL AND v.project_id IS NULL AND v.agent_id=s.agent_id)
 				AND pins.assignment_revision=(
 					SELECT max(v.revision) FROM gateway_release_revisions v
 					WHERE v.project_id=s.project_id AND v.workspace_id=s.workspace_id AND v.agent_id=s.agent_id)

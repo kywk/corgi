@@ -31,7 +31,7 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f.want(200, "POST", path+"/archive", testAdmin, "", archive)
 	// Archiving blocks new bindings but the current binding remains usable.
 	body := taskInput("archive-still-bound")
-	body.AgentID = agent
+	body.Target.ID = agent
 	first := f.submit(consumer, body)
 	body.IdempotencyKey = "archive-queued"
 	second := f.submit(consumer, body)

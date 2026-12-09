@@ -167,7 +167,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	checkFault(t, confirm(409, "tampered"), errRudyHandoffPreview.Code)
 	second := historyConversation(t, f, owner, rudyNotesHistory, ref)
 	checkFault(t, read(owner, 409, "POST", rudyNotesHistory+"/conversations/"+second.ID+"/handoffs", map[string]string{"preview_token": before.Token}), errRudyHandoffPreview.Code)
-	ea3Exec(t, f.app.db, `UPDATE gateway_workbench_dispatch_attempts SET reason_code='provider_timeout' WHERE attempt_id=$1`, f.attempt)
+	ea3Exec(t, f.app.db, `UPDATE gateway_dispatch_attempts SET reason_code='provider_timeout' WHERE attempt_id=$1`, f.attempt)
 	checkFault(t, confirm(409, before.Token), errRudyHandoffPreview.Code)
 	current := preview()
 	handoff := unpack[rudyHandoff](t, confirm(201, current.Token))
@@ -179,7 +179,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	if shared := unpack[rudyHandoff](t, clean(read(peer, 200, "GET", handoffPath, nil))); !slices.Contains(shared.Summary.Results, rudyEvidenceFact{"reason_code", "provider_timeout"}) {
 		t.Fatalf("recipient received the old preview: %+v", shared)
 	}
-	ea3Exec(t, f.app.db, `UPDATE gateway_workbench_dispatch_attempts SET reason_code='provider_unavailable' WHERE attempt_id=$1`, f.attempt)
+	ea3Exec(t, f.app.db, `UPDATE gateway_dispatch_attempts SET reason_code='provider_unavailable' WHERE attempt_id=$1`, f.attempt)
 	if replay := unpack[rudyHandoff](t, confirm(200, current.Token)); replay.ID != handoff.ID {
 		t.Fatal("retry created another handoff")
 	}

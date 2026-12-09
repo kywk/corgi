@@ -352,7 +352,7 @@ func TestAgentResourcePolicyManagementPrivacyPostgres(t *testing.T) {
 	}
 	consumer := f.key("project-c", "qa").Token
 	inputTask := taskInput("legacy-p1-task")
-	inputTask.AgentID = policyTestAgent
+	inputTask.Target.ID = policyTestAgent
 	id := f.submit(consumer, inputTask)
 	var snapshot []byte
 	if err := f.releaseDB().QueryRow(`SELECT agent_snapshot FROM gateway_tasks WHERE id=$1`, id).Scan(&snapshot); err != nil {

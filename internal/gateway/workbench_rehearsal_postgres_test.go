@@ -78,7 +78,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	const productionTask = "existing-production-task"
 	seedReleaseTask(t, db, productionScope, productionTask, nil)
 	releaseExec(t, db, "UPDATE gateway_tasks SET capability='denied' WHERE id=$1", productionTask)
-	releaseExec(t, db, `INSERT INTO gateway_workbench_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
+	releaseExec(t, db, `INSERT INTO gateway_dispatch_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
 		VALUES ($1,$2,$3,$4,1)`, scope.WorkspaceID, scope.ProjectID, balanced, revision)
 	before := rehearsalBusinessState(t, db)
 
@@ -249,8 +249,8 @@ func rehearsalBusinessState(t *testing.T, db *sql.DB) []byte {
 		(SELECT count(*) FROM gateway_task_charges),
 		(SELECT count(*) FROM gateway_evaluation_runs),
 		(SELECT count(*) FROM gateway_evaluation_model_calls),
-		(SELECT count(*) FROM gateway_workbench_dispatches),
-		(SELECT jsonb_agg(r ORDER BY workspace_id,project_id,group_id,publication_revision) FROM gateway_workbench_round_robin r))`).Scan(&raw)
+		(SELECT count(*) FROM gateway_dispatches),
+		(SELECT jsonb_agg(r ORDER BY workspace_id,project_id,group_id,publication_revision) FROM gateway_dispatch_round_robin r))`).Scan(&raw)
 	if err != nil {
 		t.Fatal(err)
 	}

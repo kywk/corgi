@@ -17,7 +17,11 @@ import (
 )
 
 func TestPostgresManagedMCPTool(t *testing.T) {
-	f := postgresFixture(t)
+	f := newPostgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
+	snapshot.Tools = []string{"records.read"}
+	f = pw06Start(f, consumerFixturePublication{scope: {snapshot}})
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
 	f.project("alpha", policy, policy, "qa", "ops")
@@ -132,7 +136,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			var grant runtime.ToolGrant
 			if json.Unmarshal(req.Params.Meta[runtime.MCPGrantMetaKey], &grant) != nil || req.Params.Name != "records.lookup" || string(req.Params.Arguments) != args ||
 				grant.ID == "" || grant.TaskID == "" || grant.AttemptID == "" ||
-				grant.ProjectID != "alpha" || grant.WorkspaceID != "qa" || grant.UserID != "alice" || grant.ToolID != "records.read" {
+				grant.ProjectID != scope.ProjectID || grant.WorkspaceID != scope.WorkspaceID || grant.UserID != "alice" || grant.ToolID != "records.read" {
 				t.Error("MCP invocation did not retain the authorized tool, arguments, and scope")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -171,6 +175,10 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	defer mcp.Close()
 
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		var req struct {
 			Tools []struct {
 				Function runtime.ToolDefinition `json:"function"`
@@ -208,12 +216,11 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"first-call","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, name, args)
 	}))
 	defer model.Close()
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "MCP model fixture", "endpoint": model.URL, "model": "fixture", "enabled": true, "credential": "fixture-model-key",
-	})
+	provider := ea5SetupOpenAIModel(t, f, snapshot.ProviderID, model.URL, "fixture-model-key", snapshot.ModelID, []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+provider.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	const nodeID = "mcp-worker"
-	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
-	f.assignAgent("alpha", "qa", testAgent)
+	f.addConsumerAgent(snapshot)
+	seedConsumerAgent(t, f.releaseDB(), scope, testAgent)
 	nodeToken := f.node(nodeID, "managed", "alpha")
 	for _, tc := range []struct {
 		name           string
@@ -235,6 +242,8 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		{name: "changed-arguments", key: qaKey, fault: "idempotency_conflict", arguments: `{"note_id":"changed"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := f
+			f.t = t
 			input := taskInput(tc.name)
 			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
 			f.submit(qaKey, input)

@@ -26,7 +26,6 @@ type ResourceLease struct {
 	LeaseVersion int64     `json:"lease_version"`
 	Status       string    `json:"status"`
 	ExpiresAt    time.Time `json:"expires_at"`
-	keyLineageID string
 }
 
 func (g *Gateway) resourceRoutes() {
@@ -85,51 +84,49 @@ func putPool(op *operation) (reply, error) {
 	return getPool(op)
 }
 
-const resourceSelect = `SELECT id,project_id,workspace_id,user_id,node_id,lease_version,status,expires_at,COALESCE(key_lineage_id,'')
+const resourceSelect = `SELECT id,project_id,workspace_id,user_id,node_id,lease_version,status,expires_at
 	FROM gateway_resource_leases`
 
 func scanResource(row scanner) (ResourceLease, error) {
 	var lease ResourceLease
 	err := row.Scan(&lease.ID, &lease.ProjectID, &lease.WorkspaceID, &lease.UserID, &lease.NodeID,
-		&lease.LeaseVersion, &lease.Status, &lease.ExpiresAt, &lease.keyLineageID)
+		&lease.LeaseVersion, &lease.Status, &lease.ExpiresAt)
 	asUTC(&lease.ExpiresAt)
 	return lease, missing(err)
 }
 
 func reserveResource(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Resource reservation does not accept query parameters")
+	}
 	var body struct {
-		WorkspaceID    string `json:"workspace_id"`
 		NodeID         string `json:"node_id"`
 		IdempotencyKey string `json:"idempotency_key"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(body.WorkspaceID) || !validID(body.NodeID) || !validID(body.IdempotencyKey) {
-		return reply{}, invalid("Invalid workspace, node or idempotency key")
+	if !validID(body.NodeID) || !validID(body.IdempotencyKey) {
+		return reply{}, invalid("Invalid node_id or idempotency_key")
 	}
-	p, err := op.workspace(body.WorkspaceID, false)
+	p, err := op.consumerProject()
 	if err != nil {
 		return reply{}, err
 	}
 	if err := p.checkCreation(); err != nil {
 		return reply{}, err
 	}
-	hash := jsonHash(struct {
-		WorkspaceID, NodeID, UserID string
-	}{body.WorkspaceID, body.NodeID, op.actor.UserID})
+	hash := jsonHash(body.NodeID)
 	var id string
 	var existingHash []byte
-	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE project_id=$1 AND idempotency_key=$2`,
-		p.ID, body.IdempotencyKey).Scan(&id, &existingHash)
+	err = op.row(`SELECT id,request_hash FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2
+		AND user_id=$3 AND key_lineage_id=$4 AND idempotency_key=$5`,
+		p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID, body.IdempotencyKey).Scan(&id, &existingHash)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return reply{}, errConflict
 		}
 		lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1", id))
-		if err == nil {
-			err = op.authorizeConsumerLineage(lease.keyLineageID)
-		}
 		return respond(201, lease), err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -139,7 +136,7 @@ func reserveResource(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if !node.allows(body.WorkspaceID, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) {
+	if !node.allows(p.WorkspaceID, p.ID) || !slices.Contains(p.Policy.ResourcePools, node.PoolID) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
@@ -155,37 +152,39 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	lease := ResourceLease{
-		ID: id, ProjectID: p.ID, WorkspaceID: body.WorkspaceID, UserID: op.actor.UserID, NodeID: node.ID,
+		ID: id, ProjectID: p.ID, WorkspaceID: p.WorkspaceID, UserID: op.actor.UserID, NodeID: node.ID,
 		LeaseVersion: 1, Status: "active", ExpiresAt: op.now.Add(op.gateway.leaseTTL),
 	}
 	_, err = op.exec(`INSERT INTO gateway_resource_leases (id,project_id,workspace_id,user_id,key_id,node_id,pool_id,
 		status,expires_at,idempotency_key,request_hash,key_lineage_id) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8,$9,$10,$11)`,
-		lease.ID, lease.ProjectID, lease.WorkspaceID, lease.UserID, nilID(op.actor.keyID), lease.NodeID, node.PoolID,
-		lease.ExpiresAt, body.IdempotencyKey, hash, nilID(op.actor.keyLineageID))
+		lease.ID, lease.ProjectID, lease.WorkspaceID, lease.UserID, op.actor.keyID, lease.NodeID, node.PoolID,
+		lease.ExpiresAt, body.IdempotencyKey, hash, op.actor.keyLineageID)
 	if err == nil {
 		op.metrics.resourceIssued++
 	}
 	return respond(201, lease), err
 }
 
-func (op *operation) resource(cleanup bool) (ResourceLease, error) {
-	lease, err := scanResource(op.row(resourceSelect+" WHERE id=$1 AND project_id=$2 AND user_id=$3",
-		op.request.PathValue("id"), op.actor.ProjectID, op.actor.UserID))
+func (op *operation) resource() (ResourceLease, error) {
+	if op.request.URL.RawQuery != "" {
+		return ResourceLease{}, invalid("Resource lease operations do not accept query parameters")
+	}
+	p, err := op.consumerProject()
+	if err != nil {
+		return ResourceLease{}, err
+	}
+	lease, err := scanResource(op.row(resourceSelect+` WHERE id=$1 AND workspace_id=$2 AND project_id=$3
+		AND user_id=$4 AND key_lineage_id=$5`,
+		op.request.PathValue("id"), p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID))
 	if err != nil {
 		return lease, err
 	}
-	_, err = op.workspace(lease.WorkspaceID, cleanup)
-	if err == nil {
-		err = op.authorizeConsumerLineage(lease.keyLineageID)
-	}
-	if err == nil {
-		op.event.NodeID = lease.NodeID
-	}
-	return lease, err
+	op.event.NodeID = lease.NodeID
+	return lease, nil
 }
 
 func getResource(op *operation) (reply, error) {
-	lease, err := op.resource(false)
+	lease, err := op.resource()
 	return respond(200, lease), err
 }
 
@@ -199,7 +198,7 @@ func renewResource(op *operation) (reply, error) {
 	if body.Version <= 0 {
 		return reply{}, invalid("Invalid lease version")
 	}
-	lease, err := op.resource(false)
+	lease, err := op.resource()
 	if err != nil {
 		return reply{}, err
 	}
@@ -222,7 +221,7 @@ func releaseResource(op *operation) (reply, error) {
 	if body.Version <= 0 || !body.Reclaimed {
 		return reply{}, invalid("Lease version and reclamation confirmation are required")
 	}
-	lease, err := op.resource(true)
+	lease, err := op.resource()
 	if err != nil {
 		return reply{}, err
 	}
@@ -243,7 +242,8 @@ func (op *operation) expireResources() error {
 	// Key expiry only affects authentication. Revocation stops active leases.
 	err := op.row(`WITH checked AS (
 		SELECT l.id,p.policy_version, CASE
-			WHEN w.status<>'active' OR NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np
+			WHEN w.status<>'active' OR p.status='archived' OR NOT n.enabled
+				OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np
 					WHERE np.node_id=n.id AND np.workspace_id=l.workspace_id AND np.project_id=l.project_id)
 				OR NOT (p.policy->'resource_pools' ? n.pool_id)
 				OR k.revoked_at IS NOT NULL THEN 'policy_revoked'

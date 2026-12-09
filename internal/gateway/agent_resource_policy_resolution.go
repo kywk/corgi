@@ -38,9 +38,8 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	if scope.ProjectID == "" {
 		return nil, nil
 	}
-	var policy resourcePolicyResolution
-	policy.enforced = op.gateway.agentResourcePolicyEnforcementEnabled
-	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),false,
+	policy := resourcePolicyResolution{enforced: true}
+	rows, err := op.rows(`SELECT r.id,r.kind,COALESCE(c.revision,0),
 		COALESCE(s.selection,'inherit'),COALESCE(s.selection_version,0),
 		ARRAY(SELECT DISTINCT COALESCE(e.policy_revision,0)
 			FROM gateway_agent_resource_policy_emergency_blocks b
@@ -57,7 +56,7 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	}
 	platform, err := collect(rows, func(row scanner) (resolutionPolicyRule, error) {
 		var item resolutionPolicyRule
-		err := row.Scan(&item.id, &item.kind, &item.revision, &item.legacy,
+		err := row.Scan(&item.id, &item.kind, &item.revision,
 			&item.selection, &item.selectionVersion, pq.Array(&item.disabledAt))
 		return item, err
 	})
@@ -66,18 +65,13 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 	}
 	policy.rules = make(map[string]resolutionPolicyRule, len(platform))
 	for _, item := range platform {
-		if !op.gateway.agentResourcePolicyEnforcementEnabled {
-			item.legacy = true
+		fenced, err := op.loadApplicableResourcePolicy(scope.ProjectID, agent, &item)
+		if err != nil {
+			return nil, err
 		}
-		if policy.enforced {
-			fenced, err := op.loadApplicableResourcePolicy(scope.ProjectID, agent, &item)
-			if err != nil {
-				return nil, err
-			}
-			policy.emergencyFence = policy.emergencyFence || fenced
-			if item.applicable && !item.disabled() {
-				policy.applicable = append(policy.applicable, item)
-			}
+		policy.emergencyFence = policy.emergencyFence || fenced
+		if item.applicable && !item.disabled() {
+			policy.applicable = append(policy.applicable, item)
 		}
 		policy.rules[item.id] = item
 	}

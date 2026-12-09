@@ -143,7 +143,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	s.node = f.node("provider-worker", "managed", "pw01-alpha")
 	f.beatWant(200, "/nodes/provider-worker", s.node, map[string][]string{"ready_model_ids": {"boreal-assist"}})
 	input := taskInput("outbound-task")
-	input.AgentID = "pw01-backup"
+	input.Target.ID = "pw01-backup"
 	f.submit(alpha, input)
 	s.work = f.claim(200, "provider-worker", s.node, "outbound")
 	return s

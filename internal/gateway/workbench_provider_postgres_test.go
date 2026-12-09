@@ -158,12 +158,19 @@ func stSubmitTask(t *testing.T, g *Gateway, workspaceID, projectID string, consu
 		AgentID: agentID, Capability: capability, ModelID: modelID, ModelRoute: modelRoute,
 		PolicyVersion: p.PolicyVersion, ModelRequests: requests, Tools: []string{}, Pricing: pricing,
 	}
+	if modelID != "" {
+		model, err := op.findProviderModel(workspaceID, modelID, modelRoute)
+		if err != nil {
+			return "", err
+		}
+		snapshot.ProviderID = model.providerID
+	}
 	taskID, err := randomID("task-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := submitTask{WorkspaceID: workspaceID, AgentID: agentID, Input: json.RawMessage(`{"text":"fixture"}`), IdempotencyKey: idempKey}
-	if err := op.insertTask(taskID, p, input, snapshot, consumer.keyID, jsonHash([]byte(idempKey)), nil); err != nil {
+	input := json.RawMessage(`{"text":"fixture"}`)
+	if err := op.insertTask(taskID, p, snapshot, input, consumer.keyID, idempKey, jsonHash(idempKey), nil); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {

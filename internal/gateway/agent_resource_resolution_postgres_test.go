@@ -80,7 +80,7 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	}
 
 	submitted := taskInput("resource-snapshot-one")
-	submitted.AgentID = a.ID
+	submitted.Target.ID = a.ID
 	id := f.submit(consumer, submitted)
 	settings := agentResourceTestSettings("Summarize in four fields.")
 	settings.RequiredTools = []string{}

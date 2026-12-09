@@ -71,7 +71,7 @@ func TestPostgresNodeDirectModelAccounting(t *testing.T) {
 		t.Fatal("model readiness was not isolated by project")
 	}
 	modeled := taskInput("direct-model-task")
-	modeled.AgentID = directAgent
+	modeled.Target.ID = directAgent
 	taskID := f.submit(alpha, modeled)
 	f.submit(alpha, taskInput("unmodeled"))
 	if task := f.task(alpha, taskID); task.ReasonCode != reasonModelNotReady {
@@ -260,16 +260,16 @@ func TestPostgresExternalNodeScope(t *testing.T) {
 		"node_id": "external", "workspace_id": "other", "idempotency_key": "out-of-scope",
 	})
 	modeled, outside := taskInput("managed"), taskInput("outside")
-	modeled.AgentID = "managed-agent"
-	outside.WorkspaceID = "other"
+	modeled.Target.ID = "managed-agent"
 	f.assignAgent("alpha", "other", testAgent)
-	for _, id := range []string{f.submit(token, modeled), f.submit(token, outside)} {
+	otherKey := f.key("alpha", "other").Token
+	for _, id := range []string{f.submit(token, modeled), f.submit(otherKey, outside)} {
 		f.want(204, "POST", nodePath+"/claim", nodeToken, "", map[string]string{"request_id": id, "task_id": id})
 	}
 	f.claim(204, "external", nodeToken, "external-poll")
 	allowed := taskInput("allowed")
-	allowed.WorkspaceID = "ops"
-	id := f.submit(token, allowed)
+	opsKey := f.key("alpha", "ops").Token
+	id := f.submit(opsKey, allowed)
 	a := f.claim(200, "external", nodeToken, "external-poll")
 	if a.TaskID != id || a.UserID != "alice" || a.WorkspaceID != "ops" || a.ModelRoute != routeExternal {
 		t.Fatalf("external assignment lost its route or original user scope: %+v", a)

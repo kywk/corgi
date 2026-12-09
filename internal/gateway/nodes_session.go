@@ -460,7 +460,7 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	}
 	var found bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
 		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 		AND (d.task_id IS NOT NULL OR t.capability=ANY($2))

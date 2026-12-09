@@ -817,14 +817,14 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
-			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
+			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
 			WHERE t.status='queued' AND ($3='' OR t.id=$3)
 			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
 				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
 			AND ((d.task_id IS NOT NULL AND $8='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
 				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$8)
 				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $9)
-				AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ? $10)))
+				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external' OR t.agent_snapshot->>'model_id'=$10)))
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
 			node.ID, pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
 			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute,
