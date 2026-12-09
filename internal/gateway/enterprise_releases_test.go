@@ -75,8 +75,8 @@ func createReleaseWorkspace(f fixture, id string) {
 
 func createReleaseProject(f fixture, scope Scope, policy Policy) {
 	f.t.Helper()
-	f.want(201, "POST", "/admin/workspaces/"+scope.WorkspaceID+"/projects", testAdmin, "", Project{
-		ID: scope.ProjectID, Name: scope.ProjectID, Policy: policy, Limits: policy,
+	f.want(201, "POST", "/admin/workspaces/"+scope.WorkspaceID+"/projects", testAdmin, "", map[string]any{
+		"id": scope.ProjectID, "name": scope.ProjectID, "policy": policy, "limits": policy,
 	})
 }
 

@@ -153,7 +153,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 `POST /v1/admin/nodes` 與 `PUT /v1/admin/nodes/{node_id}` 接受 `kind: "manager"`、`mode: "self_managed"`、`model_route: "external"`，`capacity` 為 1–64，其餘限制與外部 Worker 相同（恰好一筆 `projects`）。外部 `worker` 維持 `capacity: 1`。
 
-公司 Agent 在 `model_route: "external"` 時可設定 `external_models`（識別碼陣列，至多 16 項）。省略或空陣列代表不限模型；有值時只派給宣告其中任一模型的群組。
+公司 Agent 的 `model_route: "external"` 需要固定的 `provider_id` 與 `model_id`。前者指向外部 MCP AI Manager Provider，後者指定該 Provider 宣告的模型或能力。節點群組以 `model` 宣告支援的模型。
 
 ### 群組宣告
 
@@ -183,7 +183,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | --- | --- |
 | 群組不存在、`worker_slot` 不在 `0…capacity−1`、只提供其中一欄 | `400 invalid_request` |
 | 群組沒有名額，或該 `worker_slot` 已有未結束的 attempt | `409 capacity_exhausted` |
-| 沒有符合範圍、能力與 `external_models` 的任務 | `204` |
+| 沒有符合範圍、能力與 Agent 模型的任務 | `204` |
 | 成功 | `200 {"assignment":Assignment}`，Assignment 增加 `worker_pool`、`worker_slot`、`worker_model`（群組未宣告模型時省略）。 |
 
 `request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_model`，管理台任務 attempt 以相同欄位顯示。

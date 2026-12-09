@@ -4555,7 +4555,7 @@
         ],
         "summary": "列出 Agent 試跑範圍",
         "operationId": "getAgentEvaluationOptions",
-        "description": "須有全域平台管理 grant、具名人員身分及 agent.evaluation.read。只回傳目前授權的隔離範圍。",
+        "description": "須有全域 platform.policy.write 與具名人員身分。只回傳持有 evaluation.run 的隔離 Project。",
         "security": [
           {}
         ],
@@ -13630,420 +13630,6 @@
         }
       }
     },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/evaluation/quotes": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/WorkspaceId"
-        },
-        {
-          "$ref": "#/components/parameters/CompanyAgentId"
-        }
-      ],
-      "post": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "預估兩版試跑費用",
-        "operationId": "quoteAgentEvaluation",
-        "description": "須有目標 Workspace 的讀取及執行權限。驗證兩個版本、案例集、工具替身與費率，回傳十分鐘有效的確認權杖。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "200": {
-            "description": "預估兩版試跑費用。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluationQuote"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "409": {
-            "$ref": "#/components/responses/AgentResourcePolicyOrEvaluationConflict"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "suite_revision",
-                  "baseline",
-                  "candidate"
-                ],
-                "properties": {
-                  "suite_revision": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "baseline": {
-                    "$ref": "#/components/schemas/EvaluationVersionRef"
-                  },
-                  "candidate": {
-                    "$ref": "#/components/schemas/EvaluationVersionRef"
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/evaluation/runs": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/WorkspaceId"
-        },
-        {
-          "$ref": "#/components/parameters/CompanyAgentId"
-        }
-      ],
-      "get": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "列出範圍內的試跑紀錄",
-        "operationId": "listAgentEvaluations",
-        "description": "須有目標範圍的 evaluation.run。由新至舊分頁。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "200": {
-            "description": "列出範圍內的試跑紀錄。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "runs"
-                  ],
-                  "properties": {
-                    "runs": {
-                      "type": "array",
-                      "items": {
-                        "$ref": "#/components/schemas/EvaluationRun"
-                      }
-                    },
-                    "next_before_run_id": {
-                      "$ref": "#/components/schemas/Identifier"
-                    }
-                  },
-                  "additionalProperties": false
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        },
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ReleasePageLimit"
-          },
-          {
-            "name": "before_run_id",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Identifier"
-            }
-          }
-        ]
-      },
-      "post": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "確認預估並排入試跑",
-        "operationId": "createAgentEvaluation",
-        "description": "須有目標 Workspace 的讀取及執行權限。已接受的同一權杖回傳原試跑。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "202": {
-            "description": "確認預估並排入試跑。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluationRun"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "409": {
-            "$ref": "#/components/responses/AgentResourcePolicyOrEvaluationConflict"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "quote_token"
-                ],
-                "properties": {
-                  "quote_token": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 4096
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/evaluation/runs/{run_id}": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/WorkspaceId"
-        },
-        {
-          "$ref": "#/components/parameters/CompanyAgentId"
-        },
-        {
-          "name": "run_id",
-          "in": "path",
-          "required": true,
-          "schema": {
-            "$ref": "#/components/schemas/Identifier"
-          }
-        }
-      ],
-      "get": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "取得兩版試跑結果與費用",
-        "operationId": "getAgentEvaluation",
-        "description": "須有目標範圍的 evaluation.run。完成或中斷後附逐案例判定、用量、費用與影響估計。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "200": {
-            "description": "取得兩版試跑結果與費用。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluationDetail"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      }
-    },
-    "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/evaluation/suite": {
-      "parameters": [
-        {
-          "$ref": "#/components/parameters/AdminOrigin"
-        },
-        {
-          "$ref": "#/components/parameters/ProjectId"
-        },
-        {
-          "$ref": "#/components/parameters/WorkspaceId"
-        },
-        {
-          "$ref": "#/components/parameters/CompanyAgentId"
-        }
-      ],
-      "get": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "取得目前儲存的案例集",
-        "operationId": "getAgentEvaluationSuite",
-        "description": "須有目標範圍的 evaluation.run。空案例集的 suite_revision 可為 0。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "200": {
-            "description": "取得目前儲存的案例集。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluationSuite"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          }
-        }
-      },
-      "put": {
-        "tags": [
-          "公司 Agent 管理"
-        ],
-        "summary": "儲存新案例集版本",
-        "operationId": "saveAgentEvaluationSuite",
-        "description": "須有目標範圍的 evaluation.run 及 agent.evaluation.run。案例集採完整取代及版本比對。",
-        "security": [
-          {}
-        ],
-        "responses": {
-          "200": {
-            "description": "儲存新案例集版本。",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/EvaluationSuite"
-                }
-              }
-            }
-          },
-          "400": {
-            "$ref": "#/components/responses/InvalidRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthenticated"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalError"
-          },
-          "409": {
-            "$ref": "#/components/responses/EvaluationConflict"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "required": [
-                  "expected_suite_revision",
-                  "cases"
-                ],
-                "properties": {
-                  "expected_suite_revision": {
-                    "type": "integer",
-                    "minimum": 0
-                  },
-                  "cases": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/EvaluationCase"
-                    },
-                    "maxItems": 20
-                  }
-                },
-                "additionalProperties": false
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/revisions": {
       "parameters": [
         {
@@ -15887,7 +15473,7 @@
         ],
         "summary": "預估兩版試跑費用",
         "operationId": "quoteWorkbenchEvaluation",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。 baseline 與 candidate 指向 Workbench 發布版本或草稿。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。 baseline 與 candidate 指向該 Project 的發布清冊版本或草稿。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -15981,7 +15567,7 @@
         ],
         "summary": "列出範圍內的試跑紀錄",
         "operationId": "listWorkbenchEvaluations",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -16049,7 +15635,7 @@
         ],
         "summary": "確認預估並排入試跑",
         "operationId": "submitWorkbenchEvaluation",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -16140,7 +15726,7 @@
         ],
         "summary": "取得兩版試跑結果與費用",
         "operationId": "getWorkbenchEvaluation",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -16196,7 +15782,7 @@
         ],
         "summary": "取得目前儲存的案例集",
         "operationId": "readWorkbenchEvaluationSuite",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -16236,7 +15822,7 @@
         ],
         "summary": "儲存新案例集版本",
         "operationId": "saveWorkbenchEvaluationSuite",
-        "description": "限已設定的隔離 Workspace，依具名管理者的試跑讀取或執行授權。",
+        "description": "限具名管理者，須持有目的 Project 的 evaluation.run，且 Project 位於 EvaluationScopes。",
         "security": [
           {
             "AdminSessionCookie": []
@@ -22652,6 +22238,7 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
           "model_id",
           "model_route",
           "model_requests",
@@ -22661,14 +22248,6 @@
           "pricing"
         ],
         "properties": {
-          "external_models": {
-            "type": "array",
-            "maxItems": 16,
-            "items": {
-              "$ref": "#/components/schemas/Identifier"
-            },
-            "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-          },
           "revision": {
             "$ref": "#/components/schemas/PositiveInteger",
             "readOnly": true
@@ -22694,19 +22273,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "const": ""
-              }
-            ],
-            "description": "由分配所在 Project 解析的受管模型 ID。"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/NonNegativeInteger"
@@ -22737,7 +22311,9 @@
           "agent_id",
           "allow_project_customization",
           "customization",
-          "agent"
+          "agent",
+          "provider_id",
+          "model_id"
         ],
         "properties": {
           "revision": {
@@ -22764,6 +22340,14 @@
           },
           "agent_resource_delegation": {
             "$ref": "#/components/schemas/AgentResourceDelegation"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "readOnly": true
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID",
+            "readOnly": true
           }
         }
       },
@@ -27559,6 +27143,8 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
+          "model_id",
           "model_route",
           "pricing"
         ],
@@ -27579,21 +27165,6 @@
           "$ref": "#/components/schemas/CatalogReleaseSettingsInput/else"
         },
         "properties": {
-          "external_models": {
-            "anyOf": [
-              {
-                "type": "array",
-                "maxItems": 16,
-                "items": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "name": {
             "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/name"
           },
@@ -27603,11 +27174,14 @@
           "capability": {
             "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/capability"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_id"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_route"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/CatalogReleaseSettingsInput/properties/model_requests"
@@ -32373,6 +31947,7 @@
       "EvaluationBinding": {
         "type": "object",
         "required": [
+          "provider_id",
           "model_id",
           "model_version",
           "price_version",
@@ -32392,8 +31967,11 @@
             "type": "integer",
             "minimum": 1
           },
-          "model_id": {
+          "provider_id": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_version": {
             "type": "integer",
@@ -32455,7 +32033,8 @@
           "baseline",
           "candidate",
           "estimated_cost",
-          "cost_ceiling"
+          "cost_ceiling",
+          "workbench_target"
         ],
         "properties": {
           "target": {
@@ -33878,6 +33457,7 @@
         "type": "object",
         "required": [
           "capability",
+          "provider_id",
           "model_id",
           "model_route",
           "model_requests",
@@ -33895,17 +33475,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "type": "string"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "type": "string",
-            "enum": [
-              "none",
-              "gateway",
-              "node_direct",
-              "external"
-            ]
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/NonNegativeInteger"
@@ -34173,6 +33750,15 @@
           }
         ]
       },
+      "CompanyAgentModelRoute": {
+        "type": "string",
+        "enum": [
+          "gateway",
+          "node_direct",
+          "external"
+        ],
+        "description": "gateway 與 node_direct 使用 Provider 的對應路由。external 使用外部 MCP AI Manager Provider 宣告的模型或能力，model_requests 為 0。"
+      },
       "CompanyAgent": {
         "type": "object",
         "additionalProperties": false,
@@ -34181,6 +33767,7 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
           "model_id",
           "model_route",
           "model_requests",
@@ -34215,19 +33802,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "const": ""
-              }
-            ],
-            "description": "由分配所在 Project 解析的受管模型 ID。"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/NonNegativeInteger"
@@ -34269,25 +33851,12 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
+          "model_id",
           "model_route",
           "pricing"
         ],
         "properties": {
-          "external_models": {
-            "anyOf": [
-              {
-                "type": "array",
-                "maxItems": 16,
-                "items": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -34300,21 +33869,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "enum": [
-                  "",
-                  null
-                ]
-              }
-            ]
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "type": [
@@ -34359,13 +33921,9 @@
         },
         "then": {
           "required": [
-            "model_id",
             "model_requests"
           ],
           "properties": {
-            "model_id": {
-              "$ref": "#/components/schemas/Identifier"
-            },
             "model_requests": {
               "$ref": "#/components/schemas/PositiveInteger"
             }
@@ -34373,12 +33931,6 @@
         },
         "else": {
           "properties": {
-            "model_id": {
-              "enum": [
-                "",
-                null
-              ]
-            },
             "model_requests": {
               "enum": [
                 0,
@@ -34393,22 +33945,6 @@
         "additionalProperties": false,
         "description": "省略的欄位沿用。pricing 以整個物件取代。更新後的 model_id 及 model_requests 須與 model_route 相符。tools 或 skills 為 null 時清空，其餘欄位為 null 時沿用。",
         "properties": {
-          "external_models": {
-            "anyOf": [
-              {
-                "type": "array",
-                "maxItems": 16,
-                "items": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "省略沿用（改為非 external 路由時清除），null 或空陣列清除。"
-          },
           "name": {
             "anyOf": [
               {
@@ -34435,18 +33971,14 @@
               }
             ]
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/model_id"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/NodeModelRoute"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/CreateCompanyAgentRequest/properties/model_requests"
@@ -34504,7 +34036,9 @@
           "agent_id",
           "allow_project_customization",
           "customization",
-          "agent"
+          "agent",
+          "provider_id",
+          "model_id"
         ],
         "properties": {
           "revision": {
@@ -34528,6 +34062,14 @@
           },
           "agent": {
             "$ref": "#/components/schemas/CompanyAgent"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier",
+            "readOnly": true
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID",
+            "readOnly": true
           }
         }
       },
@@ -34578,26 +34120,12 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
+          "model_id",
           "model_route",
           "pricing"
         ],
         "properties": {
-          "external_models": {
-            "anyOf": [
-              {
-                "type": "array",
-                "maxItems": 16,
-                "items": {
-                  "$ref": "#/components/schemas/Identifier"
-                },
-                "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "省略沿用目前版本，null 或空陣列清除。"
-          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -34607,21 +34135,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "enum": [
-                  "",
-                  null
-                ]
-              }
-            ]
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "type": [
@@ -34669,13 +34190,9 @@
         },
         "then": {
           "required": [
-            "model_id",
             "model_requests"
           ],
           "properties": {
-            "model_id": {
-              "$ref": "#/components/schemas/Identifier"
-            },
             "model_requests": {
               "$ref": "#/components/schemas/PositiveInteger"
             }
@@ -34683,12 +34200,6 @@
         },
         "else": {
           "properties": {
-            "model_id": {
-              "enum": [
-                "",
-                null
-              ]
-            },
             "model_requests": {
               "enum": [
                 0,
@@ -34705,6 +34216,7 @@
           "name",
           "enabled",
           "capability",
+          "provider_id",
           "model_id",
           "model_route",
           "model_requests",
@@ -34714,14 +34226,6 @@
           "pricing"
         ],
         "properties": {
-          "external_models": {
-            "type": "array",
-            "maxItems": 16,
-            "items": {
-              "$ref": "#/components/schemas/Identifier"
-            },
-            "description": "僅 model_route=external。只派給宣告其中任一模型的 Worker 群組；省略或空陣列不限模型。"
-          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -34731,19 +34235,14 @@
           "capability": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "const": ""
-              }
-            ],
-            "description": "由分配所在 Project 解析的受管模型 ID。"
+            "$ref": "#/components/schemas/ProviderModelID"
           },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_requests": {
             "$ref": "#/components/schemas/NonNegativeInteger"
@@ -34805,16 +34304,32 @@
           },
           "agent_resource_delegation": {
             "$ref": "#/components/schemas/AgentResourceDelegation"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
           }
         },
-        "description": "選用核准的 Skill 子集。關閉委派時使用空字串與 null。"
+        "description": "選用核准的 Skill 子集。關閉委派時使用空字串與 null。 Gateway 以公司 Agent 補齊 Provider／Model，若請求附上識別值，兩欄須一起提供且與公司設定相同。",
+        "dependentRequired": {
+          "provider_id": [
+            "model_id"
+          ],
+          "model_id": [
+            "provider_id"
+          ]
+        }
       },
       "AssignmentReleaseSettings": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "allow_project_customization",
-          "customization"
+          "customization",
+          "provider_id",
+          "model_id"
         ],
         "properties": {
           "allow_project_customization": {
@@ -34825,6 +34340,12 @@
           },
           "agent_resource_delegation": {
             "$ref": "#/components/schemas/AgentResourceDelegation"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
           }
         }
       },
@@ -35256,11 +34777,14 @@
               "skill_not_allowed"
             ]
           },
-          "model_id": {
+          "provider_id": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "model_id": {
+            "$ref": "#/components/schemas/ProviderModelID"
+          },
           "model_route": {
-            "$ref": "#/components/schemas/NodeModelRoute"
+            "$ref": "#/components/schemas/CompanyAgentModelRoute"
           },
           "model_version": {
             "$ref": "#/components/schemas/PositiveInteger"

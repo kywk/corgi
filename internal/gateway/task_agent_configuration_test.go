@@ -34,15 +34,15 @@ func releaseTaskSnapshot(t *testing.T, db *sql.DB, scope Scope, agentID string) 
 // independently of the Project Key, node session and dispatch routes.
 func seedReleaseTask(t *testing.T, db *sql.DB, scope Scope, id string, snapshot *CompanyAgentSnapshot) {
 	t.Helper()
-	var raw []byte
+	var raw any
 	agent := CompanyAgentSnapshot{Capability: "work", Tools: []string{}}
 	if snapshot != nil {
 		agent = *snapshot
-		var err error
-		raw, err = json.Marshal(snapshot)
+		encoded, err := json.Marshal(snapshot)
 		if err != nil {
 			t.Fatal(err)
 		}
+		raw = string(encoded)
 	}
 	releaseExec(t, db, `INSERT INTO gateway_tasks
 		(id,workspace_id,project_id,user_id,capability,tools,model_id,model_requests,input,background,

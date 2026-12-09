@@ -108,7 +108,8 @@ func TestPostgresAgentLifecycle(t *testing.T) {
 		check(got.Lifecycle, owner, purpose)
 	}
 	version := unpack[ReleaseRevision](t, f.releaseWant(200, "GET", path+"/revisions/2", auditor, nil))
-	check(version.Lifecycle, owner, purpose)
+	_, lifecycle = projectLifecycleSettings(version.Settings, true)
+	check(lifecycle, owner, purpose)
 	if version.Settings == nil || len(version.Preflight.Changes) != 2 {
 		t.Fatal("authorized reader did not receive lifecycle settings and differences")
 	}

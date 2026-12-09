@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -54,6 +53,7 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 			Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{{Ref: &pack}, private}}}},
 	}
 	d := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "initial", settings)))
+	checkFault(t, f.releaseWant(403, "POST", path+"/drafts/"+d.DraftID+"/approve", policyTestAuthor, releaseExpected(1)), "forbidden")
 	pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer)
 
 	app := &Gateway{db: db}
@@ -105,7 +105,6 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 			t.Fatalf("unexpected settings.read projection: %+v", read)
 		}
 	}
-	checkFault(t, f.releaseWant(403, "POST", path+"/drafts/"+d.DraftID+"/approve", policyTestAuthor, releaseExpected(1)), "forbidden")
 
 	pending := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(1, "check-dependencies", settings)))
 	draftPath := path + "/drafts/" + pending.DraftID
@@ -129,6 +128,10 @@ func TestPostgresPW07ResourceFences(t *testing.T) {
 		checkFault(t, f.releaseWant(409, "POST", path+"/effective-resources", policyTestAuthor, map[string]any{"target": target, "agent_id": agentID}),
 			errResourcePolicyResolutionEmergency.Code)
 	}
+	releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_versions
+		(resource_id,revision,draft_version,baseline,author,published_by,published_at,reason,clear_emergency_disable_ids,preflight,review)
+		VALUES ($1,1,1,'{"state":"optional","resource_revision":1}','{}','{}',clock_timestamp(),'fixture restore',ARRAY[$2],'{}','{}')`,
+		pack.ResourceID, incident)
 	releaseExec(t, db, `UPDATE gateway_agent_resource_policy_emergency_blocks SET restored_by_revision=1 WHERE operation_id=$1`, incident)
 	f.releaseWant(200, "POST", path+"/effective-resources", policyTestAuthor, groupRequest)
 	f.releaseWant(200, "POST", path+"/effective-resources", policyTestAuthor, map[string]any{"target": direct})

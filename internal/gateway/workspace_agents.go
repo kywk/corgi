@@ -258,7 +258,7 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
-	if err := op.requireProviderModel(s.releaseTarget().Scope, s.ProviderModelRef); err != nil {
+	if err := op.requireAgentModel(s.WorkspaceID, s.Agent); err != nil {
 		return err
 	}
 	_, err := op.exec(`INSERT INTO gateway_project_agents
@@ -324,6 +324,20 @@ func (a CompanyAgent) modelReady(model schedulingModel) bool {
 	return model.readyOn(a.ModelRoute)
 }
 
+func (op *operation) requireAgentModel(workspaceID string, agent CompanyAgent) error {
+	model, err := op.schedulingProviderModel(workspaceID, agent.providerModel())
+	if missing(err) == errNotFound {
+		return errPolicy
+	}
+	if err != nil {
+		return err
+	}
+	if !agent.modelReady(model) {
+		return errPolicy
+	}
+	return nil
+}
+
 func (op *operation) projectSchedulingModels(p Project) (map[ProviderModelRef]schedulingModel, error) {
 	models := make(map[ProviderModelRef]schedulingModel)
 	if len(p.Policy.ModelIDs) == 0 {
@@ -359,15 +373,8 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 	if !a.allowedBy(p.Policy) {
 		return WorkspaceAgentAssignment{}, errPolicy
 	}
-	model, err := op.schedulingProviderModel(p.WorkspaceID, s.ProviderModelRef)
-	if missing(err) == errNotFound {
-		return WorkspaceAgentAssignment{}, errPolicy
-	}
-	if err != nil {
+	if err := op.requireAgentModel(p.WorkspaceID, a); err != nil {
 		return WorkspaceAgentAssignment{}, err
-	}
-	if !a.modelReady(model) {
-		return WorkspaceAgentAssignment{}, errPolicy
 	}
 	return s, nil
 }

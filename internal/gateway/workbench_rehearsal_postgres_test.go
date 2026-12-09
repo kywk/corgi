@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"database/sql"
-	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -99,7 +98,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	checkFault(t, f.releaseWant(403, "POST", path+"/runs", "rehearsal-observer", body), "forbidden")
 	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(otherScope)+"/runs", writer, body), "not_found")
 	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(productionScope)+"/runs", author, body), "not_found")
-	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(Scope{ProjectID: scope.ProjectID, WorkspaceID: otherScope.WorkspaceID})+"/runs", author, body), "not_found")
+	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(Scope{ProjectID: scope.ProjectID, WorkspaceID: "another-workspace"})+"/runs", author, body), "not_found")
 	checkFault(t, f.releaseWant(400, "POST", path+"/runs", writer, map[string]any{
 		"target": body.Target, "publication_revision": revision, "fault": body.Fault, "idempotency_key": "inject-tool",
 		"tool_fixtures": []string{"records.read"},

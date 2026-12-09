@@ -137,7 +137,7 @@ func (op *operation) workbenchConfiguration(p Project, scope Scope, settings *wo
 	if !s.Agent.allowedBy(p.Policy) || !subset(s.Customization.Skills, s.Agent.Skills) {
 		return WorkbenchAttemptConfiguration{}, errPolicy
 	}
-	if err := op.requireProviderModel(scope, s.ProviderModelRef); err != nil {
+	if err := op.requireAgentModel(scope.WorkspaceID, s.Agent); err != nil {
 		return WorkbenchAttemptConfiguration{}, err
 	}
 	mounts := workbenchRouteMounts{agent: pin.Resources}

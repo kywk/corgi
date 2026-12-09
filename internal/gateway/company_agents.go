@@ -275,8 +275,8 @@ func (op *operation) validateCompanyAgentModel(a CompanyAgent) error {
 	err := op.row(`SELECT EXISTS (
 		SELECT 1 FROM gateway_provider_models m
 		JOIN gateway_providers p ON p.id=m.provider_id
-		WHERE m.provider_id=$1 AND m.model_id=$2 AND m.present AND
-			CASE WHEN $3='external' THEN p.kind='mcp_manager' ELSE $3=ANY(m.routes) END
+		WHERE m.provider_id=$1 AND m.model_id=$2 AND
+			CASE WHEN $3='external' THEN p.kind='mcp_manager' AND m.present ELSE $3=ANY(m.routes) END
 	)`, a.ProviderID, a.ModelID, a.ModelRoute).Scan(&exists)
 	if err == nil && !exists {
 		return invalid("The Provider must declare the model for this route. External agents require an MCP Manager Provider")
@@ -445,19 +445,22 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, before *CompanyAgent) erro
 		if err := op.validateCompanyAgentModel(a); err != nil {
 			return err
 		}
-		var denied bool
-		err := op.row(`SELECT EXISTS (
-			SELECT 1 FROM gateway_project_agents s WHERE s.agent_id=$1 AND NOT EXISTS (
-				SELECT 1 FROM gateway_provider_eligible_models m
-				WHERE m.workspace_id=s.workspace_id AND m.provider_id=$2 AND m.model_id=$3
-					AND (m.available_until IS NULL OR m.available_until>$4)
-			)
-		)`, a.ID, a.ProviderID, a.ModelID, op.now).Scan(&denied)
+		rows, err := op.rows(`SELECT DISTINCT workspace_id FROM gateway_project_agents WHERE agent_id=$1`, a.ID)
 		if err != nil {
 			return err
 		}
-		if denied {
-			return errPolicy
+		workspaces, err := collect(rows, func(row scanner) (string, error) {
+			var id string
+			err := row.Scan(&id)
+			return id, err
+		})
+		if err != nil {
+			return err
+		}
+		for _, workspaceID := range workspaces {
+			if err := op.requireAgentModel(workspaceID, a); err != nil {
+				return err
+			}
 		}
 	}
 	if _, err := op.exec(`UPDATE gateway_company_agents SET
