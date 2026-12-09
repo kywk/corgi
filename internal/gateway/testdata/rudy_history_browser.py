@@ -69,8 +69,8 @@ def main():
     base = sys.argv[1]
     tokens = json.load(sys.stdin)
     answer = tokens["answer"]
-    history = f"{base}/v1/admin/workbench/workspaces/ws-notes/rudy/conversations"
-    turns = f"{base}/v1/admin/workbench/rudy/chat/turns"
+    history = f"{base}/v1/admin/workspaces/ws-notes/rudy/conversations"
+    turns = f"{base}/v1/admin/rudy/chat/turns"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True)
         try:

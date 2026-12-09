@@ -6,9 +6,13 @@
   "capacity": 5,
   "capabilities": ["notes.summarize"],
   "state_dir": "/var/lib/corgi/notes-team",
-  "projects": {
-    "notes-project": {"result_url": "https://results.example/v1/results"}
-  },
+  "projects": [
+    {
+      "workspace_id": "notes",
+      "project_id": "notes-project",
+      "result_url": "https://results.example/v1/results"
+    }
+  ],
   "worker_pools": [
     {
       "pool_id": "claude",

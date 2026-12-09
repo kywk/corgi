@@ -19,28 +19,29 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		actor := Actor{Kind: "human", ID: "statistics-admin"}
 		switch r.Header.Get("X-Test-Statistics-Role") {
 		case "mixed":
-			scope := Scope{ProjectID: "alpha", WorkspaceID: "qa"}
-			return AdminIdentity{Actor: actor, Grants: []Grant{
-				{Role: RoleProjectAdmin, Scope: scope}, {Role: RolePlatformAdmin, Scope: scope}, {Role: RoleOperator},
+			scope := Scope{WorkspaceID: "alpha"}
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{
+				{Role: workbenchWorkspaceAdmin, Scope: scope}, {Role: workbenchBusinessManager, Scope: scope},
+				{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "beta"}},
 			}}, nil
 		case "revoked":
 			return AdminIdentity{Actor: actor}, nil
 		case "operator":
-			return AdminIdentity{Actor: actor, Grants: []Grant{{Role: RoleOperator}}}, nil
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}}}, nil
 		case "auditor":
-			return AdminIdentity{Actor: actor, Grants: []Grant{{Role: RoleAuditor}}}, nil
+			return AdminIdentity{Actor: actor, Assignments: []RoleAssignment{{Role: workbenchAudit}}}, nil
 		}
-		return AdminIdentity{}, nil
+		return testAdminIdentity(r)
 	}})
 	server := httptest.NewServer(g.Handler())
 	t.Cleanup(server.Close)
 	f.base = server.URL
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
-	f.node("statistics-node", "self_managed", "alpha", "beta")
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
+	projectAdmin := f.workspaceAdmin("alpha")
+	consumer := f.key("alpha", "qa").Token
 	db := adminTaskFixtureDB(t, f)
 
 	want := unpack[adminStatistics](t, wireResponse{body: statisticsFixtureJSON(t)})
@@ -62,6 +63,8 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	}
 
 	t.Run("scope and roles", func(t *testing.T) {
+		f := f
+		f.t = t
 		readRole := func(path, role string, status int) wireResponse {
 			t.Helper()
 			response, err := f.exchange("GET", path, "", "", nil, func(r *http.Request) {
@@ -73,12 +76,12 @@ func TestPostgresAdminStatistics(t *testing.T) {
 			}
 			return response
 		}
-		limited := unpack[adminStatistics](t, readRole(statisticsPath+"&project_id=alpha", "mixed", 200))
+		limited := unpack[adminStatistics](t, readRole(statisticsPath+"&workspace_id=alpha&project_id=qa", "mixed", 200))
 		if limited.Current.Tasks.TaskCount != 5 || limited.Current.Tasks.ActiveWorkspaces != 1 ||
-			len(limited.Current.Costs) != 3 || len(limited.Budgets) != 0 {
+			len(limited.Current.Costs) != 3 || len(limited.Budgets) != 1 {
 			t.Fatalf("overlapping grants or extra roles changed the Workspace aggregate: %+v", limited)
 		}
-		for _, extra := range []string{"&project_id=beta", "&project_id=alpha&workspace_id=ops"} {
+		for _, extra := range []string{"&workspace_id=beta&project_id=qa", "&workspace_id=alpha&project_id=missing"} {
 			checkFault(t, readRole(statisticsPath+extra, "mixed", 404), "not_found")
 		}
 		for _, role := range []string{"operator", "auditor", "revoked"} {
@@ -86,22 +89,22 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		}
 		checkFault(t, readRole(statisticsPath, "", 401), "unauthenticated")
 		checkFault(t, f.want(403, "GET", statisticsPath, consumer, "alice", nil), "forbidden")
-		checkFault(t, f.want(404, "GET", statisticsPath+"&project_id=missing", testAdmin, "", nil), "not_found")
-		checkFault(t, f.want(404, "GET", statisticsPath+"&project_id=beta", projectAdmin, "", nil), "not_found")
-		checkFault(t, f.want(400, "GET", statisticsPath+"&workspace_id=qa", testAdmin, "", nil), "invalid_request")
+		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=alpha&project_id=missing", testAdmin, "", nil), "not_found")
+		checkFault(t, f.want(404, "GET", statisticsPath+"&workspace_id=beta", projectAdmin, "", nil), "not_found")
+		checkFault(t, f.want(400, "GET", statisticsPath+"&project_id=qa", testAdmin, "", nil), "invalid_request")
 		project := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath, projectAdmin, "", nil))
 		if project.Current.Tasks.TaskCount != 6 || project.Current.Tasks.ActiveWorkspaces != 2 || len(project.Budgets) != 1 {
-			t.Fatalf("unexpected Project administrator view: %+v", project)
+			t.Fatalf("unexpected Workspace administrator view: %+v", project)
 		}
-		workspace := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath+"&project_id=alpha&workspace_id=qa", projectAdmin, "", nil))
-		if workspace.Current.Tasks.TaskCount != 5 || len(workspace.Budgets) != 0 {
-			t.Fatalf("Workspace projection included the whole Project: %+v", workspace)
+		scopedProject := unpack[adminStatistics](t, f.want(200, "GET", statisticsPath+"&workspace_id=alpha&project_id=qa", projectAdmin, "", nil))
+		if scopedProject.Current.Tasks.TaskCount != 5 || len(scopedProject.Budgets) != 1 {
+			t.Fatalf("Project projection included a sibling Project: %+v", scopedProject)
 		}
 
 		day := statisticsWindowParams(got.ByDay[0].statisticsWindow).Encode()
-		taskPath := "/admin/tasks?project_id=alpha&limit=1&view=statistics&" + day
+		taskPath := "/admin/tasks?workspace_id=alpha&project_id=qa&limit=1&view=statistics&" + day
 		first := unpack[adminTaskPage](t, readRole(taskPath, "mixed", 200))
-		wantAdminTaskIDs(t, first.Tasks, "legacy-succeeded")
+		wantAdminTaskIDs(t, first.Tasks, "unattributed-succeeded")
 		if first.NextCursor == "" {
 			t.Fatal("expected another task in the scoped date bucket")
 		}
@@ -112,10 +115,12 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		}
 		checkFault(t, readRole(taskPath, "operator", 403), "forbidden")
 		all := unpack[adminTaskPage](t, readRole("/admin/tasks?"+day, "mixed", 200))
-		wantAdminTaskIDs(t, all.Tasks, "legacy-succeeded", "review-failed", "review-succeeded")
+		wantAdminTaskIDs(t, all.Tasks, "unattributed-succeeded", "review-succeeded")
 	})
 
 	t.Run("filters, availability and pagination", func(t *testing.T) {
+		f := f
+		f.t = t
 		read := func(query string) adminStatistics {
 			t.Helper()
 			return unpack[adminStatistics](t, f.want(200, "GET", statisticsPath+query, testAdmin, "", nil))
@@ -132,9 +137,9 @@ func TestPostgresAdminStatistics(t *testing.T) {
 		if len(last.ByAgent) != 1 || last.ByAgent[0].AgentID != nil || last.NextAgentOffset != nil {
 			t.Fatalf("incorrect last Agent page: %+v", last.ByAgent)
 		}
-		legacy := read("&agent_id=")
-		if legacy.AgentID == nil || *legacy.AgentID != "" || legacy.Current.Tasks.TaskCount != 1 || legacy.Current.Availability.FirstWait != "unavailable" {
-			t.Fatalf("historical Agent filter lost the unknown wait data: %+v", legacy)
+		unattributed := read("&agent_id=")
+		if unattributed.AgentID == nil || *unattributed.AgentID != "" || unattributed.Current.Tasks.TaskCount != 1 || unattributed.Current.Availability.FirstWait != "unavailable" {
+			t.Fatalf("Agent filter lost the unknown wait data: %+v", unattributed)
 		}
 		currency := read("&currency=EUR")
 		if currency.Current.Tasks.TaskCount != 7 || len(currency.Current.Costs) != 1 ||
@@ -157,6 +162,8 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	})
 
 	t.Run("cost drilldown matches aggregate", func(t *testing.T) {
+		f := f
+		f.t = t
 		for _, group := range got.Current.Costs {
 			params := statisticsWindowParams(window)
 			params.Set("source", group.Source)
@@ -172,8 +179,21 @@ func TestPostgresAdminStatistics(t *testing.T) {
 				t.Fatalf("%s cost details do not match aggregate: %+v vs %+v", params.Encode(), page, group)
 			}
 		}
-		legacy := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?view=statistics&agent_id=&"+periodQuery, testAdmin, "", nil))
-		wantAdminTaskIDs(t, legacy.Tasks, "legacy-succeeded")
+		const costs = "/admin/costs?"
+		scopeQuery := periodQuery + "&workspace_id=alpha&project_id=qa"
+		scoped := unpack[costPage](t, f.want(200, "GET", costs+scopeQuery, projectAdmin, "", nil))
+		if len(scoped.Entries) != 3 {
+			t.Fatalf("expected three cost entries in the selected Project, got %d", len(scoped.Entries))
+		}
+		for _, entry := range scoped.Entries {
+			if entry.WorkspaceID != "alpha" || entry.ProjectID != "qa" {
+				t.Fatalf("cost report crossed the selected Workspace/Project scope: %+v", entry)
+			}
+		}
+		checkFault(t, f.want(404, "GET", costs+periodQuery+"&workspace_id=beta&project_id=qa", projectAdmin, "", nil), "not_found")
+		checkFault(t, f.want(403, "GET", costs+scopeQuery, testAdminPrefix+workbenchAudit+"|alpha", "", nil), "forbidden")
+		unattributed := unpack[adminTaskPage](t, f.want(200, "GET", "/admin/tasks?view=statistics&agent_id=&"+periodQuery, testAdmin, "", nil))
+		wantAdminTaskIDs(t, unattributed.Tasks, "unattributed-succeeded")
 	})
 }
 
@@ -185,7 +205,7 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 	t.Helper()
 	queuedAt := w.From.Add(30 * time.Hour)
 	baseTasks := []struct {
-		id, project, workspace, agent, status string
+		id, workspace, project, agent, status string
 		at                                    time.Time
 	}{
 		{"review-succeeded", "alpha", "qa", "review", "succeeded", w.From},
@@ -194,7 +214,7 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 		{"review-queued", "alpha", "qa", "review", "queued", queuedAt},
 		{"writer-succeeded", "alpha", "qa", "writer", "succeeded", w.From.Add(36 * time.Hour)},
 		{"writer-cancelling", "alpha", "ops", "writer", "cancelling", w.From.Add(37 * time.Hour)},
-		{"legacy-succeeded", "alpha", "qa", "", "succeeded", w.From.Add(20 * time.Hour)},
+		{"unattributed-succeeded", "alpha", "qa", "", "succeeded", w.From.Add(20 * time.Hour)},
 		{"previous-cancelled", "alpha", "ops", "writer", "cancelled", w.From.Add(-time.Second)},
 		{"older-succeeded", "alpha", "qa", "review", "succeeded", previousFrom.Add(-time.Second)},
 		{"boundary-succeeded", "alpha", "qa", "review", "succeeded", w.Before},
@@ -202,9 +222,9 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 	for _, task := range baseTasks {
 		ea3Exec(t, db, `INSERT INTO gateway_tasks
 			(id,project_id,workspace_id,agent_id,status,created_at,updated_at,user_id,capability,tools,model_id,model_requests,
-			input,background,policy_version,idempotency_key,request_hash,agent_snapshot)
+			input,background,policy_version,idempotency_key,request_hash,agent_snapshot,key_lineage_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$6,'private-user','work','{}','',0,'null','private',1,$1,''::bytea,
-				CASE WHEN $4='' THEN NULL ELSE jsonb_build_object('agent_id',$4,'model_route','none') END)`,
+				CASE WHEN $4='' THEN NULL ELSE jsonb_build_object('agent_id',$4,'model_route','none') END,'fixture-lineage')`,
 			task.id, task.project, task.workspace, task.agent, task.status, task.at)
 	}
 	seedStatisticsAttempt(t, db, "review-succeeded", 1, w.From.Add(time.Second), "none")
@@ -212,23 +232,24 @@ func seedStatisticsFixture(t *testing.T, db *sql.DB, w statisticsWindow, previou
 	managed := seedStatisticsAttempt(t, db, "review-failed", 1, w.From.Add(6*time.Hour+3*time.Second), "gateway")
 	seedStatisticsAttempt(t, db, "writer-succeeded", 1, w.From.Add(36*time.Hour+2*time.Second), "none")
 	seedStatisticsAttempt(t, db, "writer-cancelling", 1, w.From.Add(37*time.Hour+4*time.Second), "external")
-	legacy := seedStatisticsAttempt(t, db, "legacy-succeeded", 1, nil, "none")
-	seedStatisticsAttempt(t, db, "legacy-succeeded", 2, w.From.Add(20*time.Hour+time.Minute), "none")
+	seedStatisticsAttempt(t, db, "unattributed-succeeded", 1, nil, routeExternal)
+	seedStatisticsAttempt(t, db, "unattributed-succeeded", 2, w.From.Add(20*time.Hour+time.Minute), "none")
 
 	ea3Exec(t, db, `INSERT INTO gateway_task_charges(task_id,amount_minor,currency,charged_at) VALUES
 		('review-succeeded',125,'USD',$1),('writer-succeeded',250,'EUR',$2),
 		('older-succeeded',50,'USD',$3),('boundary-succeeded',500,'USD',$4)`,
 		w.From, w.From.Add(36*time.Hour+time.Minute), previousFrom, w.Before)
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status) VALUES
-		($1,'legacy',''::bytea,'succeeded'),($2,'usage',''::bytea,'pending')`, legacy, managed)
+		($1,'usage',''::bytea,'pending')`, managed)
+	seedConsumerModel(t, db, "alpha", ProviderModelRef{ProviderID: "statistics-provider", ModelID: "assist"})
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
-		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,reserved_at,period_start,period_end,
+		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,reserved_at,period_start,period_end,
 		currency,price_snapshot,reserved_cost_micros,state,outcome,reason_code,input_tokens,output_tokens,estimated_cost_micros) VALUES
-		($1,'usage',1,'primary','beta','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'pending','unknown','usage_unreported',4,NULL,NULL),
-		($1,'usage',2,'fallback','beta','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'settled','succeeded','',2,1,60)`,
+		($1,'usage',1,'primary','beta','qa','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'pending','unknown','usage_unreported',4,NULL,NULL),
+		($1,'usage',2,'fallback','beta','qa','statistics-provider','assist',1,'gateway',$2,$3,$4,'USD','{}',100,'settled','succeeded','',2,1,60)`,
 		managed, w.From.Add(6*time.Hour+4*time.Second), w.From, w.Before)
-	ea3Exec(t, db, `INSERT INTO gateway_cost_budgets (project_id,currency,period,mode,warning_micros,limit_micros)
-		VALUES ('alpha','USD','day','shadow',1000,2000)`)
+	ea3Exec(t, db, `INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
+		VALUES ('alpha','qa','USD','day','shadow',1000,2000)`)
 	return queuedAt
 }
 
@@ -246,19 +267,19 @@ func seedStatisticsAttempt(t *testing.T, db *sql.DB, taskID string, version int,
 
 func TestPostgresAdminStatisticsPlan(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
-	f.node("statistics-node", "self_managed", "alpha", "beta")
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
+	stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "alpha", ProjectID: "qa"})
 	db := adminTaskFixtureDB(t, f)
 	end := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)
 	ea3Exec(t, db, `INSERT INTO gateway_tasks
 		(id,project_id,workspace_id,agent_id,agent_snapshot,status,created_at,updated_at,user_id,capability,tools,
-		model_id,model_requests,input,background,policy_version,idempotency_key,request_hash)
+		model_id,model_requests,input,background,policy_version,idempotency_key,request_hash,key_lineage_id)
 		SELECT id,project_id,workspace_id,agent_id,jsonb_build_object('agent_id',agent_id),status,created_at,created_at,
-			'plan-user','work','{}','',0,'null','',1,id,''::bytea
-		FROM (SELECT 'plan-task-'||n AS id, CASE WHEN n%2=0 THEN 'alpha' ELSE 'beta' END AS project_id,
-			CASE WHEN n%3=0 THEN 'ops' ELSE 'qa' END AS workspace_id,'agent-'||(n%32) AS agent_id,
+			'plan-user','work','{}','',0,'null','',1,id,''::bytea,'fixture-lineage'
+		FROM (SELECT 'plan-task-'||n AS id, CASE WHEN n%2=0 THEN 'alpha' ELSE 'beta' END AS workspace_id,
+			CASE WHEN n%3=0 THEN 'ops' ELSE 'qa' END AS project_id,'agent-'||(n%32) AS agent_id,
 			CASE WHEN n%9=0 THEN 'failed' ELSE 'succeeded' END AS status,
 			$1::timestamptz-(n%300+1)*interval '1 day'-(n%100)*interval '1 minute' AS created_at
 			FROM generate_series(1,24000) AS series(n)) AS data`, end)
@@ -272,25 +293,26 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 		FROM gateway_tasks t JOIN gateway_claim_requests c ON c.requested_task_id=t.id`)
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status)
 		SELECT id,'plan-usage',''::bytea,'succeeded' FROM gateway_attempts`)
+	seedConsumerModel(t, db, "alpha", ProviderModelRef{ProviderID: "statistics-provider", ModelID: "assist"})
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger
-		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,reserved_at,period_start,period_end,
+		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,reserved_at,period_start,period_end,
 		currency,price_snapshot,reserved_cost_micros,state,outcome,reason_code,input_tokens,output_tokens,estimated_cost_micros)
-		SELECT a.id,'plan-usage',1,'primary',t.project_id,'assist',1,'gateway',a.claimed_at,t.created_at,t.created_at+interval '1 day',
+		SELECT a.id,'plan-usage',1,'primary',t.workspace_id,t.project_id,'statistics-provider','assist',1,'gateway',a.claimed_at,t.created_at,t.created_at+interval '1 day',
 			'USD','{}',100,'settled','succeeded','',2,1,60
 		FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id WHERE a.claimed_at IS NOT NULL`)
 	ea3Exec(t, db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
-		SELECT id,100,CASE WHEN project_id='alpha' THEN 'USD' ELSE 'EUR' END,created_at+interval '1 minute'
+		SELECT id,100,CASE WHEN workspace_id='alpha' THEN 'USD' ELSE 'EUR' END,created_at+interval '1 minute'
 		FROM gateway_tasks WHERE status='succeeded' AND right(id,1) IN ('0','1')`)
 	ea3Exec(t, db, `ANALYZE gateway_tasks; ANALYZE gateway_attempts; ANALYZE gateway_task_charges;
 		ANALYZE gateway_model_ledger; ANALYZE gateway_model_calls;`)
 
 	for _, tc := range []struct {
 		name  string
-		grant Grant
+		grant RoleAssignment
 		days  int
 	}{
-		{"company-seven-days", Grant{Role: RolePlatformAdmin}, 7},
-		{"workspace-ninety-days", Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}, 90},
+		{"company-seven-days", RoleAssignment{Role: workbenchSuperadmin}, 7},
+		{"workspace-ninety-days", RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}, 90},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			start := end.AddDate(0, 0, -tc.days)
@@ -299,7 +321,7 @@ func TestPostgresAdminStatisticsPlan(t *testing.T) {
 				Current:  statisticsWindow{From: start, Before: end},
 				Previous: statisticsWindow{From: start.AddDate(0, 0, -tc.days), Before: start},
 			}
-			op := operation{gate: adminCostRead, now: end, actor: principal{AdminIdentity: AdminIdentity{Grants: []Grant{tc.grant}}}}
+			op := operation{gate: workbenchCostRead, now: end, actor: principal{AdminIdentity: AdminIdentity{Assignments: []RoleAssignment{tc.grant}}}}
 			for _, query := range []struct {
 				name  string
 				build func(statisticsQuery) (string, []any)

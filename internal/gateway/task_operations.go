@@ -8,7 +8,6 @@ type operationsTarget struct {
 }
 
 type taskOperations struct {
-	WorkbenchScope   *workbenchScope   `json:"workbench_scope"`
 	Target           *operationsTarget `json:"target"`
 	EffectiveAgentID *string           `json:"effective_agent_id"`
 	ExecutionKind    string            `json:"execution_kind"`
@@ -72,19 +71,18 @@ const (
 		CASE WHEN d.target_id IS NULL THEN NULLIF(t.model_id,'') END)`
 )
 
-const taskOperationsColumns = `, m.project_id AS workbench_project_id,m.workspace_id AS workbench_workspace_id,
+const taskOperationsColumns = `, d.task_id IS NOT NULL AS dispatched,
 	` + taskTargetType + ` AS target_type,` + taskTargetID + ` AS target_id,
 	` + taskEffectiveAgent + ` AS effective_agent_id,` + taskExecutionKind + ` AS execution_kind,d.publication_revision,
 	COALESCE(wr.id,ws.run_id) AS workflow_run_id,ws.step AS workflow_step`
 
 const taskOperationsJoins = `
-	LEFT JOIN gateway_workbench_scope_mappings m ON m.legacy_project_id=t.project_id AND m.legacy_workspace_id=t.workspace_id
 	LEFT JOIN gateway_workflow_runs wr ON wr.parent_task_id=t.id AND wr.project_id=t.project_id AND wr.workspace_id=t.workspace_id
 	LEFT JOIN (gateway_workflow_steps ws JOIN gateway_workflow_runs sr ON sr.id=ws.run_id)
 		ON ws.task_id=t.id AND sr.project_id=t.project_id AND sr.workspace_id=t.workspace_id`
 
 const operationsDispatchJoin = `
-	LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`
+	LEFT JOIN gateway_dispatches d ON d.task_id=t.id`
 
 const operationsDispatchJoins = operationsDispatchJoin + `
-	LEFT JOIN gateway_workbench_dispatch_attempts da ON da.task_id=t.id AND da.attempt_id=a.id`
+	LEFT JOIN gateway_dispatch_attempts da ON da.task_id=t.id AND da.attempt_id=a.id`

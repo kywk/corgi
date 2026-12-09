@@ -17,14 +17,18 @@ import (
 )
 
 func TestPostgresManagedMCPTool(t *testing.T) {
-	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
+	f := newPostgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
+	snapshot.Tools = []string{"records.read"}
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "mcp-worker"), consumerFixturePublication{scope: {snapshot}})
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
-	qaKey := f.key("alpha", RoleProject, "qa").Token
-	opsKey := f.key("alpha", RoleProject, "ops").Token
-	betaKey := f.key("beta", RoleProject, "qa").Token
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
+	qaKey := f.key("alpha", "qa").Token
+	opsKey := f.key("alpha", "ops").Token
+	betaKey := f.key("beta", "qa").Token
 
 	const (
 		args       = `{"note_id":"welcome","revision":9007199254740993,"route":{"count":4.2e1,"label":" 城市 ","ready":false,"unset":null}}`
@@ -132,7 +136,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			var grant runtime.ToolGrant
 			if json.Unmarshal(req.Params.Meta[runtime.MCPGrantMetaKey], &grant) != nil || req.Params.Name != "records.lookup" || string(req.Params.Arguments) != args ||
 				grant.ID == "" || grant.TaskID == "" || grant.AttemptID == "" ||
-				grant.ProjectID != "alpha" || grant.WorkspaceID != "qa" || grant.UserID != "alice" || grant.ToolID != "records.read" {
+				grant.ProjectID != scope.ProjectID || grant.WorkspaceID != scope.WorkspaceID || grant.UserID != "alice" || grant.ToolID != "records.read" {
 				t.Error("MCP invocation did not retain the authorized tool, arguments, and scope")
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -171,6 +175,10 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	defer mcp.Close()
 
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		var req struct {
 			Tools []struct {
 				Function runtime.ToolDefinition `json:"function"`
@@ -208,12 +216,11 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"first-call","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, name, args)
 	}))
 	defer model.Close()
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "MCP model fixture", "endpoint": model.URL, "model": "fixture", "enabled": true, "credential": "fixture-model-key",
-	})
+	provider := ea5SetupOpenAIModel(t, f, snapshot.ProviderID, model.URL, "fixture-model-key", snapshot.ModelID, []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+provider.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	const nodeID = "mcp-worker"
-	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
-	f.assignAgent("alpha", "qa", testAgent)
+	f.addConsumerAgent(snapshot)
+	seedConsumerAgent(t, f.releaseDB(), scope, testAgent)
 	nodeToken := f.node(nodeID, "managed", "alpha")
 	for _, tc := range []struct {
 		name           string
@@ -235,15 +242,11 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		{name: "changed-arguments", key: qaKey, fault: "idempotency_conflict", arguments: `{"note_id":"changed"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			f := f
+			f.t = t
 			input := taskInput(tc.name)
 			input.Input = json.RawMessage(fmt.Sprintf(`{"case":%q}`, tc.name))
-			f.submit(qaKey, input)
-			a := f.claim(200, nodeID, nodeToken, tc.name)
-			var assignment runtime.Assignment
-			wire, err := json.Marshal(a)
-			if err != nil || json.Unmarshal(wire, &assignment) != nil {
-				t.Fatal("could not decode runtime assignment")
-			}
+			taskID := f.submit(qaKey, input)
 			var gatewayHTTP *http.Client
 			if tc.arguments != "" || tc.user != "" {
 				gatewayHTTP = &http.Client{Transport: alterMCPConsume{arguments: tc.arguments, user: tc.user}}
@@ -260,7 +263,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			worker, err := runtime.NewMCPChatWorker(node, nil, nil, func(_ context.Context, _ runtime.Assignment, text string) (string, error) {
 				stored = text
 				return "ref:mcp", nil
-			}, map[string]runtime.MCPConfig{"alpha": {
+			}, map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: "alpha", ProjectID: "qa"}: {
 				Endpoint: mcp.URL + path, ProjectKey: tc.key, Token: mcpToken,
 				Tools: map[string]runtime.MCPToolBinding{
 					"records.read": {Name: "records.lookup", FunctionName: "lookup_record"},
@@ -270,8 +273,12 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			received := startFixtureRuntime(t, node, runtime.ManagerConfig{
+				Kind: "worker", ModelRoute: runtime.ModelRouteGateway, ReadyModelIDs: []string{testModel},
+			})
+			work := f.awaitRuntimeWork(received, taskID)
 			before := calls.Load()
-			outcome, err := worker(context.Background(), assignment)
+			outcome, err := worker(work.ctx, work.assignment)
 			var api *runtime.APIError
 			status, ref := "failed", ""
 			switch {
@@ -293,15 +300,16 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 				}
 				if tc.name == "allowed-with-replay" {
 					stored = ""
-					_, err = worker(context.Background(), assignment)
+					_, err = worker(work.ctx, work.assignment)
 					if !errors.As(err, &api) || api.Code != "invalid_state" || calls.Load() != before+1 || stored != "" {
 						t.Fatalf("grant replay was not fenced, calls %d, result %q, error %v", calls.Load()-before, stored, err)
 					}
 				}
 				status, ref = string(outcome.Status), outcome.ResultRef
 			}
-			f.finish(200, nodeID, nodeToken, a, status, ref)
-			if task := f.task(qaKey, a.TaskID); task.Status != status || task.ResultRef != ref {
+			work.finish <- runtime.Outcome{Status: runtime.Status(status), ResultRef: ref}
+			f.awaitTaskStatus(taskID, status)
+			if task := f.task(qaKey, taskID); task.Status != status || task.ResultRef != ref {
 				t.Fatalf("unexpected finished task: %+v", task)
 			}
 		})

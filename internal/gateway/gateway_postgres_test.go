@@ -3,28 +3,31 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
 const testAdmin = "local-gateway-test-admin"
 const testAgent = "fixture-agent"
+const testProvider = "fixture-provider"
+const testModel = "assist"
 
 type fixture struct {
-	t      *testing.T
-	config Config
-	base   string
+	t             *testing.T
+	config        Config
+	base          string
+	resourceHosts []AgentResourcePolicyHostApproval
 }
 
 func postgresFixture(t *testing.T) fixture {
@@ -36,44 +39,13 @@ func postgresFixture(t *testing.T) fixture {
 
 func newPostgresFixture(t *testing.T) fixture {
 	t.Helper()
-	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set GATEWAY_TEST_DATABASE_URL to a PostgreSQL test database")
-	}
-	dsn, err := url.Parse(raw)
-	if err != nil || (dsn.Scheme != "postgres" && dsn.Scheme != "postgresql") {
-		t.Fatal("GATEWAY_TEST_DATABASE_URL must be a PostgreSQL URL")
-	}
-	db, err := sql.Open("postgres", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := randomID("gateway_test_")
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := strings.ToLower(strings.ReplaceAll(id, "-", "_"))
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if _, err := db.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		db.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := db.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
-		}
-		db.Close()
-	})
-	params := dsn.Query()
-	params.Set("search_path", schema)
-	dsn.RawQuery = params.Encode()
+	dsn := testdb.New(t)
 	return fixture{t: t, config: Config{
-		DatabaseURL: dsn.String(), AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, BootstrapToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 		Identity: func(r *http.Request) (Identity, error) {
 			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {
-				return Identity{Role: RoleProject, ProjectID: "alpha", WorkspaceIDs: []string{"qa"}, UserID: "alice"}, nil
+				return Identity{WorkspaceID: "alpha", ProjectID: "qa", UserID: "alice"}, nil
 			}
 			return Identity{}, nil
 		},
@@ -84,7 +56,7 @@ func (f fixture) start() string {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := Open(ctx, f.config)
+	app, err := OpenWithAdmin(ctx, f.config, f.adminConfig())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -118,7 +90,10 @@ func (f fixture) exchangeAt(method, path, token, user string, body any, configur
 	if err != nil {
 		return wireResponse{}, err
 	}
-	if token != "" {
+	if strings.HasPrefix(token, testAdminPrefix) {
+		// A host-asserted administrator: the fixture's AdminIdentityProvider reads this header.
+		request.Header.Set("X-Test-Admin", token)
+	} else if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	} else {
 		request.Header.Set("X-Test-Host-Session", "verified-project-session")
@@ -169,39 +144,50 @@ func checkFault(t *testing.T, r wireResponse, code string) {
 	}
 }
 
-func (f fixture) project(id string, policy, limits Policy) {
+func (f fixture) project(id string, policy, limits Policy, projects ...string) {
 	f.t.Helper()
-	f.want(201, "POST", "/admin/projects", testAdmin, "", map[string]any{
-		"id": id, "name": id, "background": "frozen context", "policy": policy, "limits": limits,
-	})
-	for _, workspace := range limits.WorkspaceIDs {
-		f.want(200, "PUT", "/admin/projects/"+id+"/workspaces/"+workspace, testAdmin, "", map[string]any{"name": workspace, "enabled": true})
+	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]any{"id": id, "name": id})
+	for _, project := range projects {
+		f.want(201, "POST", "/admin/workspaces/"+id+"/projects", testAdmin, "", map[string]any{
+			"id": project, "name": project, "background": "frozen context", "policy": policy, "limits": limits,
+		})
 	}
 }
 
 func (f fixture) addAgent(id, capability, route string, requests int64, tools ...string) {
 	f.t.Helper()
-	modelID := ""
-	if requests > 0 {
-		modelID = "assist"
-	}
-	f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-		"id": id, "name": id, "enabled": true, "capability": capability, "model_route": route,
-		"model_id": modelID, "model_requests": requests, "tools": tools, "pricing": AgentPricing{Kind: "free"},
-	})
+	snapshot := consumerFixtureSnapshot(id, capability, requests)
+	snapshot.ModelRoute, snapshot.Tools = route, tools
+	f.addConsumerAgent(snapshot)
 }
 
-func (f fixture) assignAgent(project, workspace, agent string) {
+func (f fixture) assignAgent(workspace, project, agent string) {
 	f.t.Helper()
-	f.want(200, "PUT", "/admin/projects/"+project+"/workspaces/"+workspace+"/agents/"+agent,
+	f.want(200, "PUT", releaseProjectPath(Scope{WorkspaceID: workspace, ProjectID: project})+"/agents/"+agent,
 		testAdmin, "", map[string]bool{"allow_project_customization": false})
 }
 
-func (f fixture) gatewayModel(project string, enabled bool) {
+func (f fixture) gatewayModel(workspace string, enabled bool) {
 	f.t.Helper()
-	f.want(200, "PUT", "/admin/projects/"+project+"/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "endpoint": "https://example.invalid/chat/completions", "model": "fixture",
-		"enabled": enabled, "credential": "fixture-credential",
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		writeReply(w, respond(200, map[string]any{"data": []map[string]string{{"id": testModel}}}))
+	}))
+	f.t.Cleanup(provider.Close)
+	model := ea5SetupOpenAIModel(f.t, f, testProvider, provider.URL, "fixture-credential", testModel, []string{routeGateway}, nil)
+	if !enabled {
+		f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID, testAdmin, "", map[string]bool{"enabled": false})
+	}
+	f.grantProvider(workspace, model.ProviderID)
+}
+
+func (f fixture) grantProvider(workspace, provider string) {
+	f.t.Helper()
+	f.want(200, "PUT", "/admin/workspaces/"+workspace+"/provider-grants/"+provider, testAdmin, "", map[string]bool{
+		"enabled": true,
 	})
 }
 
@@ -210,16 +196,64 @@ type issuedKey struct {
 	Token string     `json:"token"`
 }
 
-func (f fixture) key(project string, role Role, workspaces ...string) issuedKey {
-	f.t.Helper()
-	return unpack[issuedKey](f.t, f.want(201, "POST", "/admin/projects/"+project+"/keys", testAdmin, "",
-		map[string]any{"name": "fixture", "role": role, "workspace_ids": workspaces}))
+const testAdminPrefix = "test-admin|"
+
+// testAdminIdentity maps the X-Test-Admin header "test-admin|<role>|<workspace>"
+// to one named human with a single role assignment, like a host-provided identity.
+func testAdminIdentity(r *http.Request) (AdminIdentity, error) {
+	parts := strings.Split(r.Header.Get("X-Test-Admin"), "|")
+	if len(parts) != 3 {
+		return AdminIdentity{}, nil
+	}
+	id := "test-" + strings.ReplaceAll(parts[1], " ", "-") + "-" + parts[2]
+	return AdminIdentity{
+		Actor:       Actor{Kind: "human", ID: id},
+		Assignments: []RoleAssignment{{ID: id, Role: parts[1], Scope: Scope{WorkspaceID: parts[2]}}},
+	}, nil
 }
 
-func (f fixture) node(id, mode string, projects ...string) string {
+// workspaceAdmin returns a token for a host-asserted workspace admin of the Workspace.
+func (f fixture) workspaceAdmin(workspace string) string {
+	return testAdminPrefix + workbenchWorkspaceAdmin + "|" + workspace
+}
+
+func (f fixture) key(workspace, project string) issuedKey {
 	f.t.Helper()
+	return f.scopeKey(workspace, project)
+}
+
+func (f fixture) scopeKey(workspace, project string, fields ...func(map[string]any)) issuedKey {
+	f.t.Helper()
+	body := map[string]any{
+		"name":           "fixture",
+		"environment":    keyEnvironmentNonProd,
+		"owner_actor_id": "test-owner",
+		"owning_team":    "test-team",
+		"description":    "fixture",
+	}
+	for _, set := range fields {
+		set(body)
+	}
+	return unpack[issuedKey](f.t, f.want(201, "POST",
+		"/admin/workspaces/"+workspace+"/projects/"+project+"/keys", testAdmin, "", body))
+}
+
+// node issues a worker node authorized for every Project of the named Workspaces.
+func (f fixture) node(id, mode string, workspaces ...string) string {
+	f.t.Helper()
+	var projects []NodeProject
+	for _, workspace := range workspaces {
+		listed := unpack[struct {
+			Projects []struct {
+				ID string `json:"id"`
+			} `json:"projects"`
+		}](f.t, f.want(200, "GET", "/admin/workspaces/"+workspace+"/projects", testAdmin, "", nil))
+		for _, p := range listed.Projects {
+			projects = append(projects, NodeProject{WorkspaceID: workspace, ProjectID: p.ID})
+		}
+	}
 	wire := f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "project_ids": projects,
+		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "projects": projects,
 	})
 	token := unpack[map[string]json.RawMessage](f.t, wire)["token"]
 	var value string
@@ -228,18 +262,24 @@ func (f fixture) node(id, mode string, projects ...string) string {
 	}
 	f.want(200, "POST", "/nodes/"+id+"/register", value, "", map[string]any{
 		"capabilities": []string{"work"}, "ready_model_ids": []string{"assist"},
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	return value
 }
 
-func (f fixture) submit(token string, input submitTask) string {
+func (f fixture) submit(token string, input WorkbenchTaskSubmission) string {
 	f.t.Helper()
 	return unpack[map[string]string](f.t, f.want(202, "POST", "/tasks", token, "alice", input))["task_id"]
 }
 
 func (f fixture) task(token, id string) Task {
 	f.t.Helper()
-	return unpack[Task](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil))
+	return unpack[workbenchDispatchTaskView](f.t, f.want(200, "GET", "/tasks/"+id, token, "alice", nil)).Task
+}
+
+func (f fixture) adminTask(id string) Task {
+	f.t.Helper()
+	return unpack[Task](f.t, f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil))
 }
 
 func (f fixture) claim(code int, node, token, id string) assignment {
@@ -251,6 +291,24 @@ func (f fixture) claim(code int, node, token, id string) assignment {
 	return unpack[map[string]assignment](f.t, response)["assignment"]
 }
 
+func (f fixture) claimLoaded(node, token, id string) assignment {
+	f.t.Helper()
+	a := f.claim(200, node, token, id)
+	f.loadTaskResources(node, token, a)
+	return a
+}
+
+func (f fixture) loadTaskResources(node, token string, a assignment) {
+	f.t.Helper()
+	if a.PolicyAgentResources == nil {
+		f.t.Fatal("claimed task did not provide a v2 resource manifest")
+	}
+	f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/agent-resources/loaded", token, "", map[string]any{
+		"lease_version": a.LeaseVersion, "event_id": "fixture-load", "status": "loaded",
+		"manifest_sha256": a.PolicyAgentResources.ManifestSHA256, "policy_snapshot_digest": a.PolicyAgentResources.PolicySnapshotDigest,
+	})
+}
+
 func (f fixture) finish(code int, node, token string, a assignment, status, ref string) wireResponse {
 	f.t.Helper()
 	return f.want(code, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/finish", token, "", map[string]any{
@@ -258,59 +316,40 @@ func (f fixture) finish(code int, node, token string, a assignment, status, ref 
 	})
 }
 
-func basicPolicy(workspaces ...string) Policy {
+func basicPolicy() Policy {
 	return Policy{
-		WorkspaceIDs: workspaces, Capabilities: []string{"work"}, Tools: []string{"records.read"},
+		Capabilities: []string{"work"}, Tools: []string{"records.read"},
 		ResourcePools: []string{"shared"}, MaxConcurrency: 1, ModelIDs: []string{"assist"},
 	}
 }
 
-func taskInput(key string) submitTask {
-	return submitTask{WorkspaceID: "qa", AgentID: testAgent, Input: json.RawMessage(`{"x":"synthetic-task","y":1}`), IdempotencyKey: key}
+func taskInput(key string) WorkbenchTaskSubmission {
+	return WorkbenchTaskSubmission{
+		Target:         WorkbenchTaskTarget{Type: "agent", ID: testAgent},
+		Input:          json.RawMessage(`{"x":"synthetic-task","y":1}`),
+		IdempotencyKey: key,
+	}
 }
 
-func TestPostgresAdminPutCreateOnly(t *testing.T) {
+func TestPostgresAdminScopeCreateConflict(t *testing.T) {
 	f := postgresFixture(t)
 	f.project("alpha", Policy{}, Policy{})
-	createOnly := func(request *http.Request) { request.Header.Set("If-None-Match", "*") }
-
-	type settings struct {
-		Name       string  `json:"name"`
-		Enabled    bool    `json:"enabled"`
-		Endpoint   string  `json:"endpoint,omitempty"`
-		Model      string  `json:"model,omitempty"`
-		Credential *string `json:"credential,omitempty"`
-	}
-	type storedResource struct {
-		ID                   string `json:"id"`
-		Name                 string `json:"name"`
-		Enabled              bool   `json:"enabled"`
-		Endpoint             string `json:"endpoint"`
-		Model                string `json:"model"`
-		Version              int64  `json:"version"`
-		CredentialConfigured bool   `json:"credential_configured"`
-	}
-	credential := "test-model-credential"
 	for _, test := range []struct {
-		collection string
-		body       settings
+		name string
+		path string
 	}{
-		{"workspaces", settings{}},
-		{"models", settings{Endpoint: "https://example.test/chat/completions", Model: "assist", Credential: &credential}},
+		{"workspace", "/admin/workspaces"},
+		{"project", "/admin/workspaces/alpha/projects"},
 	} {
-		t.Run(test.collection, func(t *testing.T) {
+		t.Run(test.name, func(t *testing.T) {
 			f := f
 			f.t = t
-			collection := "/admin/projects/alpha/" + test.collection
-			path := collection + "/shared"
 			start := make(chan struct{})
 			responses := make(chan wireResponse, 2)
-			for i, name := range []string{"First", "Second"} {
-				body := test.body
-				body.Name, body.Enabled = name, i == 0
+			for _, name := range []string{"First", "Second"} {
 				go func() {
 					<-start
-					response, err := f.exchange(http.MethodPut, path, testAdmin, "", body, createOnly)
+					response, err := f.exchange(http.MethodPost, test.path, testAdmin, "", map[string]string{"id": "shared", "name": name})
 					if err != nil {
 						t.Error(err)
 					}
@@ -319,49 +358,49 @@ func TestPostgresAdminPutCreateOnly(t *testing.T) {
 			}
 			close(start)
 			created, rejected := <-responses, <-responses
-			if rejected.code == http.StatusOK {
+			if rejected.code == http.StatusCreated {
 				created, rejected = rejected, created
 			}
-			if created.code != http.StatusOK || rejected.code != http.StatusPreconditionFailed {
-				t.Fatalf("concurrent create statuses: got %d and %d, want 200 and 412", created.code, rejected.code)
+			if created.code != http.StatusCreated || rejected.code != http.StatusConflict {
+				t.Fatalf("concurrent create statuses: got %d and %d, want 201 and 409", created.code, rejected.code)
 			}
-			checkFault(t, rejected, "already_exists")
-			winner := unpack[storedResource](t, created)
-			listed := unpack[map[string][]storedResource](t, f.want(200, "GET", collection, testAdmin, "", nil))[test.collection]
-			if len(listed) != 1 || listed[0] != winner {
-				t.Fatalf("stored resources = %+v, want only the successful creation %+v", listed, winner)
+			checkFault(t, rejected, "invalid_state")
+			type scopeResource struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
 			}
-
-			update := test.body
-			update.Name, update.Enabled, update.Credential = "Updated", !winner.Enabled, nil
-			updated := unpack[storedResource](t, f.want(200, "PUT", path, testAdmin, "", update))
-			if updated.Name != update.Name || updated.Enabled != update.Enabled {
-				t.Fatalf("unconditional PUT did not update the resource: %+v", updated)
+			winner := unpack[scopeResource](t, created)
+			stored := unpack[scopeResource](t, f.want(200, "GET", test.path+"/shared", testAdmin, "", nil))
+			if stored != winner {
+				t.Fatalf("stored scope = %+v, want the successful creation %+v", stored, winner)
 			}
-			if test.collection == "models" && (winner.Version != 1 || updated.Version != 2 || !updated.CredentialConfigured) {
-				t.Fatalf("model upsert did not preserve the credential or increment the version: %+v", updated)
-			}
-			f.want(200, "PUT", collection+"/legacy", testAdmin, "", update)
 		})
 	}
 }
 
 func TestPostgresProjectBoundary(t *testing.T) {
-	f := postgresFixture(t)
-	aPolicy, bPolicy := basicPolicy("qa", "ops"), basicPolicy("qa")
-	f.project("alpha", aPolicy, aPolicy)
-	f.project("beta", bPolicy, bPolicy)
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	projectPath := releaseProjectPath(scope)
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	snapshot.Tools = []string{"records.read"}
+	f := pw06Start(newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "shared-node"),
+		consumerFixturePublication{scope: {snapshot}})
+	aPolicy, bPolicy := basicPolicy(), basicPolicy()
+	aPolicy.ModelRequestBudget = 10
+	f.project("alpha", aPolicy, aPolicy, "qa", "ops")
+	f.project("beta", bPolicy, bPolicy, "qa")
+	f.gatewayModel("alpha", true)
+	f.addConsumerAgent(snapshot)
 	f.assignAgent("alpha", "qa", testAgent)
-	aKey := f.key("alpha", RoleProject, "qa")
-	aOps := f.key("alpha", RoleProject, "ops").Token
-	bKey := f.key("beta", RoleProject, "qa").Token
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
-	checkFault(t, f.want(403, "GET", "/admin/projects", aKey.Token, "alice", nil), "forbidden")
-	checkFault(t, f.want(404, "GET", "/admin/projects/beta", projectAdmin, "", nil), "not_found")
+	aKey := f.key("alpha", "qa")
+	aOps := f.key("alpha", "ops").Token
+	bKey := f.key("beta", "qa").Token
+	projectAdmin := f.workspaceAdmin("alpha")
+	checkFault(t, f.want(403, "GET", "/admin/workspaces/alpha/projects", aKey.Token, "alice", nil), "forbidden")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/beta/projects/qa", projectAdmin, "", nil), "not_found")
 	over := aPolicy
 	over.MaxConcurrency++
-	checkFault(t, f.want(403, "PUT", "/admin/projects/alpha/policy", projectAdmin, "", map[string]any{
+	checkFault(t, f.want(403, "PUT", projectPath+"/policy", projectAdmin, "", map[string]any{
 		"expected_version": 1, "policy": over,
 	}), "policy_denied")
 	input := taskInput("dedupe")
@@ -378,10 +417,10 @@ func TestPostgresProjectBoundary(t *testing.T) {
 		checkFault(t, f.want(404, "GET", "/tasks/"+id, caller.token, caller.user, nil), "not_found")
 		checkFault(t, f.want(404, "POST", "/tasks/"+id+"/cancel", caller.token, caller.user, nil), "not_found")
 	}
-	// Embedded caller gets the verified host identity even with a different asserted header.
-	f.want(200, "GET", "/tasks/"+id, "", "untrusted-header", nil)
-	node := f.node("shared-node", "self_managed", "alpha", "beta")
-	a := f.claim(200, "shared-node", node, "isolation")
+	// Consumer reads require a Project Key even with a host session.
+	checkFault(t, f.want(401, "GET", "/tasks/"+id, "", "untrusted-header", nil), "unauthenticated")
+	node := f.node("shared-node", "managed", "alpha", "beta")
+	a := f.claimLoaded("shared-node", node, "isolation")
 	if a.TaskID != id || a.Background != "frozen context" || a.PolicyVersion != 1 {
 		t.Fatalf("assignment lacks its frozen scope: %+v", a)
 	}
@@ -405,11 +444,10 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	wire["call_id"], wire["tool_id"] = "read-2", "records.read"
 	late := unpack[ToolGrant](t, f.want(200, "POST", toolPath, node, "", wire))
 
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + aKey.Key.ID)
-	newKey := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+aKey.Key.ID+"/rotate",
+	newKey := unpack[issuedKey](t, f.want(201, "POST", projectPath+"/keys/"+aKey.Key.ID+"/rotate",
 		projectAdmin, "", nil))
 	f.want(200, "GET", "/tasks/"+id, newKey.Token, "alice", nil)
-	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+aKey.Key.ID, projectAdmin, "", nil)
+	f.want(204, "DELETE", projectPath+"/keys/"+aKey.Key.ID, projectAdmin, "", nil)
 	checkFault(t, f.want(401, "GET", "/tasks/"+id, aKey.Token, "alice", nil), "unauthenticated")
 	checkFault(t, f.want(403, "POST", "/tool-grants/"+late.ID+"/consume", newKey.Token, "alice",
 		map[string]any{"arguments": args}), "policy_denied")
@@ -418,14 +456,14 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	if got := f.task(newKey.Token, id); got.Status != "cancelled" || got.ReasonCode != "policy_revoked" {
 		t.Fatalf("key revocation did not fence the active attempt: %+v", got)
 	}
-	audit := f.want(200, "GET", "/admin/audit?project_id=alpha", projectAdmin, "", nil)
+	audit := f.want(200, "GET", "/admin/audit?workspace_id=alpha&project_id=qa", testAdminPrefix+workbenchAudit+"|alpha", "", nil)
 	if bytes.Contains(audit.body, []byte(args["record"])) || bytes.Contains(audit.body, []byte(aKey.Token)) {
 		t.Fatal("audit included a tool argument or key")
 	}
 	events := unpack[map[string][]AuditEvent](t, audit)["events"]
 	var allowed, denied bool
 	for _, event := range events {
-		if event.ProjectID != "alpha" {
+		if event.WorkspaceID != "alpha" || event.ProjectID != "qa" {
 			t.Fatalf("project audit leaked %q", event.ProjectID)
 		}
 		if event.AttemptID == a.AttemptID && event.UserID == "alice" && event.PolicyVersion == 1 {
@@ -439,18 +477,18 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	oldPoolTask := f.submit(newKey.Token, taskInput("bound-to-old-pool"))
 	aPolicy.ResourcePools = []string{"shared", "alternate"}
 	policyChange := map[string]any{"expected_version": 1, "policy": aPolicy, "limits": aPolicy}
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", policyChange)
-	checkFault(t, f.want(409, "PUT", "/admin/projects/alpha/policy", testAdmin, "", policyChange), "version_conflict")
+	f.want(200, "PUT", projectPath+"/policy", testAdmin, "", policyChange)
+	checkFault(t, f.want(409, "PUT", projectPath+"/policy", testAdmin, "", policyChange), "version_conflict")
 	f.want(200, "PUT", "/admin/nodes/shared-node", testAdmin, "", map[string]any{
-		"name": "shared-node", "kind": "worker", "mode": "self_managed", "pool_id": "alternate",
-		"capacity": 1, "project_ids": []string{"alpha", "beta"},
+		"name": "shared-node", "kind": "worker", "mode": "managed", "pool_id": "alternate",
+		"capacity": 1, "projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "beta", ProjectID: "qa"}},
 	})
 	f.claim(204, "shared-node", node, "old-pool-mismatch")
 	if task := f.task(newKey.Token, oldPoolTask); task.Status != "queued" || task.ReasonCode != "no_eligible_node" {
 		t.Fatalf("older task acquired a pool outside its snapshot: %+v", task)
 	}
 	newPoolTask := f.submit(newKey.Token, taskInput("new-pool"))
-	allowedPool := f.claim(200, "shared-node", node, "new-pool-match")
+	allowedPool := f.claimLoaded("shared-node", node, "new-pool-match")
 	if allowedPool.TaskID != newPoolTask || allowedPool.PolicyVersion != 2 {
 		t.Fatalf("current task did not use its granted pool: %+v", allowedPool)
 	}
@@ -458,29 +496,59 @@ func TestPostgresProjectBoundary(t *testing.T) {
 }
 
 func TestPostgresSchedulingAndReclamation(t *testing.T) {
-	f := postgresFixture(t)
-	other := f
-	other.base = other.start()
-	policy, limits := basicPolicy("qa"), basicPolicy("qa")
+	f := newPostgresFixture(t)
+	f.config.LeaseTTL = 30 * time.Second
+	alphaScope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	betaScope := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	metered := consumerFixtureSnapshot("metered", "work", 2)
+	metered.ModelID = "metered-model"
+	plainSnapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	publication := consumerFixturePublication{alphaScope: {metered}, betaScope: {plainSnapshot}}
+	f = f.withResourceHosts(routeGateway, []Scope{alphaScope, betaScope}, "node")
+	f, other := pw06Start(f, publication), pw06Start(f, publication)
+	policy, limits := basicPolicy(), basicPolicy()
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 3, 6
-	f.project("alpha", policy, limits)
-	f.project("beta", policy, limits)
-	f.gatewayModel("alpha", true)
-	f.gatewayModel("beta", true)
-	f.addAgent("metered", "work", routeGateway, 2)
-	f.addAgent(testAgent, "work", routeGateway, 1)
-	f.assignAgent("alpha", "qa", "metered")
-	f.assignAgent("beta", "qa", testAgent)
-	alpha, beta := f.key("alpha", RoleProject, "qa").Token, f.key("beta", RoleProject, "qa").Token
+	policy.ModelIDs, limits.ModelIDs = []string{"assist", metered.ModelID}, []string{"assist", metered.ModelID}
+	f.project("alpha", policy, limits, "qa")
+	f.project("beta", policy, limits, "qa")
+	db := f.releaseDB()
+	const providerKey = "synthetic-provider-credential"
+	var invocations atomic.Int64
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"assist"},{"id":"metered-model"}]}`)
+			return
+		}
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"metered-model"` ||
+			r.Header.Get("Authorization") != "Bearer "+providerKey {
+			t.Error("proxy did not set the configured model and credential")
+		}
+		if invocations.Add(1) == 2 {
+			http.Error(w, providerKey, http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"fixture"}}]}`)
+	}))
+	defer provider.Close()
+	model := ea5SetupOpenAIModel(t, f, metered.ProviderID, provider.URL, providerKey, metered.ModelID, []string{routeGateway}, nil)
+	for _, scope := range []Scope{alphaScope, betaScope} {
+		f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
+	}
+	f.addConsumerAgent(metered)
+	f.addConsumerAgent(plainSnapshot)
+	seedConsumerAgent(t, db, alphaScope, "metered")
+	seedConsumerAgent(t, db, betaScope, testAgent)
+	alpha, beta := f.key("alpha", "qa").Token, f.key("beta", "qa").Token
 	node := f.node("node", "managed", "alpha", "beta")
 	self := f.node("external", "self_managed", "alpha")
 	modeled := taskInput("model-task")
-	modeled.AgentID = "metered"
+	modeled.Target.ID = "metered"
 	modelTask := f.submit(alpha, modeled)
 	plain := f.submit(beta, taskInput("plain-task"))
-	f.gatewayModel("alpha", false)
 	if reason := f.task(alpha, modelTask).ReasonCode; reason != "model_not_ready" {
-		t.Fatalf("expected missing credential reason, got %q", reason)
+		t.Fatalf("expected the metered model to wait for node readiness, got %q", reason)
 	}
 	f.claim(204, "external", self, "self-before-config")
 
@@ -517,40 +585,17 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	f.finish(404, "external", self, assigned, "cancelled", "")
 	checkFault(t, f.finish(409, "node", node, assigned, "succeeded", "ref:late"), "stale_lease")
 
-	const providerKey = "synthetic-provider-credential"
-	var invocations atomic.Int64
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"fixture-provider"` ||
-			r.Header.Get("Authorization") != "Bearer "+providerKey {
-			t.Error("proxy did not set the configured model and credential")
-		}
-		if invocations.Add(1) == 2 {
-			http.Error(w, providerKey, http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"fixture"}}]}`)
-	}))
-	defer provider.Close()
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "model", "endpoint": provider.URL + "/v1/chat/completions", "model": "fixture-provider",
-		"enabled": true, "credential": providerKey,
-	}))
-	if !model.CredentialConfigured {
-		t.Fatal("model credential was not set")
-	}
 	f.claim(204, "external", self, "self-after-config")
 	f.claim(204, "node", node, "reclaim-required")
-	beatPath := "/nodes/node/heartbeat"
-	beat := unpack[nodeHeartbeat](t, f.want(200, "POST", beatPath, node, "", nil))
+	const nodePath = "/nodes/node"
+	beat := unpack[nodeHeartbeat](t, f.beat(nodePath, node, map[string][]string{"ready_model_ids": {"assist", metered.ModelID}}))
 	if len(beat.Assignments) != 1 || !beat.Assignments[0].CancelRequested || beat.Assignments[0].AssignmentWork != nil {
 		t.Fatalf("missing cancellation directive or task data exposed: %+v", beat)
 	}
 	f.finish(200, "node", node, assigned, "cancelled", "")
 	other.finish(200, "node", node, assigned, "cancelled", "")
 
-	a := f.claim(200, "node", node, "model-claim")
+	a := f.claimLoaded("node", node, "model-claim")
 	if a.TaskID != modelTask || a.ModelRequests != 2 {
 		t.Fatalf("unexpected modeled assignment: %+v", a)
 	}
@@ -564,10 +609,11 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	other.want(200, "POST", modelPath, node, "", call)
 	call.RequestID = "two"
 	policy.ModelRequestBudget = 1
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 1, "policy": policy})
+	const projectPath = "/admin/workspaces/alpha/projects/qa"
+	f.want(200, "PUT", projectPath+"/policy", testAdmin, "", map[string]any{"expected_version": 1, "policy": policy})
 	checkFault(t, f.want(409, "POST", modelPath, node, "", call), "model_budget_exhausted")
 	policy.ModelRequestBudget = 3
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
+	f.want(200, "PUT", projectPath+"/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
 	failed := f.want(502, "POST", modelPath, node, "", call)
 	checkFault(t, failed, "model_provider_failed")
 	if bytes.Contains(failed.body, []byte(providerKey)) {
@@ -581,7 +627,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	}
 	f.finish(200, "node", node, a, "waiting_input", "ref:question")
 	other.finish(200, "node", node, a, "waiting_input", "ref:question")
-	project := unpack[Project](t, other.want(200, "GET", "/admin/projects/alpha", testAdmin, "", nil))
+	project := unpack[Project](t, other.want(200, "GET", projectPath, testAdmin, "", nil))
 	if project.ModelRequestsUsed != 2 || project.ModelRequestsReserved != 0 {
 		t.Fatalf("attempt did not settle exactly once: %+v", project)
 	}
@@ -593,9 +639,9 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	}
 
 	policy.ModelRequestBudget = 6
-	f.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 3, "policy": policy})
+	f.want(200, "PUT", projectPath+"/policy", testAdmin, "", map[string]any{"expected_version": 3, "policy": policy})
 	lease := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", beta, "alice", map[string]string{
-		"workspace_id": "qa", "node_id": "node", "idempotency_key": "domain-resource",
+		"node_id": "node", "idempotency_key": "domain-resource",
 	}))
 	if task := f.task(alpha, modelTask); task.ReasonCode != "capacity_exhausted" {
 		t.Fatalf("domain lease did not share the physical seat: %+v", task)
@@ -604,50 +650,55 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	release := map[string]any{"lease_version": lease.LeaseVersion, "reclaimed": true}
 	f.want(404, "POST", "/resources/leases/"+lease.ID+"/release", alpha, "alice", release)
 	f.want(200, "POST", "/resources/leases/"+lease.ID+"/release", beta, "alice", release)
-	continued := other.claim(200, "node", node, "resume-claim")
+	continued := other.claimLoaded("node", node, "resume-claim")
 	if continued.TaskID != modelTask || continued.AttemptID == a.AttemptID || continued.LeaseVersion != a.LeaseVersion+1 ||
 		continued.PriorResultRef != "ref:question" || string(continued.ResumeInput) != `"synthetic-reply"` {
 		t.Fatalf("resume did not create a fenced attempt with the right input: %+v", continued)
 	}
 	f.want(202, "POST", "/tasks/"+modelTask+"/resume", alpha, "alice", resume)
 	checkFault(t, f.finish(409, "node", node, a, "succeeded", "ref:obsolete"), "stale_lease")
-	if delay := time.Until(continued.ExpiresAt.Add(25 * time.Millisecond)); delay > 0 {
-		time.Sleep(delay)
-	}
+	releaseExec(t, db, `UPDATE gateway_attempts SET expires_at=clock_timestamp() WHERE id=$1`, continued.AttemptID)
 	if task := f.task(alpha, modelTask); task.Status != "cancelling" || task.ReasonCode != "lease_expired" {
 		t.Fatalf("expired attempt was not fenced: %+v", task)
 	}
 	finishAfterExpiry := f.finish(409, "node", node, continued, "succeeded", "ref:expired")
 	checkFault(t, finishAfterExpiry, "stale_lease")
-	beat = unpack[nodeHeartbeat](t, other.want(200, "POST", beatPath, node, "", nil))
+	beat = unpack[nodeHeartbeat](t, other.beat(nodePath, node, nil))
 	if len(beat.Assignments) != 1 || !beat.Assignments[0].CancelRequested {
 		t.Fatalf("reconnection lost the unreclaimed attempt: %+v", beat)
 	}
 	next := f.submit(beta, taskInput("after-reclaim"))
 	f.claim(204, "node", node, "still-occupied")
 	f.finish(200, "node", node, continued, "cancelled", "")
-	final := f.claim(200, "node", node, "after-reclaim")
+	final := f.claimLoaded("node", node, "after-reclaim")
 	if final.TaskID != next {
 		t.Fatalf("reclamation did not return the physical seat: %+v", final)
 	}
 	f.finish(200, "node", node, final, "succeeded", "ref:done")
 
-	// A newly opened process applies migrations idempotently and sees old results.
+	// A reopened Gateway reads the persisted result and settled reservations.
 	restarted := f
 	restarted.base = restarted.start()
 	if task := restarted.task(beta, next); task.Status != "succeeded" || task.ResultRef != "ref:done" {
 		t.Fatalf("Gateway reopen lost history: %+v", task)
 	}
-	project = unpack[Project](t, restarted.want(200, "GET", "/admin/projects/alpha", testAdmin, "", nil))
+	project = unpack[Project](t, restarted.want(200, "GET", projectPath, testAdmin, "", nil))
 	if project.ModelRequestsUsed != 2 || project.ModelRequestsReserved != 0 {
 		t.Fatalf("expired attempt reservation was not settled: %+v", project)
 	}
 }
 
 func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
-	f := postgresFixture(t)
-	other := f
-	other.base = other.start()
+	f := newPostgresFixture(t)
+	f.config.LeaseTTL = 30 * time.Second
+	publication := consumerFixturePublication{
+		{WorkspaceID: "alpha", ProjectID: "qa"}: {consumerFixtureSnapshot("domain-work", "domain-work", 1)},
+		{WorkspaceID: "beta", ProjectID: "qa"}:  {consumerFixtureSnapshot("generic-work", "generic-work", 1)},
+	}
+	f = f.withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}}, "domain").
+		withResourceHosts(routeGateway, []Scope{{WorkspaceID: "beta", ProjectID: "qa"}}, "generic")
+	f, other := pw06Start(f, publication), pw06Start(f, publication)
+	db := f.releaseDB()
 	type participant struct {
 		gateway                     fixture
 		project, node, capability   string
@@ -659,29 +710,33 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	}
 	for i := range parties {
 		p := &parties[i]
-		policy := basicPolicy("qa")
+		policy := basicPolicy()
 		policy.Capabilities = []string{p.capability}
-		f.project(p.project, policy, policy)
-		f.addAgent(p.capability, p.capability, routeNone, 0)
-		f.assignAgent(p.project, "qa", p.capability)
-		p.projectKey = f.key(p.project, RoleProject, "qa").Token
-		p.nodeKey = f.node(p.node, "self_managed", p.project)
-		f.want(200, "POST", "/nodes/"+p.node+"/register", p.nodeKey, "", map[string][]string{
-			"capabilities": {p.capability},
+		policy.ModelRequestBudget = 10
+		f.project(p.project, policy, policy, "qa")
+		scope := Scope{WorkspaceID: p.project, ProjectID: "qa"}
+		seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+		f.addConsumerAgent(publication[scope][0])
+		seedConsumerAgent(t, db, scope, p.capability)
+		p.projectKey = seedConsumerKey(t, db, scope, "").Token
+		p.nodeKey = f.node(p.node, "managed", p.project)
+		f.want(200, "POST", "/nodes/"+p.node+"/register", p.nodeKey, "", map[string]any{
+			"capabilities": []string{p.capability}, "ready_model_ids": []string{testModel},
+			"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 		})
 		task := taskInput("shared-pool-task")
-		task.AgentID = p.capability
+		task.Target.ID = p.capability
 		p.taskID = f.submit(p.projectKey, task)
 	}
 	alpha, beta := parties[0], parties[1]
 	poolPath := "/admin/resource-pools/shared"
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
+	projectAdmin := f.workspaceAdmin("alpha")
 	checkFault(t, f.want(403, "PUT", poolPath, projectAdmin, "", map[string]int{"capacity": 1}), "forbidden")
 
 	reserve := func(p participant, key string, status int) wireResponse {
 		t.Helper()
 		return p.gateway.want(status, "POST", "/resources/leases", p.projectKey, "alice", map[string]string{
-			"workspace_id": "qa", "node_id": p.node, "idempotency_key": key,
+			"node_id": p.node, "idempotency_key": key,
 		})
 	}
 	checkBlocked := func(p participant) {
@@ -700,8 +755,8 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	updateNode := func(p participant, pool string, enabled bool) {
 		t.Helper()
 		f.want(200, "PUT", "/admin/nodes/"+p.node, testAdmin, "", map[string]any{
-			"name": p.node, "kind": "worker", "mode": "self_managed", "pool_id": pool,
-			"capacity": 1, "project_ids": []string{p.project}, "enabled": enabled,
+			"name": p.node, "kind": "worker", "mode": "managed", "pool_id": pool,
+			"capacity": 1, "projects": []NodeProject{{WorkspaceID: p.project, ProjectID: "qa"}}, "enabled": enabled,
 		})
 	}
 
@@ -773,19 +828,25 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 }
 
 func TestPostgresClaimScansLaterPage(t *testing.T) {
-	f := postgresFixture(t)
-	policy := basicPolicy("qa")
+	f := newPostgresFixture(t)
+	f.config.LeaseTTL = 30 * time.Second
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "paged-node"), consumerFixturePublication{scope: {
+		consumerFixtureSnapshot("over-budget", "work", 2), consumerFixtureSnapshot(testAgent, "work", 1),
+	}})
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
-	f.project("alpha", policy, policy)
-	f.gatewayModel("alpha", true)
-	f.addAgent("over-budget", "work", routeGateway, 2)
-	f.addAgent(testAgent, "work", routeGateway, 1)
-	f.assignAgent("alpha", "qa", "over-budget")
-	f.assignAgent("alpha", "qa", testAgent)
-	key := f.key("alpha", RoleProject, "qa").Token
+	f.project("alpha", policy, policy, "qa")
+	db := f.releaseDB()
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	f.addConsumerAgent(consumerFixtureSnapshot("over-budget", "work", 2))
+	f.addConsumerAgent(consumerFixtureSnapshot(testAgent, "work", 1))
+	seedConsumerAgent(t, db, scope, "over-budget")
+	seedConsumerAgent(t, db, scope, testAgent)
+	key := seedConsumerKey(t, db, scope, "").Token
 	for i := range claimCandidatePageSize {
 		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
-		blocked.AgentID = "over-budget"
+		blocked.Target.ID = "over-budget"
 		f.submit(key, blocked)
 	}
 	first := f.submit(key, taskInput("first-eligible"))
@@ -797,33 +858,48 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 }
 
 func TestPostgresClaimByTask(t *testing.T) {
-	f := postgresFixture(t)
-	other := f
-	other.base = other.start()
-	alpha := basicPolicy("qa", "ops")
+	f := newPostgresFixture(t)
+	f.config.LeaseTTL = 30 * time.Second
+	alphaScope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	opsScope := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
+	betaScope := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	common := consumerFixtureSnapshot(testAgent, "work", 1)
+	publication := consumerFixturePublication{
+		alphaScope: {common, consumerFixtureSnapshot("other-agent", "other-capability", 1)},
+		opsScope:   {common},
+		betaScope:  {common},
+	}
+	f = f.withResourceHosts(routeGateway, []Scope{alphaScope, opsScope}, "alpha-node")
+	f, other := pw06Start(f, publication), pw06Start(f, publication)
+	alpha := basicPolicy()
 	alpha.Capabilities = append(alpha.Capabilities, "other-capability")
-	beta := basicPolicy("qa")
-	f.project("alpha", alpha, alpha)
-	f.project("beta", beta, beta)
-	f.addAgent(testAgent, "work", routeNone, 0)
-	f.addAgent("other-agent", "other-capability", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
-	f.assignAgent("alpha", "ops", testAgent)
-	f.assignAgent("beta", "qa", testAgent)
-	f.assignAgent("alpha", "qa", "other-agent")
-	alphaKey := f.key("alpha", RoleProject, "qa", "ops").Token
-	betaKey := f.key("beta", RoleProject, "qa").Token
-	alphaNode := f.node("alpha-node", "self_managed", "alpha")
-	f.node("beta-node", "self_managed", "beta")
+	beta := basicPolicy()
+	alpha.ModelRequestBudget, beta.ModelRequestBudget = 10, 10
+	f.project("alpha", alpha, alpha, "qa", "ops")
+	f.project("beta", beta, beta, "qa")
+	db := f.releaseDB()
+	for _, workspaceID := range []string{alphaScope.WorkspaceID, betaScope.WorkspaceID} {
+		seedConsumerModel(t, db, workspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	}
+	f.addConsumerAgent(common)
+	f.addConsumerAgent(publication[alphaScope][1])
+	seedConsumerAgent(t, db, alphaScope, testAgent)
+	seedConsumerAgent(t, db, opsScope, testAgent)
+	seedConsumerAgent(t, db, betaScope, testAgent)
+	seedConsumerAgent(t, db, alphaScope, "other-agent")
+	alphaKey := seedConsumerKey(t, db, alphaScope, "").Token
+	opsKey := seedConsumerKey(t, db, opsScope, "").Token
+	betaKey := seedConsumerKey(t, db, betaScope, "").Token
+	alphaNode := f.node("alpha-node", "managed", "alpha")
+	f.node("beta-node", "managed", "beta")
 
 	opsTask := taskInput("older-in-ops")
-	opsTask.WorkspaceID = "ops"
-	olderInOps := f.submit(alphaKey, opsTask)
+	olderInOps := f.submit(opsKey, opsTask)
 	olderInQA := f.submit(alphaKey, taskInput("older-in-qa"))
 	target := f.submit(alphaKey, taskInput("host-selected"))
 	foreign := f.submit(betaKey, taskInput("other-project"))
 	ineligibleTask := taskInput("ineligible")
-	ineligibleTask.AgentID = "other-agent"
+	ineligibleTask.Target.ID = "other-agent"
 	ineligible := f.submit(alphaKey, ineligibleTask)
 
 	const claimPath = "/nodes/alpha-node/claim"
@@ -839,7 +915,7 @@ func TestPostgresClaimByTask(t *testing.T) {
 	targeted(f, 204, "foreign-project", foreign)
 	targeted(f, 204, "wrong-capability", ineligible)
 	first := unpack[map[string]assignment](t, targeted(f, 200, "host-author-start", target))["assignment"]
-	if first.TaskID != target || first.ProjectID != "alpha" || first.WorkspaceID != "qa" {
+	if first.TaskID != target || first.ProjectID != alphaScope.ProjectID || first.WorkspaceID != alphaScope.WorkspaceID {
 		t.Fatalf("unexpected host-selected assignment: %+v", first)
 	}
 	replay := unpack[map[string]assignment](t, targeted(other, 200, "host-author-start", target))["assignment"]
@@ -855,10 +931,11 @@ func TestPostgresClaimByTask(t *testing.T) {
 	checkFault(t, targeted(other, 409, "poll-in-qa", olderInOps), "idempotency_conflict")
 	f.claim(204, "alpha-node", alphaNode, "legacy-poll")
 	checkFault(t, targeted(other, 409, "legacy-poll", olderInOps), "idempotency_conflict")
+	f.loadTaskResources("alpha-node", alphaNode, first)
 	f.finish(200, "alpha-node", alphaNode, first, "succeeded", "ref:first")
 
-	oldest := other.claim(200, "alpha-node", alphaNode, "legacy-poll")
-	if oldest.TaskID != olderInOps || oldest.WorkspaceID != "ops" {
+	oldest := other.claimLoaded("alpha-node", alphaNode, "legacy-poll")
+	if oldest.TaskID != olderInOps || oldest.ProjectID != opsScope.ProjectID || oldest.WorkspaceID != opsScope.WorkspaceID {
 		t.Fatalf("unfiltered claim changed the original queue order: %+v", oldest)
 	}
 	checkFault(t, targeted(f, 409, "legacy-poll", olderInOps), "idempotency_conflict")
@@ -869,5 +946,6 @@ func TestPostgresClaimByTask(t *testing.T) {
 		t.Fatalf("polling with the original selector did not acquire its task: %+v", next)
 	}
 	checkFault(t, targeted(f, 409, "host-author-start", target), "stale_lease")
+	f.loadTaskResources("alpha-node", alphaNode, next)
 	f.finish(200, "alpha-node", alphaNode, next, "succeeded", "ref:next")
 }

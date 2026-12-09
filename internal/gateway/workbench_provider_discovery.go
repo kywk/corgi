@@ -45,7 +45,7 @@ func scanProviderSyncJob(row scanner) (providerSyncJob, error) {
 
 func (g *Gateway) syncWorkbenchProvider(r *http.Request) (reply, error) {
 	var job providerSyncJob
-	_, err := g.execute(r, adminSession, "provider.sync", func(op *operation) (reply, error) {
+	_, err := g.execute(r, gateSession, "provider.sync", func(op *operation) (reply, error) {
 		if err := op.authorizeProviderAction(providerSettingsWrite, ""); err != nil {
 			return reply{}, err
 		}
@@ -65,7 +65,7 @@ func (g *Gateway) syncWorkbenchProvider(r *http.Request) (reply, error) {
 			return reply{}, errPolicy
 		}
 		op.event.ResourceID = id
-		job, err = scanProviderSyncJob(op.row(`UPDATE gateway_workbench_providers p SET
+		job, err = scanProviderSyncJob(op.row(`UPDATE gateway_providers p SET
 			sync_sequence=sync_sequence+1,last_sync_attempt_at=$2 WHERE id=$1 RETURNING `+providerSyncFields, id, op.now))
 		return reply{}, err
 	})
@@ -197,7 +197,7 @@ func (g *Gateway) finishProviderSync(ctx context.Context, job providerSyncJob, r
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 	var version, sequence int64
 	var priorRevision *int64
-	if err := op.row(`SELECT version,sync_sequence,manager_revision FROM gateway_workbench_providers WHERE id=$1`, job.id).
+	if err := op.row(`SELECT version,sync_sequence,manager_revision FROM gateway_providers WHERE id=$1`, job.id).
 		Scan(&version, &sequence, &priorRevision); err != nil {
 		return workbenchProvider{}, missing(err)
 	}
@@ -213,7 +213,7 @@ func (g *Gateway) finishProviderSync(ctx context.Context, job providerSyncJob, r
 	if result.errorCode == "" {
 		err = op.saveProviderCatalog(job, result)
 	} else {
-		_, err = op.exec(`UPDATE gateway_workbench_providers SET sync_status='failed',sync_error_code=$2,
+		_, err = op.exec(`UPDATE gateway_providers SET sync_status='failed',sync_error_code=$2,
 			catalog_verified=catalog_verified AND $2 NOT IN ('provider_authentication_failed','provider_credential_invalid') WHERE id=$1`,
 			job.id, result.errorCode)
 	}
@@ -234,7 +234,7 @@ func (op *operation) checkManagerCatalogRevision(id string, priorRevision int64,
 	if result.revision < priorRevision {
 		return "manager_revision_conflict", nil
 	}
-	rows, err := op.rows(`SELECT model_id FROM gateway_workbench_provider_models WHERE provider_id=$1 AND present`, id)
+	rows, err := op.rows(`SELECT model_id FROM gateway_provider_models WHERE provider_id=$1 AND present`, id)
 	if err != nil {
 		return "", err
 	}
@@ -255,13 +255,13 @@ func (op *operation) checkManagerCatalogRevision(id string, priorRevision int64,
 
 func (op *operation) saveProviderCatalog(job providerSyncJob, result providerCatalog) error {
 	models := pq.Array(result.models)
-	if _, err := op.exec(`UPDATE gateway_workbench_provider_models SET present=false
+	if _, err := op.exec(`UPDATE gateway_provider_models SET present=false
 		WHERE provider_id=$1 AND present AND NOT (model_id=ANY($2::text[]))`, job.id, models); err != nil {
 		return err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_workbench_provider_models (provider_id,model_id)
+	if _, err := op.exec(`INSERT INTO gateway_provider_models (provider_id,model_id)
 		SELECT $1,id FROM unnest($2::text[]) AS model(id)
-		ON CONFLICT (provider_id,model_id) DO UPDATE SET present=true WHERE NOT gateway_workbench_provider_models.present`,
+		ON CONFLICT (provider_id,model_id) DO UPDATE SET present=true WHERE NOT gateway_provider_models.present`,
 		job.id, models); err != nil {
 		return err
 	}
@@ -275,7 +275,7 @@ func (op *operation) saveProviderCatalog(job providerSyncJob, result providerCat
 		availableUntil := op.now.Add(managerAvailabilityTTL)
 		until, revision = &availableUntil, &result.revision
 	}
-	_, err := op.exec(`UPDATE gateway_workbench_providers SET sync_status='succeeded',sync_error_code='',
+	_, err := op.exec(`UPDATE gateway_providers SET sync_status='succeeded',sync_error_code='',
 		last_sync_success_at=$2,catalog_verified=true,manager_revision=$3,available_until=$4,max_workers=$5,busy_workers=$6 WHERE id=$1`,
 		job.id, op.now, revision, until, maxWorkers, busyWorkers)
 	return err
@@ -319,10 +319,10 @@ func (g *Gateway) dueManagerSyncJobs(ctx context.Context) ([]providerSyncJob, er
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 	rows, err := op.rows(`WITH due AS (
-		SELECT id FROM gateway_workbench_providers WHERE kind='mcp_manager' AND connection_mode='inbound' AND enabled AND credential IS NOT NULL
+		SELECT id FROM gateway_providers WHERE kind='mcp_manager' AND connection_mode='inbound' AND enabled AND credential IS NOT NULL
 			AND (last_sync_attempt_at IS NULL OR last_sync_attempt_at<=$2)
 			ORDER BY last_sync_attempt_at NULLS FIRST,id LIMIT 16
-	) UPDATE gateway_workbench_providers p SET sync_sequence=p.sync_sequence+1,last_sync_attempt_at=$1
+	) UPDATE gateway_providers p SET sync_sequence=p.sync_sequence+1,last_sync_attempt_at=$1
 		FROM due WHERE p.id=due.id RETURNING `+providerSyncFields, now, now.Add(-managerRefreshInterval))
 	if err != nil {
 		return nil, err

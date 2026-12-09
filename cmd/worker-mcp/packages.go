@@ -49,13 +49,13 @@ func (cfg config) validPackageInstallations() bool {
 		return false
 	}
 	type projectRef struct {
-		project string
-		ref     agentresources.Ref
+		workspace, project string
+		ref                agentresources.Ref
 	}
 	seen := make(map[projectRef]bool, len(cfg.PackageInstallations))
 	for _, p := range cfg.PackageInstallations {
-		key := projectRef{p.ProjectID, p.Ref}
-		if _, allowed := cfg.Projects[p.ProjectID]; !allowed || !validPackageRef(p.Ref) ||
+		key := projectRef{p.WorkspaceID, p.ProjectID, p.Ref}
+		if p.WorkspaceID != cfg.Projects[0].WorkspaceID || p.ProjectID != cfg.Projects[0].ProjectID || !validPackageRef(p.Ref) ||
 			!identifier.MatchString(p.HostType) || !sha256Digest.MatchString(p.PackageSHA256) ||
 			!filepath.IsAbs(p.InstallDir) || strings.ContainsRune(p.InstallDir, 0) || seen[key] {
 			return false
@@ -221,7 +221,7 @@ func (b *bridge) loadPackages(ctx context.Context, a assignment) ([]packageEntry
 		}
 		requirement := agentresources.PackageRequirement{Ref: *entry.Ref, HostType: pkg.HostType, PackageSHA256: pkg.SHA256}
 		i := slices.IndexFunc(b.cfg.PackageInstallations, func(p packageInstallation) bool {
-			return p.ProjectID == a.ProjectID && p.PackageRequirement == requirement
+			return p.WorkspaceID == a.WorkspaceID && p.ProjectID == a.ProjectID && p.PackageRequirement == requirement
 		})
 		if i < 0 {
 			return nil, "package_not_ready", ""

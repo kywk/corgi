@@ -17,7 +17,6 @@ import (
 	"time"
 
 	receiver "github.com/whippet/corgi/examples/event-receiver"
-	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 type ga15Alert struct {
@@ -26,13 +25,13 @@ type ga15Alert struct {
 }
 
 type ga15Event struct {
-	ID           string
-	Type         string
-	Version      int
-	OccurredAt   time.Time `json:"occurred_at"`
-	ProjectID    string    `json:"project_id"`
-	WorkspaceIDs []string  `json:"workspace_ids"`
-	Subject      struct {
+	ID          string
+	Type        string
+	Version     int
+	OccurredAt  time.Time `json:"occurred_at"`
+	ProjectID   string    `json:"project_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Subject     struct {
 		Kind, ID  string
 		LineageID string `json:"lineage_id"`
 	}
@@ -40,25 +39,47 @@ type ga15Event struct {
 }
 
 func TestGA15CostAlerts(t *testing.T) {
-	const projectID, scope, nodeID, agentID = "sample-project", "reports", "alert-worker", "sample-agent"
+	const projectID, nodeID = ga10Project, "alert-worker"
 	const subscription = "/v1/admin/event-subscriptions/cost-alerts"
-	const projectPath = "/v1/admin/projects/" + projectID
+	const projectPath = governanceProjectPath
 	cfg := governanceTestConfig(t)
-	cfg.LeaseTTL = time.Minute
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
-	base := governanceTestGateway(t, cfg, adminDir, "ga15-budget-admin")
+	p := project{id: projectID, workspace: governanceWorkspace, pool: "default"}
+	h := openHarness(t, cfg, adminDir, nil, fixtureResourceHost(p, nodeID, "gateway"))
+	admin, base := h.admin, h.admin.base
 	peer := api{base: governanceTestGateway(t, cfg, "", "ga15-budget-admin"), client: &http.Client{Timeout: 10 * time.Second}}
-	h := harness{admin: api{base: base, client: peer.client}}
-	p := h.setUpProject(t, projectID, "alert-pool", []string{scope}, nil)
-	h.configureDirectModel(t, projectID)
-	h.createAgent(t, agentID, "node_direct", modelID, nil, object{"kind": "fixed", "amount_minor": 1, "currency": "TWD"})
-	h.assignAgent(t, p, scope, agentID)
-	consumer := p.consumers[scope]
+	h.createWorkspace(t, p.workspace)
+	p = h.createProject(t, p.workspace, p.id, p.pool, []string{modelID}, nil)
+	var upstreamCalls atomic.Int64
+	h.registerGatewayProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		input := int64(2)
+		if upstreamCalls.Add(1) == 2 {
+			input = 5
+		}
+		writeJSON(w, object{"id": "fixture-completion", "model": modelID,
+			"choices": []object{{"index": 0, "message": object{"role": "assistant", "content": "Fixture summary"}, "finish_reason": "stop"}},
+			"usage":   object{"prompt_tokens": input, "completion_tokens": 1, "total_tokens": input + 1}})
+	}, p.workspace)
+	modelPath := providersPath + "/" + gatewayProviderID + "/models/" + modelID
+	model := readJSON[struct{ Version int64 }](t, admin.want(t, 200, "PUT", modelPath, object{"enabled": true}))
+	admin.want(t, 200, "PUT", modelPath+"/prices", object{
+		"model_version": model.Version, "model_route": "gateway", "version": 1,
+		"effective_at": time.Now().Add(-time.Hour).UTC(), "currency": "TWD",
+		"input_micros_per_token": "100", "output_micros_per_token": "100",
+		"input_token_limit": 10, "output_token_limit": 2, "output_limit_field": "max_completion_tokens",
+	})
+	const agent = "cost-alert-agent"
+	h.createAgent(t, agent, "gateway", gatewayProviderID, modelID, nil, fixedPrice(1))
+	h.assignAgent(t, p, agent)
+	h.publish(t, p, agent)
+	issued := readJSON[consumerEventKey](t, admin.want(t, 201, "POST", projectPath+"/keys", governanceKeyBody("fixture-key")))
+	node := registerGatewayFixtureNode(t, h, p, nodeID)
+
 	type key struct {
 		ID, Name  string
 		LineageID string `json:"lineage_id"`
 	}
-	keys := readJSON[struct{ Keys []key }](t, h.admin.want(t, 200, "GET", projectPath+"/keys", nil)).Keys
+	keys := readJSON[struct{ Keys []key }](t, admin.want(t, 200, "GET", projectPath+"/keys", nil)).Keys
 	if len(keys) != 1 || keys[0].LineageID != keys[0].ID {
 		t.Fatal("expected one initial Key and its lineage")
 	}
@@ -66,7 +87,7 @@ func TestGA15CostAlerts(t *testing.T) {
 	keyPath := projectPath + "/keys/" + first.ID
 	var settings ga15Alert
 	readGA15Fixture(t, "../examples/consumer-costs/key-cost-alert.json", &settings)
-	if actual := readJSON[ga15Alert](t, h.admin.want(t, 200, "PUT", keyPath+"/cost-alerts/TWD", settings)); actual != settings {
+	if actual := readJSON[ga15Alert](t, admin.want(t, 200, "PUT", keyPath+"/cost-alerts/TWD", settings)); actual != settings {
 		t.Fatal("threshold did not round-trip through the frozen HTTP shape")
 	}
 
@@ -93,97 +114,53 @@ func TestGA15CostAlerts(t *testing.T) {
 		}
 	}))
 	defer hook.Close()
-	var configured struct{ Secret string }
-	ga10API(t, context.Background(), base, "PUT", subscription, object{
-		"url": hook.URL + "/events", "project_id": projectID, "enabled": true,
+	configured := readJSON[struct{ Secret string }](t, admin.want(t, 200, "PUT", subscription, object{
+		"url": hook.URL + "/events", "enabled": true,
 		"event_types": []string{"budget.warning", "budget.exhausted", "key.cost_warning"},
-	}, 200, &configured)
+	}))
 	signingKey.Store(configured.Secret)
-	h.admin.want(t, 200, "PUT", projectPath+"/cost-budgets/TWD", object{
+	admin.want(t, 200, "PUT", projectPath+"/cost-budgets/TWD", object{
 		"period": "day", "mode": "hard", "warning_micros": "1200", "limit_micros": "1500",
 	})
-	worker := h.admin
-	worker.token = h.issueNode(t, nodeID, p.pool, "managed", "node_direct", []string{projectID}, nil)
-	binding := modelmeter.BindingDigest("https://example.invalid/chat/completions", "sample-model")
-	worker.headers = map[string]string{modelmeter.AccountingHeader: "1", modelmeter.BindingHeader: binding}
-	workerPeer := worker
-	workerPeer.base = peer.base
-	h.admin.want(t, 200, "POST", projectPath+"/models/"+modelID+"/prices", object{
-		"model_version": 1, "model_route": "node_direct", "version": 1, "effective_at": time.Now().UTC().Add(-time.Hour),
-		"currency": "TWD", "input_micros_per_token": "100", "output_micros_per_token": "40",
-		"input_token_limit": 10, "output_token_limit": 5, "output_limit_field": "max_completion_tokens", "binding_sha256": binding,
-	})
-	const nodePath = "/v1/nodes/" + nodeID
-	worker.want(t, 200, "POST", nodePath+"/register", object{
-		"kind": "worker", "model_route": "node_direct", "capabilities": []string{capability},
-		"ready_models": map[string][]string{projectID: {modelID}},
-	})
-	claim := func(consumer, node api, id string) ptWork {
-		t.Helper()
-		submitted := readJSON[task](t, consumer.want(t, 202, "POST", "/v1/tasks", taskRequest(id, scope, agentID)))
-		return readJSON[struct{ Assignment ptWork }](t, node.want(t, 200, "POST", nodePath+"/claim", object{
-			"request_id": id, "task_id": submitted.ID,
-		})).Assignment
-	}
-	modelPath := func(work ptWork) string { return nodePath + "/attempts/" + work.AttemptID + "/model/" }
-	start := func(node api, work ptWork) {
-		t.Helper()
-		body := object{"lease_version": work.LeaseVersion, "request_id": "sample-call", "request_sha256": strings.Repeat("a", 64)}
-		node.want(t, 200, "POST", modelPath(work)+"reserve", body)
-		body["route_attempt"] = 1
-		if dispatch := readJSON[struct{ Dispatch bool }](t, node.want(t, 200, "POST", modelPath(work)+"start", body)); !dispatch.Dispatch {
-			t.Fatal("model dispatch was not granted")
-		}
-	}
-	settlement := func(work ptWork, input int) object {
-		return object{"lease_version": work.LeaseVersion, "request_id": "sample-call", "route_attempt": 1, "status": "succeeded",
-			"usage": object{"input_tokens": input, "output_tokens": 0}}
-	}
-	finish := func(node api, work ptWork) {
-		t.Helper()
-		end := node.want(t, 200, "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", ptCompletion(work, "succeeded", "sample/result"))
-		expect(t, "task status", readJSON[task](t, end).Status, "succeeded")
-	}
 	deliveries := func() []ga10Delivery {
 		return readJSON[struct{ Deliveries []ga10Delivery }](t, peer.want(t, 200, "GET", subscription+"/deliveries", nil)).Deliveries
 	}
-	before := claim(consumer, worker, "before-rotation")
-	start(worker, before)
-	workerPeer.want(t, 200, "POST", modelPath(before)+"settle", settlement(before, 3))
-	finish(worker, before)
+	run := func(label, token string) string {
+		t.Helper()
+		p.consumer = api{base: base, client: admin.client, token: token, user: owner}
+		id := p.submit(t, label, agent)
+		work := claimFixtureTask(t, node, nodeID, id)
+		path := "/v1/nodes/" + nodeID + "/attempts/" + work.AttemptID + "/model"
+		body := object{"lease_version": work.LeaseVersion, "request_id": "sample-call",
+			"request": object{"messages": []object{{"role": "user", "content": "note"}}, "max_completion_tokens": 2}}
+		node.want(t, 200, "POST", path, body)
+		node.want(t, 200, "POST", path, body)
+		if label == "before-rotation" {
+			finishFixtureTask(t, node, nodeID, work, "succeeded")
+		}
+		return work.AttemptID
+	}
+
+	run("before-rotation", issued.Token)
 	if len(deliveries()) != 1 {
 		t.Fatal("exact equality must leave the Key warning pending until there is a strict crossing")
 	}
 
-	// Ticket 05 requires complete metadata before rotation; backfill the legacy Key first.
-	peer.want(t, 200, "PATCH", keyPath, object{"environment": "prod", "owner_actor_id": "oidc:reporter",
-		"owning_team": "reporting", "description": "Report summary"})
 	rotated := readJSON[struct {
 		Key   key
 		Token string
 	}](t, peer.want(t, 201, "POST", keyPath+"/rotate", object{"overlap_days": 1}))
 	expect(t, "rotated lineage", rotated.Key.LineageID, first.LineageID)
-	next := consumer
-	next.base, next.token = peer.base, rotated.Token
-	after := claim(next, workerPeer, "after-rotation")
-	start(workerPeer, after)
-	statuses := make(chan int, 2)
-	startTogether := make(chan struct{})
-	for _, node := range []api{worker, workerPeer} {
-		go func() {
-			<-startTogether
-			result, _ := node.request(context.Background(), "POST", modelPath(after)+"settle", settlement(after, 6))
-			statuses <- result.status
-		}()
-	}
-	close(startTogether)
-	for range 2 {
-		expect(t, "concurrent settlement", <-statuses, 200)
-	}
-	finish(worker, after)
-	finish(workerPeer, after)
-	continued := claim(consumer, workerPeer, "above-soft-threshold")
-	finish(workerPeer, continued)
+	after := run("after-rotation", rotated.Token)
+	expect(t, "one upstream call per task", upstreamCalls.Load(), int64(2))
+	const otherWorkspace = "other-reports"
+	h.createWorkspace(t, otherWorkspace)
+	h.createProject(t, otherWorkspace, projectID, p.pool, []string{modelID}, nil)
+	reconciliation := object{"attempt_id": after, "request_id": "sample-call", "route_attempt": 1,
+		"route_key": "primary", "status": "succeeded"}
+	admin.want(t, 404, "POST", "/v1/admin/workspaces/"+otherWorkspace+"/projects/"+projectID+"/cost-reconciliations", reconciliation)
+	consumer := api{base: base, client: peer.client, token: issued.Token, user: owner}
+	consumer.want(t, 200, "GET", trafficTargetList, nil)
 
 	expected := map[string]string{"budget.warning": "1200", "budget.exhausted": "1500", "key.cost_warning": "1000900"}
 	ids := map[string]bool{}
@@ -212,8 +189,8 @@ func TestGA15CostAlerts(t *testing.T) {
 					t.Fatal("a budget event was not scoped to the Project")
 				}
 			}
-			if event.Version != ref.Version || event.Subject.Kind != ref.Subject.Kind || event.WorkspaceIDs == nil ||
-				!slices.Equal(event.WorkspaceIDs, ref.WorkspaceIDs) || !maps.Equal(event.Data, data) {
+			if event.Version != ref.Version || event.Subject.Kind != ref.Subject.Kind ||
+				event.WorkspaceID != governanceWorkspace || !maps.Equal(event.Data, data) {
 				t.Fatalf("event %s differs from its frozen v1 shape or expected accounting values", event.Type)
 			}
 			ids[event.ID] = true

@@ -23,7 +23,7 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 	peer := governanceTestGateway(t, cfg, "", "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	issued := issueConsumerEventKey(t, ctx, primary)
+	issued := setupGovernanceKey(t, ctx, primary)
 	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID == "" {
 		t.Fatal("fixture Key issuance failed")
 	}
@@ -52,7 +52,7 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 	const subscriptionPath = "/v1/admin/event-subscriptions/ga9-receiver"
 	var subscription struct{ Secret string }
 	ga10API(t, ctx, primary, http.MethodPut, subscriptionPath, map[string]any{
-		"url": server.URL + "/events", "project_id": ga10Project, "event_types": []string{"key.leaked"}, "enabled": true,
+		"url": server.URL + "/events", "event_types": []string{"key.leaked"}, "enabled": true,
 	}, http.StatusOK, &subscription)
 	key := []byte(subscription.Secret)
 	signingKey.Store(&key)
@@ -76,12 +76,12 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 		t.Fatal("signed leak event was not received")
 	}
 	var event struct {
-		ID, Type     string
-		Version      int
-		ProjectID    string    `json:"project_id"`
-		OccurredAt   time.Time `json:"occurred_at"`
-		WorkspaceIDs []string  `json:"workspace_ids"`
-		Subject      struct {
+		ID, Type    string
+		Version     int
+		ProjectID   string    `json:"project_id"`
+		OccurredAt  time.Time `json:"occurred_at"`
+		WorkspaceID string    `json:"workspace_id"`
+		Subject     struct {
 			Kind, ID  string
 			LineageID string `json:"lineage_id"`
 		}
@@ -89,7 +89,7 @@ func TestGA9KeyLeakDelivery(t *testing.T) {
 	}
 	if json.Unmarshal(body, &event) != nil || event.ID == "" || event.ID != delivery.EventID ||
 		event.Type != "key.leaked" || event.Version != 1 || event.ProjectID != ga10Project || event.OccurredAt.IsZero() ||
-		len(event.WorkspaceIDs) != 1 || event.WorkspaceIDs[0] != "reports" ||
+		event.WorkspaceID != governanceWorkspace ||
 		event.Subject.Kind != "key" || event.Subject.ID != issued.Key.ID || event.Subject.LineageID != issued.Key.LineageID ||
 		len(event.Data) != 1 || event.Data["source"] != source {
 		t.Fatal("signed event does not match the v1 leak envelope")
@@ -107,7 +107,7 @@ func TestGA9KeyLeakBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga10-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	issued := issueConsumerEventKey(t, ctx, base)
+	issued := setupGovernanceKey(t, ctx, base)
 	if issued.Token == "" || issued.Key.ID == "" {
 		t.Fatal("browser fixture Key issuance failed")
 	}

@@ -13,10 +13,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
+	"github.com/whippet/corgi/internal/gateway"
 )
 
 const (
@@ -33,7 +37,6 @@ type api struct {
 	client      *http.Client
 	base, token string
 	user, actor string
-	headers     map[string]string
 }
 
 type response struct {
@@ -64,10 +67,7 @@ func (a api) request(ctx context.Context, method, path string, input any) (respo
 		r.Header.Set("X-Gateway-User-ID", a.user)
 	}
 	if a.actor != "" {
-		r.Header.Set("X-Corgi-PT-Actor", a.actor)
-	}
-	for name, value := range a.headers {
-		r.Header.Set(name, value)
+		r.Header.Set("X-Integration-Actor", a.actor)
 	}
 	reply, err := a.client.Do(r)
 	if err != nil {
@@ -126,26 +126,69 @@ type harness struct {
 	proxy *gatewayProxy
 }
 
-func newHarness(t *testing.T) harness {
+func newHarness(t *testing.T, a2a *gateway.A2AConfig, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
 	t.Helper()
-	if os.Getenv("CORGI_N6_ACCEPTANCE") != "1" {
-		t.Skip("run the isolated acceptance environment with integration/run.sh")
+	cfg := governanceTestConfig(t)
+	return openHarness(t, cfg, "", a2a, hosts...)
+}
+
+func openHarness(t *testing.T, cfg gateway.Config, adminDir string, a2a *gateway.A2AConfig, hosts ...gateway.AgentResourcePolicyHostApproval) harness {
+	t.Helper()
+	if cfg.HeartbeatInterval == 0 {
+		cfg.HeartbeatInterval = time.Second
 	}
-	socket := os.Getenv("CORGI_N6_GATEWAY_SOCKET")
-	token := os.Getenv("CORGI_N6_ADMIN_TOKEN")
-	if socket == "" || token == "" {
-		t.Fatal("fixture Gateway socket and admin token are required")
+	if cfg.LeaseTTL == 0 {
+		cfg.LeaseTTL = 5 * time.Second
 	}
-	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+	cfg.A2A = a2a
+	adminConfig := gateway.AdminConfig{AgentResourcePolicyHostApprovals: hosts, Identity: func(r *http.Request) (gateway.AdminIdentity, error) {
+		actor := r.Header.Get("X-Integration-Actor")
+		if actor == "" && adminDir != "" && strings.HasPrefix(r.URL.Path, "/v1/admin/") {
+			actor = "fixture-author"
+		}
+		switch actor {
+		case "fixture-author", "fixture-reviewer":
+			return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: actor},
+				Assignments: []gateway.RoleAssignment{{ID: actor, Role: "superadmin"}}}, nil
+		}
+		return gateway.AdminIdentity{}, nil
 	}}
-	t.Cleanup(transport.CloseIdleConnections)
-	admin := api{client: &http.Client{Transport: transport, Timeout: 3 * time.Second}, base: "http://gateway", token: token}
-	eventually(t, "Gateway readiness", func() bool {
-		r, err := admin.request(context.Background(), "GET", "/healthz", nil)
-		return err == nil && r.status == http.StatusOK
-	})
-	return harness{admin, newGatewayProxy(t, transport)}
+	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(context.Background()), cfg, adminConfig)
+	if err != nil {
+		t.Fatalf("start fixture Gateway: %v", err)
+	}
+	t.Cleanup(func() { app.Close() })
+	server := httptest.NewServer(governanceHandler(app.Handler(), adminDir))
+	t.Cleanup(server.Close)
+	admin := api{client: server.Client(), base: server.URL, actor: "fixture-author"}
+	admin.client.Timeout = 3 * time.Second
+	return harness{admin, newGatewayProxy(t, server.URL)}
+}
+
+func fixtureResourceHost(p project, nodeID, route string) gateway.AgentResourcePolicyHostApproval {
+	return gateway.AgentResourcePolicyHostApproval{
+		WorkspaceID: p.workspace, ProjectID: p.id, NodeID: nodeID, ModelRoute: route,
+		RuntimeCapabilities: []string{agentresources.LayeredLoad},
+	}
+}
+
+func fixtureResourceCapabilities() agentresources.Capabilities {
+	return agentresources.Capabilities{
+		ManifestVersions: []int{agentresources.PolicyVersion}, ContentFormats: []string{agentresources.TextFormat},
+		RuntimeCapabilities: []string{agentresources.LayeredLoad}, MaxResolvedTextBytes: agentresources.MaxResolveBytes,
+	}
+}
+
+func fixtureBinary(t *testing.T, variable string) string {
+	t.Helper()
+	binary := os.Getenv(variable)
+	if binary == "" {
+		t.Skip("run integration/run.sh to build subprocess fixtures")
+	}
+	if _, err := exec.LookPath(binary); err != nil {
+		t.Fatalf("fixture binary in %s is unavailable", variable)
+	}
+	return binary
 }
 
 type exchange struct {
@@ -154,22 +197,33 @@ type exchange struct {
 }
 
 // gatewayProxy exposes the deployment prefix and can interrupt the node's
-// connection while the harness observes committed state over the Unix socket.
-type gatewayProxy struct {
-	base   string
-	client *http.Client
-	mu     sync.Mutex
-	seen   map[exchange]int
-	drop   exchange
-	down   bool
+// connection while the harness observes committed state directly.
+type modelReservationRequest struct {
+	RequestID string `json:"request_id"`
+	Digest    string `json:"request_sha256"`
 }
 
-func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
-	p := &gatewayProxy{seen: make(map[exchange]int)}
+type gatewayProxy struct {
+	base     string
+	client   *http.Client
+	mu       sync.Mutex
+	seen     map[exchange]int
+	reserves map[string]modelReservationRequest
+	upgraded []net.Conn
+	drop     exchange
+	down     bool
+}
+
+func newGatewayProxy(t *testing.T, gatewayURL string) *gatewayProxy {
+	t.Helper()
+	target, err := url.Parse(gatewayURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &gatewayProxy{seen: make(map[exchange]int), reserves: make(map[string]modelReservationRequest)}
 	forward := &httputil.ReverseProxy{
-		Transport: transport,
 		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(&url.URL{Scheme: "http", Host: "gateway"})
+			r.SetURL(target)
 		},
 		ModifyResponse: func(r *http.Response) error {
 			path := r.Request.URL.Path
@@ -196,9 +250,37 @@ func newGatewayProxy(t *testing.T, transport http.RoundTripper) *gatewayProxy {
 		if down {
 			panic(http.ErrAbortHandler)
 		}
+		if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/model/reserve") {
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+			if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			var reservation modelReservationRequest
+			if json.Unmarshal(raw, &reservation) == nil {
+				p.mu.Lock()
+				p.reserves[r.URL.Path] = reservation
+				p.mu.Unlock()
+			}
+		}
 		forward.ServeHTTP(w, r)
 	})))
-	server := httptest.NewServer(mux)
+	server := httptest.NewUnstartedServer(mux)
+	server.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+		if state != http.StateHijacked {
+			return
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.down {
+			_ = conn.Close()
+			return
+		}
+		p.upgraded = append(p.upgraded, conn)
+	}
+	server.Start()
 	t.Cleanup(server.Close)
 	p.base = server.URL + "/corgi"
 	p.client = server.Client()
@@ -220,6 +302,12 @@ func (p *gatewayProxy) setDown(down bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.down = down
+	if down {
+		for _, conn := range p.upgraded {
+			_ = conn.Close()
+		}
+		p.upgraded = nil
+	}
 }
 
 // A zero status counts incoming requests, including dropped connections.
@@ -229,36 +317,56 @@ func (p *gatewayProxy) count(path string, status int) int {
 	return p.seen[exchange{path, status}]
 }
 
-type project struct {
-	id, pool  string
-	consumers map[string]api
+func (p *gatewayProxy) modelReservation(path string) modelReservationRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.reserves[path]
 }
 
-func (h harness) setUpProject(t *testing.T, id, pool string, workspaces, tools []string) project {
+type project struct {
+	id, workspace, pool string
+	consumer            api
+}
+
+func projectPath(ws, id string) string {
+	return "/v1/admin/workspaces/" + ws + "/projects/" + id
+}
+
+func (h harness) createWorkspace(t *testing.T, ws string) {
 	t.Helper()
-	policy := object{
-		"workspace_ids": workspaces, "capabilities": []string{capability}, "resource_pools": []string{pool},
-		"model_ids": []string{modelID}, "max_concurrency": 1, "model_request_budget": 20,
-	}
+	h.admin.want(t, 201, "POST", "/v1/admin/workspaces", object{"id": ws, "name": ws})
+}
+
+func fixturePolicy(pool string, models, tools []string) object {
+	policy := object{"capabilities": []string{capability}, "resource_pools": []string{pool},
+		"model_ids": models, "max_concurrency": 1, "model_request_budget": 20}
 	if len(tools) > 0 {
 		policy["tools"] = tools
 	}
-	path := "/v1/admin/projects/" + id
-	h.admin.want(t, 201, "POST", "/v1/admin/projects", object{"id": id, "name": id, "limits": policy, "policy": policy})
-	consumers := make(map[string]api, len(workspaces))
-	for _, ws := range workspaces {
-		h.admin.want(t, 200, "PUT", path+"/workspaces/"+ws, object{"name": ws, "enabled": true})
-		consumers[ws] = h.projectKey(t, id, ws)
-	}
-	return project{id, pool, consumers}
+	return policy
 }
 
-const companyAgentsPath = "/v1/admin/company-agents"
+func (h harness) createProject(t *testing.T, ws, id, pool string, models, tools []string) project {
+	t.Helper()
+	policy := fixturePolicy(pool, models, tools)
+	h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+ws+"/projects", object{
+		"id": id, "name": id, "limits": policy, "policy": policy,
+	})
+	return project{id: id, workspace: ws, pool: pool}
+}
 
-func (h harness) createAgent(t *testing.T, id, route, model string, tools []string, pricing object) {
+const (
+	gatewayProviderID = "fixture-gateway"
+	companyAgentsPath = "/v1/admin/company-agents"
+	providersPath     = "/v1/admin/providers"
+	directProviderID  = "fixture-direct"
+	externalModelID   = "fixture-external-model"
+)
+
+func (h harness) createAgent(t *testing.T, id, route, provider, model string, tools []string, pricing object) {
 	t.Helper()
 	requests := 0
-	if model != "" {
+	if route != "external" {
 		requests = 1
 	}
 	if pricing == nil {
@@ -266,51 +374,156 @@ func (h harness) createAgent(t *testing.T, id, route, model string, tools []stri
 	}
 	h.admin.want(t, 201, "POST", companyAgentsPath, object{
 		"id": id, "name": id, "enabled": true, "capability": capability,
-		"model_id": model, "model_route": route, "model_requests": requests,
+		"provider_id": provider, "model_id": model, "model_route": route, "model_requests": requests,
 		"tools": append([]string{}, tools...), "harness": "", "skills": []string{}, "pricing": pricing,
 	})
 }
 
-func (h harness) assignAgent(t *testing.T, p project, ws, id string) {
+func (h harness) assignAgent(t *testing.T, p project, id string) {
 	t.Helper()
-	path := "/v1/admin/projects/" + p.id + "/workspaces/" + ws + "/agents/" + id
-	h.admin.want(t, 200, "PUT", path, object{"allow_project_customization": false})
+	h.admin.want(t, 200, "PUT", projectPath(p.workspace, p.id)+"/agents/"+id, object{"allow_project_customization": false})
 }
 
-func (h harness) configureDirectModel(t *testing.T, projectID string) {
+func (h harness) publish(t *testing.T, p project, ids ...string) int64 {
 	t.Helper()
-	h.admin.want(t, 200, "PUT", "/v1/admin/projects/"+projectID+"/models/"+modelID, object{
-		"name": modelID, "enabled": true, "routes": []string{"node_direct"},
+	base := projectPath(p.workspace, p.id) + "/publication"
+	current, err := h.admin.request(context.Background(), "GET", base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var revision int64
+	switch current.status {
+	case 200:
+		revision = readJSON[struct{ Revision int64 }](t, current).Revision
+	case 404:
+	default:
+		t.Fatalf("read publication: HTTP %d", current.status)
+	}
+	pins := make(object, len(ids))
+	for _, id := range ids {
+		assignment := readJSON[struct {
+			Revision int64
+			Agent    struct{ Revision int64 }
+		}](t, h.admin.want(t, 200, "GET", projectPath(p.workspace, p.id)+"/agents/"+id, nil))
+		pins[id] = object{"company_revision": assignment.Agent.Revision, "assignment_revision": assignment.Revision}
+	}
+	type draft struct {
+		ID      string `json:"draft_id"`
+		Version int64  `json:"draft_version"`
+	}
+	created := readJSON[draft](t, h.admin.want(t, 201, "POST", base+"/drafts", object{
+		"base_revision": revision, "change_reason_code": "integration_fixture",
+		"settings": object{"direct_agent_ids": ids, "groups": object{}, "agents": pins},
+	}))
+	path := base + "/drafts/" + created.ID
+	input := object{"expected_draft_version": created.Version}
+	h.admin.want(t, 200, "POST", path+"/preflight", input)
+	reviewer := h.admin
+	reviewer.actor = "fixture-reviewer"
+	reviewer.want(t, 200, "POST", path+"/approve", input)
+	published := readJSON[struct{ Revision int64 }](t, h.admin.want(t, 200, "POST", path+"/publish", input)).Revision
+	expect(t, "published revision", published, revision+1)
+	return published
+}
+
+func (h harness) grantProvider(t *testing.T, ws, provider string) {
+	t.Helper()
+	h.admin.want(t, 200, "PUT", "/v1/admin/workspaces/"+ws+"/provider-grants/"+provider, object{"enabled": true})
+}
+
+func (h harness) configureGatewayModel(t *testing.T, workspaces ...string) {
+	h.registerGatewayProvider(t, nil, workspaces...)
+}
+
+func (h harness) registerGatewayProvider(t *testing.T, complete http.HandlerFunc, workspaces ...string) {
+	t.Helper()
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/v1/models" {
+			writeJSON(w, object{"data": []object{{"id": modelID}}})
+			return
+		}
+		if complete != nil && r.Method == "POST" && r.URL.Path == completionPath {
+			complete(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(provider.Close)
+	path := providersPath + "/" + gatewayProviderID
+	h.admin.want(t, 200, "PUT", path, object{
+		"kind": "openai_compatible", "name": gatewayProviderID, "enabled": true,
+		"expected_version": 0, "endpoint": provider.URL + "/v1", "credential": providerToken,
 	})
+	h.admin.want(t, 200, "POST", path+"/sync", object{})
+	for _, ws := range workspaces {
+		h.grantProvider(t, ws, gatewayProviderID)
+	}
 }
 
-func (h harness) projectKey(t *testing.T, id, ws string) api {
+func (h harness) configureDirectModel(t *testing.T, workspaces ...string) {
+	t.Helper()
+	path := providersPath + "/" + directProviderID
+	h.admin.want(t, 200, "PUT", path, object{
+		"kind": "openai_compatible", "name": directProviderID, "enabled": true,
+		"expected_version": 0, "endpoint": "https://example.invalid/v1",
+	})
+	h.admin.want(t, 200, "PUT", path+"/models/"+modelID, object{"enabled": true, "routes": []string{"node_direct"}})
+	for _, ws := range workspaces {
+		h.grantProvider(t, ws, directProviderID)
+	}
+}
+
+func (h harness) externalProvider(t *testing.T, ws, provider string, models ...string) {
+	t.Helper()
+	path := providersPath + "/" + provider
+	h.admin.want(t, 200, "PUT", path, object{
+		"kind": "mcp_manager", "name": provider, "connection_mode": "outbound", "enabled": true, "expected_version": 0,
+	})
+	caller := h.admin
+	caller.actor = ""
+	caller.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", path+"/credentials", nil)).Token
+	caller.want(t, 200, "POST", "/v1/model-providers/"+provider+"/sessions", object{
+		"protocol_version": 1, "client_name": "integration", "client_version": "1",
+		"transport_fallbacks": 0, "manager_id": provider, "revision": 1, "models": models,
+		"max_workers": 1, "busy_workers": 0,
+	})
+	h.grantProvider(t, ws, provider)
+}
+
+func (h harness) projectKey(t *testing.T, p project) api {
 	t.Helper()
 	consumer := h.admin
-	consumer.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/projects/"+id+"/keys", object{
-		"name": "n6-fixture", "workspace_ids": []string{ws},
-	})).Token
+	consumer.actor = ""
+	consumer.token = readJSON[consumerEventKey](t, h.admin.want(t, 201, "POST",
+		projectPath(p.workspace, p.id)+"/keys", governanceKeyBody("integration-fixture"))).Token
 	if consumer.token == "" {
-		t.Fatal("Gateway gave no project key")
+		t.Fatal("Gateway gave no Project Key")
 	}
 	consumer.user = owner
 	return consumer
 }
 
-func (h harness) issueNode(t *testing.T, id, pool, mode, route string, projects, workspaces []string) string {
+func (h harness) issueNode(t *testing.T, id, pool, mode, route string, projects ...project) string {
 	t.Helper()
+	scopes := make([]gateway.NodeProject, 0, len(projects))
+	for _, p := range projects {
+		scopes = append(scopes, gateway.NodeProject{WorkspaceID: p.workspace, ProjectID: p.id})
+	}
 	in := object{
 		"id": id, "name": id, "kind": "worker", "mode": mode, "model_route": route, "capacity": 1,
-		"pool_id": pool, "project_ids": projects,
-	}
-	if len(workspaces) > 0 {
-		in["workspace_ids"] = workspaces
+		"pool_id": pool, "projects": scopes,
 	}
 	token := readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/nodes", in)).Token
 	if token == "" {
 		t.Fatal("Gateway gave no node token")
 	}
 	return token
+}
+
+func wantError(t *testing.T, caller api, status int, code, method, path string, input any) {
+	t.Helper()
+	out := readJSON[struct{ Error struct{ Code string } }](t, caller.want(t, status, method, path, input))
+	expect(t, method+" "+path+" error code", out.Error.Code, code)
 }
 
 type task struct {
@@ -329,15 +542,30 @@ type task struct {
 	} `json:"attempt"`
 }
 
-func taskRequest(key, ws, agentID string) object {
+func taskRequest(key, agentID string) object {
 	return object{
-		"workspace_id": ws, "agent_id": agentID, "input": object{"note_id": "welcome", "case": key}, "idempotency_key": key,
+		"target": object{"type": "agent", "id": agentID}, "input": object{"note_id": "welcome", "case": key}, "idempotency_key": key,
 	}
 }
 
-func (p project) submit(t *testing.T, key, ws, agentID string) string {
+func (p project) requireAgentTarget(t *testing.T, revision int64, agentID string) {
 	t.Helper()
-	id := readJSON[task](t, p.consumers[ws].want(t, 202, "POST", "/v1/tasks", taskRequest(key, ws, agentID))).ID
+	catalog := readJSON[struct {
+		Revision int64 `json:"publication_revision"`
+		Targets  []gateway.WorkbenchTaskTarget
+	}](t, p.consumer.want(t, 200, "GET", "/v1/targets", nil))
+	expect(t, "visible publication revision", catalog.Revision, revision)
+	for _, target := range catalog.Targets {
+		if target.Type == "agent" && target.ID == agentID {
+			return
+		}
+	}
+	t.Fatalf("publication revision %d does not list Agent %s", revision, agentID)
+}
+
+func (p project) submit(t *testing.T, key, agentID string) string {
+	t.Helper()
+	id := readJSON[task](t, p.consumer.want(t, 202, "POST", "/v1/tasks", taskRequest(key, agentID))).ID
 	if id == "" {
 		t.Fatal("Gateway gave no task ID")
 	}
@@ -346,12 +574,7 @@ func (p project) submit(t *testing.T, key, ws, agentID string) string {
 
 func (p project) task(t *testing.T, id string) task {
 	t.Helper()
-	return p.taskIn(t, workspace, id)
-}
-
-func (p project) taskIn(t *testing.T, ws, id string) task {
-	t.Helper()
-	return readJSON[task](t, p.consumers[ws].want(t, 200, "GET", "/v1/tasks/"+id, nil))
+	return readJSON[struct{ Task task }](t, p.consumer.want(t, 200, "GET", "/v1/tasks/"+id, nil)).Task
 }
 
 func (p project) waitForTask(t *testing.T, id, status string) task {
@@ -374,17 +597,22 @@ type auditEvent struct {
 	Route     string `json:"model_route"`
 }
 
-func (h harness) audit(t *testing.T, projectID string) []auditEvent {
+func (h harness) audit(t *testing.T, workspaceID, projectID string) []auditEvent {
 	t.Helper()
-	page := readJSON[struct{ Events []auditEvent }](t, h.admin.want(t, 200, "GET", "/v1/admin/audit?limit=200&project_id="+projectID, nil))
+	page := readJSON[struct{ Events []auditEvent }](t, h.admin.want(t, 200, "GET", "/v1/admin/audit?limit=200&workspace_id="+workspaceID+"&project_id="+projectID, nil))
 	return page.Events
 }
 
-func (h harness) nodeConfig(nodeID, route string, projects object) object {
+func (h harness) nodeConfig(nodeID, route string, projects ...object) object {
 	return object{
 		"gateway_url": h.proxy.base, "node_id": nodeID, "kind": "worker", "model_route": route,
 		"capacity": 1, "capabilities": []string{capability}, "projects": projects,
 	}
+}
+
+func (p project) nodeProject(settings object) object {
+	settings["workspace_id"], settings["project_id"] = p.workspace, p.id
+	return settings
 }
 
 func command(t *testing.T, binary, token string, config object, env ...string) *exec.Cmd {

@@ -1,13 +1,13 @@
 import { AdminError, agentConfigJSON, json, readAgentConfig } from '../api';
-import type { AdminRequest } from '../api';
+import type { AdminRequest, AdminScope } from '../api';
 import type { Governance, ReleaseConfig, ReleaseDraft, ReleaseDrafts, ReleasePreflight, ReleaseReview, ReleaseRevision, ReleaseTarget, ReleaseVersions } from './model';
 
 function releasePath(target: ReleaseTarget) {
   const agent = encodeURIComponent(target.agent_id);
-  if (!target.project_id) return `/company-agents/${agent}`;
+  if (!target.project_id || !target.workspace_id) return `/company-agents/${agent}`;
   const project = encodeURIComponent(target.project_id);
-  const workspace = encodeURIComponent(target.workspace_id ?? '');
-  return `/projects/${project}/workspaces/${workspace}/agents/${agent}`;
+  const workspace = encodeURIComponent(target.workspace_id);
+  return `/workspaces/${workspace}/projects/${project}/agents/${agent}`;
 }
 
 const expected = (draft: Pick<ReleaseDraft, 'draft_version'>) => ({ expected_draft_version: draft.draft_version });
@@ -63,13 +63,14 @@ export function releaseGovernance<Settings = ReleaseConfig>(
   };
 }
 
-export async function releaseEnabled(request: AdminRequest, project: string | undefined, signal: AbortSignal) {
-  const path = project ? `/projects/${encodeURIComponent(project)}/release-governance` : '/release-governance';
+export async function releaseEnabled(request: AdminRequest, scope: AdminScope | undefined, signal: AbortSignal) {
+  const path = scope?.workspace_id && scope?.project_id
+    ? `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}/release-governance`
+    : '/release-governance';
   try {
     return (await request<{ enabled: boolean }>(path, { signal })).enabled;
   } catch (error) {
-    // E1 Gateways lack this route. The catalog and assignments still recheck their own grants.
-    if (error instanceof AdminError && error.status === 404) return false;
+    if (error instanceof AdminError && [403, 404, 501].includes(error.status)) return false;
     throw error;
   }
 }

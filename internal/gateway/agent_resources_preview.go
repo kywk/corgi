@@ -16,19 +16,10 @@ type agentResourceOption struct {
 	Status string             `json:"status"`
 }
 
-type agentResourceRequirements struct {
-	ManifestVersion int                                 `json:"manifest_version"`
-	ContentFormats  []string                            `json:"content_formats"`
-	MinTextBytes    int                                 `json:"min_resolved_text_bytes"`
-	Packages        []agentresources.PackageRequirement `json:"packages"`
-}
-
 type agentResourcePreview struct {
 	PlatformOptions        map[string][]agentResourceOption `json:"platform_options"`
 	PlatformSkillSelection string                           `json:"platform_skill_selection"`
 	Blockers               []AgentResourceProblem           `json:"blockers"`
-	Resolution             *agentresources.Manifest         `json:"resolution,omitempty"`
-	Requirements           *agentResourceRequirements       `json:"requirements,omitempty"`
 	PolicyResolution       *agentresources.PolicySnapshot   `json:"policy_resolution,omitempty"`
 	blockerRevision        int64
 }
@@ -85,11 +76,11 @@ func (op *operation) agentResourceOptions(catalog agentresources.Catalog, policy
 			if !policy.visibleOption(ref) {
 				continue
 			}
-			v, err := op.lookupAgentResourceVersion("", AgentResourceReference(ref), false, false)
+			v, err := op.lookupAgentResourceVersion(Scope{}, AgentResourceReference(ref), false)
 			if err != nil {
 				return nil, err
 			}
-			if policy.managed() && (v.Archive != nil || v.Revocation != nil) {
+			if v.Archive != nil || v.Revocation != nil {
 				continue
 			}
 			status := v.Status
@@ -101,21 +92,6 @@ func (op *operation) agentResourceOptions(catalog agentresources.Catalog, policy
 		options[group.key] = values
 	}
 	return options, nil
-}
-
-func resourceRequirements(m *agentresources.Manifest) *agentResourceRequirements {
-	out := &agentResourceRequirements{
-		ManifestVersion: agentresources.Version, ContentFormats: []string{agentresources.TextFormat},
-		MinTextBytes: m.ResolvedTextSizeBytes, Packages: []agentresources.PackageRequirement{},
-	}
-	for _, entry := range m.Entries {
-		if entry.Package != nil && entry.Ref != nil {
-			out.Packages = append(out.Packages, agentresources.PackageRequirement{
-				Ref: *entry.Ref, HostType: entry.Package.HostType, PackageSHA256: entry.Package.SHA256,
-			})
-		}
-	}
-	return out
 }
 
 func previewResourceProblem(err error, field string) (AgentResourceProblem, bool) {
@@ -131,7 +107,7 @@ func previewResourceProblem(err error, field string) (AgentResourceProblem, bool
 }
 
 func previewAgentResources(op *operation) (reply, error) {
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -163,14 +139,16 @@ func previewAgentResources(op *operation) (reply, error) {
 		next, previous = active, &active
 	} else if !errors.Is(err, errNotFound) {
 		return reply{}, err
+	} else if *input.AssignmentRevision > 0 {
+		return reply{}, errNotFound
 	}
 	if next.Revision != *input.AssignmentRevision {
 		return reply{}, errVersion
 	}
 
-	permissions := op.authorize(target.Scope, RolePlatformAdmin) == nil
+	permissions := op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil
 	if input.Catalog != nil {
-		if err := op.authorize(Scope{}, RolePlatformAdmin); err != nil {
+		if err := op.authorize(workbenchPlatformPolicyWrite, Scope{}); err != nil {
 			return reply{}, err
 		}
 		candidate, err := decodeReleaseSettings(ReleaseTarget{AgentID: target.AgentID}, input.Catalog)
@@ -211,11 +189,11 @@ func previewAgentResources(op *operation) (reply, error) {
 	if assignmentResourceSettings(&next).PlatformSkillRefs != nil {
 		out.PlatformSkillSelection = "explicit"
 	}
-	p, err := op.project(target.ProjectID)
+	p, err := op.project(target.WorkspaceID, target.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(target.Scope, next.Agent)
 	if err != nil {
 		return reply{}, err
 	}
@@ -240,7 +218,7 @@ func previewAgentResources(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	if input.Assignment != nil || policy.managed() && input.Catalog != nil {
+	if input.Assignment != nil || input.Catalog != nil {
 		if err := op.validateAssignmentResourceSettings(previous, &next, policy); err != nil {
 			if out.addProblem(err, "/assignment") {
 				return respond(http.StatusOK, out), nil
@@ -248,34 +226,14 @@ func previewAgentResources(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	resolved, err := op.resolveResourceConfiguration(p, next, policy, nil, true)
+	resolved, err := op.resolveResourceConfiguration(p, next, policy, nil)
 	if err != nil {
 		if out.addProblem(err, "/resolution") {
 			return respond(http.StatusOK, out), nil
 		}
 		return reply{}, err
 	}
-	if resolved.policy != nil {
-		versioned := op.request.Header.Get(agentresources.PolicyProtocolHeader) == "2"
-		if !versioned && resolved.policy.RequiresV2() {
-			out.Blockers = append(out.Blockers, AgentResourceProblem{Code: errPolicy.Code, Field: "/resolution"})
-			return respond(http.StatusOK, out), nil
-		}
-		if versioned {
-			out.PolicyResolution = resolved.policy
-		}
-		if resolved.policy.RequiresV2() {
-			return respond(http.StatusOK, out), nil
-		}
-	}
-	if m := resolved.manifest; m != nil {
-		out.Requirements = resourceRequirements(m)
-		if !permissions && !next.AllowProjectCustomization {
-			metadata := m.Metadata()
-			m = &metadata
-		}
-		out.Resolution = m
-	}
+	out.PolicyResolution = resolved.policy
 	return respond(http.StatusOK, out), nil
 }
 

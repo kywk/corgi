@@ -1,7 +1,7 @@
 {
   "contract": "node-sessions-v1",
   "provider_config": {
-    "route": "PUT /v1/admin/workbench/providers/boreal",
+    "route": "PUT /v1/admin/providers/boreal",
     "request": {
       "kind": "mcp_manager",
       "name": "Boreal",
@@ -50,7 +50,7 @@
   },
   "credentials": {
     "issue": {
-      "route": "POST /v1/admin/workbench/providers/boreal/credentials",
+      "route": "POST /v1/admin/providers/boreal/credentials",
       "request": {
         "credential_type": "bearer"
       },
@@ -64,7 +64,7 @@
       }
     },
     "rotate": {
-      "route": "POST /v1/admin/workbench/providers/boreal/credentials/cred-1/rotate",
+      "route": "POST /v1/admin/providers/boreal/credentials/cred-1/rotate",
       "request": {
         "overlap_seconds": 3600
       },
@@ -79,7 +79,7 @@
       }
     },
     "revoke": {
-      "route": "DELETE /v1/admin/workbench/providers/boreal/credentials/cred-1",
+      "route": "DELETE /v1/admin/providers/boreal/credentials/cred-1",
       "status": 204,
       "active_session": {
         "websocket_close_code": 4001,

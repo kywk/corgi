@@ -1,0 +1,53 @@
+# 單軌重建交接
+
+## 現況（2026-12-10）
+
+- 單軌重建已完成並合併回 `develop`，整合分支與 ticket 分支都已刪除，沒有 push。
+- 平台只剩 Workspace ⊃ Project 一種範圍模型。legacy 模式、舊版基線、升級重播、退回演練與轉移工具都已刪除。
+- Schema 只有 `db/migrations/V1__baseline.sql`，由 Flyway 管理。**合併回 `develop` 後 V1 凍結**，之後的 schema 變更只新增 `V2__…` 起的版本檔（見 `AGENTS.md`）。
+- 已完成的 ticket：01–16、03b、06b、10b、10c，狀態以各 ticket 檔案為準。
+
+## 驗證結果
+
+| 項目 | 結果 |
+| --- | --- |
+| 空資料庫 `scripts/flyway.sh migrate`／`validate` | 通過，只套用 V1 |
+| `go test -race -count=1 -p 1 ./...` | 13 套件全部通過 |
+| `TestOpenAPIV1MatchesRoutes` 嚴格比對 | 通過 |
+| 管理台 build、30 項單元測試 | 通過 |
+| `integration/run.sh all` | 端到端與消費端治理案例通過，瀏覽器子案例略過 |
+| 殘留檢查 | 只剩允許命中 |
+
+失敗數變化：W1 174 → W3 114 → W4 3 → W5–W7 0。ST-A1～ST-A10 的逐項結果見[驗收紀錄](../requirements/single-track/acceptance.md)。
+
+## 尚待環境驗證
+
+- **ST-A8 管理台瀏覽器**：`ui/scripts/smoke.py`、390px 與鍵盤檢查需要 Playwright 與 Chromium。13 第二階段已在具瀏覽器的環境通過，之後 Key 頁移除 `metadata_complete`（`382caa1`），這部分尚未以瀏覽器重驗。
+- integration、Gateway、Rudy 的瀏覽器子案例。
+- Compose 啟動獨立服務的全流程、網路故障注入、長時間負載。
+- 企業身分登入、正式節點、事件接收服務、真實模型與外部 Worker 的部署環境流程。
+
+## 已知限制與後續票
+
+| 項目 | 說明 |
+| --- | --- |
+| 外部同名模型席位 | 外部 Worker Pool 只宣告模型名稱。同一 Project 有兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位。使用者裁決記為已知限制，後續開票讓宣告帶 `provider_id`（新增 schema 走 V2+）。 |
+| 直連未送出自動回報 | 內建直連 runtime 在直連路徑全數確定未送出時，不會自動回報 `dispatch_outcome: "not_sent"`，Group 換 Agent 需要執行端回報。 |
+| `TestManagerPools` 偶發失敗 | T16 測試 worker 兩次觀察到第二次領件回空池（`integration/manager_pools_test.go:63`）。PM 在含與不含 `-race`、單獨與整包的情況下重跑 6 次皆通過，無法重現，待追蹤。 |
+| GA12、GA13 測試時間 | 以 SQL 調整 API 核發 Key 的建立時間；Gateway 不提供跨元件時間注入入口。 |
+
+## 派工慣例（本輪實測）
+
+- **工具分派**：開發用 Codex `gpt-6.2-sol`（本輪 xhigh），測試用 OpenCode `opencode-go/muse-spark-1.3-contributor#xhigh`，備援用 Claude Sonnet 5.5、`agy -p` Gemini 4 Hydrogen。啟動指令見[開工說明](../requirements/single-track/kickoff.md)。開工前先確認使用者指定的工具與額度。
+- **開發與測試分開**：開發 worker 只做必要驗證；完整驗收交給測試 worker，失敗時只記錄不修正，再由 PM 判定退回對象。
+- **純測試不必派 agent**：每波結束由 PM 直接跑 `go test -count=1 -p 1 ./...`。
+- **合併後通知**：ticket 合併後，通知仍在進行的 worker 執行 `git merge feature/single-track`。並行時指定一人負責共用測試 fixture。
+- **`pm-report.md`**：根目錄有一個已追蹤的同名檔。worker 整份覆寫、不提交，PM 讀完後還原。
+- **等待 worker**：`hc wait` 一次只能等一個終端，而且可能在 worker 仍在工作時返回；改用輪詢 `hc get` 的狀態。
+- **互動式工具**：資料夾信任確認不代為按下。Claude worker 不加 `--add-dir`，並以 Edit／Write 修改檔案（macOS 的 `sed -i` 會失敗）。
+
+## 環境
+
+- 隔離測試資料庫在 OrbStack 容器 `corgi-st-testdb`（`127.0.0.1:55432`，資料庫 `corgi_test`，具 CREATEDB 權限）。測試範本資料庫 `corgi_tpl_<hash>` 會留在容器裡，可手動刪除。
+- `local/` 的本地環境資料庫需要清空再以 Flyway 重建；實機操作前依 `local/AGENTS.md` 確認。
+- 不暫停 Dropbox 同步。

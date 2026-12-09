@@ -5,7 +5,7 @@ from playwright.sync_api import expect, sync_playwright
 
 
 base, target_id = sys.argv[1:]
-api = f"{base}v1/admin/workbench/rudy/chat"
+api = f"{base}v1/admin/rudy/chat"
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(

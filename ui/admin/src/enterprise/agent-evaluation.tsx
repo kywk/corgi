@@ -4,28 +4,30 @@ import { DetailHeader } from '../workbench-shell';
 import { AdminError } from '../api';
 import { AdminForm, DateTime, Panel, ReadFeedback, TextAreaField, TextField, useAdminAction, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref } from '../routes';
+import type { AdminSession } from '../api';
 import type { EvaluationAPI, EvaluationCase, EvaluationQuote, EvaluationScope, EvaluationSuite, ScopedEvaluationAPI } from './evaluation-api';
 import { EvaluationHistory, EvaluationCosts, evaluationVersionLabel } from './evaluation-results';
-import type { Governance, ReleaseTarget, ScopedSession } from './model';
-import { hasSessionGrant, platformRoles } from './model';
+import type { Governance, ReleaseTarget } from './model';
+import type { PublicationSettings } from '../workbench-api';
+import { workbenchAction } from '../workbench-auth';
 import './agent-evaluation.css';
 
-const canRead = (session: ScopedSession) => session.actor?.kind === 'human' &&
-  hasSessionGrant(session, platformRoles, {}, 'agent.evaluation.read');
+const canRead = (session: AdminSession) => session.actor.kind === 'human' &&
+  workbenchAction(session, 'platform.policy.write');
 
 const scopeKey = (scope: EvaluationScope) => `${scope.project_id}/${scope.workspace_id}`;
 const scopeLabel = (scope: EvaluationScope) => `${scope.project_name} / ${scope.workspace_name}（${scopeKey(scope)}）`;
 const denied = (failure: unknown) => failure instanceof AdminError && [401, 403, 404].includes(failure.status);
 const matchLabel = { contains: '包含指定文字', equals: '完全符合指定文字' } as const;
 
-export function CompanyEvaluationEntry({ agent, session }: { agent: string; session: ScopedSession }) {
+export function CompanyEvaluationEntry({ agent, session }: { agent: string; session: AdminSession }) {
   return canRead(session)
     ? <div><a className="button secondary" href={adminHref('company-agents', { id: agent, detail: 'evaluation' })}>開啟版本試跑</a></div>
     : <p className="ag-hint">試跑結果需由具名且有試跑讀取權限的平台管理者檢視。</p>;
 }
 
 export function CompanyEvaluation({ agent, api, governance, session }: {
-  agent: string; api?: EvaluationAPI; governance: Governance; session: ScopedSession;
+  agent: string; api?: EvaluationAPI; governance: Governance<PublicationSettings>; session: AdminSession;
 }) {
   return <div className="evaluation-page ag-stack">
     <DetailHeader title="Agent 版本試跑" id={agent} idLabel="Agent ID"
@@ -38,7 +40,7 @@ export function CompanyEvaluation({ agent, api, governance, session }: {
   </div>;
 }
 
-function AvailableEvaluation({ agent, api, governance }: { agent: string; api: EvaluationAPI; governance: Governance }) {
+function AvailableEvaluation({ agent, api, governance }: { agent: string; api: EvaluationAPI; governance: Governance<PublicationSettings> }) {
   const load = useCallback((signal: AbortSignal) => api.options(agent, signal), [agent, api]);
   const options = useAdminRead(load);
   const [selection, setSelection] = useState('');
@@ -63,10 +65,10 @@ function AvailableEvaluation({ agent, api, governance }: { agent: string; api: E
 }
 
 function CompanyScopedEvaluation({ agent, client, governance, scope, onScopeChanged }: {
-  agent: string; client: EvaluationAPI; governance: Governance; scope: EvaluationScope; onScopeChanged: () => void;
+  agent: string; client: EvaluationAPI; governance: Governance<PublicationSettings>; scope: EvaluationScope; onScopeChanged: () => void;
 }) {
   const [api] = useState(() => client.forScope(agent, scope));
-  const [target] = useState(() => ({ agent_id: agent }));
+  const [target] = useState(() => ({ workspace_id: scope.workspace_id, project_id: scope.project_id, agent_id: '' }));
   return <ScopedEvaluation api={api} governance={governance} target={target} scope={scope} onScopeChanged={onScopeChanged} />;
 }
 
@@ -199,10 +201,11 @@ function EvaluationLaunch<Settings>({ target, api, governance, suite, scope, onR
     {quote ? <div className="evaluation-quote ag-stack">
       <h5 ref={quoteHeading} tabIndex={-1}>確認試跑規格與費用</h5>
       <dl className="enterprise-values evaluation-values">
+        <div><dt>發布目標</dt><dd>{quote.workbench_target.type === 'group' ? 'Group' : 'Agent'} <code>{quote.workbench_target.id}</code></dd></div>
         <div><dt>執行與費用歸屬</dt><dd>{scopeLabel(scope)}</dd></div>
         <div><dt>案例</dt><dd>第 {quote.suite_revision} 版 · {quote.case_count} 個，共 {quote.case_count * 2} 次案例執行</dd></div>
-        <div><dt>基準</dt><dd>{evaluationVersionLabel(quote.baseline)} · {quote.baseline.model_id} 第 {quote.baseline.model_version} 版</dd></div>
-        <div><dt>比較</dt><dd>{evaluationVersionLabel(quote.candidate)} · {quote.candidate.model_id} 第 {quote.candidate.model_version} 版</dd></div>
+        <div><dt>基準</dt><dd>{evaluationVersionLabel(quote.baseline)} · {quote.baseline.provider_id}／{quote.baseline.model_id} 第 {quote.baseline.model_version} 版</dd></div>
+        <div><dt>比較</dt><dd>{evaluationVersionLabel(quote.candidate)} · {quote.candidate.provider_id}／{quote.candidate.model_id} 第 {quote.candidate.model_version} 版</dd></div>
         <div><dt>首輪估計</dt><dd><EvaluationCosts values={quote.estimated_cost} /></dd></div>
         <div><dt>試跑費用上限</dt><dd><EvaluationCosts values={quote.cost_ceiling} ceiling /></dd></div>
       </dl>

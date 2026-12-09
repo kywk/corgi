@@ -1,8 +1,6 @@
 import { json } from './api';
 import type { AdminRequest, AdminScope, AdminSession } from './api';
-import { auditRoles, canList, platformRoles } from './enterprise/model';
-import { anyWorkbenchAction, workbenchAction, workbenchScopesForLegacy } from './workbench-auth';
-import type { WorkbenchScope } from './workbench-auth';
+import { anyWorkbenchAction, workbenchAction } from './workbench-auth';
 
 export const reviewStatuses = { due: '到期', overdue: '逾期', done: '已完成' } as const;
 export type ReviewStatus = keyof typeof reviewStatuses;
@@ -10,6 +8,7 @@ export type ReviewOutcome = 'keep' | 'revoke';
 
 export interface KeyReview {
   id: string;
+  workspace_id?: string;
   project_id: string;
   lineage_id: string;
   due_at: string;
@@ -22,36 +21,36 @@ export interface KeyReview {
 
 export async function readKeyReviews(request: AdminRequest, scope: AdminScope, status: ReviewStatus, signal: AbortSignal) {
   const query = new URLSearchParams({ status });
-  if (scope.project_id) query.set('project_id', scope.project_id);
   if (scope.workspace_id) query.set('workspace_id', scope.workspace_id);
+  if (scope.workspace_id && scope.project_id) query.set('project_id', scope.project_id);
   return (await request<{ reviews: KeyReview[] }>(`/key-reviews?${query}`, { signal })).reviews;
 }
 
-export function attestKeyReview(request: AdminRequest, review: KeyReview, outcome: ReviewOutcome, note: string) {
-  const path = `/projects/${encodeURIComponent(review.project_id)}/key-reviews/${encodeURIComponent(review.id)}/attest`;
+export function attestKeyReview(request: AdminRequest, review: KeyReview & { workspace_id: string }, outcome: ReviewOutcome, note: string) {
+  const path = `/workspaces/${encodeURIComponent(review.workspace_id)}/projects/${encodeURIComponent(review.project_id)}/key-reviews/${encodeURIComponent(review.id)}/attest`;
   return request<KeyReview>(path, json('POST', { outcome, note }));
 }
 
-function canReadWorkbenchReviews(session: AdminSession, scope: WorkbenchScope) {
+function canReadScopeReviews(session: AdminSession, scope: AdminScope) {
   return workbenchAction(session, 'key.review', scope) || workbenchAction(session, 'audit.read', scope);
 }
 
-export function canOpenKeyReviews(session: AdminSession, legacy: AdminScope) {
-  return canList(session.grants ?? [], auditRoles, legacy) || (legacy.project_id
-    ? canReadWorkbenchReviews(session, {}) || workbenchScopesForLegacy(session, legacy).some(scope => canReadWorkbenchReviews(session, scope))
-    : anyWorkbenchAction(session, 'key.review', 'audit.read'));
+export function canOpenKeyReviews(session: AdminSession, scope: AdminScope = {}) {
+  return scope.workspace_id
+    ? canReadScopeReviews(session, scope)
+    : anyWorkbenchAction(session, 'key.review', 'audit.read');
 }
 
-export function keyReviewScopes(session: AdminSession, legacy: AdminScope, canonical: WorkbenchScope) {
-  if (!canonical.workspace_id) return [legacy];
-  const workspace = session.workbench?.workspaces.find(item => item.id === canonical.workspace_id);
-  return (workspace?.legacy_scopes ?? []).filter(mapping =>
-    (!canonical.project_id || canonical.project_id === mapping.project_id) &&
-    (canReadWorkbenchReviews(session, { workspace_id: canonical.workspace_id, project_id: mapping.project_id }) ||
-      canList(session.grants ?? [], auditRoles, mapping.legacy_scope))).map(mapping => mapping.legacy_scope);
+export function keyReviewScopes(session: AdminSession, scope: AdminScope = {}): AdminScope[] {
+  if (scope.workspace_id) {
+    return canReadScopeReviews(session, scope) ? [scope] : [];
+  }
+  const workspaces = session.workspaces
+    .filter(workspace => canReadScopeReviews(session, { workspace_id: workspace.id }))
+    .map(workspace => ({ workspace_id: workspace.id }));
+  return workspaces;
 }
 
 export function canAttestKeyReview(session: AdminSession, scope: AdminScope) {
-  return canList(session.grants ?? [], platformRoles, scope) || workbenchAction(session, 'key.review') ||
-    workbenchScopesForLegacy(session, scope).some(mapped => workbenchAction(session, 'key.review', mapped));
+  return Boolean(scope.workspace_id && workbenchAction(session, 'key.review', scope));
 }

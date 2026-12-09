@@ -10,37 +10,31 @@ import (
 )
 
 type pw06Fixture struct {
-	V1 struct {
-		Steps map[string]struct {
-			Body submitTask `json:"body"`
-		} `json:"steps"`
-	} `json:"v1"`
-	Proposal struct {
-		Publication struct {
-			Revision  int64    `json:"revision"`
-			DirectIDs []string `json:"direct_agent_ids"`
-			Groups    map[string]struct {
-				Strategy string   `json:"strategy"`
-				Agents   []string `json:"agent_ids"`
-			} `json:"groups"`
-		} `json:"publication"`
-		Bindings map[string]struct {
-			Provider string `json:"provider_id"`
-			Model    string `json:"model_id"`
-		} `json:"bindings"`
-		Submissions map[string]struct {
-			Request  WorkbenchTaskSubmission `json:"request"`
-			Attempts []struct {
-				AgentID string `json:"agent_id"`
-				Outcome string `json:"outcome"`
-			} `json:"attempts"`
-		} `json:"submissions"`
-	} `json:"proposal"`
+	Scope    Scope `json:"scope"`
+	Bindings map[string]struct {
+		Provider string `json:"provider_id"`
+		Model    string `json:"model_id"`
+	} `json:"bindings"`
+	Publication struct {
+		Revision  int64    `json:"revision"`
+		DirectIDs []string `json:"direct_agent_ids"`
+		Groups    map[string]struct {
+			Strategy string   `json:"strategy"`
+			Agents   []string `json:"agent_ids"`
+		} `json:"groups"`
+	} `json:"publication"`
+	Submissions map[string]struct {
+		Request  WorkbenchTaskSubmission `json:"request"`
+		Attempts []struct {
+			AgentID string `json:"agent_id"`
+			Outcome string `json:"outcome"`
+		} `json:"attempts"`
+	} `json:"submissions"`
 }
 
 func readPW06Fixture(t *testing.T) pw06Fixture {
 	t.Helper()
-	data, err := os.ReadFile("../../contracts/fixtures/project-workbench/api/dispatch.json")
+	data, err := os.ReadFile("../../contracts/fixtures/single-track/dispatch.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,31 +45,40 @@ func readPW06Fixture(t *testing.T) pw06Fixture {
 	return fixture
 }
 
-func TestPW06TaskIntentMatchesLegacy(t *testing.T) {
+func TestPW06SubmissionHashCanonicalScopeAndTarget(t *testing.T) {
 	f := readPW06Fixture(t)
-	legacy := f.V1.Steps["submit-agent"].Body
-	legacy.Input = json.RawMessage(`{"text":"合成筆記","format":"short"}`)
-	typed := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{"agent", legacy.AgentID},
-		Input: json.RawMessage(`{"format":"short","text":"合成筆記"}`), IdempotencyKey: legacy.IdempotencyKey}
+	first := f.Submissions["direct-not-sent"].Request
+	first.Input = json.RawMessage(`{"text":"合成筆記","format":"short"}`)
+	reordered := WorkbenchTaskSubmission{
+		Target:         WorkbenchTaskTarget{"agent", first.Target.ID},
+		Input:          json.RawMessage(`{"format":"short","text":"合成筆記"}`),
+		IdempotencyKey: first.IdempotencyKey,
+	}
 	var err error
-	legacy.Input, err = canonicalJSON(legacy.Input)
+	first.Input, err = canonicalJSON(first.Input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	typed.Input, err = canonicalJSON(typed.Input)
+	reordered.Input, err = canonicalJSON(reordered.Input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hash := taskSubmissionHash("alice", legacy, nil)
-	if !bytes.Equal(hash, workbenchSubmissionHash("alice", legacy.WorkspaceID, typed)) {
-		t.Fatal("equivalent legacy and typed direct requests have different replay hashes")
+	alice := principal{Identity: Identity{UserID: "alice"}, keyLineageID: "lineage-1"}
+	bob, anotherKey := alice, alice
+	bob.UserID = "bob"
+	anotherKey.keyLineageID = "lineage-2"
+	hash := taskSubmissionHash(f.Scope, alice, first, nil)
+	if !bytes.Equal(hash, taskSubmissionHash(f.Scope, alice, reordered, nil)) {
+		t.Fatal("equivalent canonicalized requests have different replay hashes")
 	}
-	if bytes.Equal(hash, workbenchSubmissionHash("bob", legacy.WorkspaceID, typed)) ||
-		bytes.Equal(hash, workbenchSubmissionHash("alice", "other", typed)) {
-		t.Fatal("the original user and workspace must participate in the intent")
+	if bytes.Equal(hash, taskSubmissionHash(f.Scope, bob, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(f.Scope, anotherKey, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: "ws-records", ProjectID: f.Scope.ProjectID}, alice, reordered, nil)) ||
+		bytes.Equal(hash, taskSubmissionHash(Scope{WorkspaceID: f.Scope.WorkspaceID, ProjectID: "pr-intake"}, alice, reordered, nil)) {
+		t.Fatal("user, Key lineage and full Project scope must participate in the intent")
 	}
-	typed.Target.Type = "group"
-	if bytes.Equal(hash, workbenchSubmissionHash("alice", legacy.WorkspaceID, typed)) {
+	reordered.Target.Type = "group"
+	if bytes.Equal(hash, taskSubmissionHash(f.Scope, alice, reordered, nil)) {
 		t.Fatal("same ID in the group namespace must conflict")
 	}
 }
@@ -91,22 +94,22 @@ func (s pw06CandidateSource) resolve(_ *operation, _ Scope, target WorkbenchTask
 		return WorkbenchAttemptConfiguration{}, s.resolveErr
 	}
 	return WorkbenchAttemptConfiguration{Target: WorkbenchTarget(target),
-		Snapshot: CompanyAgentSnapshot{AgentID: member, ModelID: member, ModelRequests: 1, ModelRoute: routeGateway}}, nil
+		Snapshot: CompanyAgentSnapshot{AgentID: member, ProviderID: member, ModelID: "fixture", ModelRequests: 1, ModelRoute: routeGateway}}, nil
 }
 
-func (s pw06CandidateSource) binding(_ *operation, _ Scope, _, model string) (workbenchDispatchModel, error) {
-	if s.revoked == model {
+func (s pw06CandidateSource) binding(_ *operation, _ Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
+	if s.revoked == snapshot.ProviderID {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return workbenchDispatchModel{ProviderID: model, ModelID: "fixture", Version: 1}, nil
+	return workbenchDispatchModel{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID, Version: 1}, nil
 }
 
 func TestPW06SelectAuthorizedCandidate(t *testing.T) {
 	f := readPW06Fixture(t)
-	direct := f.Proposal.Submissions["direct-not-sent"].Request.Target
-	group := f.Proposal.Submissions["group-after-revocation"].Request.Target
-	order := f.Proposal.Publication.Groups[group.ID].Agents
-	scope := Scope{ProjectID: "project", WorkspaceID: "team"}
+	direct := f.Submissions["direct-not-sent"].Request.Target
+	group := f.Submissions["group-after-revocation"].Request.Target
+	order := f.Publication.Groups[group.ID].Agents
+	scope := f.Scope
 	for _, tc := range []struct {
 		name       string
 		resolveErr error
@@ -118,12 +121,12 @@ func TestPW06SelectAuthorizedCandidate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			op := operation{ctx: context.Background(), gateway: &Gateway{workbenchDispatch: pw06CandidateSource{revoked: direct.ID, resolveErr: tc.resolveErr}}}
-			chosen, skipped, err := op.selectWorkbenchCandidate(scope, "legacy", group, 0, time.Time{}, order, 0)
+			chosen, skipped, err := op.selectWorkbenchCandidate(scope, group, 0, time.Time{}, order, 0)
 			if err != nil || chosen.Snapshot.AgentID != order[1] || chosen.index != 1 || len(skipped) != 1 ||
 				skipped[0] != (workbenchSkippedAgent{order[0], tc.wantCode}) {
 				t.Fatalf("chosen %+v, skipped %+v, error %v", chosen, skipped, err)
 			}
-			if _, _, err := op.selectWorkbenchCandidate(scope, "legacy", direct, 0, time.Time{}, []string{direct.ID}, 0); err == nil || err.Error() != tc.wantCode {
+			if _, _, err := op.selectWorkbenchCandidate(scope, direct, 0, time.Time{}, []string{direct.ID}, 0); err == nil || err.Error() != tc.wantCode {
 				t.Fatalf("direct target got error %v, want %s", err, tc.wantCode)
 			}
 		})

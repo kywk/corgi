@@ -41,6 +41,7 @@ type releaseWorkspaceCheck struct {
 
 type releaseAvailability struct {
 	ReasonCode   string        `json:"reason_code"`
+	ProviderID   string        `json:"provider_id,omitempty"`
 	ModelID      string        `json:"model_id,omitempty"`
 	ModelRoute   string        `json:"model_route,omitempty"`
 	ModelVersion int64         `json:"model_version,omitempty"`
@@ -55,7 +56,7 @@ func (p *ReleasePreflight) projectHistory(full, lifecycle bool, scope Scope, lin
 				return !lifecycle
 			}
 			switch change.Field {
-			case "enabled", "capability", "model_id", "model_route", "model_requests", "tools", "skills",
+			case "enabled", "capability", "provider_id", "model_id", "model_route", "model_requests", "tools", "skills",
 				"pricing.kind", "pricing.amount_minor", "pricing.currency", "allow_project_customization", "customization.skills":
 				return false
 			default:
@@ -70,6 +71,7 @@ func (p *ReleasePreflight) projectHistory(full, lifecycle bool, scope Scope, lin
 }
 
 type releaseAssignmentSettings struct {
+	ProviderModelRef
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
 	Customization             AgentCustomization         `json:"customization"`
 	ResourceDelegation        *agentresources.Delegation `json:"agent_resource_delegation,omitempty"`
@@ -105,21 +107,12 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 			Enabled   *bool           `json:"enabled"`
 			Lifecycle json.RawMessage `json:"lifecycle"`
 			Resources json.RawMessage `json:"agent_resources"`
-
-			ExternalModels json.RawMessage `json:"external_models"`
 		}
 		if decoder.Decode(&body) != nil || body.Enabled == nil {
 			return settings, invalid("Invalid company agent settings or missing enabled")
 		}
 		a := CompanyAgent{ID: target.AgentID, companyAgentConfig: body.companyAgentConfig}
 		a.Enabled = *body.Enabled
-		var externalModels []string
-		if inherited.agent != nil {
-			externalModels = inherited.agent.ExternalModels
-		}
-		if err := a.inheritExternalModels(body.ExternalModels, externalModels); err != nil {
-			return settings, err
-		}
 		if err := a.normalize(); err != nil {
 			return settings, err
 		}
@@ -141,6 +134,7 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 		return settings, nil
 	}
 	var body struct {
+		ProviderModelRef
 		AllowProjectCustomization *bool           `json:"allow_project_customization"`
 		ResourceDelegation        json.RawMessage `json:"agent_resource_delegation"`
 		Customization             struct {
@@ -150,6 +144,9 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 	}
 	if decoder.Decode(&body) != nil || body.AllowProjectCustomization == nil {
 		return settings, invalid("Invalid assignment settings or missing allow_project_customization")
+	}
+	if body.ProviderModelRef != (ProviderModelRef{}) && !body.ProviderModelRef.valid() {
+		return settings, invalid("Provide a valid provider_id and model_id together")
 	}
 	if err := body.Customization.normalize(); err != nil {
 		return settings, err
@@ -166,7 +163,8 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 	}
 	a := &WorkspaceAgentAssignment{
 		ProjectID: target.ProjectID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID,
-		AllowProjectCustomization: *body.AllowProjectCustomization, Customization: body.Customization.AgentCustomization,
+		ProviderModelRef: body.ProviderModelRef, AllowProjectCustomization: *body.AllowProjectCustomization,
+		Customization: body.Customization.AgentCustomization,
 	}
 	var err error
 	a.ResourceDelegation, err = decodeResourceDelegation(body.ResourceDelegation, priorDelegation, "/settings/agent_resource_delegation")
@@ -201,7 +199,8 @@ func (s releaseSettings) json() json.RawMessage {
 	case s.assignment != nil:
 		a := s.assignment
 		raw, _ := json.Marshal(releaseAssignmentSettings{
-			AllowProjectCustomization: a.AllowProjectCustomization, Customization: a.Customization, ResourceDelegation: a.ResourceDelegation,
+			ProviderModelRef: a.ProviderModelRef, AllowProjectCustomization: a.AllowProjectCustomization,
+			Customization: a.Customization, ResourceDelegation: a.ResourceDelegation,
 		})
 		return raw
 	default:
@@ -274,7 +273,7 @@ func catalogApprovalRequired(before, after *CompanyAgent) bool {
 		return after.Enabled || after.Pricing.Kind == "fixed" || catalogResourceApprovalRequired(nil, after.Resources)
 	}
 	return after.Pricing != before.Pricing || after.Enabled && !before.Enabled ||
-		after.Capability != before.Capability || after.ModelID != before.ModelID || after.ModelRoute != before.ModelRoute ||
+		after.Capability != before.Capability || after.providerModel() != before.providerModel() || after.ModelRoute != before.ModelRoute ||
 		after.ModelRequests > before.ModelRequests || !subset(after.Tools, before.Tools) || !subset(after.Skills, before.Skills) ||
 		catalogResourceApprovalRequired(before.Resources, after.Resources)
 }
@@ -383,7 +382,7 @@ type releaseDependencies struct {
 }
 
 type releaseResourceDependency struct {
-	ProjectID string
+	Scope
 	agentresources.Ref
 	Archived   bool
 	Revoked    bool
@@ -391,11 +390,12 @@ type releaseResourceDependency struct {
 }
 
 func (op *operation) releaseResourceDependencies(before, after releaseSettings, catalog *CompanyAgent, workspaces []releaseWorkspaceDependency) ([]releaseResourceDependency, error) {
-	var projects, ids []string
+	var workspaceIDs, projects, ids []string
 	var revisions []int64
-	add := func(projectID string, refs []agentresources.Ref) {
+	add := func(scope Scope, refs []agentresources.Ref) {
 		for _, ref := range refs {
-			projects = append(projects, projectID)
+			workspaceIDs = append(workspaceIDs, scope.WorkspaceID)
+			projects = append(projects, scope.ProjectID)
 			ids = append(ids, ref.ResourceID)
 			revisions = append(revisions, ref.Revision)
 		}
@@ -405,14 +405,14 @@ func (op *operation) releaseResourceDependencies(before, after releaseSettings, 
 			return
 		}
 		for _, refs := range catalogResourceRefLists(agent.Resources) {
-			add("", refs)
+			add(Scope{}, refs)
 		}
 	}
-	addCustomization := func(projectID string, custom *agentresources.Customization) {
+	addCustomization := func(scope Scope, custom *agentresources.Customization) {
 		if custom != nil {
-			add(projectID, custom.HarnessRefs)
-			add("", custom.PlatformSkillRefs)
-			add(projectID, custom.ProjectSkillRefs)
+			add(scope, custom.HarnessRefs)
+			add(Scope{}, custom.PlatformSkillRefs)
+			add(scope, custom.ProjectSkillRefs)
 		}
 	}
 	addCatalog(before.agent)
@@ -420,12 +420,12 @@ func (op *operation) releaseResourceDependencies(before, after releaseSettings, 
 	addCatalog(catalog)
 	for _, assignment := range []*WorkspaceAgentAssignment{before.assignment, after.assignment} {
 		if assignment != nil {
-			addCustomization(assignment.ProjectID, assignment.Customization.Resources)
+			addCustomization(assignment.releaseTarget().Scope, assignment.Customization.Resources)
 		}
 	}
 	if before.agent != nil || after.agent != nil {
 		for _, w := range workspaces {
-			addCustomization(w.ProjectID, w.assignmentResources)
+			addCustomization(w.Scope, w.assignmentResources)
 		}
 	}
 	if len(ids) == 0 {
@@ -434,37 +434,41 @@ func (op *operation) releaseResourceDependencies(before, after releaseSettings, 
 
 	// Version text is immutable, while archive and revocation can change without
 	// creating a configuration revision. Read those dependencies in one query.
-	rows, err := op.rows(`SELECT wanted.project_id,v.resource_id,v.revision,r.archive IS NOT NULL,x.resource_id IS NOT NULL,v.text_sha256
-		FROM (SELECT DISTINCT * FROM unnest($1::text[],$2::text[],$3::bigint[]) AS k(project_id,resource_id,revision)) wanted
+	rows, err := op.rows(`SELECT wanted.workspace_id,wanted.project_id,v.resource_id,v.revision,
+		r.archive IS NOT NULL,x.resource_id IS NOT NULL,v.text_sha256
+		FROM (SELECT DISTINCT * FROM unnest($1::text[],$2::text[],$3::text[],$4::bigint[])
+			AS k(workspace_id,project_id,resource_id,revision)) wanted
 		JOIN gateway_agent_resource_versions v USING (resource_id,revision)
-		JOIN gateway_agent_resources r ON r.id=v.resource_id AND (r.project_id IS NULL OR r.project_id=wanted.project_id)
+		JOIN gateway_agent_resources r ON r.id=v.resource_id
+			AND (r.workspace_id IS NULL OR (r.workspace_id=wanted.workspace_id AND r.project_id=wanted.project_id))
 		LEFT JOIN gateway_agent_resource_revocations x ON x.resource_id=v.resource_id AND x.revision=v.revision
-		ORDER BY wanted.project_id,v.resource_id,v.revision`, pq.Array(projects), pq.Array(ids), pq.Array(revisions))
+		ORDER BY wanted.workspace_id,wanted.project_id,v.resource_id,v.revision`,
+		pq.Array(workspaceIDs), pq.Array(projects), pq.Array(ids), pq.Array(revisions))
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (releaseResourceDependency, error) {
 		var dep releaseResourceDependency
-		err := row.Scan(&dep.ProjectID, &dep.ResourceID, &dep.Revision, &dep.Archived, &dep.Revoked, &dep.TextSHA256)
+		err := row.Scan(&dep.WorkspaceID, &dep.ProjectID, &dep.ResourceID, &dep.Revision, &dep.Archived, &dep.Revoked, &dep.TextSHA256)
 		return dep, err
 	})
 }
 
 func (op *operation) releaseWorkspaces(target ReleaseTarget) ([]releaseWorkspaceDependency, error) {
-	query := `SELECT w.project_id,w.id,w.enabled,w.release_version,p.policy_version,COALESCE(g.version,0),
+	query := `SELECT p.id,p.workspace_id,p.status='active' AND w.status='active',p.release_version,p.policy_version,COALESCE(g.version,0),
 			COALESCE((SELECT max(revision) FROM gateway_release_revisions r
-				WHERE r.project_id=w.project_id AND r.workspace_id=w.id AND r.agent_id=$1),0),s.agent_resources
-		FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
-		LEFT JOIN gateway_release_governance g ON g.project_id=w.project_id`
+				WHERE r.workspace_id=p.workspace_id AND r.project_id=p.id AND r.agent_id=$1),0),s.agent_resources
+		FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
+		LEFT JOIN gateway_release_governance g ON g.workspace_id=p.workspace_id AND g.project_id=p.id`
 	args := []any{target.AgentID}
 	if target.ProjectID == "" {
-		query += ` JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1`
+		query += ` JOIN gateway_project_agents s ON s.workspace_id=p.workspace_id AND s.project_id=p.id AND s.agent_id=$1`
 	} else {
-		query += ` LEFT JOIN gateway_workspace_agents s ON s.project_id=w.project_id AND s.workspace_id=w.id AND s.agent_id=$1
-			WHERE w.project_id=$2 AND w.id=$3`
-		args = append(args, target.ProjectID, target.WorkspaceID)
+		query += ` LEFT JOIN gateway_project_agents s ON s.workspace_id=p.workspace_id AND s.project_id=p.id AND s.agent_id=$1
+			WHERE p.workspace_id=$2 AND p.id=$3`
+		args = append(args, target.WorkspaceID, target.ProjectID)
 	}
-	rows, err := op.rows(query+" ORDER BY w.project_id,w.id", args...)
+	rows, err := op.rows(query+" ORDER BY p.workspace_id,p.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -481,7 +485,7 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 		return releaseAvailability{ReasonCode: "removed"}
 	}
 	out := releaseAvailability{
-		ReasonCode: "ready", ModelID: agent.ModelID, ModelRoute: agent.ModelRoute,
+		ReasonCode: "ready", ProviderID: agent.ProviderID, ModelID: agent.ModelID, ModelRoute: agent.ModelRoute,
 		ModelVersion: model.version, Tools: agent.Tools, Pricing: &agent.Pricing,
 	}
 	switch {
@@ -489,9 +493,9 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 		out.ReasonCode = "agent_disabled"
 	case !w.Enabled:
 		out.ReasonCode = "workspace_disabled"
-	case !slices.Contains(p.Policy.WorkspaceIDs, w.WorkspaceID) || !agent.allowedBy(p.Policy):
+	case !agent.allowedBy(p.Policy):
 		out.ReasonCode = "policy_denied"
-	case agent.ModelID != "" && !model.readyOn(agent.ModelRoute):
+	case !agent.modelReady(model):
 		out.ReasonCode = "model_not_ready"
 	}
 	return out
@@ -511,6 +515,11 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 	var deps releaseDependencies
 	if d.Target.ProjectID == "" {
 		out.ApprovalRequired = catalogApprovalRequired(oldAgent, newAgent)
+		if newAgent != nil && (oldAgent == nil || newAgent.providerModel() != oldAgent.providerModel() || newAgent.ModelRoute != oldAgent.ModelRoute) {
+			if err := op.validateCompanyAgentModel(*newAgent); err != nil {
+				return out, nil, err
+			}
+		}
 	} else {
 		a, err := op.companyAgent(d.Target.AgentID)
 		if err != nil {
@@ -523,6 +532,9 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 			before.assignment.Agent = a
 		}
 		if !after.deleted() {
+			if after.assignment.ProviderModelRef != a.providerModel() {
+				return out, nil, errReleaseDependencies
+			}
 			newAgent = &a
 			after.assignment.Agent = a
 			out.ApprovalRequired = before.deleted() || !before.delegated() && after.delegated() ||
@@ -535,7 +547,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		if oldAgent != newAgent {
 			changes := releaseChanges(releaseSettings{agent: oldAgent}.json(), releaseSettings{agent: newAgent}.json())
 			for _, change := range changes {
-				if change.Field == "model_route" || change.Field == "model_id" || change.Field == "tools" ||
+				if change.Field == "model_route" || change.Field == "provider_id" || change.Field == "model_id" || change.Field == "tools" ||
 					strings.HasPrefix(change.Field, "pricing.") {
 					out.Changes = append(out.Changes, change)
 				}
@@ -543,7 +555,7 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		}
 		out.Changes = append(out.Changes, releaseChanges(inheritedReleaseResourceRefs(before.assignment), inheritedReleaseResourceRefs(after.assignment))...)
 	}
-	if err := op.row(`SELECT COALESCE((SELECT version FROM gateway_release_governance WHERE project_id=''),0)`).
+	if err := op.row(`SELECT COALESCE((SELECT version FROM gateway_release_governance WHERE workspace_id IS NULL AND project_id IS NULL),0)`).
 		Scan(&deps.GlobalGovernanceVersion); err != nil {
 		return out, nil, err
 	}
@@ -552,25 +564,25 @@ func (op *operation) computeReleasePreflight(d ReleaseDraft, before, after relea
 		return out, nil, err
 	}
 	var p Project
-	var models map[string]schedulingModel
+	var models map[ProviderModelRef]schedulingModel
 	for i := range workspaces {
 		w := &workspaces[i]
-		if p.ID != w.ProjectID {
-			p, err = op.project(w.ProjectID)
+		if p.ID != w.ProjectID || p.WorkspaceID != w.WorkspaceID {
+			p, err = op.project(w.WorkspaceID, w.ProjectID)
 			if err != nil {
 				return out, nil, err
 			}
-			models, err = op.schedulingModels(p)
+			models, err = op.projectSchedulingModels(p)
 			if err != nil {
 				return out, nil, err
 			}
 		}
 		var beforeModel, afterModel schedulingModel
 		if oldAgent != nil {
-			beforeModel = models[oldAgent.ModelID]
+			beforeModel = models[oldAgent.providerModel()]
 		}
 		if newAgent != nil {
-			afterModel = models[newAgent.ModelID]
+			afterModel = models[newAgent.providerModel()]
 		}
 		w.BeforeModelVersion, w.AfterModelVersion = beforeModel.version, afterModel.version
 		check := releaseWorkspaceCheck{

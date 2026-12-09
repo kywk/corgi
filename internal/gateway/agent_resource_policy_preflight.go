@@ -112,15 +112,15 @@ func (p *agentResourcePolicyReport) countDetails() {
 }
 
 type agentResourcePolicyRuleTarget struct {
-	ProjectID string
-	Field     string
-	Rule      agentresources.PlatformPolicyRule
+	Scope
+	Field string
+	Rule  agentresources.PlatformPolicyRule
 }
 
 func agentResourcePolicyRuleTargets(settings agentresources.PlatformPolicyRules) []agentResourcePolicyRuleTarget {
 	targets := []agentResourcePolicyRuleTarget{{Field: "/settings/baseline", Rule: settings.Baseline}}
 	for i, override := range settings.ProjectOverrides {
-		targets = append(targets, agentResourcePolicyRuleTarget{override.ProjectID,
+		targets = append(targets, agentResourcePolicyRuleTarget{Scope{WorkspaceID: override.WorkspaceID, ProjectID: override.ProjectID},
 			fmt.Sprintf("/settings/project_overrides/%d/rule", i), override.Rule})
 	}
 	return targets
@@ -178,36 +178,36 @@ func (pin agentResourcePolicyPin) unavailableReason() string {
 }
 
 type agentResourcePolicyProfileDependency struct {
-	Step      agentresources.PlatformPolicyStep
-	ProjectID string
-	Digest    string
-	Revoked   bool
+	Step agentresources.PlatformPolicyStep
+	Scope
+	Digest  string
+	Revoked bool
 }
 
 func (op *operation) checkAgentResourcePolicyStepProfiles(report *agentResourcePolicyReport,
 	target agentResourcePolicyRuleTarget) ([]agentResourcePolicyProfileDependency, error) {
 	var profiles []agentResourcePolicyProfileDependency
 	for i, step := range target.Rule.RequiredSteps {
-		profile := agentResourcePolicyProfileDependency{Step: step, ProjectID: target.ProjectID}
+		profile := agentResourcePolicyProfileDependency{Step: step, Scope: target.Scope}
 		err := op.row(`SELECT sha256,revoked_at IS NOT NULL
-			FROM gateway_agent_resource_policy_step_profiles WHERE profile_id=$1 AND profile_revision=$2 AND (project_id IS NULL OR project_id=$3)`,
-			step.ProfileID, step.ProfileRevision, target.ProjectID).Scan(&profile.Digest, &profile.Revoked)
+			FROM gateway_agent_resource_policy_step_profiles WHERE profile_id=$1 AND profile_revision=$2 AND (workspace_id IS NULL OR (workspace_id=$3 AND project_id=$4))`,
+			step.ProfileID, step.ProfileRevision, target.WorkspaceID, target.ProjectID).Scan(&profile.Digest, &profile.Revoked)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 		field := fmt.Sprintf("%s/required_steps/%d/profile_revision", target.Field, i)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "not_found", Field: field})
+			report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: "not_found", Field: field})
 		case profile.Revoked:
-			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
+			report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
 		default:
-			digest, approved, err := op.resolveAgentResourcePolicyStep(Scope{ProjectID: target.ProjectID}, step)
+			digest, approved, err := op.resolveAgentResourcePolicyStep(target.Scope, step)
 			if err != nil {
 				return nil, err
 			}
 			if !approved || digest != profile.Digest {
-				report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
+				report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_runtime_unavailable", Field: field})
 			}
 		}
 		profiles = append(profiles, profile)
@@ -226,11 +226,11 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 	if err != nil {
 		return report, err
 	}
-	knownProjects := make(map[string]bool, len(input.Projects))
-	projectIDs := make([]string, 0, len(input.Projects))
+	knownProjects := make(map[Scope]bool, len(input.Projects))
+	projects := make([]Scope, 0, len(input.Projects))
 	for _, project := range input.Projects {
-		knownProjects[project.ID] = true
-		projectIDs = append(projectIDs, project.ID)
+		knownProjects[project.Scope] = true
+		projects = append(projects, project.Scope)
 	}
 	targets := agentResourcePolicyRuleTargets(d.Settings)
 	knownAgents, err := op.agentResourcePolicySelectorAgents(targets)
@@ -240,7 +240,7 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 	metadata := agentResourcePolicyPinCache{op: op, pins: make(map[AgentResourceReference]agentResourcePolicyPin)}
 	var profiles []agentResourcePolicyProfileDependency
 	for _, target := range targets {
-		if target.ProjectID != "" && !knownProjects[target.ProjectID] {
+		if target.ProjectID != "" && !knownProjects[target.Scope] {
 			report.addBlocker(agentResourcePolicyProblem{Code: "not_found", Field: strings.TrimSuffix(target.Field, "/rule") + "/project_id"})
 		}
 		if target.Rule.State == agentresources.PlatformPolicyBlocked {
@@ -248,7 +248,7 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 		}
 		for i, id := range target.Rule.AgentIDs {
 			if !knownAgents[id] {
-				report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "not_found", Field: fmt.Sprintf("%s/agent_ids/%d", target.Field, i)})
+				report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: "not_found", Field: fmt.Sprintf("%s/agent_ids/%d", target.Field, i)})
 			}
 		}
 		pin, err := metadata.load(resource.ResourceID, target.Rule.ResourceRevision)
@@ -256,9 +256,9 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 			return report, err
 		}
 		if code := pin.unavailableReason(); code != "" {
-			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: code, Field: target.Field + "/resource_revision", ResourceRevision: pin.Revision})
+			report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: code, Field: target.Field + "/resource_revision", ResourceRevision: pin.Revision})
 		} else if target.Rule.ToolAllowlist != nil && !subset(pin.RequiredTools, *target.Rule.ToolAllowlist) {
-			report.addProblem(target.ProjectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict",
+			report.addProblem(target.ProjectID, target.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict",
 				Field: target.Field + "/tool_allowlist", ResourceRevision: pin.Revision})
 		}
 		deps, err := op.checkAgentResourcePolicyStepProfiles(&report, target)
@@ -267,7 +267,7 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 		}
 		profiles = append(profiles, deps...)
 	}
-	if err := op.checkAgentResourcePolicyRestorations(&report, d, input.Blocks, projectIDs); err != nil {
+	if err := op.checkAgentResourcePolicyRestorations(&report, d, input.Blocks, projects); err != nil {
 		return report, err
 	}
 	if err := report.assessAgentResourcePolicyImpact(before, d.Settings, input, &metadata); err != nil {
@@ -354,7 +354,7 @@ func listAgentResourcePolicyImpacts(op *operation, resource storedAgentResource)
 	if err != nil {
 		return reply{}, err
 	}
-	cursorKey := []string{resource.ResourceID, id, op.actor.Actor.ID, string(op.actor.Role)}
+	cursorKey := []string{resource.ResourceID, id, op.actor.Actor.ID, string(op.actor.Actor.Role)}
 	offset, err := agentResourcePolicyPageOffset(query.Get("cursor"), cursorKey)
 	if err != nil {
 		return reply{}, err

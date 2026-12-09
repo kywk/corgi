@@ -19,10 +19,10 @@ with sync_playwright() as playwright:
         }"""
         status, session = page.evaluate(expect_session, admin)
         assert status == 200 and session["actor"]["kind"] == "human", (status, session)
-        status, menu = page.evaluate(expect_session, "./v1/admin/projects/notes-project/workspaces?view=menu")
-        assert status == 200 and menu["workspaces"] == [{"id": "qa", "name": "qa", "project_id": "notes-project"}]
-        denied = page.evaluate(expect_session, "./v1/admin/projects/records-project/workspaces?view=menu")
-        missing = page.evaluate(expect_session, "./v1/admin/projects/missing/workspaces?view=menu")
+        status, menu = page.evaluate(expect_session, "./v1/admin/workspaces?view=menu")
+        assert status == 200 and {"id": "qa", "name": "qa"} in menu["workspaces"], (status, menu)
+        denied = page.evaluate(expect_session, "./v1/admin/workspaces/records-workspace")
+        missing = page.evaluate(expect_session, "./v1/admin/workspaces/missing")
         assert denied[0] == 404 and denied == missing
         assert any(cookie["name"] == "gateway_admin_session" and cookie["httpOnly"]
                    and cookie["sameSite"] == "Strict" for cookie in page.context.cookies())

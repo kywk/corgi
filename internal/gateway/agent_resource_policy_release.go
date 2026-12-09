@@ -1,9 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
@@ -16,15 +14,10 @@ type agentResourcePolicyAuthority struct {
 	CredentialID string   `json:"credential_id,omitempty"`
 	OIDCClientID string   `json:"oidc_client_id,omitempty"`
 	OIDCGroups   []string `json:"oidc_groups,omitempty"`
-	Workbench    bool     `json:"workbench,omitempty"`
 }
 
 func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyAuthority, error) {
 	a := agentResourcePolicyAuthority{CredentialID: op.actor.credentialID}
-	if op.hasWorkbenchAction(workbenchAssign) && !op.legacyGlobalWorkbenchAction(workbenchAssign) {
-		a.Workbench = true
-		return a, nil
-	}
 	if op.actor.sessionHash != nil && a.CredentialID == "" {
 		err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
 			op.actor.sessionHash).Scan(&a.OIDCClientID, pq.Array(&a.OIDCGroups))
@@ -33,53 +26,11 @@ func (op *operation) captureAgentResourcePolicyAuthority() (agentResourcePolicyA
 	return a, nil
 }
 
-func (op *operation) agentResourcePolicyGrantRevoked(actorID string, role Role) (bool, error) {
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations WHERE actor_id=$1
-		AND role=$2 AND project_id='' AND workspace_id='' AND permission='')`, actorID, role).Scan(&revoked)
-	return revoked, err
-}
-
 func (op *operation) agentResourcePolicyAuthorityActive(actor Actor, a agentResourcePolicyAuthority) (bool, error) {
-	if actor.Kind != "human" || actor.Role != RolePlatformAdmin || !validID(actor.ID) {
+	if actor.Kind != "human" || actor.Role != workbenchSuperadmin || !validID(actor.ID) {
 		return false, nil
 	}
-	if a.Workbench {
-		return op.workbenchReviewAuthorized(actor.ID, Scope{}, workbenchProjectRoute(workbenchAssign, RolePlatformAdmin))
-	}
-	revoked, err := op.agentResourcePolicyGrantRevoked(actor.ID, actor.Role)
-	if err != nil || revoked {
-		return false, err
-	}
-	if a.CredentialID != "" {
-		var hash []byte
-		err := op.row(`SELECT token_hash FROM gateway_bootstrap_credentials WHERE id=$1 AND actor_id=$2
-			AND purpose='emergency' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)`,
-			a.CredentialID, actor.ID, op.now).Scan(&hash)
-		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil
-		}
-		return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
-	}
-	if a.OIDCClientID == "" {
-		return true, nil
-	}
-	oidc := op.gateway.oidc
-	if oidc == nil || oidc.oauth.ClientID != a.OIDCClientID {
-		return false, nil
-	}
-	var issuer string
-	err = op.row(`SELECT issuer FROM gateway_admin_actors WHERE id=$1`, actor.ID).Scan(&issuer)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && issuer != oidc.issuer {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	grants, err := op.oidcGrants(actor.ID, a.OIDCGroups)
-	return slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Role == RolePlatformAdmin && g.Scope == (Scope{})
-	}), err
+	return op.reviewAuthorityActive(actor.ID, workbenchAssign, Scope{}, a.CredentialID, a.OIDCClientID, a.OIDCGroups)
 }
 
 type agentResourcePolicyPreflightInput struct {
@@ -326,8 +277,8 @@ func (op *operation) commitAgentResourcePolicy(prior storedAgentResourcePolicy, 
 		if err != nil {
 			return reply{}, err
 		}
-		if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_project_overrides (resource_id,policy_revision,project_id,rule)
-			VALUES ($1,$2,$3,$4)`, d.ResourceID, revision, override.ProjectID, rule); err != nil {
+		if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_project_overrides (resource_id,policy_revision,workspace_id,project_id,rule)
+			VALUES ($1,$2,$3,$4,$5)`, d.ResourceID, revision, override.WorkspaceID, override.ProjectID, rule); err != nil {
 			return reply{}, err
 		}
 	}
@@ -373,8 +324,8 @@ func policyAllowsProjectSelection(rule agentresources.PlatformPolicyRule) bool {
 }
 
 func (op *operation) resetAgentResourcePolicySelections(before agentresources.PlatformPolicyRules, d storedAgentResourcePolicyDraft, revision int64, publisher []byte) error {
-	rows, err := op.rows(`SELECT project_id,selection,selection_version,policy_revision
-		FROM gateway_agent_resource_policy_selections WHERE resource_id=$1 ORDER BY project_id`, d.ResourceID)
+	rows, err := op.rows(`SELECT workspace_id,project_id,selection,selection_version,policy_revision
+		FROM gateway_agent_resource_policy_selections WHERE resource_id=$1 ORDER BY workspace_id,project_id`, d.ResourceID)
 	if err != nil {
 		return err
 	}
@@ -383,19 +334,19 @@ func (op *operation) resetAgentResourcePolicySelections(before agentresources.Pl
 		return err
 	}
 	for _, s := range selections {
-		if policyAllowsProjectSelection(d.Settings.RuleForProject(s.ProjectID)) ||
-			(!policyAllowsProjectSelection(before.RuleForProject(s.ProjectID)) && s.Selection == "inherit") {
+		if policyAllowsProjectSelection(d.Settings.RuleForProject(s.WorkspaceID, s.ProjectID)) ||
+			(!policyAllowsProjectSelection(before.RuleForProject(s.WorkspaceID, s.ProjectID)) && s.Selection == "inherit") {
 			continue
 		}
 		if _, err := op.exec(`UPDATE gateway_agent_resource_policy_selections SET selection='inherit',
-			selection_version=selection_version+1,policy_revision=$3,actor=$4,reason=$5,updated_at=$6
-			WHERE project_id=$1 AND resource_id=$2`, s.ProjectID, d.ResourceID, revision, publisher, d.Reason, op.now); err != nil {
+			selection_version=selection_version+1,policy_revision=$4,actor=$5,reason=$6,updated_at=$7
+			WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3`, s.WorkspaceID, s.ProjectID, d.ResourceID, revision, publisher, d.Reason, op.now); err != nil {
 			return err
 		}
 		actor := op.actor.Actor
 		if err := op.audit(AuditEvent{
 			At: op.now, Action: "agent_resource_policy.selection.put", Outcome: "ok",
-			ProjectID: s.ProjectID, ResourceID: d.ResourceID, Actor: &actor,
+			WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID, ResourceID: d.ResourceID, Actor: &actor,
 			ReasonCode: "policy_selection_reset", Reason: s.Selection, ChangeReasonCode: d.Reason,
 			PreviousRevision: s.PolicyRevision, Revision: revision,
 		}); err != nil {
@@ -406,7 +357,7 @@ func (op *operation) resetAgentResourcePolicySelections(before agentresources.Pl
 }
 
 type storedAgentResourcePolicySelection struct {
-	ProjectID        string
+	Scope
 	Selection        string
 	SelectionVersion int64
 	PolicyRevision   int64
@@ -414,6 +365,6 @@ type storedAgentResourcePolicySelection struct {
 
 func scanAgentResourcePolicySelection(row scanner) (storedAgentResourcePolicySelection, error) {
 	var s storedAgentResourcePolicySelection
-	err := row.Scan(&s.ProjectID, &s.Selection, &s.SelectionVersion, &s.PolicyRevision)
+	err := row.Scan(&s.WorkspaceID, &s.ProjectID, &s.Selection, &s.SelectionVersion, &s.PolicyRevision)
 	return s, err
 }

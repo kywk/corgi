@@ -257,10 +257,10 @@ func TestAgentResourcePackageCapabilityValidation(t *testing.T) {
 	if err := decodeAgentResourcePackageCapabilities(&c, nil, json.RawMessage(`[ {"ref":{"unexpected":true}} ]`)); err == nil {
 		t.Fatal("an unknown ready package field was accepted")
 	}
-	ready := agentresources.ReadyPackage{ProjectID: "other", PackageRequirement: agentresources.PackageRequirement{
+	ready := agentresources.ReadyPackage{WorkspaceID: "qa", ProjectID: "other", PackageRequirement: agentresources.PackageRequirement{
 		Ref: agentresources.Ref{ResourceID: "skill", Revision: 1}, HostType: "codex", PackageSHA256: strings.Repeat("a", 64),
 	}}
-	node := Node{ProjectIDs: []string{"local"}}
+	node := Node{Projects: []NodeProject{{"ws", "local"}}}
 	op := &operation{}
 	c = agentresources.Capabilities{PackageHosts: []string{"codex"}, ReadyPackages: []agentresources.ReadyPackage{ready}}
 	if err := op.validateAgentResourcePackageCapabilities(node, &c); err != errNotFound {

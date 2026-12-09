@@ -27,38 +27,29 @@ func listOperationsNodes(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if selection := op.workbenchReportScope; selection != nil {
-		if selection.ProjectID == "" {
-			return reply{}, invalid("Node capacity requires a Workbench Project")
-		}
-		err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-			WHERE project_id=$1 AND workspace_id=$2`, selection.ProjectID, selection.WorkspaceID).
-			Scan(&scope.ProjectID, &scope.WorkspaceID)
-		if err != nil {
-			return reply{}, missing(err)
-		}
-	} else if scope.ProjectID == "" {
+	if scope.ProjectID == "" {
 		return reply{}, invalid("Node capacity requires a Project")
-	} else if err := op.authorize(scope); err != nil {
+	}
+	if err := op.authorize(workbenchSettingsRead, scope); err != nil {
 		return reply{}, err
 	}
-	project, err := op.project(scope.ProjectID)
+	project, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
-	nodes, err := op.nodesForProject(scope.ProjectID)
+	nodes, err := op.nodesForProject(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return reply{}, err
 	}
 	out := make([]operationsNode, 0, len(nodes))
 	for _, n := range nodes {
-		if !slices.Contains(project.Policy.ResourcePools, n.PoolID) || scope.WorkspaceID != "" && !n.allowsWorkspace(scope.WorkspaceID) {
+		if !slices.Contains(project.Policy.ResourcePools, n.PoolID) {
 			continue
 		}
 		var ready []string
 		if n.ReadyModels != nil {
-			ready = (*n.ReadyModels)[scope.ProjectID]
-		} else if len(n.ProjectIDs) == 1 {
+			ready = n.reportedModels(scope.WorkspaceID, scope.ProjectID)
+		} else if len(n.Projects) == 1 {
 			ready = n.ReadyModelIDs
 		}
 		out = append(out, operationsNode{

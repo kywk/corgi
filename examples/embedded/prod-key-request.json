@@ -1,6 +1,5 @@
 {
   "name": "Report summaries",
-  "workspace_ids": ["reports"],
   "owner_actor_id": "oidc:reporter",
   "owning_team": "reporting",
   "description": "Summarize reports from the host service."

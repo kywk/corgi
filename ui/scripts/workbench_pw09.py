@@ -18,16 +18,16 @@ FIXTURES = ROOT / "contracts/fixtures/project-workbench"
 RBAC = json.loads((FIXTURES / "rbac/workbench.json").read_text())
 STATS = json.loads((ROOT / "contracts/fixtures/admin-workbench/statistics.json").read_text())
 ORIGIN = "http://pw09.test/admin/"
-NOTES = "workbench_workspace_id=ws-notes&workbench_project_id=pr-notes"
-RECORDS = "workbench_workspace_id=ws-records&workbench_project_id=pr-records"
-PUBLICATION = "/workbench/workspaces/ws-notes/projects/pr-notes/publication"
+NOTES = "workspace_id=ws-notes&project_id=pr-notes"
+RECORDS = "workspace_id=ws-records&project_id=pr-records"
+PUBLICATION = "/workspaces/ws-notes/projects/pr-notes/publication"
 ROLES = {
-    "superadmin": ("platform_admin", "平台管理者"),
-    "ai manager": ("operator", "AI 管理者"),
-    "workspace admin": ("project_admin", "Workspace 管理者"),
-    "workspace manager": ("operator", "Workspace 配置管理者"),
-    "business manager": ("auditor", "營運管理者"),
-    "audit": ("auditor", "稽核人員"),
+    "superadmin": "平台超級管理者",
+    "ai manager": "AI 管理者",
+    "workspace admin": "Workspace 管理者",
+    "workspace manager": "Workspace 配置管理者",
+    "business manager": "商務檢視者",
+    "audit": "稽核人員",
 }
 WHEN = "2026-12-03T03:00:00Z"
 PACKAGE = {
@@ -42,14 +42,14 @@ RESOURCE_SETTINGS = {
     "content_format": "skill_package", "text_body": "歷史版本本文", "required_tools": [], "package": PACKAGE,
 }
 TASK = {
-    "task_id": "task-notes", "project_id": "notes-project", "workspace_id": "qa", "capability": "summarize",
+    "task_id": "task-notes", "project_id": "pr-notes", "workspace_id": "ws-notes", "capability": "summarize",
     "agent_id": "summary", "target": {"type": "group", "id": "chain"}, "effective_agent_id": "backup",
     "execution_kind": "production", "status": "failed", "reason_code": "execution_failed",
     "publication_revision": 3, "created_at": WHEN, "updated_at": WHEN, "policy_version": 2,
     "workflow_run_id": "workflow-notes", "workflow_step": 1,
 }
 WORKFLOW = {
-    "run_id": "workflow-notes", "scope": {"project_id": "notes-project", "workspace_id": "qa"},
+    "run_id": "workflow-notes", "scope": {"project_id": "pr-notes", "workspace_id": "ws-notes"},
     "workflow_id": "summary", "workflow_version": 1, "parent_task_id": "task-notes", "policy_version": 2,
     "status": "waiting_approval", "approval": {"status": "waiting", "version": 1, "deadline": WHEN},
     "steps": [
@@ -90,20 +90,15 @@ def read_assignments(actor):
 def session_for(actor, revoked):
     assignments = [entry for entry in read_assignments(actor) if entry["id"] not in revoked]
     workspaces = [
-        {
-            "id": workspace, **info,
-            "legacy_scopes": [
-                {"project_id": mapping["target"]["project_id"], "legacy_scope": mapping["legacy"]}
-                for mapping in RBAC["legacy_scopes"] if mapping["target"]["workspace_id"] == workspace
-            ],
-        }
+        {"id": workspace, "project_ids": info["project_ids"]}
         for workspace, info in RBAC["workspaces"].items()
         if any(entry["scope"].get("workspace_id", workspace) == workspace for entry in assignments)
     ]
     return None if not assignments else {
-        "role": ROLES[assignments[0]["role"]][0], "actor": {"kind": "human", "id": actor}, "grants": [],
-        "workbench": {"assignments": assignments, "workspaces": workspaces},
+        "actor": {"kind": "human", "id": actor, "role": assignments[0]["role"]},
+        "assignments": assignments, "workspaces": workspaces,
     }
+
 
 
 class Contract:
@@ -152,6 +147,12 @@ class Contract:
             return
         if path == "/session":
             respond(session)
+        elif path == "/workspaces":
+            respond({"workspaces": [{"id": workspace["id"], "name": RBAC["workspaces"][workspace["id"]]["name"],
+                                      "status": "active", "created_at": WHEN} for workspace in session["workspaces"]]})
+        elif path == "/workspaces/ws-notes/projects/pr-notes":
+            respond({"workspace_id": "ws-notes", "id": "pr-notes", "name": "筆記 Project", "status": "active",
+                     "created_at": WHEN, "policy_version": 1, "policy": {"max_concurrency": 1}, "limits": {"max_concurrency": 1}})
         elif path == "/statistics":
             respond(STATS)
         elif path == "/tasks":
@@ -159,20 +160,20 @@ class Contract:
         elif path == "/tasks/task-notes/diagnostics":
             respond(TRACE)
         elif path == "/workflow-runs/workflow-notes":
-            assert query.get("workbench_project_id") == ["pr-notes"]
+            assert query.get("project_id") == ["pr-notes"]
             respond(WORKFLOW)
-        elif path == "/workbench/role-assignments":
+        elif path == "/role-assignments":
             respond({"assignments": [*read_assignments("pw01-owner"), *read_assignments("pw01-admin")]})
-        elif path == "/workbench/providers":
+        elif path == "/providers":
             respond({"providers": [{"id": "atlas", "name": "Atlas", "kind": "openai_compatible", "enabled": True,
                                     "credential_configured": True, "available": True, "version": 1,
                                     "endpoint": "https://provider.invalid", "sync_status": "succeeded", "last_sync_success_at": WHEN}]})
-        elif path == "/workbench/workspaces/ws-notes/provider-grants":
+        elif path == "/workspaces/ws-notes/provider-grants":
             respond({"grants": [{"workspace_id": "ws-notes", "provider_id": "atlas", "enabled": self.granted}]})
-        elif path == "/workbench/workspaces/ws-notes/provider-grants/atlas" and method == "PUT":
+        elif path == "/workspaces/ws-notes/provider-grants/atlas" and method == "PUT":
             self.granted = body["enabled"]
             respond({"workspace_id": "ws-notes", "provider_id": "atlas", **body})
-        elif path == "/workbench/workspaces/ws-notes/models":
+        elif path == "/workspaces/ws-notes/models":
             respond({"models": [{"provider_id": "atlas", "model_id": "summary-v1"}]})
         elif path == PUBLICATION + "/revisions":
             respond({"governance_enabled": True, "revisions": []})
@@ -198,11 +199,11 @@ class Contract:
         elif path == "/audit/events":
             respond({"events": []})
         elif path == "/audit/exports" and method == "POST":
-            assert body["workbench_scope"] == {"workspace_id": "ws-notes", "project_id": "pr-notes"}
+            assert body["scope"] == {"workspace_id": "ws-notes", "project_id": "pr-notes"}
             respond({"checkpoint_id": "checkpoint-pw09", "cursor": "initial", **body}, 201)
         elif path == "/audit/exports/checkpoint-pw09":
             event = {"event_id": "event-pw09", "action": "provider.grant.write", "at": WHEN, "outcome": "ok",
-                     "scope": {"workspace_id": "qa", "project_id": "notes-project"}}
+                     "scope": {"workspace_id": "ws-notes", "project_id": "pr-notes"}}
             respond({"cursor": "initial", "delivery_cursor": "page-one", "events": [event]} if not self.acknowledged
                     else {"cursor": "page-one", "events": []})
         elif path == "/audit/exports/checkpoint-pw09/ack":
@@ -284,7 +285,7 @@ def test(page, contract, screenshots):
                         ("pw01-builder", "workspace manager"), ("pw01-finance", "business manager"), ("pw01-audit-only", "audit")]:
         navigate(page, contract, actor, "#access?" + NOTES)
         table = page.get_by_role("table", name="我的有效角色與授權來源")
-        expect(table.get_by_role("rowheader", name=ROLES[role][1])).to_be_visible()
+        expect(table.get_by_role("rowheader", name=ROLES[role])).to_be_visible()
     if screenshots:
         page.screenshot(path=screenshots / "identity-1440.png")
     contract.revoked.add("finance")
@@ -305,9 +306,9 @@ def test(page, contract, screenshots):
     expect(grants.get_by_text("已撤回", exact=True)).to_be_visible()
     assert not contract.granted
 
-    navigate(page, contract, "pw01-admin", "#workbench?" + NOTES)
-    expect(page.get_by_role("link", name="消費端 API Keys")).to_have_attribute(
-        "href", "#projects/notes-project/keys?workspace_id=qa",
+    navigate(page, contract, "pw01-admin", "#projects/pr-notes?workspace_id=ws-notes")
+    expect(page.get_by_role("link", name="Keys 與治理")).to_have_attribute(
+        "href", "#projects/pr-notes/keys?workspace_id=ws-notes",
     )
     expect(page.get_by_role("heading", name="專案營運")).to_be_visible()
     if screenshots:
@@ -367,14 +368,14 @@ def test(page, contract, screenshots):
     navigate(page, contract, "pw01-admin", deep)
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
     contract.revoked.add("notes-admin")
-    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible(timeout=10000)
+    expect(page.get_by_role("heading", name="登入管理台")).to_be_visible(timeout=10000)
     expect(page.get_by_role("heading", name="任務明細")).to_have_count(0)
     contract.revoked.clear()
     login.click()
     expect(page.get_by_role("heading", name="任務明細")).to_be_visible()
     page.locator(".admin-account > summary").press("Enter")
     page.get_by_role("button", name="登出").click()
-    expect(page.get_by_role("heading", name="登入 Corgi")).to_be_visible()
+    expect(page.get_by_role("heading", name="登入管理台")).to_be_visible()
     assert not urlsplit(page.url).fragment
     assert not contract.aborted, contract.aborted
 

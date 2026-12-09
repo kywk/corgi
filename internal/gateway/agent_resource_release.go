@@ -45,9 +45,10 @@ func (op *operation) agentResourceGovernance(projectID string) (agentResourceGov
 	// The same global and project switches as releaseGovernance also supply
 	// generations here, so toggling a switch back still invalidates preflight.
 	err := op.row(`SELECT COALESCE(bool_or(enabled),false),
-		COALESCE(max(version) FILTER (WHERE project_id=''),0),
-		COALESCE(max(version) FILTER (WHERE project_id<>''),0)
-		FROM gateway_release_governance WHERE project_id IN ('',$1)`, projectID).
+		COALESCE(max(version) FILTER (WHERE workspace_id IS NULL AND project_id IS NULL),0),
+		COALESCE(max(version) FILTER (WHERE workspace_id=$1 AND project_id=$2),0)
+		FROM gateway_release_governance WHERE workspace_id IS NULL OR (workspace_id=$1 AND project_id=$2)`,
+		op.event.WorkspaceID, projectID).
 		Scan(&g.Enabled, &g.GlobalVersion, &g.ProjectVersion)
 	return g, err
 }
@@ -260,13 +261,15 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 		}
 		return reply{}, errState
 	}
-	grant, err := op.agentResourceGrant(projectID, agentResourceManagerRoles...)
-	if err != nil {
-		return reply{}, err
+	grants := op.assignmentsFor(agentResourceManagerGate.actions(), r.ownerScope())
+	if len(grants) == 0 {
+		return reply{}, errForbidden
 	}
+	actor := op.actor.Actor
+	actor.Role = grants[0].Role
 	review := AgentResourceReview{
 		ResourceID: r.ResourceID, DraftVersion: d.DraftVersion, PreflightID: body.PreflightID,
-		Actor: op.actor.Actor, Scope: grant.Scope, At: op.now, Decision: decision, ChangeReasonCode: d.ChangeReasonCode,
+		Actor: actor, Scope: grants[0].Scope, At: op.now, Decision: decision, ChangeReasonCode: d.ChangeReasonCode,
 	}
 	data, err := json.Marshal(review)
 	if err != nil {
@@ -282,7 +285,7 @@ func (op *operation) reviewAgentResourceDraft(projectID, decision string) (reply
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_drafts SET review=$2,review_credential_id=$3,
 		review_oidc_client_id=$4,review_oidc_groups=$5,updated_at=$6,review_workbench_grant=$7 WHERE resource_id=$1`, d.ResourceID,
-		data, op.actor.credentialID, clientID, pq.Array(groups), op.now, grant.workbench); err != nil {
+		data, op.actor.credentialID, clientID, pq.Array(groups), op.now, true); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = decision
@@ -301,16 +304,10 @@ func (op *operation) agentResourceReviewValid(r storedAgentResource, d storedAge
 	if review == nil || d.Preflight == nil || review.Decision != "approved" || review.Actor.Kind != "human" ||
 		review.Actor.ID == "" || d.editedBy(review.Actor.ID) || review.ResourceID != r.ResourceID ||
 		review.DraftVersion != d.DraftVersion || review.PreflightID != d.Preflight.PreflightID ||
-		!slices.Contains(agentResourceManagerRoles, review.Actor.Role) || !review.Scope.covers(Scope{ProjectID: r.ProjectID}) {
+		!slices.Contains([]string{workbenchSuperadmin, workbenchWorkspaceAdmin, workbenchWorkspaceManager}, review.Actor.Role) || !review.Scope.covers(r.ownerScope()) {
 		return false, nil
 	}
-	if d.reviewWorkbench {
-		return op.workbenchReviewAuthorized(review.Actor.ID, Scope{ProjectID: r.ProjectID}, workbenchProjectRoute(workbenchHarnessWrite, review.Actor.Role))
-	}
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations
-		WHERE actor_id=$1 AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission='')`,
-		review.Actor.ID, review.Actor.Role, review.Scope.ProjectID, review.Scope.WorkspaceID).Scan(&revoked)
+	revoked, err := op.actorRevoked(review.Actor.ID, agentResourceManagerGate.actions(), r.ownerScope())
 	if err != nil || revoked {
 		return false, err
 	}
@@ -337,9 +334,9 @@ func (op *operation) agentResourceReviewValid(r storedAgentResource, d storedAge
 		if err != nil {
 			return false, err
 		}
-		grants, err := op.oidcGrants(review.Actor.ID, d.reviewOIDCGroups)
-		return slices.ContainsFunc(grants, func(g Grant) bool {
-			return g.Role == review.Actor.Role && g.Scope == review.Scope
+		assignments, err := op.currentAssignments(review.Actor.ID, d.reviewOIDCGroups, true)
+		return slices.ContainsFunc(assignments, func(a RoleAssignment) bool {
+			return a.Role == review.Actor.Role && a.Scope.covers(review.Scope)
 		}), err
 	}
 	return true, nil
@@ -459,7 +456,7 @@ func (op *operation) commitAgentResourceVersion(r storedAgentResource, d storedA
 	if _, err := op.exec(`DELETE FROM gateway_agent_resource_drafts WHERE resource_id=$1`, r.ResourceID); err != nil {
 		return reply{}, err
 	}
-	v, err := op.lookupAgentResourceVersion(r.ProjectID, AgentResourceReference{r.ResourceID, revision}, false, true)
+	v, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, revision}, true)
 	op.event.ReasonCode, op.event.Revision, op.event.PreviousRevision = "published", revision, r.LatestRevision
 	return respond(http.StatusOK, v.AgentResourceVersion), err
 }

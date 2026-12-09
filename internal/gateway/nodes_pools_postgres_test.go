@@ -1,16 +1,14 @@
 package gateway
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
-	"time"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 type poolFixture struct {
@@ -34,8 +32,8 @@ type poolFixture struct {
 	Placement []struct {
 		Name  string `json:"name"`
 		Tasks []struct {
-			ID     string   `json:"task_id"`
-			Models []string `json:"external_models"`
+			ID      string `json:"task_id"`
+			ModelID string `json:"model_id"`
 		} `json:"tasks"`
 		Expected struct {
 			Running int            `json:"running"`
@@ -59,40 +57,61 @@ func readPoolFixture(t *testing.T) poolFixture {
 }
 
 type managerEnv struct {
-	f     fixture
-	fx    poolFixture
-	key   string
-	token string
+	f      fixture
+	app    *Gateway
+	fx     poolFixture
+	key    issuedKey
+	token  string
+	agents map[string]CompanyAgentSnapshot
 }
 
-const managerNode = "/nodes/notes-team"
+const (
+	managerNode      = "/nodes/notes-team"
+	managerWorkspace = "notes-ws"
+	managerProject   = "notes-project"
+	managerProvider  = "fixture-manager"
+	managerClaude    = "claude-opus-5-5"
+	managerCodex     = "gpt-6.2-sol"
+)
 
 // newManagerEnv creates the fixture's Project and registered five-slot manager.
-func newManagerEnv(t *testing.T, f fixture) managerEnv {
+func newManagerEnv(t *testing.T) managerEnv {
 	t.Helper()
-	policy := basicPolicy("notes-ws")
+	f := newPostgresFixture(t).withResourceHosts(routeExternal, []Scope{{WorkspaceID: managerWorkspace, ProjectID: managerProject}}, "notes-team", "solo")
+	f.base = f.start()
+	policy := basicPolicy()
 	policy.Capabilities, policy.ResourcePools, policy.MaxConcurrency = []string{"notes.summarize"}, []string{"default"}, 10
-	f.project("notes-project", policy, policy)
-	e := managerEnv{f: f, fx: readPoolFixture(t), key: f.key("notes-project", RoleProject, "notes-ws").Token}
+	policy.ModelIDs = []string{managerClaude, managerCodex, "unknown-model"}
+	f.project(managerWorkspace, policy, policy, managerProject)
+	f.externalProvider(managerWorkspace, managerProvider, policy.ModelIDs...)
+	e := managerEnv{
+		f: f, app: openEnterprise(t, f.config, f.adminConfig()), fx: readPoolFixture(t),
+		key: f.key(managerWorkspace, managerProject), agents: make(map[string]CompanyAgentSnapshot),
+	}
 	e.token = unpack[struct {
 		Token string `json:"token"`
 	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", e.fx.AdminNode.Request)).Token
+	e.fx.Register.Request["agent_resource_capabilities"] = resourceCapabilities(agentresources.MaxResolveBytes)
 	f.want(200, "POST", managerNode+"/register", e.token, "", e.fx.Register.Request)
 	return e
 }
 
-func (e managerEnv) agent(id string, models []string) {
+func (e managerEnv) agent(id, model string) {
 	e.f.t.Helper()
-	e.f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-		"id": id, "name": id, "enabled": true, "capability": "notes.summarize", "model_route": routeExternal,
-		"pricing": map[string]any{"kind": "free"}, "external_models": models,
-	})
-	e.f.assignAgent("notes-project", "notes-ws", id)
+	snapshot := consumerFixtureSnapshot(id, "notes.summarize", 0)
+	snapshot.ProviderID, snapshot.ModelID, snapshot.ModelRoute = managerProvider, model, routeExternal
+	e.f.addConsumerAgent(snapshot)
+	e.f.assignAgent(managerWorkspace, managerProject, id)
+	e.agents[id] = snapshot
 }
 
 func (e managerEnv) submit(agent, key string) string {
 	e.f.t.Helper()
-	return e.f.submit(e.key, submitTask{WorkspaceID: "notes-ws", AgentID: agent, Input: json.RawMessage(`{"x":1}`), IdempotencyKey: key})
+	id, err := seedAgentTask(e.f.t, e.app, e.key.Key, e.agents[agent], key)
+	if err != nil {
+		e.f.t.Fatal(err)
+	}
+	return id
 }
 
 func (e managerEnv) claimSlot(code int, id, pool string, slot int) assignment {
@@ -102,7 +121,9 @@ func (e managerEnv) claimSlot(code int, id, pool string, slot int) assignment {
 	if code != 200 {
 		return assignment{}
 	}
-	return unpack[map[string]assignment](e.f.t, response)["assignment"]
+	a := unpack[map[string]assignment](e.f.t, response)["assignment"]
+	e.f.loadTaskResources("notes-team", e.token, a)
+	return a
 }
 
 func (e managerEnv) node() Node {
@@ -112,7 +133,7 @@ func (e managerEnv) node() Node {
 }
 
 func TestPostgresManagerDeclarations(t *testing.T) {
-	e := newManagerEnv(t, postgresFixture(t))
+	e := newManagerEnv(t)
 	f := e.f
 	for _, c := range e.fx.AdminNode.Invalid {
 		c.Request["name"], c.Request["pool_id"] = c.Name, "default"
@@ -127,14 +148,14 @@ func TestPostgresManagerDeclarations(t *testing.T) {
 	}
 	for _, c := range e.fx.PoolErrors {
 		checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", register(c.Pools)), "invalid_request")
-		checkFault(t, f.want(400, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{"worker_pools": c.Pools}), "invalid_request")
+		checkFault(t, f.beatWant(400, managerNode, e.token, map[string]any{"worker_pools": c.Pools}), "invalid_request")
 	}
 	checkFault(t, f.want(400, "POST", managerNode+"/register", e.token, "", register(tooMany)), "invalid_request")
 	if n := e.node(); len(n.WorkerPools) != 2 || n.WorkerPools[0].HostType != "claude_code" || n.AvailableSlots != 5 {
 		t.Fatalf("rejected declarations changed the pools: %+v", n.WorkerPools)
 	}
 	// Omitting the field keeps the declaration on heartbeat and resets it on register.
-	hb := unpack[nodeHeartbeat](t, f.want(200, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{}))
+	hb := unpack[nodeHeartbeat](t, f.beatWant(200, managerNode, e.token, map[string]any{}))
 	if len(hb.Agent.WorkerPools) != 2 {
 		t.Fatalf("heartbeat dropped the pools: %+v", hb.Agent)
 	}
@@ -148,7 +169,7 @@ func TestPostgresManagerDeclarations(t *testing.T) {
 	e.claimSlot(204, "default-4", "default", 4)
 	e.claimSlot(400, "default-5", "default", 5)
 
-	managed := f.node("plain", "managed", "notes-project")
+	managed := f.node("plain", "managed", managerWorkspace)
 	checkFault(t, f.want(400, "POST", "/nodes/plain/register", managed, "", map[string]any{
 		"worker_pools": []workerPool{{PoolID: "p", Capacity: 1}}}), "invalid_request")
 	f.want(200, "POST", "/nodes/plain/register", managed, "", map[string]any{})
@@ -157,12 +178,12 @@ func TestPostgresManagerDeclarations(t *testing.T) {
 }
 
 func TestPostgresManagerPoolClaims(t *testing.T) {
-	e := newManagerEnv(t, postgresFixture(t))
+	e := newManagerEnv(t)
 	f := e.f
-	e.agent("any", nil)
-	e.agent("codex-only", []string{"gpt-6.2-sol"})
+	e.agent("claude-only", managerClaude)
+	e.agent("codex-only", managerCodex)
 
-	first := e.submit("any", "t1")
+	first := e.submit("claude-only", "t1")
 	a := e.claimSlot(200, "claim-claude-0-118", "claude", 0)
 	if a.TaskID != first || *a.WorkerPool != "claude" || *a.WorkerSlot != 0 || *a.WorkerModel != "claude-opus-5-5" {
 		t.Fatalf("assignment: %+v", a)
@@ -183,7 +204,7 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 	}
 	e.claimSlot(409, "claim-claude-0-118", "claude", 1)
 
-	hb := unpack[nodeHeartbeat](t, f.want(200, "POST", managerNode+"/heartbeat", e.token, "", map[string]any{}))
+	hb := unpack[nodeHeartbeat](t, f.beatWant(200, managerNode, e.token, map[string]any{}))
 	if !slices.Equal(hb.Agent.WorkerPools, []AgentWorkerPool{{"claude", "claude-opus-5-5", 3, 1}, {"codex", "gpt-6.2-sol", 2, 2}}) ||
 		len(hb.Assignments) != 3 || hb.Assignments[0].WorkerPool == nil {
 		t.Fatalf("heartbeat state: %+v", hb)
@@ -198,15 +219,15 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 			}
 		}
 	}
-	if body := string(f.want(200, "GET", "/tasks/"+first, e.key, "alice", nil).body); strings.Contains(body, "worker_pool") {
+	if body := string(f.want(200, "GET", "/tasks/"+first, e.key.Token, "alice", nil).body); strings.Contains(body, "worker_pool") {
 		t.Fatal("consumer task view exposes the worker pool")
 	}
 
 	// Queue reasons follow the accepting pools, not the node total.
-	e.agent("nobody", []string{"unknown-model"})
+	e.agent("nobody", "unknown-model")
 	for agent, reason := range map[string]string{"codex-only": reasonCapacity, "nobody": reasonNoNode} {
 		id := e.submit(agent, "queued-"+agent)
-		if got := f.task(e.key, id); got.Status != "queued" || got.ReasonCode != reason {
+		if got := f.task(e.key.Token, id); got.Status != "queued" || got.ReasonCode != reason {
 			t.Fatalf("%s: status %s reason %s", agent, got.Status, got.ReasonCode)
 		}
 		listed := string(f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil).body)
@@ -217,11 +238,11 @@ func TestPostgresManagerPoolClaims(t *testing.T) {
 }
 
 func TestPostgresManagerPoolShrinkOverSession(t *testing.T) {
-	e := newManagerEnv(t, postgresFixture(t))
-	e.agent("any", nil)
+	e := newManagerEnv(t)
+	e.agent("claude-only", managerClaude)
 	var running []assignment
 	for i := range 4 {
-		e.submit("any", fmt.Sprint("t", i))
+		e.submit("claude-only", fmt.Sprint("t", i))
 		if i < 3 {
 			running = append(running, e.claimSlot(200, fmt.Sprint("c", i), "claude", i))
 		}
@@ -251,10 +272,10 @@ func TestPostgresManagerPoolShrinkOverSession(t *testing.T) {
 func TestPostgresManagerPlacement(t *testing.T) {
 	for _, c := range readPoolFixture(t).Placement {
 		t.Run(c.Name, func(t *testing.T) {
-			e := newManagerEnv(t, postgresFixture(t))
+			e := newManagerEnv(t)
 			for i, task := range c.Tasks {
 				agent := fmt.Sprint("agent-", i)
-				e.agent(agent, task.Models)
+				e.agent(agent, task.ModelID)
 				e.submit(agent, task.ID)
 			}
 			byPool := map[string]int{"claude": 0, "codex": 0}
@@ -284,101 +305,29 @@ func TestPostgresManagerPlacement(t *testing.T) {
 }
 
 func TestPostgresExternalWorkerPoolAndAgentModels(t *testing.T) {
-	e := newManagerEnv(t, postgresFixture(t))
+	e := newManagerEnv(t)
 	f := e.f
-	e.agent("claude-only", []string{"claude-opus-5-5"})
+	e.agent("claude-only", managerClaude)
 	issued := unpack[struct {
 		Token string `json:"token"`
 	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": "solo", "name": "Solo", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
-		"pool_id": "default", "capacity": 1, "project_ids": []string{"notes-project"}, "workspace_ids": []string{"notes-ws"},
+		"pool_id": "default", "capacity": 1, "projects": []NodeProject{{WorkspaceID: managerWorkspace, ProjectID: managerProject}},
 	}))
 	register := map[string]any{"kind": "worker", "model_route": routeExternal, "capabilities": []string{"notes.summarize"}}
 	hb := f.want(200, "POST", "/nodes/solo/register", issued.Token, "", register)
 	if strings.Contains(string(hb.body), "worker_pools") {
-		t.Fatal("an undeclared external worker must keep the old response")
+		t.Fatal("an undeclared external worker reported a pool")
 	}
 	e.submit("claude-only", "one")
-	f.claim(204, "solo", issued.Token, "unrestricted-only")
+	f.claim(204, "solo", issued.Token, "undeclared-pool")
+	register["agent_resource_capabilities"] = resourceCapabilities(agentresources.MaxResolveBytes)
 	register["worker_pools"] = []workerPool{{PoolID: "main", Model: "claude-opus-5-5", Capacity: 1}}
 	f.want(200, "POST", "/nodes/solo/register", issued.Token, "", register)
-	a := f.claim(200, "solo", issued.Token, "declared")
+	a := f.claimLoaded("solo", issued.Token, "declared")
 	if a.WorkerPool == nil || *a.WorkerPool != "main" || *a.WorkerSlot != 0 {
 		t.Fatalf("capacity-one claim: %+v", a)
 	}
 	f.claim(204, "solo", issued.Token, "full")
 
-	// external_models: validation, update semantics, and the release record.
-	path := "/admin/company-agents/claude-only"
-	checkFault(t, f.want(400, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-		"id": "bad", "name": "bad", "enabled": true, "capability": "notes.summarize", "model_route": routeNone,
-		"pricing": map[string]any{"kind": "free"}, "external_models": []string{"m"},
-	}), "invalid_request")
-	many := make([]string, 17)
-	for i := range many {
-		many[i] = fmt.Sprint("m", i)
-	}
-	checkFault(t, f.want(400, "PATCH", path, testAdmin, "", map[string]any{"external_models": many}), "invalid_request")
-	kept := unpack[CompanyAgent](t, f.want(200, "PATCH", path, testAdmin, "", map[string]any{"name": "renamed"}))
-	if !slices.Equal(kept.ExternalModels, []string{"claude-opus-5-5"}) {
-		t.Fatalf("PATCH without the field: %v", kept.ExternalModels)
-	}
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var recorded string
-	if err := db.QueryRow(`SELECT settings->>'external_models' FROM gateway_release_revisions
-		WHERE project_id='' AND agent_id='claude-only' ORDER BY revision DESC LIMIT 1`).Scan(&recorded); err != nil ||
-		recorded != `["claude-opus-5-5"]` {
-		t.Fatalf("release revision: %q %v", recorded, err)
-	}
-	cleared := unpack[CompanyAgent](t, f.want(200, "PATCH", path, testAdmin, "", map[string]any{"external_models": []string{}}))
-	if cleared.ExternalModels != nil {
-		t.Fatalf("clear: %v", cleared.ExternalModels)
-	}
-	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"external_models": []string{"x"}})
-	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"model_route": routeNone})
-}
-
-func TestPostgresWorkerPoolMetricsAndMigration(t *testing.T) {
-	f := newPostgresFixture(t)
-	g, err := OpenWithMetrics(context.Background(), f.config, AdminConfig{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.Close()
-	server := httptest.NewServer(g.Handler())
-	defer server.Close()
-	f.base = server.URL
-	e := newManagerEnv(t, f)
-	e.agent("any", nil)
-	e.submit("any", "one")
-	e.claimSlot(200, "one", "codex", 1)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	recorder := httptest.NewRecorder()
-	g.MetricsHandler().ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, "GET", "/metrics", nil))
-	for _, line := range []string{
-		`gateway_worker_pool_slots{node_id="notes-team",pool_id="claude",state="capacity"} 3`,
-		`gateway_worker_pool_slots{node_id="notes-team",pool_id="codex",state="busy"} 1`,
-	} {
-		if !strings.Contains(recorder.Body.String(), line) {
-			t.Fatalf("metrics lack %s", line)
-		}
-	}
-	body, err := migrations.ReadFile("migrations/036.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if _, err := db.ExecContext(ctx, string(body)); err != nil {
-		t.Fatalf("036 must be repeatable: %v", err)
-	}
 }

@@ -60,21 +60,19 @@ func respond(status int, body any) reply { return reply{status: status, body: bo
 type operation struct {
 	// lockFree is set for a session transaction that runs without the global
 	// advisory lock; code that must hold it returns errNeedsLock instead.
-	lockFree             bool
-	ctx                  context.Context
-	tx                   *sql.Tx
-	now                  time.Time
-	request              *http.Request
-	gateway              *Gateway
-	host                 principal
-	actor                principal
-	gate                 Role
-	workbenchAccess      workbenchRouteAccess
-	workbenchGrants      []Grant
-	workbenchReportScope *workbenchScope
-	event                AuditEvent
-	taskEvent            taskEventDetails
-	metrics              transactionMetrics
+	lockFree      bool
+	ctx           context.Context
+	tx            *sql.Tx
+	now           time.Time
+	request       *http.Request
+	gateway       *Gateway
+	host          principal
+	actor         principal
+	gate          Gate
+	selectedScope *Scope // set by reportScope; limits scopeFilter
+	event         AuditEvent
+	taskEvent     taskEventDetails
+	metrics       transactionMetrics
 }
 
 type endpoint func(*operation) (reply, error)
@@ -133,15 +131,14 @@ func (g *Gateway) routes() {
 	})
 	g.mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { writeError(w, errNotFound) })
 	g.route("POST /v1/admin/session", "", "session.login", login)
-	g.route("GET /v1/admin/session", adminSession, "", session)
-	g.route("DELETE /v1/admin/session", adminSession, "session.logout", logout)
+	g.route("GET /v1/admin/session", gateSession, "", session)
+	g.route("DELETE /v1/admin/session", gateSession, "session.logout", logout)
 	g.mux.HandleFunc("GET /v1/admin/session/oidc", g.startOIDC)
 	g.mux.HandleFunc("GET /v1/admin/session/oidc/callback", g.finishOIDC)
-	g.route("PUT /v1/admin/actors/{actor_id}/grant-revocations", RolePlatformAdmin, "auth.grant", setGrantRevocation)
-	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
+	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", workbenchSession, "auth.sessions.revoke", revokeActorSessions)
 	g.keyHandoverRoutes()
-	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
-	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
+	g.route("GET /v1/admin/bootstrap-credentials", workbenchAssign, "", listBootstrapCredentials)
+	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", workbenchAssign, "credential.revoke", revokeBootstrapCredential)
 	g.workbenchRoutes()
 	g.projectRoutes()
 	g.workbenchProviderRoutes()
@@ -155,13 +152,13 @@ func (g *Gateway) routes() {
 	g.projectResourcePolicyRoutes()
 	g.companyAgentRoutes()
 	g.workbenchPublicationRoutes()
-	g.route("POST /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}/agent-resources/preview", RoleProjectAdmin, "", previewAgentResourcesWithPolicyVisibility, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agents/{agent_id}/agent-resources/preview", workbenchAgentWrite, "", previewAgentResources)
 	g.evaluationRoutes()
 	g.workbenchRehearsalRoutes()
 	g.rudySandboxRoutes()
 	g.rudyResourceEvidenceRoutes()
 	g.taskRoutes()
-	g.route("GET /v1/tasks/{id}/result", RoleProject, "", getVerifiedTaskResult)
+	g.route("GET /v1/tasks/{id}/result", gateConsumer, "", getVerifiedTaskResult)
 	g.workflowRoutes()
 	g.enterpriseDiagnosticsRoutes()
 	g.costRoutes()
@@ -172,13 +169,13 @@ func (g *Gateway) routes() {
 	g.agentResourcePackageRoutes()
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model", g.handleModel)
 	if g.a2a != nil {
-		g.route("GET "+A2AAgentCardPath, RoleProject, "", a2aAgentCard)
+		g.route("GET "+A2AAgentCardPath, gateConsumer, "", a2aAgentCard)
 	}
 }
 
-func (g *Gateway) route(pattern string, role Role, action string, handle endpoint, workbench ...workbenchRouteAccess) {
+func (g *Gateway) route(pattern string, gate Gate, action string, handle endpoint) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-		return g.execute(r, role, action, handle, workbench...)
+		return g.execute(r, gate, action, handle)
 	}))
 }
 
@@ -222,13 +219,13 @@ func canceledRequest(ctx context.Context, err error) bool {
 	return errors.As(err, &queryErr) && queryErr.Code.Name() == "query_canceled"
 }
 
-func (g *Gateway) execute(r *http.Request, role Role, action string, handle endpoint, workbench ...workbenchRouteAccess) (reply, error) {
-	return g.executeOperation(r, role, action, handle, false, workbench...)
+func (g *Gateway) execute(r *http.Request, gate Gate, action string, handle endpoint) (reply, error) {
+	return g.executeOperation(r, gate, action, handle, false)
 }
 
-func (g *Gateway) executeOperation(r *http.Request, role Role, action string, handle endpoint, isolatedEvaluation bool, workbench ...workbenchRouteAccess) (reply, error) {
+func (g *Gateway) executeOperation(r *http.Request, gate Gate, action string, handle endpoint, isolatedEvaluation bool) (reply, error) {
 	ctx := r.Context()
-	host, err := g.hostIdentity(r, role)
+	host, err := g.hostIdentity(r, gate)
 	if err != nil {
 		return reply{}, err
 	}
@@ -237,12 +234,9 @@ func (g *Gateway) executeOperation(r *http.Request, role Role, action string, ha
 		return reply{}, err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host, gate: role}
-	if len(workbench) != 0 {
-		op.workbenchAccess = workbench[0]
-	}
-	if role != "" {
-		op.actor, err = op.authenticate(role)
+	op := operation{ctx: ctx, tx: tx, now: now, request: r, gateway: g, host: host, gate: gate}
+	if gate != "" {
+		op.actor, err = op.authenticate(gate)
 		if err != nil {
 			return reply{}, err
 		}
@@ -263,12 +257,11 @@ func (g *Gateway) executeOperation(r *http.Request, role Role, action string, ha
 	}
 	op.event = AuditEvent{
 		At: now, Action: action, Outcome: "ok",
-		ProjectID: op.actor.ProjectID, UserID: op.actor.UserID, NodeID: op.actor.nodeID,
+		WorkspaceID: op.actor.WorkspaceID, ProjectID: op.actor.ProjectID, UserID: op.actor.UserID, NodeID: op.actor.nodeID,
 		CredentialID: op.actor.credentialID,
 	}
 	if op.actor.Actor.ID != "" {
 		actor := op.actor.Actor
-		actor.Role = op.actor.Role
 		op.event.Actor = &actor
 	}
 	if action != "" {

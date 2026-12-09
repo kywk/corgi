@@ -33,7 +33,7 @@ pidfile="$OS_TMP/gw-\$n.pid"
 kill "\$(cat "\$pidfile")" 2>/dev/null || true
 sleep 3
 port=\$(( $OS_BASE_PORT + n )); mport=\$(( $OS_BASE_PORT + 100 + n ))
-env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ADMIN_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \\
+env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \\
   GATEWAY_ADDR="127.0.0.1:\$port" GATEWAY_METRICS_ADDR="127.0.0.1:\$mport" GATEWAY_METRICS_TOKEN="$OS_METRICS_TOKEN" \\
   "$OS_GATEWAY_BIN" >>"$OS_TMP/gateway-\$n.log" 2>&1 &
 echo \$! >"\$pidfile"

@@ -11,7 +11,7 @@ import tempfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 BASE = Path(__file__).resolve().parent
@@ -52,9 +52,9 @@ class Classroom(BaseHTTPRequestHandler):
             self.new_cookie = uid + "." + sign(uid)
         return uid
 
-    def gateway(self, path, body=None):
+    def gateway(self, user_id, path, body=None):
         req = Request(GATEWAY + "/v1" + path, data=None if body is None else json.dumps(body).encode(),
-                      headers={"Authorization": "Bearer " + KEY, "X-Gateway-User-ID": self.user(),
+                      headers={"Authorization": "Bearer " + KEY, "X-Gateway-User-ID": user_id,
                                "Content-Type": "application/json"})
         with urlopen(req, context=TLS, timeout=8) as resp:
             return json.load(resp)
@@ -72,7 +72,7 @@ class Classroom(BaseHTTPRequestHandler):
         if not re.fullmatch(r"/api/tasks/[A-Za-z0-9_-]+", self.path):
             return self.reply(404, {})
         try:
-            task = self.gateway(self.path[4:])
+            task = self.gateway(self.user(), self.path[4:])["task"]
             out = {"status": task["status"]}
             if out["status"] == "succeeded":
                 ref = re.fullmatch(r"stem-results/(attempt-[A-Za-z0-9_-]+\.json)", task.get("result_ref", ""))
@@ -135,10 +135,15 @@ class Classroom(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError):
             return self.reply(400, {"error": "請輸入 1 到 300 字的題目"})
         try:
-            task = self.gateway("/tasks", {"workspace_id": "classroom", "agent_id": AGENT_ID,
-                                  "input": {"question": q.strip()}, "idempotency_key": key})
+            user_id = self.user()
+            target = {"type": "agent", "id": AGENT_ID}
+            discovery = self.gateway(user_id, "/targets")
+            if target not in discovery["targets"]:
+                return self.reply(404, {"error": "目前沒有可使用的教室 Agent"})
+            task = self.gateway(user_id, "/tasks", {"target": target, "input": {"question": q.strip()},
+                                                    "idempotency_key": key})
             self.reply(202, {"task_id": task["task_id"]})
-        except (OSError, URLError):
+        except (OSError, ValueError, KeyError):
             self.reply(502, {"error": "送件未確認，請稍後再試"})
 
 

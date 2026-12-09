@@ -6,7 +6,7 @@ import type { AgentResourceRef, ManualAgentSkill } from './agent-resource-config
 import { readResourceInventory, readResourceVersions } from './agent-resource-reads';
 import type { ResourceKind, ResourceOption } from './agent-resource-reads';
 import { AdminError } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { identifier, idHint, IdentifierList, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 import './agent-resource-config.css';
 
@@ -112,13 +112,13 @@ export function ReferenceOptionPicker({ label, options, value, onAdd }: {
   </div>;
 }
 
-export function useResourceInventory(request?: AdminRequest, project?: string, enabled = true) {
-  const read = useCallback((signal: AbortSignal) => readResourceInventory(request!, project, signal), [request, project]);
+export function useResourceInventory(request?: AdminRequest, scope?: Required<AdminScope>, enabled = true) {
+  const read = useCallback((signal: AbortSignal) => readResourceInventory(request!, scope, signal), [request, scope]);
   return useAdminRead(read, undefined, Boolean(request && enabled));
 }
 
-export function InventoryReferencePicker({ request, project, inventory, kind, label, value, onAdd, eligible }: {
-  request: AdminRequest; project?: string; inventory: ReturnType<typeof useResourceInventory>;
+export function InventoryReferencePicker({ request, scope, inventory, kind, label, value, onAdd, eligible }: {
+  request: AdminRequest; scope?: Required<AdminScope>; inventory: ReturnType<typeof useResourceInventory>;
   kind: ResourceKind; label: string; value: AgentResourceRef[]; onAdd: AddReference;
   eligible?: AgentResourceRef[];
 }) {
@@ -127,11 +127,11 @@ export function InventoryReferencePicker({ request, project, inventory, kind, la
   const resources = inventory.data?.filter(resource => resource.kind === kind && resource.status === 'active' &&
     resource.latest_revision > 0 && (!eligibleResources || eligibleResources.has(resource.resource_id)));
   const selected = Boolean(resources?.some(resource => resource.resource_id === id));
-  const read = useCallback((signal: AbortSignal) => readResourceVersions(request, project, id, signal), [request, project, id]);
+  const read = useCallback((signal: AbortSignal) => readResourceVersions(request, scope, id, signal), [request, scope, id]);
   const versions = useAdminRead(read, undefined, selected && !inventory.error);
   const failure = inventory.failure;
 
-  if (project && failure instanceof AdminError && [403, 404].includes(failure.status)) {
+  if (scope && failure instanceof AdminError && [403, 404].includes(failure.status)) {
     return <ProjectReferenceEntry label={label} value={value} onAdd={onAdd} />;
   }
   if (inventory.error || !resources) return <ReadFeedback resource={inventory} label={`${label}資源庫`} />;

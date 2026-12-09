@@ -4,23 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
-const providerAdminPath = "/admin/workbench/providers"
+const providerAdminPath = "/admin/providers"
 
 type providerAcceptanceFixture struct {
-	Providers map[string]struct {
+	Workspaces map[string][]string `json:"workspaces"`
+	Providers  map[string]struct {
 		Kind    string          `json:"kind"`
 		Enabled bool            `json:"enabled"`
 		Models  map[string]bool `json:"models"`
@@ -33,17 +34,15 @@ type providerAcceptanceFixture struct {
 
 func loadProviderAcceptance(t *testing.T) providerAcceptanceFixture {
 	t.Helper()
-	raw, err := os.ReadFile("../../contracts/fixtures/project-workbench/api/dispatch.json")
+	raw, err := os.ReadFile("../../contracts/fixtures/single-track/dispatch.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frozen struct {
-		Proposal providerAcceptanceFixture `json:"proposal"`
-	}
+	var frozen providerAcceptanceFixture
 	if err := json.Unmarshal(raw, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	return frozen.Proposal
+	return frozen
 }
 
 type providerTestSource struct {
@@ -120,11 +119,41 @@ func (s *providerTestSource) manager(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprint(w, managerFixtureReply(req.ID, result))
 }
 
+func stSubmitTask(t *testing.T, g *Gateway, key ProjectKey, agentID, capability string,
+	ref ProviderModelRef, modelRoute string, requests int64, pricing AgentPricing, idempKey string) (string, error) {
+	t.Helper()
+	return seedAgentTask(t, g, key, CompanyAgentSnapshot{
+		AgentID: agentID, Capability: capability, ProviderID: ref.ProviderID, ModelID: ref.ModelID, ModelRoute: modelRoute,
+		ModelRequests: requests, Tools: []string{}, Pricing: pricing,
+	}, idempKey)
+}
+
+func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, projects ...NodeProject) string {
+	f.t.Helper()
+	wire := f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
+		"id": id, "name": id, "kind": "worker", "mode": "managed", "model_route": modelRoute,
+		"pool_id": "shared", "capacity": 1, "projects": projects,
+	})
+	token := unpack[map[string]json.RawMessage](f.t, wire)["token"]
+	var value string
+	if err := json.Unmarshal(token, &value); err != nil {
+		f.t.Fatal(err)
+	}
+	f.want(200, "POST", "/nodes/"+id+"/register", value, "", map[string]any{
+		"kind": "worker", "model_route": modelRoute, "capabilities": []string{"work"}, "ready_model_ids": readyModels,
+		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
+	})
+	return value
+}
+
 func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
-	f := newPostgresFixture(t)
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{
+		{WorkspaceID: "ws-notes", ProjectID: "pr-notes"},
+		{WorkspaceID: "ws-records", ProjectID: "pr-records"},
+	}, "provider-worker")
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 30*time.Second, 2*time.Minute
 	ctx := context.Background()
-	g, err := Open(ctx, f.config)
+	g, err := OpenWithAdmin(ctx, f.config, f.adminConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,20 +166,23 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	source := &providerTestSource{}
 	upstream := httptest.NewServer(source)
 	defer upstream.Close()
-	policy := basicPolicy("qa", "unconfirmed")
-	policy.ModelRequestBudget = 20
-	policy.ModelIDs = append(policy.ModelIDs, "boreal-assist")
-	for _, project := range []string{"pw01-alpha", "pw01-beta"} {
-		f.project(project, policy, policy)
+
+	policy := Policy{
+		Capabilities: []string{"work"}, Tools: []string{"records.read"},
+		ResourcePools: []string{"shared"}, MaxConcurrency: 2, ModelRequestBudget: 20, ModelIDs: []string{"summary-v1"},
 	}
-	if _, err := BackfillWorkbenchScopes(ctx, db, []WorkbenchScopeMapping{
-		{LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"},
-			Source: "pw01/dispatch", ConfirmedBy: "fixture"},
-		{LegacyScope: Scope{ProjectID: "pw01-beta", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-beta", WorkspaceID: "pw01-team-b"},
-			Source: "pw01/dispatch", ConfirmedBy: "fixture"},
-	}, time.Time{}); err != nil {
-		t.Fatal(err)
+	for wsID, projectIDs := range frozen.Workspaces {
+		f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]string{"id": wsID, "name": wsID})
+		for _, projectID := range projectIDs {
+			f.want(201, "POST", "/admin/workspaces/"+wsID+"/projects", testAdmin, "", map[string]any{
+				"id": projectID, "name": projectID, "background": "frozen context", "policy": policy, "limits": policy,
+			})
+		}
 	}
+	f.want(201, "POST", "/admin/workspaces", testAdmin, "", map[string]string{"id": "unconfirmed", "name": "unconfirmed"})
+	f.want(201, "POST", "/admin/workspaces/unconfirmed/projects", testAdmin, "", map[string]any{
+		"id": "pr-unconfirmed", "name": "pr-unconfirmed", "background": "frozen context", "policy": policy, "limits": policy,
+	})
 
 	anonymous, err := f.exchange("GET", providerAdminPath, "", "", nil, func(r *http.Request) {
 		r.Header.Del("X-Test-Host-Session")
@@ -159,9 +191,13 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("provider catalog without credentials returned %d, %v", anonymous.code, err)
 	}
 	checkFault(t, anonymous, "unauthenticated")
-	projectAdmin := f.key("pw01-alpha", RoleProjectAdmin).Token
-	checkFault(t, f.want(403, "GET", providerAdminPath, projectAdmin, "", nil), "forbidden")
-	checkFault(t, f.want(404, "GET", "/admin/workbench/workspaces/unknown/models", testAdmin, "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/unknown/models", testAdmin, "", nil), "not_found")
+
+	notesKey := f.key("ws-notes", "pr-notes").Key
+	recordsKey := f.key("ws-records", "pr-records").Key
+	workspaceAdmin := f.workspaceAdmin("ws-notes")
+	checkFault(t, f.want(403, "GET", providerAdminPath, workspaceAdmin, "", nil), "forbidden")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/ws-records/models", workspaceAdmin, "", nil), "not_found")
 
 	settings := func(id string, version int64, enabled bool, sendCredential bool) map[string]any {
 		endpoint := upstream.URL + "/v1"
@@ -200,7 +236,11 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		}
 		lastSuccess[id] = *p.LastSyncSuccessAt
 		for modelID, enabled := range provider.Models {
-			f.want(200, "PUT", providerAdminPath+"/"+id+"/models/"+modelID, testAdmin, "", map[string]bool{"enabled": enabled})
+			m := unpack[workbenchProviderModel](t, f.want(200, "PUT", providerAdminPath+"/"+id+"/models/"+modelID,
+				testAdmin, "", map[string]bool{"enabled": enabled}))
+			if m.Version != 1 || !slices.Equal(m.Routes, []string{routeGateway}) {
+				t.Fatalf("unexpected provider model version/routes: %+v", m)
+			}
 		}
 	}
 	checkFault(t, f.want(409, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings("atlas", 0, true, false)), "version_conflict")
@@ -224,14 +264,15 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		t.Fatalf("resync lost a manual disable: %+v", preview)
 	}
 
+	wantBoreal := []workbenchProviderModel{{
+		ProviderModelRef: frozen.Bindings["backup"], Enabled: true, Present: true, Version: 1, Routes: []string{routeGateway},
+	}}
 	for mode, reason := range map[int32]string{1: "manager_discovery_failed", 2: "manager_revision_conflict"} {
 		source.managerMode.Store(mode)
 		p := syncProvider("boreal")
 		if p.Available || p.SyncErrorCode != reason ||
 			p.LastSyncSuccessAt == nil || !p.LastSyncSuccessAt.Equal(lastSuccess["boreal"]) ||
-			!slices.Equal(listProviderModels("boreal"), []workbenchProviderModel{
-				{ProviderModelRef: frozen.Bindings["pw01-backup"], Enabled: true, Present: true},
-			}) {
+			!reflect.DeepEqual(listProviderModels("boreal"), wantBoreal) {
 			t.Fatalf("bad Manager update changed the catalog: %+v", p)
 		}
 	}
@@ -242,12 +283,12 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 
 	grant := func(workspaceID, providerID string, enabled bool) {
 		t.Helper()
-		f.want(200, "PUT", "/admin/workbench/workspaces/"+workspaceID+"/provider-grants/"+providerID,
+		f.want(200, "PUT", "/admin/workspaces/"+workspaceID+"/provider-grants/"+providerID,
 			testAdmin, "", map[string]bool{"enabled": enabled})
 	}
 	eligible := func(workspaceID string, want [][2]string) {
 		t.Helper()
-		out := f.want(200, "GET", "/admin/workbench/workspaces/"+workspaceID+"/models", testAdmin, "", nil)
+		out := f.want(200, "GET", "/admin/workspaces/"+workspaceID+"/models", testAdmin, "", nil)
 		got := unpack[map[string][]ProviderModelRef](t, out)["models"]
 		if len(got) != len(want) {
 			t.Fatalf("%s eligible models: %s", workspaceID, out.body)
@@ -258,7 +299,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 			}
 		}
 	}
-	eligible("pw01-team-a", nil)
+	eligible("ws-notes", nil)
 	for workspaceID, providers := range frozen.Grants {
 		for _, id := range providers {
 			grant(workspaceID, id, true)
@@ -269,61 +310,47 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 
 	f.want(200, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings("atlas", 1, false, false))
-	eligible("pw01-team-a", [][2]string{{"boreal", "summary-v1"}})
-	eligible("pw01-team-b", nil)
+	eligible("ws-notes", [][2]string{{"boreal", "summary-v1"}})
+	eligible("ws-records", nil)
 	f.want(200, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings("atlas", 2, true, false))
-	if _, err := db.Exec(`UPDATE gateway_workbench_providers SET available_until=now()-interval '1 second' WHERE id='boreal'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_providers SET available_until=now()-interval '1 second' WHERE id='boreal'`); err != nil {
 		t.Fatal(err)
 	}
-	eligible("pw01-team-a", [][2]string{{"atlas", "summary-v1"}})
+	eligible("ws-notes", [][2]string{{"atlas", "summary-v1"}})
 	syncProvider("boreal")
-	eligible("pw01-team-a", frozen.Eligible["before"]["pw01-team-a"])
-
-	alias := func(projectID, modelID string, ref ProviderModelRef) {
-		t.Helper()
-		res := f.want(200, "PUT", "/admin/projects/"+projectID+"/models/"+modelID, testAdmin, "",
-			map[string]any{"name": modelID, "enabled": true, "provider_model": ref})
-		m := unpack[Model](t, res)
-		if m.ProviderModel == nil || *m.ProviderModel != ref || !m.CredentialConfigured || !slices.Equal(m.Routes, []string{routeGateway}) {
-			t.Fatalf("model alias: %+v", m)
+	eligible("ws-notes", frozen.Eligible["before"]["ws-notes"])
+	for provider, rate := range map[string]string{"atlas": "2", "boreal": "3"} {
+		for _, model := range listProviderModels(provider) {
+			if model.ModelID == "summary-v1" {
+				ea5Price(t, f, model, routeGateway, primaryModelRoute, "TWD", "", 1, time.Now().Add(-time.Hour), rate, rate, 5)
+			}
 		}
 	}
-	alias("pw01-alpha", "assist", frozen.Bindings["pw01-summary"])
-	alias("pw01-beta", "assist", frozen.Bindings["pw01-summary"])
-	alias("pw01-alpha", "boreal-assist", frozen.Bindings["pw01-backup"])
-	f.addAgent("pw01-summary", "work", routeGateway, 2)
-	f.addAgent("pw01-backup", "work", routeGateway, 1)
-	f.want(200, "PATCH", "/admin/company-agents/pw01-backup", testAdmin, "", map[string]string{"model_id": "boreal-assist"})
-	for _, id := range []string{"pw01-summary", "pw01-backup"} {
-		f.assignAgent("pw01-alpha", "qa", id)
-	}
-	f.assignAgent("pw01-beta", "qa", "pw01-summary")
-	checkFault(t, f.want(403, "PUT", "/admin/projects/pw01-alpha/workspaces/unconfirmed/agents/pw01-summary",
-		testAdmin, "", map[string]bool{"allow_project_customization": false}), "policy_denied")
 
-	alpha := f.key("pw01-alpha", RoleProject, "qa").Token
-	beta := f.key("pw01-beta", RoleProject, "qa").Token
-	node := f.node("provider-worker", "managed", "pw01-alpha", "pw01-beta")
-	f.want(200, "POST", "/nodes/provider-worker/heartbeat", node, "", map[string][]string{"ready_model_ids": {"assist", "boreal-assist"}})
+	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"},
+		NodeProject{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, NodeProject{WorkspaceID: "ws-records", ProjectID: "pr-records"})
 	doModelCall := func(status int, work assignment, id string) wireResponse {
 		t.Helper()
 		return f.want(status, "POST", "/nodes/provider-worker/attempts/"+work.AttemptID+"/model", node, "",
 			modelCall{Version: work.LeaseVersion, RequestID: id, Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)})
 	}
-	input := taskInput("manager-task")
-	input.AgentID = "pw01-backup"
-	f.submit(alpha, input)
-	managerWork := f.claim(200, "provider-worker", node, "manager")
+
+	// Both models are available. The fixed binding selects Boreal.
+	if _, err := stSubmitTask(t, g, notesKey, "backup", "work", frozen.Bindings["backup"], routeGateway, 1, AgentPricing{Kind: "free"}, "manager-task"); err != nil {
+		t.Fatal(err)
+	}
+	managerWork := f.claimLoaded("provider-worker", node, "manager")
 	doModelCall(200, managerWork, "manager-call")
 	f.finish(200, "provider-worker", node, managerWork, "succeeded", "ref:manager")
 	if source.managerCalls.Load() != 1 {
 		t.Fatal("Manager did not receive the bound task model")
 	}
 
-	input = taskInput("atlas-running")
-	input.AgentID = "pw01-summary"
-	f.submit(alpha, input)
-	running := f.claim(200, "provider-worker", node, "before-revoke")
+	// Bind work to Atlas and revoke its grant mid-flight.
+	if _, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-running"); err != nil {
+		t.Fatal(err)
+	}
+	running := f.claimLoaded("provider-worker", node, "before-revoke")
 	doModelCall(200, running, "allowed")
 	call := modelCall{Version: running.LeaseVersion, RequestID: "reserved-before-revoke",
 		Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}]}`)}
@@ -333,7 +360,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+node)
 	var prepared *modelDispatch
 	var actor principal
-	_, err = g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+	_, err = g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 		actor = op.actor
 		out, dispatch, err := op.prepareModel(call)
 		prepared = dispatch
@@ -342,8 +369,10 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	if err != nil || prepared == nil {
 		t.Fatalf("model reservation before revoke: %v", err)
 	}
-	input.IdempotencyKey = "atlas-queued"
-	queued := f.submit(alpha, input)
+	queued, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "atlas-queued")
+	if err != nil {
+		t.Fatal(err)
+	}
 	grant(frozen.Revoke.WorkspaceID, frozen.Revoke.ProviderID, false)
 	if _, _, err := g.dispatchModelRoute(r, call, prepared, actor); err != errPolicy {
 		t.Fatalf("stale reservation crossed the dispatch gate: %v", err)
@@ -353,26 +382,37 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		running.AttemptID, call.RequestID).Scan(&state, &outcome); err != nil || state != ledgerReleased || outcome != modelNotSent {
 		t.Fatalf("revoked hold: %s/%s, %v", state, outcome, err)
 	}
-	for workspaceID, models := range frozen.Eligible["after"] {
-		eligible(workspaceID, models)
+	if _, err := stSubmitTask(t, g, notesKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 2, AgentPricing{Kind: "free"}, "post-revoke"); err != errPolicy {
+		t.Fatalf("ungranted workspace submission returned %v, want errPolicy", err)
 	}
-	f.addAgent("pw05-new-binding", "work", routeGateway, 1)
-	checkFault(t, f.want(403, "PUT", "/admin/projects/pw01-alpha/workspaces/qa/agents/pw05-new-binding",
-		testAdmin, "", map[string]bool{"allow_project_customization": false}), "policy_denied")
-	checkFault(t, f.want(403, "POST", "/tasks", alpha, "alice", input), "policy_denied")
-	input.IdempotencyKey = "post-revoke"
-	checkFault(t, f.want(403, "POST", "/tasks", alpha, "alice", input), "policy_denied")
 	checkFault(t, doModelCall(403, running, "never-sent"), "policy_denied")
 	if source.modelCalls.Load() != 1 {
 		t.Fatalf("revocation allowed an additional provider send: %d", source.modelCalls.Load())
 	}
 	f.claim(204, "provider-worker", node, "after-revoke")
-	if task := f.task(alpha, queued); task.Status != "cancelled" || task.ReasonCode != "policy_revoked" {
-		t.Fatalf("revoked queued work: %+v", task)
+	modelCosts := ea5Costs(t, f, "workspace_id=ws-notes&project_id=pr-notes&source=managed_model")
+	if len(modelCosts.ByPriceVersion) != 2 || modelCosts.ByPriceVersion[0].ProviderID != "atlas" ||
+		modelCosts.ByPriceVersion[1].ProviderID != "boreal" {
+		t.Fatalf("same-name Provider models shared a price aggregate: %+v", modelCosts.ByPriceVersion)
+	}
+	ea5Value(t, modelCosts.ByPriceVersion[0].EstimatedCost, "6")
+	ea5Value(t, modelCosts.ByPriceVersion[1].EstimatedCost, "9")
+	var qStatus, qReason string
+	if err := db.QueryRow(`SELECT status,reason_code FROM gateway_tasks WHERE id=$1`, queued).Scan(&qStatus, &qReason); err != nil ||
+		qStatus != "cancelled" || qReason != "policy_revoked" {
+		t.Fatalf("revoked queued work: status=%q reason=%q err=%v", qStatus, qReason, err)
 	}
 	f.finish(200, "provider-worker", node, running, "cancelled", "")
-	expected := f.submit(beta, input)
-	work := f.claim(200, "provider-worker", node, "other-workspace")
+
+	// The eligible catalog and the other Workspace still honor their own grants.
+	for workspaceID, models := range frozen.Eligible["after"] {
+		eligible(workspaceID, models)
+	}
+	expected, err := stSubmitTask(t, g, recordsKey, "summary", "work", frozen.Bindings["summary"], routeGateway, 1, AgentPricing{Kind: "free"}, "other-workspace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := f.claimLoaded("provider-worker", node, "other-workspace")
 	if work.TaskID != expected {
 		t.Fatalf("other Workspace could not claim its task: %+v", work)
 	}
@@ -380,6 +420,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	if source.modelCalls.Load() != 2 {
 		t.Fatal("other Workspace could not send a model request")
 	}
+	f.finish(200, "provider-worker", node, work, "succeeded", "ref:records")
 
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
@@ -387,57 +428,23 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-	ref := frozen.Bindings["pw01-summary"]
-	if err := op.requireProviderModel(Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"}, ref); err != errPolicy {
-		t.Fatalf("PW06 revoked binding: %v", err)
+	ref := frozen.Bindings["summary"]
+	if err := op.requireProviderModel(Scope{ProjectID: "pr-notes", WorkspaceID: "ws-notes"}, ref); err != errPolicy {
+		t.Fatalf("revoked grant requireProviderModel: %v", err)
 	}
-	if err := op.requireProviderModel(Scope{ProjectID: "pw01-beta", WorkspaceID: "pw01-team-b"}, ref); err != nil {
-		t.Fatalf("PW06 other Workspace: %v", err)
+	if err := op.requireProviderModel(Scope{ProjectID: "pr-unconfirmed", WorkspaceID: "unconfirmed"}, ref); err != errPolicy {
+		t.Fatalf("unconfirmed workspace requireProviderModel: %v", err)
 	}
-	if err := op.requireProviderModel(Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-b"}, ref); err != errNotFound {
-		t.Fatalf("PW06 false parent: %v", err)
+	if err := op.requireProviderModel(Scope{ProjectID: "pr-records", WorkspaceID: "ws-records"}, ref); err != nil {
+		t.Fatalf("active grant requireProviderModel: %v", err)
+	}
+	if err := op.requireProviderModel(Scope{ProjectID: "pr-notes", WorkspaceID: "ws-records"}, ref); err != errNotFound {
+		t.Fatalf("mismatched scope requireProviderModel: %v", err)
 	}
 	var count int
 	if err := op.row(`SELECT count(*) FROM gateway_audit WHERE action='provider.grant.write'
-		AND workspace_id='pw01-team-a' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 1 {
+		AND workspace_id='ws-notes' AND resource_id='atlas' AND reason_code='revoked' AND actor_id<>''`).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("revocation audit count %d, error %v", count, err)
-	}
-}
-
-func TestPostgresWorkbenchProviderMigration030(t *testing.T) {
-	f := newPostgresFixture(t)
-	db := f.releaseDB()
-	raw, err := os.ReadFile("../../contracts/fixtures/project-workbench/scope/scope.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedPW02Scope(t, db, raw)
-	before := pw02SourceHistory(t, db)
-	ctx := context.Background()
-	g := &Gateway{db: db}
-	for i := 0; i < 2; i++ {
-		if err := g.migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if !bytes.Equal(before, pw02SourceHistory(t, db)) {
-		t.Fatal("migration changed v1 task, attempt, release, receipt or audit history")
-	}
-	pw02CheckExpiryBackfill(t, db, raw)
-	var migrationsApplied, oldModels int
-	if err := db.QueryRow(`SELECT count(*) FROM gateway_schema_migrations WHERE version=30`).Scan(&migrationsApplied); err != nil ||
-		migrationsApplied != 1 {
-		t.Fatalf("migration 030 count %d, error %v", migrationsApplied, err)
-	}
-	err = db.QueryRow(`SELECT count(*) FROM gateway_models WHERE id='model-notes' AND provider_id IS NULL
-		AND model='notes' AND encode(credential,'escape')='fixture'`).Scan(&oldModels)
-	if err != nil || oldModels != 2 {
-		t.Fatalf("legacy model rows %d, error %v", oldModels, err)
-	}
-	_, err = db.Exec(`UPDATE gateway_models SET provider_model_id='invalid' WHERE id='model-notes'`)
-	var fault *pq.Error
-	if !errors.As(err, &fault) || fault.Code != "23503" {
-		t.Fatalf("partial Provider binding did not fail the composite foreign key: %v", err)
 	}
 }
 
@@ -449,7 +456,7 @@ func TestPostgresWorkbenchProviderStaleSync(t *testing.T) {
 	settings := map[string]any{"kind": providerOpenAI, "name": "Atlas", "endpoint": "https://provider.invalid/v1",
 		"enabled": true, "expected_version": 0, "credential": providerTestCredential}
 	f.want(200, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings)
-	if _, err := db.Exec(`UPDATE gateway_workbench_providers SET sync_sequence=2 WHERE id='atlas'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_providers SET sync_sequence=2 WHERE id='atlas'`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

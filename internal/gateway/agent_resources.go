@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,50 +68,51 @@ type AgentResourceVersionLookup struct {
 	Archive   *AgentResourceLifecycleRecord
 }
 
-var agentResourceManagerRoles = []Role{RolePlatformAdmin, RoleProjectAdmin}
+// agentResourceManagerGate is the action pair that manages the resource library.
+const agentResourceManagerGate Gate = workbenchHarnessWrite + " or " + workbenchSkillWrite
 
 type agentResourceEndpoint func(*operation, string) (reply, error)
 
 func (g *Gateway) agentResourceRoutes() {
 	g.agentResourcePolicyRoutes()
-	g.agentResourceRoute("GET /v1/admin/agent-resources", nil, "", listAgentResources)
-	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", nil, "", getAgentResource)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
+	g.agentResourceRoute("GET /v1/admin/agent-resources", gateSession, "", listAgentResources)
+	g.agentResourceRoute("POST /v1/admin/agent-resources", agentResourceManagerGate, "agent_resource.create", createAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}", gateSession, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerGate, "", previewAgentResourceUpgrade)
 	g.mux.HandleFunc("POST /v1/admin/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
-	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/approve", agentResourceManagerRoles, "agent_resource.draft.approve", approveAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/reject", agentResourceManagerRoles, "agent_resource.draft.reject", rejectAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/publish", agentResourceManagerRoles, "agent_resource.publish", publishAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
-	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
-	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerGate, "", getAgentResourceDraft)
+	g.agentResourceRoute("PUT /v1/admin/agent-resources/{resource_id}/draft", agentResourceManagerGate, "agent_resource.draft.update", putAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/preflight", agentResourceManagerGate, "", preflightAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/approve", agentResourceManagerGate, "agent_resource.draft.approve", approveAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/draft/reject", agentResourceManagerGate, "agent_resource.draft.reject", rejectAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/publish", agentResourceManagerGate, "agent_resource.publish", publishAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions", gateSession, "", listAgentResourceVersions)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/versions/{revision}", gateSession, "", getAgentResourceVersion)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/archive", agentResourceManagerGate, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/agent-resources/{resource_id}/usage", workbenchAuditRead, "", listAgentResourceUsage)
+	g.agentResourceRoute("POST /v1/admin/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerGate, "agent_resource.revoke", revokeAgentResourceVersion)
 
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources", nil, "", listAgentResources)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources", agentResourceManagerRoles, "agent_resource.create", createAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}", nil, "", getAgentResource)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerRoles, "", previewAgentResourceUpgrade)
-	g.mux.HandleFunc("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "", getAgentResourceDraft)
-	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerRoles, "agent_resource.draft.update", putAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/preflight", agentResourceManagerRoles, "", preflightAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/approve", agentResourceManagerRoles, "agent_resource.draft.approve", approveAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/draft/reject", agentResourceManagerRoles, "agent_resource.draft.reject", rejectAgentResourceDraft)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/publish", agentResourceManagerRoles, "agent_resource.publish", publishAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions", nil, "", listAgentResourceVersions)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", nil, "", getAgentResourceVersion)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerRoles, "agent_resource.archive", archiveAgentResource)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/usage", rolesForGate(adminAuditRead), "", listAgentResourceUsage)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerRoles, "agent_resource.revoke", revokeAgentResourceVersion)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources", gateSession, "", listAgentResources)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources", agentResourceManagerGate, "agent_resource.create", createAgentResource)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}", gateSession, "", getAgentResource)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/upgrades/preview", agentResourceManagerGate, "", previewAgentResourceUpgrade)
+	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/upgrades/apply", routeHandler(g.applyAgentResourceUpgrade))
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerGate, "", getAgentResourceDraft)
+	g.agentResourceRoute("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/draft", agentResourceManagerGate, "agent_resource.draft.update", putAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/draft/preflight", agentResourceManagerGate, "", preflightAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/draft/approve", agentResourceManagerGate, "agent_resource.draft.approve", approveAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/draft/reject", agentResourceManagerGate, "agent_resource.draft.reject", rejectAgentResourceDraft)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/publish", agentResourceManagerGate, "agent_resource.publish", publishAgentResource)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/versions", gateSession, "", listAgentResourceVersions)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}", gateSession, "", getAgentResourceVersion)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/archive", agentResourceManagerGate, "agent_resource.archive", archiveAgentResource)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/usage", workbenchAuditRead, "", listAgentResourceUsage)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/versions/{revision}/revoke", agentResourceManagerGate, "agent_resource.revoke", revokeAgentResourceVersion)
 }
 
-func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string, handle agentResourceEndpoint) {
+func (g *Gateway) agentResourceRoute(pattern string, gate Gate, action string, handle agentResourceEndpoint) {
 	g.mux.HandleFunc(pattern, routeHandler(func(r *http.Request) (reply, error) {
-		out, err := g.executeAgentResource(r, roles, action, handle)
+		out, err := g.executeAgentResource(r, gate, action, handle)
 		var detail *agentResourceError
 		if errors.As(err, &detail) {
 			return respond(detail.status, map[string]*agentResourceError{"error": detail}), nil
@@ -121,54 +121,28 @@ func (g *Gateway) agentResourceRoute(pattern string, roles []Role, action string
 	}))
 }
 
-func (g *Gateway) executeAgentResource(r *http.Request, roles []Role, action string, handle agentResourceEndpoint) (reply, error) {
-	var workbench []workbenchRouteAccess
-	if r.PathValue("project_id") != "" {
-		// Both library kinds share the same Workspace roles. The catalog
-		// and its attachments stay behind the global platform gate.
-		workbench = append(workbench, workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin))
-	}
-	return g.execute(r, adminScopeRead, action, func(op *operation) (reply, error) {
+func (g *Gateway) executeAgentResource(r *http.Request, gate Gate, action string, handle agentResourceEndpoint) (reply, error) {
+	return g.execute(r, gate, action, func(op *operation) (reply, error) {
 		projectID := r.PathValue("project_id")
-		grant, err := op.agentResourceGrant(projectID, roles...)
-		if err != nil {
-			return reply{}, err
-		}
-		scope := Scope{ProjectID: projectID}
+		// The platform catalog needs a global assignment; a Project library
+		// needs one covering its Workspace.
+		scope := Scope{WorkspaceID: r.PathValue("workspace_id"), ProjectID: projectID}
 		if !scope.valid() {
-			return reply{}, invalid("Invalid project_id")
+			return reply{}, invalid("Invalid workspace_id or project_id")
 		}
-		if err := op.requireExistingScope(scope); err != nil {
+		if projectID != "" {
+			p, err := op.pathProject(string(gate))
+			if err != nil {
+				return reply{}, err
+			}
+			if err := op.checkProjectManagement(p); err != nil {
+				return reply{}, err
+			}
+		} else if err := op.authorize(gate, scope); err != nil {
 			return reply{}, err
-		}
-		op.event.ProjectID = projectID
-		op.actor.Role = grant.Role
-		op.actor.Actor.Role = grant.Role
-		if op.event.Actor != nil {
-			op.event.Actor.Role = grant.Role
 		}
 		return handle(op, projectID)
-	}, workbench...)
-}
-
-// agentResourceGrant selects an actual grant covering the entire library.
-// A Workspace grant can authorize a reference target outside this API.
-func (op *operation) agentResourceGrant(projectID string, roles ...Role) (Grant, error) {
-	target := Scope{ProjectID: projectID}
-	var allowedRole bool
-	for _, grant := range op.adminGrants("", roles...) {
-		if projectID == "" && grant.Role == RoleProjectAdmin {
-			continue
-		}
-		allowedRole = true
-		if grant.Scope.covers(target) {
-			return grant, nil
-		}
-	}
-	if allowedRole || op.hasWorkbenchRouteAction() && (len(roles) == 0 || slices.Contains(roles, RoleProjectAdmin)) {
-		return Grant{}, errNotFound
-	}
-	return Grant{}, errForbidden
+	})
 }
 
 func agentResourceScope(projectID string) string {
@@ -180,14 +154,20 @@ func agentResourceScope(projectID string) string {
 
 type storedAgentResource struct {
 	AgentResource
+	workspaceID  string
 	draftVersion int64
 	rudyEvidence bool
 }
 
+func (r storedAgentResource) ownerScope() Scope {
+	return Scope{WorkspaceID: r.workspaceID, ProjectID: r.ProjectID}
+}
+
 const agentResourceOwner = `COALESCE(r.project_id,'')`
+const agentResourceWorkspace = `COALESCE(r.workspace_id,'')`
 const agentResourceSlug = `COALESCE(v.settings->>'slug',d.settings->>'slug')`
 const agentResourceName = `COALESCE(v.settings->>'name',d.settings->>'name')`
-const agentResourceFields = `r.id,` + agentResourceOwner + `,r.kind,` + agentResourceSlug + `,` + agentResourceName + `,
+const agentResourceFields = `r.id,` + agentResourceWorkspace + `,` + agentResourceOwner + `,r.kind,` + agentResourceSlug + `,` + agentResourceName + `,
 	COALESCE(v.settings->>'description',d.settings->>'description'),COALESCE(r.latest_revision,0),r.created_at,r.archive,r.draft_version,
 	r.rudy_evidence_required`
 const agentResourceData = ` FROM gateway_agent_resources r
@@ -197,7 +177,7 @@ const agentResourceData = ` FROM gateway_agent_resources r
 func scanAgentResource(row scanner) (storedAgentResource, error) {
 	var r storedAgentResource
 	var archive []byte
-	if err := row.Scan(&r.ResourceID, &r.ProjectID, &r.Kind, &r.Slug, &r.Name, &r.Description,
+	if err := row.Scan(&r.ResourceID, &r.workspaceID, &r.ProjectID, &r.Kind, &r.Slug, &r.Name, &r.Description,
 		&r.LatestRevision, &r.CreatedAt, &archive, &r.draftVersion, &r.rudyEvidence); err != nil {
 		return r, missing(err)
 	}
@@ -215,11 +195,11 @@ func (op *operation) requestedAgentResource(projectID string, lock bool) (stored
 	if !validID(id) {
 		return storedAgentResource{}, invalid("Invalid resource_id")
 	}
-	query := `SELECT ` + agentResourceFields + agentResourceData + ` WHERE r.id=$1 AND ` + agentResourceOwner + `=$2`
+	query := `SELECT ` + agentResourceFields + agentResourceData + ` WHERE r.id=$1 AND ` + agentResourceWorkspace + `=$2 AND ` + agentResourceOwner + `=$3`
 	if lock {
 		query += ` FOR UPDATE OF r`
 	}
-	r, err := scanAgentResource(op.row(query, id, projectID))
+	r, err := scanAgentResource(op.row(query, id, op.request.PathValue("workspace_id"), projectID))
 	if err == nil && op.event.Action != "" {
 		op.event.ResourceID = r.ResourceID
 	}
@@ -260,7 +240,8 @@ func listAgentResources(op *operation, projectID string) (reply, error) {
 	if query.Has("q") && (keyword == "" || len(keyword) > 128 || !utf8.ValidString(keyword) || strings.ContainsRune(keyword, 0)) {
 		return reply{}, invalid("Invalid resource search")
 	}
-	filter := base64.RawURLEncoding.EncodeToString(jsonHash([4]string{projectID, kind, status, keyword}))
+	workspaceID := op.request.PathValue("workspace_id")
+	filter := base64.RawURLEncoding.EncodeToString(jsonHash([5]string{workspaceID, projectID, kind, status, keyword}))
 	var at *time.Time
 	var after string
 	if raw := query.Get("cursor"); raw != "" {
@@ -275,12 +256,12 @@ func listAgentResources(op *operation, projectID string) (reply, error) {
 		}
 		at, after = &cursor.At, cursor.ResourceID
 	}
-	rows, err := op.rows(`SELECT `+agentResourceFields+agentResourceData+` WHERE `+agentResourceOwner+`=$1
-		AND ($2='' OR r.kind=$2)
-		AND ($3='' OR ($3='active')=(r.archive IS NULL))
-		AND ($4='' OR strpos(lower(`+agentResourceSlug+`),lower($4))>0 OR strpos(lower(`+agentResourceName+`),lower($4))>0)
-		AND ($5::timestamptz IS NULL OR r.created_at<$5 OR (r.created_at=$5 AND r.id>$6))
-		ORDER BY r.created_at DESC,r.id LIMIT $7`, projectID, kind, status, keyword, at, after, limit+1)
+	rows, err := op.rows(`SELECT `+agentResourceFields+agentResourceData+` WHERE `+agentResourceWorkspace+`=$1 AND `+agentResourceOwner+`=$2
+		AND ($3='' OR r.kind=$3)
+		AND ($4='' OR ($4='active')=(r.archive IS NULL))
+		AND ($5='' OR strpos(lower(`+agentResourceSlug+`),lower($5))>0 OR strpos(lower(`+agentResourceName+`),lower($5))>0)
+		AND ($6::timestamptz IS NULL OR r.created_at<$6 OR (r.created_at=$6 AND r.id>$7))
+		ORDER BY r.created_at DESC,r.id LIMIT $8`, workspaceID, projectID, kind, status, keyword, at, after, limit+1)
 	if err != nil {
 		return reply{}, err
 	}
@@ -342,23 +323,26 @@ func scanAgentResourceVersion(row scanner) (AgentResourceVersionLookup, error) {
 	return v, nil
 }
 
-func (op *operation) lookupAgentResourceVersion(projectID string, ref AgentResourceReference, includePlatform, includeSettings bool) (AgentResourceVersionLookup, error) {
+func (op *operation) lookupAgentResourceVersion(scope Scope, ref AgentResourceReference, includeSettings bool) (AgentResourceVersionLookup, error) {
 	if !validID(ref.ResourceID) || ref.Revision < 1 {
 		return AgentResourceVersionLookup{}, invalid("Invalid resource reference")
 	}
 	return scanAgentResourceVersion(op.row(`SELECT `+agentResourceVersionFields+`CASE WHEN $5 AND v.body_purged_at IS NULL THEN v.settings END`+agentResourceVersionData+`
-		WHERE r.id=$1 AND v.revision=$2 AND (`+agentResourceOwner+`=$3 OR ($4 AND r.project_id IS NULL))`,
-		ref.ResourceID, ref.Revision, projectID, includePlatform, includeSettings))
+		WHERE r.id=$1 AND v.revision=$2 AND `+agentResourceWorkspace+`=$3 AND `+agentResourceOwner+`=$4`,
+		ref.ResourceID, ref.Revision, scope.WorkspaceID, scope.ProjectID, includeSettings))
 }
 
 // resolveAgentResourceVersion reads a fixed platform or same-Project version in
 // the caller's transaction. The caller authorizes the target and decides whether
 // an archived or revoked version is usable for its specific operation.
 func (op *operation) resolveAgentResourceVersion(target Scope, ref AgentResourceReference) (AgentResourceVersionLookup, error) {
-	if !target.valid() {
-		return AgentResourceVersionLookup{}, invalid("Invalid resource target scope")
+	if !target.valid() || !validID(ref.ResourceID) || ref.Revision < 1 {
+		return AgentResourceVersionLookup{}, invalid("Invalid resource scope or reference")
 	}
-	return op.lookupAgentResourceVersion(target.ProjectID, ref, true, true)
+	return scanAgentResourceVersion(op.row(`SELECT `+agentResourceVersionFields+
+		`CASE WHEN v.body_purged_at IS NULL THEN v.settings END`+agentResourceVersionData+`
+		WHERE r.id=$1 AND v.revision=$2 AND (r.workspace_id IS NULL OR (r.workspace_id=$3 AND r.project_id=$4))`,
+		ref.ResourceID, ref.Revision, target.WorkspaceID, target.ProjectID))
 }
 
 func getAgentResourceVersion(op *operation, projectID string) (reply, error) {
@@ -370,8 +354,8 @@ func getAgentResourceVersion(op *operation, projectID string) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	_, manageErr := op.agentResourceGrant(projectID, agentResourceManagerRoles...)
-	v, err := op.lookupAgentResourceVersion(projectID, AgentResourceReference{r.ResourceID, revision}, false, manageErr == nil)
+	manageErr := op.authorize(agentResourceManagerGate, Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID})
+	v, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, revision}, manageErr == nil)
 	return respond(http.StatusOK, v.AgentResourceVersion), err
 }
 
@@ -401,8 +385,8 @@ func listAgentResourceVersions(op *operation, projectID string) (reply, error) {
 		}
 	}
 	rows, err := op.rows(`SELECT `+agentResourceVersionFields+`NULL::jsonb`+agentResourceVersionData+`
-		WHERE r.id=$1 AND `+agentResourceOwner+`=$2 AND ($3::bigint=0 OR v.revision<$3)
-		ORDER BY v.revision DESC LIMIT $4`, r.ResourceID, projectID, before, limit+1)
+		WHERE r.id=$1 AND ($2::bigint=0 OR v.revision<$2)
+		ORDER BY v.revision DESC LIMIT $3`, r.ResourceID, before, limit+1)
 	if err != nil {
 		return reply{}, err
 	}
@@ -452,7 +436,7 @@ func listAgentResourceUsage(op *operation, projectID string) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		if _, err := op.lookupAgentResourceVersion(projectID, AgentResourceReference{r.ResourceID, revision}, false, false); err != nil {
+		if _, err := op.lookupAgentResourceVersion(r.ownerScope(), AgentResourceReference{r.ResourceID, revision}, false); err != nil {
 			return reply{}, err
 		}
 	}

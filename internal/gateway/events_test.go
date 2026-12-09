@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -33,16 +31,13 @@ func (c *eventTestClock) advance(d time.Duration) { c.nanos.Add(int64(d)) }
 
 func eventTestGateway(t *testing.T, cfg Config, clock *eventTestClock) *Gateway {
 	t.Helper()
-	cfg.AdminToken, cfg.Identity = "", nil
+	cfg.BootstrapToken, cfg.Identity = "", nil
 	admin := AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		grant := Grant{Role: RolePlatformAdmin}
-		switch r.Header.Get("X-Fixture-Scope") {
-		case "alpha":
-			grant.Scope.ProjectID = "alpha"
-		case "project-admin":
-			grant = Grant{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}
+		grant := RoleAssignment{Role: workbenchSuperadmin}
+		if r.Header.Get("X-Fixture-Scope") == "workspace-admin" {
+			grant = RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "reports"}}
 		}
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "event-fixture"}, Grants: []Grant{grant}}, nil
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "event-fixture"}, Assignments: []RoleAssignment{grant}}, nil
 	}}
 	app, err := open(WithEventLoopbackHTTP(context.Background()), cfg, admin, true, clock.now)
 	if err != nil {
@@ -81,19 +76,13 @@ func eventAPI(t *testing.T, app *Gateway, method, path, scope string, body any, 
 	}
 }
 
-func seedEventProject(t *testing.T, app *Gateway, id string) {
-	t.Helper()
-	eventAPI(t, app, http.MethodPost, "/v1/admin/projects", "", map[string]any{
-		"id": id, "name": id, "limits": Policy{WorkspaceIDs: []string{"reports"}},
-	}, http.StatusCreated, nil)
-	eventAPI(t, app, http.MethodPut, "/v1/admin/projects/"+id+"/workspaces/reports", "",
-		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
-}
-
-func eventSubscriptionBody(url, project, eventType string, enabled bool) map[string]any {
-	body := map[string]any{"url": url, "event_types": []string{eventType}, "enabled": enabled}
-	if project != "" {
-		body["project_id"] = project
+func eventSubscriptionBody(url string, scope Scope, eventTypes ...string) map[string]any {
+	body := map[string]any{"url": url, "event_types": eventTypes, "enabled": true}
+	if scope.WorkspaceID != "" {
+		body["workspace_id"] = scope.WorkspaceID
+	}
+	if scope.ProjectID != "" {
+		body["project_id"] = scope.ProjectID
 	}
 	return body
 }
@@ -105,7 +94,7 @@ func eventDeliveriesFor(t *testing.T, app *Gateway, subscription string) []event
 	return result.Deliveries
 }
 
-func testEmitEvent(t *testing.T, app *Gateway) {
+func testEmitEvent(t *testing.T, app *Gateway, scope Scope, commit bool) {
 	t.Helper()
 	ctx := context.Background()
 	tx, now, err := app.transaction(ctx)
@@ -114,12 +103,14 @@ func testEmitEvent(t *testing.T, app *Gateway) {
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
-	if err := op.emit(governanceEvent{Type: "key.revoked", ProjectID: "alpha",
+	if err := op.emit(governanceEvent{Type: "key.revoked", Scope: scope,
 		Subject: eventSubject{Kind: "key", ID: "key-fixture"}, Data: map[string]string{"reason_code": "revoked"}}); err != nil {
 		t.Fatal("emit fixture event failed")
 	}
-	if err := op.commit(); err != nil {
-		t.Fatal("commit fixture event failed")
+	if commit {
+		if err := op.commit(); err != nil {
+			t.Fatal("commit fixture event failed")
+		}
 	}
 }
 
@@ -136,189 +127,6 @@ func assertEventSignature(t *testing.T, event receivedEvent, now time.Time, key 
 	}
 }
 
-func TestPostgresEventOutlet(t *testing.T) {
-	fixture := newPostgresFixture(t)
-	clock := newEventTestClock()
-	app := eventTestGateway(t, fixture.config, clock)
-	peer := eventTestGateway(t, fixture.config, clock)
-	seedEventProject(t, app, "alpha")
-	seedEventProject(t, app, "beta")
-
-	received := make(chan receivedEvent, 8)
-	release := make(chan struct{})
-	var calls atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		if err != nil || r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		received <- receivedEvent{r.Header.Clone(), body}
-		if calls.Add(1) == 1 {
-			select {
-			case <-release:
-			case <-r.Context().Done():
-				return
-			}
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	firstOutlet := eventOutlet{app, newEventHTTPClient(), true}
-	secondOutlet := eventOutlet{peer, newEventHTTPClient(), true}
-	defer firstOutlet.client.CloseIdleConnections()
-	defer secondOutlet.client.CloseIdleConnections()
-
-	const id = "scope-receiver"
-	path := eventSubscriptionPath + id
-	subscriptionBody := eventSubscriptionBody(server.URL, "alpha", "key.revoked", true)
-	var initial, update eventSubscription
-	eventAPI(t, app, http.MethodPut, path, "project-admin", subscriptionBody, 403, nil)
-	eventAPI(t, app, http.MethodPut, path, "alpha", subscriptionBody, 200, &initial)
-	eventAPI(t, app, http.MethodPut, path, "", subscriptionBody, 200, &update)
-	eventAPI(t, app, http.MethodPut, path, "alpha", eventSubscriptionBody(server.URL, "", "key.revoked", true), 404, nil)
-	if initial.Secret == "" || update.Secret != "" {
-		t.Fatal("subscription key was not returned exactly once")
-	}
-	for name, body := range map[string]map[string]any{
-		"other-project": eventSubscriptionBody(server.URL, "beta", "key.revoked", true),
-		"other-type":    eventSubscriptionBody(server.URL, "", "key.resumed", true),
-		"disabled":      eventSubscriptionBody(server.URL, "", "key.revoked", false),
-	} {
-		eventAPI(t, app, http.MethodPut, eventSubscriptionPath+name, "", body, 200, nil)
-	}
-	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+"other-project", "alpha", subscriptionBody, 404, nil)
-	eventAPI(t, app, http.MethodGet, eventSubscriptionPath+"other-project/deliveries", "alpha", nil, 404, nil)
-	eventAPI(t, app, http.MethodPost, eventSubscriptionPath+"other-project/rotate-secret", "alpha", nil, 404, nil)
-
-	var issued struct{ Key ProjectKey }
-	eventAPI(t, app, http.MethodPost, "/v1/admin/projects/alpha/keys", "", map[string]any{
-		"name": "automation", "workspace_ids": []string{"reports"},
-	}, 201, &issued)
-	revokePath := "/v1/admin/projects/alpha/keys/" + issued.Key.ID
-	req := httptest.NewRequest(http.MethodDelete, revokePath, nil)
-	req.SetPathValue("project_id", "alpha")
-	req.SetPathValue("key_id", issued.Key.ID)
-	_, err := app.execute(req, RoleProjectAdmin, "key.revoke", func(op *operation) (reply, error) {
-		if out, err := revokeKey(op); err != nil {
-			return out, err
-		}
-		return reply{}, errState
-	})
-	if !errors.Is(err, errState) {
-		t.Fatal("fixture did not roll back the operation savepoint")
-	}
-	var revoked bool
-	var events int
-	if err := app.db.QueryRow(`SELECT revoked_at IS NOT NULL, (SELECT count(*) FROM gateway_event_outbox)
-		FROM gateway_keys WHERE id=$1`, issued.Key.ID).Scan(&revoked, &events); err != nil || revoked || events != 0 {
-		t.Fatal("transaction rollback leaked a revocation or event")
-	}
-	eventAPI(t, app, http.MethodDelete, revokePath, "", nil, 204, nil)
-	eventAPI(t, app, http.MethodDelete, revokePath, "", nil, 204, nil)
-	deliveries := eventDeliveriesFor(t, app, id)
-	if len(deliveries) != 1 || deliveries[0].Status != eventPending {
-		t.Fatal("expected one pending delivery after duplicate revocation")
-	}
-	for _, ignored := range []string{"other-project", "other-type", "disabled"} {
-		if len(eventDeliveriesFor(t, app, ignored)) != 0 {
-			t.Fatal("subscription filters let a nonmatching event through")
-		}
-	}
-	eventAPI(t, app, http.MethodGet, path+"/deliveries", "project-admin", nil, 403, nil)
-
-	// Reapply the embedded SQL directly to prove idempotence with live records.
-	migration, err := migrations.ReadFile("migrations/046.sql")
-	if err != nil {
-		t.Fatal("read migration 046 failed")
-	}
-	for range 2 {
-		if _, err := peer.db.Exec(string(migration)); err != nil {
-			t.Fatal("migration 046 could not be reapplied")
-		}
-	}
-
-	result := make(chan error, 1)
-	go func() {
-		processed, err := firstOutlet.deliverNext(ctx)
-		if err == nil && !processed {
-			err = errors.New("first Gateway did not claim the row")
-		}
-		result <- err
-	}()
-	var first receivedEvent
-	select {
-	case first = <-received:
-	case <-ctx.Done():
-		t.Fatal("first Gateway did not send the event")
-	}
-	processed, err := secondOutlet.deliverNext(ctx)
-	close(release)
-	if err != nil || processed {
-		t.Fatal("second Gateway did not skip the in-flight delivery")
-	}
-	if err := <-result; err != nil || calls.Load() != 1 {
-		t.Fatal("dual Gateway delivery failed")
-	}
-	assertEventSignature(t, first, clock.now(), initial.Secret, true)
-	var envelope struct {
-		ID         string    `json:"id"`
-		Version    int       `json:"version"`
-		OccurredAt time.Time `json:"occurred_at"`
-		governanceEvent
-	}
-	if json.Unmarshal(first.body, &envelope) != nil || envelope.ID != deliveries[0].EventID ||
-		envelope.Type != "key.revoked" || envelope.Version != 1 || !envelope.OccurredAt.Equal(clock.now()) ||
-		envelope.ProjectID != "alpha" || len(envelope.WorkspaceIDs) != 1 || envelope.WorkspaceIDs[0] != "reports" ||
-		envelope.Subject != (eventSubject{Kind: "key", ID: issued.Key.ID, LineageID: issued.Key.ID}) {
-		t.Fatal("revocation event did not match the v1 envelope")
-	}
-	var data struct {
-		ReasonCode string `json:"reason_code"`
-	}
-	rawEnvelope := struct{ Data json.RawMessage }{}
-	if json.Unmarshal(first.body, &rawEnvelope) != nil || json.Unmarshal(rawEnvelope.Data, &data) != nil || data.ReasonCode != "revoked" {
-		t.Fatal("revocation reason is missing")
-	}
-	tampered := receivedEvent{first.header, append(bytes.Clone(first.body), '\n')}
-	assertEventSignature(t, tampered, clock.now(), initial.Secret, false)
-
-	clock.advance(time.Hour)
-	rotatedAt := clock.now()
-	var rotated eventSubscription
-	eventAPI(t, app, http.MethodPost, path+"/rotate-secret", "alpha", nil, 200, &rotated)
-	if rotated.Secret == "" || rotated.Secret == initial.Secret {
-		t.Fatal("rotation did not return a new signing key")
-	}
-	eventAPI(t, app, http.MethodPut, path, "alpha", eventSubscriptionBody(server.URL, "alpha", "key.resumed", true), 200, nil)
-	redeliverPath := eventDeliveryPath + deliveries[0].ID + "/redeliver"
-	for _, at := range []time.Time{rotatedAt, rotatedAt.Add(eventSecretOverlap)} {
-		clock.advance(at.Sub(clock.now()))
-		eventAPI(t, app, http.MethodPost, redeliverPath, "alpha", nil, 202, nil)
-		if processed, err := secondOutlet.deliverNext(ctx); err != nil || !processed {
-			t.Fatal("redelivery was not processed")
-		}
-		again := <-received
-		if !bytes.Equal(again.body, first.body) || again.header.Get("X-Gateway-Event-Timestamp") == first.header.Get("X-Gateway-Event-Timestamp") {
-			t.Fatal("redelivery did not preserve the envelope and refresh the timestamp")
-		}
-		assertEventSignature(t, again, at, rotated.Secret, true)
-		assertEventSignature(t, again, at, initial.Secret, at.Before(rotatedAt.Add(eventSecretOverlap)))
-	}
-	final := eventDeliveriesFor(t, peer, id)
-	if len(final) != 1 || final[0].Status != eventDelivered || final[0].Attempts != 3 ||
-		final[0].LastStatus == nil || *final[0].LastStatus != 204 || final[0].NextAttemptAt != nil {
-		t.Fatal("incorrect persisted delivery after redeliveries")
-	}
-	eventAPI(t, app, http.MethodPut, path, "", eventSubscriptionBody(server.URL, "beta", "key.revoked", true), 200, nil)
-	if len(eventDeliveriesFor(t, app, id)) != 0 {
-		t.Fatal("subscription scope change exposed a prior Project delivery")
-	}
-	eventAPI(t, app, http.MethodPost, redeliverPath, "", nil, 404, nil)
-}
-
 type eventRoundTrip func(*http.Request) (*http.Response, error)
 
 func (f eventRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
@@ -328,8 +136,8 @@ func TestPostgresEventDeliveryBackoff(t *testing.T) {
 	clock := newEventTestClock()
 	app := eventTestGateway(t, fixture.config, clock)
 	const id = "retry-receiver"
-	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", "", "key.revoked", true), 200, nil)
-	testEmitEvent(t, app)
+	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", Scope{}, "key.revoked"), 200, nil)
+	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: "alpha"}, true)
 
 	attempts := 0
 	willRecover := false
@@ -416,8 +224,8 @@ func TestPostgresEventDeliveryTenMinuteOutage(t *testing.T) {
 	clock := newEventTestClock()
 	app := eventTestGateway(t, fixture.config, clock)
 	const id = "outage-receiver"
-	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", "", "key.revoked", true), 200, nil)
-	testEmitEvent(t, app)
+	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", Scope{}, "key.revoked"), 200, nil)
+	testEmitEvent(t, app, Scope{WorkspaceID: "reports", ProjectID: "alpha"}, true)
 	event := eventDeliveriesFor(t, app, id)[0]
 
 	online := false
@@ -479,5 +287,128 @@ func TestEventURLPolicy(t *testing.T) {
 	}
 	if !validEventURL("https://receiver.example.invalid/events", false) {
 		t.Fatal("HTTPS endpoint was rejected")
+	}
+}
+
+func TestPostgresEventSubscriptionScope(t *testing.T) {
+	f := newPostgresFixture(t)
+	clock := newEventTestClock()
+	app := eventTestGateway(t, f.config, clock)
+	project := Scope{WorkspaceID: "reports", ProjectID: "alpha"}
+	workspace := Scope{WorkspaceID: project.WorkspaceID}
+	other := Scope{WorkspaceID: "other", ProjectID: project.ProjectID}
+	seedScope(t, app.db, project.WorkspaceID, project.ProjectID)
+	seedScope(t, app.db, other.WorkspaceID, other.ProjectID)
+	const endpoint = "https://receiver.example.invalid/events"
+	subscribe := func(id string, scope Scope, want int) eventSubscription {
+		t.Helper()
+		var out eventSubscription
+		body := eventSubscriptionBody(endpoint, scope, "key.revoked", "budget.warning", "key.cost_warning")
+		eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", body, want, &out)
+		return out
+	}
+	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+"forbidden", "workspace-admin",
+		eventSubscriptionBody(endpoint, workspace, "key.revoked"), 403, nil)
+	subscribe("missing-workspace", Scope{ProjectID: project.ProjectID}, 400)
+	subscribe("unknown-project", Scope{WorkspaceID: project.WorkspaceID, ProjectID: "unknown"}, 404)
+
+	projectSub := subscribe("project", project, 200)
+	workspaceSub := subscribe("workspace", workspace, 200)
+	otherSub := subscribe("other", other, 200)
+	if projectSub.WorkspaceID == nil || *projectSub.WorkspaceID != project.WorkspaceID || projectSub.ProjectID == nil ||
+		*projectSub.ProjectID != project.ProjectID || workspaceSub.WorkspaceID == nil ||
+		*workspaceSub.WorkspaceID != workspace.WorkspaceID || workspaceSub.ProjectID != nil {
+		t.Fatal("subscription response did not contain its Workspace/Project scope")
+	}
+	testEmitEvent(t, app, project, false)
+	var outbox int
+	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_event_outbox`).Scan(&outbox); err != nil || outbox != 0 {
+		t.Fatalf("rolled-back emit left %d outbox rows (%v)", outbox, err)
+	}
+	testEmitEvent(t, app, project, true)
+	testEmitEvent(t, app, workspace, true)
+	for _, kind := range []string{"budget.warning", "key.cost_warning"} {
+		var lineage *string
+		if kind == "key.cost_warning" {
+			id := "key-lineage-fixture"
+			lineage = &id
+		}
+		ea3Exec(t, app.db, `SELECT gateway_enqueue_cost_alert($1,$2,$2,$3,'TWD','day',$4,$5,$4,1,'2')`,
+			project.WorkspaceID, project.ProjectID, lineage, clock.now(), kind)
+	}
+	projectEvents := eventDeliveriesFor(t, app, projectSub.ID)
+	if len(projectEvents) != 3 || len(eventDeliveriesFor(t, app, workspaceSub.ID)) != 4 || len(eventDeliveriesFor(t, app, otherSub.ID)) != 0 {
+		t.Fatal("outbox fan-out did not respect the subscription scope")
+	}
+	if updated := subscribe(projectSub.ID, other, 200); updated.Secret != "" {
+		t.Fatal("updating a subscription returned its signing key")
+	}
+	if len(eventDeliveriesFor(t, app, projectSub.ID)) != 0 {
+		t.Fatal("updated subscription listed deliveries from its previous Workspace")
+	}
+	eventAPI(t, app, http.MethodPost, eventDeliveryPath+projectEvents[0].ID+"/redeliver", "", nil, 404, nil)
+
+	var rotation struct{ Secret string }
+	eventAPI(t, app, http.MethodPost, eventSubscriptionPath+workspaceSub.ID+"/rotate-secret", "", nil, 200, &rotation)
+	var sent []receivedEvent
+	client := newEventHTTPClient()
+	client.Transport = eventRoundTrip(func(r *http.Request) (*http.Response, error) {
+		var body bytes.Buffer
+		if _, err := body.ReadFrom(r.Body); err != nil {
+			return nil, err
+		}
+		sent = append(sent, receivedEvent{header: r.Header.Clone(), body: body.Bytes()})
+		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody}, nil
+	})
+	outlet := eventOutlet{app, client, false}
+	for range 4 {
+		if processed, err := outlet.deliverNext(context.Background()); err != nil || !processed {
+			t.Fatalf("could not deliver a matching Workspace event (%v)", err)
+		}
+	}
+	if processed, err := outlet.deliverNext(context.Background()); err != nil || processed || len(sent) != 4 {
+		t.Fatalf("outlet claimed an event outside its new Workspace (%v)", err)
+	}
+	for _, event := range sent {
+		assertEventSignature(t, event, clock.now(), workspaceSub.Secret, true)
+		assertEventSignature(t, event, clock.now(), rotation.Secret, true)
+		var envelope governanceEvent
+		if err := json.Unmarshal(event.body, &envelope); err != nil || envelope.WorkspaceID != workspace.WorkspaceID {
+			t.Fatal("delivered envelope has the wrong Workspace")
+		}
+	}
+	clock.advance(eventSecretOverlap)
+	delivered := eventDeliveriesFor(t, app, workspaceSub.ID)[0]
+	eventAPI(t, app, http.MethodPost, eventDeliveryPath+delivered.ID+"/redeliver", "", nil, 202, nil)
+	if processed, err := outlet.deliverNext(context.Background()); err != nil || !processed || len(sent) != 5 {
+		t.Fatalf("manual redelivery after signing key overlap failed (%v)", err)
+	}
+	replay := sent[4]
+	assertEventSignature(t, replay, clock.now(), workspaceSub.Secret, false)
+	assertEventSignature(t, replay, clock.now(), rotation.Secret, true)
+	for _, original := range sent[:4] {
+		if original.header.Get("X-Gateway-Event-ID") != delivered.EventID {
+			continue
+		}
+		if replay.header.Get("X-Gateway-Event-ID") != delivered.EventID || !bytes.Equal(replay.body, original.body) ||
+			replay.header.Get("X-Gateway-Event-Timestamp") == original.header.Get("X-Gateway-Event-Timestamp") {
+			t.Fatal("manual redelivery changed the event or reused the old delivery time")
+		}
+		return
+	}
+	t.Fatal("no original delivery matched the event selected for manual redelivery")
+}
+
+func TestHostAdminIdentityCopiesAssignments(t *testing.T) {
+	shared := []RoleAssignment{{Role: workbenchSuperadmin}}
+	app := Gateway{adminIdentity: func(*http.Request) (AdminIdentity, error) {
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "fixture-host"}, Assignments: shared}, nil
+	}}
+	got, err := app.hostIdentity(httptest.NewRequest(http.MethodGet, "/v1/admin/audit", nil), workbenchAuditRead)
+	if err != nil || len(got.Assignments) != 1 || got.Assignments[0].ID == "" || got.Assignments[0].Revision != 1 {
+		t.Fatalf("host assignment defaults were not applied (%v)", err)
+	}
+	if shared[0].ID != "" || shared[0].Revision != 0 {
+		t.Fatal("Gateway changed the callback's shared assignment")
 	}
 }

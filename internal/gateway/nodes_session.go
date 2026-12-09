@@ -42,8 +42,8 @@ var (
 
 func (g *Gateway) nodeSessionRoutes() {
 	handler := nodeSessionHandler{g}
-	g.route("POST /v1/nodes/{node_id}/sessions", roleNode, "node.session.open", openNodeSession)
-	g.route("DELETE /v1/nodes/{node_id}/sessions/{session_id}", roleNode, "node.session.close", closeNodeSession)
+	g.route("POST /v1/nodes/{node_id}/sessions", gateNode, "node.session.open", openNodeSession)
+	g.route("DELETE /v1/nodes/{node_id}/sessions/{session_id}", gateNode, "node.session.close", closeNodeSession)
 	g.mux.HandleFunc("GET /v1/nodes/{node_id}/sessions/{session_id}/stream", func(w http.ResponseWriter, r *http.Request) {
 		g.sessions.ServeStream(w, r, handler)
 	})
@@ -242,7 +242,7 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 	if !h.g.sessionExpireDue() {
 		r = r.WithContext(context.WithValue(r.Context(), lockFreeKey{}, true))
 	}
-	_, err := h.g.execute(r, roleNode, "", func(op *operation) (reply, error) {
+	_, err := h.g.execute(r, gateNode, "", func(op *operation) (reply, error) {
 		sessionID := r.PathValue("session_id")
 		s, found, err := op.nodeSession(op.actor.nodeID)
 		if err != nil {
@@ -256,8 +256,9 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 			transport = "websocket"
 		}
 		accounting := r.Header.Get(modelmeter.AccountingHeader) == "1"
-		if _, err := op.exec(`UPDATE gateway_node_sessions SET transport=$2,credential_id=$3,model_accounting=$4 WHERE node_id=$1`,
-			op.actor.nodeID, transport, nilID(op.actor.credentialID), accounting); err != nil {
+		if _, err := op.exec(`UPDATE gateway_node_sessions SET transport=$2,credential_id=$3,
+			model_accounting=model_accounting OR $4 WHERE node_id=$1 AND session_id=$5`,
+			op.actor.nodeID, transport, nilID(op.actor.credentialID), accounting, sessionID); err != nil {
 			return reply{}, err
 		}
 		ref = SessionRef{Key: SessionKey{SessionKindNode, op.actor.nodeID}, SessionID: s.SessionID, Epoch: s.Epoch}
@@ -266,14 +267,14 @@ func (h nodeSessionHandler) Authorize(r *http.Request) (SessionRef, error) {
 	return ref, err
 }
 
-// Heartbeat runs the same transaction as POST /heartbeat for a session.
+// Heartbeat applies a session heartbeat to the node and its leases.
 func (h nodeSessionHandler) Heartbeat(ctx context.Context, ref SessionRef, raw json.RawMessage) (SessionOutcome, error) {
 	body, leases, err := sessionHeartbeatBody(raw)
 	if err != nil {
 		return SessionOutcome{}, err
 	}
 	return h.run(ctx, ref, body, true, len(leases) > 0 || bytes.Contains(body, []byte("agent_resource_capabilities")), func(op *operation) (SessionOutcome, error) {
-		out, err := heartbeatNode(op)
+		out, err := applyNodeHeartbeat(op)
 		if err != nil {
 			return SessionOutcome{}, err
 		}
@@ -335,8 +336,8 @@ func (h nodeSessionHandler) runTx(ctx context.Context, ref SessionRef, body []by
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("node_id", ref.Key.ID)
-	op := operation{ctx: ctx, tx: tx, now: now, request: request, gateway: g, gate: roleNode,
-		actor: principal{Identity: Identity{Role: roleNode}, nodeID: ref.Key.ID}, lockFree: !lock}
+	op := operation{ctx: ctx, tx: tx, now: now, request: request, gateway: g, gate: gateNode,
+		actor: principal{AdminIdentity: AdminIdentity{Actor: Actor{Kind: "node", ID: ref.Key.ID, Role: "node"}}, nodeID: ref.Key.ID}, lockFree: !lock}
 	s, found, err := op.nodeSession(ref.Key.ID)
 	if err != nil {
 		return SessionOutcome{}, err
@@ -460,12 +461,13 @@ func (op *operation) nodeWorkAvailable(n Node) (bool, error) {
 	}
 	var found bool
 	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_tasks t
-		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
-		WHERE t.status='queued' AND t.project_id=ANY($1) AND ($2 OR t.workspace_id=ANY($3))
-		AND (d.task_id IS NOT NULL OR t.capability=ANY($4))
-		AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ?| $5))`,
-		pq.Array(n.ProjectIDs), n.ModelRoute != routeExternal, pq.Array(n.WorkspaceIDs), pq.Array(n.Capabilities),
-		pq.Array(n.freeWorkerModels())).Scan(&found)
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
+		WHERE t.status='queued' AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
+			AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
+		AND (d.target_type='group' OR (t.capability=ANY($2)
+			AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$4)
+			AND ($4<>'external' OR t.agent_snapshot->>'model_id'=ANY($3)))))`,
+		n.ID, pq.Array(n.Capabilities), pq.Array(n.freeWorkerModels()), n.ModelRoute).Scan(&found)
 	return found, err
 }
 
@@ -504,8 +506,8 @@ func (op *operation) notifyQueuedTask(projectID, workspaceID, capability, modelR
 	}
 	rows, err := op.rows(`SELECT n.id FROM gateway_nodes n
 		JOIN gateway_node_sessions s ON s.node_id=n.id AND s.closed_at IS NULL AND s.last_seen_at>$6
-		WHERE n.enabled AND NOT n.draining AND $1=ANY(n.project_ids)
-		AND (n.model_route<>'external' OR $2=ANY(n.workspace_ids))
+		WHERE n.enabled AND NOT n.draining AND EXISTS (SELECT 1 FROM gateway_node_projects np
+			WHERE np.node_id=n.id AND np.workspace_id=$2 AND np.project_id=$1)
 		AND ($3='' OR $3=ANY(n.capabilities)) AND ($4='' OR n.model_route=$4)
 		ORDER BY n.id LIMIT $5`,
 		projectID, workspaceID, capability, modelRoute, notifyWorkNodeLimit, op.now.Add(-op.gateway.leaseTTL))

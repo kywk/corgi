@@ -2,12 +2,12 @@ package gateway
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 type ReleaseReview struct {
@@ -15,16 +15,16 @@ type ReleaseReview struct {
 	DraftVersion     int64     `json:"draft_version"`
 	PreflightID      string    `json:"preflight_id"`
 	ActorID          string    `json:"actor_id"`
-	ActorRole        Role      `json:"actor_role"`
+	ActorRole        string    `json:"actor_role"`
 	Scope            Scope     `json:"scope"`
 	At               time.Time `json:"at"`
 	ReasonCode       string    `json:"reason_code"`
 	ChangeReasonCode string    `json:"change_reason_code"`
 }
 
-func (op *operation) releaseVersionRequest() (storedReleaseDraft, Grant, error) {
+func (op *operation) releaseVersionRequest() (storedReleaseDraft, RoleAssignment, error) {
 	if !op.namedReleaseActor() {
-		return storedReleaseDraft{}, Grant{}, errForbidden
+		return storedReleaseDraft{}, RoleAssignment{}, errForbidden
 	}
 	d, grant, err := op.authorizedReleaseDraft()
 	if err != nil {
@@ -164,9 +164,18 @@ func (op *operation) reviewReleaseDraft(reject bool) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	var clientID string
+	var groups []string
+	if op.actor.sessionHash != nil && op.actor.credentialID == "" {
+		if err := op.row(`SELECT oidc_client_id,approved_groups FROM gateway_sessions WHERE token_hash=$1 AND source='oidc'`,
+			op.actor.sessionHash).Scan(&clientID, pq.Array(&groups)); err != nil {
+			return reply{}, err
+		}
+	}
 	if _, err := op.exec(`INSERT INTO gateway_release_reviews
-		(draft_id,draft_version,preflight_id,rejected,review,credential_id,workbench_grant) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, grant.workbench); err != nil {
+		(draft_id,draft_version,preflight_id,rejected,review,credential_id,oidc_client_id,oidc_groups)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		r.DraftID, r.DraftVersion, r.PreflightID, reject, payload, op.actor.credentialID, clientID, pq.Array(groups)); err != nil {
 		return reply{}, err
 	}
 	op.event.ReasonCode = r.ReasonCode
@@ -177,31 +186,16 @@ func (op *operation) releaseReviewAuthorized(d storedReleaseDraft) (bool, error)
 	r := d.Review
 	if r == nil || r.ActorID == "" || r.ActorID == d.AuthorID || slices.Contains(d.editorIDs, r.ActorID) ||
 		r.DraftID != d.DraftID || r.DraftVersion != d.DraftVersion || r.PreflightID != d.Preflight.PreflightID ||
-		!r.Scope.covers(d.Target.Scope) || (r.ActorRole != RolePlatformAdmin && (d.platformOnly || r.ActorRole != RoleProjectAdmin)) {
+		!r.Scope.covers(d.Target.Scope) {
 		return false, nil
 	}
-	if d.reviewWorkbench {
-		return op.workbenchReviewAuthorized(r.ActorID, d.Target.Scope, workbenchWorkspaceRoute(workbenchPublish, r.ActorRole))
+	active, err := op.reviewAuthorityActive(r.ActorID, workbenchPublish, d.Target.Scope,
+		d.reviewCredentialID, d.reviewOIDCClientID, d.reviewOIDCGroups)
+	if err != nil || !active || !d.platformOnly && d.Target.ProjectID != "" {
+		return active, err
 	}
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations
-		WHERE actor_id=$1 AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission='')`,
-		r.ActorID, r.ActorRole, r.Scope.ProjectID, r.Scope.WorkspaceID).Scan(&revoked)
-	if err != nil || revoked {
-		return false, err
-	}
-	if d.reviewCredentialID == "" {
-		return true, nil
-	}
-	// Named emergency authorities can be revoked independently of their sessions.
-	var hash []byte
-	err = op.row(`SELECT token_hash FROM gateway_bootstrap_credentials WHERE id=$1 AND actor_id=$2
-		AND purpose='emergency' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$3)`,
-		d.reviewCredentialID, r.ActorID, op.now).Scan(&hash)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	return err == nil && op.gateway.configuredCredential(hash, "emergency"), err
+	return op.reviewAuthorityActive(r.ActorID, workbenchPlatformPolicyWrite, d.Target.Scope,
+		d.reviewCredentialID, d.reviewOIDCClientID, d.reviewOIDCGroups)
 }
 
 func publishReleaseDraft(op *operation) (reply, error) {
@@ -252,7 +246,7 @@ func publishReleaseDraft(op *operation) (reply, error) {
 		op.event.Action, op.event.ReasonCode = "revision.rollback", "restored"
 	}
 	projectReleaseRevision(&v, true, v.Target.ProjectID == "" && op.canReadAgentLifecycle(), v.Target.Scope, false)
-	v.Target = op.projectWorkbenchReleaseTarget(v.Target)
+	v.Target = publicReleaseTarget(v.Target)
 	return respond(http.StatusOK, v), op.expire()
 }
 
@@ -270,7 +264,7 @@ func (op *operation) recordPublishedRevision(v ReleaseRevision) error {
 	}
 	_, err = op.exec(`INSERT INTO gateway_release_revisions
 		(project_id,workspace_id,agent_id,revision,published_at,published_by,change_reason_code,settings,
-		draft_id,draft_version,restored_from_revision,preflight,review) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		draft_id,draft_version,restored_from_revision,preflight,review) VALUES (NULLIF($1,''),NULLIF($2,''),$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		v.Target.ProjectID, v.Target.WorkspaceID, v.Target.AgentID, v.Revision, v.PublishedAt, v.PublishedBy,
 		v.ChangeReasonCode, nullableReleaseJSON(v.Settings), v.DraftID, v.DraftVersion, v.RestoredFromRevision,
 		preflight, nullableReleaseJSON(review))
@@ -282,7 +276,7 @@ func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after relea
 	if t.AgentID == workbenchPublicationSubject {
 		return nil
 	}
-	key, _ := json.Marshal([3]string{t.ProjectID, t.WorkspaceID, t.AgentID})
+	key, _ := json.Marshal(t)
 	if _, err := op.exec(`SELECT set_config('gateway.release_target',$1,true),set_config('gateway.release_actor',$2,true)`,
 		string(key), v.PublishedBy); err != nil {
 		return err
@@ -294,11 +288,7 @@ func (op *operation) applyReleaseRevision(v ReleaseRevision, before, after relea
 		case v.PreviousRevision == 0:
 			return op.insertCompanyAgent(*after.agent)
 		default:
-			var previousSkills []string
-			if before.agent != nil {
-				previousSkills = before.agent.Skills
-			}
-			return op.saveCompanyAgent(*after.agent, previousSkills)
+			return op.saveCompanyAgent(*after.agent, before.agent)
 		}
 	}
 	if after.assignment == nil {

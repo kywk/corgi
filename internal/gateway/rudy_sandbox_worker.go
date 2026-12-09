@@ -97,7 +97,7 @@ func (op *operation) rudySandboxNodeRun(claimID string) (rudySandboxRun, error) 
 }
 
 func (op *operation) checkRudySandboxDispatch(run rudySandboxRun) (rudySandboxBinding, string, error) {
-	b, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	b, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	if err != nil || reason != "" {
 		return b, reason, err
 	}
@@ -109,13 +109,14 @@ func (op *operation) checkRudySandboxDispatch(run rudySandboxRun) (rudySandboxBi
 		return b, reason, err
 	}
 	var active bool
-	if err := op.row(`SELECT archive IS NULL FROM gateway_agent_resources WHERE id=$1`, run.Draft.ID).Scan(&active); err != nil || !active {
+	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_agent_resources WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND archive IS NULL)`,
+		run.Draft.ID, run.WorkspaceID, run.ProjectID).Scan(&active); err != nil || !active {
 		return b, "draft_unavailable", err
 	}
 	if p.Policy.ModelRequestBudget-p.ModelRequestsUsed < p.ModelRequestsReserved {
 		return b, reasonModelBudget, nil
 	}
-	err = op.checkCostCapacity(run.ProjectID, run.Budget.Currency, b.budget, op.now, 0)
+	err = op.checkCostCapacity(run.WorkspaceID, run.ProjectID, run.Budget.Currency, b.budget, op.now, 0)
 	if err == errCostBudget {
 		return b, errCostBudget.Code, nil
 	}
@@ -166,7 +167,7 @@ type rudySandboxDispatch struct {
 
 func (g *Gateway) handleRudySandboxModel(r *http.Request) (reply, error) {
 	var work *rudySandboxDispatch
-	out, err := g.execute(r, roleNode, "sandbox.model.request", func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateNode, "sandbox.model.request", func(op *operation) (reply, error) {
 		out, dispatch, err := op.prepareRudySandboxRound()
 		work = dispatch
 		return out, err
@@ -239,7 +240,7 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 		if err != nil || digest != call.SHA256 {
 			return agentchat.Choice{}, errSandboxRound
 		}
-		wire, _, err = evaluationWire(request, binding.Name, *binding.price)
+		wire, _, err = evaluationWire(request, binding.ModelID, *binding.price)
 		if err != nil {
 			return agentchat.Choice{}, err
 		}
@@ -252,7 +253,7 @@ func (op *operation) prepareRudySandboxRound() (reply, *rudySandboxDispatch, err
 		return reply{}, nil, errSandboxRound
 	}
 	dispatch := modelDispatch{
-		endpoint: binding.endpoint, body: wire, providerID: binding.Provider, providerKind: binding.providerKind,
+		endpoint: binding.endpoint, body: wire, providerID: binding.ProviderID, providerKind: binding.providerKind,
 		providerOutbound: binding.providerOutbound, managerRevision: binding.managerRevision, attemptID: run.ID,
 		key: modelRouteAttempt{RequestID: sandboxRoundKey(run.ID, c.ID, call.Round)},
 	}
@@ -307,7 +308,7 @@ func (g *Gateway) dispatchRudySandboxRound(ctx context.Context, work rudySandbox
 			Choices []agentchat.Choice `json:"choices"`
 		}
 		if len(answer) > 32<<10 || json.Unmarshal(answer, &wire) != nil || len(wire.Choices) != 1 ||
-			(work.run.EvidencePlanVersion != 0 || wire.Model != "") && wire.Model != work.run.Model.Name {
+			(work.run.EvidencePlanVersion != 0 || wire.Model != "") && wire.Model != work.run.Model.ModelID {
 			observation.Status = modelFailed
 		} else {
 			normalized.Choices = wire.Choices

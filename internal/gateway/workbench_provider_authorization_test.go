@@ -3,8 +3,8 @@ package gateway
 import "testing"
 
 func TestPW05PW03ProviderActions(t *testing.T) {
-	manager := workbenchAssignment{ID: "pw01-provider", Role: workbenchAIManager}
-	op := operation{gate: adminSession, actor: principal{workbenchAssignments: []workbenchAssignment{manager}}}
+	manager := RoleAssignment{ID: "pw01-provider", Role: workbenchAIManager}
+	op := operation{gate: gateSession, actor: principal{AdminIdentity: AdminIdentity{Assignments: []RoleAssignment{manager}}}}
 	if err := op.authorizeProviderAction(providerRead, ""); err != nil {
 		t.Fatalf("AI manager cannot read Provider catalog: %v", err)
 	}

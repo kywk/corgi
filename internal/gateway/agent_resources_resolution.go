@@ -81,7 +81,7 @@ func (op *operation) validateResourceReferences(scope Scope, groups []resourceRe
 		}
 		for index, ref := range group.refs {
 			field := fmt.Sprintf("%s/%d", group.field, index)
-			item, suppressed, err := policy.inspectReference(ref, field, group.kind, group.owner)
+			_, suppressed, err := policy.inspectReference(ref, field, group.kind, group.owner)
 			if err != nil {
 				return err
 			}
@@ -92,7 +92,7 @@ func (op *operation) validateResourceReferences(scope Scope, groups []resourceRe
 				continue
 			}
 			v, err := op.checkedResource(scope, ref, group.kind, group.owner == "platform")
-			if err == nil && v.Archive != nil && (item.applicable || !slices.Contains(group.prior, ref)) {
+			if err == nil && v.Archive != nil && !slices.Contains(group.prior, ref) {
 				err = errAgentResourceArchived
 			}
 			if err != nil {
@@ -173,9 +173,8 @@ func (op *operation) validateCatalogResources(before, next *CompanyAgent) error 
 	if before == nil || next == nil || !next.Enabled {
 		return nil
 	}
-	rows, err := op.rows(`SELECT s.project_id,s.workspace_id FROM gateway_workspace_agents s
-		JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=s.project_id
-		WHERE s.agent_id=$1 AND m.mode='enforced' ORDER BY s.project_id,s.workspace_id`, next.ID)
+	rows, err := op.rows(`SELECT s.project_id,s.workspace_id FROM gateway_project_agents s
+		WHERE s.agent_id=$1 ORDER BY s.workspace_id,s.project_id`, next.ID)
 	if err != nil {
 		return err
 	}
@@ -206,19 +205,18 @@ func (op *operation) validateAssignmentResources(before, next *WorkspaceAgentAss
 	if next == nil {
 		return nil
 	}
-	p, err := op.project(next.ProjectID)
+	p, err := op.project(next.WorkspaceID, next.ProjectID)
 	if err != nil {
 		return err
 	}
-	policy, err := op.loadResourcePolicyResolution(p.ID, next.Agent)
+	policy, err := op.loadResourcePolicyResolution(next.releaseTarget().Scope, next.Agent)
 	if err != nil {
 		return err
 	}
 	if err := op.validateAssignmentResourceSettings(before, next, policy); err != nil {
 		return err
 	}
-	legacyValidation := next.Agent.Resources != nil || next.Customization.Resources != nil || next.ResourceDelegation != nil
-	_, err = op.resolveResourceConfiguration(p, *next, policy, nil, legacyValidation)
+	_, err = op.resolveResourceConfiguration(p, *next, policy, nil)
 	return err
 }
 
@@ -262,43 +260,27 @@ func (op *operation) validateAssignmentResourceSettings(before, next *WorkspaceA
 		{base + "/platform_skill_refs", "skill", settings.PlatformSkillRefs, prior.PlatformSkillRefs, "platform"},
 		{base + "/project_skill_refs", "skill", settings.ProjectSkillRefs, prior.ProjectSkillRefs, "project"},
 	}
-	if before == nil || policy.managed() {
-		var priorCatalog agentresources.Catalog
-		if before != nil {
-			priorCatalog = catalogResourceSettings(&before.Agent)
-		} else if policy.managed() {
-			// A new assignment inherits an existing catalog. Project-off
-			// suppresses those references without preventing assignment.
-			priorCatalog = catalog
-		}
-		platform := catalogReferenceGroups(catalog, priorCatalog)
-		// The allowed choices are owned by the catalog. Only selections inherited
-		// by this assignment create an effective dependency.
-		groups = append(groups, platform[0], platform[2])
-		if settings.PlatformSkillRefs == nil {
-			groups = append(groups, platform[4])
-		}
+	// A new assignment inherits existing catalog references. Project-off
+	// suppresses those references without preventing assignment.
+	priorCatalog := catalog
+	if before != nil {
+		priorCatalog = catalogResourceSettings(&before.Agent)
+	}
+	platform := catalogReferenceGroups(catalog, priorCatalog)
+	// Only inherited selections create an effective dependency.
+	groups = append(groups, platform[0], platform[2])
+	if settings.PlatformSkillRefs == nil {
+		groups = append(groups, platform[4])
 	}
 	return op.validateResourceReferences(scope, groups, policy)
 }
 
-// Legacy-only assignments keep the original snapshot and worker wire format.
-func needsResourceManifest(s WorkspaceAgentAssignment) bool {
-	catalog, custom := catalogResourceSettings(&s.Agent), assignmentResourceSettings(&s)
-	activeSkills := catalog.DefaultSkillRefs
-	if custom.PlatformSkillRefs != nil {
-		activeSkills = custom.PlatformSkillRefs
-	}
-	return len(catalog.HarnessRefs)+len(catalog.RequiredSkillRefs)+len(activeSkills)+len(catalog.ManualSkills)+
-		len(custom.HarnessRefs)+len(custom.ProjectSkillRefs)+len(custom.ManualSkills) != 0 || custom.ManualHarness != ""
-}
-
 func (op *operation) resolveAgentResources(p Project, s WorkspaceAgentAssignment) (*agentresources.Manifest, error) {
-	policy, err := op.loadResourcePolicyResolution(p.ID, s.Agent)
+	policy, err := op.loadResourcePolicyResolution(s.releaseTarget().Scope, s.Agent)
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := op.resolveResourceConfiguration(p, s, policy, nil, false)
+	resolved, err := op.resolveResourceConfiguration(p, s, policy, nil)
 	return resolved.manifest, err
 }
 
@@ -357,9 +339,6 @@ func (op *operation) resolveResourceGroup(r *manifestResolution, scope Scope, p 
 		v, err := op.checkedResource(scope, ref, group.kind, group.owner == "platform")
 		if err != nil {
 			return referenceProblem(err, field)
-		}
-		if item.applicable && v.Archive != nil {
-			return referenceProblem(errAgentResourceArchived, field)
 		}
 		if group.owner == "project" && (v.ProjectID == "" || scope.ProjectID != v.ProjectID) {
 			return referenceProblem(errNotFound, field)
@@ -421,10 +400,10 @@ func (op *operation) resourceManifestWithMounts(p Project, s WorkspaceAgentAssig
 	catalog, custom := catalogResourceSettings(&s.Agent), assignmentResourceSettings(&s)
 	scope := Scope{ProjectID: s.ProjectID, WorkspaceID: s.WorkspaceID}
 	r := manifestResolution{seen: make(map[string]int64), policy: policy, manifest: agentresources.Manifest{
-		ManifestVersion: agentresources.Version, ResolverVersion: agentresources.Version,
+		ManifestVersion: agentresources.PolicyVersion, ResolverVersion: agentresources.PolicyVersion,
 		AgentRevision: s.Agent.Revision, AssignmentRevision: s.Revision, Entries: []agentresources.Entry{},
 	}}
-	if policy.managed() {
+	if policy != nil {
 		r.names = make(map[int]string)
 	}
 	resolve := func(group effectiveResourceGroup) error {
@@ -436,7 +415,7 @@ func (op *operation) resourceManifestWithMounts(p Project, s WorkspaceAgentAssig
 		}
 	}
 	automatic := func(kind string) error {
-		if !policy.managed() {
+		if policy == nil {
 			return nil
 		}
 		for _, item := range policy.applicable {
@@ -563,6 +542,10 @@ func withinParentResources(child, parent *agentresources.Manifest) bool {
 		}
 	}
 	return true
+}
+
+func resourceManifestHasPackages(m *agentresources.Manifest) bool {
+	return m != nil && slices.ContainsFunc(m.Entries, func(entry agentresources.Entry) bool { return entry.Package != nil })
 }
 
 func hasResourceManifestEntries(entries []agentresources.Entry) bool {

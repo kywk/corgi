@@ -5,7 +5,7 @@ import type { AdminRequest, KeyEntry } from './api';
 import { field, TextField, useAdminAction } from './components';
 
 function costAlertPath(key: KeyEntry, currency: string) {
-  return `/projects/${encodeURIComponent(key.project_id)}/keys/${encodeURIComponent(key.id)}/cost-alerts/${currency}`;
+  return `/workspaces/${encodeURIComponent(key.workspace_id)}/projects/${encodeURIComponent(key.project_id)}/keys/${encodeURIComponent(key.id)}/cost-alerts/${currency}`;
 }
 
 export function KeyCostAlertDialog({ target, request, onDismiss }: {

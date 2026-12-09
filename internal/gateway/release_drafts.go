@@ -32,7 +32,8 @@ type storedReleaseDraft struct {
 	editorIDs          []string
 	dependencyHash     []byte
 	reviewCredentialID string
-	reviewWorkbench    bool
+	reviewOIDCClientID string
+	reviewOIDCGroups   []string
 }
 
 var (
@@ -45,24 +46,26 @@ var (
 	errReleaseBlocked      = &apiError{409, "invalid_state", "Resolve blocking preflight checks before publishing"}
 )
 
-const releaseDraftFields = `d.project_id,d.workspace_id,d.agent_id,d.id,d.version,d.base_revision,
+const releaseDraftFields = `COALESCE(d.project_id,''),COALESCE(d.workspace_id,''),d.agent_id,d.id,d.version,d.base_revision,
 	d.change_reason_code,d.author_id,d.updated_at,d.settings,d.restored_from_revision,d.published_revision,
-	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,''),COALESCE(r.workbench_grant,false)`
+	d.platform_only,d.editor_ids,d.preflight,d.dependency_hash,r.review,COALESCE(r.credential_id,''),
+	COALESCE(r.oidc_client_id,''),r.oidc_groups`
 
 const releaseDraftData = ` FROM gateway_release_drafts d
 	LEFT JOIN LATERAL (
-		SELECT review,credential_id,workbench_grant FROM gateway_release_reviews
+		SELECT review,credential_id,oidc_client_id,oidc_groups FROM gateway_release_reviews
 		WHERE draft_id=d.id AND draft_version=d.version AND preflight_id=d.preflight->>'preflight_id'
 		ORDER BY rejected DESC LIMIT 1
 	) r ON true
-	WHERE d.project_id=$1 AND d.workspace_id=$2 AND d.agent_id=$3`
+	WHERE d.project_id IS NOT DISTINCT FROM NULLIF($1,'') AND d.workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND d.agent_id=$3`
 
 func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
 	var d storedReleaseDraft
 	var settings, preflight, review []byte
 	err := row.Scan(&d.Target.ProjectID, &d.Target.WorkspaceID, &d.Target.AgentID, &d.DraftID, &d.DraftVersion,
 		&d.BaseRevision, &d.ChangeReasonCode, &d.AuthorID, &d.UpdatedAt, &settings, &d.RestoredFromRevision,
-		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review, &d.reviewCredentialID, &d.reviewWorkbench)
+		&d.PublishedRevision, &d.platformOnly, pq.Array(&d.editorIDs), &preflight, &d.dependencyHash, &review,
+		&d.reviewCredentialID, &d.reviewOIDCClientID, pq.Array(&d.reviewOIDCGroups))
 	if err != nil {
 		return d, missing(err)
 	}
@@ -88,32 +91,27 @@ func scanReleaseDraft(row scanner) (storedReleaseDraft, error) {
 	return d, nil
 }
 
-func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) (Grant, error) {
-	var roles []Role
-	if op.authorize(target.Scope, RolePlatformAdmin) == nil {
-		roles = []Role{RolePlatformAdmin}
-	} else {
+func (op *operation) releaseDraftGrant(target ReleaseTarget, platformOnly bool) (RoleAssignment, error) {
+	if op.authorize(workbenchPlatformPolicyWrite, target.Scope) != nil {
 		if target.ProjectID == "" || platformOnly {
-			return Grant{}, errForbidden
-		}
-		if err := op.authorize(target.Scope, RoleProjectAdmin); err != nil {
-			return Grant{}, err
+			return RoleAssignment{}, errForbidden
 		}
 		if target.AgentID != workbenchPublicationSubject {
+			if err := op.authorize(workbenchAgentWrite, target.Scope); err != nil {
+				return RoleAssignment{}, err
+			}
 			assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)
-			if err != nil && err != errNotFound {
-				return Grant{}, err
+			if err != nil {
+				return RoleAssignment{}, err
 			}
 			if !assignment.AllowProjectCustomization {
-				return Grant{}, errForbidden
+				return RoleAssignment{}, errForbidden
 			}
 		}
-		roles = []Role{RoleProjectAdmin}
 	}
-	var grant Grant
-	for _, candidate := range op.adminGrants("", roles...) {
-		if candidate.Scope.covers(target.Scope) && (grant.Role == "" || grant.Scope.covers(candidate.Scope) &&
-			(candidate.Scope != grant.Scope || !candidate.workbench)) {
+	var grant RoleAssignment
+	for _, candidate := range op.assignmentsFor([]string{workbenchPublish}, target.Scope) {
+		if grant.Role == "" || grant.Scope.covers(candidate.Scope) {
 			grant = candidate
 		}
 	}
@@ -132,23 +130,23 @@ func (op *operation) projectReleaseDraft(d ReleaseDraft, lifecycleRead bool) Rel
 		d.Settings, _ = projectLifecycleSettings(d.Settings, lifecycleRead)
 		d.Preflight = projectLifecyclePreflight(d.Preflight, lifecycleRead)
 	}
-	d.Target = op.projectWorkbenchReleaseTarget(d.Target)
+	d.Target = publicReleaseTarget(d.Target)
 	return d
 }
 
-func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, Grant, error) {
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, RoleAssignment, error) {
+	target, err := op.releaseTarget()
 	if err != nil {
-		return storedReleaseDraft{}, Grant{}, err
+		return storedReleaseDraft{}, RoleAssignment{}, err
 	}
 	id := op.request.PathValue("draft_id")
 	if !validID(id) {
-		return storedReleaseDraft{}, Grant{}, invalid("Invalid draft_id")
+		return storedReleaseDraft{}, RoleAssignment{}, invalid("Invalid draft_id")
 	}
 	d, err := scanReleaseDraft(op.row("SELECT "+releaseDraftFields+releaseDraftData+" AND d.id=$4",
 		target.ProjectID, target.WorkspaceID, target.AgentID, id))
 	if err != nil {
-		return d, Grant{}, err
+		return d, RoleAssignment{}, err
 	}
 	grant, err := op.releaseDraftGrant(d.Target, d.platformOnly)
 	if err != nil {
@@ -162,7 +160,7 @@ func (op *operation) authorizedReleaseDraft() (storedReleaseDraft, Grant, error)
 }
 
 func listReleaseDrafts(op *operation) (reply, error) {
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -174,7 +172,7 @@ func listReleaseDrafts(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	args := []any{target.ProjectID, target.WorkspaceID, target.AgentID, grant.Role == RolePlatformAdmin}
+	args := []any{target.ProjectID, target.WorkspaceID, target.AgentID, grant.Role == workbenchSuperadmin}
 	id := op.request.URL.Query().Get("before_draft_id")
 	var before *time.Time
 	if id != "" {
@@ -182,17 +180,17 @@ func listReleaseDrafts(op *operation) (reply, error) {
 			return reply{}, invalid("Invalid before_draft_id")
 		}
 		err := op.row(`SELECT updated_at FROM gateway_release_drafts
-			WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND ($4 OR NOT platform_only) AND id=$5`,
+			WHERE project_id IS NOT DISTINCT FROM NULLIF($1,'') AND workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND agent_id=$3 AND ($4 OR NOT platform_only) AND id=$5`,
 			append(args, id)...).Scan(&before)
 		if err != nil {
 			return reply{}, missing(err)
 		}
 	}
 	args = append(args, before, id, limit+1)
-	allowed := op.scopeFilter("d.project_id", "d.workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "d.workspace_id", "d.project_id")
 	rows, err := op.rows("SELECT "+releaseDraftFields+releaseDraftData+
 		` AND ($4 OR NOT d.platform_only) AND ($5::timestamptz IS NULL OR (d.updated_at,d.id)<($5,$6))
-		AND `+allowed+" ORDER BY d.updated_at DESC,d.id DESC LIMIT $7", args...)
+		AND (d.workspace_id IS NULL OR `+allowed+") ORDER BY d.updated_at DESC,d.id DESC LIMIT $7", args...)
 	if err != nil {
 		return reply{}, err
 	}
@@ -236,7 +234,7 @@ func createReleaseDraft(op *operation) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -260,7 +258,7 @@ func restoreReleaseDraft(op *operation) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	target, err := op.releaseTarget(RolePlatformAdmin, RoleProjectAdmin)
+	target, err := op.releaseTarget()
 	if err != nil {
 		return reply{}, err
 	}
@@ -279,7 +277,7 @@ func restoreReleaseDraft(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	v, err := scanReleaseRevision(op.row("SELECT "+releaseRevisionFields+` FROM gateway_release_revisions r
-		WHERE r.project_id=$1 AND r.workspace_id=$2 AND r.agent_id=$3 AND r.revision=$4`,
+		WHERE r.project_id IS NOT DISTINCT FROM NULLIF($1,'') AND r.workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND r.agent_id=$3 AND r.revision=$4`,
 		target.ProjectID, target.WorkspaceID, target.AgentID, n))
 	if err != nil {
 		return reply{}, missing(err)
@@ -294,7 +292,7 @@ func nullableReleaseJSON(value json.RawMessage) any {
 	return []byte(value)
 }
 
-func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candidate releaseSettings) (Grant, bool, error) {
+func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candidate releaseSettings) (RoleAssignment, bool, error) {
 	if target.AgentID == workbenchPublicationSubject {
 		grant, err := op.releaseDraftGrant(target, false)
 		return grant, false, err
@@ -312,7 +310,7 @@ func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candida
 		return grant, platformOnly, errState
 	}
 	if candidate.assignment != nil {
-		if grant.Role == RoleProjectAdmin {
+		if grant.Role != workbenchSuperadmin {
 			if err := checkDraftResourceDelegation(candidate.assignment); err != nil {
 				return grant, platformOnly, err
 			}
@@ -321,6 +319,11 @@ func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candida
 		if err != nil {
 			return grant, platformOnly, err
 		}
+		ref := agent.providerModel()
+		if proposed := candidate.assignment.ProviderModelRef; proposed != (ProviderModelRef{}) && proposed != ref {
+			return grant, platformOnly, errPolicy
+		}
+		candidate.assignment.ProviderModelRef = ref
 		if !subset(candidate.assignment.Customization.Skills, agent.Skills) {
 			return grant, platformOnly, errPolicy
 		}
@@ -373,6 +376,9 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	if err != nil {
 		return reply{}, err
 	}
+	if restored != 0 && candidate.assignment != nil {
+		candidate.assignment.ProviderModelRef = ProviderModelRef{}
+	}
 	grant, platformOnly, err := op.releaseCandidateGrant(target, before, candidate)
 	if err != nil {
 		return reply{}, err
@@ -402,7 +408,7 @@ func (op *operation) insertReleaseDraft(target ReleaseTarget, body createRelease
 	}
 	_, err = op.exec(`INSERT INTO gateway_release_drafts
 		(id,project_id,workspace_id,agent_id,base_revision,settings,platform_only,change_reason_code,author_id,updated_at,restored_from_revision)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, d.DraftID, target.ProjectID, target.WorkspaceID,
+		VALUES ($1,NULLIF($2,''),NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11)`, d.DraftID, target.ProjectID, target.WorkspaceID,
 		target.AgentID, d.BaseRevision, nullableReleaseJSON(d.Settings), platformOnly, d.ChangeReasonCode,
 		d.AuthorID, d.UpdatedAt, restored)
 	op.auditReleaseDraft(d)
@@ -481,6 +487,9 @@ func updateReleaseDraft(op *operation) (reply, error) {
 	}
 	originalLifecycle := candidate.lifecycle
 	lifecycleProvided := false
+	if rebased && body.Settings == nil && candidate.assignment != nil {
+		candidate.assignment.ProviderModelRef = ProviderModelRef{}
+	}
 	if rebased && d.RestoredFromRevision == 0 {
 		candidate.inheritMissingResources(before)
 	}

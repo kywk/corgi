@@ -64,26 +64,86 @@ func checkA2AReply(t *testing.T, res wireResponse, status, code int) wireRespons
 }
 
 func TestPostgresA2A(t *testing.T) {
-	f := postgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{scope}, "private-worker")
+	f.config.LeaseTTL = 30 * time.Second
+	f.base = f.start()
 	if res, err := f.exchangeAt("GET", "/.well-known/agent-card.json", "", "", nil); err != nil || res.code != 404 {
 		t.Fatalf("A2A discovery must be opt-in: %+v %v", res, err)
 	}
-	f.project("alpha", basicPolicy("qa", "other"), basicPolicy("qa", "other"))
-	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
-	f.assignAgent("alpha", "qa", testAgent)
-	ownerKey := f.key("alpha", RoleProject, "qa")
+	policy := basicPolicy()
+	policy.ModelRequestBudget = 20
+	f.project("alpha", policy, policy, "qa", "other")
+	f.project("beta", policy, policy, "qa")
+	db := f.releaseDB()
+	const httpAgent = "published-http-agent"
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	a2aSnapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	a2aSnapshot.Tools = []string{"records.read"}
+	f.addConsumerAgent(a2aSnapshot)
+	f.addConsumerAgent(consumerFixtureSnapshot(httpAgent, "work", 1))
+	seedConsumerAgent(t, db, scope, httpAgent)
+	seedConsumerAgent(t, db, scope, testAgent)
+	ownerKey := seedConsumerKey(t, db, scope, "")
 	alice := ownerKey.Token
-	otherWorkspace := f.key("alpha", RoleProject, "other").Token
-	otherProject := f.key("beta", RoleProject, "qa").Token
+	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: "alpha", ProjectID: "other"}, "").Token
+	otherWorkspace := seedConsumerKey(t, db, Scope{WorkspaceID: "beta", ProjectID: "qa"}, "").Token
+	otherLineage := seedConsumerKey(t, db, scope, "").Token
+	rotatedKey := seedConsumerKey(t, db, scope, ownerKey.Key.LineageID).Token
 	const node = "private-worker"
-	worker := f.node(node, "self_managed", "alpha")
-	nativeID := f.submit(alice, taskInput("first"))
+	worker := f.node(node, "managed", "alpha")
 	f.config.A2A = &A2AConfig{
-		PublicURL: "https://agent.example.test/a2a", ProjectID: "alpha", WorkspaceID: "qa", AgentID: testAgent,
+		PublicURL: "https://agent.example.test/a2a", ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID, AgentID: testAgent,
 		Description: "Runs the fixture capability",
 	}
-	f.base = f.start()
+	f = pw06Start(f, consumerFixturePublication{scope: {consumerFixtureSnapshot(httpAgent, "work", 1)}})
+	type targetList struct {
+		Revision int64                  `json:"publication_revision"`
+		Targets  []workbenchTargetRoute `json:"targets"`
+	}
+	if found := unpack[targetList](t, f.want(200, "GET", "/targets", alice, "alice", nil)); found.Revision != 1 ||
+		len(found.Targets) != 1 || found.Targets[0].ID != httpAgent {
+		t.Fatalf("unexpected published targets: %+v", found)
+	}
+	if found := unpack[targetList](t, f.want(200, "GET", "/targets", otherProject, "alice", nil)); found.Revision != 0 || len(found.Targets) != 0 {
+		t.Fatalf("another Project's publication appeared in the target list: %+v", found)
+	}
+	const firstKey = "first"
+	nativeRequest := taskInput(firstKey)
+	nativeRequest.Target.ID = httpAgent
+	nativeID := f.submit(alice, nativeRequest)
+	if replay := f.submit(rotatedKey, nativeRequest); replay != nativeID {
+		t.Fatalf("rotated Key returned task %s, want %s", replay, nativeID)
+	}
+	if separate := f.submit(otherLineage, nativeRequest); separate == nativeID {
+		t.Fatal("an independent Key lineage reused a task")
+	}
+	if separate := unpack[map[string]string](t, f.want(202, "POST", "/tasks", alice, "bob", nativeRequest))["task_id"]; separate == nativeID {
+		t.Fatal("another user reused a task")
+	}
+	f.want(404, "GET", "/tasks/"+nativeID, otherLineage, "alice", nil)
+	f.want(404, "GET", "/tasks/"+nativeID, otherProject, "alice", nil)
+	f.want(404, "GET", "/tasks/"+nativeID, otherWorkspace, "alice", nil)
+	f.want(404, "GET", "/agents", alice, "alice", nil)
+	f.want(404, "GET", "/workbench/targets", alice, "alice", nil)
+	f.want(404, "POST", "/workbench/tasks", alice, "alice", nativeRequest)
+	f.want(400, "POST", "/tasks", alice, "alice", map[string]any{
+		"target": WorkbenchTaskTarget{Type: "agent", ID: testAgent}, "input": struct{}{}, "idempotency_key": "scope-override", "workspace_id": "other",
+	})
+	checkFault(t, f.want(404, "POST", "/tasks", otherProject, "alice", nativeRequest), "not_found")
+	const leases = "/resources/leases"
+	leaseBody := map[string]string{"node_id": node, "idempotency_key": "a2a-resource"}
+	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, alice, "alice", leaseBody))
+	if again := unpack[ResourceLease](t, f.want(201, "POST", leases, rotatedKey, "alice", leaseBody)); again.ID != lease.ID {
+		t.Fatalf("rotated Key returned lease %s, want %s", again.ID, lease.ID)
+	}
+	leasePath := leases + "/" + lease.ID
+	f.want(404, "GET", leasePath, otherLineage, "alice", nil)
+	f.want(404, "GET", leasePath, otherProject, "alice", nil)
+	f.want(404, "GET", leasePath, otherWorkspace, "alice", nil)
+	f.want(404, "GET", leasePath, alice, "bob", nil)
+	f.want(400, "POST", leases, alice, "alice", map[string]string{"node_id": node, "idempotency_key": "override", "workspace_id": "beta"})
+	f.want(200, "POST", leasePath+"/release", rotatedKey, "alice", map[string]any{"lease_version": lease.LeaseVersion, "reclaimed": true})
 	cardResponse := func(want int, token, user string) wireResponse {
 		t.Helper()
 		card, err := f.exchangeAt("GET", A2AAgentCardPath, token, user, nil,
@@ -119,7 +179,19 @@ func TestPostgresA2A(t *testing.T) {
 	f.a2aResult(403, -32000, worker, "alice", "ListTasks", struct{}{})
 	f.a2aResult(200, -32009, alice, "alice", "ListTasks", struct{}{}, func(r *http.Request) { r.Header.Del("A2A-Version") })
 	f.a2aResult(200, -32004, alice, "alice", "SubscribeToTask", get(nativeID))
-	f.a2aResult(200, -32001, alice, "alice", "GetTask", get(nativeID))
+	native := unpack[a2aTask](t, f.a2aResult(200, 0, alice, "alice", "GetTask", get(nativeID)))
+	if native.ID != nativeID || native.ContextID != nativeID {
+		t.Fatalf("HTTP task missing from A2A: %+v", native)
+	}
+	nativeList := unpack[a2aListResponse](t, f.a2aResult(200, 0, rotatedKey, "alice", "ListTasks", map[string]string{"contextId": native.ContextID}))
+	if len(nativeList.Tasks) != 1 || nativeList.Tasks[0].ID != nativeID {
+		t.Fatalf("HTTP task missing from the A2A conversation: %+v", nativeList)
+	}
+	f.a2aResult(200, -32001, otherLineage, "alice", "GetTask", get(nativeID))
+	f.a2aResult(401, -32000, "", "", "GetTask", get(nativeID))
+	if cancelled := unpack[a2aTask](t, f.a2aResult(200, 0, rotatedKey, "alice", "CancelTask", get(nativeID))); cancelled.Status.State != "TASK_STATE_CANCELED" {
+		t.Fatalf("A2A did not cancel the HTTP task: %+v", cancelled)
+	}
 	f.a2aResult(200, -32005, alice, "alice", "SendMessage", a2aTestMessage("file", "", "", `[{"url":"https://example.test/file"}]`))
 	for _, test := range []struct{ method, params string }{
 		{"ListTasks", `{"context_id":"ctx-a","contextId":"ctx-b"}`},
@@ -159,12 +231,16 @@ func TestPostgresA2A(t *testing.T) {
 			{"data":{"context_id":"proto","contextId":"camel","b":2,"a":1}}]},
 		"configuration":{"return_immediately":true,"history_length":0,"accepted_output_modes":["application/json"]}
 	}`)
-	replay := unpack[sendResult](t, f.a2aResult(200, 0, "", "", "SendMessage", replayMessage)).Task
+	replay := unpack[sendResult](t, f.a2aResult(200, 0, rotatedKey, "alice", "SendMessage", replayMessage)).Task
 	if replay.ID != first.ID || replay.ContextID != first.ContextID {
-		t.Fatalf("A2A replay through trusted host identity changed task or context: %+v", replay)
+		t.Fatalf("A2A replay through a rotated Key changed task or context: %+v", replay)
 	}
+	if fromHTTP := f.task(alice, first.ID); fromHTTP.ID != first.ID || fromHTTP.ProjectID != scope.ProjectID || fromHTTP.WorkspaceID != scope.WorkspaceID {
+		t.Fatalf("A2A task missing from HTTP: %+v", fromHTTP)
+	}
+	f.want(404, "GET", "/tasks/"+first.ID, otherProject, "alice", nil)
 	f.a2aResult(200, -32602, alice, "alice", "SendMessage", a2aTestMessage("first", "", "", `[{"text":"different"}]`))
-	for _, requester := range [][2]string{{alice, "bob"}, {otherProject, "alice"}, {otherWorkspace, "alice"}} {
+	for _, requester := range [][2]string{{alice, "bob"}, {otherProject, "alice"}, {otherWorkspace, "alice"}, {otherLineage, "alice"}} {
 		f.a2aResult(200, -32001, requester[0], requester[1], "GetTask", get(first.ID))
 		f.a2aResult(200, -32001, requester[0], requester[1], "CancelTask", get(first.ID))
 		f.a2aResult(200, -32001, requester[0], requester[1], "SendMessage", a2aTestMessage("reply", first.ID, "", parts))
@@ -208,15 +284,26 @@ func TestPostgresA2A(t *testing.T) {
 
 	claim := func(id, request string) assignment {
 		t.Helper()
-		f.want(200, "POST", "/nodes/"+node+"/heartbeat", worker, "", nil)
-		return unpack[map[string]assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", worker, "",
+		a := unpack[map[string]assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", worker, "",
 			map[string]string{"task_id": id, "request_id": request}))["assignment"]
+		f.loadTaskResources(node, worker, a)
+		return a
 	}
 	initial := claim(first.ID, "initial")
 	if initial.TaskID != first.ID || initial.AgentID != testAgent || initial.Capability != "work" || len(initial.Tools) != 1 || initial.Tools[0] != "records.read" ||
 		string(initial.Input) != `{"parts":`+parts+`}` {
 		t.Fatalf("unexpected assignment input: %+v %s", initial, initial.Input)
 	}
+	args := map[string]any{"arguments": map[string]string{"record": "example"}}
+	grant := unpack[ToolGrant](t, f.want(200, "POST", "/nodes/"+node+"/attempts/"+initial.AttemptID+"/tool-grants", worker, "", map[string]any{
+		"lease_version": initial.LeaseVersion, "call_id": "read-record", "tool_id": "records.read", "arguments": args["arguments"],
+	}))
+	grantPath := "/tool-grants/" + grant.ID + "/consume"
+	f.want(404, "POST", grantPath, otherLineage, "alice", args)
+	f.want(404, "POST", grantPath, otherProject, "alice", args)
+	f.want(404, "POST", grantPath, otherWorkspace, "alice", args)
+	f.want(404, "POST", grantPath, alice, "bob", args)
+	f.want(200, "POST", grantPath, rotatedKey, "alice", args)
 	f.finish(200, node, worker, initial, "waiting_input", "ref:question")
 	checkResult := func(state, ref string, res wireResponse) {
 		t.Helper()
@@ -285,7 +372,7 @@ func TestPostgresA2A(t *testing.T) {
 		t.Fatalf("active cancellation did not wait for reclamation: %+v", cancelled)
 	}
 	f.claim(204, node, worker, "still-occupied")
-	beat := unpack[nodeHeartbeat](t, f.want(200, "POST", "/nodes/"+node+"/heartbeat", worker, "", nil))
+	beat := unpack[nodeHeartbeat](t, f.beat("/nodes/"+node, worker, nil))
 	if len(beat.Assignments) != 1 || !beat.Assignments[0].CancelRequested {
 		t.Fatalf("worker did not receive cancellation: %+v", beat.Assignments)
 	}
@@ -294,7 +381,9 @@ func TestPostgresA2A(t *testing.T) {
 	if view := unpack[a2aTask](t, f.a2aResult(200, 0, alice, "alice", "GetTask", get(second.ID))); view.Status.State != "TASK_STATE_CANCELED" {
 		t.Fatalf("task never reached canceled: %+v", view)
 	}
-	if next := f.claim(200, node, worker, "seat-reclaimed"); next.TaskID != nativeID {
+	ready := unpack[sendResult](t, f.a2aResult(200, 0, alice, "alice", "SendMessage",
+		a2aTestMessage("after-reclaim", "", "", `[{"text":"next"}]`))).Task
+	if next := claim(ready.ID, "seat-reclaimed"); next.TaskID != ready.ID {
 		t.Fatalf("node seat was not reclaimed: %+v", next)
 	}
 	newMessage := a2aTestMessage("new-send", "", "", `[{"text":"x"}]`)
@@ -306,11 +395,9 @@ func TestPostgresA2A(t *testing.T) {
 	checkResult("TASK_STATE_COMPLETED", "ref:answer", f.a2aResult(200, 0, alice, "alice", "GetTask", get(first.ID)))
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]bool{"enabled": true})
 	cardResponse(200, alice, "alice")
-	f.want(204, "DELETE", "/admin/projects/alpha/workspaces/qa/agents/"+testAgent, testAdmin, "", nil)
+	releaseExec(t, db, `DELETE FROM gateway_project_agents WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3`, scope.WorkspaceID, scope.ProjectID, testAgent)
 	cardResponse(404, alice, "alice")
 	f.a2aResult(200, -32001, alice, "alice", "SendMessage", newMessage, func(r *http.Request) { r.URL.Path += "/" })
-	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+ownerKey.Key.ID, testAdmin, "", nil)
+	releaseExec(t, db, `UPDATE gateway_keys SET revoked_at=clock_timestamp() WHERE id=$1`, ownerKey.Key.ID)
 	f.a2aResult(401, -32000, alice, "alice", "GetTask", get(first.ID))
-	f.want(200, "PUT", "/admin/projects/alpha/workspaces/qa", testAdmin, "", map[string]any{"name": "qa", "enabled": false})
-	f.a2aResult(200, -32001, "", "", "GetTask", get(first.ID))
 }

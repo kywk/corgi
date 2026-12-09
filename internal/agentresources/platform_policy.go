@@ -54,8 +54,9 @@ func (r PlatformPolicyRule) MarshalJSON() ([]byte, error) {
 }
 
 type PlatformPolicyProjectOverride struct {
-	ProjectID string             `json:"project_id"`
-	Rule      PlatformPolicyRule `json:"rule"`
+	WorkspaceID string             `json:"workspace_id"`
+	ProjectID   string             `json:"project_id"`
+	Rule        PlatformPolicyRule `json:"rule"`
 }
 
 type PlatformPolicyRules struct {
@@ -64,9 +65,9 @@ type PlatformPolicyRules struct {
 	ClearEmergencyDisableIDs []string                        `json:"clear_emergency_disable_ids"`
 }
 
-func (r PlatformPolicyRules) RuleForProject(projectID string) PlatformPolicyRule {
+func (r PlatformPolicyRules) RuleForProject(workspaceID, projectID string) PlatformPolicyRule {
 	for _, override := range r.ProjectOverrides {
-		if override.ProjectID == projectID {
+		if override.WorkspaceID == workspaceID && override.ProjectID == projectID {
 			return override.Rule
 		}
 	}

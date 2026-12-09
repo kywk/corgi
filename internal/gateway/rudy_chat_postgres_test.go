@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const rudyChatAdminPath = "/admin/workbench/rudy/chat"
+const rudyChatAdminPath = "/admin/rudy/chat"
 const chatFixtureModel = "fixture/support"
 const chatFixtureAnswer = "請核對這筆工作的上游連線與授權。"
 
@@ -101,8 +101,8 @@ func rudyChatRegisterProvider(f fixture, id, endpoint string) {
 
 func rudyChatFixtureAdmin(f rudyDiagnosisFixture) *http.Client {
 	f.t.Helper()
-	f.want(201, "PUT", "/admin/workbench/role-assignments/rudy-chat-owner", testAdmin, "", map[string]any{
-		"subject": "chat-owner", "role": workbenchSuperadmin, "scope": workbenchScope{}, "reason": "fixture",
+	f.want(201, "PUT", "/admin/role-assignments/rudy-chat-owner", testAdmin, "", map[string]any{
+		"subject": "chat-owner", "role": workbenchSuperadmin, "scope": Scope{}, "reason": "fixture",
 	})
 	return f.login(f.t, "chat-owner")
 }
@@ -192,7 +192,7 @@ func TestPostgresRudyChat(t *testing.T) {
 	routes := []rudyChatRoute{verify("support-primary"), verify("support-backup")}
 	chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "routes": routes, "confirmed": true})
 	for _, route := range routes {
-		f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/"+route.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
+		f.want(200, "PUT", "/admin/workspaces/ws-notes/provider-grants/"+route.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	}
 	validation := unpack[rudyGatewayState](t, chatWant(f.fixture, admin, 200, "GET", rudyAdminPath, "", nil)).Quota.RemainingTokens
 	if validation != rudyValidationDailyTokens-rudyVerificationLimit-42 {
@@ -232,7 +232,7 @@ func TestPostgresRudyChat(t *testing.T) {
 		t.Fatalf("support answer changed target evidence: %+v", currentTarget)
 	}
 
-	scoped := rudyChatRequest{Scope: workbenchScope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, HardLimitTokens: &limit,
+	scoped := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, HardLimitTokens: &limit,
 		Question: "這個 Attempt 為何失敗？", Context: rudyChatContext{Page: "tasks", TaskID: "rudy-task", AttemptID: f.attempt}}
 	type result struct {
 		wire wireResponse
@@ -252,7 +252,7 @@ func TestPostgresRudyChat(t *testing.T) {
 		t.Fatal("primary did not start")
 	}
 	accepted := unpack[rudyChatTurn](t, chatWant(f.fixture, reader, 202, "POST", turns, "scoped", scoped))
-	f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/support-backup", testAdmin, "", map[string]bool{"enabled": false})
+	f.want(200, "PUT", "/admin/workspaces/ws-notes/provider-grants/support-backup", testAdmin, "", map[string]bool{"enabled": false})
 	primary.pause <- struct{}{}
 	completed := <-finished
 	if completed.err != nil || completed.wire.code != 201 {
@@ -328,9 +328,6 @@ func TestPostgresRudyChatBrowser(t *testing.T) {
 }
 
 func TestPostgresRudyChatHistoryIntegration(t *testing.T) {
-	if _, ok := any(&operation{}).(rudyChatHistory); !ok {
-		t.Skip("requires the Rudy private conversation slice")
-	}
 	f := newRudyFixture(t, nil)
 	admin := rudyChatFixtureAdmin(f)
 	reader := f.login(t, "rudy-reader")
@@ -338,14 +335,14 @@ func TestPostgresRudyChatHistoryIntegration(t *testing.T) {
 	rudyChatRegisterProvider(f.fixture, "history-support", chatFixtureEndpoint(t, upstream))
 	const settings = rudyChatAdminPath + "/settings"
 	const turns = rudyChatAdminPath + "/turns"
-	const conversations = "/admin/workbench/workspaces/ws-notes/rudy/conversations"
+	const conversations = "/admin/workspaces/ws-notes/rudy/conversations"
 	check := unpack[rudyChatModelCheck](t, chatWant(f.fixture, admin, 201, "POST", settings+"/verifications", "verify-history", map[string]any{
 		"provider_id": "history-support", "model_id": chatFixtureModel, "hard_limit_tokens": rudyVerificationLimit,
 	}))
 	chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "confirmed": true,
 		"routes": []rudyChatRoute{{ProviderModelRef: check.ProviderModelRef, VerificationWorkID: check.ID, DataPolicy: rudyChatWorkspace}},
 	})
-	f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/history-support", testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PUT", "/admin/workspaces/ws-notes/provider-grants/history-support", testAdmin, "", map[string]bool{"enabled": true})
 	var history struct {
 		ID        string `json:"conversation_id"`
 		Exchanges []struct {
@@ -354,15 +351,19 @@ func TestPostgresRudyChatHistoryIntegration(t *testing.T) {
 			Answer   string `json:"answer"`
 		} `json:"exchanges"`
 	}
-	created := chatWant(f.fixture, reader, 201, "POST", conversations, "", map[string]any{})
+	const projectQuery = "?project_id=pr-notes"
+	created := chatWant(f.fixture, reader, 201, "POST", conversations+projectQuery, "", map[string]any{})
 	if err := json.Unmarshal(created.body, &history); err != nil || history.ID == "" {
 		t.Fatalf("created conversation: %s (%v)", created.body, err)
 	}
-	path := conversations + "/" + history.ID
+	path := conversations + "/" + history.ID + projectQuery
 	limit := int64(rudyChatCallLimit)
-	input := rudyChatRequest{Scope: workbenchScope{WorkspaceID: "ws-notes"}, ConversationID: history.ID, HardLimitTokens: &limit,
+	input := rudyChatRequest{Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, ConversationID: history.ID, HardLimitTokens: &limit,
 		Question: "Workspace 目前有哪些設定？", Context: rudyChatContext{Page: "workbench"}}
 	chatWant(f.fixture, admin, 404, "POST", turns, "foreign-conversation", input)
+	wrongProject := input
+	wrongProject.Scope.ProjectID = "pr-other"
+	chatWant(f.fixture, reader, 404, "POST", turns, "wrong-project-conversation", wrongProject)
 	upstream.pause <- struct{}{}
 	answer := unpack[rudyChatTurn](t, chatWant(f.fixture, reader, 201, "POST", turns, "save-exchange", input))
 	<-upstream.requests

@@ -52,7 +52,7 @@ type releaseInbox struct {
 }
 
 func (g *Gateway) getReleaseInbox(r *http.Request) (reply, error) {
-	return g.readAdminSnapshot(r, RoleProjectAdmin, getReleaseInbox)
+	return g.readAdminSnapshot(r, workbenchPublish, getReleaseInbox)
 }
 
 func getReleaseInbox(op *operation) (reply, error) {
@@ -75,11 +75,8 @@ func getReleaseInbox(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	scope, err := op.queryScope()
+	scope, err := op.reportScope(query, op.gate)
 	if err != nil {
-		return reply{}, err
-	}
-	if err := op.requireExistingScope(scope); err != nil {
 		return reply{}, err
 	}
 	out, err := op.readReleaseInbox(scope, countsOnly, limit, position)
@@ -87,22 +84,23 @@ func getReleaseInbox(op *operation) (reply, error) {
 }
 
 func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
-	args := []any{scope.ProjectID, scope.WorkspaceID}
-	visible := op.scopeFilter("d.project_id", "d.workspace_id", &args)
-	platform := op.scopeFilter("d.project_id", "d.workspace_id", &args, RolePlatformAdmin)
-	// Match single-target draft visibility, including current delegation for
-	// Project admins. The empty catalog scope requires a global platform grant.
+	globalPlatform := op.authorize(workbenchPlatformPolicyWrite, Scope{}) == nil && op.authorize(op.gate, Scope{}) == nil
+	args := []any{scope.ProjectID, scope.WorkspaceID, globalPlatform}
+	visible := op.scopeFilter(op.gate, &args, "d.workspace_id", "d.project_id")
+	platform := op.scopeFilter(workbenchPlatformPolicyWrite, &args, "d.workspace_id", "d.project_id")
+	// Catalog drafts require a global platform grant. Assignment drafts also
+	// depend on current delegation and any Project-level action revocations.
 	from := `FROM gateway_release_drafts d
 		LEFT JOIN gateway_company_agents a ON a.id=d.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR d.project_id=$1) AND ($2='' OR d.workspace_id=$2)
-		AND ` + visible + `
-		AND (d.project_id='' OR (a.id IS NOT NULL AND EXISTS (
-			SELECT 1 FROM gateway_workspaces w WHERE w.project_id=d.project_id AND w.id=d.workspace_id
-		)))
-		AND (` + platform + ` OR (NOT d.platform_only AND EXISTS (
-			SELECT 1 FROM gateway_workspace_agents s WHERE s.project_id=d.project_id AND s.workspace_id=d.workspace_id
-				AND s.agent_id=d.agent_id AND s.allow_project_customization
-		)))
+		AND ((d.workspace_id IS NULL AND $3) OR (d.workspace_id IS NOT NULL AND ` + visible + `
+			AND a.id IS NOT NULL AND EXISTS (
+				SELECT 1 FROM gateway_projects p WHERE p.workspace_id=d.workspace_id AND p.id=d.project_id
+			)
+			AND (` + platform + ` OR (NOT d.platform_only AND EXISTS (
+				SELECT 1 FROM gateway_project_agents s WHERE s.workspace_id=d.workspace_id AND s.project_id=d.project_id
+					AND s.agent_id=d.agent_id AND s.allow_project_customization
+			)))))
 		AND d.published_revision=0
 		AND d.preflight @> '{"approval_required":true,"blocked":false}'::jsonb
 		AND d.preflight->>'draft_id'=d.id
@@ -111,18 +109,19 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 		AND d.preflight->>'preflight_id'<>''
 		AND NOT EXISTS (SELECT 1 FROM gateway_release_reviews r WHERE r.draft_id=d.id
 			AND r.draft_version=d.version AND r.preflight_id=d.preflight->>'preflight_id')
-		AND NOT EXISTS (SELECT 1 FROM gateway_release_revisions r WHERE r.project_id=d.project_id
-			AND r.workspace_id=d.workspace_id AND r.agent_id=d.agent_id AND r.revision>d.base_revision)`
+		AND NOT EXISTS (SELECT 1 FROM gateway_release_revisions r WHERE r.workspace_id IS NOT DISTINCT FROM d.workspace_id
+			AND r.project_id IS NOT DISTINCT FROM d.project_id AND r.agent_id=d.agent_id AND r.revision>d.base_revision)`
 	return from, args
 }
 
 func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, position *releaseInboxPosition) (releaseInbox, error) {
 	out := releaseInbox{Scope: scope, ObservedAt: op.now, Drafts: []releaseInboxDraft{}}
 	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID}
-	visible := op.scopeFilter("s.project_id", "s.workspace_id", &assignmentArgs)
-	if err := op.row(`SELECT count(*) FROM gateway_workspace_agents s
+	visible := op.scopeFilter(op.gate, &assignmentArgs, "s.workspace_id", "s.project_id")
+	if err := op.row(`SELECT count(*) FROM gateway_project_agents s
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
-		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2) AND `+visible,
+		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2)
+		AND `+visible,
 		assignmentArgs...).Scan(&out.AssignmentCount); err != nil {
 		return out, err
 	}
@@ -135,7 +134,7 @@ func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, p
 		from += fmt.Sprintf(` AND (d.updated_at,d.id COLLATE "C")<($%d,$%d)`, len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
-	rows, err := op.rows(`SELECT d.project_id,d.workspace_id,d.agent_id,COALESCE(a.name,''),d.id,d.version,
+	rows, err := op.rows(`SELECT COALESCE(d.project_id,''),COALESCE(d.workspace_id,''),d.agent_id,COALESCE(a.name,''),d.id,d.version,
 		d.change_reason_code,d.updated_at `+from+fmt.Sprintf(` ORDER BY d.updated_at DESC,d.id COLLATE "C" DESC LIMIT $%d`, len(args)), args...)
 	if err != nil {
 		return out, err

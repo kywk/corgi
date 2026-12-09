@@ -201,12 +201,13 @@ func evaluationEvent(run evaluationRun, at time.Time, action, outcome string) Au
 }
 
 type evaluationJob struct {
-	run       evaluationRun
-	caseID    string
-	side      string
-	binding   evaluationBinding
-	price     modelPrice
-	execution *evaluationExecution
+	run             evaluationRun
+	caseID          string
+	side            string
+	binding         evaluationBinding
+	price           modelPrice
+	execution       *evaluationExecution
+	providerVersion int64
 }
 
 func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) error {
@@ -224,7 +225,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution}
+			job := evaluationJob{run: work.evaluationRun, caseID: test.ID, side: side, binding: binding,
+				price: execution.Prices[i], execution: &execution, providerVersion: execution.ProviderVersions[i]}
 			domain := ""
 			if execution.DomainInstructions != nil {
 				domain = execution.DomainInstructions[i]
@@ -314,27 +316,30 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var model string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT m.endpoint,m.model,m.credential FROM gateway_models m
-			JOIN gateway_projects p ON p.id=m.project_id
-			JOIN gateway_workspaces w ON w.project_id=p.id
-			WHERE m.project_id=$1 AND w.id=$2 AND w.enabled AND p.policy_version=$3 AND m.id=$4 AND m.version=$5
-				AND m.enabled AND 'gateway'=ANY(m.routes) AND m.credential IS NOT NULL`,
-			t.ProjectID, t.WorkspaceID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion).
-			Scan(&dispatch.endpoint, &model, &encrypted)
+		err := op.row(`SELECT p.endpoint,p.credential `+evaluationModels+`
+			AND m.version=$5 AND p.version=$6 AND EXISTS (
+				SELECT 1 FROM gateway_projects gp JOIN gateway_project_agents a
+					ON a.workspace_id=gp.workspace_id AND a.project_id=gp.id
+				JOIN gateway_company_agents c ON c.id=a.agent_id
+				WHERE gp.workspace_id=$1 AND gp.id=$7 AND gp.policy_version=$8 AND a.agent_id=$9
+					AND c.enabled AND c.deleted_at IS NULL)`,
+			t.WorkspaceID, job.binding.ProviderID, job.binding.ModelID, op.now, job.binding.ModelVersion,
+			job.providerVersion, t.ProjectID, job.run.PolicyVersion, t.AgentID).
+			Scan(&dispatch.endpoint, &encrypted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
 		if err != nil {
 			return err
 		}
-		credential, err := g.openCredential(t.ProjectID, job.binding.ModelID, encrypted)
+		dispatch.endpoint = strings.TrimRight(dispatch.endpoint, "/") + "/chat/completions"
+		credential, err := g.openCredential(providerCredentialScope, job.binding.ProviderID, encrypted)
 		if err != nil {
 			return err
 		}
-		wire, _, err := evaluationWire(request, model, job.price)
+		wire, _, err := evaluationWire(request, job.binding.ModelID, job.price)
 		if err == errEvaluationInput {
 			return evaluationCaseError("input_limit")
 		}

@@ -18,11 +18,9 @@ type agentResourcePolicyImpactInputs struct {
 }
 
 type agentResourcePolicyProject struct {
-	ID            string
+	Scope
 	PolicyVersion int64
 	Policy        Policy
-	Mode          string
-	ModeVersion   int64
 	Assignments   []agentResourcePolicyAssignment
 	Selections    map[string]storedAgentResourcePolicySelection
 }
@@ -34,8 +32,7 @@ type agentResourcePolicyPeer struct {
 }
 
 type agentResourcePolicyAssignment struct {
-	ProjectID         string
-	WorkspaceID       string
+	Scope
 	AgentID           string
 	Capability        string
 	Tools             []string
@@ -56,15 +53,15 @@ type agentResourcePolicyConfiguredRef struct {
 
 func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (agentResourcePolicyImpactInputs, error) {
 	var input agentResourcePolicyImpactInputs
-	rows, err := op.rows(`SELECT p.id,p.policy_version,p.policy,COALESCE(m.mode,'legacy'),COALESCE(m.version,0)
-		FROM gateway_projects p LEFT JOIN gateway_agent_resource_policy_project_modes m ON m.project_id=p.id ORDER BY p.id`)
+	rows, err := op.rows(`SELECT p.workspace_id,p.id,p.policy_version,p.policy
+		FROM gateway_projects p ORDER BY p.workspace_id,p.id`)
 	if err != nil {
 		return input, err
 	}
 	input.Projects, err = collect(rows, func(row scanner) (agentResourcePolicyProject, error) {
 		var p agentResourcePolicyProject
 		var policy []byte
-		err := row.Scan(&p.ID, &p.PolicyVersion, &policy, &p.Mode, &p.ModeVersion)
+		err := row.Scan(&p.WorkspaceID, &p.ProjectID, &p.PolicyVersion, &policy)
 		if err != nil {
 			return p, err
 		}
@@ -74,22 +71,23 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	if err != nil {
 		return input, err
 	}
-	projects := make(map[string]*agentResourcePolicyProject, len(input.Projects))
+	projects := make(map[Scope]*agentResourcePolicyProject, len(input.Projects))
 	for i := range input.Projects {
 		p := &input.Projects[i]
-		projects[p.ID] = p
+		projects[p.Scope] = p
 	}
 	rows, err = op.rows(`SELECT s.project_id,s.workspace_id,s.agent_id,a.capability,a.tools,a.model_route,
-		a.enabled AND w.enabled,w.release_version,s.allow_project_customization,
+		a.enabled AND p.status='active' AND w.status='active',p.release_version,s.allow_project_customization,
 		COALESCE((SELECT max(v.revision) FROM gateway_release_revisions v WHERE
-			v.project_id='' AND v.workspace_id='' AND v.agent_id=a.id),0),
+			v.workspace_id IS NULL AND v.project_id IS NULL AND v.agent_id=a.id),0),
 		COALESCE((SELECT max(v.revision) FROM gateway_release_revisions v WHERE
-			v.project_id=s.project_id AND v.workspace_id=s.workspace_id AND v.agent_id=s.agent_id),0),
+			v.workspace_id=s.workspace_id AND v.project_id=s.project_id AND v.agent_id=s.agent_id),0),
 		a.agent_resources-'manual_skills',s.agent_resources-ARRAY['manual_harness','manual_skills'],
 		jsonb_path_query_array(a.agent_resources,'$.manual_skills[*].required_tools[*]'),
 		jsonb_path_query_array(s.agent_resources,'$.manual_skills[*].required_tools[*]')
-		FROM gateway_workspace_agents s
-		JOIN gateway_workspaces w ON w.project_id=s.project_id AND w.id=s.workspace_id
+		FROM gateway_project_agents s
+		JOIN gateway_projects p ON p.workspace_id=s.workspace_id AND p.id=s.project_id
+		JOIN gateway_workspaces w ON w.id=p.workspace_id
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		ORDER BY s.project_id,s.workspace_id,s.agent_id`)
 	if err != nil {
@@ -100,12 +98,12 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 		return input, err
 	}
 	for _, a := range assignments {
-		p := projects[a.ProjectID]
-		a.Active = a.Active && slices.Contains(p.Policy.WorkspaceIDs, a.WorkspaceID) && slices.Contains(p.Policy.Capabilities, a.Capability)
+		p := projects[a.Scope]
+		a.Active = a.Active && slices.Contains(p.Policy.Capabilities, a.Capability)
 		p.Assignments = append(p.Assignments, a)
 	}
-	rows, err = op.rows(`SELECT project_id,selection,selection_version,policy_revision,resource_id
-		FROM gateway_agent_resource_policy_selections ORDER BY project_id,resource_id`)
+	rows, err = op.rows(`SELECT workspace_id,project_id,selection,selection_version,policy_revision,resource_id
+		FROM gateway_agent_resource_policy_selections ORDER BY workspace_id,project_id,resource_id`)
 	if err != nil {
 		return input, err
 	}
@@ -129,15 +127,15 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	return input, err
 }
 
-func readAgentResourcePolicyImpactSelections(rows *sql.Rows, projects map[string]*agentResourcePolicyProject) error {
+func readAgentResourcePolicyImpactSelections(rows *sql.Rows, projects map[Scope]*agentResourcePolicyProject) error {
 	defer rows.Close()
 	for rows.Next() {
 		var s storedAgentResourcePolicySelection
 		var resourceID string
-		if err := rows.Scan(&s.ProjectID, &s.Selection, &s.SelectionVersion, &s.PolicyRevision, &resourceID); err != nil {
+		if err := rows.Scan(&s.WorkspaceID, &s.ProjectID, &s.Selection, &s.SelectionVersion, &s.PolicyRevision, &resourceID); err != nil {
 			return err
 		}
-		projects[s.ProjectID].Selections[resourceID] = s
+		projects[s.Scope].Selections[resourceID] = s
 	}
 	return rows.Err()
 }
@@ -204,23 +202,23 @@ func selectedAgentResourcePolicyContent(rule agentresources.PlatformPolicyRule, 
 func (p *agentResourcePolicyReport) assessAgentResourcePolicyImpact(before, after agentresources.PlatformPolicyRules,
 	input agentResourcePolicyImpactInputs, metadata *agentResourcePolicyPinCache) error {
 	targets := agentResourcePolicyRuleTargets(after)
-	byProject := make(map[string]agentResourcePolicyRuleTarget, len(targets))
+	byProject := make(map[Scope]agentResourcePolicyRuleTarget, len(targets))
 	for _, target := range targets {
-		byProject[target.ProjectID] = target
+		byProject[target.Scope] = target
 	}
 	// The baseline must also be compatible for Projects that do not exist yet.
-	if err := p.checkAgentResourcePolicyOverlaps("", targets[0], input.Peers, metadata); err != nil {
+	if err := p.checkAgentResourcePolicyOverlaps(Scope{}, targets[0], input.Peers, metadata); err != nil {
 		return err
 	}
 	for _, project := range input.Projects {
-		rule, found := byProject[project.ID]
+		rule, found := byProject[project.Scope]
 		if !found {
 			rule = targets[0]
 		}
-		if err := p.checkAgentResourcePolicyOverlaps(project.ID, rule, input.Peers, metadata); err != nil {
+		if err := p.checkAgentResourcePolicyOverlaps(project.Scope, rule, input.Peers, metadata); err != nil {
 			return err
 		}
-		old := before.RuleForProject(project.ID)
+		old := before.RuleForProject(project.WorkspaceID, project.ProjectID)
 		n := len(p.details)
 		for _, assignment := range project.Assignments {
 			if err := p.assessAgentResourcePolicyAssignment(project, assignment, old, rule, input.Peers, metadata); err != nil {
@@ -235,7 +233,7 @@ func (p *agentResourcePolicyReport) assessAgentResourcePolicyImpact(before, afte
 			visible := func(r agentresources.PlatformPolicyRule) bool {
 				return r.State != agentresources.PlatformPolicyBlocked && len(r.AgentIDs) == 0 && len(r.Capabilities) == 0
 			}
-			p.addAgentResourcePolicyChange(project.ID, "", "", old, rule.Rule, visible(old), visible(rule.Rule))
+			p.addAgentResourcePolicyChange(project.ProjectID, project.WorkspaceID, "", old, rule.Rule, visible(old), visible(rule.Rule))
 		}
 	}
 	return nil
@@ -290,14 +288,14 @@ func (p *agentResourcePolicyReport) assessAgentResourcePolicyAssignment(project 
 	return p.checkAgentResourcePolicyAssignmentRequirements(project, a, target, has, peers, metadata)
 }
 
-func (p *agentResourcePolicyReport) checkAgentResourcePolicyOverlaps(projectID string, candidate agentResourcePolicyRuleTarget,
+func (p *agentResourcePolicyReport) checkAgentResourcePolicyOverlaps(scope Scope, candidate agentResourcePolicyRuleTarget,
 	peers []agentResourcePolicyPeer, metadata *agentResourcePolicyPinCache) error {
 	next := candidate.Rule
 	if next.State == agentresources.PlatformPolicyBlocked {
 		return nil
 	}
 	for _, peer := range peers {
-		other := peer.Settings.RuleForProject(projectID)
+		other := peer.Settings.RuleForProject(scope.WorkspaceID, scope.ProjectID)
 		if other.State == agentresources.PlatformPolicyBlocked || !agentResourcePolicyRulesOverlap(next, other) {
 			continue
 		}
@@ -307,7 +305,7 @@ func (p *agentResourcePolicyReport) checkAgentResourcePolicyOverlaps(projectID s
 				return err
 			}
 			if !subset(need.RequiredTools, *next.ToolAllowlist) {
-				p.addProblem(projectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict", Field: candidate.Field + "/tool_allowlist"})
+				p.addProblem(scope.ProjectID, scope.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict", Field: candidate.Field + "/tool_allowlist"})
 			}
 		}
 		if next.State == agentresources.PlatformPolicyRequired && other.ToolAllowlist != nil {
@@ -316,7 +314,7 @@ func (p *agentResourcePolicyReport) checkAgentResourcePolicyOverlaps(projectID s
 				return err
 			}
 			if !subset(need.RequiredTools, *other.ToolAllowlist) {
-				p.addProblem(projectID, "", "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict",
+				p.addProblem(scope.ProjectID, scope.WorkspaceID, "", agentResourcePolicyProblem{Code: "resource_policy_requirements_conflict",
 					Field: candidate.Field + "/resource_revision", ResourceRevision: next.ResourceRevision})
 			}
 		}
@@ -372,7 +370,7 @@ func (p *agentResourcePolicyReport) checkAgentResourcePolicyAssignmentRequiremen
 		textBytes, attachmentBytes, entries = pin.TextBytes, pin.AttachmentBytes, 1
 	}
 	for _, peer := range peers {
-		other := peer.Settings.RuleForProject(a.ProjectID)
+		other := peer.Settings.RuleForProject(a.WorkspaceID, a.ProjectID)
 		if other.State == agentresources.PlatformPolicyBlocked || !other.Matches(a.AgentID, a.Capability) {
 			continue
 		}

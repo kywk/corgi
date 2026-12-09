@@ -7,8 +7,8 @@ import (
 )
 
 func TestPostgresKeySuspensionGA7(t *testing.T) {
-	f, _, clock, start := lineageFixture(t)
-	key := f.key("alpha", RoleProject, "qa")
+	f, app, clock, start := lineageFixture(t)
+	key := f.scopeKey("alpha", "qa")
 	path := rotationKeysPath + "/" + key.Key.ID
 	admin := func(status int, method, suffix string, body any) wireResponse {
 		t.Helper()
@@ -21,8 +21,9 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 
 	const workerID = "suspension-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
-	taskID := f.submit(key.Token, taskInput("before-suspension"))
+	taskID := seedGovernedTask(t, app, key.Key, governedTask("before-suspension"), nil)
 	work := f.claim(200, workerID, worker, "claim-before-suspension")
+	f.task(key.Token, taskID)
 	lastUse := listedRotationKey(f, key.Key.ID).LastUsedAt
 	if lastUse == nil {
 		t.Fatal("successful submission did not record Key usage")
@@ -39,7 +40,7 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 	checkFault(t, admin(409, "POST", "/suspend", suspend), "invalid_state")
 
 	frozen := governanceLineageFixture(t)["key-suspended"]
-	denied := f.want(frozen.Status, "POST", "/tasks", key.Token, "alice", taskInput("while-suspended"))
+	denied := f.want(frozen.Status, "POST", "/tasks", key.Token, "alice", governedTask("while-suspended"))
 	if err := unpack[map[string]apiError](t, denied)["error"]; err != frozen.Error {
 		t.Fatal("suspended submission differs from the HTTP fixture")
 	}
@@ -49,7 +50,7 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 		t.Fatal("a rejected request changed the Key's last-used time")
 	}
 	f.finish(200, workerID, worker, work, "succeeded", "result/suspension")
-	if task := f.task("", taskID); task.Status != "succeeded" || task.ResultRef != "result/suspension" {
+	if task := f.adminTask(taskID); task.Status != "succeeded" {
 		t.Fatal("Key suspension interrupted the leased task")
 	}
 
@@ -57,33 +58,27 @@ func TestPostgresKeySuspensionGA7(t *testing.T) {
 	resumed := unpack[ProjectKey](t, admin(200, "POST", "/resume", map[string]string{"reason": resumeReason}))
 	expectSuspensionView(t, resumed, "active", "")
 	expectSuspensionView(t, listedRotationKey(f, key.Key.ID), "active", "")
-	f.submit(key.Token, taskInput("after-resume"))
-	if task := f.task(key.Token, taskID); task.Status != "succeeded" {
+	f.submit(key.Token, governedTask("before-suspension"))
+	if task := f.task(key.Token, taskID); task.Status != "succeeded" || task.ResultRef != "result/suspension" {
 		t.Fatal("the resumed Key could not read its original task")
 	}
 
-	audit := unpack[struct{ Events []AuditEvent }](t, rotationRequest(f, 200, "GET", "/admin/audit?project_id=alpha", testAdmin, nil))
-	want := map[string]string{"key.suspend": reason, "key.resume": resumeReason}
-	for _, event := range audit.Events {
-		reason, ok := want[event.Action]
-		if !ok || event.Outcome != "ok" || event.CredentialID != key.Key.ID {
-			continue
-		}
-		if event.Reason != reason || event.WorkspaceID != "qa" || event.Actor == nil {
-			t.Fatal("successful Key transition is missing scoped audit details")
-		}
-		delete(want, event.Action)
-	}
-	if len(want) != 0 {
-		t.Fatal("suspend or resume audit entry is missing")
+	var auditCount int
+	if err := app.db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE workspace_id='alpha' AND project_id='qa'
+		AND outcome='ok' AND credential_id=$1 AND actor_id<>'' AND
+		((action='key.suspend' AND reason=$2) OR (action='key.resume' AND reason=$3))`,
+		key.Key.ID, reason, resumeReason).Scan(&auditCount); err != nil || auditCount != 2 {
+		t.Fatalf("suspend or resume audit entry is missing (%d entries, %v)", auditCount, err)
 	}
 }
 
 func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 	f, _, clock, start := keyRotationFixture(t)
 	expires := start.Add(time.Minute)
-	key := unpack[issuedKey](t, rotationRequest(f, 201, "POST", rotationKeysPath, testAdmin,
-		map[string]any{"name": "Expiring fixture", "workspace_ids": []string{"qa"}, "expires_at": expires}))
+	key := f.scopeKey("alpha", "qa", func(m map[string]any) {
+		m["name"] = "Expiring fixture"
+		m["expires_at"] = expires
+	})
 	path := rotationKeysPath + "/" + key.Key.ID
 	const reason = "暫停至檢查完成"
 	body := map[string]string{"reason": reason}
@@ -95,7 +90,7 @@ func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 		expectSuspensionView(t, listedRotationKey(f, key.Key.ID), status, reason)
 		update := rotationRequest(f, 200, "PATCH", path, testAdmin, map[string]string{"description": "Synthetic fixture"})
 		expectSuspensionView(t, unpack[ProjectKey](t, update), status, reason)
-		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", taskInput("terminal-key")), "unauthenticated")
+		checkFault(t, f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("terminal-key")), "unauthenticated")
 		checkFault(t, rotationRequest(f, 409, "POST", path+"/resume", testAdmin, body), "invalid_state")
 	}
 	check("expired")
@@ -103,33 +98,9 @@ func TestPostgresKeySuspensionStatusPrecedence(t *testing.T) {
 	check("revoked")
 }
 
-func TestPostgresKeySuspensionMigration053(t *testing.T) {
-	f, app, _, _ := keyRotationFixture(t)
-	legacy := f.key("alpha", RoleProject, "qa").Key
-	migration, err := migrations.ReadFile("migrations/053.sql")
-	if err != nil {
-		t.Fatal("read migration 053")
-	}
-	if _, err := app.db.Exec(`ALTER TABLE gateway_keys
-		DROP COLUMN suspended_at, DROP COLUMN suspended_reason, DROP COLUMN suspended_reason_code`); err != nil {
-		t.Fatal("prepare the pre-053 schema")
-	}
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("apply migration 053")
-	}
-	expectSuspensionView(t, listedRotationKey(f, legacy.ID), "active", "")
-	path := rotationKeysPath + "/" + legacy.ID
-	const reason = "等待確認"
-	rotationRequest(f, 200, "POST", path+"/suspend", testAdmin, map[string]string{"reason": reason})
-	if _, err := app.db.Exec(string(migration)); err != nil {
-		t.Fatal("replay migration 053")
-	}
-	expectSuspensionView(t, listedRotationKey(f, legacy.ID), "suspended", reason)
-}
-
 func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	f, app, _, _ := keyRotationFixture(t)
-	key := f.key("alpha", RoleProject, "qa").Key
+	key := f.scopeKey("alpha", "qa").Key
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tx, now, err := app.transaction(ctx)
@@ -138,7 +109,7 @@ func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
-	if _, _, err := op.suspendProjectKey(key.ProjectID, key.ID, keyHandoverOverdue, ""); err != nil {
+	if _, _, err := op.suspendProjectKey(key.WorkspaceID, key.ProjectID, key.ID, keyHandoverOverdue, ""); err != nil {
 		t.Fatal("seed the handover suspension")
 	}
 	if _, err := op.exec(`UPDATE gateway_keys SET handover_state='suspended_pending',

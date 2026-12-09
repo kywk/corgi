@@ -62,7 +62,7 @@ func guard(dsn string) {
 }
 
 func main() {
-	dsn := flag.String("dsn", os.Getenv("PROVIDERDB_DSN"), "含 search_path 的隔離資料庫位址")
+	dsn := flag.String("dsn", os.Getenv("PROVIDERDB_DSN"), "隔離驗收資料庫位址")
 	attempt := flag.String("attempt", "", "attempt ID")
 	provider := flag.String("provider", "", "Provider ID（列出該 Provider 的所有呼叫）")
 	flag.Parse()

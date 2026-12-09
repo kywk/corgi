@@ -1,6 +1,6 @@
 # Corgi Agent 資源 runtime manifest v2
 
-本契約定義已受管 Project 的解析快照、領件、執行及交付。HTTP 路徑維持 v1。外部 Worker 透過 [Worker MCP](worker-mcp-v1.md#資源政策-manifest-v2) 在原工具協商。資源政策的管理與遷移見[政策契約](agent-resource-policy.md)。
+本契約定義所有 Project 的解析快照、領件、執行及交付。HTTP 路徑使用 `/v1`。外部 Worker 透過 [Worker MCP](worker-mcp-v1.md#資源政策-manifest-v2) 宣告 v2 能力。資源政策的管理見[政策契約](agent-resource-policy.md)。
 
 ## 解析與快照
 
@@ -8,7 +8,7 @@
 2. 先判定範圍、緊急封鎖及選擇。拒絕生效的 blocked／範圍外引用。無權看資源時只回 `not_found` 與來源欄位。已授權的顯式引用若與政策固定版不同，回 `409 resource_reference_conflict`、該欄位的 JSON Pointer 及平台固定 `resource_revision`。政策文字與手寫指令的語意衝突只提供人工檢查提示，不影響伺服器閘門。
 3. `instruction_layers` 固定依序包含 `platform_required` 及 `standard`，可各自為空。`platform_required` 只放 `required` 規則固定的資源，依規則 `order` 及 `resource_id` 排序。`standard` 維持 B2 合成順序，Project 政策自動加入的資源排在同類的 B2 平台資源之後、Project 自有資源之前。多筆自動加入依 `(order,resource_id)` 排序。依 `(resource_id,revision)` 去重，保留最先出現的項目。同名的不同 ID 可共存。
 4. 合併硬限制，任何子任務先重算目標政策，再取父快照工具許可交集，累加父宿主能力、步驟與強制載入要求。父快照的固定內容須在子目標範圍內仍可用且相容，否則阻擋子任務。循父子引用一起檢查緊急封鎖。工具、固定版、步驟或原有 workflow 範圍檢查不相容時拒絕。正文、項目數、套件與附件沿用 B2／B4 位元組上限，超限阻擋整份配置。
-5. 任務快照保存 `policy_format_version:2`、Project／Workspace／Agent 與能力、`migration_version`、`policy_snapshot_digest`、`decisions`、`resolution`、適用時的 `parent_policy_snapshot_digest`。每筆 decision 保存資源及政策版號、來源、狀態、選擇及版本、`included`、`hard_controls` 與理由碼，依資源 ID 排序。快照至少索引所有已載入、提供硬限制及繼承的資源。舊快照維持原有格式。
+5. 任務快照保存 `policy_format_version:2`、Project／Workspace／Agent 與能力、`policy_snapshot_digest`、`decisions`、`resolution`、適用時的 `parent_policy_snapshot_digest`。每筆 decision 保存資源及政策版號、來源、狀態、選擇及版本、`included`、`hard_controls` 與理由碼，依資源 ID 排序。快照至少索引所有已載入、提供硬限制及繼承的資源。
 
 一般政策發布只改變新送件。佇列、普通重試、補件與已接受的冪等重送保留原快照。重試為新 attempt，沿用快照且重做載入與步驟證據。既有憑證授權、即時緊急封鎖、資源撤銷、宿主核准及結果存取檢查在各自操作重驗。
 
@@ -25,19 +25,19 @@
 - `policy_snapshot_digest` 為 `corgi-agent-resource-policy-snapshot-v2\n` 加上快照的摘要投影之 SHA-256，雜湊時省略 digest 欄位本身。未提交候選時，Workspace 預覽與同一配置的新送件使用相同投影。
 - 線上 v2 manifest 為 `resolution` 加上 `policy_snapshot_digest` 與 `manifest_sha256`。 `manifest_sha256` 為 `corgi-agent-resource-policy-manifest-v2\n` 加上線上 manifest 的摘要投影之 SHA-256，雜湊時省略 `manifest_sha256` 本身。每次同一快照的 v2 下發只允許租約信封及 `asset_id` 隨 attempt 變動。
 
-現有 Workspace 預覽接受選用標頭 `X-Corgi-Agent-Resource-Policy: 2`。帶此標頭且受管 Project 預覽成功時，回 `policy_resolution` 作為快照的中繼資料投影。可沿用 v1 下發的任務同時回原 `resolution` 與 `requirements`，既有正文授權仍適用。v2 專用任務以 `policy_resolution` 為執行預覽。未帶標頭沿用 v1 回應形狀，v2 專用配置用既有 blocker `policy_denied` 表達。有 blocker 就不回成功的解析投影。`platform_options` 先依目前 Agent 範圍、Project 選擇、封鎖及固定版過濾。
+Workspace 內的 Project 資源預覽成功時回 `policy_resolution` 中繼資料。有 blocker 時省略解析結果。`platform_options` 依目前 Agent 範圍、Project 選擇、緊急封鎖及固定版過濾。
 
-任務的 `GET /v1/admin/tasks/{id}/agent-configuration` 支援同一標頭。有相應快照時，在 `snapshot`／`current` 的 `agent_resource_policy` 顯示中繼資料，在任務層顯示 `agent_resource_policy_deliveries`。`GET /v1/admin/tasks/{id}/diagnostics` 可用同一標頭取得 `config.policy_snapshot_digest` 及各 attempt 的 `agent_resource_policy_delivery`。
+任務的 `GET /v1/admin/tasks/{id}/agent-configuration` 在 `snapshot`／`current` 的 `agent_resource_policy` 顯示中繼資料，在任務層顯示 `agent_resource_policy_deliveries`。`GET /v1/admin/tasks/{id}/diagnostics` 提供 `config.policy_snapshot_digest` 及各 attempt 的 `agent_resource_policy_delivery`。
 
-## 節點協商與強制載入
+## 節點能力與強制載入
 
-1. Gateway 在 `register` 及 `heartbeat` 成功回應保留 B3 的 `X-Corgi-Agent-Resources: 1`，支援 v2 時另回 `X-Corgi-Agent-Resource-Policy: 2`。升級節點只在確認支援後，使用原 `agent_resource_capabilities` 欄位宣告 `manifest_versions:[2]` 或 `[1,2]`、原文字／套件能力與 `runtime_capabilities`。宣告 v1 專用時仍為原 `[1]` 物件。省略、清除、完整更新及回傳已接受能力沿用 B3。
-2. `runtime_capabilities` 使用 `layered_load`、`gateway_tools_only`、`egress_isolation`、`gateway_verified_finish`。部署控制面依已核發 node、Project／Workspace 與模型路由核准能力，保存其可撤銷的核准紀錄。節點自述、任務本文、租約持有者及 MCP 參數無法修改核准。每個必要能力須同時由同一適用部署核准與該節點目前宣告涵蓋，並通過原 B3／B4 的格式、容量、套件與範圍條件。
-3. 有強制區段或任一適用的工具限制、宿主能力、必要步驟時使用 manifest v2。每個 v2 任務要求 `layered_load`，有工具限制時再要求 `gateway_tools_only`，有步驟時再要求 `gateway_verified_finish`。後者表示 runtime 可把候選結果交給 Gateway。只有載入要求時，已核准分層載入的外部 MCP 可接件。具外連限制的工作須有部署方驗證的實際隔離，外部宿主自行宣告能力無法取得租約。
-4. 其餘工作可用 v1 節點，按 B3 選擇純舊指派或 v1 資源 manifest。無相容節點時任務維持排隊，符合原派工條件但 v2 能力不符的原因為 `resource_policy_host_not_ready`，`claim` 回 204，MCP 回 `empty`。派工前重驗能力、政策、資源與緊急封鎖。活躍 lease 失去必要核准或能力則取消並依原信封回收。
-5. HTTP `assignment.agent_resources` 沿用原欄位承載版號對應的 manifest。MCP 將同一 manifest 下發給該工作階段。v2 對帳只向活躍且合格的租約回傳正文。`assignment.tools` 為有效工具交集，v2 不另外下發舊 `harness` 或 `domain_instructions`。既有 `background` 與舊 `skills` ID 留在原處，依低權限上下文處理。
-6. runtime 檢查層序、摘要、解碼後正文及資產位元組，完整安裝 `platform_required` 為獨立且具來源的優先區段，其他內容放到下層。只按契約載入文字及部署已核准的 B4 資產。任務帶入的文字、附件與 `SKILL.md` 無法指定執行器、指令、工作流步驟、外連許可或憑證。
-7. 完成載入後在既有 `POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded` 提交 B3 欄位，加上 `policy_snapshot_digest`。v2 必附且須與該 attempt 兩個摘要相符，v1 省略。收據加回相同摘要。沿用 B3 終局、租約及冪等行為。有效 v2 `loaded` 收據前，Gateway 阻擋工具、模型、成功完成與補件回報，回 `409 resource_policy_load_required`。載入失敗可送失敗／取消回收，活躍租約仍可下載必要附件。載入收據只證明宿主按協定回報。
+1. 節點使用 `agent_resource_capabilities` 宣告 `manifest_versions:[2]`、`content_formats:["text/plain"]`、解碼後文字容量、`runtime_capabilities` 及選用的套件能力。Gateway 回傳已接受的能力。註冊省略或傳 `null` 表示未宣告，session 心跳省略沿用現值，`null` 清除能力。
+2. `runtime_capabilities` 使用 `layered_load`、`gateway_tools_only`、`egress_isolation`、`gateway_verified_finish`。部署控制面依已核發 node、Workspace／Project 與模型路由核准能力。每個必要能力須同時出現在部署核准與節點目前宣告，並通過 B4 的格式、容量、套件及範圍檢查。套件就緒以 `(workspace_id,project_id,ref)` 為鍵。
+3. 所有 Agent 任務均使用 v2 並要求 `layered_load`。規則限制工具時另要求 `gateway_tools_only`，需要 Gateway 驗證步驟時另要求 `gateway_verified_finish`。具外連限制的宿主須由部署者驗證隔離。
+4. 無相容節點時任務維持排隊，符合其他派工條件但資源能力不符的原因為 `resource_policy_host_not_ready`。HTTP `claim` 回 204，MCP 回 `empty`。Gateway 於派工與續租重驗能力、政策、資源與緊急封鎖，失去必要核准或能力的租約進入取消與回收。
+5. HTTP 與 MCP 以 `assignment.agent_resources` 下發同一份 v2 manifest。對帳只向活躍且合格的租約回傳正文。`assignment.tools` 為有效工具交集。Harness 與領域指示由 manifest 載入，`background` 與 `skills` ID 提供低權限上下文。
+6. runtime 驗證層序、摘要、解碼後正文及資產位元組。`platform_required` 為獨立且具來源的優先區段，其他內容放到 `standard`。宿主只按契約載入文字及部署核准的 B4 資產。
+7. 完成載入後，向 `POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded` 提交 `{lease_version,event_id,manifest_sha256,policy_snapshot_digest,status,error_code?}`，兩個摘要須與該 attempt 相符。原回報於同一活躍租約重送可取得同一收據。有效 `loaded` 收據前，工具、模型、成功完成及補件回報均回 `409 resource_policy_load_required`。載入失敗可送失敗或取消以回收，活躍租約仍可下載必要附件。
 
 ## Gateway 工具與必要步驟
 
@@ -54,10 +54,10 @@ P0 唯一必要步驟合約為 `step_type:"redact_literals",contract_revision:1`
 
 ### 交付與對帳
 
-- `required_steps` 非空時 `result_mode:"gateway_verified"`，其他 v2 任務為 `host_reference`。節點維持既有 `/finish` 路徑。對 `gateway_verified`，`succeeded` 必附 `output` 字串及既有租約欄位，若以 `result_ref` 取代則回 `409 resource_policy_result_mismatch`。Worker 證據為未知欄位，回 400。`waiting_input`、`failed`、`cancelled` 不得帶可交付結果。`host_reference` 與 v1 沿用宿主的結果 callback 和 `result_ref`。
+- `required_steps` 非空時 `result_mode:"gateway_verified"`，其他 Agent 任務為 `host_reference`。節點維持既有 `/finish` 路徑。對 `gateway_verified`，`succeeded` 必附 `output` 字串及既有租約欄位，若以 `result_ref` 取代則回 `409 resource_policy_result_mismatch`。Worker 證據為未知欄位，回 400。`waiting_input`、`failed`、`cancelled` 不得帶可交付結果。`host_reference` 使用宿主的結果 callback 和 `result_ref`。
 - Gateway 在已驗證的活躍 task、attempt、lease 內執行步驟鏈，結果先存在不可公開的伺服器持有儲存。每步保存證據 `{task_id,attempt_id,lease_version,policy_snapshot_digest,resource_id,policy_revision,step_id,step_type,contract_revision,profile_id,profile_revision,profile_sha256,input_sha256,output_sha256,verified_at}`。摘要計算解碼後實際 UTF-8 位元組。後步輸入須等於前步驗證輸出。證據不可跨任務、attempt、租約、摘要或步驟版重用。
 - 驗證全部步驟、授權及封鎖後，原子提交證據、不可變的最終位元組、Gateway 生成的 `result_ref`、完成狀態與成功回執。第一次提交失敗未發布任何可讀結果。以相同 lease 和解碼後的成功請求重送，重驗授權及緊急封鎖後回原結果，禁止重複寫入、交付或計費。相同已接受的 v2 租約改內容回 `409 idempotency_conflict`。步驟失敗回 `409 resource_policy_step_failed`，缺證據、綁定或輸出被換掉回 `409 resource_policy_result_mismatch`，租約已取消／過期／換版回 `409 stale_lease`。
-- `GET /v1/tasks/{id}/result` 由原使用者以 v1 消費端憑證讀取已交付的 Gateway 驗證結果，回 `200 {result_ref,output,output_sha256}` 及 `Cache-Control: no-store`。先驗目前 Project／Workspace／原使用者與結果狀態，再重驗緊急撤銷及實際儲存位元組的摘要。查無、越界或尚未發布回 404。已授權且已封鎖回 `409 resource_policy_emergency_disabled`。HTTP、A2A、工作流及其他結果入口只在同一檢查後暴露參照。舊 callback 的讀取也須核對 Gateway 當下是否向該使用者釋出該結果參照。
+- `GET /v1/tasks/{id}/result` 由原使用者以 v1 消費端憑證讀取已交付的 Gateway 驗證結果，回 `200 {result_ref,output,output_sha256}` 及 `Cache-Control: no-store`。先驗目前 Project／Workspace／原使用者與結果狀態，再重驗緊急撤銷及實際儲存位元組的摘要。查無、越界或尚未發布回 404。已授權且已封鎖回 `409 resource_policy_emergency_disabled`。HTTP、A2A、工作流及其他結果入口只在同一檢查後暴露參照。callback 的讀取也須核對 Gateway 當下是否向該使用者釋出該結果參照。
 
 ## 入口與強制檢查位置
 

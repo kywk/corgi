@@ -70,8 +70,7 @@ type Assignment struct {
 	Harness            string                         `json:"harness,omitempty"`
 	DomainInstructions string                         `json:"domain_instructions,omitempty"`
 	Skills             []string                       `json:"skills,omitempty"`
-	AgentResources     *agentresources.Manifest       `json:"agent_resources,omitempty"`
-	PolicyResources    *agentresources.PolicyManifest `json:"-"`
+	PolicyResources    *agentresources.PolicyManifest `json:"agent_resources,omitempty"`
 	preparedRequest    *agentchat.Request
 }
 
@@ -98,8 +97,6 @@ type heartbeat struct {
 	Agent                    nodeHeartbeatAgent `json:"agent"`
 	Assignments              []leaseStatus      `json:"assignments"`
 	HeartbeatIntervalSeconds int64              `json:"heartbeat_interval_seconds"`
-	resourceProtocol         bool
-	policyProtocol           bool
 }
 
 type nodeHeartbeatAgent struct {
@@ -113,9 +110,21 @@ type nodeIdentity struct {
 	ModelRoute ModelRoute `json:"model_route"`
 }
 
+// ProjectKey identifies a Project together with its Workspace.
+type ProjectKey struct {
+	WorkspaceID string `json:"workspace_id"`
+	ProjectID   string `json:"project_id"`
+}
+
+// ProjectReadyModels lists the model IDs a node-direct node can serve for one Project.
+type ProjectReadyModels struct {
+	ProjectKey
+	ModelIDs []string `json:"model_ids"`
+}
+
 type nodeReadiness struct {
 	ReadyModelIDs             *[]string                    `json:"ready_model_ids,omitempty"`
-	ReadyModels               *map[string][]string         `json:"ready_models,omitempty"`
+	ReadyModels               *[]ProjectReadyModels        `json:"ready_models,omitempty"`
 	AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
 }
 
@@ -162,19 +171,9 @@ func (c *NodeClient) register(ctx context.Context, config ManagerConfig, readine
 	}{readiness, config.Capabilities, false, config.Kind, config.ModelRoute})
 }
 
-func (c *NodeClient) heartbeat(ctx context.Context, draining bool, readiness nodeReadiness, leases []Lease) (heartbeat, error) {
-	return c.nodeBeat(ctx, "/heartbeat", struct {
-		nodeReadiness
-		Draining bool    `json:"draining"`
-		Leases   []Lease `json:"leases"`
-	}{readiness, draining, leases})
-}
-
 func (c *NodeClient) nodeBeat(ctx context.Context, path string, body any) (heartbeat, error) {
 	var response heartbeat
-	_, headers, err := c.post(ctx, path, body, &response)
-	response.resourceProtocol = headers.Get(agentresources.ProtocolHeader) == "1"
-	response.policyProtocol = headers.Get(agentresources.PolicyProtocolHeader) == "2"
+	_, _, err := c.post(ctx, path, body, &response)
 	return response, err
 }
 

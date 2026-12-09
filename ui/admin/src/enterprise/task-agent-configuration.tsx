@@ -1,13 +1,12 @@
 import { useCallback } from 'react';
 import type { ReactNode } from 'react';
-import { Button, DataTable, StatusBadge } from '@agent-gateway/ui';
+import { Button } from '@agent-gateway/ui';
 import { formatAgentPrice } from '../agent-pricing';
-import type { AgentResourceDelivery, AgentResourceEntryMetadata, AgentResourceManifestMetadata } from '../agent-resource-metadata';
+import type { AgentResourceEntryMetadata, AgentResourceManifestMetadata } from '../agent-resource-metadata';
 import { PackageContent } from '../agent-resource-content';
 import { resourceKindLabel, resourceProblemText } from '../agent-resources-api';
 import type { ResourceProblem } from '../agent-resources-api';
-import { AdminError } from '../api';
-import type { ReportScope } from '../api';
+import type { AdminScope } from '../api';
 import { modelRoutes } from '../company-agents';
 import { DateTime, IdentifierList, Panel, ReadFeedback, useAdminRead } from '../components';
 import { DetailHeader } from '../workbench-shell';
@@ -25,33 +24,29 @@ export interface TaskAgentConfigurationResponse extends TaskAgentConfiguration {
   current: (NonNullable<TaskAgentConfiguration['current']> & ResourceSettings & {
     agent_resource_blockers?: ResourceProblem[];
   }) | null;
-  agent_resource_deliveries?: AgentResourceDelivery[];
   agent_resource_policy_deliveries?: PolicyDelivery[];
 }
 
 export function TaskAgentConfigurationPage({ id, scope, readConfiguration, onAccessLost, taskHref }: {
-  id: string; scope: ReportScope;
-  readConfiguration?: (id: string, scope: ReportScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
+  id: string; scope: AdminScope;
+  readConfiguration?: (id: string, scope: AdminScope, signal: AbortSignal) => Promise<TaskAgentConfigurationResponse>;
   onAccessLost?: () => void; taskHref: string;
 }) {
-  const { project_id, workspace_id, workbench_project_id, workbench_workspace_id } = scope;
+  const { project_id, workspace_id } = scope;
   const read = useCallback((signal: AbortSignal) => readConfiguration!(id,
-    { project_id, workspace_id, workbench_project_id, workbench_workspace_id }, signal),
-  [readConfiguration, id, project_id, workspace_id, workbench_project_id, workbench_workspace_id]);
+    { workspace_id, project_id: workspace_id ? project_id : undefined }, signal),
+  [readConfiguration, id, workspace_id, project_id]);
   const result = useAdminRead(read, undefined, Boolean(readConfiguration));
-  const unsupported = !readConfiguration || result.failure instanceof AdminError && result.failure.status === 404 && !result.failure.code;
-  const denied = useAccessRecovery(unsupported ? undefined : result.failure, onAccessLost);
+  const denied = useAccessRecovery(result.failure, onAccessLost);
   if (denied && onAccessLost) return null;
   return <>
     <DetailHeader focusHeading title="比對目前配置與任務快照" id={id} idLabel="任務 ID" backHref={taskHref} backLabel="返回任務明細" />
-    {unsupported ? <p>此 Gateway 尚未提供配置比對。</p> : <ReadFeedback resource={result} label="配置比對" />}
+    <ReadFeedback resource={result} label="配置比對" />
     {result.error && result.data ? <p className="ag-hint">畫面保留上一次成功查詢的配置。</p> : null}
     {result.data ? <>
       <ConfigurationComparison data={result.data} refresh={<Button compact disabled={result.loading} onClick={result.reload}>重新讀取配置</Button>} />
-      {result.data.snapshot?.agent_resource_policy ? <TaskPolicyDeliveries snapshot={result.data.snapshot.agent_resource_policy}
-        deliveries={result.data.agent_resource_policy_deliveries ?? []} task={result.data.task_id} /> : null}
-      {result.data.agent_resource_deliveries?.length || result.data.snapshot?.agent_resources && !result.data.snapshot.agent_resource_policy
-        ? <AgentResourceDeliveries deliveries={result.data.agent_resource_deliveries ?? []} /> : null}
+      {result.data.agent_resource_policy_deliveries?.length || result.data.snapshot?.agent_resource_policy
+        ? <TaskPolicyDeliveries deliveries={result.data.agent_resource_policy_deliveries ?? []} /> : null}
     </> : null}
   </>;
 }
@@ -70,7 +65,7 @@ function identifiers(values?: string[] | null) {
 }
 
 function modelId(settings?: TaskAgentSettings | null) {
-  return settings ? settings.model_id ? <code>{settings.model_id}</code> : '未設定' : null;
+  return settings ? settings.model_id ? <code>{settings.provider_id}／{settings.model_id}</code> : '未設定' : null;
 }
 
 type ComparisonField = [label: string, current: ReactNode, snapshot: ReactNode];
@@ -84,7 +79,7 @@ function ConfigurationComparison({ data, refresh }: { data: TaskAgentConfigurati
     ['Project 政策版本', current?.policy_version, data.submitted_policy_version],
     ['能力', current?.capability, snapshot?.capability],
     ['模型路由', current && modelRoutes[current.model_route], snapshot && modelRoutes[snapshot.model_route]],
-    ['模型 ID', modelId(current), modelId(snapshot)],
+    ['Provider／Model', modelId(current), modelId(snapshot)],
     ['每件任務模型請求上限', current?.model_requests, snapshot?.model_requests],
     ['每筆成功任務費率', current?.pricing && formatAgentPrice(current.pricing), snapshot?.pricing && formatAgentPrice(snapshot.pricing)],
     ['工具白名單', identifiers(current?.tools), identifiers(snapshot?.tools)],
@@ -184,26 +179,4 @@ export function ResourceEntry({ entry }: { entry?: AgentResourceEntryMetadata })
     <span className="admin-subline ag-hint">正文 SHA-256 <code>{entry.text_sha256}</code></span>
     {entry.package ? <PackageContent manifest={entry.package} /> : null}
   </>;
-}
-
-export function AgentResourceDeliveries({ deliveries, title = 'Agent 資源下發紀錄' }: {
-  deliveries: AgentResourceDelivery[]; title?: string;
-}) {
-  return <Panel title={title} flush={deliveries.length > 0}>
-    {deliveries.length ? <DataTable caption={title}>
-      <thead><tr><th scope="col">Attempt／節點</th><th scope="col">Gateway 下發時間</th><th scope="col">宿主載入回報</th></tr></thead>
-      <tbody>{deliveries.map(({ attempt_id, node_id, dispatched_at, loaded_event }) => <tr key={attempt_id}>
-        <th scope="row"><code>{attempt_id}</code><code className="admin-subline">{node_id}</code></th>
-        <td><DateTime value={dispatched_at} utc /></td>
-        <td>{loaded_event ? <>
-          <StatusBadge tone={loaded_event.status === 'loaded' ? 'success' : 'danger'}>
-            {loaded_event.status === 'loaded' ? '宿主回報已載入' : '宿主回報載入失敗'}
-          </StatusBadge>
-          <span className="admin-subline"><DateTime value={loaded_event.reported_at} utc /> · <code>{loaded_event.event_id}</code></span>
-          {loaded_event.error_code ? <code className="admin-subline">{loaded_event.error_code}</code> : null}
-          <span className="admin-subline ag-hint">Manifest SHA-256 <code>{loaded_event.manifest_sha256}</code></span>
-        </> : <span className="ag-hint">尚未收到宿主載入回報</span>}</td>
-      </tr>)}</tbody>
-    </DataTable> : <p className="ag-hint">尚無資源下發紀錄。</p>}
-  </Panel>;
 }

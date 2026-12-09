@@ -31,26 +31,22 @@ type eventSubject struct {
 }
 
 type governanceEvent struct {
-	Type         string       `json:"type"`
-	ProjectID    string       `json:"project_id"`
-	WorkspaceIDs []string     `json:"workspace_ids"`
-	Subject      eventSubject `json:"subject"`
-	Data         any          `json:"data"`
+	Scope
+	Type    string       `json:"type"`
+	Subject eventSubject `json:"subject"`
+	Data    any          `json:"data"`
 }
 
 // emit records a v1 envelope and its matching deliveries in the caller's transaction.
 // Data must contain only the governance metadata defined for the event type.
 func (op *operation) emit(event governanceEvent) error {
-	if !slices.Contains(consumerEventTypes[:], event.Type) || !validID(event.ProjectID) ||
+	if !slices.Contains(consumerEventTypes[:], event.Type) || !event.Scope.valid() || event.WorkspaceID == "" ||
 		!validID(event.Subject.Kind) || !validID(event.Subject.ID) {
 		return errors.New("invalid consumer event")
 	}
 	id, err := randomID("evt-")
 	if err != nil {
 		return err
-	}
-	if event.WorkspaceIDs == nil {
-		event.WorkspaceIDs = []string{}
 	}
 	body, err := json.Marshal(struct {
 		ID         string    `json:"id"`
@@ -61,14 +57,15 @@ func (op *operation) emit(event governanceEvent) error {
 	if err != nil {
 		return err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_event_outbox (id, event_type, project_id, body)
-		VALUES ($1, $2, $3, $4)`, id, event.Type, event.ProjectID, body); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_event_outbox (id, event_type, workspace_id, project_id, body)
+		VALUES ($1, $2, $3, $4, $5)`, id, event.Type, event.WorkspaceID, event.ProjectID, body); err != nil {
 		return err
 	}
 	_, err = op.exec(`INSERT INTO gateway_event_deliveries (subscription_id, event_id, next_attempt_at, queued_at)
-		SELECT id, $1, $4, $4 FROM gateway_event_subscriptions
-		WHERE enabled AND $2 = ANY(event_types) AND (project_id IS NULL OR project_id = $3)`,
-		id, event.Type, event.ProjectID, op.now)
+		SELECT id, $1, $5, $5 FROM gateway_event_subscriptions
+		WHERE enabled AND $2 = ANY(event_types)
+			AND (workspace_id IS NULL OR workspace_id = $3) AND (project_id IS NULL OR project_id = $4)`,
+		id, event.Type, event.WorkspaceID, event.ProjectID, op.now)
 	return err
 }
 
@@ -81,50 +78,22 @@ func WithEventLoopbackHTTP(ctx context.Context) context.Context {
 }
 
 func (g *Gateway) eventRoutes(allowLoopbackHTTP bool) {
-	g.route("PUT /v1/admin/event-subscriptions/{id}", adminSession, "event.subscription.write", func(op *operation) (reply, error) {
+	g.route("PUT /v1/admin/event-subscriptions/{id}", workbenchEventSubscriptionWrite, "event.subscription.write", func(op *operation) (reply, error) {
 		return putEventSubscription(op, allowLoopbackHTTP)
 	})
-	g.route("POST /v1/admin/event-subscriptions/{id}/rotate-secret", adminSession, "event.subscription.rotate_secret", rotateEventSecret)
-	g.route("GET /v1/admin/event-subscriptions/{id}/deliveries", adminSession, "", listEventDeliveries)
-	g.route("POST /v1/admin/event-deliveries/{id}/redeliver", adminSession, "event.delivery.redeliver", redeliverEvent)
-}
-
-func (op *operation) eventSubscriptionScopes() ([]Scope, error) {
-	if slices.ContainsFunc(op.actor.workbenchAssignments, func(assignment workbenchAssignment) bool {
-		return assignment.Role == workbenchSuperadmin && assignment.Scope == (workbenchScope{})
-	}) {
-		return []Scope{{}}, nil
-	}
-	var scopes []Scope
-	for _, grant := range op.actor.Grants {
-		if grant.Role == RolePlatformAdmin {
-			scopes = append(scopes, grant.Scope)
-		}
-	}
-	if len(scopes) == 0 {
-		return nil, errForbidden
-	}
-	return scopes, nil
-}
-
-func authorizeEventProject(scopes []Scope, projectID *string) error {
-	var target Scope
-	if projectID != nil {
-		target.ProjectID = *projectID
-	}
-	if !slices.ContainsFunc(scopes, func(scope Scope) bool { return scope.covers(target) }) {
-		return errNotFound
-	}
-	return nil
+	g.route("POST /v1/admin/event-subscriptions/{id}/rotate-secret", workbenchEventSubscriptionWrite, "event.subscription.rotate_secret", rotateEventSecret)
+	g.route("GET /v1/admin/event-subscriptions/{id}/deliveries", workbenchEventSubscriptionWrite, "", listEventDeliveries)
+	g.route("POST /v1/admin/event-deliveries/{id}/redeliver", workbenchEventSubscriptionWrite, "event.delivery.redeliver", redeliverEvent)
 }
 
 type eventSubscription struct {
-	ID         string   `json:"id"`
-	URL        string   `json:"url"`
-	EventTypes []string `json:"event_types"`
-	ProjectID  *string  `json:"project_id"`
-	Enabled    bool     `json:"enabled"`
-	Secret     string   `json:"secret,omitempty"`
+	ID          string   `json:"id"`
+	URL         string   `json:"url"`
+	EventTypes  []string `json:"event_types"`
+	WorkspaceID *string  `json:"workspace_id"`
+	ProjectID   *string  `json:"project_id"`
+	Enabled     bool     `json:"enabled"`
+	Secret      string   `json:"secret,omitempty"`
 }
 
 func validEventURL(raw string, allowLoopbackHTTP bool) bool {
@@ -137,23 +106,30 @@ func validEventURL(raw string, allowLoopbackHTTP bool) bool {
 }
 
 func putEventSubscription(op *operation, allowLoopbackHTTP bool) (reply, error) {
-	scopes, err := op.eventSubscriptionScopes()
-	if err != nil {
-		return reply{}, err
-	}
 	id := op.request.PathValue("id")
 	var body struct {
-		URL        string   `json:"url"`
-		EventTypes []string `json:"event_types"`
-		ProjectID  *string  `json:"project_id"`
-		Enabled    *bool    `json:"enabled"`
+		URL         string   `json:"url"`
+		EventTypes  []string `json:"event_types"`
+		WorkspaceID *string  `json:"workspace_id"`
+		ProjectID   *string  `json:"project_id"`
+		Enabled     *bool    `json:"enabled"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	if !validID(id) || !validEventURL(body.URL, allowLoopbackHTTP) || body.EventTypes == nil || body.Enabled == nil ||
-		(body.ProjectID != nil && !validID(*body.ProjectID)) {
+		body.WorkspaceID != nil && !validID(*body.WorkspaceID) || body.ProjectID != nil && !validID(*body.ProjectID) {
 		return reply{}, invalid("Provide a valid subscription ID, HTTPS URL, event_types and enabled")
+	}
+	var scope Scope
+	if body.WorkspaceID != nil {
+		scope.WorkspaceID = *body.WorkspaceID
+	}
+	if body.ProjectID != nil {
+		scope.ProjectID = *body.ProjectID
+	}
+	if !scope.valid() {
+		return reply{}, invalid("Provide workspace_id with project_id")
 	}
 	seen := make(map[string]bool, len(consumerEventTypes))
 	for _, eventType := range body.EventTypes {
@@ -162,32 +138,27 @@ func putEventSubscription(op *operation, allowLoopbackHTTP bool) (reply, error) 
 		}
 		seen[eventType] = true
 	}
-	if err := authorizeEventProject(scopes, body.ProjectID); err != nil {
+	if err := op.authorizeWholeScope(workbenchEventSubscriptionWrite, scope); err != nil {
 		return reply{}, err
 	}
-	if body.ProjectID != nil {
-		if err := op.requireExistingScope(Scope{ProjectID: *body.ProjectID}); err != nil {
-			return reply{}, err
-		}
-	}
-	var existingProject *string
-	err = op.row(`SELECT project_id FROM gateway_event_subscriptions WHERE id=$1 FOR NO KEY UPDATE`, id).Scan(&existingProject)
+	existing, err := op.eventSubscriptionScope(id, true)
 	creating := errors.Is(err, sql.ErrNoRows)
 	if !creating {
 		if err != nil {
 			return reply{}, err
 		}
-		if err := authorizeEventProject(scopes, existingProject); err != nil {
+		if err := op.authorizeWholeScope(workbenchEventSubscriptionWrite, existing); err != nil {
 			return reply{}, err
 		}
 	}
-	if _, err := op.exec(`INSERT INTO gateway_event_subscriptions (id, url, event_types, project_id, enabled)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (id) DO UPDATE SET url=$2, event_types=$3, project_id=$4, enabled=$5`,
-		id, body.URL, pq.Array(body.EventTypes), body.ProjectID, *body.Enabled); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_event_subscriptions (id, url, event_types, workspace_id, project_id, enabled)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (id) DO UPDATE SET url=$2, event_types=$3, workspace_id=$4, project_id=$5, enabled=$6`,
+		id, body.URL, pq.Array(body.EventTypes), body.WorkspaceID, body.ProjectID, *body.Enabled); err != nil {
 		return reply{}, err
 	}
-	subscription := eventSubscription{ID: id, URL: body.URL, EventTypes: body.EventTypes, ProjectID: body.ProjectID, Enabled: *body.Enabled}
+	subscription := eventSubscription{ID: id, URL: body.URL, EventTypes: body.EventTypes,
+		WorkspaceID: body.WorkspaceID, ProjectID: body.ProjectID, Enabled: *body.Enabled}
 	if creating {
 		subscription.Secret, err = op.createEventSecret(id)
 		if err != nil {
@@ -195,9 +166,7 @@ func putEventSubscription(op *operation, allowLoopbackHTTP bool) (reply, error) 
 		}
 	}
 	op.event.ResourceID = id
-	if body.ProjectID != nil {
-		op.event.ProjectID = *body.ProjectID
-	}
+	op.event.WorkspaceID, op.event.ProjectID = scope.WorkspaceID, scope.ProjectID
 	return respond(http.StatusOK, subscription), nil
 }
 
@@ -220,25 +189,30 @@ func (op *operation) createEventSecret(id string) (string, error) {
 	return secret, nil
 }
 
-func (op *operation) authorizedEventSubscription(id string, lock bool) (*string, error) {
-	scopes, err := op.eventSubscriptionScopes()
-	if err != nil {
-		return nil, err
-	}
-	query := `SELECT project_id FROM gateway_event_subscriptions WHERE id=$1`
+func (op *operation) eventSubscriptionScope(id string, lock bool) (Scope, error) {
+	query := `SELECT COALESCE(workspace_id,''), COALESCE(project_id,'') FROM gateway_event_subscriptions WHERE id=$1`
 	if lock {
 		query += ` FOR NO KEY UPDATE`
 	}
-	var projectID *string
-	if err := op.row(query, id).Scan(&projectID); err != nil {
-		return nil, missing(err)
+	var scope Scope
+	err := op.row(query, id).Scan(&scope.WorkspaceID, &scope.ProjectID)
+	return scope, err
+}
+
+func (op *operation) authorizedEventSubscription(id string, lock bool) (Scope, error) {
+	if !validID(id) {
+		return Scope{}, errNotFound
 	}
-	return projectID, authorizeEventProject(scopes, projectID)
+	scope, err := op.eventSubscriptionScope(id, lock)
+	if err != nil {
+		return Scope{}, missing(err)
+	}
+	return scope, op.authorizeWholeScope(workbenchEventSubscriptionWrite, scope)
 }
 
 func rotateEventSecret(op *operation) (reply, error) {
 	id := op.request.PathValue("id")
-	projectID, err := op.authorizedEventSubscription(id, true)
+	scope, err := op.authorizedEventSubscription(id, true)
 	if err != nil {
 		return reply{}, err
 	}
@@ -255,9 +229,7 @@ func rotateEventSecret(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.ResourceID = id
-	if projectID != nil {
-		op.event.ProjectID = *projectID
-	}
+	op.event.WorkspaceID, op.event.ProjectID = scope.WorkspaceID, scope.ProjectID
 	return respond(http.StatusOK, struct {
 		Secret string `json:"secret"`
 	}{secret}), nil

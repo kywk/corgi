@@ -36,7 +36,7 @@ type chatWorker struct {
 	tools   map[string]ToolDefinition
 	execute ToolExecutor
 	store   ResultStore
-	mcp     map[string]*mcpServer
+	mcp     map[ProjectKey]*mcpServer
 	direct  *DirectModels
 }
 
@@ -53,7 +53,7 @@ func NewChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecu
 // NewDirectChatWorker runs the managed chat loop with Project-local provider
 // bindings. Run it with Manager for lease renewal and receipt reconciliation.
 func NewDirectChatWorker(client *NodeClient, tools []ToolDefinition, execute ToolExecutor, store ResultStore,
-	projects map[string]MCPConfig, models *DirectModels) (Worker, error) {
+	projects map[ProjectKey]MCPConfig, models *DirectModels) (Worker, error) {
 	if models == nil {
 		return nil, errors.New("direct chat worker requires local model bindings")
 	}
@@ -103,7 +103,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 		if a.ModelRoute != ModelRouteNodeDirect {
 			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_route_mismatch", 0)
 		}
-		model = w.direct.projects[a.ProjectID][a.ModelID]
+		model = w.direct.projects[ProjectKey{a.WorkspaceID, a.ProjectID}][a.ModelID]
 		if model.primary.endpoint == "" || model.primary.credential == w.client.token {
 			return Outcome{}, w.client.directModelError(a.Lease, "model-0", "model_not_ready", 0)
 		}
@@ -121,11 +121,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 			var cancel context.CancelFunc
 			ctx, cancel = context.WithDeadline(ctx, a.ExpiresAt)
 			defer cancel()
-			if a.AgentResources != nil {
-				if err := w.client.loadAgentResources(ctx, &a, textResourceCapabilities(), 500*time.Millisecond); err != nil {
-					return Outcome{}, err
-				}
-			}
+
 		}
 	}
 	var request chatRequest
@@ -140,7 +136,7 @@ func (w chatWorker) run(ctx context.Context, a Assignment) (Outcome, error) {
 	}
 	var session *mcpSession
 	var discovered map[string]ToolDefinition
-	if server := w.mcp[a.ProjectID]; server != nil {
+	if server := w.mcp[ProjectKey{a.WorkspaceID, a.ProjectID}]; server != nil {
 		bindings := make(map[string]MCPToolBinding)
 		for _, id := range a.Tools {
 			if binding, ok := server.tools[id]; ok {
@@ -217,7 +213,7 @@ func (a Assignment) newChatRequest() (chatRequest, error) {
 	if a.PolicyResources != nil {
 		return agentchat.NewPolicyResourceRequest(input, a.PolicyResources)
 	}
-	return agentchat.NewResourceRequest(a.Harness, input, a.AgentResources)
+	return agentchat.NewRequest(a.Harness, input)
 }
 
 func (w chatWorker) gatewayCompletion(ctx context.Context, lease Lease, requestID string, request chatRequest,

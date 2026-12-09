@@ -37,48 +37,23 @@ type workbenchDispatchSource interface {
 	catalog(*operation, Scope) (int64, []workbenchTargetRoute, error)
 	// Resolve the latest publication with zero values, or the admitted revision and time of an existing task.
 	resolve(*operation, Scope, WorkbenchTaskTarget, string, int64, time.Time) (WorkbenchAttemptConfiguration, error)
-	binding(*operation, Scope, string, string) (workbenchDispatchModel, error)
+	binding(*operation, Scope, CompanyAgentSnapshot) (workbenchDispatchModel, error)
 }
 
 var (
 	errWorkbenchDispatchUnavailable = &apiError{503, "workbench_dispatch_unavailable", "Workbench dispatch dependencies are unavailable"}
 )
 
-func (g *Gateway) workbenchDispatchRoutes() {
-	g.route("GET /v1/workbench/targets", RoleProject, "", listWorkbenchTargets)
-	g.route("POST /v1/workbench/tasks", RoleProject, "task.create", createWorkbenchTask)
-	g.route("GET /v1/workbench/tasks/{id}", RoleProject, "", getWorkbenchDispatchTask)
-}
-
-// The HTTP credential identifies exactly one confirmed Project using the PW02
-// projection. Embedded callers can supply a verified replacement identity.
-func (op *operation) workbenchHTTPIdentity() (WorkbenchConsumerIdentity, error) {
-	var identity WorkbenchConsumerIdentity
+func listTargets(op *operation) (reply, error) {
 	if op.request.URL.RawQuery != "" {
-		return identity, invalid("Workbench dispatch does not accept query parameters")
+		return reply{}, invalid("Targets lookup does not accept query parameters")
 	}
-	if op.actor.keyID == "" {
-		return identity, errUnauthenticated
-	}
-	if len(op.actor.WorkspaceIDs) != 1 {
-		return identity, errNotFound
-	}
-	identity.SourceKeyID, identity.UserID = op.actor.keyID, op.actor.UserID
-	err := op.row(`SELECT project_id,workspace_id FROM gateway_workbench_consumer_key_sources WHERE key_id=$1`,
-		identity.SourceKeyID).Scan(&identity.Scope.ProjectID, &identity.Scope.WorkspaceID)
-	return identity, missing(err)
-}
-
-func listWorkbenchTargets(op *operation) (reply, error) {
-	identity, err := op.workbenchHTTPIdentity()
+	p, err := op.consumerProject()
 	if err != nil {
 		return reply{}, err
 	}
-	legacy, _, err := op.workbenchConsumerScope(identity)
-	if err != nil {
-		return reply{}, err
-	}
-	revision, routes, err := op.workbenchCatalog(identity.Scope)
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	revision, routes, err := op.workbenchCatalog(scope)
 	if errors.Is(err, errNotFound) {
 		revision, routes, err = 0, nil, nil
 	}
@@ -87,7 +62,7 @@ func listWorkbenchTargets(op *operation) (reply, error) {
 	}
 	targets := make([]workbenchTargetRoute, 0, len(routes))
 	for _, route := range routes {
-		_, _, err := op.selectWorkbenchCandidate(identity.Scope, legacy.ProjectID, route.WorkbenchTaskTarget,
+		_, _, err := op.selectWorkbenchCandidate(scope, route.WorkbenchTaskTarget,
 			0, time.Time{}, route.Agents, 0)
 		if err == nil {
 			targets = append(targets, route)
@@ -101,24 +76,27 @@ func listWorkbenchTargets(op *operation) (reply, error) {
 	}{revision, targets}), nil
 }
 
-func createWorkbenchTask(op *operation) (reply, error) {
-	identity, err := op.workbenchHTTPIdentity()
-	if err != nil {
-		return reply{}, err
+func createTask(op *operation) (reply, error) {
+	if op.request.URL.RawQuery != "" {
+		return reply{}, invalid("Task submission does not accept query parameters")
 	}
 	var body WorkbenchTaskSubmission
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	id, err := op.enqueueWorkbenchTask(identity, body)
+	p, err := op.consumerProject()
+	if err != nil {
+		return reply{}, err
+	}
+	id, err := op.enqueueWorkbenchTask(p, body)
 	if err != nil {
 		return reply{}, err
 	}
 	return accepted(id), nil
 }
 
-// SubmitWorkbenchTask accepts a replacement identity already verified by
-// the embedding host. Gateway verifies the live source key and scope again.
+// SubmitWorkbenchTask accepts a replacement identity already verified by the
+// embedding host. Gateway verifies the live source Key and its Project scope.
 func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
 	tx, now, err := g.transaction(ctx)
 	if err != nil {
@@ -126,13 +104,16 @@ func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchCon
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
+	p, err := op.consumerKeyProject(identity)
+	if err != nil {
+		return "", err
+	}
 	if err := op.expire(); err != nil {
 		return "", err
 	}
-	op.event = AuditEvent{At: now, Action: "task.create", Outcome: "ok",
-		UserID: identity.UserID, CredentialID: identity.SourceKeyID,
-		Actor: &Actor{Kind: "consumer", ID: identity.UserID, Role: RoleProject}}
-	id, err := op.enqueueWorkbenchTask(identity, body)
+	op.event.At, op.event.Action, op.event.Outcome = now, "task.create", "ok"
+	op.event.UserID, op.event.CredentialID, op.event.Actor = op.actor.UserID, op.actor.credentialID, &op.actor.Actor
+	id, err := op.enqueueWorkbenchTask(p, body)
 	if err != nil {
 		return "", err
 	}
@@ -143,6 +124,36 @@ func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchCon
 		return "", err
 	}
 	return id, nil
+}
+
+func (op *operation) consumerKeyProject(identity WorkbenchConsumerIdentity) (Project, error) {
+	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {
+		return Project{}, errUnauthenticated
+	}
+	if !validWorkbenchScope(identity.Scope) {
+		return Project{}, errNotFound
+	}
+	var scope Scope
+	var lineageID string
+	var suspended bool
+	err := op.row(`SELECT workspace_id,project_id,lineage_id,suspended_at IS NOT NULL
+		FROM gateway_keys WHERE id=$1 AND workspace_id=$2 AND project_id=$3 AND revoked_at IS NULL AND expires_at>$4`,
+		identity.SourceKeyID, identity.Scope.WorkspaceID, identity.Scope.ProjectID, op.now).
+		Scan(&scope.WorkspaceID, &scope.ProjectID, &lineageID, &suspended)
+	if err != nil {
+		return Project{}, authFailure(err)
+	}
+	if suspended {
+		return Project{}, errCredentialSuspended
+	}
+	op.actor = principal{
+		Identity:      Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: identity.UserID},
+		AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"}},
+		keyID:         identity.SourceKeyID,
+		keyLineageID:  lineageID,
+		credentialID:  identity.SourceKeyID,
+	}
+	return op.consumerProject()
 }
 
 func (op *operation) workbenchCatalog(scope Scope) (int64, []workbenchTargetRoute, error) {
@@ -165,18 +176,17 @@ func (op *operation) currentWorkbenchRoute(scope Scope, target WorkbenchTaskTarg
 	return 0, workbenchTargetRoute{}, errNotFound
 }
 
-func workbenchSubmissionHash(user, legacyWorkspace string, body WorkbenchTaskSubmission) []byte {
-	if body.Target.Type == "agent" {
-		return taskSubmissionHash(user, submitTask{WorkspaceID: legacyWorkspace, AgentID: body.Target.ID,
-			Input: body.Input, IdempotencyKey: body.IdempotencyKey}, nil)
-	}
+func taskSubmissionHash(scope Scope, actor principal, body WorkbenchTaskSubmission, a2aContext *string) []byte {
 	return jsonHash(struct {
-		UserID, LegacyWorkspace string
-		Submission              WorkbenchTaskSubmission
-	}{user, legacyWorkspace, body})
+		Scope        Scope
+		UserID       string
+		KeyLineageID string
+		Submission   WorkbenchTaskSubmission
+		A2AContext   *string `json:",omitempty"`
+	}{scope, actor.UserID, actor.keyLineageID, body, a2aContext})
 }
 
-func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
+func (op *operation) enqueueWorkbenchTask(p Project, body WorkbenchTaskSubmission) (string, error) {
 	if !body.Target.valid() || !validID(body.IdempotencyKey) {
 		return "", invalid("Invalid task target or idempotency_key")
 	}
@@ -185,19 +195,18 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 	if err != nil {
 		return "", err
 	}
-	legacy, p, err := op.workbenchConsumerScope(identity)
+	if err := p.checkCreation(); err != nil {
+		return "", err
+	}
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	revision, route, err := op.currentWorkbenchRoute(scope, body.Target)
 	if err != nil {
 		return "", err
 	}
-	op.event.ProjectID = p.ID
-	revision, route, err := op.currentWorkbenchRoute(identity.Scope, body.Target)
-	if err != nil {
-		return "", err
-	}
-	hash := workbenchSubmissionHash(identity.UserID, legacy.WorkspaceID, body)
-	existing, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
+	hash := taskSubmissionHash(scope, op.actor, body, nil)
+	existing, existingHash, err := op.taskSubmission(scope, body.IdempotencyKey)
 	if err == nil {
-		if _, _, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, 0, time.Time{}, route.Agents, 0); err != nil {
+		if _, _, err := op.selectWorkbenchCandidate(scope, body.Target, 0, time.Time{}, route.Agents, 0); err != nil {
 			return "", err
 		}
 		if !bytes.Equal(hash, existingHash) {
@@ -212,11 +221,11 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	candidates, err := op.workbenchCandidateOrder(identity.Scope, revision, route)
+	candidates, err := op.workbenchCandidateOrder(scope, revision, route)
 	if err != nil {
 		return "", err
 	}
-	candidate, skipped, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, 0, time.Time{}, candidates, 0)
+	candidate, skipped, err := op.selectWorkbenchCandidate(scope, body.Target, 0, time.Time{}, candidates, 0)
 	if err != nil {
 		return "", err
 	}
@@ -224,11 +233,10 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 	if err != nil {
 		return "", err
 	}
-	if err := op.insertTask(id, p, submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: candidate.Snapshot.AgentID,
-		Input: body.Input, IdempotencyKey: body.IdempotencyKey}, candidate.Snapshot, identity.SourceKeyID, hash, nil); err != nil {
+	if err := op.insertTask(id, p, candidate.Snapshot, body.Input, op.actor.keyID, body.IdempotencyKey, hash, nil); err != nil {
 		return "", err
 	}
-	if err := op.recordWorkbenchDispatch(id, identity.Scope, route.Strategy, candidates, candidate, skipped); err != nil {
+	if err := op.recordWorkbenchDispatch(id, scope, route.Strategy, candidates, candidate, skipped); err != nil {
 		return "", err
 	}
 	op.event.TaskID, op.event.AgentID = id, candidate.Snapshot.AgentID
@@ -240,9 +248,9 @@ func (op *operation) workbenchCandidateOrder(scope Scope, revision int64, route 
 		return route.Agents, nil
 	}
 	var start int
-	err := op.row(`INSERT INTO gateway_workbench_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
+	err := op.row(`INSERT INTO gateway_dispatch_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
 		VALUES ($1,$2,$3,$4,1) ON CONFLICT (workspace_id,project_id,group_id,publication_revision)
-		DO UPDATE SET next_index=(gateway_workbench_round_robin.next_index+1)%$5
+		DO UPDATE SET next_index=(gateway_dispatch_round_robin.next_index+1)%$5
 		RETURNING (next_index+$5-1)%$5`, scope.WorkspaceID, scope.ProjectID, route.ID, revision, len(route.Agents)).Scan(&start)
 	if err != nil {
 		return nil, err
@@ -278,7 +286,7 @@ func workbenchCandidateDenied(err error) bool {
 	}
 }
 
-func (op *operation) resolveWorkbenchCandidate(scope Scope, projectID string, target WorkbenchTaskTarget,
+func (op *operation) resolveWorkbenchCandidate(scope Scope, target WorkbenchTaskTarget,
 	agentID string, revision int64, admitted time.Time) (workbenchCandidate, error) {
 	source := op.gateway.workbenchDispatch
 	if source == nil {
@@ -288,20 +296,19 @@ func (op *operation) resolveWorkbenchCandidate(scope Scope, projectID string, ta
 	if err != nil {
 		return workbenchCandidate{}, err
 	}
-	snapshot := config.Snapshot
-	if snapshot.AgentID != agentID || snapshot.ModelRoute != routeGateway || snapshot.ModelID == "" || snapshot.ModelRequests < 1 {
+	if config.Snapshot.AgentID != agentID {
 		return workbenchCandidate{}, errPolicy
 	}
-	model, err := source.binding(op, scope, projectID, snapshot.ModelID)
+	model, err := source.binding(op, scope, config.Snapshot)
 	return workbenchCandidate{WorkbenchAttemptConfiguration: config, Model: model}, err
 }
 
-func (op *operation) selectWorkbenchCandidate(scope Scope, projectID string, target WorkbenchTaskTarget,
+func (op *operation) selectWorkbenchCandidate(scope Scope, target WorkbenchTaskTarget,
 	revision int64, admitted time.Time, candidates []string, start int) (workbenchCandidate, []workbenchSkippedAgent, error) {
 	skipped := []workbenchSkippedAgent{}
 	lastErr := error(errNotFound)
 	for i := start; i < len(candidates); i++ {
-		candidate, err := op.resolveWorkbenchCandidate(scope, projectID, target, candidates[i], revision, admitted)
+		candidate, err := op.resolveWorkbenchCandidate(scope, target, candidates[i], revision, admitted)
 		if err == nil {
 			candidate.index = i
 			return candidate, skipped, nil

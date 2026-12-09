@@ -1,10 +1,7 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
-	"net/http"
 	"time"
 )
 
@@ -12,7 +9,7 @@ const rudyChatContentSeal = "rudy/chat"
 
 type rudyChatTurn struct {
 	WorkID          string             `json:"work_id"`
-	Scope           workbenchScope     `json:"scope"`
+	Scope           Scope              `json:"scope"`
 	ConversationID  string             `json:"conversation_id,omitempty"`
 	SettingsVersion int64              `json:"settings_version"`
 	Status          string             `json:"status"`
@@ -91,7 +88,7 @@ func (op *operation) insertRudyChatTurn(key string, body rudyChatRequest, refs r
 	}
 	if _, err := op.exec(`INSERT INTO gateway_rudy_chat_turns
 		(id,actor_id,workspace_id,project_id,idempotency_key,settings_version,status,hard_limit_tokens,accounted_tokens,started_at,deadline)
-		VALUES ($1,$2,$3,$4,$5,$6,'running',$7,$7,$8,$9)`, work.WorkID, work.actor, work.Scope.WorkspaceID, work.Scope.ProjectID,
+		VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,$6,'running',$7,$7,$8,$9)`, work.WorkID, work.actor, work.Scope.WorkspaceID, work.Scope.ProjectID,
 		key, version, limit, op.now, work.deadline); err != nil {
 		return work, err
 	}
@@ -112,7 +109,7 @@ func (op *operation) sealRudyChatContent(work *storedRudyChatTurn) ([]byte, erro
 	return op.gateway.sealCredential(rudyChatContentSeal, work.WorkID, string(plain))
 }
 
-const rudyChatTurnFields = `t.id,t.workspace_id,t.project_id,t.settings_version,t.status,t.reason_code,t.attempts,
+const rudyChatTurnFields = `t.id,COALESCE(t.workspace_id,''),COALESCE(t.project_id,''),t.settings_version,t.status,t.reason_code,t.attempts,
 	t.hard_limit_tokens,t.accounted_tokens,t.started_at,t.deadline,t.finished_at,c.conversation_id,c.ciphertext`
 const rudyChatPrivateTurns = ` FROM gateway_rudy_chat_turns t JOIN gateway_rudy_chat_content c ON c.work_id=t.id`
 
@@ -173,11 +170,13 @@ func (op *operation) readRudyChatTurn(id, actor string) (storedRudyChatTurn, err
 	return op.scanRudyChatTurn(op.row(`SELECT `+rudyChatTurnFields+rudyChatPrivateTurns+` WHERE t.id=$1 AND t.actor_id=$2`, id, actor))
 }
 
-func (op *operation) rudyChatIdempotencyTurn(workspace, key string) (storedRudyChatTurn, error) {
+const rudyChatTurnScopeFilter = `t.workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND t.project_id IS NOT DISTINCT FROM NULLIF($3,'')`
+
+func (op *operation) rudyChatIdempotencyTurn(scope Scope, key string) (storedRudyChatTurn, error) {
 	var id string
 	actor := op.actor.Actor.ID
-	if err := op.row(`SELECT id FROM gateway_rudy_chat_turns WHERE actor_id=$1 AND workspace_id=$2 AND idempotency_key=$3`,
-		actor, workspace, key).Scan(&id); err != nil {
+	if err := op.row(`SELECT id FROM gateway_rudy_chat_turns t WHERE t.actor_id=$1 AND `+rudyChatTurnScopeFilter+` AND t.idempotency_key=$4`,
+		actor, scope.WorkspaceID, scope.ProjectID, key).Scan(&id); err != nil {
 		return storedRudyChatTurn{}, missing(err)
 	}
 	work, err := op.readRudyChatTurn(id, actor)
@@ -185,9 +184,9 @@ func (op *operation) rudyChatIdempotencyTurn(workspace, key string) (storedRudyC
 	return work, err
 }
 
-func (op *operation) latestRudyChatTurn(scope workbenchScope, conversation string) (storedRudyChatTurn, error) {
+func (op *operation) latestRudyChatTurn(scope Scope, conversation string) (storedRudyChatTurn, error) {
 	work, err := op.scanRudyChatTurn(op.row(`SELECT `+rudyChatTurnFields+rudyChatPrivateTurns+`
-		WHERE t.actor_id=$1 AND t.workspace_id=$2 AND t.project_id=$3 AND c.conversation_id=$4
+		WHERE t.actor_id=$1 AND `+rudyChatTurnScopeFilter+` AND c.conversation_id=$4
 		ORDER BY t.started_at DESC,t.id DESC LIMIT 1`, op.actor.Actor.ID, scope.WorkspaceID, scope.ProjectID, conversation))
 	if err != nil {
 		return work, err
@@ -205,44 +204,20 @@ func (op *operation) authorizeRudyChatTurn(work *storedRudyChatTurn) error {
 	return op.reauthorizeRudyChatReferences(work.Scope, work.private.Request.Context)
 }
 
-func (op *operation) setRudyChatAuditScope(event *AuditEvent, scope workbenchScope) error {
-	event.WorkspaceID = scope.WorkspaceID
-	if scope.ProjectID == "" {
-		return nil
-	}
-	err := op.row(`SELECT legacy_project_id,legacy_workspace_id FROM gateway_workbench_scope_mappings
-		WHERE workspace_id=$1 AND project_id=$2`, scope.WorkspaceID, scope.ProjectID).Scan(&event.ProjectID, &event.WorkspaceID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	return err
-}
-
-// The history slice implements these methods on operation. With the chat slice
-// alone only standalone turns are admitted. A supplied conversation always fails closed.
-type rudyChatHistory interface {
-	requireRudyConversation(workspaceID, conversationID string) error
-	appendRudyExchange(workspaceID, conversationID, workID, question, answer string) (bool, error)
-}
-
-func (op *operation) requireRudyChatConversation(scope workbenchScope, id string) error {
+func (op *operation) requireRudyChatConversation(scope Scope, id string) error {
 	if id == "" {
 		return nil
 	}
 	if !validID(id) || scope.WorkspaceID == "" {
 		return invalid("Provide a Workspace conversation ID")
 	}
-	history, ok := any(op).(rudyChatHistory)
-	if !ok {
-		return &apiError{http.StatusConflict, "rudy_conversation_unavailable", "Private conversation history is unavailable"}
-	}
-	return history.requireRudyConversation(scope.WorkspaceID, id)
+	return op.requireRudyConversation(scope, id)
 }
 
 // Called in the history DELETE transaction to erase replay text while preserving receipts.
-func (op *operation) deleteRudyChatContent(workspaceID, conversationID string) error {
+func (op *operation) deleteRudyChatContent(scope Scope, conversationID string) error {
 	_, err := op.exec(`DELETE FROM gateway_rudy_chat_content c USING gateway_rudy_chat_turns t
-		WHERE t.id=c.work_id AND t.workspace_id=$1 AND t.actor_id=$2 AND c.conversation_id=$3 AND c.conversation_id<>''`,
-		workspaceID, op.actor.Actor.ID, conversationID)
+		WHERE t.id=c.work_id AND t.actor_id=$1 AND `+rudyChatTurnScopeFilter+` AND c.conversation_id=$4`,
+		op.actor.Actor.ID, scope.WorkspaceID, scope.ProjectID, conversationID)
 	return err
 }

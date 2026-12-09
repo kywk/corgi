@@ -11,4 +11,4 @@
 
 `events.json` 的驗證向量取 `verification.event_id` 對應的事件，依 fixture 的欄位順序壓成不含縮排或換行的 JSON。以標籤的 UTF-8 SHA-256 雜湊作為測試用簽章金鑰。實際投遞以收到的原始 HTTP body 驗證。
 
-執行 `go test ./contracts/...` 可驗證 fixture、規劃中的 OpenAPI 與已註冊路由的對應。實作 ticket 啟用操作時，將該方法由 `x-corgi-planned-paths` 移到 `paths`，並併入相應的 `x-corgi-planned-changes`。端點 fixture 可作為發布後的回歸資料。
+執行 `go test ./contracts/...` 可驗證 fixture 與 OpenAPI 的對應。端點 fixture 可作為 Gateway 實作的回歸資料。

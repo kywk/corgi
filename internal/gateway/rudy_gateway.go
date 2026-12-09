@@ -57,12 +57,12 @@ type rudyGatewayState struct {
 }
 
 func (g *Gateway) rudyGatewayRoutes() {
-	g.route("GET /v1/admin/workbench/rudy/gateway", adminSession, "", getRudyGateway)
-	g.route("PUT /v1/admin/workbench/rudy/gateway", adminSession, "rudy.gateway.draft.save", putRudyGateway)
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/discover", routeHandler(g.discoverRudyGateway))
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/verifications", routeHandler(g.verifyRudyGateway))
-	g.route("GET /v1/admin/workbench/rudy/gateway/verifications/{work_id}", adminSession, "", getRudyVerification)
-	g.route("POST /v1/admin/workbench/rudy/gateway/activate", adminSession, "rudy.gateway.activate", activateRudyGateway)
+	g.route("GET /v1/admin/rudy/gateway", gateSession, "", getRudyGateway)
+	g.route("PUT /v1/admin/rudy/gateway", gateSession, "rudy.gateway.draft.save", putRudyGateway)
+	g.mux.HandleFunc("POST /v1/admin/rudy/gateway/discover", routeHandler(g.discoverRudyGateway))
+	g.mux.HandleFunc("POST /v1/admin/rudy/gateway/verifications", routeHandler(g.verifyRudyGateway))
+	g.route("GET /v1/admin/rudy/gateway/verifications/{work_id}", gateSession, "", getRudyVerification)
+	g.route("POST /v1/admin/rudy/gateway/activate", gateSession, "rudy.gateway.activate", activateRudyGateway)
 }
 
 func (op *operation) authorizeRudyGateway() error {
@@ -74,7 +74,7 @@ func (op *operation) rudyGatewayDraft() (*rudyGatewayDraft, error) {
 	err := op.row(`SELECT d.provider_id,d.name,d.endpoint,d.version,d.connection_version,d.credential,
 		(d.credential IS NOT NULL OR p.credential IS NOT NULL),d.discovery_status,d.discovery_error_code,
 		d.discovered_at,d.models,COALESCE(d.activation_work_id,''),COALESCE(d.activated_by,''),d.activated_at
-		FROM gateway_rudy_gateway_draft d LEFT JOIN gateway_workbench_providers p
+		FROM gateway_rudy_gateway_draft d LEFT JOIN gateway_providers p
 		ON p.id=d.provider_id AND d.activation_work_id IS NOT NULL WHERE d.singleton`).
 		Scan(&d.ProviderID, &d.Name, &d.Endpoint, &d.Version, &d.ConnectionVersion, &d.credential,
 			&d.CredentialConfigured, &d.DiscoveryStatus, &d.DiscoveryErrorCode, &d.DiscoveredAt,
@@ -224,7 +224,7 @@ func putRudyGateway(op *operation) (reply, error) {
 
 func (op *operation) requireUnusedRudyProvider(id string) error {
 	var exists bool
-	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_workbench_providers WHERE id=$1)`, id).Scan(&exists); err != nil {
+	if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_providers WHERE id=$1)`, id).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
@@ -235,7 +235,7 @@ func (op *operation) requireUnusedRudyProvider(id string) error {
 
 func (g *Gateway) discoverRudyGateway(r *http.Request) (reply, error) {
 	var job providerSyncJob
-	_, err := g.execute(r, adminSession, "rudy.gateway.discover", func(op *operation) (reply, error) {
+	_, err := g.execute(r, gateSession, "rudy.gateway.discover", func(op *operation) (reply, error) {
 		if err := op.authorizeRudyGateway(); err != nil {
 			return reply{}, err
 		}
@@ -297,7 +297,7 @@ func (g *Gateway) discoverRudyGateway(r *http.Request) (reply, error) {
 	if err := op.commit(); err != nil {
 		return reply{}, err
 	}
-	return g.execute(r, adminSession, "", getRudyGateway)
+	return g.execute(r, gateSession, "", getRudyGateway)
 }
 
 func activateRudyGateway(op *operation) (reply, error) {
@@ -355,14 +355,14 @@ func activateRudyGateway(op *operation) (reply, error) {
 	if err := op.requireUnusedRudyProvider(draft.ProviderID); err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_workbench_providers (id,kind,name,endpoint,enabled,credential,last_sync_attempt_at)
+	if _, err := op.exec(`INSERT INTO gateway_providers (id,kind,name,endpoint,enabled,credential,last_sync_attempt_at)
 		VALUES ($1,$2,$3,$4,true,$5,$6)`, draft.ProviderID, providerOpenAI, draft.Name, draft.Endpoint, draft.credential, draft.DiscoveredAt); err != nil {
 		return reply{}, err
 	}
 	if err := op.saveProviderCatalog(providerSyncJob{id: draft.ProviderID, kind: providerOpenAI}, providerCatalog{models: draft.Models}); err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_workbench_provider_models SET enabled=false WHERE provider_id=$1 AND model_id<>$2`,
+	if _, err := op.exec(`UPDATE gateway_provider_models SET enabled=false WHERE provider_id=$1 AND model_id<>$2`,
 		draft.ProviderID, work.ModelID); err != nil {
 		return reply{}, err
 	}

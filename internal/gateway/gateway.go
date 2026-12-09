@@ -6,37 +6,26 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"database/sql"
-	"embed"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	_ "github.com/lib/pq"
+	schema "github.com/whippet/corgi/db"
 )
 
-type Role string
-
-const (
-	RolePlatformAdmin Role = "platform_admin"
-	RoleProjectAdmin  Role = "project_admin"
-	RoleProject       Role = "project"
-	roleNode          Role = "node"
-)
-
-// Identity is an assertion from a trusted host's authentication layer.
+// Identity is a consumer assertion from a trusted host's authentication layer.
+// The empty identity defers to Gateway credentials.
 type Identity struct {
-	Role         Role
-	ProjectID    string
-	WorkspaceIDs []string
-	UserID       string
+	WorkspaceID string
+	ProjectID   string
+	UserID      string
 }
 
 // IdentityProvider returns an empty identity to defer to Gateway credentials.
@@ -47,8 +36,10 @@ type IdentityProvider func(*http.Request) (Identity, error)
 const defaultDBMaxOpenConns = 40
 
 type Config struct {
-	DatabaseURL       string
-	AdminToken        string
+	DatabaseURL string
+	// BootstrapToken is GATEWAY_BOOTSTRAP_TOKEN: a bootstrap credential for
+	// creating the first superadmin and for automation.
+	BootstrapToken    string
 	EncryptionKey     []byte
 	AdminOrigin       string
 	Identity          IdentityProvider
@@ -80,10 +71,9 @@ type AdminConfig struct {
 	EmergencyTokens  map[string]string     `json:"emergency_tokens,omitempty"`
 	EvaluationScopes []Scope               `json:"evaluation_scopes,omitempty"`
 
-	// Enable only after every entry point and worker gate can honor enforced Projects.
-	AgentResourcePolicyEnforcementEnabled bool                              `json:"agent_resource_policy_enforcement_enabled,omitempty"`
-	AgentResourcePolicyHostApprovals      []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
-	RudySandboxTestSites                  []RudySandboxTestSite             `json:"rudy_sandbox_test_sites,omitempty"`
+	// Deployment-approved resource capabilities for each node and Project scope.
+	AgentResourcePolicyHostApprovals []AgentResourcePolicyHostApproval `json:"agent_resource_policy_host_approvals,omitempty"`
+	RudySandboxTestSites             []RudySandboxTestSite             `json:"rudy_sandbox_test_sites,omitempty"`
 }
 
 type Gateway struct {
@@ -97,7 +87,6 @@ type Gateway struct {
 	identity         IdentityProvider
 	adminIdentity    AdminIdentityProvider
 	adminBasePath    string
-	workbenchScopes  bool
 	bootstrap        []bootstrapCredential
 	oidc             *oidcLogin
 	a2a              *a2aAgent
@@ -116,19 +105,15 @@ type Gateway struct {
 
 	workbenchDispatch workbenchDispatchSource
 
-	agentResourcePolicyEnforcementEnabled bool
-	resourcePolicyHosts                   map[resourcePolicyHostKey][]string
-	sandboxTestSites                      map[sandboxTestSiteKey]sandboxTestSite
-	sandboxTicketHTTP                     *http.Client
+	resourcePolicyHosts map[resourcePolicyHostKey][]string
+	sandboxTestSites    map[sandboxTestSiteKey]sandboxTestSite
+	sandboxTicketHTTP   *http.Client
 }
 
 // defaultLeaseTTL is the lease and session time-to-live when Config.LeaseTTL is zero.
 const defaultLeaseTTL = 60 * time.Second
 
-//go:embed migrations/*.sql
-var migrations embed.FS
-
-// Open migrates the configured database and starts lease expiration.
+// Open verifies the Flyway schema version of the configured database and starts lease expiration.
 func Open(ctx context.Context, cfg Config) (*Gateway, error) {
 	return OpenWithAdmin(ctx, cfg, AdminConfig{})
 }
@@ -166,15 +151,15 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	if err != nil {
 		return nil, err
 	}
-	if cfg.AdminToken == "" && cfg.Identity == nil && admin.Identity == nil && admin.OIDC == nil &&
+	if cfg.BootstrapToken == "" && admin.Identity == nil && admin.OIDC == nil &&
 		len(admin.BootstrapTokens) == 0 && len(admin.EmergencyTokens) == 0 {
-		return nil, fmt.Errorf("configure admin credentials, OIDC or a host identity provider")
+		return nil, fmt.Errorf("configure a bootstrap credential, OIDC or a host admin identity provider")
 	}
 	basePath, adminOrigin, oidc, err := configureOIDC(ctx, admin, cfg.AdminOrigin)
 	if err != nil {
 		return nil, err
 	}
-	bootstrap, err := configuredBootstrap(cfg.AdminToken, admin)
+	bootstrap, err := configuredBootstrap(cfg.BootstrapToken, admin)
 	if err != nil {
 		return nil, err
 	}
@@ -244,21 +229,16 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		modelHTTP: &http.Client{Timeout: cfg.ModelCallTimeout, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}},
-		agentResourcePolicyEnforcementEnabled: admin.AgentResourcePolicyEnforcementEnabled,
-		workbenchDispatch:                     workbenchDispatchOwners{},
+		workbenchDispatch: workbenchDispatchOwners{},
 	}
 	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
 	g.keyRateLimits = newKeyRateLimiter()
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}
-	if err := g.migrate(ctx); err != nil {
+	if err := g.checkSchemaVersion(ctx); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize gateway database: %w", err)
-	}
-	if err := db.QueryRowContext(ctx, `SELECT to_regclass('gateway_workbench_scope_mappings') IS NOT NULL`).Scan(&g.workbenchScopes); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("check Workbench scope catalog: %w", err)
 	}
 	if err := g.registerBootstrap(ctx); err != nil {
 		db.Close()
@@ -331,45 +311,26 @@ func (g *Gateway) beginTransaction(ctx context.Context, lock bool) (*sql.Tx, tim
 	return tx, now.UTC(), nil
 }
 
-func (g *Gateway) migrate(ctx context.Context) error {
-	tx, _, err := g.transaction(ctx)
+// checkSchemaVersion refuses to start unless Flyway has applied exactly the
+// migrations this binary was built with.
+func (g *Gateway) checkSchemaVersion(ctx context.Context) error {
+	expected, err := schema.ExpectedVersion()
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS gateway_schema_migrations (
-		version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		return err
+	var applied sql.NullString
+	err = g.db.QueryRowContext(ctx, `SELECT version FROM flyway_schema_history
+		WHERE success AND version IS NOT NULL ORDER BY installed_rank DESC LIMIT 1`).Scan(&applied)
+	switch {
+	case err == sql.ErrNoRows:
+		return fmt.Errorf("database schema is empty: expected Flyway version %d, run scripts/flyway.sh migrate", expected)
+	case err != nil:
+		return fmt.Errorf("read flyway_schema_history (run scripts/flyway.sh migrate): %w", err)
 	}
-	files, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		return err
+	if current, convErr := strconv.Atoi(applied.String); convErr != nil || current != expected {
+		return fmt.Errorf("database schema version %s does not match expected Flyway version %d", applied.String, expected)
 	}
-	for _, file := range files {
-		version, err := strconv.Atoi(strings.TrimSuffix(file.Name(), ".sql"))
-		if err != nil {
-			return err
-		}
-		var applied bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
-			SELECT 1 FROM gateway_schema_migrations WHERE version=$1)`, version).Scan(&applied); err != nil {
-			return err
-		}
-		if applied {
-			continue
-		}
-		body, err := migrations.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, string(body)); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO gateway_schema_migrations(version) VALUES ($1)`, version); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (g *Gateway) sweep(ctx context.Context) {

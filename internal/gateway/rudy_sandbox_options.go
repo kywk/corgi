@@ -2,23 +2,27 @@ package gateway
 
 import (
 	"net/http"
-	"slices"
 
 	"github.com/lib/pq"
 )
 
 type sandboxOption struct {
-	ID       string `json:"id"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason_code,omitempty"`
+}
+
+type sandboxModelOption struct {
+	ProviderModelRef
 	Name     string `json:"name"`
-	Reason   string `json:"reason_code,omitempty"`
-	Currency string `json:"currency,omitempty"`
+	Currency string `json:"currency"`
 }
 
 type sandboxWorkspaceOption struct {
 	ID        string                `json:"id"`
 	Name      string                `json:"name"`
 	Workers   []sandboxOption       `json:"workers"`
-	Models    []sandboxOption       `json:"models"`
+	Models    []sandboxModelOption  `json:"models"`
 	TestSites []sandboxTestSiteView `json:"test_sites,omitempty"`
 }
 
@@ -40,31 +44,24 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	if _, err := op.requestedAgentResource(projectID, false); err != nil {
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	if _, err := op.requestedRudyResource(scope, false); err != nil {
 		return reply{}, err
 	}
-	p, err := op.project(projectID)
+	p, reason, err := op.rudySandboxProject(scope)
 	if err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT id,name FROM gateway_workspaces WHERE project_id=$1 AND enabled ORDER BY id`, projectID)
-	if err != nil {
+	if err := op.authorizeScope(workbenchAgentWrite, scope.WorkspaceID, scope.ProjectID); err != nil {
 		return reply{}, err
 	}
-	workspaces, err := collect(rows, func(row scanner) (sandboxWorkspaceOption, error) {
-		w := sandboxWorkspaceOption{Workers: []sandboxOption{}, Models: []sandboxOption{}}
-		err := row.Scan(&w.ID, &w.Name)
-		return w, err
-	})
-	if err != nil {
-		return reply{}, err
-	}
-	out := make([]sandboxWorkspaceOption, 0, len(workspaces))
-	for _, w := range workspaces {
-		scope := Scope{projectID, w.ID}
-		if !slices.Contains(p.Policy.WorkspaceIDs, w.ID) || op.authorize(scope, agentResourceManagerRoles...) != nil {
-			continue
+	out := []sandboxWorkspaceOption{}
+	if reason == "" {
+		workspace, err := op.workspaceRecord(scope.WorkspaceID)
+		if err != nil {
+			return reply{}, err
 		}
+		w := sandboxWorkspaceOption{ID: workspace.ID, Name: workspace.Name, Workers: []sandboxOption{}, Models: []sandboxModelOption{}}
 		w.TestSites = op.gateway.sandboxTestSiteOptions(scope)
 		workers, err := op.rudySandboxWorkers(scope, p.Policy.ResourcePools)
 		if err != nil {
@@ -80,13 +77,17 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 			}
 		}
 		if len(w.Workers) > 0 {
-			for _, modelID := range p.Policy.ModelIDs {
-				binding, reason, err := op.rudySandboxBinding(scope, modelID)
+			models, err := op.rudySandboxModels(p)
+			if err != nil {
+				return reply{}, err
+			}
+			for _, model := range models {
+				binding, reason, err := op.rudySandboxBinding(scope, model.ref())
 				if err != nil {
 					return reply{}, err
 				}
 				if reason == "" {
-					w.Models = append(w.Models, sandboxOption{ID: modelID, Name: binding.Name, Currency: binding.price.Currency})
+					w.Models = append(w.Models, sandboxModelOption{ProviderModelRef: model.ref(), Name: binding.ModelID, Currency: binding.price.Currency})
 				}
 			}
 		}

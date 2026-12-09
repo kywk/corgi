@@ -1,11 +1,13 @@
 package gateway
 
 import (
+	"cmp"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -31,13 +33,24 @@ type Agent struct {
 	WorkerPools []AgentWorkerPool `json:"worker_pools,omitempty"`
 }
 
+// NodeProject is one Project a node may serve, always with its Workspace.
+type NodeProject struct {
+	WorkspaceID string `json:"workspace_id"`
+	ProjectID   string `json:"project_id"`
+}
+
+// ProjectReadyModels lists the model IDs a node-direct node reported for one Project.
+type ProjectReadyModels struct {
+	NodeProject
+	ModelIDs []string `json:"model_ids"`
+}
+
 type Node struct {
 	Agent
-	Capacity     int                  `json:"capacity"`
-	ProjectIDs   []string             `json:"project_ids"`
-	Enabled      bool                 `json:"enabled"`
-	WorkspaceIDs []string             `json:"workspace_ids,omitempty"`
-	ReadyModels  *map[string][]string `json:"ready_models,omitempty"`
+	Capacity    int                   `json:"capacity"`
+	Projects    []NodeProject         `json:"projects"`
+	Enabled     bool                  `json:"enabled"`
+	ReadyModels *[]ProjectReadyModels `json:"ready_models,omitempty"`
 	// Session projection (node-sessions-v1 "管理端節點投影").
 	ConnectionState string     `json:"connection_state"`
 	Transport       *string    `json:"transport"`
@@ -82,19 +95,7 @@ type AssignmentWork struct {
 	DomainInstructions string          `json:"domain_instructions,omitempty"`
 	Skills             []string        `json:"skills,omitempty"`
 
-	AgentResources       *agentresources.Manifest       `json:"agent_resources,omitempty"`
-	PolicyAgentResources *agentresources.PolicyManifest `json:"-"`
-}
-
-func (a assignment) MarshalJSON() ([]byte, error) {
-	type wire assignment
-	if a.AssignmentWork == nil || a.PolicyAgentResources == nil {
-		return json.Marshal(wire(a))
-	}
-	return json.Marshal(struct {
-		wire
-		AgentResources *agentresources.PolicyManifest `json:"agent_resources"`
-	}{wire(a), a.PolicyAgentResources})
+	PolicyAgentResources *agentresources.PolicyManifest `json:"agent_resources,omitempty"`
 }
 
 type nodeHeartbeat struct {
@@ -127,28 +128,28 @@ type attemptState struct {
 }
 
 func (g *Gateway) nodeRoutes() {
-	g.route("GET /v1/admin/nodes", RolePlatformAdmin, "", listNodes)
-	g.route("GET /v1/admin/nodes/availability", adminTaskRead, "", listOperationsNodes, workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator))
-	g.route("POST /v1/admin/nodes", RolePlatformAdmin, "node.create", createNode)
-	g.route("PUT /v1/admin/nodes/{node_id}", RolePlatformAdmin, "node.update", updateNode)
-	g.route("GET /v1/admin/nodes/{node_id}/credentials", RolePlatformAdmin, "", listNodeCredentials)
-	g.route("POST /v1/admin/nodes/{node_id}/credentials", RolePlatformAdmin, "credential.issue", issueNodeCredential)
-	g.route("POST /v1/admin/nodes/{node_id}/credentials/{credential_id}/rotate", RolePlatformAdmin, "credential.rotate", rotateNodeCredential)
-	g.route("DELETE /v1/admin/nodes/{node_id}/credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeNodeCredential)
-	g.route("POST /v1/nodes/{node_id}/register", roleNode, "node.register", registerNode)
-	g.route("POST /v1/nodes/{node_id}/heartbeat", roleNode, "", heartbeatNode)
-	g.route("POST /v1/nodes/{node_id}/claim", roleNode, "attempt.claim", claimTask)
+	g.route("GET /v1/admin/nodes", workbenchPlatformPolicyWrite, "", listNodes)
+	g.route("GET /v1/admin/nodes/availability", workbenchSettingsRead, "", listOperationsNodes)
+	g.route("POST /v1/admin/nodes", workbenchPlatformPolicyWrite, "node.create", createNode)
+	g.route("PUT /v1/admin/nodes/{node_id}", workbenchPlatformPolicyWrite, "node.update", updateNode)
+	g.route("GET /v1/admin/nodes/{node_id}/credentials", workbenchPlatformPolicyWrite, "", listNodeCredentials)
+	g.route("POST /v1/admin/nodes/{node_id}/credentials", workbenchPlatformPolicyWrite, "credential.issue", issueNodeCredential)
+	g.route("POST /v1/admin/nodes/{node_id}/credentials/{credential_id}/rotate", workbenchPlatformPolicyWrite, "credential.rotate", rotateNodeCredential)
+	g.route("DELETE /v1/admin/nodes/{node_id}/credentials/{credential_id}", workbenchPlatformPolicyWrite, "credential.revoke", revokeNodeCredential)
+	g.route("POST /v1/nodes/{node_id}/register", gateNode, "node.register", registerNode)
+	g.route("POST /v1/nodes/{node_id}/claim", gateNode, "attempt.claim", claimTask)
 	g.nodeSessionRoutes()
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/finish", roleNode, "attempt.finish", finishAttempt)
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded", roleNode, "attempt.agent_resources.loaded", reportAgentResourcesLoaded)
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/tool-grants", roleNode, "tool.grant", grantTool)
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/reserve", roleNode, "model.reserve", reserveModelCall)
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/start", roleNode, "model.start", startModelCall)
-	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/settle", roleNode, "model.settle", settleModelCall)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/finish", gateNode, "attempt.finish", finishAttempt)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/agent-resources/loaded", gateNode, "attempt.agent_resources.loaded", reportAgentResourcesLoaded)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/tool-grants", gateNode, "tool.grant", grantTool)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/reserve", gateNode, "model.reserve", reserveModelCall)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/start", gateNode, "model.start", startModelCall)
+	g.route("POST /v1/nodes/{node_id}/attempts/{attempt_id}/model/settle", gateNode, "model.settle", settleModelCall)
 }
 
 const nodeSelect = `SELECT n.id,n.name,n.kind,n.mode,n.model_route,n.pool_id,n.capabilities,n.ready_model_ids,n.heartbeat_at,
-	n.capacity,n.project_ids,n.enabled,n.draining,n.workspace_ids,n.ready_models,n.model_accounting,n.agent_resource_capabilities,
+	n.capacity,(SELECT COALESCE(jsonb_agg(jsonb_build_object('workspace_id',np.workspace_id,'project_id',np.project_id)
+		ORDER BY np.workspace_id,np.project_id),'[]'::jsonb) FROM gateway_node_projects np WHERE np.node_id=n.id),n.enabled,n.draining,n.ready_models,n.model_accounting,n.agent_resource_capabilities,
 	(SELECT count(*) FROM gateway_attempts WHERE node_id=n.id AND reclaimed_at IS NULL) +
 	(SELECT count(*) FROM gateway_resource_leases WHERE node_id=n.id AND status IN ('active','cancelling')),
 	p.capacity, COALESCE(o.occupied_slots,0), ns.transport, ns.last_seen_at, ns.epoch, ns.closed_at,
@@ -163,10 +164,10 @@ func (op *operation) scanNode(row scanner) (Node, error) {
 	var nodeOccupied, poolOccupied int
 	var poolCapacity *int
 	var sessionLastSeen, sessionClosed *time.Time
-	var readyModels, resourceCapabilities, declaredPools, busyPools []byte
+	var projects, readyModels, resourceCapabilities, declaredPools, busyPools []byte
 	err := row.Scan(&n.ID, &n.Name, &n.Kind, &n.Mode, &n.ModelRoute, &n.PoolID, pq.Array(&n.Capabilities),
-		pq.Array(&n.ReadyModelIDs), &n.LastHeartbeatAt, &n.Capacity, pq.Array(&n.ProjectIDs),
-		&n.Enabled, &n.draining, pq.Array(&n.WorkspaceIDs), &readyModels, &n.modelAccounting, &resourceCapabilities,
+		pq.Array(&n.ReadyModelIDs), &n.LastHeartbeatAt, &n.Capacity, &projects,
+		&n.Enabled, &n.draining, &readyModels, &n.modelAccounting, &resourceCapabilities,
 		&nodeOccupied, &poolCapacity, &poolOccupied, &n.Transport, &sessionLastSeen, &n.SessionEpoch, &sessionClosed,
 		&declaredPools, &busyPools)
 	if err != nil {
@@ -174,6 +175,9 @@ func (op *operation) scanNode(row scanner) (Node, error) {
 	}
 	session := projectSession(op.now, op.gateway.leaseTTL, n.Transport, sessionLastSeen, n.SessionEpoch, sessionClosed)
 	n.ConnectionState, n.Transport, n.LastSeenAt, n.SessionEpoch = session.ConnectionState, session.Transport, session.LastSeenAt, session.SessionEpoch
+	if err := json.Unmarshal(projects, &n.Projects); err != nil {
+		return n, err
+	}
 	if n.ModelRoute == routeNodeDirect {
 		if err := json.Unmarshal(readyModels, &n.ReadyModels); err != nil {
 			return n, err
@@ -220,8 +224,9 @@ func (op *operation) node(id string) (Node, error) {
 	return op.scanNode(op.row(nodeSelect+" WHERE n.id=$1", id))
 }
 
-func (op *operation) nodesForProject(id string) ([]Node, error) {
-	rows, err := op.rows(nodeSelect+" WHERE $1=ANY(n.project_ids) ORDER BY n.id", id)
+func (op *operation) nodesForProject(workspaceID, projectID string) ([]Node, error) {
+	rows, err := op.rows(nodeSelect+` WHERE EXISTS (SELECT 1 FROM gateway_node_projects np
+		WHERE np.node_id=n.id AND np.workspace_id=$1 AND np.project_id=$2) ORDER BY n.id`, workspaceID, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -238,24 +243,23 @@ func listNodes(op *operation) (reply, error) {
 }
 
 type nodeForm struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Kind       string     `json:"kind"`
-	Mode       string     `json:"mode"`
-	PoolID     string     `json:"pool_id"`
-	Capacity   int        `json:"capacity"`
-	ProjectIDs []string   `json:"project_ids"`
-	Enabled    *bool      `json:"enabled"`
-	ExpiresAt  *time.Time `json:"expires_at"`
+	ID         string         `json:"id"`
+	Name       string         `json:"name"`
+	Kind       string         `json:"kind"`
+	Mode       string         `json:"mode"`
+	PoolID     string         `json:"pool_id"`
+	Capacity   int            `json:"capacity"`
+	Projects   *[]NodeProject `json:"projects"`
+	Enabled    *bool          `json:"enabled"`
+	ExpiresAt  *time.Time     `json:"expires_at"`
 	modelRoute string
-	workspaces []string
+	projects   []NodeProject
 }
 
 func (op *operation) nodeForm(create bool) (nodeForm, error) {
 	var body struct {
 		nodeForm
-		ModelRoute   json.RawMessage `json:"model_route"`
-		WorkspaceIDs json.RawMessage `json:"workspace_ids"`
+		ModelRoute json.RawMessage `json:"model_route"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return nodeForm{}, err
@@ -288,10 +292,8 @@ func (op *operation) nodeForm(create bool) (nodeForm, error) {
 		}
 		n.modelRoute = route
 	}
-	if body.WorkspaceIDs != nil {
-		if err := json.Unmarshal(body.WorkspaceIDs, &n.workspaces); err != nil || n.workspaces == nil {
-			return n, invalid("Invalid workspace_ids")
-		}
+	if n.Projects != nil {
+		n.projects = *n.Projects
 	}
 	if !create {
 		current, err := op.node(n.ID)
@@ -307,18 +309,18 @@ func (op *operation) nodeForm(create bool) (nodeForm, error) {
 		} else if explicitNodeRoute(n.modelRoute) {
 			return n, errState
 		}
-		if n.workspaces == nil {
-			n.workspaces = current.WorkspaceIDs
+		if n.Projects == nil {
+			n.projects = current.Projects
 		}
 	}
 	switch n.modelRoute {
 	case routeGateway, routeNodeDirect:
-		if n.Mode != "managed" || body.WorkspaceIDs != nil {
-			return n, invalid("Managed routes require managed mode and no workspace_ids")
+		if n.Mode != "managed" {
+			return n, invalid("Managed routes require managed mode")
 		}
 	case routeNone:
-		if n.Mode != "self_managed" || body.WorkspaceIDs != nil {
-			return n, invalid("The none route requires self_managed mode and no workspace_ids")
+		if n.Mode != "self_managed" {
+			return n, invalid("The none route requires self_managed mode")
 		}
 	case routeExternal:
 		capacityLimit := 1
@@ -326,35 +328,29 @@ func (op *operation) nodeForm(create bool) (nodeForm, error) {
 			capacityLimit = maxExternalNodeCapacity
 		}
 		if n.Mode != "self_managed" || n.Capacity > capacityLimit ||
-			len(n.ProjectIDs) != 1 || len(n.workspaces) == 0 {
-			return n, invalid("External nodes require self_managed mode, one project, workspaces and capacity one for a worker or at most 64 for a manager")
+			len(n.projects) != 1 {
+			return n, invalid("External nodes require self_managed mode, exactly one project and capacity one for a worker or at most 64 for a manager")
 		}
 	}
-	var err error
-	n.ProjectIDs, err = ids(n.ProjectIDs)
-	if err != nil {
-		return n, err
+	slices.SortFunc(n.projects, func(a, b NodeProject) int {
+		return cmp.Or(strings.Compare(a.WorkspaceID, b.WorkspaceID), strings.Compare(a.ProjectID, b.ProjectID))
+	})
+	for i, p := range n.projects {
+		if !validID(p.WorkspaceID) || !validID(p.ProjectID) || i > 0 && p == n.projects[i-1] {
+			return n, invalid("Node projects require unique workspace_id and project_id pairs")
+		}
 	}
 	var found int
-	if err := op.row("SELECT count(*) FROM gateway_projects WHERE id=ANY($1)", pq.Array(n.ProjectIDs)).
-		Scan(&found); err != nil {
+	workspaces, projects := make([]string, len(n.projects)), make([]string, len(n.projects))
+	for i, p := range n.projects {
+		workspaces[i], projects[i] = p.WorkspaceID, p.ProjectID
+	}
+	if err := op.row(`SELECT count(*) FROM gateway_projects p JOIN unnest($1::text[],$2::text[]) AS t(workspace_id,id)
+		ON p.workspace_id=t.workspace_id AND p.id=t.id`, pq.Array(workspaces), pq.Array(projects)).Scan(&found); err != nil {
 		return n, err
 	}
-	if found != len(n.ProjectIDs) {
+	if found != len(n.projects) {
 		return n, errNotFound
-	}
-	n.workspaces, err = ids(n.workspaces)
-	if err != nil {
-		return n, err
-	}
-	if n.modelRoute == routeExternal {
-		if err := op.row("SELECT count(*) FROM gateway_workspaces WHERE project_id=$1 AND id=ANY($2)",
-			n.ProjectIDs[0], pq.Array(n.workspaces)).Scan(&found); err != nil {
-			return n, err
-		}
-		if found != len(n.workspaces) {
-			return n, invalid("External node workspaces must belong to its project")
-		}
 	}
 	op.event.NodeID = n.ID
 	return n, nil
@@ -374,17 +370,19 @@ func createNode(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	result, err := op.exec(`INSERT INTO gateway_nodes
-		(id,name,kind,mode,pool_id,capacity,project_ids,token_hash,enabled,model_route,workspace_ids)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,true),$10,$11) ON CONFLICT (id) DO NOTHING`,
-		f.ID, f.Name, f.Kind, f.Mode, f.PoolID, f.Capacity, pq.Array(f.ProjectIDs), tokenHash(token), f.Enabled,
-		f.modelRoute, pq.Array(f.workspaces))
+		(id,name,kind,mode,pool_id,capacity,token_hash,enabled,model_route)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8,true),$9) ON CONFLICT (id) DO NOTHING`,
+		f.ID, f.Name, f.Kind, f.Mode, f.PoolID, f.Capacity, tokenHash(token), f.Enabled, f.modelRoute)
 	if err != nil {
 		return reply{}, err
 	}
 	if count, _ := result.RowsAffected(); count == 0 {
 		return reply{}, errState
 	}
-	// The migration trigger creates the initial row for both old and new writers.
+	if err := op.replaceNodeProjects(f.ID, f.projects); err != nil {
+		return reply{}, err
+	}
+	// The insert trigger creates the node's initial credential row.
 	credential, err := scanNodeCredential(op.row(`UPDATE gateway_node_credentials SET issued_at=$3,expires_at=$4
 		WHERE node_id=$1 AND token_hash=$2 RETURNING `+nodeCredentialFields, f.ID, tokenHash(token), op.now, expires))
 	if err != nil {
@@ -404,13 +402,16 @@ func updateNode(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
+	if err := op.replaceNodeProjects(f.ID, f.projects); err != nil {
+		return reply{}, err
+	}
 	_, err = op.exec(`UPDATE gateway_nodes SET name=$2,kind=$3,mode=$4,pool_id=$5,capacity=$6,
-		project_ids=$7,enabled=COALESCE($8,enabled),model_route=$9,workspace_ids=$10,
-		ready_models=(SELECT COALESCE(jsonb_object_agg(key,value),'{}'::jsonb)
-			FROM jsonb_each(ready_models) WHERE key=ANY($7))
+		enabled=COALESCE($7,enabled),model_route=$8,
+		ready_models=(SELECT COALESCE(jsonb_agg(r),'[]'::jsonb) FROM jsonb_array_elements(ready_models) r
+			WHERE EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
+				AND np.workspace_id=r->>'workspace_id' AND np.project_id=r->>'project_id'))
 		WHERE id=$1`,
-		f.ID, f.Name, f.Kind, f.Mode, f.PoolID, f.Capacity, pq.Array(f.ProjectIDs), f.Enabled,
-		f.modelRoute, pq.Array(f.workspaces))
+		f.ID, f.Name, f.Kind, f.Mode, f.PoolID, f.Capacity, f.Enabled, f.modelRoute)
 	if err != nil {
 		return reply{}, err
 	}
@@ -423,6 +424,21 @@ func updateNode(op *operation) (reply, error) {
 	}
 	n, err := op.node(f.ID)
 	return respond(200, n), err
+}
+
+// replaceNodeProjects makes the node's authorized Projects exactly the given list.
+func (op *operation) replaceNodeProjects(nodeID string, projects []NodeProject) error {
+	workspaces, ids := make([]string, len(projects)), make([]string, len(projects))
+	for i, p := range projects {
+		workspaces[i], ids[i] = p.WorkspaceID, p.ProjectID
+	}
+	if _, err := op.exec(`DELETE FROM gateway_node_projects WHERE node_id=$1`, nodeID); err != nil {
+		return err
+	}
+	_, err := op.exec(`INSERT INTO gateway_node_projects (node_id,workspace_id,project_id)
+		SELECT $1,workspace_id,project_id FROM unnest($2::text[],$3::text[]) AS t(workspace_id,project_id)`,
+		nodeID, pq.Array(workspaces), pq.Array(ids))
+	return err
 }
 
 func registerNode(op *operation) (reply, error) {
@@ -466,23 +482,19 @@ func registerNode(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_nodes SET capabilities=$2,ready_model_ids=COALESCE($3::text[],'{}'),
-		draining=$4,heartbeat_at=$5,ready_models=COALESCE($6::jsonb,'{}'),model_accounting=$7,
+		draining=$4,heartbeat_at=$5,ready_models=COALESCE($6::jsonb,'[]'),model_accounting=$7,
 		agent_resource_capabilities=NULLIF($8::jsonb,'null'::jsonb),worker_pools=$9::jsonb WHERE id=$1`,
 		n.ID, pq.Array(capabilities), pq.Array(modelIDs), body.Draining, op.now, models,
 		op.request.Header.Get(modelmeter.AccountingHeader) == "1", resourceReport, pools); err != nil {
 		return reply{}, err
 	}
-	incompatible, err := op.incompatibleAgentResourceLeases(n, resourceCaps)
-	if err != nil {
-		return reply{}, err
-	}
-	if err := op.expire(incompatible...); err != nil {
+	if err := op.expire(); err != nil {
 		return reply{}, err
 	}
 	return op.heartbeatReply()
 }
 
-func heartbeatNode(op *operation) (reply, error) {
+func applyNodeHeartbeat(op *operation) (reply, error) {
 	var body struct {
 		nodeReadiness
 		Draining *bool            `json:"draining"`
@@ -516,7 +528,7 @@ func heartbeatNode(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_nodes SET draining=COALESCE($2,draining),
-		ready_model_ids=COALESCE($3,ready_model_ids),heartbeat_at=$4,ready_models=COALESCE($5,ready_models),model_accounting=$6,
+		ready_model_ids=COALESCE($3,ready_model_ids),heartbeat_at=$4,ready_models=COALESCE($5,ready_models),model_accounting=model_accounting OR $6,
 		agent_resource_capabilities=CASE WHEN $7::jsonb IS NULL THEN agent_resource_capabilities ELSE NULLIF($7::jsonb,'null'::jsonb) END,
 		worker_pools=CASE WHEN $8 THEN $9::jsonb ELSE worker_pools END
 		WHERE id=$1`,
@@ -526,11 +538,7 @@ func heartbeatNode(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if resourceReport != nil {
-		incompatible, err := op.incompatibleAgentResourceLeases(n, resourceCaps)
-		if err != nil {
-			return reply{}, err
-		}
-		if err := op.expire(incompatible...); err != nil {
+		if err := op.expire(); err != nil {
 			return reply{}, err
 		}
 	}
@@ -590,10 +598,6 @@ func (op *operation) heartbeatReply() (reply, error) {
 		LeaseTTLSeconds:          int64(op.gateway.leaseTTL / time.Second),
 		ModelCallTimeoutSeconds:  int64(op.gateway.callTimeout() / time.Second),
 	})
-	out.headers = map[string]string{
-		agentresources.ProtocolHeader:       strconv.Itoa(agentresources.Version),
-		agentresources.PolicyProtocolHeader: strconv.Itoa(agentresources.PolicyVersion),
-	}
 	return out, nil
 }
 
@@ -626,30 +630,22 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 	if snapshot := t.AgentSnapshot; snapshot != nil {
 		a.ModelRoute = snapshot.ModelRoute
 		a.Skills = snapshot.Skills
-		if t.resourcePolicy != nil && t.resourcePolicy.RequiresV2() {
-			resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			manifest, err := t.resourcePolicy.WorkerManifest(resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			if t.attemptResourceManifestSHA256 == nil || manifest.ManifestSHA256 != *t.attemptResourceManifestSHA256 ||
-				!slices.Equal(t.Tools, manifest.ToolAllowlist) {
-				return assignment{}, errStale
-			}
-			a.PolicyAgentResources = &manifest
-		} else if snapshot.Resources == nil {
-			a.Harness = snapshot.Harness
-			a.DomainInstructions = snapshot.DomainInstructions
-		} else {
-			resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
-			if err != nil {
-				return assignment{}, err
-			}
-			a.AgentResources = resources
+		if t.resourcePolicy == nil {
+			return assignment{}, errStale
 		}
+		resources, err := op.bindAttemptAgentResourceAssets(*t.Attempt, snapshot.Resources)
+		if err != nil {
+			return assignment{}, err
+		}
+		manifest, err := t.resourcePolicy.WorkerManifest(resources)
+		if err != nil {
+			return assignment{}, err
+		}
+		if t.attemptResourceManifestSHA256 == nil || manifest.ManifestSHA256 != *t.attemptResourceManifestSHA256 ||
+			!slices.Equal(t.Tools, manifest.ToolAllowlist) {
+			return assignment{}, errStale
+		}
+		a.PolicyAgentResources = &manifest
 	} else if explicitNodeRoute(t.AttemptModelRoute) {
 		a.ModelRoute = t.AttemptModelRoute
 	}
@@ -658,14 +654,15 @@ func (op *operation) assignment(t taskState, node Node) (assignment, error) {
 
 func (n Node) eligible(p Project, t taskState) bool {
 	return (n.Status == "online" || n.Status == "busy") &&
-		slices.Contains(n.ProjectIDs, p.ID) && slices.Contains(p.Policy.ResourcePools, n.PoolID) &&
+		n.allows(t.WorkspaceID, p.ID) && slices.Contains(p.Policy.ResourcePools, n.PoolID) &&
 		slices.Contains(t.ResourcePools, n.PoolID) && slices.Contains(n.Capabilities, t.Capability) &&
-		n.allowsWorkspace(t.WorkspaceID) && n.acceptsTaskModel(t.ModelID) &&
+		n.acceptsTaskModel(t.ModelID) &&
 		(t.ModelRoute == "" || t.ModelRoute == n.ModelRoute) && n.declaresModel(t.externalModels)
 }
 
-func (n Node) allowsWorkspace(id string) bool {
-	return n.ModelRoute != routeExternal || slices.Contains(n.WorkspaceIDs, id)
+// allows reports whether the node is authorized for the Project in its Workspace.
+func (n Node) allows(workspaceID, projectID string) bool {
+	return slices.Contains(n.Projects, NodeProject{WorkspaceID: workspaceID, ProjectID: projectID})
 }
 
 func claimTask(op *operation) (reply, error) {
@@ -785,23 +782,24 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 		workerModel = worker.model
 	}
 	// The transaction's scheduling lock keeps these values valid across pages.
-	projects := make(map[string]*schedulingProject)
+	projects := make(map[Scope]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
 			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
-			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
-			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
-			WHERE t.status='queued' AND t.project_id=ANY($1) AND ($3='' OR t.id=$3)
-			AND ($8 OR t.workspace_id=ANY($9))
-			AND ((d.task_id IS NOT NULL AND $10='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
-				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$10)
-				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $11)
-				AND (NOT COALESCE(t.agent_snapshot ? 'external_models',false) OR t.agent_snapshot->'external_models' ? $12)))
+			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
+			LEFT JOIN gateway_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
+			WHERE t.status='queued' AND ($3='' OR t.id=$3)
+			AND EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=$1
+				AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
+			AND (d.target_type='group' OR (t.capability=ANY($2)
+				AND v.policy->'resource_pools' ? $4 AND (t.agent_snapshot IS NULL OR t.agent_snapshot->>'model_route'=$8)
+				AND (NOT COALESCE(t.agent_snapshot ? 'agent_resources',false) OR $9)
+				AND (t.agent_snapshot->>'model_route' IS DISTINCT FROM 'external' OR t.agent_snapshot->>'model_id'=$10)))
 			AND (t.queue_order,t.id)>($5,$6) ORDER BY t.queue_order,t.id LIMIT $7`,
-			pq.Array(node.ProjectIDs), pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
-			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute != routeExternal, pq.Array(node.WorkspaceIDs), node.ModelRoute,
+			node.ID, pq.Array(node.Capabilities), requestedTaskID, node.PoolID,
+			after.queueOrder, after.id, claimCandidatePageSize, node.ModelRoute,
 			node.AgentResourceCapabilities != nil, workerModel)
 		if err != nil {
 			return "", 0, err
@@ -820,7 +818,9 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 				if err != nil {
 					return "", 0, err
 				}
-				if !ready || !slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) {
+				if !ready || t.ModelRoute != node.ModelRoute ||
+					!slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) ||
+					(len(t.externalModels) != 0 && !slices.Contains(t.externalModels, workerModel)) {
 					continue
 				}
 				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
@@ -828,14 +828,15 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
 			}
-			view := projects[c.projectID]
+			scope := Scope{WorkspaceID: c.workspaceID, ProjectID: c.projectID}
+			view := projects[scope]
 			if view == nil {
-				p, err := op.project(c.projectID)
+				p, err := op.project(c.workspaceID, c.projectID)
 				if err != nil {
 					return "", 0, err
 				}
 				view = &schedulingProject{project: p}
-				projects[c.projectID] = view
+				projects[scope] = view
 			}
 			if !slices.Contains(view.project.Policy.ResourcePools, node.PoolID) {
 				continue
@@ -847,12 +848,19 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if reason != "" {
 				continue
 			}
-			reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, c.resources)
+			model, err := op.claimProviderModel(c.workspaceID, c.id, c.modelID, node.ModelRoute, c.workbench)
+			if errors.Is(err, errPolicy) {
+				continue
+			}
+			if err != nil {
+				return "", 0, err
+			}
+			reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, model, c.resources)
 			if err != nil {
 				return "", 0, err
 			}
 			if reason == "" {
-				return c.id, view.models[c.modelID].version, nil
+				return c.id, model.version, nil
 			}
 		}
 		if len(candidates) < claimCandidatePageSize {
@@ -874,8 +882,12 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
-	if err := op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID); err != nil {
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, node.ModelRoute, t.workbench)
+	if err != nil {
 		return reply{}, err
+	}
+	if model.version != modelVersion {
+		return reply{}, errPolicy
 	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return reply{}, err
@@ -890,7 +902,7 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 	}
 	expiry := op.now.Add(op.gateway.leaseTTL)
 	var manifestSHA256, policySnapshotDigest *string
-	if t.resourcePolicy != nil && t.resourcePolicy.RequiresV2() {
+	if t.resourcePolicy != nil {
 		if t.resourcePolicy.AgentID != t.AgentID || t.resourcePolicy.Capability != t.Capability {
 			return reply{}, errState
 		}
@@ -899,8 +911,8 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 			return reply{}, err
 		}
 		manifestSHA256, policySnapshotDigest = &resources.ManifestSHA256, &resources.PolicySnapshotDigest
-	} else if t.agentResources != nil {
-		manifestSHA256 = &t.agentResources.ManifestSHA256
+	} else if t.AgentSnapshot != nil {
+		return reply{}, errState
 	}
 	var workerPoolID, workerModel *string
 	var workerSlot *int
@@ -923,8 +935,8 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 			return reply{}, err
 		}
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`,
-		t.ProjectID, t.ModelRequests); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$3 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, t.ModelRequests); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status='running',reason_code='',attempt_id=$2,updated_at=$3 WHERE id=$1`,
@@ -1020,15 +1032,15 @@ var errResourceLoadDigestMismatch = &apiError{409, "resource_digest_mismatch", "
 func reportAgentResourcesLoaded(op *operation) (reply, error) {
 	var body struct {
 		agentresources.LoadEvent
-		LeaseVersion         int64           `json:"lease_version"`
-		ErrorCode            json.RawMessage `json:"error_code"`
-		PolicySnapshotDigest json.RawMessage `json:"policy_snapshot_digest"`
+		LeaseVersion int64           `json:"lease_version"`
+		ErrorCode    json.RawMessage `json:"error_code"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if body.LeaseVersion <= 0 || !validID(body.EventID) || !agentResourceDigestPattern.MatchString(body.ManifestSHA256) {
-		return reply{}, invalid("Invalid lease version, event id or manifest digest")
+	if body.LeaseVersion <= 0 || !validID(body.EventID) || !agentResourceDigestPattern.MatchString(body.ManifestSHA256) ||
+		!agentResourceDigestPattern.MatchString(body.PolicySnapshotDigest) {
+		return reply{}, invalid("Invalid lease version, event id or resource digest")
 	}
 	switch body.Status {
 	case "loaded":
@@ -1052,16 +1064,11 @@ func reportAgentResourcesLoaded(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	op.event.RequestID = body.EventID
-	if a.resourceManifestSHA256 == nil {
+	if a.resourceManifestSHA256 == nil || a.resourcePolicySnapshotDigest == nil {
 		return reply{}, errState
 	}
-	if a.resourcePolicySnapshotDigest != nil {
-		if json.Unmarshal(body.PolicySnapshotDigest, &body.LoadEvent.PolicySnapshotDigest) != nil ||
-			body.LoadEvent.PolicySnapshotDigest != *a.resourcePolicySnapshotDigest {
-			return reply{}, errResourceLoadDigestMismatch
-		}
-	} else if body.PolicySnapshotDigest != nil {
-		return reply{}, invalid("A v1 load report must omit policy_snapshot_digest")
+	if body.PolicySnapshotDigest != *a.resourcePolicySnapshotDigest {
+		return reply{}, errResourceLoadDigestMismatch
 	}
 	if a.resourceLoadReceipt != nil {
 		var receipt agentresources.LoadReceipt
@@ -1181,8 +1188,8 @@ func finishAttempt(op *operation) (reply, error) {
 		a.ID, op.now, hash, data); err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
-		t.ProjectID, a.Reserved, used); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$3,model_used=model_used+$4 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, a.Reserved, used); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref=$4,updated_at=$5 WHERE id=$1`,

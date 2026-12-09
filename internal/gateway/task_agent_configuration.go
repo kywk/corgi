@@ -14,6 +14,7 @@ type taskAgentSettings struct {
 	AgentRevision                int64         `json:"agent_revision,omitempty"`
 	AssignmentRevision           int64         `json:"assignment_revision,omitempty"`
 	Capability                   string        `json:"capability"`
+	ProviderID                   string        `json:"provider_id"`
 	ModelID                      string        `json:"model_id"`
 	ModelRoute                   string        `json:"model_route"`
 	ModelRequests                int64         `json:"model_requests"`
@@ -51,7 +52,6 @@ type taskAgentConfiguration struct {
 	Current                *currentTaskAgentSettings `json:"current"`
 	PublicationRevision    *int64                    `json:"publication_revision"`
 
-	AgentResourceDeliveries       []agentResourceDelivery       `json:"agent_resource_deliveries,omitempty"`
 	AgentResourcePolicyDeliveries []agentResourcePolicyDelivery `json:"agent_resource_policy_deliveries,omitempty"`
 }
 
@@ -79,8 +79,7 @@ func agentResourceDeliveryView(attemptID, nodeID string, dispatchedAt time.Time,
 }
 
 func getTaskAgentConfiguration(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -96,7 +95,7 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 	var snapshot, resources []byte
 	var harness, domainInstructions *bool
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	allowed := op.reportScopeFilter("t.project_id", "t.workspace_id", &args)
+	allowed := op.scopeFilter(op.gate, &args, "t.workspace_id", "t.project_id")
 	err = op.row(`SELECT t.project_id,t.workspace_id,`+taskOriginalAgent+`,t.created_at,
 		COALESCE((submitted.snapshot->>'policy_version')::bigint,t.policy_version),t.payload_purged_at IS NOT NULL,
 		submitted.snapshot - CASE WHEN t.payload_purged_at IS NULL THEN ARRAY['harness','domain_instructions','agent_resources']
@@ -134,33 +133,11 @@ func getTaskAgentConfiguration(op *operation) (reply, error) {
 			return reply{}, err
 		}
 	}
-	comparison.AgentResourceDeliveries, err = op.taskAgentResourceDeliveries(id)
-	if err != nil {
-		return reply{}, err
-	}
 	comparison.AgentResourcePolicyDeliveries, err = op.taskAgentResourcePolicyDeliveries(id)
 	if err != nil {
 		return reply{}, err
 	}
 	return respond(200, comparison), nil
-}
-
-func (op *operation) taskAgentResourceDeliveries(taskID string) ([]agentResourceDelivery, error) {
-	rows, err := op.rows(`SELECT id,node_id,claimed_at,agent_resource_load_receipt FROM gateway_attempts
-		WHERE task_id=$1 AND agent_resource_manifest_sha256 IS NOT NULL AND agent_resource_policy_snapshot_digest IS NULL
-		ORDER BY claimed_at,id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	return collect(rows, func(row scanner) (agentResourceDelivery, error) {
-		var id, nodeID string
-		var dispatchedAt time.Time
-		var receipt []byte
-		if err := row.Scan(&id, &nodeID, &dispatchedAt, &receipt); err != nil {
-			return agentResourceDelivery{}, err
-		}
-		return agentResourceDeliveryView(id, nodeID, dispatchedAt, receipt)
-	})
 }
 
 func (op *operation) taskAgentResourcePolicyDeliveries(taskID string) ([]agentResourcePolicyDelivery, error) {
@@ -211,7 +188,7 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 	if err != nil {
 		return nil, err
 	}
-	p, err := op.project(scope.ProjectID)
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,9 +198,9 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 		PolicyVersion:  p.PolicyVersion,
 	}
 	err = op.row(`SELECT
-		(SELECT published_at FROM gateway_release_revisions WHERE project_id='' AND workspace_id='' AND agent_id=$3 AND revision=$4),
-		(SELECT published_at FROM gateway_release_revisions WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND revision=$5)`,
-		scope.ProjectID, scope.WorkspaceID, agentID, assignment.Agent.Revision, assignment.Revision).
+		(SELECT published_at FROM gateway_release_revisions WHERE workspace_id IS NULL AND project_id IS NULL AND agent_id=$3 AND revision=$4),
+		(SELECT published_at FROM gateway_release_revisions WHERE workspace_id=$1 AND project_id=$2 AND agent_id=$3 AND revision=$5)`,
+		scope.WorkspaceID, scope.ProjectID, agentID, assignment.Agent.Revision, assignment.Revision).
 		Scan(&current.AgentPublishedAt, &current.AssignmentPublishedAt)
 	if err != nil {
 		return nil, err
@@ -234,7 +211,8 @@ func (op *operation) currentTaskAgentSettings(scope Scope, agentID string) (*cur
 	harness, domainInstructions := s.Harness != "", s.DomainInstructions != ""
 	current.taskAgentSettings = taskAgentSettings{
 		AgentRevision: s.AgentRevision, AssignmentRevision: s.AssignmentRevision,
-		Capability: s.Capability, ModelID: s.ModelID, ModelRoute: s.ModelRoute, ModelRequests: s.ModelRequests,
+		Capability: s.Capability, ProviderID: s.ProviderID, ModelID: s.ModelID,
+		ModelRoute: s.ModelRoute, ModelRequests: s.ModelRequests,
 		Tools: s.Tools, Skills: s.Skills, Pricing: &s.Pricing,
 		HarnessConfigured: &harness, DomainInstructionsConfigured: &domainInstructions,
 	}

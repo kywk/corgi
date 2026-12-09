@@ -1,6 +1,6 @@
 # 執行節點實作計畫
 
-新版採用 Workspace → Project → Group／Agent。PW01–PW10 已完成工程整合與隔離環境驗收。正式租戶試行的責任人、站點資料與回切窗口見[消費端交接](../handoff/project-workbench-consumers.md)。[工作台整合驗收](#工作台整合驗收)
+新版採用 Workspace → Project → Group／Agent。PW01–PW10 已完成工程整合與隔離環境驗收。正式租戶試行的責任人與站點資料見[消費端交接](../handoff/project-workbench-consumers.md)。[工作台整合驗收](#工作台整合驗收)
 
 [需求與驗收條件](../requirements/agent-nodes/spec.md) · [分工與交接](delegation.md)
 
@@ -8,7 +8,7 @@
 
 | 工作 | 前置 | 實作順序與完成條件 | 驗收 | 狀態 |
 | --- | --- | --- | --- | --- |
-| N0 契約 | 無 | 固定角色與路由能力、節點配置、受管呼叫預留與結算、MCP 工具輸入輸出及錯誤範例；核對舊節點升級行為。 | A2、A3、A5 的[節點契約案例](../../contracts/agent-nodes-v1.md#舊節點升級與契約案例)及 A4 的 [Worker MCP 案例](../../contracts/worker-mcp-v1.md#錯誤與驗收範例) | 契約完成 |
+| N0 契約 | 無 | 固定角色與路由能力、節點配置、受管呼叫預留與結算、MCP 工具輸入輸出及錯誤範例。 | A2、A3、A5 的[節點契約案例](../../contracts/agent-nodes-v1.md#直連故障與契約案例)及 A4 的 [Worker MCP 案例](../../contracts/worker-mcp-v1.md#錯誤與驗收範例) | 契約完成 |
 | N1 測試獨立化 | 無 | 追查測試目標與所有執行相依，移除 Whippet 測試或耦合，建立 Corgi 自有 Playwright 安裝與執行入口，保留現有 smoke 涵蓋率。 | A1 | 已通過 |
 | N2 節點模型出口 | N0 | 核心完成排程限制及受管用量交易；runtime 串接節點直連，驗證斷線對帳與既有 Gateway 路徑。 | A2、A3 | 已通過 |
 | N3 外部 Worker | N0 | 實作轉接器、共用 Skill、三種 Agent 接線範例；以模擬任務先驗租約與拒絕，再接真實 Gateway。 | A4 | 已交付，兩個客戶端待登入驗收 |
@@ -46,7 +46,7 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 | C3 | 平台公司 Agent 管理及 Project／Workspace 分配與自訂 | npm --prefix ui run build 通過；使用本機 Chrome 跑既有 Gateway UI smoke 與新增 company_agents.py，兩者通過。 |
 | C4 | 使用說明、宿主交接、OpenAPI、升級指南及隔離測試 | integration/run.sh 的 A2、A4 通過，包括禁止送件覆寫模型、替換節點、離線 Gateway、MCP 斷線重送與改價後按原費率記帳。 |
 
-此輪使用隔離資料與測試 provider。正式宿主切換依[部署順序](../company-agent-cutover.md)協調。
+此輪使用隔離資料與測試 provider。
 
 ## 企業 Agent Gateway
 
@@ -100,29 +100,6 @@ N1 已於 685d12e 整合。使用獨立 PostgreSQL 16、本機 Gateway 與 Chrom
 
 規劃基線以 Go 1.23.12 與隔離 PostgreSQL 16 跑 `go test -race -count=1 ./...`，以本機 Chrome 執行 `ui/scripts/smoke.py` 與 `ui/scripts/company_agents.py`，並執行 `./integration/run.sh`，全數通過。
 
-#### E0 容量量測
-
-t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Linux arm64、Go 1.23.12、PostgreSQL 16.16，runner 可用 15 CPU。兩次皆使用以下負載。 [容量量測指南](../guides/enterprise-capacity-baseline.md)
-
-```sh
-./integration/baseline/run.sh 1 -duration 4s -large-rate 16 -small-rate 2 \
-  -workers 2 -work-time 200ms -drain-timeout 15s
-./integration/baseline/run.sh 2 -duration 4s -large-rate 16 -small-rate 2 \
-  -workers 2 -work-time 200ms -drain-timeout 15s
-```
-
-| 指標 | 單實例 | 雙實例 |
-| --- | ---: | ---: |
-| 大／小 Project 成功件數 | 64／8 | 64／8 |
-| 負載任務入帳筆數 | 72 | 72 |
-| 領件 API p95（ms） | 26.17 | 28.20 |
-| 大／小 Project 佇列 p95（ms，含排空） | 4,110.04／3,943.70 | 4,268.17／3,889.33 |
-| 大 Project 積壓時小 Project 領件數 | 3 | 4 |
-| API 錯誤／租約逾期 | 0／0 | 0／0 |
-| 續租探測成功數 | 3／3 | 3／3 |
-
-雙實例以另一台重送同一筆探測任務完成請求，該任務維持一筆結算。值班調查耗時、RPO／RTO 與現場容量門檻留待 EA4 演練及正式簽認。
-
 #### E1 身分驗收
 
 在隔離 PostgreSQL 16 上執行 `go test -race -count=1 ./...`，以 Playwright 和本機 Chrome 實際完成 `/` 與 `/corgi/` 的合成 OIDC 回呼、原 hash 深連結、同名 Workspace 隔離及登出。資料庫案例另驗證簽發者與受眾、有效期、未核准群組、內嵌身分、緊急會話、Gateway 撤權和憑證重疊輪替。遷移 `009` 套用後由舊 Gateway 新增的節點可向新版認證，撤銷及到期的憑證回 401，在途呼叫完成對帳。[身分契約](../../contracts/http-v1.md#管理登入與設定)
@@ -147,19 +124,9 @@ t15x 在乾淨的 `4aac0f6` 上依序執行單、雙實例。環境為 Docker Li
 
 合併後發現既有權杖登入也會取得 grants，導致根路徑開啟授權範圍頁。依行為人、角色及範圍辨識既有權杖身分後，根路徑「新增 Project」、舊任務與稽核入口及真 EA8 重跑通過。正式操作者的上架與值班調查目標待實機簽認。
 
-#### E4 維運與升級驗收
+#### E4 監控與告警驗收
 
-t15x 以 E1–E3 整合候選加入 E4，保留既有 Go `Config`、`Open` 與 `OpenWithAdmin`，另提供 `OpenWithMetrics`。隔離雙實例由 `ecbd571` 排空升級到 `e6cf04c`，使用下列負載。[監控與還原演練](../../deploy/enterprise-e4.md)
-
-```sh
-corgi_ea4_report_dir=$(mktemp -d "${TMPDIR:-/tmp}/corgi-ea4.XXXXXX")
-./integration/baseline/run.sh ea4 "$corgi_ea4_report_dir" -duration 20s -large-rate 12 \
-  -small-rate 2 -workers 2 -work-time 150ms -drain-timeout 25s
-promtool check rules deploy/enterprise-e4-alerts.example.yml
-promtool test rules integration/baseline/alerts.test.yml
-```
-
-大／小 Project 完成 240／40 件且逐件入帳，同一完成請求跨實例重送仍只入帳一次。舊節點經新版提交 41 次，小 Project 在混跑期間遇大 Project 積壓仍領件 21 次。大小 Project 送件 p95 分別為 28.50／30.61 ms，E3 checkpoint 的限域積壓為 2 筆。獨立 PostgreSQL 完成還原、舊新歷史讀取與模型解密，RPO 0.648 秒、RTO 5.738 秒。9 條告警規則通過檢查，合成佇列、派工與積壓的觸發及解除通過。正式門檻、告警啟用及站點操作待實機簽認。
+E4 提供 `OpenWithMetrics` 與獨立的監控監聽器。9 條告警規則通過 `promtool check rules`，合成佇列、派工與積壓的觸發及解除通過 `promtool test rules integration/monitoring/alerts.test.yml`。正式門檻、告警啟用及站點操作待實機簽認。[監控與告警](../../deploy/enterprise-e4.md)
 
 #### E5 預算與成本驗收
 
@@ -177,9 +144,9 @@ promtool test rules integration/baseline/alerts.test.yml
 
 #### 完整程式整合驗證
 
-在 `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` 使用 Go 1.23.12、隔離 PostgreSQL 16、合成 IdP 與本機 Chrome 驗證。`go test -race -count=1 ./...` 通過，含根路徑與 `/corgi/` OIDC、EA2、EA3、EA5、EA6、EA7、指標及舊資料相容。設定 Playwright Python 與建置後的管理台目錄，確保 EA7 Chromium 案例執行。`npm --prefix ui run build`、兩條既有 Chrome smoke、真 Gateway EA8 及 `./integration/run.sh` 的離線 A2／A4 通過。OpenAPI 路由、JSON 鍵唯一性、1,883 個本地參照及文件連結一致。[瀏覽器驗收入口](../../ui/README.md) · [離線整合入口](../../integration/README.md)
+在 `f6df07873f0b0273c3d78fdc2406cc06dbd9e8f2` 使用 Go 1.23.12、隔離 PostgreSQL 16、合成 IdP 與本機 Chrome 驗證。`go test -race -count=1 ./...` 通過，含根路徑與 `/corgi/` OIDC、EA2、EA3、EA5、EA6、EA7 與指標。設定 Playwright Python 與建置後的管理台目錄，確保 EA7 Chromium 案例執行。`npm --prefix ui run build`、兩條既有 Chrome smoke、真 Gateway EA8 及 `./integration/run.sh` 的離線 A2／A4 通過。OpenAPI 路由、JSON 鍵唯一性、1,883 個本地參照及文件連結一致。[瀏覽器驗收入口](../../ui/README.md) · [離線整合入口](../../integration/README.md)
 
-t15x 以相同 20 秒負載重跑完整程式版 EA4。從 `ecbd571` 排空一台升到 `f6df078` 並套用 `009`–`014`。280 件成功且逐件入帳，跨實例重送只入帳一次。舊節點在新版提交 26 次，小 Project 在積壓期間領件 20 次，限域匯出積壓為 2 筆。大小 Project 混跑送件 p95 為 25.72／39.63 ms、佇列 p95 為 5.723／5.669 秒、續租 p95 為 39.82 ms、鎖等待取樣 p95 為 15.471 ms。隔離還原查回兩筆歷史並驗證模型解密，RPO 0.598 秒、RTO 4.791 秒。正式容量、值班及復原門檻待實機簽認。[EA4 重跑方式](../../deploy/enterprise-e4.md#本機雙實例升級與隔離還原)
+正式容量、值班及復原門檻待實機簽認。[監控與告警](../../deploy/enterprise-e4.md)
 
 ## 三個產品租戶接入
 
@@ -198,9 +165,7 @@ PM 以平台版本 `093e160` 在隔離 PostgreSQL 執行 `go test -race ./...` �
 
 正式切換依各產品獨立簽認。遇到異常先停該產品 AI 入口，再逐件追蹤或取消已受理任務並回復分配版本。 [待站點驗收與回復步驟](../guides/product-tenant-acceptance.md#待站點驗收)
 
-## PW02 範圍遷移
-
-已整合 `826cdd3`、`863aa45`。Go 1.23.12 與隔離 PostgreSQL 16 執行 `go test ./internal/gateway -run '^Test(PostgresPW02ScopeBackfill|PW02MappingCandidates)$' -count=1 -v`，兩項通過。涵蓋明示歸屬回填兩次、碰撞及未認領例外、範圍拒絕與在途工作讀取。正式租戶歸屬清冊由部署方確認。[回填入口](../../cmd/workbench-backfill/README.md)
+## PW03 與供應整合
 
 PW03 身分（t1bz）、PW05 供應整合（t1c1）、PW07 資源與發布（t1c0）已在獨立工作樹開工。PW05 與 PW07 的正式授權驗收依 PW03。
 
@@ -217,18 +182,12 @@ PW06 調度（t1c2）、PW08 營運投影（t1c4）、PW09 前端接線（t1c3�
 | PW03、PW05 | `4914ca3`、`850bda0`、`7e3ae6e` | PostgreSQL 16 的六角色／撤權、Provider 同步與授權、舊設定遷移、過期同步結果均通過。 |
 | PW06、PW07 | `ae6bafb`、`9b8aedd`、`82a27c1`、`be2b72c` | PostgreSQL 驗證雙 Gateway 配額、確認未送達的備援、未知送達保留收據、覆核／封鎖與隔離試跑。 |
 | PW08、PW09 | `5ac0ec8`、`3cea865`、`db011e1` | 已接上範圍、Provider、發布、工作與帳務追查；隔離調度演練、Group 啟停與唯讀清冊、工作清單模型／耗時／Token 分別整合於 `9b8c38c`、`e3fc221`、`b457cc9`。 |
-| PW10 相容性 | `b3b539e` | 三個合成租戶在同一 PostgreSQL 由舊版升級再回切。兩次回填一致，重送費用差額為零。詳細結果見[宿主交接](../handoff/project-workbench-consumers.md)。 |
 
 ### 最終整合結果
 
 - 在 macOS arm64、Go 1.23.12 與隔離 PostgreSQL 16 執行 `go test -race -count=1 -timeout 25m ./...`，程式版本 `4075512` 全部通過。演練採用 migration 033、獨立紀錄與分流游標；測試核對雙 Gateway 冪等、硬預算及正式工作與帳本無新增。後續 `02166e3` 僅新增快照中繼資料斷言，單獨以 race 驗證通過。
-- `./integration/run.sh all` 的 A2、A4 和 PT 均通過。候選版 `124b0c0` 執行 `./integration/pw10.sh upgrade` 通過舊版建立資料、升級回填、切回舊版三階段。保留原工作與收據，重送帳差為零。[逐宿主切換證據](../handoff/project-workbench-consumers.md)
+- `./integration/run.sh all` 的 A2、A4 和 PT 均通過。[逐宿主接入證據](../handoff/project-workbench-consumers.md)
 - `npm --prefix ui run build`、PW09 六角色及隔離演練的 Chromium 契約案例均通過。以 PostgreSQL 16、實際 Gateway、Chrome 執行 `ui/scripts/smoke.py`，從舊宿主送件一路查至任務、attempt、稽核及登出，合成工作 ID 為 `task-vaq_Z8n2uAscGId6BnruHN8t3UpULihDLT2vQb7S9Rw`。企業 LDAP／IdP、實際 Provider 與各站點資料仍待部署方驗收。
-
-## PW10 升級回歸準備
-
-- **離線已通過。** 2026-12-03，以 `33fe001` 為工作樹基線，在 macOS arm64／Python 3.9.6／Go 1.27.4 上使用暫存 Go 編譯快取執行 `./integration/pw10.sh offline`。範圍 3 個測試、API 20 筆 v1 樣本與 4 組新版情境、RBAC 32 筆 v1 步驟與 31 個新版判定均通過，另通過既有契約及 PT、A2A、內嵌 Notes MCP、Worker MCP 離線測試。
-- **實際 Gateway 基線通過。** 整合提交 `fd5b093` 以 Go 1.23.12、獨立 PostgreSQL 16 及隔離 Compose 執行 `./integration/pw10.sh gateway`，A2／A4／PT 及 10 個 PostgreSQL 測試全部通過，涵蓋 A2A、嵌入式宿主、升級、OIDC、授權範圍、稽核匯出及費用。最終放行待 PW02–09 整合後完成實際回填、舊新雙讀、前台回歸、逐宿主試行及回切。 [重播入口與退出條件](../../integration/README.md#pw10-升級回歸準備)
 
 ## Harness 與 Skill 管理
 

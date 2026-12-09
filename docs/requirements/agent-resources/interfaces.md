@@ -8,7 +8,7 @@
 
 ## 操作與併發
 
-平台集合使用 /v1/admin/agent-resources，Project 集合採 /v1/admin/projects/{project_id}/agent-resources。集合提供列表與新增，單項提供版本、草稿、發布、封存、撤銷與使用位置。清單分頁並允許依種類與狀態篩選。草稿寫入比對預期 revision；發布以草稿版本與操作鍵去重，同鍵不同內容拒絕。使用位置先依呼叫者授權過濾再計數。跨範圍資源沿用不可見資源的回應；版本衝突回 409 並提示重載。詳細錯誤及欄位位置見正式契約。
+平台集合使用 /v1/admin/agent-resources，Project 集合採 /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources。集合提供列表與新增，單項提供版本、草稿、發布、封存、撤銷與使用位置。清單分頁並允許依種類與狀態篩選。草稿寫入比對預期 revision；發布以草稿版本與操作鍵去重，同鍵不同內容拒絕。使用位置先依呼叫者授權過濾再計數。跨範圍資源沿用不可見資源的回應；版本衝突回 409 並提示重載。詳細錯誤及欄位位置見正式契約。
 
 Agent 與分配寫入擴充結構化引用，沿用原發布與 preflight 流程。預覽接收候選設定與 scope，回傳有序區塊、有效 Skill、來源 revision、衝突與相容性需求。舊客戶端更新傳統欄位時保留它無法表達的引用；若操作會覆蓋新設定，回報衝突。批次升級以目標 revision 防止覆蓋他人變更。
 

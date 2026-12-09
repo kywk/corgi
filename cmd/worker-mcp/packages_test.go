@@ -16,7 +16,7 @@ import (
 func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 	// The B4 contract fixture pins these digests independently of the adapter.
 	const assetBody = "# QA format\n"
-	const offer = `{"agent_resource_capabilities":{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":["codex","other-host"]}}`
+	const offer = `{"agent_resource_capabilities":{"manifest_versions":[2],"runtime_capabilities":["layered_load"],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":["codex","other-host"]}}`
 	tests := []struct {
 		name, assetBody, loadError string
 		fault                      fault
@@ -26,7 +26,6 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 		{name: "attachment digest mismatch", assetBody: "# QA formaT\n", loadError: "digest_mismatch", fault: resourceDigestMismatch, downloads: 1},
 		{name: "package declaration mismatch", assetBody: assetBody, loadError: "digest_mismatch", fault: resourceDigestMismatch},
 		{name: "installation changed", assetBody: assetBody, loadError: "package_not_ready", fault: invalidState, downloads: 1},
-		{name: "B3 Gateway", assetBody: assetBody},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -35,7 +34,7 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry := &m.Entries[0]
+			entry := &m.InstructionLayers[1].Entries[0]
 			entry.Kind = "skill"
 			entry.RequiredTools = []string{"notes.read"}
 			pkg := agentresources.Package{
@@ -58,15 +57,12 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			}
 			entry.Package = &pkg
 			m.AttachmentsSizeBytes = len(assetBody)
-			m.ManifestSHA256 = m.Hash()
+			m.ManifestSHA256, _ = m.Hash()
 
-			resources := &fixtureResources{manifest: &m, attachmentBody: tt.assetBody, rejectPackages: tt.name == "B3 Gateway"}
-			if resources.rejectPackages {
-				resources.manifest = nil
-			}
+			resources := &fixtureResources{manifest: &m, attachmentBody: tt.assetBody}
 			f := &fixture{t: t, queued: true, resources: resources}
 			cfg := testConfig(t, f, false)
-			approved := agentresources.ReadyPackage{ProjectID: "project-test", PackageRequirement: agentresources.PackageRequirement{
+			approved := agentresources.ReadyPackage{WorkspaceID: "workspace-test", ProjectID: "project-test", PackageRequirement: agentresources.PackageRequirement{
 				Ref: *entry.Ref, HostType: pkg.HostType, PackageSHA256: pkg.SHA256,
 			}}
 			wrongDigest := approved
@@ -82,11 +78,9 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			cfg.gatewayHTTP.Transport, cfg.domainHTTP.Transport = f, f
 			c := newTestSession(t, cfg)
 			wantCaps := map[string]any{
-				"manifest_versions": []any{float64(1)}, "content_formats": []any{"text/plain"},
+				"manifest_versions": []any{float64(2)}, "content_formats": []any{"text/plain"},
+				"runtime_capabilities": []any{"layered_load"}, "package_hosts": []any{"codex"},
 				"max_resolved_text_bytes": float64(agentresources.MaxResolveBytes),
-			}
-			if !resources.rejectPackages {
-				wantCaps["package_hosts"] = []any{"codex"}
 			}
 			c.call(checkInName, offer).wantValue(t, "agent_resource_capabilities", wantCaps)
 			if tt.name == "installation changed" {
@@ -100,12 +94,6 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			case tt.fault != "":
 				reply.wantCode(t, tt.fault)
 				c.call(statusName, statusArgs).wantCode(t, notFound)
-			case resources.rejectPackages:
-				a := reply.wantValue(t, "status", "assigned")["assignment"].(map[string]any)
-				if a["package_entrypoints"] != nil || a["agent_resources"] != nil {
-					t.Fatalf("legacy assignment changed: %v", a)
-				}
-				c.call(finishName, finishSuccess).wantValue(t, "status", "succeeded")
 			default:
 				a := reply.wantValue(t, "status", "assigned")["assignment"].(map[string]any)
 				want := []any{map[string]any{
@@ -125,7 +113,7 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 						t.Fatalf("claim exposed %s", private)
 					}
 				}
-				c.call(callToolName, callArguments).wantCode(t, invalidState)
+				c.call(callToolName, callArguments).wantCode(t, resourcePolicyLoadRequired)
 				c.call(resourcesLoadedName, loadedArgs(m.ManifestSHA256)).wantValue(t, "status", "loaded")
 				c.call(finishName, finishSuccess).wantValue(t, "status", "succeeded")
 			}
@@ -134,12 +122,6 @@ func TestPackageClaimVerifiesInstallationAndLeaseDownload(t *testing.T) {
 			defer f.mu.Unlock()
 			if resources.downloads != tt.downloads {
 				t.Fatalf("downloaded %d attachments, want %d", resources.downloads, tt.downloads)
-			}
-			if resources.rejectPackages {
-				if resources.offers != 2 || len(resources.accepted.ReadyPackages) != 0 {
-					t.Fatal("did not fall back to text capabilities")
-				}
-				return
 			}
 			if !reflect.DeepEqual(resources.accepted.ReadyPackages, []agentresources.ReadyPackage{approved}) {
 				t.Fatalf("Gateway readiness: %+v", resources.accepted)

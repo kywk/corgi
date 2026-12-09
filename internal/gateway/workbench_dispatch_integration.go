@@ -34,18 +34,26 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 	return config, err
 }
 
-func (workbenchDispatchOwners) binding(op *operation, scope Scope, legacyProjectID, modelID string) (workbenchDispatchModel, error) {
-	model, err := scanModel(op.row(`SELECT `+modelFields+` FROM gateway_models WHERE project_id=$1 AND id=$2`, legacyProjectID, modelID))
+func (workbenchDispatchOwners) binding(op *operation, scope Scope, snapshot CompanyAgentSnapshot) (workbenchDispatchModel, error) {
+	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if !ref.valid() {
+		return workbenchDispatchModel{}, errPolicy
+	}
+	switch snapshot.ModelRoute {
+	case routeGateway, routeNodeDirect:
+		if snapshot.ModelRequests < 1 {
+			return workbenchDispatchModel{}, errPolicy
+		}
+	case routeExternal:
+		if snapshot.ModelRequests != 0 {
+			return workbenchDispatchModel{}, errPolicy
+		}
+	default:
+		return workbenchDispatchModel{}, errPolicy
+	}
+	model, err := op.readyProviderModel(scope.WorkspaceID, ref, snapshot.ModelRoute)
 	if err != nil {
 		return workbenchDispatchModel{}, err
 	}
-	if model.ProviderModel == nil || !model.Enabled || !model.CredentialConfigured || model.Fallback != nil ||
-		!slices.Equal(model.Routes, []string{routeGateway}) {
-		return workbenchDispatchModel{}, errPolicy
-	}
-	ref := *model.ProviderModel
-	if err := op.requireProviderModel(scope, ref); err != nil {
-		return workbenchDispatchModel{}, err
-	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: model.Version}, nil
+	return workbenchDispatchModel{ProviderID: model.providerID, ModelID: model.modelID, Version: model.version}, nil
 }

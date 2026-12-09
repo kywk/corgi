@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -19,19 +18,10 @@ type keyLeakResult struct {
 }
 
 func (g *Gateway) keyLeakRoutes() {
-	g.route("POST /v1/admin/security/leaked-tokens", adminSession, PermissionKeyLeakReport, reportKeyLeak)
+	g.route("POST /v1/admin/security/leaked-tokens", PermissionKeyLeakReport, PermissionKeyLeakReport, reportKeyLeak)
 }
 
 func reportKeyLeak(op *operation) (reply, error) {
-	var grants []Grant
-	for _, grant := range op.actor.Grants {
-		if grant.Role == RolePlatformAdmin || slices.Contains(grant.Permissions, PermissionKeyLeakReport) {
-			grants = append(grants, grant)
-		}
-	}
-	if len(grants) == 0 && !op.hasWorkbenchAction(PermissionKeyLeakReport) {
-		return reply{}, errForbidden
-	}
 	var body struct {
 		Token  string `json:"token"`
 		Source string `json:"source"`
@@ -58,9 +48,8 @@ func reportKeyLeak(op *operation) (reply, error) {
 	op.event.Reason = string(detail)
 
 	var key ProjectKey
-	if strings.HasPrefix(body.Token, projectKeyPrefix) {
-		key, err = scanKey(op.row(`SELECT `+keyFields+` FROM gateway_keys
-			WHERE token_hash=$1 AND (token_format='v1' OR $2) FOR UPDATE`, hash, validProjectKeyV2(body.Token)))
+	if validProjectKeyV2(body.Token) {
+		key, err = scanKey(op.row(`SELECT `+keyFields+` FROM gateway_keys WHERE token_hash=$1 FOR UPDATE`, hash))
 		if err != nil && !errors.Is(err, errNotFound) {
 			return reply{}, err
 		}
@@ -69,53 +58,25 @@ func reportKeyLeak(op *operation) (reply, error) {
 		op.event.ReasonCode = "unmatched"
 		return respond(http.StatusOK, keyLeakResult{}), nil
 	}
-	if err := op.authorizeKeyLeak(key, grants); err != nil {
+	if err := op.authorizeKeyLeak(key); err != nil {
 		return reply{}, err
 	}
 	if key.RevokedAt == nil {
-		if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$2 WHERE id=$1`, key.ID, op.now); err != nil {
+		if _, err := op.exec(`UPDATE gateway_keys SET revoked_at=$3 WHERE workspace_id=$1 AND project_id=$2 AND id=$4`,
+			key.WorkspaceID, key.ProjectID, op.now, key.ID); err != nil {
 			return reply{}, err
 		}
-		if err := op.emit(governanceEvent{Type: "key.leaked", ProjectID: key.ProjectID, WorkspaceIDs: key.WorkspaceIDs,
-			Subject: eventSubject{Kind: "key", ID: key.ID, LineageID: key.LineageID}, Data: map[string]string{"source": source}}); err != nil {
+		if err := op.emit(key.governanceEvent("key.leaked", map[string]string{"source": source})); err != nil {
 			return reply{}, err
 		}
 		if err := op.expire(); err != nil {
 			return reply{}, err
 		}
 	}
-	op.event.ProjectID, op.event.CredentialID, op.event.ReasonCode = key.ProjectID, key.ID, "leaked"
+	op.event.WorkspaceID, op.event.ProjectID, op.event.CredentialID, op.event.ReasonCode = key.WorkspaceID, key.ProjectID, key.ID, "leaked"
 	return respond(http.StatusOK, keyLeakResult{Matched: true, KeyID: key.ID, ProjectID: key.ProjectID}), nil
 }
 
-func (op *operation) authorizeKeyLeak(key ProjectKey, grants []Grant) error {
-	if slices.ContainsFunc(op.actor.workbenchAssignments, func(a workbenchAssignment) bool {
-		return a.Scope == (workbenchScope{}) && a.allows(PermissionKeyLeakReport)
-	}) {
-		return nil
-	}
-	access := workbenchWorkspaceRoute(PermissionKeyLeakReport, RolePlatformAdmin)
-	if len(key.WorkspaceIDs) == 0 {
-		access = workbenchProjectRoute(PermissionKeyLeakReport, RolePlatformAdmin)
-	}
-	mapped, err := op.workbenchLegacyGrants(access, key.ProjectID)
-	if err != nil {
-		return err
-	}
-	grants = append(grants, mapped...)
-	covers := func(scope Scope) bool {
-		return slices.ContainsFunc(grants, func(grant Grant) bool { return grant.Scope.covers(scope) })
-	}
-	if covers(Scope{ProjectID: key.ProjectID}) {
-		return nil
-	}
-	if len(key.WorkspaceIDs) == 0 {
-		return errNotFound
-	}
-	for _, workspace := range key.WorkspaceIDs {
-		if !covers(Scope{ProjectID: key.ProjectID, WorkspaceID: workspace}) {
-			return errNotFound
-		}
-	}
-	return nil
+func (op *operation) authorizeKeyLeak(key ProjectKey) error {
+	return op.authorize(PermissionKeyLeakReport, Scope{WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID})
 }

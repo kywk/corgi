@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader } from '@agent-gateway/ui';
-import type { AdminActor, AdminGrant, AdminRequest } from './api';
+import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { field, isIdentifier, Panel, useAdminRead } from './components';
 import { useScopedClient } from './enterprise/scoped-client';
 import { agentResourcesHref, useRoute } from './routes';
@@ -22,25 +22,25 @@ function positiveNumber(value: string | null) {
 
 interface ResourceLibraryProps {
   request: AdminRequest;
-  projectId?: string;
+  scope?: Required<AdminScope>;
   access: ResourceAccess;
-  actor?: AdminActor;
-  grants?: AdminGrant[];
+  session: AdminSession;
 }
 
 export function AgentResourcesPage(props: ResourceLibraryProps) {
   const { query } = useRoute();
-  const { request, projectId, access, actor } = props;
+  const { request, scope, access, session } = props;
   const own = query.get('library') === 'own' || query.has('resource_id') || query.has('status');
-  const library = <ResourceLibrary {...props} />;
-  return projectId && access === 'manage' && !own
-    ? <ProjectEffectiveResources key={projectId} project={projectId} request={request} actor={actor} legacy={library} /> : library;
+  return scope && access === 'manage' && !own
+    ? <ProjectEffectiveResources key={`${scope.workspace_id}/${scope.project_id}`} scope={scope} request={request} actor={session.actor} />
+    : <ResourceLibrary {...props} />;
 }
 
-function ResourceLibrary({ request, projectId, access, actor, grants }: ResourceLibraryProps) {
+function ResourceLibrary({ request, scope, access, session }: ResourceLibraryProps) {
+  const actor = session.actor;
   const { query } = useRoute();
   const { request: scoped } = useScopedClient({ request });
-  const api = useMemo(() => agentResourcesAPI(scoped, projectId), [scoped, projectId]);
+  const api = useMemo(() => agentResourcesAPI(scoped, scope), [scoped, scope]);
   const resourceParam = query.get('resource_id');
   const resourceId = resourceParam && isIdentifier(resourceParam) ? resourceParam : undefined;
   const revisionParam = query.get('revision');
@@ -52,10 +52,10 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
   const status = statusParam === 'active' || statusParam === 'archived' ? statusParam : undefined;
   const q = normalizeQuery(query.get('q') ?? '') || undefined;
   const cursor = query.get('cursor') || undefined;
-  const ownLibrary = projectId && query.get('library') === 'own' ? 'own' : undefined;
-  const policyView = !projectId && query.get('policy') === '1';
+  const ownLibrary = scope && query.get('library') === 'own' ? 'own' : undefined;
+  const policyView = !scope && query.get('policy') === '1';
   const filters = { kind, status, q, cursor, library: ownLibrary };
-  const listHref = agentResourcesHref(projectId, filters);
+  const listHref = agentResourcesHref(scope, filters);
   const read = useAdminRead(useCallback(signal => api.list({ kind, status, q, cursor }, signal), [api, kind, status, q, cursor]));
   const governance = useAdminRead(api.governance, 15000, access === 'manage' && !policyView);
   const governed = governance.failure ? undefined : governance.data;
@@ -72,7 +72,7 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
   const creationKey = useResourceOperationKey();
 
   function resourceHref(id: string, selectedRevision?: number, beforeRevision?: number) {
-    return agentResourcesHref(projectId, {
+    return agentResourcesHref(scope, {
       ...filters, resource_id: id, revision: selectedRevision?.toString(), before_revision: beforeRevision?.toString(),
     });
   }
@@ -93,12 +93,12 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
     setCreating(true);
   }}>新增資源</Button> : undefined;
   const noMatches = Boolean(kind || status || q);
-  const clearHref = agentResourcesHref(projectId, { library: ownLibrary });
+  const clearHref = agentResourcesHref(scope, { library: ownLibrary });
   return <div className="resource-library">
-    {resourceId ? null : projectId ? <header className="ag-page-header">
+    {resourceId ? null : scope ? <header className="ag-page-header">
       <div><h2>{ownLibrary ? 'Project 自有 Harness 與 Skill' : title}</h2></div>
       {ownLibrary || create ? <div className="ag-actions">
-        {ownLibrary ? <a className="button secondary" href={agentResourcesHref(projectId)}>返回生效資源</a> : null}{create}
+        {ownLibrary ? <a className="button secondary" href={agentResourcesHref(scope)}>返回生效資源</a> : null}{create}
       </div> : null}
     </header> : <PageHeader title={title} actions={create} />}
     <p className="resource-announcement admin-success" role="status">{message?.resourceId === resourceId ? message?.text : ''}</p>
@@ -114,7 +114,7 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
         }}
         onSave={async (edit, selectedKind) => {
           const origin = window.location.hash;
-          const evidence = projectId && actor?.kind === 'human' && !edit.settings.package ? true : undefined;
+          const evidence = scope && actor?.kind === 'human' && !edit.settings.package ? true : undefined;
           const { resource } = await api.create(selectedKind, edit, creationKey({ kind: selectedKind, ...edit, evidence }), evidence);
           setCreating(false);
           setMessage({ resourceId: resource.resource_id, text: '已建立資源「' + resource.name + '」及初始草稿。' });
@@ -137,7 +137,7 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
                   searchInput.current?.reportValidity();
                   return;
                 }
-                const next = agentResourcesHref(projectId, { q: term, kind: field(data, 'kind'), status: field(data, 'status'), library: ownLibrary });
+                const next = agentResourcesHref(scope, { q: term, kind: field(data, 'kind'), status: field(data, 'status'), library: ownLibrary });
                 if (window.location.hash === next) read.reload();
                 else window.location.hash = next;
               }}>
@@ -191,15 +191,15 @@ function ResourceLibrary({ request, projectId, access, actor, grants }: Resource
           <div className="ag-panel-body admin-pagination">
             <span className="admin-result-count" role="status">{read.data ? '此頁 ' + read.data.resources.length + ' 筆資源' : ''}</span>
             <nav aria-label="資源清單分頁" className="ag-actions">
-              {cursor ? <a className="resource-action-link" href={agentResourcesHref(projectId, { ...filters, cursor: undefined })}>返回第一頁</a> : null}
+              {cursor ? <a className="resource-action-link" href={agentResourcesHref(scope, { ...filters, cursor: undefined })}>返回第一頁</a> : null}
               {read.data?.next_cursor ? <a className="resource-action-link"
-                href={agentResourcesHref(projectId, { ...filters, cursor: read.data.next_cursor })}>下一頁</a> : null}
+                href={agentResourcesHref(scope, { ...filters, cursor: read.data.next_cursor })}>下一頁</a> : null}
             </nav>
           </div>
         </Panel>
       </div>
-      {resourceId ? <ResourceDetail key={resourceId} id={resourceId} api={api} request={scoped} projectId={projectId}
-        access={access} actor={actor} grants={grants}
+      {resourceId ? <ResourceDetail key={resourceId} id={resourceId} api={api} request={scoped} scope={scope}
+        access={access} session={session}
         governance={governed} revision={revision} before={before} listHref={listHref} policyView={policyView}
         policyHref={agentResourcesHref(undefined, { ...filters, resource_id: resourceId, policy: '1' })}
         href={(selected, boundary) => resourceHref(resourceId, selected, boundary)}

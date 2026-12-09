@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -219,7 +218,7 @@ func (op *operation) checkFinishReplayScope(a attemptState, t taskState, v2 bool
 	if err != nil {
 		return err
 	}
-	if !enabled || !node.Enabled || !slices.Contains(node.ProjectIDs, t.ProjectID) || !node.allowsWorkspace(t.WorkspaceID) {
+	if !enabled || !node.Enabled || !node.allows(t.WorkspaceID, t.ProjectID) {
 		return errStale
 	}
 	if v2 && (node.ModelRoute != a.ModelRoute ||
@@ -231,8 +230,8 @@ func (op *operation) checkFinishReplayScope(a attemptState, t taskState, v2 bool
 
 func (op *operation) deliveryWorkspaceEnabled(projectID, workspaceID string) (bool, error) {
 	var enabled bool
-	err := op.row(`SELECT w.enabled AND (p.policy->'workspace_ids' ? w.id)
-		FROM gateway_workspaces w JOIN gateway_projects p ON p.id=w.project_id
-		WHERE w.project_id=$1 AND w.id=$2`, projectID, workspaceID).Scan(&enabled)
+	err := op.row(`SELECT p.status='active' AND w.status='active'
+		FROM gateway_projects p JOIN gateway_workspaces w ON w.id=p.workspace_id
+		WHERE p.id=$1 AND w.id=$2`, projectID, workspaceID).Scan(&enabled)
 	return enabled, missing(err)
 }

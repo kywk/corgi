@@ -21,6 +21,7 @@ type diagnosticConfig struct {
 	ModelVersion          int64   `json:"model_version,omitempty"`
 	ProviderID            *string `json:"provider_id"`
 	ProviderModelID       *string `json:"provider_model_id"`
+	PolicySnapshotDigest  string  `json:"policy_snapshot_digest,omitempty"`
 }
 
 type diagnosticReadiness struct {
@@ -45,20 +46,22 @@ type diagnosticReceipt struct {
 
 type diagnosticAttempt struct {
 	AttemptLease
-	ClaimedAt             *time.Time           `json:"claimed_at,omitempty"`
-	ReclaimedAt           *time.Time           `json:"reclaimed_at,omitempty"`
-	AgentID               *string              `json:"effective_agent_id"`
-	ProviderID            *string              `json:"provider_id"`
-	ModelID               *string              `json:"model_id"`
-	ModelVersion          int64                `json:"model_version,omitempty"`
-	ModelRoute            string               `json:"model_route"`
-	Outcome               *string              `json:"outcome"`
-	ReasonCode            *string              `json:"reason_code"`
-	Snapshot              *attemptSnapshot     `json:"snapshot"`
-	Readiness             *diagnosticReadiness `json:"readiness,omitempty"`
-	ModelReceipts         []diagnosticReceipt  `json:"model_receipts"`
-	PendingReconciliation bool                 `json:"pending_reconciliation"`
+	ClaimedAt             *time.Time                   `json:"claimed_at,omitempty"`
+	ReclaimedAt           *time.Time                   `json:"reclaimed_at,omitempty"`
+	AgentID               *string                      `json:"effective_agent_id"`
+	ProviderID            *string                      `json:"provider_id"`
+	ModelID               *string                      `json:"model_id"`
+	ModelVersion          int64                        `json:"model_version,omitempty"`
+	ModelRoute            string                       `json:"model_route"`
+	Outcome               *string                      `json:"outcome"`
+	ReasonCode            *string                      `json:"reason_code"`
+	Snapshot              *attemptSnapshot             `json:"snapshot"`
+	Readiness             *diagnosticReadiness         `json:"readiness,omitempty"`
+	ModelReceipts         []diagnosticReceipt          `json:"model_receipts"`
+	PendingReconciliation bool                         `json:"pending_reconciliation"`
+	PolicyDelivery        *agentResourcePolicyDelivery `json:"agent_resource_policy_delivery,omitempty"`
 	modelBindingID        string
+	resourcePolicy        *agentresources.PolicySnapshot
 }
 
 type attemptSnapshot struct {
@@ -125,12 +128,11 @@ type queueDecision struct {
 func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
 	p := v.project
 	result := queueDecision{modelRoute: t.ModelRoute}
-	if t.ModelID != "" {
-		if err := v.loadSchedulingModels(op); err != nil {
-			return result, err
-		}
-		result.modelVersion = v.models[t.ModelID].version
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, t.ModelRoute, t.workbench)
+	if err != nil && !errors.Is(err, errPolicy) {
+		return result, err
 	}
+	result.modelVersion = model.version
 	keyLimit, err := op.taskKeyLimit(t.ID)
 	if err != nil {
 		return result, err
@@ -140,10 +142,14 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 		result.reason = reason
 		return result, err
 	}
+	if t.workbench && t.ModelRoute == routeExternal && !model.readyOn(routeExternal) {
+		result.reason = reasonModelNotReady
+		result.readiness = &diagnosticReadiness{ReasonCode: "model_not_configured"}
+		return result, nil
+	}
 	if err := v.loadSchedulingNodes(op); err != nil {
 		return result, err
 	}
-	model := v.models[t.ModelID]
 	result.reason = reasonNoNode
 	configurationBlocked, readinessBlocked := 0, 0
 	resourceBlocked := 0
@@ -156,7 +162,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 			// Only the pools that accept the task count as capacity.
 			node.AvailableSlots = node.freeWorkerSlots(t.externalModels)
 		}
-		reason, err := v.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, t.resourceSchedulingRequirements())
+		reason, err := v.nodeBlockerWithModel(op, node, t.WorkspaceID, t.ModelID, model, t.resourceSchedulingRequirements())
 		if err != nil {
 			return result, err
 		}
@@ -172,7 +178,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 				configurationBlocked++
 			}
 		}
-		resourceReadiness := reason == reasonAgentResourcesNotReady || reason == reasonResourcePolicyHostNotReady
+		resourceReadiness := reason == reasonResourcePolicyHostNotReady
 		if resourceReadiness {
 			resourceBlocked++
 			resourceBlockedNode = node
@@ -181,7 +187,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 			result.reason = reason
 		}
 	}
-	if result.reason == reasonAgentResourcesNotReady || result.reason == reasonResourcePolicyHostNotReady {
+	if result.reason == reasonResourcePolicyHostNotReady {
 		result.readiness = &diagnosticReadiness{ReasonCode: result.reason}
 		if resourceBlocked == 1 {
 			result.modelRoute = resourceBlockedNode.ModelRoute
@@ -215,7 +221,7 @@ func (v *schedulingProject) loadSchedulingNodes(op *operation) error {
 		return nil
 	}
 	var err error
-	v.nodes, err = op.nodesForProject(v.project.ID)
+	v.nodes, err = op.nodesForProject(v.project.WorkspaceID, v.project.ID)
 	return err
 }
 
@@ -225,7 +231,7 @@ func nodeReadinessView(n Node, reason string) *diagnosticReadiness {
 	}
 }
 
-func attemptReadiness(n Node, projectID string, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
+func (op *operation) attemptReadiness(n Node, workspaceID, projectID string, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
 	reason := "ready"
 	var resources *agentresources.Manifest
 	if a.Snapshot != nil {
@@ -240,10 +246,13 @@ func attemptReadiness(n Node, projectID string, model schedulingModel, a diagnos
 		reason = "model_not_configured"
 	case a.modelBindingID != "" && model.version != a.ModelVersion:
 		reason = "model_version_changed"
-	case a.modelBindingID != "" && !n.readyForModel(projectID, a.modelBindingID, model):
+	case a.modelBindingID != "" && !n.readyForModel(workspaceID, projectID, a.modelBindingID, model):
 		reason = reasonModelNotReady
-	case !n.AgentResourceCapabilities.Supports(projectID, resources):
-		reason = reasonAgentResourcesNotReady
+	case resources != nil || a.resourcePolicy != nil:
+		requirements := resourceSchedulingRequirements{manifest: resources, policy: a.resourcePolicy}
+		if blocked := requirements.blocker(op.gateway, n, projectID, workspaceID); blocked != "" {
+			reason = blocked
+		}
 	}
 	return nodeReadinessView(n, reason)
 }
@@ -263,11 +272,12 @@ func (op *operation) taskDiagnostics(t adminTaskRow, position *eventPosition, li
 	var candidates []string
 	if err := op.row(`SELECT COALESCE((submitted.snapshot->>'policy_version')::bigint,t.policy_version),
 		COALESCE((submitted.snapshot->>'agent_revision')::bigint,0),COALESCE((submitted.snapshot->>'assignment_revision')::bigint,0),
-		d.strategy,d.skipped,d.candidate_ids,d.provider_id,d.provider_model_id
+		d.strategy,d.skipped,d.candidate_ids,d.provider_id,d.provider_model_id,
+		COALESCE(submitted.snapshot#>>'{agent_resource_policy,policy_snapshot_digest}','')
 		FROM gateway_tasks t`+operationsDispatchJoin+`
 		CROSS JOIN LATERAL (SELECT `+submittedSnapshot+` AS snapshot) submitted WHERE t.id=$1`, t.ID).
 		Scan(&d.Config.PolicyVersion, &d.Config.AgentRevision, &d.Config.AssignmentRevision, &strategy, &skipped,
-			pq.Array(&candidates), &d.Config.ProviderID, &d.Config.ProviderModelID); err != nil {
+			pq.Array(&candidates), &d.Config.ProviderID, &d.Config.ProviderModelID, &d.Config.PolicySnapshotDigest); err != nil {
 		return d, err
 	}
 	if strategy != nil {
@@ -276,7 +286,7 @@ func (op *operation) taskDiagnostics(t adminTaskRow, position *eventPosition, li
 			return d, err
 		}
 	}
-	p, err := op.project(t.ProjectID)
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return d, err
 	}
@@ -341,6 +351,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 			'agent_revision',attempt.snapshot->'agent_revision','assignment_revision',attempt.snapshot->'assignment_revision',
 			'publication_revision',d.publication_revision,
 			'agent_resources',gateway_agent_resource_metadata(attempt.snapshot->'agent_resources')) END,
+		attempt.snapshot->'agent_resource_policy',
 		COALESCE(attempt.snapshot->>'model_id',CASE WHEN d.target_id IS NULL THEN t.model_id END,''),
 		(EXISTS (SELECT 1 FROM gateway_model_ledger l WHERE l.attempt_id=a.id AND l.state='pending')
             OR a.reclaimed_at IS NOT NULL AND EXISTS (
@@ -356,13 +367,14 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 	attempts, err := collect(rows, func(row scanner) (diagnosticAttempt, error) {
 		a := diagnosticAttempt{ModelReceipts: []diagnosticReceipt{}}
 		a.AttemptWorker = new(AttemptWorker)
-		var snapshot []byte
+		var snapshot, policy []byte
 		err := row.Scan(&a.ID, &a.NodeID, &a.LeaseVersion, &a.ExpiresAt,
 			&a.ClaimedAt, &a.ReclaimedAt, &a.ModelVersion, &a.ModelRoute,
-			&a.AgentID, &a.ProviderID, &a.ModelID, &a.Outcome, &a.ReasonCode, &snapshot, &a.modelBindingID, &a.PendingReconciliation,
+			&a.AgentID, &a.ProviderID, &a.ModelID, &a.Outcome, &a.ReasonCode, &snapshot, &policy, &a.modelBindingID, &a.PendingReconciliation,
 			&a.WorkerPool, &a.WorkerSlot, &a.WorkerModel)
-		if err == nil && snapshot != nil {
-			err = json.Unmarshal(snapshot, &a.Snapshot)
+		if err == nil {
+			err = decodeAgentResourcePolicyColumns(policyJSONColumn{snapshot, &a.Snapshot},
+				policyJSONColumn{policy, &a.resourcePolicy})
 		}
 		asUTC(&a.ExpiresAt)
 		asUTC(a.ClaimedAt)
@@ -383,7 +395,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 	byID := make(map[string]*diagnosticAttempt, len(attempts))
 	nodes := make(map[string]Node, len(view.nodes))
 	for _, node := range view.nodes {
-		if node.allowsWorkspace(t.WorkspaceID) {
+		if node.allows(t.WorkspaceID, t.ProjectID) {
 			nodes[node.ID] = node
 		}
 	}
@@ -391,7 +403,17 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		a := &attempts[i]
 		byID[a.ID] = a
 		if node, ok := nodes[a.NodeID]; ok {
-			a.Readiness = attemptReadiness(node, t.ProjectID, view.models[a.modelBindingID], *a)
+			a.Readiness = op.attemptReadiness(node, t.WorkspaceID, t.ProjectID, view.models[a.modelBindingID], *a)
+		}
+	}
+	deliveries, err := op.taskAgentResourcePolicyDeliveries(t.ID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range deliveries {
+		delivery := &deliveries[i]
+		if attempt := byID[delivery.AttemptID]; attempt != nil {
+			attempt.PolicyDelivery = delivery
 		}
 	}
 	rows, err = op.rows(`SELECT m.attempt_id,m.request_id,m.status FROM gateway_attempts a
@@ -441,7 +463,7 @@ func (op *operation) observeQueuedTask(id string) error {
 	if err != nil {
 		return err
 	}
-	p, err := op.project(t.ProjectID)
+	p, err := op.project(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return err
 	}
@@ -472,16 +494,17 @@ func (op *operation) observeQueuedTasks() error {
 	if err != nil {
 		return err
 	}
-	views := make(map[string]*schedulingProject)
+	views := make(map[Scope]*schedulingProject)
 	for _, task := range tasks {
-		view := views[task.ProjectID]
+		scope := Scope{WorkspaceID: task.WorkspaceID, ProjectID: task.ProjectID}
+		view := views[scope]
 		if view == nil {
-			project, err := op.project(task.ProjectID)
+			project, err := op.project(task.WorkspaceID, task.ProjectID)
 			if err != nil {
 				return err
 			}
 			view = &schedulingProject{project: project}
-			views[task.ProjectID] = view
+			views[scope] = view
 		}
 		if err := op.recordQueueObservation(view, task.taskState); err != nil {
 			return err

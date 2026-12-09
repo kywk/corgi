@@ -3,20 +3,12 @@ import { Button, Field, Notice } from '@agent-gateway/ui';
 import { json } from './api';
 import type { AdminRequest, AdminSession, KeyEntry } from './api';
 import { useAdminAction } from './components';
-import { hasGrant, platformRoles } from './enterprise/model';
-import { workbenchAction, workbenchScopesForLegacy } from './workbench-auth';
+import { workbenchAction } from './workbench-auth';
 
 const suspendPermission = 'key.suspend';
 
 export function canSuspendProjectKey(session: AdminSession, key: KeyEntry) {
-  const project = { project_id: key.project_id };
-  const grants = session.grants ?? [];
-  if (hasGrant(grants, platformRoles, project) || workbenchAction(session, suspendPermission)) return true;
-  return key.role === 'project' && key.workspace_ids.length > 0 && key.workspace_ids.every(workspace_id => {
-    const scope = { ...project, workspace_id };
-    return hasGrant(grants, platformRoles, scope) ||
-      workbenchScopesForLegacy(session, scope).some(mapped => workbenchAction(session, suspendPermission, mapped));
-  });
+  return workbenchAction(session, suspendPermission, { workspace_id: key.workspace_id, project_id: key.project_id });
 }
 
 export function KeySuspensionDialog({ entry, request, onSaved, onDismiss }: {
@@ -30,7 +22,7 @@ export function KeySuspensionDialog({ entry, request, onSaved, onDismiss }: {
   const paused = entry.status === 'suspended';
   const action = paused ? 'resume' : 'suspend';
   const label = paused ? '恢復' : '暫停';
-  const path = `/projects/${encodeURIComponent(entry.project_id)}/keys/${encodeURIComponent(entry.id)}/${action}`;
+  const path = `/workspaces/${encodeURIComponent(entry.workspace_id)}/projects/${encodeURIComponent(entry.project_id)}/keys/${encodeURIComponent(entry.id)}/${action}`;
 
   useEffect(() => {
     if (!dialog.current?.open) dialog.current?.showModal();

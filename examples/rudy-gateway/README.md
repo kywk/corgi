@@ -11,14 +11,14 @@
 API 客戶端從 [Rudy Gateway v1 契約](../../contracts/rudy-gateway-v1.md)取得各步驟的路徑及欄位。實測時以目前 API 回傳值組成請求，為同一送出意圖保留原 `Idempotency-Key`。
 
 ```http
-POST /v1/admin/workbench/rudy/gateway/verifications
+POST /v1/admin/rudy/gateway/verifications
 Content-Type: application/json
 Idempotency-Key: example-first-probe
 
 {"model_id":"example-chat","connection_version":2,"hard_limit_tokens":128}
 ```
 
-從回應記下 `id`，以 `GET /v1/admin/workbench/rudy/gateway/verifications/{work_id}` 查原工作。同一送件重送時沿用原本文及冪等鍵。確定要對同一模型另開實測時，使用新鍵並傳 `previous_work_id`。前一筆用量仍待確認時，一併傳 `accept_unknown_usage:true`。
+從回應記下 `id`，以 `GET /v1/admin/rudy/gateway/verifications/{work_id}` 查原工作。同一送件重送時沿用原本文及冪等鍵。確定要對同一模型另開實測時，使用新鍵並傳 `previous_work_id`。前一筆用量仍待確認時，一併傳 `accept_unknown_usage:true`。
 
 完成環境準備後，從儲存庫根目錄執行 `./integration/rudy.sh RUDY-02`，以測試 IdP 與本機上游重播接入及客服備援。 [Rudy 整合驗收](../../integration/README.md#rudy-首次接入)
 

@@ -1,6 +1,6 @@
 {
-  "workspace_id": "qa",
   "worker_id": "sandbox-a",
+  "provider_id": "sample-provider",
   "model_id": "assist",
   "draft_version": 1,
   "cost_cap_micros": "200000",

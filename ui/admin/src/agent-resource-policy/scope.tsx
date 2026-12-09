@@ -5,6 +5,7 @@ import type { useAdminRead } from '../components';
 import type { ResourceOption } from '../agent-resource-reads';
 import type { ProjectOption } from '../enterprise/model';
 import { agentResourcesHref } from '../routes';
+import { policyProject, policyProjectKey, policyProjectLabels } from './api';
 import type { PolicyRule, PolicyRules, PolicyState, PublishedPolicy } from './api';
 import { PolicyFailure, PolicyReadFeedback, RuleDetails, stateLabels } from './presentation';
 
@@ -29,14 +30,19 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
   const formId = useId();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const names = new Map((projects.failure ? [] : projects.data ?? []).map(project => [project.id, project.name]));
-  const current = new Map(policy.settings.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const candidate = new Map(settings.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const saved = new Map((edit?.original ?? policy.settings).project_overrides.map(({ project_id, rule }) => [project_id, rule]));
+  const projectList = projects.failure ? [] : projects.data ?? [];
+  const names = policyProjectLabels(projectList);
+  const projectScopes = new Map(projectList.map(project => {
+    const scope = policyProject(project);
+    return [policyProjectKey(scope), scope];
+  }));
+  const current = new Map(policy.settings.project_overrides.map(override => [policyProjectKey(override), override]));
+  const candidate = new Map(settings.project_overrides.map(override => [policyProjectKey(override), override]));
+  const saved = new Map((edit?.original ?? policy.settings).project_overrides.map(override => [policyProjectKey(override), override]));
   const ids = [...new Set([...names.keys(), ...current.keys(), ...candidate.keys()])];
   const term = search.trim().toLocaleLowerCase('zh-TW');
   const rows = ids.filter(id => (names.get(id) ?? id).toLocaleLowerCase('zh-TW').includes(term) &&
-    (!status || (current.get(id) ?? policy.settings.baseline).state === status));
+    (!status || (current.get(id)?.rule ?? policy.settings.baseline).state === status));
   const versions = edit?.versions.filter(option => option.status === 'published') ?? [];
   const latest = versions[0]?.ref.revision;
   const updateState = (state: PolicyState, template: PolicyRule): PolicyRule => state === 'blocked' ? { state } : {
@@ -45,9 +51,11 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
   };
 
   function setProjectRule(projectId: string, rule?: PolicyRule) {
-    if (rule) candidate.set(projectId, rule);
+    const scope = projectScopes.get(projectId);
+    if (!scope) return;
+    if (rule) candidate.set(projectId, { ...scope, rule });
     else candidate.delete(projectId);
-    edit?.onChange({ ...settings, project_overrides: [...candidate].map(([project_id, rule]) => ({ project_id, rule })) });
+    edit?.onChange({ ...settings, project_overrides: [...candidate.values()] });
   }
 
   const baseline = settings.baseline;
@@ -72,7 +80,6 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
       {edit && !edit.pending ? <Button compact variant="quiet" disabled={edit.disabled} onClick={edit.onAdvanced}>進階設定</Button> : null}
     </header>
     <RuleDetails rule={baseline} />
-    {!policy.revision ? <p className="ag-hint">尚未遷移的 Project 沿用既有委派設定。</p> : null}
     {readOnly ? <p className="ag-hint policy-scope-note">使用具名平台管理者帳號登入後即可調整開放方式。</p> : null}
     <PolicyReadFeedback read={projects} label="Project 清單" />
     {ids.length ? <>
@@ -89,20 +96,20 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
         <thead><tr><th scope="col">Project</th><th scope="col">開放方式</th><th scope="col">固定資源版本</th></tr></thead>
         <tbody>{rows.map(id => {
           const name = names.get(id) ?? id;
-          const rule = candidate.get(id);
-          const live = current.get(id);
+          const rule = candidate.get(id)?.rule;
+          const live = current.get(id)?.rule;
           const effective = rule ?? baseline;
           const published = live ?? policy.settings.baseline;
           const changed = Boolean(rule) !== Boolean(live) || !samePolicyRule(effective, published);
           return <tr key={id} className={changed ? 'policy-scope-changed' : undefined}>
-            <th scope="row">{names.has(id) ? <a className="admin-row-link" href={agentResourcesHref(id)}>{name}</a> : name}
+            <th scope="row">{projectScopes.has(id) ? <a className="admin-row-link" href={agentResourcesHref(projectScopes.get(id))}>{name}</a> : name}
               {rule ? <RuleDetails rule={rule} /> : null}</th>
             <td>
               {edit && names.has(id) ? <select className="ag-input" aria-label={`開放方式 · ${name}`} name={`rule-${id}`} form={formId}
                 value={rule?.state ?? 'inherit'}
                 disabled={edit.disabled} onChange={event => {
                   const value = event.currentTarget.value as PolicyState | 'inherit';
-                  const initial = saved.get(id);
+                  const initial = saved.get(id)?.rule;
                   const template = rule?.resource_revision ? rule : initial?.resource_revision ? initial : baseline;
                   setProjectRule(id, value === 'inherit' ? undefined : updateState(value, template));
                 }}>
@@ -164,8 +171,8 @@ export function samePolicyRule(before?: PolicyRule, after?: PolicyRule) {
 }
 
 export function changedPolicyScope(before: PolicyRules, after: PolicyRules) {
-  const earlier = new Map(before.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const candidate = new Map(after.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
-  const ids = [...new Set([...earlier.keys(), ...candidate.keys()])].filter(id => !samePolicyRule(earlier.get(id), candidate.get(id)));
+  const earlier = new Map(before.project_overrides.map(override => [policyProjectKey(override), override]));
+  const candidate = new Map(after.project_overrides.map(override => [policyProjectKey(override), override]));
+  const ids = [...new Set([...earlier.keys(), ...candidate.keys()])].filter(id => !samePolicyRule(earlier.get(id)?.rule, candidate.get(id)?.rule));
   return { earlier, candidate, ids, baseline: !samePolicyRule(before.baseline, after.baseline) };
 }

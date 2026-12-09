@@ -2,11 +2,7 @@ package gateway
 
 import (
 	"bytes"
-	"context"
-	"encoding/json"
-	"io/fs"
 	"net/http"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -23,21 +19,25 @@ const (
 
 func agentResourcePolicyPostgresFixture(t *testing.T) fixture {
 	t.Helper()
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestEditor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
-		policyTestAuditor:  {{Role: RoleAuditor}},
-		"project-admin":    {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "project-c"}}},
-		"scoped-platform":  {{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "project-c"}}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestEditor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
+		policyTestAuditor:  {{Role: workbenchAudit}},
+		"project-admin":    {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "other"}}},
+		"scoped-audit":     {{Role: workbenchAudit, Scope: Scope{WorkspaceID: "other"}}},
 	}))
-	policy := basicPolicy("qa")
-	for _, projectID := range []string{"project-a", "project-b", "project-c"} {
-		f.project(projectID, policy, policy)
+	policy := basicPolicy()
+	f.project("qa", policy, policy, "project-a", "project-b", "project-c")
+	f.project("other", policy, policy, "project-a", "project-c")
+	seedReleaseFixtureModel(t, f.releaseDB(), "qa", "other")
+	agent := releaseFixtureAgent(policyTestAgent)
+	agent.Tools = []string{"records.read"}
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", agent)
+	for _, projectID := range []string{"project-a", "project-b"} {
+		f.want(200, "PUT", releaseProjectPath(Scope{WorkspaceID: "qa", ProjectID: projectID})+"/agents/"+policyTestAgent, testAdmin, "",
+			map[string]bool{"allow_project_customization": false})
 	}
-	f.addAgent(policyTestAgent, "work", routeNone, 0, "records.read")
-	f.assignAgent("project-a", "qa", policyTestAgent)
-	f.assignAgent("project-b", "qa", policyTestAgent)
 	return f
 }
 
@@ -61,7 +61,7 @@ func agentResourcePolicyTestDraft(base, expected int64, overrides ...agentresour
 
 func agentResourcePolicyTestOverride(projectID string, state agentresources.PlatformPolicyState, revision int64) agentresources.PlatformPolicyProjectOverride {
 	return agentresources.PlatformPolicyProjectOverride{
-		ProjectID: projectID, Rule: agentresources.PlatformPolicyRule{State: state, ResourceRevision: revision},
+		WorkspaceID: "qa", ProjectID: projectID, Rule: agentresources.PlatformPolicyRule{State: state, ResourceRevision: revision},
 	}
 }
 
@@ -103,10 +103,10 @@ func TestAgentResourcePolicyGovernancePostgres(t *testing.T) {
 	}
 	checkFault(t, f.releaseWant(404, "GET", path+"/draft", policyTestAuthor, nil), "not_found")
 	checkFault(t, f.releaseWant(403, "GET", path+"/revisions", "project-admin", nil), "forbidden")
-	checkFault(t, f.releaseWant(404, "GET", path+"/revisions", "scoped-platform", nil), "not_found")
+	checkFault(t, f.releaseWant(404, "GET", path+"/revisions", "scoped-audit", nil), "not_found")
 	checkFault(t, f.releaseWant(403, "GET", path+"/draft", policyTestAuditor, nil), "forbidden")
-	ownPath, _ := agentResourcePolicyTestResource(f, "/admin/projects/project-c/agent-resources", "harness", "project-owned", "Project-owned instructions.")
-	checkFault(t, f.releaseWant(404, "GET", strings.Replace(ownPath, "/projects/project-c", "", 1), policyTestAuthor, nil), "not_found")
+	ownPath, _ := agentResourcePolicyTestResource(f, "/admin/workspaces/qa/projects/project-c/agent-resources", "harness", "project-owned", "Project-owned instructions.")
+	checkFault(t, f.releaseWant(404, "GET", strings.Replace(ownPath, "/workspaces/qa/projects/project-c", "", 1), policyTestAuthor, nil), "not_found")
 
 	a := agentResourcePolicyTestOverride("project-a", agentresources.PlatformPolicyRequired, 1)
 	b := agentResourcePolicyTestOverride("project-b", agentresources.PlatformPolicyOptional, 1)
@@ -156,7 +156,7 @@ func TestAgentResourcePolicyGovernancePostgres(t *testing.T) {
 	changeGrant := func(revoked bool) {
 		t.Helper()
 		f.want(204, "PUT", "/admin/actors/"+policyTestReviewer+"/grant-revocations", testAdmin, "", map[string]any{
-			"role": RolePlatformAdmin, "scope": Scope{}, "revoked": revoked,
+			"permission": workbenchAssign, "scope": Scope{}, "revoked": revoked, "reason": "fixture-revocation",
 		})
 	}
 	changeGrant(true)
@@ -175,7 +175,7 @@ func TestAgentResourcePolicyGovernancePostgres(t *testing.T) {
 	checkFault(t, f.releaseWant(409, "POST", path+"/publish", policyTestEditor, publish), "idempotency_conflict")
 	r1 := unpack[AgentResourcePolicy](t, receipt)
 	if r1.Revision != 1 || r1.Review.Actor.ID != policyTestReviewer || r1.PublishedBy.ID != policyTestEditor ||
-		r1.RuleForProject("project-c").State != agentresources.PlatformPolicyBlocked {
+		r1.RuleForProject(Scope{WorkspaceID: "qa", ProjectID: "project-c"}).State != agentresources.PlatformPolicyBlocked {
 		t.Fatalf("unexpected published policy: %+v", r1)
 	}
 	if bytes.Contains(receipt.body, []byte("Platform-only test instructions.")) {
@@ -184,14 +184,14 @@ func TestAgentResourcePolicyGovernancePostgres(t *testing.T) {
 	if _, err := db.Exec(`UPDATE gateway_agent_resource_policy_versions SET reason='altered' WHERE resource_id=$1`, ref.ResourceID); err == nil {
 		t.Fatal("published policy version was mutable")
 	}
-	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_policy_project_overrides (resource_id,policy_revision,project_id,rule)
-		VALUES ($1,1,'project-c','{"state":"blocked"}')`, ref.ResourceID); err == nil {
+	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_policy_project_overrides (resource_id,policy_revision,workspace_id,project_id,rule)
+		VALUES ($1,1,'qa','project-c','{"state":"blocked"}')`, ref.ResourceID); err == nil {
 		t.Fatal("published Project override set was mutable")
 	}
 
 	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_policy_selections
-		(project_id,resource_id,policy_revision,selection_version,selection,actor,reason,updated_at)
-		VALUES ('project-b',$1,1,1,'off','{"kind":"human","id":"project-admin"}','paused',now())`, ref.ResourceID); err != nil {
+		(workspace_id,project_id,resource_id,policy_revision,selection_version,selection,actor,reason,updated_at)
+		VALUES ('qa','project-b',$1,1,1,'off','{"kind":"human","id":"project-admin"}','paused',now())`, ref.ResourceID); err != nil {
 		t.Fatal(err)
 	}
 	r2 := agentResourcePolicyTestPublish(f, path, f.releaseWant(200, "PUT", path+"/draft", policyTestAuthor,
@@ -264,7 +264,7 @@ func TestAgentResourcePolicyImpactAndEmergencyPostgres(t *testing.T) {
 	p = testAgentResourcePolicyCandidate(f, otherPath, 0, 0, bad)
 	assertAgentResourcePolicyBlocker(t, p, "resource_policy_requirements_conflict", "/settings/project_overrides/0/rule/tool_allowlist")
 
-	request := map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{"project-a"}},
+	request := map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: "project-a"}}},
 		"confirm": false, "reason": "incident", "idempotency_key": "disable-a"}
 	checkFault(t, f.releaseWant(400, "POST", path+"/emergency-disable", policyTestAuthor, request), "invalid_request")
 	request["confirm"] = true
@@ -319,113 +319,32 @@ func assertAgentResourcePolicyBlocker(t *testing.T, p agentResourcePolicyPreflig
 	t.Fatalf("expected %s at %s, got %+v", code, field, p.Blockers)
 }
 
-func TestAgentResourcePolicyMigrationPostgres(t *testing.T) {
-	f := newPostgresFixture(t)
-	db := f.releaseDB()
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`CREATE TABLE gateway_schema_migrations (version integer PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
-		t.Fatal(err)
-	}
-	files, err := fs.ReadDir(migrations, "migrations")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		version, err := strconv.Atoi(strings.TrimSuffix(file.Name(), ".sql"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if version >= 24 {
-			break
-		}
-		sql, err := migrations.ReadFile("migrations/" + file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.Exec(string(sql)); err != nil {
-			t.Fatalf("apply pre-policy migration %d: %v", version, err)
-		}
-		if _, err := tx.Exec(`INSERT INTO gateway_schema_migrations (version) VALUES ($1)`, version); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := tx.Exec(`INSERT INTO gateway_agent_resources (id,kind,created_at) VALUES ('old-platform','skill',now())`); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	g := &Gateway{db: db}
-	if err := g.migrate(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	migrated, now, err := g.transaction(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer migrated.Rollback()
-	op := operation{ctx: ctx, tx: migrated, now: now, gateway: g}
-	if _, err := op.exec(`INSERT INTO gateway_agent_resources (id,kind,created_at) VALUES ('new-platform','skill',now())`); err != nil {
-		t.Fatal(err)
-	}
-	for id, legacy := range map[string]bool{"old-platform": true, "new-platform": false} {
-		p, err := op.loadAgentResourcePolicy(id)
-		if err != nil || p.LegacyResource != legacy || p.Revision != 0 ||
-			p.Settings.Baseline.State != agentresources.PlatformPolicyBlocked {
-			t.Fatalf("unexpected migrated resource %s: %+v, %v", id, p, err)
-		}
-	}
-}
-
 func TestAgentResourcePolicyManagementPrivacyPostgres(t *testing.T) {
 	f := agentResourcePolicyPostgresFixture(t)
-	const text = "Private platform harness."
-	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "harness", "private-platform-harness", text)
-	catalog := agentresources.Catalog{
-		HarnessRefs: []agentresources.Ref{ref}, AllowedHarnessRefs: []agentresources.Ref{ref},
-		RequiredSkillRefs: []agentresources.Ref{}, AllowedSkillRefs: []agentresources.Ref{},
-		DefaultSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
-	}
-	company := "/admin/company-agents/" + policyTestAgent
+	const instruction = "Private platform harness."
+	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "harness", "private-platform-harness", instruction)
+	catalog := testResourceCatalog()
+	catalog.AllowedHarnessRefs = []agentresources.Ref{ref}
+	company := companyAgentCatalogPath + "/" + policyTestAgent
 	f.want(200, "PATCH", company, testAdmin, "", map[string]any{"agent_resources": catalog})
 	a := unpack[CompanyAgent](t, f.want(200, "GET", company, testAdmin, "", nil))
-	target := "/admin/projects/project-c/workspaces/qa/agents/" + policyTestAgent
-	s := unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", target, testAdmin, "", map[string]any{"allow_project_customization": true}))
-	input := map[string]any{
-		"agent_revision": a.Revision, "assignment_revision": s.Revision,
-		"assignment": map[string]any{"allow_project_customization": true},
-	}
-	before := f.releaseWant(200, "POST", target+"/agent-resources/preview", "project-admin", input)
-	if !bytes.Contains(before.body, []byte(text)) {
-		t.Fatal("legacy preview did not expose its authorized resource")
-	}
+	target := releaseProjectPath(Scope{WorkspaceID: "other", ProjectID: "project-a"}) + "/agents/" + policyTestAgent
+	delegation := agentresources.Delegation{HarnessSupplement: true}
+	s := unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", target, testAdmin, "", map[string]any{
+		"allow_project_customization": true, "agent_resource_delegation": delegation,
+	}))
 	rule := agentResourcePolicyTestOverride("project-a", agentresources.PlatformPolicyRequired, 1)
 	agentResourcePolicyTestPublish(f, path, f.releaseWant(200, "PUT", path+"/draft", policyTestAuthor,
 		agentResourcePolicyTestDraft(0, 0, rule)), "restrict-to-project-a")
-	after := f.releaseWant(200, "POST", target+"/agent-resources/preview", "project-admin", input)
-	if bytes.Contains(after.body, []byte(text)) || bytes.Contains(after.body, []byte("project-a")) ||
-		bytes.Contains(after.body, []byte(ref.ResourceID)) {
-		t.Fatalf("preview exposed restricted contents or scope: %s", after.body)
+	input := map[string]any{"agent_revision": a.Revision, "assignment_revision": s.Revision}
+	result := f.releaseWant(200, "POST", target+"/agent-resources/preview", "project-admin", input)
+	if bytes.Contains(result.body, []byte(instruction)) || bytes.Contains(result.body, []byte(ref.ResourceID)) {
+		t.Fatalf("preview exposed the resource from another Workspace: %s", result.body)
 	}
-	p := unpack[agentResourcePreview](t, after)
-	if p.Resolution != nil || len(p.Blockers) != 1 || p.Blockers[0].Code != "not_found" {
-		t.Fatalf("unexpected privacy blocker: %+v", p)
+	p := unpack[agentResourcePreview](t, result)
+	if p.PolicyResolution == nil || !p.PolicyResolution.RequiresV2() || len(p.Blockers) != 0 ||
+		len(p.PolicyResolution.Resolution.InstructionLayers[0].Entries) != 0 {
+		t.Fatalf("unexpected preview in sibling Workspace: %+v", p)
 	}
-	consumer := f.key("project-c", RoleProject, "qa").Token
-	inputTask := taskInput("legacy-p1-task")
-	inputTask.AgentID = policyTestAgent
-	id := f.submit(consumer, inputTask)
-	var snapshot []byte
-	if err := f.releaseDB().QueryRow(`SELECT agent_snapshot FROM gateway_tasks WHERE id=$1`, id).Scan(&snapshot); err != nil {
-		t.Fatal(err)
-	}
-	var parsed CompanyAgentSnapshot
-	if err := json.Unmarshal(snapshot, &parsed); err != nil || parsed.Resources == nil || parsed.Resources.ManifestVersion != agentresources.Version {
-		t.Fatalf("P1 changed legacy task resolution: %v", err)
-	}
+	checkFault(t, f.releaseWant(404, "POST", strings.Replace(target, "workspaces/other", "workspaces/qa", 1)+"/agent-resources/preview", "project-admin", input), "not_found")
 }

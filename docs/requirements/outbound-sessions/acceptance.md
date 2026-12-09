@@ -28,7 +28,7 @@ D1–D9 已於 2026-12-07 由使用者決議，內容見[規格的決策表](spe
 | SA9 推論供應 | OS-08 | `outbound` 服務開 session 後清冊可用，完成一次推論；收據與用量正確。有、無 `websockets` 套件各跑一次。 | revision 衝突回 `409 manager_revision_conflict`；服務停止 60 秒後模型不可用。 |
 | SA10 推論名額與故障 | OS-08 | `max_workers` 為 N 時，N 個推論同時完成；第 N+1 個得到 `not_sent` 並走備援路由。 | 服務接受呼叫後被終止：收據為 `unknown`，不重送上游；結果重送不同內容回 `409 idempotency_conflict`；提供後 5 秒未接受，呼叫回到佇列。 |
 | SA11 推論期限 | OS-09 | `GATEWAY_MODEL_CALL_TIMEOUT=300`，4 分鐘的推論經過 60 秒逾時的 Proxy 成功，上游只被呼叫一次。 | 未帶 `X-Gateway-Model-Wait` 的舊客戶端維持原行為，實際期限 60 秒；超過截止時間的推論記為 `unknown`。 |
-| SA12 相容與退回 | OS-11 | 新舊客戶端混合部署，既有 A2–A5 與 Provider 回歸通過。 | 退回舊 Gateway 後，新客戶端偵測到 `404`，自動改用舊協定繼續工作。 |
+| SA12 連線與推論供應 | OS-11 | 既有 A2–A5 與 Provider 回歸通過。 | WebSocket 被拒時長輪詢可運作；`inbound` 推論供應服務可用。 |
 | SA13 安全與觀測 | OS-12、OS-13 | 指標與管理台的連線狀態、傳輸與群組使用率正確；憑證只在核發時顯示一次。 | 資料庫、日誌、回應中找不到 token 與推論正文；撤銷推論供應服務憑證後，連線以 `4001` 或 `401` 結束；`credential_type: "mtls"` 回 `400`。 |
 
 ## 批次紀錄

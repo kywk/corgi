@@ -46,7 +46,7 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	project, scope, err := op.a2aScope()
+	scope, err := op.a2aScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -61,14 +61,14 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 		}
 		at, id = &cursor.At, cursor.ID
 	}
-	const filters = ` AND ($7='' OR t.a2a_context_id=$7) AND ($8::text[] IS NULL OR t.status=ANY($8))
-		AND ($9::timestamptz IS NULL OR t.updated_at >= $9)`
+	const filters = ` AND ($5='' OR ` + a2aTaskContext + `=$5) AND ($6::text[] IS NULL OR t.status=ANY($6))
+		AND ($7::timestamptz IS NULL OR t.updated_at >= $7)`
 	page := a2aListResponse{PageSize: pageSize, Tasks: []a2aTask{}}
 	if err := op.row(`SELECT count(*)`+a2aScopedTasks+filters, args...).Scan(&page.TotalSize); err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(a2aTaskSelect+filters+` AND ($10::timestamptz IS NULL OR (t.updated_at,t.id)<($10,$11))
-		ORDER BY t.updated_at DESC,t.id DESC LIMIT $12`, append(args, at, id, pageSize+1)...)
+	rows, err := op.rows(a2aTaskSelect+filters+` AND ($8::timestamptz IS NULL OR (t.updated_at,t.id)<($8,$9))
+		ORDER BY t.updated_at DESC,t.id DESC LIMIT $10`, append(args, at, id, pageSize+1)...)
 	if err != nil {
 		return reply{}, err
 	}
@@ -82,7 +82,7 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 		tasks = tasks[:pageSize]
 	}
 	for _, task := range tasks {
-		view, err := op.a2aTaskView(project, task, p.IncludeArtifacts)
+		view, err := op.a2aTaskView(task, p.IncludeArtifacts)
 		if err != nil {
 			return reply{}, err
 		}

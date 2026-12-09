@@ -154,7 +154,7 @@ func previewAgentResourceUpgrade(op *operation, projectID string) (reply, error)
 func (g *Gateway) applyAgentResourceUpgrade(r *http.Request) (reply, error) {
 	var request agentResourceUpgradeApplyRequest
 	var upgrade storedAgentResourceUpgrade
-	_, err := g.executeAgentResource(r, agentResourceManagerRoles, "", func(op *operation, projectID string) (reply, error) {
+	_, err := g.executeAgentResource(r, agentResourceManagerGate, "", func(op *operation, projectID string) (reply, error) {
 		resource, err := op.requestedAgentResource(projectID, false)
 		if err != nil {
 			return reply{}, err
@@ -175,7 +175,7 @@ func (g *Gateway) applyAgentResourceUpgrade(r *http.Request) (reply, error) {
 		if result.Status != upgradeReady {
 			continue
 		}
-		_, err := g.executeAgentResource(r, agentResourceManagerRoles, "", func(op *operation, projectID string) (reply, error) {
+		_, err := g.executeAgentResource(r, agentResourceManagerGate, "", func(op *operation, projectID string) (reply, error) {
 			resource, err := op.requestedAgentResource(projectID, false)
 			if err != nil {
 				return reply{}, err
@@ -186,7 +186,7 @@ func (g *Gateway) applyAgentResourceUpgrade(r *http.Request) (reply, error) {
 			return reply{}, err
 		}
 	}
-	return g.executeAgentResource(r, agentResourceManagerRoles, "", func(op *operation, projectID string) (reply, error) {
+	return g.executeAgentResource(r, agentResourceManagerGate, "", func(op *operation, projectID string) (reply, error) {
 		resource, err := op.requestedAgentResource(projectID, false)
 		if err != nil {
 			return reply{}, err
@@ -199,7 +199,7 @@ func (g *Gateway) applyAgentResourceUpgrade(r *http.Request) (reply, error) {
 			return reply{}, errNotFound
 		}
 		for i, result := range receipt.Results {
-			err := op.readAgentResourceUpgradeTarget(projectID, result.Target)
+			err := op.readAgentResourceUpgradeTarget(resource.ownerScope(), result.Target)
 			if errors.Is(err, errNotFound) {
 				receipt.Results[i] = unavailableAgentResourceUpgradeTarget(result.agentResourceUpgradeTarget)
 			} else if err != nil {

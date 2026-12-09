@@ -19,7 +19,7 @@ type agentResourceAttemptAsset struct {
 	SHA256 string `json:"sha256"`
 }
 
-// B3 calls this when rendering an active assignment, after inserting its
+// Gateway binds asset handles while rendering an active assignment after inserting its
 // attempt in the same transaction. Claim replay and heartbeat reuse the IDs.
 // The manifest snapshot stays unchanged, including its package metadata.
 func (op *operation) bindAttemptAgentResourceAssets(lease AttemptLease, m *agentresources.Manifest) (*agentresources.Manifest, error) {
@@ -115,7 +115,7 @@ func getAttemptAgentResourceAttachment(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if !slices.Contains(node.ProjectIDs, t.ProjectID) || !node.allowsWorkspace(t.WorkspaceID) {
+	if !node.allows(t.WorkspaceID, t.ProjectID) {
 		return reply{}, errNotFound
 	}
 	if err := op.runningAttempt(a, t); err != nil {
@@ -140,8 +140,8 @@ func getAttemptAgentResourceAttachment(op *operation) (reply, error) {
 		FROM gateway_agent_resource_attempt_assets a
 		JOIN gateway_agent_resources r ON r.id=a.resource_id
 		JOIN gateway_agent_resource_versions v ON v.resource_id=a.resource_id AND v.revision=a.revision
-		WHERE a.attempt_id=$1 AND a.lease_version=$2 AND a.asset_id=$3 AND (r.project_id IS NULL OR r.project_id=$4)`,
-		a.ID, a.LeaseVersion, assetID, t.ProjectID).Scan(&digest, pq.Array(&tools), &revoked)
+		WHERE a.attempt_id=$1 AND a.lease_version=$2 AND a.asset_id=$3 AND (r.workspace_id IS NULL OR (r.workspace_id=$4 AND r.project_id=$5))`,
+		a.ID, a.LeaseVersion, assetID, t.WorkspaceID, t.ProjectID).Scan(&digest, pq.Array(&tools), &revoked)
 	if err != nil {
 		return reply{}, missing(err)
 	}

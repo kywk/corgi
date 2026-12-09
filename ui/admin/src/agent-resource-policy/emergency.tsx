@@ -3,7 +3,8 @@ import { Button, DataTable, Field, StatusBadge } from '@agent-gateway/ui';
 import { useResourceOperationKey } from '../agent-resource-editor';
 import { DateTime, field, idHint, identifier, isIdentifier, TextField, useAdminAction, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
-import type { DisableScope, EmergencyDisable, ResourcePolicyAPI } from './api';
+import { policyProject, policyProjectKey, policyProjectLabels } from './api';
+import type { DisableScope, PolicyProject, EmergencyDisable, ResourcePolicyAPI } from './api';
 import { PolicyFailure, PolicyReadFeedback } from './presentation';
 import { PolicyPagination } from './reviews';
 
@@ -18,7 +19,9 @@ export function EmergencyDisableAction({ api, name, projects, enabled, onDisable
   const action = useAdminAction();
   const key = useResourceOperationKey();
   const [scope, setScope] = useState<'' | DisableScope['kind']>('');
-  const [chosen, setChosen] = useState<string[]>([]);
+  const [chosen, setChosen] = useState<PolicyProject[]>([]);
+  const names = policyProjectLabels(projects);
+  const candidates = projects.map(policyProject).filter(item => !chosen.some(selected => policyProjectKey(selected) === policyProjectKey(item)));
   const [project, setProject] = useState('');
   const [selectionError, setSelectionError] = useState(false);
 
@@ -46,7 +49,7 @@ export function EmergencyDisableAction({ api, name, projects, enabled, onDisable
           event.currentTarget.querySelector<HTMLSelectElement>('select[name="project"]')?.focus();
           return;
         }
-        const target: DisableScope = scope === 'all' ? { kind: 'all' } : { kind: 'projects', project_ids: [...chosen].sort() };
+        const target: DisableScope = scope === 'all' ? { kind: 'all' } : { kind: 'projects', projects: chosen };
         void action.run(async () => {
           const receipt = await api.emergency(target, reason, key([target, reason]));
           dialog.current?.close();
@@ -68,19 +71,25 @@ export function EmergencyDisableAction({ api, name, projects, enabled, onDisable
               <Field label="加入 Project" error={selectionError ? '請加入至少一個要封鎖的 Project。' : undefined}>
                 {control => <select {...control} name="project" value={project} onChange={event => setProject(event.currentTarget.value)}>
                   <option value="">選擇 Project</option>
-                  {projects.filter(item => !chosen.includes(item.id)).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  {candidates.map(item => {
+                    const id = policyProjectKey(item);
+                    return <option key={id} value={id}>{names.get(id)}</option>;
+                  })}
                 </select>}
               </Field>
               <Button disabled={!project || chosen.length >= 256} onClick={() => {
-                setChosen(ids => [...ids, project]);
+                const target = candidates.find(item => policyProjectKey(item) === project);
+                if (!target) return;
+                setChosen(items => [...items, target]);
                 setProject('');
                 setSelectionError(false);
               }}>加入</Button>
             </div>
-            {chosen.length ? <ul className="policy-overrides">{chosen.map(id => {
-              const label = projects.find(item => item.id === id)?.name ?? id;
+            {chosen.length ? <ul className="policy-overrides">{chosen.map(item => {
+              const id = policyProjectKey(item);
+              const label = names.get(id) ?? id;
               return <li key={id}><span>{label}</span><Button compact variant="quiet" aria-label={`移除 ${label}`}
-                onClick={() => setChosen(ids => ids.filter(item => item !== id))}>移除</Button></li>;
+                onClick={() => setChosen(items => items.filter(item => policyProjectKey(item) !== id))}>移除</Button></li>;
             })}</ul> : null}
           </> : null}
           <TextField label="停用原因代碼" name="reason" hint={idHint} required {...identifier} />
@@ -104,7 +113,7 @@ export function EmergencyProgress({ api, lookupId, receipt, projects, onLookup }
   const [cursor, setCursor] = useState('');
   const read = useAdminRead(useCallback(signal => api.disableProgress(lookupId, cursor, signal), [api, lookupId, cursor]), undefined, Boolean(lookupId));
   const current = read.failure ? undefined : read.data?.disable ?? receipt;
-  const names = new Map(projects.map(project => [project.id, project.name]));
+  const names = policyProjectLabels(projects);
   return <div className="ag-stack">
     <form className="policy-filters" method="get" aria-label="查詢緊急封鎖進度" onSubmit={event => {
       event.preventDefault();
@@ -118,7 +127,7 @@ export function EmergencyProgress({ api, lookupId, receipt, projects, onLookup }
     </form>
     <PolicyReadFeedback read={read} label="緊急封鎖進度" />
     {current ? <dl className="policy-facts">
-      <div><dt>封鎖範圍</dt><dd>{current.scope.kind === 'all' ? '所有 Project' : current.scope.project_ids.map(id => names.get(id) ?? id).join('、')}</dd></div>
+      <div><dt>封鎖範圍</dt><dd>{current.scope.kind === 'all' ? '所有 Project' : current.scope.projects.map(item => names.get(policyProjectKey(item)) ?? policyProjectKey(item)).join('、')}</dd></div>
       <div><dt>狀態</dt><dd>{current.state === 'active' ? '封鎖生效中' : `已由政策 v${current.cleared_by_policy_revision} 解除`}</dd></div>
       <div><dt>操作人員</dt><dd>{current.submitted_by.id}</dd></div>
       <div><dt>原因</dt><dd>{current.reason}</dd></div>
@@ -126,8 +135,8 @@ export function EmergencyProgress({ api, lookupId, receipt, projects, onLookup }
     </dl> : null}
     {read.data?.targets.length && !read.failure ? <DataTable className="policy-table" caption="緊急封鎖進度">
       <thead><tr><th scope="col">Project</th><th scope="col">任務／Attempt</th><th scope="col">處置狀態</th></tr></thead>
-      <tbody>{read.data.targets.map(target => <tr key={`${target.project_id}-${target.task_id}-${target.attempt_id ?? ''}`}>
-        <th scope="row">{names.get(target.project_id) ?? target.project_id}</th>
+      <tbody>{read.data.targets.map(target => <tr key={`${policyProjectKey(target)}-${target.task_id}-${target.attempt_id ?? ''}`}>
+        <th scope="row">{names.get(policyProjectKey(target)) ?? policyProjectKey(target)}</th>
         <td><code>{target.task_id}</code>{target.attempt_id ? <code className="admin-subline">{target.attempt_id}</code> : null}</td>
         <td><StatusBadge tone={target.state === 'cancel_confirmed' ? 'success' : 'neutral'}>{targetStates[target.state] ?? target.state}</StatusBadge></td>
       </tr>)}</tbody>

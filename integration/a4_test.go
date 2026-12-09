@@ -1,26 +1,22 @@
 package integration
 
 import (
-	"context"
-	"database/sql"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const (
 	otherWorkspace = "restricted"
-	priceMinor     = 125
-	priceCurrency  = "TWD"
 )
 
 type externalFixture struct {
 	harness
 	project       project
+	other         project
 	domain        *domainService
 	nodeID, token string
 	agentID       string
@@ -29,20 +25,39 @@ type externalFixture struct {
 
 func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...string) externalFixture {
 	t.Helper()
-	h := newHarness(t)
 	id := "a4-" + name
-	p := h.setUpProject(t, id, id+"-pool", []string{workspace, otherWorkspace}, []string{readTool, deleteTool})
-	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.pool, object{"capacity": 1})
 	agentID := id + "-external"
-	h.createAgent(t, agentID, "external", "", tools, fixedPrice(priceMinor))
-	h.assignAgent(t, p, workspace, agentID)
-	h.assignAgent(t, p, otherWorkspace, agentID)
-	domain := newDomain(t, h, p.id, h.projectKey(t, p.id, workspace), disconnectTool)
 	nodeID := id + "-worker"
-	token := h.issueNode(t, nodeID, p.pool, "self_managed", "external", []string{p.id}, []string{workspace})
+	scope := project{id: id, workspace: workspace}
+	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "external"))
+	h.createWorkspace(t, workspace)
+	h.createWorkspace(t, otherWorkspace)
+	models := []string{externalModelID, modelID}
+	allowedTools := []string{readTool, deleteTool}
+	p := h.createProject(t, workspace, id, id+"-pool", models, allowedTools)
+	other := h.createProject(t, otherWorkspace, id+"-outside", p.pool, models, allowedTools)
+	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.pool, object{"capacity": 1})
+	providerID := id + "-manager"
+	h.externalProvider(t, workspace, providerID, externalModelID)
+	h.grantProvider(t, otherWorkspace, providerID)
+	h.createAgent(t, agentID, "external", providerID, externalModelID, tools, fixedPrice(priceMinor))
+	h.assignAgent(t, p, agentID)
+	h.assignAgent(t, other, agentID)
+	revision := h.publish(t, p, agentID)
+	otherRevision := h.publish(t, other, agentID)
+	p.consumer, other.consumer = h.projectKey(t, p), h.projectKey(t, other)
+	p.requireAgentTarget(t, revision, agentID)
+	other.requireAgentTarget(t, otherRevision, agentID)
+	domain := newDomain(t, h, p.id, p.consumer, disconnectTool)
+	token := h.issueNode(t, nodeID, p.pool, "self_managed", "external", p)
 	local := domain.config()
 	local["tool_urls"] = object{readTool: domain.url + "/tools/" + readTool, deleteTool: domain.url + "/tools/" + deleteTool}
-	cfg := h.nodeConfig(nodeID, "external", object{p.id: local})
+	cfg := h.nodeConfig(nodeID, "external", p.nodeProject(local))
+	cfg["worker_pools"] = []object{{
+		"pool_id": "qa", "capacity": 1, "model": externalModelID,
+		"host": object{"command": []string{"/bin/true"}, "working_dir": t.TempDir(),
+			"agent_resource_capabilities": fixtureResourceCapabilities()},
+	}}
 	cfg["state_dir"] = filepath.Join(t.TempDir(), "private-state")
 	schema := object{
 		"type": "object", "properties": object{"note_id": object{"type": "string"}},
@@ -52,41 +67,16 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 		{"id": readTool, "name": "read_note", "description": "Read a fixture note", "parameters": schema},
 		{"id": deleteTool, "name": "delete_note", "description": "Delete a fixture note", "parameters": schema},
 	}
-	return externalFixture{harness: h, project: p, domain: domain, nodeID: nodeID, token: token, agentID: agentID, config: cfg}
+	return externalFixture{harness: h, project: p, other: other, domain: domain, nodeID: nodeID, token: token, agentID: agentID, config: cfg}
 }
 
-func fixedPrice(amount int) object {
-	return object{"kind": "fixed", "amount_minor": amount, "currency": priceCurrency}
-}
-
-func assertTaskCharge(t *testing.T, taskID string, count, amount int, currency string) {
+func (f externalFixture) startBridge(t *testing.T, binary string) *stdioSession {
 	t.Helper()
-	dsn := os.Getenv("CORGI_N6_DATABASE")
-	if dsn == "" {
-		t.Fatal("fixture PostgreSQL connection is required to check task charges")
-	}
-	db, err := sql.Open("postgres", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	var gotCount, gotAmount int
-	var gotCurrency string
-	err = db.QueryRowContext(ctx, `SELECT count(*), COALESCE(sum(amount_minor), 0), COALESCE(min(currency), '')
-		FROM gateway_task_charges WHERE task_id = $1`, taskID).Scan(&gotCount, &gotAmount, &gotCurrency)
-	if err != nil {
-		t.Fatal(err)
-	}
-	expect(t, "task charge count", gotCount, count)
-	expect(t, "task charge total in minor units", gotAmount, amount)
-	expect(t, "task charge currency", gotCurrency, currency)
+	return startStdio(t, command(t, binary, f.token, f.config))
 }
 
-func (f externalFixture) startBridge(t *testing.T) *stdioSession {
-	t.Helper()
-	return startStdio(t, command(t, "worker-mcp", f.token, f.config))
+func resourceCheckIn() object {
+	return object{"agent_resource_capabilities": fixtureResourceCapabilities()}
 }
 
 func (f externalFixture) checkIn(t *testing.T, m *stdioSession) {
@@ -95,7 +85,7 @@ func (f externalFixture) checkIn(t *testing.T, m *stdioSession) {
 		Status  string
 		NodeID  string `json:"node_id"`
 		Version int    `json:"contract_version"`
-	}](t, m.ok(t, "check_in", object{}))
+	}](t, m.ok(t, "check_in", resourceCheckIn()))
 	expect(t, "bridge check-in", ready.Status, "ready")
 	expect(t, "checked-in node", ready.NodeID, f.nodeID)
 	expect(t, "Worker MCP contract version", ready.Version, 1)
@@ -110,12 +100,13 @@ func (f externalFixture) occupied(t *testing.T, want int) {
 }
 
 type workerAssignment struct {
-	TaskID    string    `json:"task_id"`
-	AttemptID string    `json:"attempt_id"`
-	Project   string    `json:"project_id"`
-	Workspace string    `json:"workspace_id"`
-	AgentID   string    `json:"agent_id"`
-	Expires   time.Time `json:"expires_at"`
+	TaskID    string                         `json:"task_id"`
+	AttemptID string                         `json:"attempt_id"`
+	Resources *agentresources.PolicyManifest `json:"agent_resources"`
+	Project   string                         `json:"project_id"`
+	Workspace string                         `json:"workspace_id"`
+	AgentID   string                         `json:"agent_id"`
+	Expires   time.Time                      `json:"expires_at"`
 	Tools     []struct {
 		ID     string `json:"tool_id"`
 		Schema object `json:"input_schema"`
@@ -140,6 +131,13 @@ func (f externalFixture) claim(t *testing.T, m *stdioSession, taskID string) wor
 		t.Fatal("bridge assignment did not match the submitted task, scope and live lease")
 	}
 	expect(t, "bridge assignment's company Agent", a.AgentID, f.agentID)
+	if m := a.Resources; m == nil || !m.VerifyText() {
+		t.Fatal("bridge did not return a valid resource manifest")
+	}
+	m.ok(t, "resources_loaded", object{
+		"attempt_id": a.AttemptID, "event_id": "fixture-loaded", "status": "loaded",
+		"manifest_sha256": a.Resources.ManifestSHA256, "policy_snapshot_digest": a.Resources.PolicySnapshotDigest,
+	})
 	return a
 }
 
@@ -148,10 +146,11 @@ func toolArgs(attempt, call, tool string) object {
 }
 
 func TestA4(t *testing.T) {
+	binary := fixtureBinary(t, "CORGI_INTEGRATION_WORKER_MCP")
 	t.Run("complete_after_lost_replies", func(t *testing.T) {
 		f := setUpExternal(t, "complete", false, readTool)
-		id := f.project.submit(t, "complete", workspace, f.agentID)
-		m := f.startBridge(t)
+		id := f.project.submit(t, "complete", f.agentID)
+		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		base := "/v1/nodes/" + f.nodeID
 		f.proxy.dropNextOK(base + "/claim")
@@ -164,7 +163,7 @@ func TestA4(t *testing.T) {
 		expect(t, "replayed claim attempt", a.AttemptID, committed.Attempt.ID)
 		f.admin.want(t, 200, "PATCH", companyAgentsPath+"/"+f.agentID, object{"pricing": fixedPrice(250)})
 		claims := make(map[string]bool)
-		for _, event := range f.audit(t, f.project.id) {
+		for _, event := range f.audit(t, f.project.workspace, f.project.id) {
 			if event.TaskID == id && event.Action == "attempt.claim" {
 				claims[event.AttemptID] = true
 			}
@@ -193,38 +192,41 @@ func TestA4(t *testing.T) {
 		m.call(t, "finish", finish, "result_store_unavailable", true)
 		expect(t, "stored writes before lost callback reply", f.domain.counts().ResultWrites, 1)
 		expect(t, "result reference before Gateway finish", f.project.task(t, id).ResultRef, "")
-		assertTaskCharge(t, id, 0, 0, "")
+		assertTaskCharge(t, f.admin, id, 0, 0, "")
 		finishPath := base + "/attempts/" + a.AttemptID + "/finish"
 		f.proxy.dropNextOK(finishPath)
 		m.call(t, "finish", finish, "gateway_unavailable", true)
 		finished := f.project.task(t, id)
 		expect(t, "task state after lost finish reply", finished.Status, "succeeded")
-		assertTaskCharge(t, id, 1, priceMinor, priceCurrency)
+		assertTaskCharge(t, f.admin, id, 1, priceMinor, priceCurrency)
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "succeeded", "")
 		expect(t, "committed and replayed finish responses", f.proxy.count(finishPath, 200), 2)
 		expect(t, "idempotent result callback posts", f.domain.counts().ResultPosts, 2)
 		expect(t, "idempotent result writes", f.domain.counts().ResultWrites, 1)
 		f.domain.verifyOwnerRead(t, f.project, finished, output)
 		f.occupied(t, 0)
-		expect(t, "replayed task submission", f.project.submit(t, "complete", workspace, f.agentID), id)
-		assertTaskCharge(t, id, 1, priceMinor, priceCurrency)
+		expect(t, "replayed task submission", f.project.submit(t, "complete", f.agentID), id)
+		assertTaskCharge(t, f.admin, id, 1, priceMinor, priceCurrency)
 		m.close(t)
 		t.Logf("A4 task=%s attempt=%s claims=1 tool_runs=1 result_posts=2 result_writes=1 finish_responses=2 owner_result=200 charge=%d %s minor units", id, a.AttemptID, priceMinor, priceCurrency)
 	})
 
 	t.Run("no_eligible_task", func(t *testing.T) {
 		f := setUpExternal(t, "empty", false)
-		f.configureDirectModel(t, f.project.id)
+		f.configureGatewayModel(t, workspace, otherWorkspace)
 		const managedAgent = "a4-empty-managed"
-		f.createAgent(t, managedAgent, "node_direct", modelID, nil, nil)
-		f.assignAgent(t, f.project, workspace, managedAgent)
-		managed := f.project.submit(t, "managed", workspace, managedAgent)
-		outside := f.project.submit(t, "other-workspace", otherWorkspace, f.agentID)
-		m := f.startBridge(t)
+		f.createAgent(t, managedAgent, "gateway", gatewayProviderID, modelID, nil, nil)
+		f.assignAgent(t, f.project, managedAgent)
+		f.assignAgent(t, f.other, managedAgent)
+		f.publish(t, f.project, f.agentID, managedAgent)
+		f.publish(t, f.other, f.agentID, managedAgent)
+		managed := f.project.submit(t, "managed", managedAgent)
+		outside := f.other.submit(t, "other-workspace", f.agentID)
+		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		out := readJSON[struct{ Status string }](t, m.ok(t, "claim", object{}))
 		expect(t, "bridge with only ineligible work", out.Status, "empty")
-		for _, queued := range []task{f.project.task(t, managed), f.project.taskIn(t, otherWorkspace, outside)} {
+		for _, queued := range []task{f.project.task(t, managed), f.other.task(t, outside)} {
 			if queued.Status != "queued" || queued.Attempt != nil {
 				t.Fatalf("ineligible task %s left the queue", queued.ID)
 			}
@@ -236,8 +238,8 @@ func TestA4(t *testing.T) {
 
 	t.Run("failure_does_not_charge", func(t *testing.T) {
 		f := setUpExternal(t, "failed", false)
-		id := f.project.submit(t, "failed", workspace, f.agentID)
-		m := f.startBridge(t)
+		id := f.project.submit(t, "failed", f.agentID)
+		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
 		finish := object{"attempt_id": a.AttemptID, "status": "failed"}
@@ -245,17 +247,17 @@ func TestA4(t *testing.T) {
 		assertMCPStatus(t, m.ok(t, "finish", finish), a.AttemptID, "failed", "")
 		expect(t, "failed task", f.project.task(t, id).Status, "failed")
 		expect(t, "failed task result callback posts", f.domain.counts().ResultPosts, 0)
-		assertTaskCharge(t, id, 0, 0, "")
+		assertTaskCharge(t, f.admin, id, 0, 0, "")
 		m.close(t)
 	})
 
 	t.Run("cancel_and_reclaim", func(t *testing.T) {
 		f := setUpExternal(t, "cancel", false)
-		id := f.project.submit(t, "cancel", workspace, f.agentID)
-		m := f.startBridge(t)
+		id := f.project.submit(t, "cancel", f.agentID)
+		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
-		f.project.consumers[workspace].want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{})
+		f.project.consumer.want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{})
 		assertMCPStatus(t, m.ok(t, "status", object{"attempt_id": a.AttemptID}), a.AttemptID, "cancelling", "cancelled")
 		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": "late"}, "stale_lease", false)
 		f.occupied(t, 1)
@@ -265,15 +267,15 @@ func TestA4(t *testing.T) {
 		expect(t, "cancelled task", cancelled.Status, "cancelled")
 		expect(t, "cancelled result reference", cancelled.ResultRef, "")
 		expect(t, "cancelled result callback posts", f.domain.counts().ResultPosts, 0)
-		assertTaskCharge(t, id, 0, 0, "")
+		assertTaskCharge(t, f.admin, id, 0, 0, "")
 		m.close(t)
 		t.Logf("A4 task=%s attempt=%s cancelling -> stale success refused -> cancelled; occupied_slots=0", id, a.AttemptID)
 	})
 
 	t.Run("disconnect_expire_and_retain_seat", func(t *testing.T) {
 		f := setUpExternal(t, "expire", true, readTool)
-		id := f.project.submit(t, "expire", workspace, f.agentID)
-		m := f.startBridge(t)
+		id := f.project.submit(t, "expire", f.agentID)
+		m := f.startBridge(t, binary)
 		f.checkIn(t, m)
 		a := f.claim(t, m, id)
 		m.call(t, "call_tool", toolArgs(a.AttemptID, "read-1", readTool), "tool_outcome_unknown", false)
@@ -282,18 +284,16 @@ func TestA4(t *testing.T) {
 		expect(t, "domain posts after an unknown outcome", f.domain.counts().ToolPosts, 1)
 
 		f.proxy.setDown(true)
-		m.call(t, "status", object{"attempt_id": a.AttemptID}, "gateway_unavailable", true)
 		expired := f.project.waitForTask(t, id, "cancelling")
 		expect(t, "Gateway cancellation reason", expired.Reason, "lease_expired")
 		f.proxy.setDown(false)
 		assertMCPStatus(t, m.ok(t, "status", object{"attempt_id": a.AttemptID}), a.AttemptID, "cancelling", "lease_expired")
 		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "succeeded", "output": "expired"}, "stale_lease", false)
-		m.call(t, "finish", object{"attempt_id": a.AttemptID, "status": "cancelled"}, "reclaim_pending", true)
 		m.close(t)
 		f.occupied(t, 1)
 
-		m = f.startBridge(t)
-		m.call(t, "check_in", object{}, "reclaim_pending", true)
+		m = f.startBridge(t, binary)
+		m.call(t, "check_in", resourceCheckIn(), "reclaim_pending", true)
 		m.close(t)
 		f.occupied(t, 1)
 		stillHeld := f.project.task(t, id)

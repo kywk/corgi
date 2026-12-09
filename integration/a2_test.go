@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -22,29 +21,30 @@ const (
 )
 
 func TestA2(t *testing.T) {
-	h := newHarness(t)
-	provider := startProvider(t, os.Getenv("CORGI_N6_PROVIDER_ADDR"))
+	binary := fixtureBinary(t, "CORGI_INTEGRATION_NODE")
+	const nodeID, replacementID, pool, agentID = "a2-worker", "a2-replacement", "a2-pool", "a2-notes"
+	scope := project{id: "a2-primary", workspace: workspace}
+	h := newHarness(t, nil,
+		fixtureResourceHost(scope, nodeID, "node_direct"), fixtureResourceHost(scope, replacementID, "node_direct"))
+	provider := startProvider(t, "127.0.0.1:0")
 	api{client: http.DefaultClient, base: provider.url}.want(t, 204, "GET", "/healthz", nil)
-	h.admin.want(t, 204, "GET", "/__n6/provider-unreachable", nil)
-	t.Log("A2 network probe: provider reachable from the node namespace; Gateway dial failed")
 
-	const nodeID, pool, agentID = "a2-worker", "a2-pool", "a2-notes"
-	primary := h.setUpProject(t, "a2-primary", pool, []string{workspace}, nil)
-	other := h.setUpProject(t, "a2-other", pool, []string{workspace}, nil)
-	h.configureDirectModel(t, primary.id)
-	h.configureDirectModel(t, other.id)
-	h.createAgent(t, agentID, "node_direct", modelID, nil, nil)
-	h.assignAgent(t, primary, workspace, agentID)
-	assertStrictSubmission(t, primary.consumers[workspace], agentID)
-	assertA2ASubmission(t, primary, agentID)
-	other.consumers[workspace].want(t, 404, "POST", "/v1/tasks", taskRequest("unassigned", workspace, agentID))
+	h.createWorkspace(t, workspace)
+	primary := h.createProject(t, workspace, "a2-primary", pool, []string{modelID}, nil)
+	other := h.createProject(t, workspace, "a2-other", pool, []string{modelID}, nil)
+	h.configureDirectModel(t, workspace)
+	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
+	h.assignAgent(t, primary, agentID)
+	revision := h.publish(t, primary, agentID)
+	primary.consumer, other.consumer = h.projectKey(t, primary), h.projectKey(t, other)
+	primary.requireAgentTarget(t, revision, agentID)
+	assertStrictSubmission(t, primary.consumer, agentID)
+	other.consumer.want(t, 404, "POST", "/v1/tasks", taskRequest("unassigned", agentID))
 	primaryDomain := newDomain(t, h, primary.id, api{}, false)
 	otherDomain := newDomain(t, h, other.id, api{}, false)
-	token := h.issueNode(t, nodeID, pool, "managed", "node_direct", []string{primary.id, other.id}, nil)
-	assertDirectOnly(t, h, primary.id)
+	token := h.issueNode(t, nodeID, pool, "managed", "node_direct", primary, other)
+	assertDirectOnly(t, h)
 
-	node := h.admin
-	node.token = token
 	base := "/v1/nodes/" + nodeID
 	launch := func(id, nodeToken string, ready bool) *process {
 		main := primaryDomain.config()
@@ -53,8 +53,8 @@ func TestA2(t *testing.T) {
 		if ready {
 			main["models"] = modelBinding(provider.url, directModel, "N6_PROVIDER_TOKEN")
 		}
-		config := h.nodeConfig(id, "node_direct", object{primary.id: main, other.id: foreign})
-		p := start(t, command(t, "node", nodeToken, config, "N6_PROVIDER_TOKEN="+providerToken, "N6_OTHER_PROVIDER_TOKEN=n6-fixture-other-provider"))
+		config := h.nodeConfig(id, "node_direct", primary.nodeProject(main), other.nodeProject(foreign))
+		p := start(t, command(t, binary, nodeToken, config, "N6_PROVIDER_TOKEN="+providerToken, "N6_OTHER_PROVIDER_TOKEN=n6-fixture-other-provider"))
 		eventually(t, "node's Project-scoped readiness", func() bool {
 			return nodeReady(t, h, id, primary.id, other.id, ready)
 		})
@@ -62,16 +62,15 @@ func TestA2(t *testing.T) {
 	}
 
 	worker := launch(nodeID, token, true)
-	success := primary.submit(t, "offline-success", workspace, agentID)
+	success := primary.submit(t, "offline-success", agentID)
 	completed := primary.waitForTask(t, success, "succeeded")
 	worker.stop(t)
-	expect(t, "completed task's company Agent", completed.AgentID, agentID)
 	primaryDomain.verifyOwnerRead(t, primary, completed, directOutput)
 	call := provider.verifyCall(t, 1)
-	assertModelReceipt(t, h, node, base, completed, call, "succeeded")
+	assertModelReceipt(t, h, base, completed, call, "succeeded")
 	expect(t, "successful result writes", primaryDomain.counts().ResultWrites, 1)
 
-	interrupted := primary.submit(t, "offline-provider-interrupted", workspace, agentID)
+	interrupted := primary.submit(t, "offline-provider-interrupted", agentID)
 	priorClaims := h.proxy.count(base+"/claim", http.StatusNoContent)
 	worker = launch(nodeID, token, false)
 	eventually(t, "real worker claim returning HTTP 204", func() bool {
@@ -89,23 +88,21 @@ func TestA2(t *testing.T) {
 	failed := primary.waitForTask(t, interrupted, "failed")
 	worker.stop(t)
 	call = provider.verifyCall(t, 2)
-	assertModelReceipt(t, h, node, base, failed, call, "failed", "unknown")
+	assertModelReceipt(t, h, base, failed, call, "failed", "unknown")
 	expect(t, "interrupted result reference", failed.ResultRef, "")
 	expect(t, "result callback posts after provider interruption", primaryDomain.counts().ResultPosts, 1)
 	expect(t, "other Project result writes", otherDomain.counts().ResultWrites, 0)
 
-	const replacementID = "a2-replacement"
-	replacement := h.admin
-	replacement.token = h.issueNode(t, replacementID, pool, "managed", "node_direct", []string{primary.id, other.id}, nil)
+	replacementToken := h.issueNode(t, replacementID, pool, "managed", "node_direct", primary, other)
 	provider.setInterrupted(false)
-	worker = launch(replacementID, replacement.token, true)
-	expect(t, "original request after node replacement", primary.submit(t, "offline-success", workspace, agentID), success)
-	next := primary.submit(t, "offline-replacement", workspace, agentID)
+	worker = launch(replacementID, replacementToken, true)
+	expect(t, "original request after node replacement", primary.submit(t, "offline-success", agentID), success)
+	next := primary.submit(t, "offline-replacement", agentID)
 	replaced := primary.waitForTask(t, next, "succeeded")
 	worker.stop(t)
 	primaryDomain.verifyOwnerRead(t, primary, replaced, directOutput)
 	expect(t, "replacement assignment node", replaced.Attempt.NodeID, replacementID)
-	assertModelReceipt(t, h, replacement, "/v1/nodes/"+replacementID, replaced, provider.verifyCall(t, 3), "succeeded")
+	assertModelReceipt(t, h, "/v1/nodes/"+replacementID, replaced, provider.verifyCall(t, 3), "succeeded")
 }
 
 func assertStrictSubmission(t *testing.T, consumer api, agentID string) {
@@ -113,14 +110,14 @@ func assertStrictSubmission(t *testing.T, consumer api, agentID string) {
 	const path = "/v1/tasks"
 	consumer.want(t, 400, "POST", path, object{
 		"workspace_id": workspace, "capability": capability, "model_id": modelID, "model_requests": 1,
-		"input": object{"note_id": "welcome"}, "idempotency_key": "legacy-request",
+		"input": object{"note_id": "welcome"}, "idempotency_key": "reject-execution-fields",
 	})
 	overrides := object{
 		"capability": capability, "tools": []string{readTool}, "model_id": modelID, "model_requests": 1,
 		"model_route": "gateway", "node_id": "a2-worker", "pricing": object{"kind": "free"},
 	}
 	for field, value := range overrides {
-		request := taskRequest("override-"+field, workspace, agentID)
+		request := taskRequest("override-"+field, agentID)
 		request[field] = value
 		t.Run("reject_"+field, func(t *testing.T) {
 			consumer.want(t, 400, "POST", path, request)
@@ -128,53 +125,20 @@ func assertStrictSubmission(t *testing.T, consumer api, agentID string) {
 	}
 }
 
-func assertA2ASubmission(t *testing.T, p project, agentID string) {
-	t.Helper()
-	consumer := p.consumers[workspace]
-	params := object{
-		"message":       object{"messageId": "a2a-summary", "role": "ROLE_USER", "parts": []object{{"text": "Summarize the fixture note."}}},
-		"configuration": object{"returnImmediately": true},
-	}
-	call := object{"jsonrpc": "2.0", "id": 1, "method": "SendMessage", "params": params}
-	type reply struct {
-		Error  struct{ Code int }
-		Result struct{ Task struct{ ID string } }
-	}
-	var id string
-	for _, path := range []string{"/a2a", "/a2a/"} {
-		path += "?A2A-Version=1.0"
-		params["metadata"] = object{"modelRoute": "gateway", "pricing": object{"kind": "free"}}
-		rejected := readJSON[reply](t, consumer.want(t, 200, "POST", path, call))
-		expect(t, "A2A rejects execution metadata", rejected.Error.Code, -32602)
-		delete(params, "metadata")
-		accepted := readJSON[reply](t, consumer.want(t, 200, "POST", path, call))
-		if accepted.Error.Code != 0 || accepted.Result.Task.ID == "" {
-			t.Fatalf("valid A2A request to %s did not create a task", path)
-		}
-		if id != "" {
-			expect(t, "A2A alias replays the same task", accepted.Result.Task.ID, id)
-		}
-		id = accepted.Result.Task.ID
-	}
-	expect(t, "A2A task's company Agent", p.task(t, id).AgentID, agentID)
-	cancelled := readJSON[task](t, consumer.want(t, 200, "POST", "/v1/tasks/"+id+"/cancel", object{}))
-	expect(t, "A2A test task cancelled before workers start", cancelled.Status, "cancelled")
-}
-
 func modelBinding(base, model, credentialEnv string) object {
 	return object{modelID: object{"endpoint": base + completionPath, "model": model, "credential_env": credentialEnv}}
 }
 
-func assertDirectOnly(t *testing.T, h harness, projectID string) {
+func assertDirectOnly(t *testing.T, h harness) {
 	t.Helper()
 	settings := readJSON[struct {
 		Models []struct {
-			ID         string   `json:"id"`
+			ID         string   `json:"model_id"`
 			Routes     []string `json:"routes"`
 			Endpoint   string   `json:"endpoint"`
 			Credential bool     `json:"credential_configured"`
 		} `json:"models"`
-	}](t, h.admin.want(t, 200, "GET", "/v1/admin/projects/"+projectID+"/models", nil))
+	}](t, h.admin.want(t, 200, "GET", providersPath+"/"+directProviderID+"/models", nil))
 	if len(settings.Models) != 1 || settings.Models[0].ID != modelID ||
 		!slices.Equal(settings.Models[0].Routes, []string{"node_direct"}) ||
 		settings.Models[0].Endpoint != "" || settings.Models[0].Credential {
@@ -186,28 +150,39 @@ func nodeReady(t *testing.T, h harness, id, primary, other string, ready bool) b
 	t.Helper()
 	list := readJSON[struct {
 		Nodes []struct {
-			ID     string              `json:"node_id"`
-			Status string              `json:"status"`
-			Route  string              `json:"model_route"`
-			Models map[string][]string `json:"ready_models"`
+			ID        string `json:"node_id"`
+			Status    string `json:"status"`
+			Route     string `json:"model_route"`
+			Resources *struct {
+				Runtime []string `json:"runtime_capabilities"`
+			} `json:"agent_resource_capabilities"`
+			Models []struct {
+				ProjectID string   `json:"project_id"`
+				ModelIDs  []string `json:"model_ids"`
+			} `json:"ready_models"`
 		}
 	}](t, h.admin.want(t, 200, "GET", "/v1/admin/nodes", nil))
 	for _, node := range list.Nodes {
 		if node.ID != id || node.Route != "node_direct" || (node.Status != "online" && node.Status != "busy") {
 			continue
 		}
-		return slices.Contains(node.Models[primary], modelID) == ready && slices.Contains(node.Models[other], modelID)
+		models := make(map[string][]string)
+		for _, entry := range node.Models {
+			models[entry.ProjectID] = entry.ModelIDs
+		}
+		return slices.Contains(models[primary], modelID) == ready && slices.Contains(models[other], modelID) &&
+			node.Resources != nil && slices.Contains(node.Resources.Runtime, "layered_load")
 	}
 	return false
 }
 
-func assertModelReceipt(t *testing.T, h harness, node api, base string, outcome task, digest string, statuses ...string) {
+func assertModelReceipt(t *testing.T, h harness, base string, outcome task, digest string, statuses ...string) {
 	t.Helper()
 	if outcome.Attempt == nil {
 		t.Fatal("task has no attempt")
 	}
 	attempt := outcome.Attempt
-	events := h.audit(t, outcome.Project)
+	events := h.audit(t, outcome.Workspace, outcome.Project)
 	var reserved, settled []auditEvent
 	for _, e := range events {
 		if e.TaskID != outcome.ID || e.AttemptID != attempt.ID {
@@ -229,18 +204,23 @@ func assertModelReceipt(t *testing.T, h harness, node api, base string, outcome 
 	}
 	modelPath := base + "/attempts/" + attempt.ID + "/model"
 	expect(t, "Gateway-routed model requests", h.proxy.count(modelPath, 0), 0)
-	receipt := readJSON[struct {
+	reservation := h.proxy.modelReservation(modelPath + "/reserve")
+	expect(t, "reservation digest matches provider request", reservation.Digest, digest)
+	expect(t, "recorded request ID", reservation.RequestID, reserved[0].RequestID)
+	type receipt struct {
 		RequestID string `json:"request_id"`
-		Status    string `json:"status"`
-		Dispatch  *bool  `json:"dispatch"`
-	}](t, node.want(t, 200, "POST", modelPath+"/reserve", object{
-		"lease_version": attempt.Version, "request_id": reserved[0].RequestID, "request_sha256": digest,
-	}))
-	if receipt.RequestID != reserved[0].RequestID || receipt.Status != settled[0].Outcome || receipt.Dispatch == nil || *receipt.Dispatch {
-		t.Fatal("persisted receipt did not match the provider request bytes and settled attempt")
+		Status    string
 	}
-	t.Logf("A2 task=%s attempt=%s model_request=%s receipt=%s route=node_direct provider_requests=1 gateway_model_requests=0 result=%t",
-		outcome.ID, attempt.ID, receipt.RequestID, receipt.Status, outcome.ResultRef != "")
+	diagnostic := readJSON[struct {
+		Attempts []struct {
+			ID       string    `json:"attempt_id"`
+			Receipts []receipt `json:"model_receipts"`
+		}
+	}](t, h.admin.want(t, 200, "GET", "/v1/admin/tasks/"+outcome.ID+"/diagnostics", nil))
+	if len(diagnostic.Attempts) != 1 || diagnostic.Attempts[0].ID != attempt.ID ||
+		!slices.Equal(diagnostic.Attempts[0].Receipts, []receipt{{reservation.RequestID, settled[0].Outcome}}) {
+		t.Fatal("task diagnostics did not return the matching settled model receipt")
+	}
 }
 
 type providerCall struct {

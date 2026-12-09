@@ -37,11 +37,10 @@ const review = task('review-succeeded', 'alpha', 'qa', 'review', 'succeeded', st
 const failed = task('review-failed', 'beta', 'qa', 'review', 'failed', start + 6 * hour, 3000);
 const written = task('writer-succeeded', 'alpha', 'qa', 'writer', 'succeeded', start + 36 * hour, 2000);
 const external = task('writer-cancelling', 'alpha', 'ops', 'writer', 'cancelling', start + 37 * hour, 4000);
-const legacy = task('legacy-succeeded', 'alpha', 'qa', undefined, 'succeeded', start + 20 * hour, null);
 const older = task('older-succeeded', 'alpha', 'qa', 'review', 'succeeded', previous - 1000);
 const boundary = task('boundary-succeeded', 'alpha', 'qa', 'review', 'succeeded', end);
 export const overviewTasks = [
-  review, failed, written, external, legacy, older, boundary,
+  review, failed, written, external, older, boundary,
   task('review-cancelled', 'alpha', 'qa', 'review', 'cancelled', start + day),
   task('review-queued', 'alpha', 'qa', 'review', 'queued', start + 30 * hour),
   task('previous-cancelled', 'alpha', 'ops', 'writer', 'cancelled', start - 1000),
@@ -71,9 +70,6 @@ const entries: CostEntry[] = [
   }),
   entry(failed, 'managed_model', 'reserved', reservedAt, {
     ...managed, route_attempt: 2, route_key: 'fallback', state: 'settled', input_tokens: '2', output_tokens: '1', estimated_cost_micros: '60',
-  }),
-  entry(legacy, 'legacy_model', 'task_created', start + 20 * hour, {
-    attempt_id: 'legacy-succeeded-attempt-1', request_id: 'legacy', reason_code: 'legacy_receipt',
   }),
   entry(external, 'external', 'attempt_claimed', start + 37 * hour + 4000, {
     attempt_id: 'writer-cancelling-attempt-1', reason_code: 'external_usage_unobservable',
@@ -145,7 +141,7 @@ function summarizeCosts(rows: CostEntry[]): CostTotals {
     input_tokens: sum(rows.map(row => row.input_tokens)), output_tokens: sum(rows.map(row => row.output_tokens)),
     estimated_cost_micros: sum(rows.map(row => row.estimated_cost_micros)), held_micros: sum(rows.map(row => row.held_micros)),
     unresolved_model_attempts: rows.filter(row => ['reserved', 'started', 'pending'].includes(row.state)).length,
-    incomplete_usage_attempts: rows.filter(row => (row.source === 'managed_model' || row.source === 'legacy_model') &&
+    incomplete_usage_attempts: rows.filter(row => row.source === 'managed_model' &&
       row.state !== 'released' && (row.input_tokens === null || row.output_tokens === null)).length,
     external_attempts: rows.filter(row => row.source === 'external').length,
   };

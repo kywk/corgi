@@ -3,6 +3,7 @@ package gateway
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -21,43 +22,49 @@ const (
 type principal struct {
 	Identity
 	AdminIdentity
-	workbenchAssignments []workbenchAssignment
-	keyID                string // Gateway-authenticated Project key ID, empty for host identities.
-	keyLineageID         string
-	keyRateLimitRPS      int64
-	nodeID               string
-	credentialID         string
-	sessionHash          []byte
+	actionRevocations []actionRevocation
+	keyID             string // Gateway-authenticated Project key ID, empty for host identities.
+	keyLineageID      string
+	keyRateLimitRPS   int64
+	nodeID            string
+	credentialID      string
+	sessionHash       []byte
 }
 
-func (g *Gateway) hostIdentity(r *http.Request, required Role) (principal, error) {
-	if required == "" || required == roleNode || r.Header.Get("Authorization") != "" {
+func (p principal) kind() string { return p.Actor.Kind }
+
+// hostIdentity reads the trusted host's assertion: an administrator's role
+// assignments for admin gates, a consumer Workspace, Project and user otherwise.
+func (g *Gateway) hostIdentity(r *http.Request, gate Gate) (principal, error) {
+	if gate == "" || gate == gateNode || r.Header.Get("Authorization") != "" {
 		return principal{}, nil
 	}
-	admin := rolesForGate(required) != nil
-	if admin {
-		if _, err := r.Cookie(adminCookie); err == nil {
+	if gate.admin() {
+		if _, err := r.Cookie(adminCookie); err == nil || g.adminIdentity == nil {
 			return principal{}, nil
 		}
-		if g.adminIdentity != nil {
-			identity, err := g.adminIdentity(r)
-			if err != nil {
+		identity, err := g.adminIdentity(r)
+		if err != nil {
+			return principal{}, errUnauthenticated
+		}
+		if identity.Actor == (Actor{}) && len(identity.Assignments) == 0 {
+			return principal{}, nil
+		}
+		if identity.Actor.Kind != "human" || !validID(identity.Actor.ID) {
+			return principal{}, errUnauthenticated
+		}
+		identity.Assignments = slices.Clone(identity.Assignments)
+		for i, a := range identity.Assignments {
+			if !validAssignment(a) {
 				return principal{}, errUnauthenticated
 			}
-			if identity.Actor != (Actor{}) || len(identity.Grants) > 0 {
-				if identity.Actor.Kind != "human" || !validID(identity.Actor.ID) {
-					return principal{}, errUnauthenticated
-				}
-				for _, grant := range identity.Grants {
-					if !validGrant(grant) {
-						return principal{}, errUnauthenticated
-					}
-				}
-				identity.Grants = mergeGrants(identity.Grants)
-				identity.Actor.Role = firstAdminRole(identity.Grants)
-				return principal{AdminIdentity: identity}, nil
+			if a.ID == "" {
+				identity.Assignments[i].ID = fmt.Sprintf("host-%d", i+1)
 			}
+			identity.Assignments[i].Revision = max(a.Revision, 1)
 		}
+		identity.Actor.Role = displayRole(identity.Assignments)
+		return principal{AdminIdentity: identity}, nil
 	}
 	if g.identity == nil {
 		return principal{}, nil
@@ -66,31 +73,17 @@ func (g *Gateway) hostIdentity(r *http.Request, required Role) (principal, error
 	if err != nil {
 		return principal{}, errUnauthenticated
 	}
-	actor := principal{Identity: identity}
-	switch identity.Role {
-	case RolePlatformAdmin, RoleProjectAdmin:
-		scope := Scope{}
-		if identity.Role == RoleProjectAdmin {
-			scope.ProjectID = identity.ProjectID
-		}
-		if grant := (Grant{Role: identity.Role, Scope: scope}); validGrant(grant) {
-			actor.Grants = []Grant{grant}
-		}
-		actor.Actor = Actor{Kind: "system", ID: "embedded", Role: identity.Role}
-		if validID(identity.UserID) {
-			actor.Actor = Actor{Kind: "human", ID: identity.UserID, Role: identity.Role}
-		}
-	case RoleProject:
-		actor.Actor = Actor{Kind: "consumer", ID: identity.UserID, Role: identity.Role}
+	if identity == (Identity{}) {
+		return principal{}, nil
 	}
-	return actor, nil
+	return principal{Identity: identity, AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: identity.UserID, Role: "consumer"}}}, nil
 }
 
-func (op *operation) authenticate(required Role) (principal, error) {
+func (op *operation) authenticate(gate Gate) (principal, error) {
 	r := op.request
 	actor := op.host
 	var err error
-	admin := rolesForGate(required) != nil
+	admin := gate.admin()
 	if header := r.Header.Get("Authorization"); header != "" {
 		scheme, token, ok := strings.Cut(header, " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" || strings.ContainsAny(token, " \t") {
@@ -108,30 +101,37 @@ func (op *operation) authenticate(required Role) (principal, error) {
 	if err != nil {
 		return principal{}, err
 	}
-	if actor.Role == "" && actor.Actor.ID == "" {
+	if actor.Actor.Kind == "" {
 		return principal{}, errUnauthenticated
 	}
 	if admin {
-		op.actor = actor
-		op.workbenchGrants, err = op.workbenchLegacyGrants(op.workbenchAccess, r.PathValue("project_id"))
-		if err != nil {
-			return principal{}, err
-		}
-		grants := op.adminGrants("")
-		validSession := required == adminSession && (len(actor.workbenchAssignments) != 0 || r.Method == http.MethodDelete && actor.sessionHash != nil)
-		if len(grants) == 0 && !validSession && !op.hasWorkbenchRouteAction() {
+		if actor.Actor.Kind != "human" && actor.Actor.Kind != "system" {
 			return principal{}, errForbidden
 		}
-		actor.Role = firstAdminRole(grants)
+		if actor.Actor.Kind == "human" {
+			if actor.actionRevocations, err = op.actionRevocations(actor.Actor.ID); err != nil {
+				return principal{}, err
+			}
+		}
+		op.actor = actor
+		switch {
+		case gate == gateSession:
+			if len(actor.Assignments) == 0 && !(r.Method == http.MethodDelete && actor.sessionHash != nil) {
+				return principal{}, errForbidden
+			}
+		case !op.hasAction(string(gate)):
+			return principal{}, errForbidden
+		}
+		actor.Actor.Role = displayRole(actor.Assignments)
 		return actor, nil
 	}
-	if actor.Role != required {
+	if gate == gateConsumer && actor.Actor.Kind != "consumer" || gate == gateNode && actor.Actor.Kind != "node" {
 		return principal{}, errForbidden
 	}
-	if actor.Role == RoleProject && !validID(actor.UserID) {
+	if gate == gateConsumer && !validID(actor.UserID) {
 		return principal{}, errUnauthenticated
 	}
-	if actor.Role == roleNode && actor.nodeID != r.PathValue("node_id") {
+	if gate == gateNode && actor.nodeID != r.PathValue("node_id") {
 		return principal{}, errNotFound
 	}
 	if err := op.limitConsumerRequest(actor); err != nil {
@@ -140,13 +140,12 @@ func (op *operation) authenticate(required Role) (principal, error) {
 	return actor, nil
 }
 
-func platformPrincipal(actor Actor, credentialID string) principal {
-	actor.Role = RolePlatformAdmin
-	return principal{
-		Identity:      Identity{Role: RolePlatformAdmin},
-		AdminIdentity: AdminIdentity{Actor: actor, Grants: []Grant{{Role: RolePlatformAdmin}}},
-		credentialID:  credentialID,
-	}
+// bootstrapPrincipal is a bootstrap or emergency credential: the superadmin
+// action set, globally. It does not appear in role assignment lists.
+func bootstrapPrincipal(actor Actor, credentialID string) principal {
+	assignments := []RoleAssignment{bootstrapAssignment()}
+	actor.Role = displayRole(assignments)
+	return principal{AdminIdentity: AdminIdentity{Actor: actor, Assignments: assignments}, credentialID: credentialID}
 }
 
 func (op *operation) bearer(token string) (principal, error) {
@@ -159,23 +158,22 @@ func (op *operation) bearer(token string) (principal, error) {
 		if purpose != "bootstrap" {
 			return principal{}, errUnauthenticated
 		}
-		return platformPrincipal(Actor{Kind: "system", ID: id}, id), nil
+		return bootstrapPrincipal(Actor{Kind: "system", ID: id}, id), nil
 	}
 	var actor principal
 	switch {
-	case strings.HasPrefix(token, projectKeyPrefix):
+	case validProjectKeyV2(token):
 		var suspended bool
 		err := op.row(`WITH matched AS (
-			SELECT id,COALESCE(lineage_id,id) AS lineage_id,project_id,role,workspace_ids,suspended_at,rate_limit_rps
-			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
-			AND (token_format='v1' OR $3) FOR UPDATE
+			SELECT id,lineage_id,workspace_id,project_id,suspended_at,rate_limit_rps
+			FROM gateway_keys WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>$2 FOR UPDATE
 		), used AS (
 			UPDATE gateway_keys SET last_used_at=$2 FROM matched
 			WHERE gateway_keys.id=matched.id AND matched.suspended_at IS NULL
 		)
-		SELECT id,lineage_id,project_id,role,workspace_ids,suspended_at IS NOT NULL, `+effectiveKeyRateLimit+`
-		FROM matched`, hash, op.now, validProjectKeyV2(token)).
-			Scan(&actor.keyID, &actor.keyLineageID, &actor.ProjectID, &actor.Role, pq.Array(&actor.WorkspaceIDs), &suspended, &actor.keyRateLimitRPS)
+		SELECT id,lineage_id,workspace_id,project_id,suspended_at IS NOT NULL, `+effectiveKeyRateLimit+`
+		FROM matched`, hash, op.now).
+			Scan(&actor.keyID, &actor.keyLineageID, &actor.WorkspaceID, &actor.ProjectID, &suspended, &actor.keyRateLimitRPS)
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
@@ -183,13 +181,8 @@ func (op *operation) bearer(token string) (principal, error) {
 			return principal{}, errCredentialSuspended
 		}
 		actor.credentialID = actor.keyID
-		if actor.Role == RoleProject {
-			actor.UserID = op.request.Header.Get("X-Gateway-User-ID")
-			actor.Actor = Actor{Kind: "consumer", ID: actor.UserID, Role: actor.Role}
-		} else {
-			actor.Actor = Actor{Kind: "consumer", ID: actor.keyID, Role: actor.Role}
-			actor.Grants = []Grant{{Role: actor.Role, Scope: Scope{ProjectID: actor.ProjectID}}}
-		}
+		actor.UserID = op.request.Header.Get("X-Gateway-User-ID")
+		actor.Actor = Actor{Kind: "consumer", ID: actor.UserID, Role: "consumer"}
 	case strings.HasPrefix(token, "gw_node_"):
 		err := op.row(`UPDATE gateway_node_credentials SET last_used_at=$2
 			WHERE token_hash=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>$2)
@@ -197,28 +190,19 @@ func (op *operation) bearer(token string) (principal, error) {
 		if err != nil {
 			return principal{}, authFailure(err)
 		}
-		actor.Role = roleNode
-		actor.Actor = Actor{Kind: "node", ID: actor.nodeID, Role: roleNode}
+		actor.Actor = Actor{Kind: "node", ID: actor.nodeID, Role: "node"}
 	default:
 		return principal{}, errUnauthenticated
 	}
 	return actor, nil
 }
 
-func (actor principal) outsideKeyLineage(lineageID string) bool {
-	return lineageID != "" && actor.keyLineageID != "" && lineageID != actor.keyLineageID
-}
-
 // Call after authorizing the Project, Workspace and original user.
-func (op *operation) authorizeConsumerLineage(p Project, lineageID string, event AuditEvent) error {
-	if !op.actor.outsideKeyLineage(lineageID) {
-		return nil
-	}
-	if !p.legacyVisibilityActive(op.now) {
+func (op *operation) authorizeConsumerLineage(lineageID string) error {
+	if lineageID != op.actor.keyLineageID {
 		return errNotFound
 	}
-	event.ReasonCode = "legacy_visibility"
-	return op.audit(event)
+	return nil
 }
 
 func authFailure(err error) error {
@@ -251,15 +235,11 @@ func (op *operation) sessionActor(token string) (principal, error) {
 		if issuer != op.gateway.oidc.issuer {
 			return principal{}, errUnauthenticated
 		}
-		grants, err := op.oidcGrants(actorID, groups)
+		assignments, err := op.currentAssignments(actorID, groups, true)
 		if err != nil {
 			return principal{}, err
 		}
-		actor.AdminIdentity = AdminIdentity{Actor{Kind: "human", ID: actorID, Role: firstAdminRole(grants)}, grants}
-		actor.workbenchAssignments, err = op.currentWorkbenchAssignments(actorID, groups, true)
-		if err != nil {
-			return principal{}, err
-		}
+		actor.AdminIdentity = AdminIdentity{Actor{Kind: "human", ID: actorID}, assignments}
 	} else {
 		if !op.gateway.configuredCredential(bootstrapHash, source) {
 			return principal{}, errUnauthenticated
@@ -272,7 +252,7 @@ func (op *operation) sessionActor(token string) (principal, error) {
 		if source == "emergency" {
 			identity = Actor{Kind: "human", ID: actorID}
 		}
-		actor = platformPrincipal(identity, id)
+		actor = bootstrapPrincipal(identity, id)
 	}
 	actor.sessionHash = hash
 	return actor, nil
@@ -333,7 +313,12 @@ func (op *operation) createAdminSession(source string, actor principal, bootstra
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, tokenHash(token), boundHash, op.now.Add(ttl), source, actorID, pq.Array(groups), clientID); err != nil {
 		return reply{}, err
 	}
-	return reply{status: 200, body: sessionView(actor),
+	op.actor = actor
+	view, err := op.adminSessionView()
+	if err != nil {
+		return reply{}, err
+	}
+	return reply{status: 200, body: view,
 		cookie: op.gateway.adminCookie(op.request, adminCookie, token, int(ttl.Seconds()), http.SameSiteStrictMode)}, nil
 }
 
@@ -356,7 +341,7 @@ func login(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	identity := Actor{Kind: "system", ID: id, Role: RolePlatformAdmin}
+	identity := Actor{Kind: "system", ID: id, Role: workbenchSuperadmin}
 	op.event.Actor, op.event.CredentialID = &identity, id
 	ttl := adminSessionTTL
 	if purpose == "emergency" {
@@ -370,34 +355,11 @@ func login(op *operation) (reply, error) {
 	} else if body.Reason != "" {
 		return reply{}, errUnauthenticated
 	}
-	return op.createAdminSession(purpose, platformPrincipal(identity, id), hash, nil, ttl)
-}
-
-type adminSessionView struct {
-	Role Role `json:"role"`
-	AdminIdentity
-	Workbench *workbenchSessionView `json:"workbench,omitempty"`
-}
-
-func sessionView(actor principal) adminSessionView {
-	identity := actor.AdminIdentity
-	if identity.Grants == nil {
-		identity.Grants = []Grant{}
-	}
-	role := firstAdminRole(identity.Grants)
-	if role == "" {
-		role = workbenchSessionRole(actor.workbenchAssignments)
-		identity.Actor.Role = role
-	}
-	return adminSessionView{Role: role, AdminIdentity: identity}
+	return op.createAdminSession(purpose, bootstrapPrincipal(identity, id), hash, nil, ttl)
 }
 
 func session(op *operation) (reply, error) {
-	view := sessionView(op.actor)
-	var err error
-	if op.gateway.workbenchScopes || len(op.actor.workbenchAssignments) != 0 {
-		view.Workbench, err = op.workbenchSession()
-	}
+	view, err := op.adminSessionView()
 	return respond(200, view), err
 }
 
@@ -408,48 +370,6 @@ func logout(op *operation) (reply, error) {
 		}
 	}
 	return reply{status: 204, cookie: op.gateway.adminCookie(op.request, adminCookie, "", -1, http.SameSiteStrictMode)}, nil
-}
-
-type grantRevocation struct {
-	Role       Role   `json:"role"`
-	Scope      *Scope `json:"scope"`
-	Permission string `json:"permission"`
-	Revoked    *bool  `json:"revoked"`
-}
-
-func setGrantRevocation(op *operation) (reply, error) {
-	actorID := op.request.PathValue("actor_id")
-	var body grantRevocation
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	if body.Scope == nil || body.Revoked == nil {
-		return reply{}, invalid("scope and revoked are required")
-	}
-	grant := Grant{Role: body.Role, Scope: *body.Scope}
-	if body.Permission != "" {
-		grant.Permissions = []string{body.Permission}
-	}
-	if !validGrant(grant) {
-		return reply{}, invalid("Invalid grant role, scope or permission")
-	}
-	var found string
-	if err := op.row("SELECT id FROM gateway_admin_actors WHERE id=$1", actorID).Scan(&found); err != nil {
-		return reply{}, missing(err)
-	}
-	op.event.ProjectID, op.event.WorkspaceID = body.Scope.ProjectID, body.Scope.WorkspaceID
-	args := []any{found, body.Role, body.Scope.ProjectID, body.Scope.WorkspaceID, body.Permission}
-	query := `DELETE FROM gateway_admin_grant_revocations
-		WHERE actor_id=$1 AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission=$5`
-	op.event.ReasonCode = "restored"
-	if *body.Revoked {
-		query = `INSERT INTO gateway_admin_grant_revocations (actor_id,role,project_id,workspace_id,permission)
-			VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`
-		op.event.ReasonCode = "revoked"
-	}
-	op.event.TargetActorID = found
-	_, err := op.exec(query, args...)
-	return respond(204, nil), err
 }
 
 func revokeActorSessions(op *operation) (reply, error) {
@@ -466,36 +386,4 @@ func revokeActorSessions(op *operation) (reply, error) {
 	op.event.TargetActorID = id
 	_, err = op.exec("DELETE FROM gateway_sessions WHERE actor_id=$1", id)
 	return respond(204, nil), err
-}
-
-func (op *operation) oidcGrants(actorID string, groups []string) ([]Grant, error) {
-	var grants []Grant
-	for _, group := range groups {
-		grants = append(grants, op.gateway.oidc.groups[group]...)
-	}
-	grants = mergeGrants(grants)
-	rows, err := op.rows(`SELECT role,project_id,workspace_id,permission FROM gateway_admin_grant_revocations
-		WHERE actor_id=$1`, actorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var role Role
-		var scope Scope
-		var permission string
-		if err := rows.Scan(&role, &scope.ProjectID, &scope.WorkspaceID, &permission); err != nil {
-			return nil, err
-		}
-		i := slices.IndexFunc(grants, func(g Grant) bool { return g.Role == role && g.Scope == scope })
-		if i < 0 {
-			continue
-		}
-		if permission == "" {
-			grants = slices.Delete(grants, i, i+1)
-		} else {
-			grants[i].Permissions = slices.DeleteFunc(grants[i].Permissions, func(p string) bool { return p == permission })
-		}
-	}
-	return grants, rows.Err()
 }

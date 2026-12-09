@@ -15,18 +15,8 @@ func checkAgentResourcePolicyEvaluationRuntime(policy *agentresources.PolicySnap
 		len(policy.Resolution.RequiredSteps) != 0 {
 		return nil, errResourcePolicyResolutionRuntime
 	}
-	digest, err := policy.Hash()
-	if err != nil || digest != policy.PolicySnapshotDigest {
-		return nil, errResourcePolicyResolutionRuntime
-	}
-	if !policy.RequiresV2() {
-		if policy.Resolution.ManifestVersion != agentresources.Version || len(policy.Resolution.RequiredHostCapabilities) != 0 {
-			return nil, errResourcePolicyResolutionRuntime
-		}
-		return nil, nil
-	}
 	if len(policy.Resolution.RequiredHostCapabilities) != 1 || policy.Resolution.RequiredHostCapabilities[0] != agentresources.LayeredLoad ||
-		contents == nil || len(resourceRequirements(contents).Packages) != 0 {
+		contents == nil || resourceManifestHasPackages(contents) {
 		return nil, errResourcePolicyResolutionRuntime
 	}
 	manifest, err := policy.WorkerManifest(contents)
@@ -98,7 +88,7 @@ func (op *operation) checkEvaluationFences(run evaluationRun, execution *evaluat
 		ids = append(ids, ref.ResourceID)
 		revisions = append(revisions, ref.Revision)
 	}
-	if err := op.checkResourcePolicyEmergency(target.ProjectID, run.CreatedAt, ids); err != nil {
+	if err := op.checkResourcePolicyEmergency(target.Scope, run.CreatedAt, ids); err != nil {
 		return err
 	}
 	var revoked bool

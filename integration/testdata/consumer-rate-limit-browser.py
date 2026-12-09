@@ -31,7 +31,7 @@ def response_for(method, path):
 
 
 base, project_id = sys.argv[1:]
-project_path = f"/v1/admin/projects/{project_id}"
+project_path = f"/v1/admin/workspaces/reports/projects/{project_id}"
 step = "open Project policy"
 try:
     with sync_playwright() as playwright:
@@ -40,7 +40,7 @@ try:
         )
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"{base}/#projects/{project_id}/policy")
+            page.goto(f"{base}/#projects/{project_id}/policy?workspace_id=reports")
             form = page.get_by_role("form", name="編輯任務政策", exact=True)
             concurrency_ceiling = form.get_by_role("spinbutton", name="平台上限 · 併行上限", exact=True)
             rate_ceiling = form.get_by_role("spinbutton", name="平台上限 · 每秒請求數", exact=True)
@@ -59,7 +59,7 @@ try:
             check_mobile_width(page)
 
             step = "open Key limits by keyboard"
-            page.goto(f"{base}/#projects/{project_id}/keys")
+            page.goto(f"{base}/#projects/{project_id}/keys?workspace_id=reports")
             trigger = page.get_by_role("button", name="設定 fixture-key 的流量限制", exact=True)
             tab_to(page, trigger)
             assert trigger.evaluate("node => node.getBoundingClientRect().height >= 44")

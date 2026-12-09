@@ -64,9 +64,15 @@ func run(ctx context.Context, dir, command, id, input string, fixture, mcp bool)
 	if err != nil {
 		return err
 	}
-	app, err := gateway.Open(ctx, gateway.Config{
-		DatabaseURL: dsn, EncryptionKey: local.EncryptionKey, Identity: hostIdentity,
+	app, err := gateway.OpenWithAdmin(ctx, gateway.Config{
+		DatabaseURL: dsn, EncryptionKey: local.EncryptionKey,
 		HeartbeatInterval: time.Second, LeaseTTL: 5 * time.Second,
+	}, gateway.AdminConfig{
+		Identity: hostAdminIdentity,
+		AgentResourcePolicyHostApprovals: []gateway.AgentResourcePolicyHostApproval{{
+			NodeID: local.NodeID, WorkspaceID: workspaceID, ProjectID: projectID,
+			ModelRoute: "gateway", RuntimeCapabilities: resourceCapabilities,
+		}},
 	})
 	if err != nil {
 		return err
@@ -82,8 +88,8 @@ func run(ctx context.Context, dir, command, id, input string, fixture, mcp bool)
 	}
 
 	model := modelConfig{
-		Name: "Notes assistant", Endpoint: os.Getenv("GATEWAY_MODEL_ENDPOINT"),
-		Model: os.Getenv("GATEWAY_MODEL_NAME"), Credential: os.Getenv("GATEWAY_MODEL_API_KEY"), Enabled: true,
+		Endpoint: os.Getenv("GATEWAY_MODEL_ENDPOINT"),
+		Model:    os.Getenv("GATEWAY_MODEL_NAME"), Credential: os.Getenv("GATEWAY_MODEL_API_KEY"),
 	}
 	if fixture {
 		var closeModel func()
@@ -101,14 +107,14 @@ func run(ctx context.Context, dir, command, id, input string, fixture, mcp bool)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	return h.execute(ctx, id, input, mcp)
+	return h.execute(ctx, model.Model, id, input, mcp)
 }
 
 func loadState(dir string, initialize bool) (state, error) {
 	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
 	if err == nil {
 		var local state
-		if json.Unmarshal(data, &local) != nil || len(local.EncryptionKey) != 32 {
+		if json.Unmarshal(data, &local) != nil || len(local.EncryptionKey) != 32 || local.NodeID == "" {
 			return state{}, errors.New("invalid embedded host state")
 		}
 		return local, nil
@@ -116,7 +122,11 @@ func loadState(dir string, initialize bool) (state, error) {
 	if !initialize || !errors.Is(err, os.ErrNotExist) {
 		return state{}, err
 	}
-	local := state{EncryptionKey: make([]byte, 32)}
+	suffix, err := randomSuffix()
+	if err != nil {
+		return state{}, err
+	}
+	local := state{EncryptionKey: make([]byte, 32), NodeID: "embedded-" + suffix}
 	if _, err := rand.Read(local.EncryptionKey); err != nil {
 		return state{}, err
 	}

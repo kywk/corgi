@@ -19,23 +19,23 @@ import (
 const workflowFixtureSecret = "synthetic-document-body"
 
 func ea7AdminConfig() AdminConfig {
-	scope := Scope{"alpha", "qa"}
-	approval := Grant{Role: RoleProjectAdmin, Scope: scope, Permissions: []string{PermissionWorkflowApprove}}
+	scope := Scope{WorkspaceID: "alpha"}
+	approval := RoleAssignment{Role: workbenchWorkspaceAdmin, Scope: scope}
 	return AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		actor := r.Header.Get("X-EA7-Actor")
 		switch actor {
 		case "manager", "alice", "other-manager":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{approval}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{approval}}, nil
 		case "wrong-scope":
 			outside := approval
-			outside.Scope.WorkspaceID = "ops"
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{outside}}, nil
+			outside.Scope.WorkspaceID = "beta"
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Assignments: []RoleAssignment{outside}}, nil
 		case "no-permission":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Grants: []Grant{{Role: RoleProjectAdmin, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: "manager"}, Assignments: []RoleAssignment{{Role: workbenchBusinessManager, Scope: scope}}}, nil
 		case "operator":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleOperator, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchBusinessManager, Scope: scope}}}, nil
 		case "auditor":
-			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Grants: []Grant{{Role: RoleAuditor, Scope: scope}}}, nil
+			return AdminIdentity{Actor: Actor{Kind: "human", ID: actor}, Assignments: []RoleAssignment{{Role: workbenchAudit, Scope: scope}}}, nil
 		default:
 			return AdminIdentity{}, nil
 		}
@@ -44,7 +44,9 @@ func ea7AdminConfig() AdminConfig {
 
 func startEA7(f fixture) (string, func()) {
 	f.t.Helper()
-	app, err := OpenWithAdmin(context.Background(), f.config, ea7AdminConfig())
+	admin := ea7AdminConfig()
+	admin.AgentResourcePolicyHostApprovals = f.resourceHosts
+	app, err := OpenWithAdmin(context.Background(), f.config, admin)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -61,33 +63,45 @@ func startEA7(f fixture) (string, func()) {
 
 func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 	t.Helper()
-	f := newPostgresFixture(t)
+	return setupEA7(t, "")
+}
+
+func setupEA7(t *testing.T, endpoint string) (fixture, func(), string, string) {
+	t.Helper()
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}}, "workflow-fixture-node")
 	f.config.LeaseTTL = time.Minute
 	base, close := startEA7(f)
 	f.base = base
-	policy := basicPolicy("qa", "ops")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 12
-	f.project("alpha", policy, policy)
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Synthetic model", "model": "fixture", "enabled": true, "endpoint": "http://127.0.0.1:1",
-		"credential": "fixture-only",
-	})
-	f.addAgent("workflow-parent", "work", routeGateway, 3, "records.read")
-	f.addAgent("document-summary", "work", routeGateway, 1)
-	f.addAgent("handoff-draft", "work", routeGateway, 1, "records.read")
-	for _, workspace := range policy.WorkspaceIDs {
-		for _, agent := range []string{"workflow-parent", "document-summary", "handoff-draft"} {
-			f.assignAgent("alpha", workspace, agent)
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa")
+	db := f.releaseDB()
+	ref := ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"}
+	if endpoint != "" {
+		model := ea5SetupOpenAIModel(t, f, ref.ProviderID, endpoint, "fixture-ea7-key", ref.ModelID, []string{routeGateway}, nil)
+		ea5Price(t, f, model, routeGateway, primaryModelRoute, "TWD", "", 1, time.Now().UTC().Add(-time.Hour), "10", "10", 5)
+	}
+	for _, workspace := range []string{"alpha", "beta"} {
+		seedConsumerModel(t, db, workspace, ref)
+	}
+	parent := consumerFixtureSnapshot("workflow-parent", "work", 3)
+	draft := consumerFixtureSnapshot("handoff-draft", "work", 1)
+	parent.Tools, draft.Tools = []string{"records.read"}, []string{"records.read"}
+	for _, snapshot := range []CompanyAgentSnapshot{parent, consumerFixtureSnapshot("document-summary", "work", 1), draft} {
+		f.addConsumerAgent(snapshot)
+		for _, scope := range []Scope{{WorkspaceID: "alpha", ProjectID: "qa"}, {WorkspaceID: "alpha", ProjectID: "ops"}, {WorkspaceID: "beta", ProjectID: "qa"}} {
+			seedConsumerAgent(t, db, scope, snapshot.AgentID)
 		}
 	}
-	consumer := f.key("alpha", RoleProject, "qa", "ops").Token
+	consumer := f.key("alpha", "qa").Token
 	node := f.node("workflow-fixture-node", "managed", "alpha")
 	return f, close, consumer, node
 }
 
-func ea7StartBody(key, workspace string) startWorkflow {
+func ea7StartBody(key string) startWorkflow {
 	limit := int64(3)
-	return startWorkflow{WorkspaceID: workspace, WorkflowID: "document-handoff", WorkflowVersion: 7,
+	return startWorkflow{WorkflowID: "document-handoff", WorkflowVersion: 7,
 		ParentAgentID: "workflow-parent", SummaryAgentID: "document-summary", DraftAgentID: "handoff-draft",
 		ApproverID: "manager", ApprovalDeadline: time.Now().UTC().Add(time.Hour),
 		ModelRequestLimit: &limit, IdempotencyKey: key}
@@ -124,36 +138,53 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 	if code != 200 {
 		return assignment{}
 	}
-	return unpack[map[string]assignment](f.t, out)["assignment"]
+	a := unpack[map[string]assignment](f.t, out)["assignment"]
+	f.loadTaskResources("workflow-fixture-node", node, a)
+	return a
 }
 
 func TestPostgresConsumerLineageWorkflow(t *testing.T) {
-	f, _, original, _ := ea7Fixtures(t)
+	f := postgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	policy := basicPolicy()
+	policy.ModelRequestBudget = 12
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, "ops")
+	db := f.releaseDB()
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	for _, snapshot := range []CompanyAgentSnapshot{
+		consumerFixtureSnapshot("workflow-parent", "work", 3),
+		consumerFixtureSnapshot("document-summary", "work", 1),
+		consumerFixtureSnapshot("handoff-draft", "work", 1),
+	} {
+		f.addConsumerAgent(snapshot)
+		seedConsumerAgent(t, db, scope, snapshot.AgentID)
+	}
+	owner := seedConsumerKey(t, db, scope, "")
+	original := owner.Token
 	const path = "/workflow-runs"
-	body := ea7StartBody("lineage-workflow", "qa")
+	body := ea7StartBody("lineage-workflow")
+	invalidBody := struct {
+		startWorkflow
+		WorkspaceID string `json:"workspace_id"`
+	}{body, "ops"}
+	checkFault(t, f.want(400, "POST", path, original, "alice", invalidBody), "invalid_request")
 	run := unpack[workflowRun](t, f.want(201, "POST", path, original, "alice", body))
 	runPath := path + "/" + run.ID
-	other := f.key("alpha", RoleProject, "qa", "ops")
+	other := seedConsumerKey(t, db, scope, "")
+	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: scope.WorkspaceID, ProjectID: "ops"}, "")
 	f.want(404, "GET", runPath, other.Token, "alice", nil)
-	f.want(404, "POST", path, other.Token, "alice", body)
+	f.want(404, "GET", runPath, otherProject.Token, "alice", nil)
+	if another := unpack[workflowRun](t, f.want(201, "POST", path, other.Token, "alice", body)); another.ID == run.ID {
+		t.Fatal("workflow replay crossed Key lineages")
+	}
 	f.want(404, "POST", runPath+"/steps/1/dispatch", other.Token, "alice", ea7Dispatch("lineage-step", true))
-	f.want(200, "GET", runPath, "", "", nil)
-	var keyID string
-	for _, key := range unpack[map[string][]ProjectKey](t,
-		f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"] {
-		if key.ID != other.Key.ID && key.Role == RoleProject {
-			keyID = key.ID
-			break
-		}
-	}
-	if keyID == "" {
-		t.Fatal("workflow owner Key missing")
-	}
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + keyID)
-	replacement := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys/"+keyID+"/rotate", testAdmin, "", nil))
+	f.want(401, "GET", runPath, "", "", nil)
+	replacement := seedConsumerKey(t, db, scope, owner.Key.LineageID)
 	f.want(200, "GET", runPath, replacement.Token, "alice", nil)
 	f.want(404, "GET", runPath, replacement.Token, "bob", nil)
-	f.want(200, "POST", path, replacement.Token, "alice", body)
+	if replay := unpack[workflowRun](t, f.want(200, "POST", path, replacement.Token, "alice", body)); replay.ID != run.ID {
+		t.Fatalf("rotated Key returned workflow %s, want %s", replay.ID, run.ID)
+	}
 	step := unpack[workflowRun](t, f.want(202, "POST", runPath+"/steps/1/dispatch", replacement.Token, "alice", ea7Dispatch("lineage-step", true)))
 	f.want(200, "GET", "/tasks/"+step.Steps[0].TaskID, replacement.Token, "alice", nil)
 	f.want(404, "GET", "/tasks/"+step.Steps[0].TaskID, other.Token, "alice", nil)
@@ -164,7 +195,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	secondInstance := f
 	var shutdownSecond func()
 	secondInstance.base, shutdownSecond = startEA7(f)
-	body := ea7StartBody("handoff-start", "qa")
+	body := ea7StartBody("handoff-start")
 	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", body))
 	replay := unpack[workflowRun](t, secondInstance.want(200, "POST", "/workflow-runs", consumer, "alice", body))
 	if replay.ID != run.ID || replay.ParentTaskID != run.ParentTaskID || run.Status != "ready" {
@@ -213,10 +244,10 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	f.want(409, "POST", summaryPath, consumer, "alice", ea7Dispatch("second-summary", true))
 
 	a := ea7Claim(f, 200, node, "summary-claim", taskID)
-	if a.UserID != "alice" || a.WorkspaceID != "qa" || len(a.Tools) != 0 || a.ModelRequests != 1 {
+	if a.UserID != "alice" || a.WorkspaceID != "alpha" || a.ProjectID != "qa" || len(a.Tools) != 0 || a.ModelRequests != 1 {
 		t.Fatalf("summary did not inherit/narrow the parent lease scope: %+v", a)
 	}
-	p := unpack[Project](t, f.want(200, "GET", "/admin/projects/alpha", testAdmin, "", nil))
+	p := unpack[Project](t, f.want(200, "GET", "/admin/workspaces/alpha/projects/qa", testAdmin, "", nil))
 	if p.ModelRequestsReserved != 1 {
 		t.Fatalf("summary bypassed the project reservation: %+v", p)
 	}
@@ -243,7 +274,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "",
-		map[string]any{"scope": Scope{"alpha", "qa"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
+		map[string]any{"scope": Scope{WorkspaceID: "alpha", ProjectID: "qa"}, "task_payload_before": cutoff, "task_replay_before": cutoff})
 	if f.task(consumer, taskID).ResultRef != "fixture:summary" {
 		t.Fatal("E3 retention removed the summary needed for an open run")
 	}
@@ -269,7 +300,7 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 	}
 	b := ea7Claim(f, 200, node, "draft-claim", draftID)
 	input := unpack[map[string]string](t, wireResponse{body: b.Input})
-	if b.UserID != "alice" || b.WorkspaceID != "qa" || b.ModelRequests != 1 ||
+	if b.UserID != "alice" || b.WorkspaceID != "alpha" || b.ProjectID != "qa" || b.ModelRequests != 1 ||
 		input["prior_task_id"] != taskID || input["prior_result_ref"] != "fixture:summary" {
 		t.Fatalf("draft was not bound to the approved summary/identity: %+v", b)
 	}
@@ -314,8 +345,9 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 		}
 	}
 	ea7Admin(f, 403, "GET", admin, "auditor", nil)
-	ea7Admin(f, 404, "GET", admin+"?project_id=alpha&workspace_id=ops", "operator", nil)
-	f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("other-run", "ops"))
+	ea7Admin(f, 404, "GET", admin+"?project_id=qa&workspace_id=beta", "operator", nil)
+	otherConsumer := f.key("beta", "qa").Token
+	f.want(201, "POST", "/workflow-runs", otherConsumer, "alice", ea7StartBody("other-run"))
 	page := unpack[map[string][]workflowRun](t, ea7Admin(f, 200, "GET", "/admin/workflow-runs", "operator", nil))
 	if len(page["runs"]) != 1 || page["runs"][0].ID != run.ID {
 		t.Fatalf("scoped run list exposed another workspace: %+v", page)
@@ -330,20 +362,22 @@ func TestPostgresEA7WorkflowReplayRestartAndReconciliation(t *testing.T) {
 
 func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 	f, _, consumer, node := ea7Fixtures(t)
-	noExpansion := ea7StartBody("widened", "qa")
-	noExpansion.ParentAgentID = "document-summary"
-	noExpansion.ModelRequestLimit = new(int64)
-	*noExpansion.ModelRequestLimit = 1
+	outOfBounds := consumerFixtureSnapshot("other-harness", "work", 1)
+	outOfBounds.Harness = "Independent instructions"
+	f.addConsumerAgent(outOfBounds)
+	seedConsumerAgent(t, f.releaseDB(), Scope{WorkspaceID: "alpha", ProjectID: "qa"}, outOfBounds.AgentID)
+	noExpansion := ea7StartBody("widened")
+	noExpansion.DraftAgentID = outOfBounds.AgentID
 	checkFault(t, f.want(403, "POST", "/workflow-runs", consumer, "alice", noExpansion), "policy_denied")
-	over := ea7StartBody("cap", "qa")
+	over := ea7StartBody("cap")
 	*over.ModelRequestLimit = 1
 	checkFault(t, f.want(409, "POST", "/workflow-runs", consumer, "alice", over), "model_budget_exhausted")
-	self := ea7StartBody("self", "qa")
+	self := ea7StartBody("self")
 	self.ApproverID = "alice"
 	f.want(403, "POST", "/workflow-runs", consumer, "alice", self)
 
 	start := func(key string) workflowRun {
-		return unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody(key, "qa")))
+		return unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody(key)))
 	}
 	dispatch := func(run workflowRun, step string, key string) workflowRun {
 		return unpack[workflowRun](t, f.want(202, "POST", "/workflow-runs/"+run.ID+"/steps/"+step+"/dispatch",
@@ -378,7 +412,7 @@ func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 		t.Fatalf("expiry not preserved: %+v", state)
 	}
 
-	budget := ea7StartBody("no-extra-resumes", "qa")
+	budget := ea7StartBody("no-extra-resumes")
 	*budget.ModelRequestLimit = 2
 	lowered := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", budget))
 	lowered = dispatch(lowered, "1", "summary")
@@ -418,10 +452,13 @@ func TestPostgresEA7WorkflowStopsAndLimits(t *testing.T) {
 }
 
 func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
-	f, _, consumer, node := ea7Fixtures(t)
 	var providerCalls int
 	var providerMu sync.Mutex
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		providerMu.Lock()
 		providerCalls++
 		providerMu.Unlock()
@@ -429,12 +466,9 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1}}`)
 	}))
 	defer provider.Close()
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Fixture model", "model": "fixture", "enabled": true, "endpoint": provider.URL, "credential": "fixture-ea7-key",
-	}))
-	ea5Price(t, f, model, routeGateway, "TWD", "", 1, time.Now().UTC().Add(-time.Hour), "10", "10")
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "100")
-	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("success", "qa")))
+	f, _, consumer, node := setupEA7(t, provider.URL)
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "100")
+	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("success")))
 	path := "/workflow-runs/" + run.ID
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/1/dispatch", consumer, "alice", ea7Dispatch("summary", true)))
 	summary := ea7Claim(f, 200, node, "successful-summary", run.Steps[0].TaskID)
@@ -444,7 +478,7 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 				Request: json.RawMessage(`{"messages":[{"role":"user","content":"synthetic local input"}]}`)})
 	}
 	checkFault(t, call(409, summary, "blocked-summary-cost"), errCostBudget.Code)
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "150")
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "150")
 	call(200, summary, "summary-cost")
 	f.finish(200, "workflow-fixture-node", node, summary, "succeeded", "fixture:document-summary")
 	ea7Admin(f, 200, "POST", "/admin"+path+"/approval", "manager",
@@ -452,7 +486,7 @@ func TestPostgresEA7WorkflowCompletesWithE5(t *testing.T) {
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "alice", ea7Dispatch("draft", false)))
 	draft := ea7Claim(f, 200, node, "successful-draft", run.Steps[1].TaskID)
 	checkFault(t, call(409, draft, "blocked-draft-cost"), errCostBudget.Code)
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "100", "180")
+	ea5Budget(f, "alpha", "qa", "TWD", "month", "hard", "100", "180")
 	call(200, draft, "draft-cost")
 	f.finish(200, "workflow-fixture-node", node, draft, "succeeded", "fixture:handoff-draft")
 	run = ea7Read(f, consumer, path)
@@ -481,7 +515,7 @@ func TestPostgresEA7WorkflowBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _, consumer, node := ea7Fixtures(t)
-	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("browser-run", "qa")))
+	run := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("browser-run")))
 	path := "/workflow-runs/" + run.ID
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/1/dispatch", consumer, "alice", ea7Dispatch("browser-summary", true)))
 	summary := ea7Claim(f, 200, node, "browser-summary-claim", run.Steps[0].TaskID)
@@ -490,7 +524,8 @@ func TestPostgresEA7WorkflowBrowser(t *testing.T) {
 		map[string]int64{"workflow_version": 7, "approval_version": 1})
 	run = unpack[workflowRun](t, f.want(202, "POST", path+"/steps/2/dispatch", consumer, "alice", ea7Dispatch("browser-draft", false)))
 	ea7Claim(f, 200, node, "browser-draft-claim", run.Steps[1].TaskID)
-	outside := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", consumer, "alice", ea7StartBody("browser-other", "ops")))
+	opsConsumer := f.key("alpha", "ops").Token
+	outside := unpack[workflowRun](t, f.want(201, "POST", "/workflow-runs", opsConsumer, "alice", ea7StartBody("browser-other")))
 
 	cfg := ea7AdminConfig()
 	cfg.BasePath = "/corgi"

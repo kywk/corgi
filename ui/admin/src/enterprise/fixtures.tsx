@@ -1,30 +1,58 @@
 import { useMemo, useState } from 'react';
 import { Button, Field } from '@agent-gateway/ui';
-import identity from '../../../../contracts/fixtures/enterprise-e0/identity.json';
+import singleTrackScope from '../../../../contracts/fixtures/single-track/scope.json';
+import workbenchRbac from '../../../../contracts/fixtures/project-workbench/rbac/workbench.json';
 import versions from '../../../../contracts/fixtures/enterprise-e0/versions.json';
 import observations from '../../../../contracts/fixtures/enterprise-e0/events.json';
-import { AdminError } from '../api';
-import type { AdminRole, AdminScope, CompanyAgent, CompanyAgentSettings, GatewayTask, WorkspaceAgentAssignment } from '../api';
-import { EnterpriseConsole } from './console';
-import { auditRoles, canList, hasGrant, managementRoles, platformRoles, sessionKey, taskRoles } from './model';
+import { AdminError, adminResources } from '../api';
+import type { AdminConnection, AdminRequest, AdminScope, AdminSession, CompanyAgent, CompanyAgentSettings, GatewayTask, WorkspaceAgentAssignment } from '../api';
+import { WorkbenchConsole } from '../workbench-console';
+import { anyWorkbenchAction, isSuperadmin, sessionKey, workbenchAction } from '../workbench-auth';
+import type { WorkbenchAssignment, WorkbenchRole, WorkbenchWorkspace } from '../workbench-auth';
 import type {
   AgentLifecycleFixture, AssignmentConfig, AuditSearch, DiagnosticEvent, EnterpriseResources, Governance, ReleaseConfig, ReleaseDraft,
-  ReleaseInboxDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget, ScopedSession,
+  ReleaseInboxDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget,
 } from './model';
 import { inFixtureTaskFilter, overviewObservedAt, overviewTasks, overviewWorkspaces, readOverviewCostFixture, readOverviewFixture } from './overview-fixture';
 
 const actors = {
-  'actor-admin-a': '平台管理者 A',
-  'actor-admin-b': '平台管理者 B',
-  'actor-project-notes': 'Project 管理者',
-  'actor-ops': '值班人員',
-  'actor-audit': '稽核人員',
+  'pw01-owner': 'Superadmin A（pw01-owner）',
+  'actor-admin-b': 'Superadmin B（雙人覆核）',
+  'pw01-admin': 'Workspace Admin（ws-notes）',
+  'pw01-builder': 'Workspace Manager（ws-notes）',
+  'pw01-finance': 'Business Manager（公司營運）',
+  'pw01-provider': 'AI Manager（Provider）',
+  'pw01-reviewer': 'Audit（ws-notes · 可匯出）',
 } as const;
 type FixtureActor = keyof typeof actors;
-const fixtureSessionKey = 'corgi.e0.fixture.actor';
+
+const fixtureSessionKey = 'corgi.single_track.fixture.actor';
 const catalogId = versions.release_flow.target.agent_id;
+const notesScope = { workspace_id: 'qa', project_id: 'notes-project' };
+
+const allWorkspaces: WorkbenchWorkspace[] = [
+  ...singleTrackScope.workspaces.map(ws => ({
+    id: ws.id,
+    project_ids: singleTrackScope.projects.filter(project => project.workspace_id === ws.id).map(project => project.id),
+  })),
+  { id: 'qa', project_ids: [...new Set(['notes-project', ...overviewWorkspaces.filter(w => w.workspace_id === 'qa').map(w => w.project_id)])] },
+  { id: 'ops', project_ids: [...new Set(overviewWorkspaces.filter(w => w.workspace_id === 'ops').map(w => w.project_id))] },
+];
+
+const allProjects = [
+  ...singleTrackScope.projects,
+  ...overviewWorkspaces.map(w => ({
+    workspace_id: w.workspace_id,
+    id: w.project_id,
+    name: w.name === 'QA' ? `${w.project_id}（QA）` : `${w.project_id}（Ops）`,
+    policy_version: 1,
+    status: 'active' as const,
+  })),
+  { workspace_id: 'qa', id: 'notes-project', name: '筆記 Project', policy_version: 4, status: 'active' as const },
+];
+
 const lifecycleFixtures: ReadonlyMap<string, AgentLifecycleFixture> = new Map([[catalogId, {
-  owner: actors['actor-admin-a'],
+  owner: actors['pw01-owner'],
   purpose: '將內部會議筆記整理為決議、待辦與期限。',
   evaluation: {
     baselineRevision: 1,
@@ -49,28 +77,43 @@ const lifecycleFixtures: ReadonlyMap<string, AgentLifecycleFixture> = new Map([[
     estimatedImpact: '比較版預期可減少長篇筆記的待辦遺漏。含聯絡資訊的輸出仍需人工覆核。',
   },
 }]]);
-const scopes = identity.workspaces;
-const scopeOptions = [...scopes, ...overviewWorkspaces];
-const projectNames: Record<string, string> = { 'notes-project': '筆記 Project', 'records-project': '紀錄 Project' };
-const notesScope = { project_id: 'notes-project', workspace_id: 'qa' };
+
 const failureTask: GatewayTask = {
-  task_id: 'task-ea8-failure', project_id: notesScope.project_id, workspace_id: notesScope.workspace_id, user_id: '',
-  agent_id: catalogId, capability: 'summarize', status: 'failed', policy_version: 4, agent_revision: 2, assignment_revision: 1,
-  reason_code: 'execution_failed', created_at: '2026-12-01T09:08:00Z', updated_at: '2026-12-01T09:08:10Z',
+  task_id: 'task-ea8-failure',
+  project_id: notesScope.project_id,
+  workspace_id: notesScope.workspace_id,
+  user_id: '',
+  agent_id: catalogId,
+  agent_revision: 2,
+  assignment_revision: 1,
+  capability: 'summarize',
+  status: 'failed',
+  policy_version: 4,
+  reason_code: 'execution_failed',
+  created_at: '2026-12-01T09:08:00Z',
+  updated_at: '2026-12-01T09:08:10Z',
   attempt: { attempt_id: 'attempt-ea8-failure', node_id: 'node-notes-1', lease_version: 1, expires_at: '2026-12-01T09:08:30Z' },
 };
 
-function fixtureTask(item: (typeof identity.tasks)[number]): GatewayTask {
-  const snapshot = versions.release_flow.tasks.find(task => task.task_id === item.task_id);
-  return {
-    ...item, user_id: '', agent_id: snapshot?.snapshot.agent_id, agent_revision: snapshot?.snapshot.agent_revision,
-    assignment_revision: snapshot?.snapshot.assignment_revision, capability: 'summarize', status: snapshot ? 'succeeded' : 'queued',
-    policy_version: snapshot?.snapshot.policy_version ?? 1, created_at: snapshot?.submitted_at ?? '2026-12-01T09:00:00Z',
-    updated_at: snapshot?.finished_at ?? '2026-12-01T09:00:00Z', reason_code: snapshot ? undefined : 'model_not_ready',
-  };
-}
+const seededTasks: GatewayTask[] = [
+  failureTask,
+  ...singleTrackScope.tasks.map(item => ({ ...item, status: item.status as GatewayTask['status'] })),
+  ...versions.release_flow.tasks.map(item => ({
+    task_id: item.task_id,
+    project_id: item.scope.project_id,
+    workspace_id: item.scope.workspace_id,
+    user_id: '',
+    agent_id: item.snapshot.agent_id,
+    agent_revision: item.snapshot.agent_revision,
+    assignment_revision: item.snapshot.assignment_revision,
+    capability: 'summarize',
+    status: 'succeeded' as const,
+    policy_version: item.snapshot.policy_version,
+    created_at: item.submitted_at,
+    updated_at: item.finished_at,
+  })),
+];
 
-const tasks = [failureTask, ...identity.tasks.map(fixtureTask)];
 const initialEvents: DiagnosticEvent[] = [
   ...observations.events,
   {
@@ -95,16 +138,15 @@ async function turn(signal: AbortSignal) {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', cancel);
       resolve();
-    }, 90);
+    }, 30);
     signal.addEventListener('abort', cancel, { once: true });
   });
   signal.throwIfAborted();
-  if (!navigator.onLine) throw new TypeError('offline');
 }
 
 function matchesScope(resource: AdminScope, filter: AdminScope) {
-  return (!filter.project_id || resource.project_id === filter.project_id) &&
-    (!filter.workspace_id || resource.workspace_id === filter.workspace_id);
+  return (!filter.workspace_id || resource.workspace_id === filter.workspace_id) &&
+    (!filter.project_id || resource.project_id === filter.project_id);
 }
 
 function matches(query: string, values: (string | undefined)[]) {
@@ -119,13 +161,13 @@ function page<T>(items: T[], cursor: string | undefined, limit: number) {
 
 function initialAgentSettings(settings: (typeof versions.release_flow.revisions)[number]['settings']): CompanyAgentSettings {
   return {
-    name: '筆記摘要', enabled: true, capability: 'summarize', model_id: settings.model_id,
+    name: '筆記摘要', enabled: true, capability: 'summarize', provider_id: 'atlas', model_id: settings.model_id,
     model_route: settings.model_route as CompanyAgentSettings['model_route'], model_requests: '2', tools: settings.tools,
     harness: '', skills: ['notes.format'], pricing: { kind: 'fixed', amount_minor: String(settings.pricing.amount_minor), currency: settings.pricing.currency },
   };
 }
 
-const scopeKey = (target: ReleaseTarget) => JSON.stringify([target.project_id, target.workspace_id, target.agent_id]);
+const targetKey = (target: ReleaseTarget) => JSON.stringify([target.workspace_id, target.project_id, target.agent_id]);
 type RecordState = { target: ReleaseTarget; revisions: ReleaseRevision[]; drafts: ReleaseDraft[]; preflights: Map<string, ReleasePreflight> };
 
 function fixtureStore() {
@@ -134,7 +176,7 @@ function fixtureStore() {
   let nextDraft = 0;
 
   function record(target: ReleaseTarget): RecordState {
-    const key = scopeKey(target);
+    const key = targetKey(target);
     const existing = records.get(key);
     if (existing) return existing;
     const created = { target, revisions: [], drafts: [], preflights: new Map() };
@@ -151,6 +193,7 @@ function fixtureStore() {
       customization: { domain_instructions: '', skills: null },
     },
   }];
+
   function previewDraft(target: ReleaseTarget, draft_id: string, settings: ReleaseConfig, changes: ReleasePreflight['changes']) {
     const updated_at = '2026-12-01T09:10:00.000Z';
     const preflight = {
@@ -161,7 +204,7 @@ function fixtureStore() {
     const state = record(target);
     state.drafts.push({
       draft_id, draft_version: 1, base_revision: 0, updated_at, preflight, settings,
-      author_id: 'actor-admin-a', change_reason_code: 'fixture_inbox_review', state: 'draft',
+      author_id: 'pw01-owner', change_reason_code: 'fixture_inbox_review', state: 'draft',
     });
     state.preflights.set(draft_id, preflight);
   }
@@ -169,25 +212,32 @@ function fixtureStore() {
   previewDraft({ agent_id: 'notes-triage-preview' }, 'draft-inbox-catalog', previewSettings, [
     { field: 'pricing.amount_minor', before: null, after: previewSettings.pricing.amount_minor },
   ]);
-  previewDraft({ project_id: 'notes-project', workspace_id: 'demo', agent_id: catalogId }, 'draft-inbox-assignment',
+  previewDraft({ workspace_id: 'ws-notes', project_id: 'pr-notes', agent_id: catalogId }, 'draft-inbox-assignment',
     { allow_project_customization: true, customization: { domain_instructions: '', skills: null } },
     [{ field: 'allow_project_customization', before: null, after: true }]);
 
-  return (session: ScopedSession): EnterpriseResources => {
+  return (session: AdminSession): EnterpriseResources => {
     const actor = session.actor!.id;
-    function readAllowed(roles: readonly AdminRole[], scope: AdminScope, list = false) {
-      if (!session.grants.some(grant => roles.includes(grant.role))) fail(403, 'forbidden');
-      if (!(list ? canList : hasGrant)(session.grants, roles, scope)) fail(404, 'not_found');
+    const hasWorkspaceAccess = (scope: AdminScope) => isSuperadmin(session) ||
+      session.workspaces.some(ws => (!scope.workspace_id || ws.id === scope.workspace_id) &&
+        (!scope.project_id || ws.project_ids.includes(scope.project_id)));
+
+    function checkAction(action: string, scope: AdminScope, list = false) {
+      if (isSuperadmin(session)) return;
+      if (!anyWorkbenchAction(session, action)) fail(403, 'forbidden');
+      const allowed = list && !scope.workspace_id
+        ? anyWorkbenchAction(session, action)
+        : workbenchAction(session, action, scope);
+      if (!allowed) fail(404, 'not_found');
     }
-    function roleScope(roles: readonly AdminRole[], scope: AdminScope) {
-      return hasGrant(session.grants, roles, scope);
-    }
+
     function statisticsAccess(scope: AdminScope) {
-      if (scope.workspace_id && !scope.project_id) fail(400, 'invalid_request');
-      readAllowed(managementRoles, scope, true);
-      if (scope.project_id && !scopeOptions.some(option => matchesScope(option, scope))) fail(404, 'not_found');
+      if (scope.project_id && !scope.workspace_id) fail(400, 'invalid_request');
+      checkAction('statistics.read', scope, true);
+      if (scope.workspace_id && !hasWorkspaceAccess(scope)) fail(404, 'not_found');
     }
-    const allowsStatistics = (target: AdminScope) => roleScope(managementRoles, target);
+
+    const allowsStatistics = (target: AdminScope) => isSuperadmin(session) || workbenchAction(session, 'statistics.read', target);
 
     function lookup(target: ReleaseTarget, id: string) {
       return record(target).drafts.find(draft => draft.draft_id === id) ?? fail(404, 'not_found');
@@ -201,8 +251,8 @@ function fixtureStore() {
     }
 
     function canWrite(target: ReleaseTarget, settings?: ReleaseConfig | null) {
-      if (roleScope(platformRoles, target)) return;
-      readAllowed(target.project_id ? managementRoles : platformRoles, target);
+      if (isSuperadmin(session) || workbenchAction(session, 'agent.write', target)) return;
+      checkAction(target.project_id ? 'release.publish' : 'agent.write', target);
       const current = record(target).revisions[0]?.settings;
       if (!current || !('customization' in current) || !current.allow_project_customization || settings === null ||
         (settings && (!('customization' in settings) || !settings.allow_project_customization))) fail(403, 'forbidden');
@@ -236,7 +286,7 @@ function fixtureStore() {
     const governance: Governance = {
       versions: async (target, signal, options) => {
         await turn(signal);
-        readAllowed(target.project_id ? managementRoles : platformRoles, target);
+        checkAction(target.project_id ? 'release.publish' : 'agent.write', target);
         const revisions = record(target).revisions.filter(revision => !options?.before || revision.revision < options.before);
         const limit = options?.limit ?? 50;
         return {
@@ -246,21 +296,21 @@ function fixtureStore() {
       },
       version: async (target, revision, linked, signal) => {
         await turn(signal);
-        readAllowed(auditRoles, target);
+        checkAction('audit.read', target);
         const source = linked ? { agent_id: target.agent_id } : target;
         return record(source).revisions.find(item => item.revision === revision) ?? fail(404, 'not_found');
       },
       drafts: async (target, signal, options) => {
         await turn(signal);
-        readAllowed(target.project_id ? managementRoles : platformRoles, target);
+        checkAction(target.project_id ? 'release.publish' : 'agent.write', target);
         const drafts = record(target).drafts;
         const start = options?.before ? drafts.findIndex(draft => draft.draft_id === options.before) + 1 : 0;
-        const page = drafts.slice(start, start + 50);
-        return { drafts: page, next_before_draft_id: drafts.length > start + 50 ? page.at(-1)?.draft_id : undefined };
+        const pageSlice = drafts.slice(start, start + 50);
+        return { drafts: pageSlice, next_before_draft_id: drafts.length > start + 50 ? pageSlice.at(-1)?.draft_id : undefined };
       },
       draft: async (target, id, signal) => {
         await turn(signal);
-        readAllowed(target.project_id ? managementRoles : platformRoles, target);
+        checkAction(target.project_id ? 'release.publish' : 'agent.write', target);
         return lookup(target, id);
       },
       save: async (target, editor, expected, signal) => {
@@ -292,8 +342,7 @@ function fixtureStore() {
           .map(({ target }) => ({ project_id: target.project_id, workspace_id: target.workspace_id }));
         const result = {
           draft_id: draft.draft_id, draft_version: draft.draft_version, base_revision: draft.base_revision,
-          at: new Date().toISOString(),
-          affected_workspaces: affected, changes,
+          at: new Date().toISOString(), affected_workspaces: affected, changes,
           approval_required: !target.project_id && changes.some(change =>
             ['model_route', 'tools', 'pricing.kind', 'pricing.amount_minor', 'pricing.currency'].includes(change.field)),
         };
@@ -304,7 +353,7 @@ function fixtureStore() {
       },
       review: async (target, expected, decision, signal) => {
         await turn(signal);
-        readAllowed(platformRoles, target);
+        checkAction('release.publish', target);
         const draft = versioned(target, expected);
         if (draft.author_id === actor) fail(403, 'forbidden');
         const state = record(target);
@@ -369,22 +418,21 @@ function fixtureStore() {
     const task = async (id: string, signal: AbortSignal, filter: AdminScope) => {
       await turn(signal);
       const matchesTask = (candidate: GatewayTask) => candidate.task_id === id && matchesScope(candidate, filter);
-      const selected = tasks.find(matchesTask) ?? overviewTasks.find(matchesTask) ?? fail(404, 'not_found');
-      readAllowed(taskRoles, selected);
+      const selected = seededTasks.find(matchesTask) ?? overviewTasks.find(matchesTask) ?? fail(404, 'not_found');
+      checkAction('settings.read', selected);
       return selected;
     };
+
     return {
-      projects: async signal => {
+      workspaces: async signal => {
         await turn(signal);
-        return [...new Set(scopeOptions.map(scope => scope.project_id))]
-          .filter(project_id => canList(session.grants, Object.values(actorsRole), { project_id }))
-          .map(id => ({ id, name: projectNames[id] ?? id }));
+        return session.workspaces.map(ws => ({ id: ws.id, name: ws.id }));
       },
-      workspaces: async (project, signal) => {
+      projects: async (workspace, signal) => {
         await turn(signal);
-        readAllowed(Object.values(actorsRole), { project_id: project }, true);
-        return scopeOptions.filter(scope => scope.project_id === project && roleScope(Object.values(actorsRole), scope))
-          .map(scope => ({ id: scope.workspace_id, name: scope.name }));
+        return allProjects
+          .filter(project => project.workspace_id === workspace && hasWorkspaceAccess({ workspace_id: workspace, project_id: project.id }))
+          .map(project => ({ id: project.id, workspace_id: project.workspace_id, name: project.name ?? project.id }));
       },
       overview: async (query, signal) => {
         await turn(signal);
@@ -393,24 +441,21 @@ function fixtureStore() {
       },
       releaseInbox: async ({ cursor, view, ...scope }, signal) => {
         await turn(signal);
-        statisticsAccess(scope);
+        checkAction('release.publish', scope, true);
         const pending: ReleaseInboxDraft[] = [];
         let assignmentCount = 0;
         for (const { target, revisions, drafts } of [...records.values()]) {
-          if (!matchesScope(target, scope) || !roleScope(managementRoles, target)) continue;
+          if (!matchesScope(target, scope) || !workbenchAction(session, 'release.publish', target)) continue;
           const active = revisions[0]?.settings;
           const assignment = active && 'customization' in active ? active : undefined;
-          const catalog = records.get(scopeKey({ agent_id: target.agent_id }));
+          const catalog = records.get(targetKey({ agent_id: target.agent_id }));
           const agent = catalog && catalogAgent(catalog);
           if (target.project_id && !agent) continue;
           if (assignment) assignmentCount++;
           for (const draft of drafts) {
             const proof = draft.preflight;
-            const delegated = assignment?.allow_project_customization && draft.settings &&
-              'customization' in draft.settings && draft.settings.allow_project_customization;
-            if (!roleScope(platformRoles, target) && !delegated) continue;
             if (draft.state !== 'draft' || draft.base_revision !== (revisions[0]?.revision ?? 0) ||
-                !proof?.approval_required || proof.blocked || proof.draft_version !== draft.draft_version || !draft.updated_at) continue;
+              !proof?.approval_required || proof.blocked || proof.draft_version !== draft.draft_version || !draft.updated_at) continue;
             const { draft_id, draft_version, change_reason_code, updated_at } = draft;
             pending.push({ target, agent_name: agent?.name, draft_id, draft_version, change_reason_code, updated_at });
           }
@@ -431,20 +476,23 @@ function fixtureStore() {
       },
       costs: async (query, signal) => {
         await turn(signal);
-        statisticsAccess(query);
-        return readOverviewCostFixture(query, allowsStatistics);
+        if (query.project_id && !query.workspace_id) fail(400, 'invalid_request');
+        checkAction('cost.read', query, true);
+        return readOverviewCostFixture(query, target => isSuperadmin(session) || workbenchAction(session, 'cost.read', target));
       },
       tasks: async (query, signal) => {
         await turn(signal);
-        const filter = { project_id: query.project || undefined, workspace_id: query.workspace };
+        const filter: AdminScope = { workspace_id: query.workspace || undefined, project_id: query.project || undefined };
         const statistics = query.view === 'statistics';
         if (statistics) statisticsAccess(filter);
-        else readAllowed(taskRoles, filter, true);
-        const records = statistics ? overviewTasks : tasks;
-        const selected = records.filter(task => roleScope(statistics ? managementRoles : taskRoles, task) && matchesScope(task, filter) &&
-          inFixtureTaskFilter(task, query) &&
-          (!query.status || task.status === query.status) && (!query.reason || task.reason_code === query.reason) &&
-          matches(query.query, [task.task_id, task.agent_id, task.capability, task.workspace_id, task.reason_code]));
+        else checkAction('settings.read', filter, true);
+        const source = statistics ? overviewTasks : seededTasks;
+        const selected = source.filter(item =>
+          workbenchAction(session, statistics ? 'statistics.read' : 'settings.read', item) &&
+          matchesScope(item, filter) &&
+          inFixtureTaskFilter(item, query) &&
+          (!query.status || item.status === query.status) && (!query.reason || item.reason_code === query.reason) &&
+          matches(query.query, [item.task_id, item.agent_id, item.capability, item.workspace_id, item.reason_code]));
         if (statistics) selected.sort((a, b) => b.created_at.localeCompare(a.created_at) || a.task_id.localeCompare(b.task_id));
         const result = page(selected, query.cursor, query.limit);
         return { tasks: result.items, next_cursor: result.next_cursor };
@@ -456,7 +504,7 @@ function fixtureStore() {
         const result = page(details, cursor, 50);
         const source = versions.release_flow.tasks.find(candidate => candidate.task_id === id);
         const claim = details.find(event => event.action === 'attempt.claim');
-        const statistics = overviewTasks.some(task => task.task_id === id);
+        const statistics = overviewTasks.some(item => item.task_id === id);
         const attempt = summary.attempt ?? (claim?.attempt_id && claim.node_id ? {
           attempt_id: claim.attempt_id, node_id: claim.node_id, lease_version: claim.lease_version ?? 1, expires_at: '',
         } : undefined);
@@ -469,15 +517,16 @@ function fixtureStore() {
             duration_ms: statistics ? Date.parse(overviewObservedAt) - Date.parse(summary.updated_at) : 46000,
             readiness: { reason_code: summary.reason_code },
           } : undefined,
-          attempts: attempt ? [{ ...attempt, claimed_at: claim?.at, model_version: claim?.model_version,
+          attempts: attempt ? [{
+            ...attempt, claimed_at: claim?.at, model_version: claim?.model_version,
             model_receipts: [{ request_id: 'model-1', status: 'unknown' }],
           }] : [],
         };
       },
       audit: async (query: AuditSearch, signal) => {
         await turn(signal);
-        readAllowed(auditRoles, query, true);
-        const filtered = events.filter(event => roleScope(auditRoles, event.scope) && matchesScope(event.scope, query) &&
+        checkAction('audit.read', query, true);
+        const filtered = events.filter(event => workbenchAction(session, 'audit.read', event.scope) && matchesScope(event.scope, query) &&
           (!query.action || event.action === query.action) && (!query.outcome || event.outcome === query.outcome) &&
           (!query.reason || event.reason_code === query.reason) && (!query.task || event.task_id === query.task) &&
           (!query.attempt || event.attempt_id === query.attempt) && (!query.from || event.at >= query.from) &&
@@ -489,20 +538,25 @@ function fixtureStore() {
       },
       companyAgents: async signal => {
         await turn(signal);
-        readAllowed(platformRoles, {});
+        checkAction('agent.write', {});
         return [...records.values()].filter(state => !state.target.project_id).flatMap(state => catalogAgent(state) ?? []);
       },
-      workspaceAgents: async (project_id, workspace_id, signal) => {
+      workspaceAgents: async (workspace_id, project_id, signal) => {
         await turn(signal);
-        readAllowed(managementRoles, { project_id, workspace_id });
+        checkAction('settings.read', { workspace_id, project_id });
         return [...records.values()].flatMap((state): WorkspaceAgentAssignment[] => {
-          if (state.target.project_id !== project_id || state.target.workspace_id !== workspace_id) return [];
+          if (state.target.workspace_id !== workspace_id || state.target.project_id !== project_id) return [];
           const active = state.revisions[0];
           if (!active?.settings || !('customization' in active.settings)) return [];
           const settings: AssignmentConfig = active.settings;
           const agent = catalogAgent(record({ agent_id: state.target.agent_id }));
-          return agent ? [{ project_id, workspace_id, agent_id: agent.id, agent, revision: active.revision, ...settings }] : [];
+          return agent ? [{ project_id, workspace_id, agent_id: agent.id, provider_id: agent.provider_id, model_id: agent.model_id, agent, revision: active.revision, ...settings }] : [];
         });
+      },
+      releaseEnabled: async (scope, signal) => {
+        await turn(signal);
+        if (scope?.workspace_id && !hasWorkspaceAccess(scope)) fail(404, 'not_found');
+        return true;
       },
       governance,
       lifecycleFixtures,
@@ -510,41 +564,93 @@ function fixtureStore() {
   };
 }
 
-const actorsRole = {
-  'actor-admin-a': 'platform_admin', 'actor-admin-b': 'platform_admin', 'actor-project-notes': 'project_admin',
-  'actor-ops': 'operator', 'actor-audit': 'auditor',
-} as const;
+function buildAssignments(actor: FixtureActor, revoked: boolean): WorkbenchAssignment[] {
+  if (actor === 'actor-admin-b') {
+    const actions = workbenchRbac.role_actions.superadmin;
+    return [{ id: 'platform-b', role: 'superadmin', scope: {}, revision: 1, actions }];
+  }
+  const groups = (workbenchRbac.groups_by_actor as Record<string, string[] | undefined>)[actor] ?? [];
+  return workbenchRbac.assignments
+    .filter(item => item.actor_id === actor || (item.group_id ? groups.includes(item.group_id) : false))
+    .filter(item => !(revoked && item.scope.workspace_id === 'ws-notes'))
+    .map(item => {
+      const role = item.role as WorkbenchRole;
+      const base = (workbenchRbac.role_actions as Record<string, string[]>)[role] ?? [];
+      const extra = item.permissions ?? [];
+      return {
+        id: item.id,
+        role,
+        scope: item.scope,
+        permissions: item.permissions as WorkbenchAssignment['permissions'],
+        revision: 1,
+        actions: [...new Set([...base, ...extra])],
+      };
+    });
+}
 
 function initialActor(): FixtureActor {
   const saved = sessionStorage.getItem(fixtureSessionKey);
-  return saved && Object.hasOwn(actors, saved) ? saved as FixtureActor : 'actor-admin-a';
+  return saved && Object.hasOwn(actors, saved) ? saved as FixtureActor : 'pw01-owner';
 }
 
 export default function Fixtures() {
-  const [actor, setActor] = useState(initialActor);
+  const [actor, setActor] = useState<FixtureActor>(initialActor);
   const [readResources] = useState(fixtureStore);
   const [revoked, setRevoked] = useState(false);
-  const session = useMemo<ScopedSession>(() => {
-    const entry = identity.actors[actor];
-    const role = actorsRole[actor];
+
+  const session = useMemo<AdminSession>(() => {
+    const assignments = buildAssignments(actor, revoked);
+    const hasGlobal = assignments.some(item => !item.scope.workspace_id);
+    const workspaces = hasGlobal
+      ? allWorkspaces
+      : allWorkspaces.filter(ws => assignments.some(item => item.scope.workspace_id === ws.id));
     return {
-      role, actor: { id: actor, kind: entry.kind, role },
-      grants: revoked ? [{ role: 'operator', scope: { project_id: 'notes-project', workspace_id: 'demo' } }]
-        : entry.scopes.map(scope => ({ role, scope })),
+      actor: { id: actor, kind: 'human', role: assignments[0]?.role ?? 'audit' },
+      assignments,
+      workspaces,
     };
   }, [actor, revoked]);
+
+  const connection = useMemo<AdminConnection>(() => {
+    const request: AdminRequest = async <T,>(path: string): Promise<T> => {
+      const url = new URL(path, 'http://fixture.local');
+      if (url.pathname === '/workspaces') {
+        return { workspaces: session.workspaces.map(ws => ({ id: ws.id, name: ws.id, status: 'active', created_at: '2026-12-08T00:00:00Z' })) } as T;
+      }
+      const match = url.pathname.match(/^\/workspaces\/([^/]+)\/projects$/);
+      if (match) {
+        const ws = decodeURIComponent(match[1]);
+        return { projects: allProjects.filter(project => project.workspace_id === ws) } as T;
+      }
+      if (url.pathname === '/role-assignments') {
+        return { assignments: session.assignments } as T;
+      }
+      throw new AdminError(404, 'not_found');
+    };
+    return {
+      ...adminResources(request),
+      request,
+      clearSession: () => {},
+      session: async () => session,
+      login: async () => session,
+      logout: async () => {},
+    };
+  }, [session]);
+
   const resources = useMemo(() => readResources(session), [readResources, session]);
+
   function switchActor(next: FixtureActor) {
     sessionStorage.setItem(fixtureSessionKey, next);
     setActor(next);
     setRevoked(false);
   }
-  return <EnterpriseConsole key={sessionKey(session)} session={session} resources={resources} mode="本機 E0 預覽"
-    onLogout={async () => { window.location.hash = '#scope'; switchActor('actor-admin-a'); }}
+
+  return <WorkbenchConsole key={sessionKey(session)} connection={connection} session={session} resources={resources} mode="本機 Single-Track 預覽"
+    onLogout={async () => { window.location.hash = '#scope'; switchActor('pw01-owner'); }}
     fixtureControls={<div className="enterprise-fixture">
       <Field label="合成身分">{control => <select {...control} name="fixture_actor" value={actor} onChange={event => switchActor(event.target.value as FixtureActor)}>
         {Object.entries(actors).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
       </select>}</Field>
-      {actor === 'actor-ops' ? <Button compact onClick={() => setRevoked(!revoked)}>{revoked ? '恢復 QA 授權' : '撤回 QA 授權'}</Button> : null}
+      {actor === 'pw01-admin' ? <Button compact onClick={() => setRevoked(!revoked)}>{revoked ? '恢復 ws-notes 授權' : '撤回 ws-notes 授權'}</Button> : null}
     </div>} />;
 }

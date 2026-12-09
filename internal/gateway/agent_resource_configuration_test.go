@@ -16,28 +16,22 @@ func testResourceCatalog() *agentresources.Catalog {
 	}
 }
 
-func testResourceCompanyAgent() CompanyAgent {
-	return CompanyAgent{ID: "resource-agent", companyAgentConfig: companyAgentConfig{
-		Name: "Resource Agent", Enabled: true, Capability: "work", ModelRoute: routeNone, Pricing: AgentPricing{Kind: "free"},
-	}}
-}
-
 func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
-	target := ReleaseTarget{Scope: Scope{"alpha", "qa"}, AgentID: "resource-agent"}
+	target := ReleaseTarget{Scope: Scope{WorkspaceID: "alpha", ProjectID: "qa"}, AgentID: "resource-agent"}
 	const delegated = `{"allow_project_customization":true,
 		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":true,"use_project_skills":false,"write_manual_skills":false},
-		"customization":{"domain_instructions":"legacy","skills":[],"agent_resources":{
+		"customization":{"domain_instructions":"project context","skills":[],"agent_resources":{
 			"harness_refs":[],"manual_harness":"保留換行\n","platform_skill_refs":[],"project_skill_refs":[],"manual_skills":[]}}}`
 	active, err := decodeReleaseSettings(target, json.RawMessage(delegated))
 	if err != nil || active.assignment == nil || active.assignment.Customization.Resources == nil ||
 		active.assignment.Customization.Resources.PlatformSkillRefs == nil {
 		t.Fatalf("decoding explicit empty platform selection: %+v, %v", active.assignment, err)
 	}
-	legacy, err := decodeReleaseCandidate(target, json.RawMessage(`{"allow_project_customization":true}`), active)
-	if err != nil || legacy.assignment == nil || legacy.assignment.Customization.Resources == nil ||
-		legacy.assignment.Customization.Resources.PlatformSkillRefs == nil ||
-		legacy.assignment.ResourceDelegation == nil || !legacy.assignment.ResourceDelegation.SelectApprovedSkills {
-		t.Fatalf("legacy draft lost resource settings: %+v, %v", legacy.assignment, err)
+	partial, err := decodeReleaseCandidate(target, json.RawMessage(`{"allow_project_customization":true}`), active)
+	if err != nil || partial.assignment == nil || partial.assignment.Customization.Resources == nil ||
+		partial.assignment.Customization.Resources.PlatformSkillRefs == nil ||
+		partial.assignment.ResourceDelegation == nil || !partial.assignment.ResourceDelegation.SelectApprovedSkills {
+		t.Fatalf("partial draft lost resource settings: %+v, %v", partial.assignment, err)
 	}
 	revoked, err := decodeReleaseCandidate(target, json.RawMessage(`{"allow_project_customization":true,
 		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":false,"use_project_skills":false,"write_manual_skills":false}}`), active)
@@ -66,14 +60,15 @@ func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 	}
 }
 
-func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
+func TestPostgresAgentResourcePersistence(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
-	a := testResourceCompanyAgent()
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	projectAdmin := f.workspaceAdmin("alpha")
+	seedReleaseFixtureModel(t, f.releaseDB(), "alpha")
+	a := releaseFixtureAgent("resource-agent")
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
-	assignmentPath := "/admin/projects/alpha/workspaces/qa/agents/" + a.ID
+	assignmentPath := "/admin/workspaces/alpha/projects/qa/agents/" + a.ID
 	a.Resources = testResourceCatalog()
 	a.Resources.ManualSkills = []agentresources.ManualSkill{{ID: "manual", Name: "Manual", TextBody: "保留換行\n", RequiredTools: []string{}}}
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
@@ -82,7 +77,7 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 	version := unpack[ReleaseRevision](t, f.want(200, "GET", catalogPath+"/revisions/2", testAdmin, "", nil))
 	settings := unpack[companyAgentConfig](t, wireResponse{body: version.Settings})
 	if settings.Resources == nil || len(settings.Resources.ManualSkills) != 1 || settings.Resources.ManualSkills[0].TextBody != "保留換行\n" {
-		t.Fatalf("legacy catalog release lost its manually configured skill: %s", version.Settings)
+		t.Fatalf("catalog release lost its manually configured skill: %s", version.Settings)
 	}
 
 	delegation := agentresources.Delegation{HarnessSupplement: true, SelectApprovedSkills: true}
@@ -94,11 +89,11 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 		ProjectSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
 	}
 	f.want(200, "PATCH", assignmentPath, projectAdmin, "", map[string]any{"agent_resources": custom})
-	f.want(200, "PATCH", assignmentPath, projectAdmin, "", map[string]any{"domain_instructions": "Legacy", "skills": []string{}})
+	f.want(200, "PATCH", assignmentPath, projectAdmin, "", map[string]any{"domain_instructions": "Project context", "skills": []string{}})
 	got := unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true}))
 	if got.ResourceDelegation == nil || *got.ResourceDelegation != delegation || got.Customization.Resources == nil ||
 		got.Customization.Resources.PlatformSkillRefs == nil || got.Customization.Resources.ManualHarness != custom.ManualHarness {
-		t.Fatalf("legacy assignment write lost configured values: %+v", got)
+		t.Fatalf("assignment write lost configured values: %+v", got)
 	}
 	checkFault(t, f.want(409, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": false}), "version_conflict")
 	delegation.SelectApprovedSkills = false
@@ -112,7 +107,7 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 	projection := unpack[releaseAssignmentSettings](t, wireResponse{body: version.Settings})
 	if projection.ResourceDelegation == nil || *projection.ResourceDelegation != delegation || projection.Customization.Resources == nil ||
 		projection.Customization.Resources.PlatformSkillRefs != nil {
-		t.Fatalf("legacy assignment release lost revocation: %s", version.Settings)
+		t.Fatalf("assignment release lost revocation: %s", version.Settings)
 	}
 	got = unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
 		"allow_project_customization": false, "agent_resource_delegation": agentresources.Delegation{},
@@ -125,15 +120,17 @@ func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 
 func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 	const author, reviewer, projectAdmin = "config-author", "config-reviewer", "config-project-admin"
-	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		author: {{Role: RolePlatformAdmin}}, reviewer: {{Role: RolePlatformAdmin}},
-		projectAdmin: {{Role: RoleProjectAdmin, Scope: Scope{"alpha", "qa"}}},
+	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		author: {{Role: workbenchSuperadmin}}, reviewer: {{Role: workbenchSuperadmin}},
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+		projectAdmin: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	a := testResourceCompanyAgent()
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	seedReleaseFixtureModel(t, f.releaseDB(), "alpha")
+	a := releaseFixtureAgent("resource-agent")
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
-	assignmentPath := "/admin/projects/alpha/workspaces/qa/agents/" + a.ID
+	assignmentPath := "/admin/workspaces/alpha/projects/qa/agents/" + a.ID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true})
 
@@ -151,6 +148,11 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 	ref := unpack[agentresources.Ref](t, f.releaseWant(200, "POST", resourcePath+"/publish", author, map[string]any{
 		"expected_draft_version": 1, "idempotency_key": "publish-skill",
 	}))
+	policyPath := resourcePath + "/policy"
+	rule := agentResourcePolicyTestOverride("qa", agentresources.PlatformPolicyOptional, 1)
+	rule.WorkspaceID = "alpha"
+	agentResourcePolicyTestPublish(f, policyPath, f.releaseWant(200, "PUT", policyPath+"/draft", policyTestAuthor,
+		agentResourcePolicyTestDraft(0, 0, rule)), "grant-config-skill")
 	f.releaseWant(200, "PUT", "/admin/release-governance", author, map[string]any{"enabled": true})
 	base := a.companyAgentConfig
 	a.Resources = testResourceCatalog()

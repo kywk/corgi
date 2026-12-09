@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -37,13 +38,15 @@ func (v evaluationVersion) valid() bool {
 }
 
 type evaluationRequest struct {
-	SuiteRevision int64             `json:"suite_revision"`
-	Baseline      evaluationVersion `json:"baseline"`
-	Candidate     evaluationVersion `json:"candidate"`
+	SuiteRevision   int64             `json:"suite_revision"`
+	Baseline        evaluationVersion `json:"baseline"`
+	Candidate       evaluationVersion `json:"candidate"`
+	WorkbenchTarget WorkbenchTarget   `json:"workbench_target"`
 }
 
 type evaluationBinding struct {
 	evaluationVersion
+	ProviderID   string   `json:"provider_id"`
 	ModelID      string   `json:"model_id"`
 	ModelVersion int64    `json:"model_version"`
 	PriceVersion int64    `json:"price_version"`
@@ -60,7 +63,7 @@ type evaluationMoney struct {
 
 type evaluationDefinition struct {
 	Target          ReleaseTarget     `json:"target"`
-	WorkbenchTarget *WorkbenchTarget  `json:"workbench_target,omitempty"`
+	WorkbenchTarget WorkbenchTarget   `json:"workbench_target"`
 	SuiteID         string            `json:"suite_id"`
 	SuiteRevision   int64             `json:"suite_revision"`
 	CaseCount       int               `json:"case_count"`
@@ -75,6 +78,7 @@ type evaluationExecution struct {
 	Cases              []evaluationCase
 	Agents             [2]CompanyAgent
 	Prices             [2]modelPrice
+	ProviderVersions   [2]int64
 	ResourceManifests  [2]*agentresources.Manifest        `json:",omitempty"`
 	ResourcePolicies   *[2]*agentresources.PolicySnapshot `json:",omitempty"`
 	WorkbenchPins      []agentresources.Ref               `json:",omitempty"`
@@ -89,53 +93,18 @@ type evaluationPlan struct {
 func (p evaluationPlan) fingerprint() []byte { return jsonHash(p) }
 
 type evaluationTicket struct {
-	Target          ReleaseTarget
-	Actor           string
-	ExpiresAt       time.Time
-	Request         evaluationRequest
-	Fingerprint     []byte
-	WorkbenchTarget *WorkbenchTarget `json:",omitempty"`
+	Target      ReleaseTarget
+	Actor       string
+	ExpiresAt   time.Time
+	Request     evaluationRequest
+	Fingerprint []byte
 }
 
 func evaluationSuiteKey(id string, revision int64) string {
 	return id + "/" + strconv.FormatInt(revision, 10)
 }
 
-func (op *operation) evaluationAgent(agentID string, v evaluationVersion) (*CompanyAgent, error) {
-	target := ReleaseTarget{AgentID: agentID}
-	var settings json.RawMessage
-	if v.Revision > 0 {
-		var raw []byte
-		err := op.row(`SELECT settings FROM gateway_release_revisions WHERE project_id='' AND workspace_id=''
-			AND agent_id=$1 AND revision=$2`, agentID, v.Revision).Scan(&raw)
-		if err != nil {
-			return nil, missing(err)
-		}
-		settings = raw
-	} else {
-		d, err := scanReleaseDraft(op.row("SELECT "+releaseDraftFields+releaseDraftData+" AND d.id=$4",
-			"", "", agentID, v.DraftID))
-		if err != nil {
-			return nil, err
-		}
-		if d.DraftVersion != v.DraftVersion || d.PublishedRevision != 0 {
-			return nil, errReleaseDraftVersion
-		}
-		settings = d.Settings
-	}
-	out, err := decodeReleaseSettings(target, settings)
-	if err != nil {
-		return nil, err
-	}
-	if out.agent == nil || !out.agent.Enabled || out.agent.ModelRoute != routeGateway ||
-		out.agent.ModelRequests < 1 || out.agent.ModelRequests > evaluationMaxRounds {
-		return nil, errEvaluationRoute
-	}
-	out.agent.Revision = v.Revision
-	return out.agent, nil
-}
-
-func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequest, workbenchTarget *WorkbenchTarget) (evaluationPlan, error) {
+func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequest) (evaluationPlan, error) {
 	var plan evaluationPlan
 	if request.SuiteRevision < 1 || !request.Baseline.valid() || !request.Candidate.valid() ||
 		request.Baseline == request.Candidate {
@@ -151,26 +120,18 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 	if len(suite.Cases) == 0 {
 		return plan, invalid("The evaluation suite has no cases")
 	}
-	project, err := op.project(target.ProjectID)
+	project, _, err := op.workbenchReleaseProject(target.Scope)
 	if err != nil {
 		return plan, err
 	}
-	var enabled bool
-	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`,
-		target.ProjectID, target.WorkspaceID).Scan(&enabled); err != nil {
-		return plan, missing(err)
-	}
-	if !enabled || !slices.Contains(project.Policy.WorkspaceIDs, target.WorkspaceID) {
-		return plan, errPolicy
-	}
 	def := &plan.Definition
 	def.Target, def.SuiteID, def.SuiteRevision = target, suite.ID, suite.Revision
-	def.WorkbenchTarget = workbenchTarget
+	def.WorkbenchTarget = request.WorkbenchTarget
 	def.PolicyVersion, def.CaseCount = project.PolicyVersion, len(suite.Cases)
 	plan.Execution.Cases = suite.Cases
 	estimate, ceiling := map[string]*big.Int{}, map[string]*big.Int{}
 	for side, ref := range []evaluationVersion{request.Baseline, request.Candidate} {
-		agent, snapshot, err := op.evaluationSide(target, project, workbenchTarget, ref)
+		agent, snapshot, err := op.evaluationSide(target, project, request.WorkbenchTarget, ref)
 		if err != nil {
 			return plan, err
 		}
@@ -193,21 +154,20 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		agent.Tools = snapshot.Tools
 		manifest := snapshot.Resources
-		if manifest != nil && len(resourceRequirements(manifest).Packages) != 0 {
+		if resourceManifestHasPackages(manifest) {
 			return plan, errEvaluationRoute
 		}
 		plan.Execution.ResourceManifests[side] = manifest
-		var version int64
-		var model string
-		err = op.row(`SELECT version,model FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled
-			AND 'gateway'=ANY(routes) AND credential IS NOT NULL`, project.ID, agent.ModelID).Scan(&version, &model)
-		if missing(err) == errNotFound {
+		var version, providerVersion int64
+		err = op.row(`SELECT m.version,p.version `+evaluationModels,
+			target.WorkspaceID, agent.ProviderID, agent.ModelID, op.now).Scan(&version, &providerVersion)
+		if errors.Is(err, sql.ErrNoRows) {
 			return plan, errEvaluationRoute
 		}
 		if err != nil {
 			return plan, err
 		}
-		price, err := op.modelPrice(project.ID, agent.ModelID, version, routeGateway, primaryModelRoute)
+		price, err := op.modelPrice(agent.ProviderID, agent.ModelID, version, routeGateway, primaryModelRoute)
 		if err != nil {
 			return plan, err
 		}
@@ -220,7 +180,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			if err != nil {
 				return plan, err
 			}
-			_, inputBound, err := evaluationWire(initial, model, *price)
+			_, inputBound, err := evaluationWire(initial, agent.ModelID, *price)
 			if err != nil {
 				return plan, err
 			}
@@ -228,7 +188,7 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			addEvaluationCost(ceiling, price.Currency, perRequest, agent.ModelRequests)
 		}
 		binding := evaluationBinding{
-			evaluationVersion: ref, ModelID: agent.ModelID, ModelVersion: version, PriceVersion: price.Version,
+			evaluationVersion: ref, ProviderID: agent.ProviderID, ModelID: agent.ModelID, ModelVersion: version, PriceVersion: price.Version,
 			Currency: price.Currency, MaxRequests: agent.ModelRequests, Tools: append([]string{}, agent.Tools...),
 		}
 		if side == 0 {
@@ -237,30 +197,20 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 			def.Candidate = binding
 		}
 		plan.Execution.Agents[side], plan.Execution.Prices[side] = *agent, *price
+		plan.Execution.ProviderVersions[side] = providerVersion
 	}
 	def.EstimatedCost, def.CostCeiling = evaluationCosts(estimate), evaluationCosts(ceiling)
 	return plan, nil
 }
 
-func (op *operation) evaluationSide(target ReleaseTarget, project Project, workbench *WorkbenchTarget,
-	ref evaluationVersion) (*CompanyAgent, CompanyAgentSnapshot, error) {
-	if workbench != nil {
-		return op.workbenchEvaluationSide(target, project, *workbench, ref)
-	}
-	agent, err := op.evaluationAgent(target.AgentID, ref)
-	if err != nil {
-		return nil, CompanyAgentSnapshot{}, err
-	}
-	if !agent.allowedBy(project.Policy) {
-		return nil, CompanyAgentSnapshot{}, errPolicy
-	}
-	snapshot, err := op.snapshotCompanyAgent(project, WorkspaceAgentAssignment{
-		ProjectID: project.ID, WorkspaceID: target.WorkspaceID, AgentID: target.AgentID, Agent: *agent,
-	})
-	return agent, snapshot, err
-}
+// Evaluation runs only against the Agent's pinned Chat Completions binding.
+const evaluationModels = `FROM gateway_provider_eligible_models e
+	JOIN gateway_providers p ON p.id=e.provider_id
+	JOIN gateway_provider_models m ON m.provider_id=e.provider_id AND m.model_id=e.model_id
+	WHERE e.workspace_id=$1 AND e.provider_id=$2 AND e.model_id=$3 AND (e.available_until IS NULL OR e.available_until>$4)
+		AND p.kind='openai_compatible' AND p.credential IS NOT NULL AND 'gateway'=ANY(m.routes)`
 
-func (op *operation) workbenchEvaluationSide(target ReleaseTarget, project Project, workbench WorkbenchTarget,
+func (op *operation) evaluationSide(target ReleaseTarget, project Project, workbench WorkbenchTarget,
 	ref evaluationVersion) (*CompanyAgent, CompanyAgentSnapshot, error) {
 	empty := CompanyAgentSnapshot{}
 	var raw []byte
@@ -293,7 +243,7 @@ func (op *operation) workbenchEvaluationSide(target ReleaseTarget, project Proje
 		return nil, empty, errEvaluationRoute
 	}
 	return &CompanyAgent{ID: s.AgentID, Revision: s.AgentRevision, companyAgentConfig: companyAgentConfig{
-		Enabled: true, Capability: s.Capability, ModelID: s.ModelID, ModelRoute: s.ModelRoute,
+		Enabled: true, Capability: s.Capability, ProviderID: s.ProviderID, ModelID: s.ModelID, ModelRoute: s.ModelRoute,
 		ModelRequests: s.ModelRequests, Tools: s.Tools, Harness: s.Harness, Skills: s.Skills, Pricing: s.Pricing,
 	}}, s, nil
 }
@@ -395,7 +345,7 @@ func (op *operation) acceptEvaluation(ticket evaluationTicket, hash []byte) (rep
 	if !ticket.ExpiresAt.After(op.now) {
 		return reply{}, errEvaluationQuote
 	}
-	plan, err := op.planEvaluation(ticket.Target, ticket.Request, ticket.WorkbenchTarget)
+	plan, err := op.planEvaluation(ticket.Target, ticket.Request)
 	if err != nil {
 		var fault *apiError
 		if errors.As(err, &fault) {

@@ -2,56 +2,49 @@
   "contract": "consumer-governance-v1",
   "endpoints": [
     {
-      "route": "PUT /v1/admin/projects/{project_id}/legacy-visibility",
-      "operation_id": "putConsumerLegacyVisibility",
-      "ticket": "02",
-      "action": "platform_admin",
-      "success_status": 200
-    },
-    {
-      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "route": "PATCH /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}",
       "operation_id": "updateGovernedProjectKey",
       "ticket": "05",
       "action": "key.issue",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/suspend",
       "operation_id": "suspendProjectKey",
       "ticket": "06",
       "action": "key.suspend",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/resume",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/resume",
       "operation_id": "resumeProjectKey",
       "ticket": "06",
       "action": "key.suspend",
       "success_status": 200
     },
     {
-      "route": "PUT /v1/admin/projects/{project_id}/status",
+      "route": "PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/status",
       "operation_id": "putConsumerProjectStatus",
       "ticket": "07",
-      "action": "platform_admin",
+      "action": "project.write",
       "success_status": 200
     },
     {
       "route": "POST /v1/admin/actors/{actor_id}/offboard",
       "operation_id": "offboardConsumerKeyOwner",
       "ticket": "11",
-      "action": "platform_admin",
+      "action": "roles.assign",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/claim",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/claim",
       "operation_id": "claimProjectKeyOwnership",
       "ticket": "11",
       "action": "key.issue",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/key-requests",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests",
       "operation_id": "submitProjectKeyRequest",
       "ticket": "09",
       "action": "key.issue",
@@ -65,29 +58,32 @@
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/approve",
       "operation_id": "approveProjectKeyRequest",
       "ticket": "09",
       "action": "key.approve",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/reject",
       "operation_id": "rejectProjectKeyRequest",
       "ticket": "09",
       "action": "key.approve",
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/issue",
       "operation_id": "issueApprovedProjectKey",
       "ticket": "09",
       "action": "requester",
       "success_status": 201,
       "security": [
-        { "PlatformAdminBearer": [] },
-        { "AdminSessionCookie": [] },
-        { "ProjectAdminBearer": [] }
+        {
+          "BootstrapBearer": []
+        },
+        {
+          "AdminSessionCookie": []
+        }
       ]
     },
     {
@@ -98,7 +94,7 @@
       "success_status": 200
     },
     {
-      "route": "POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-reviews/{review_id}/attest",
       "operation_id": "attestConsumerKeyReview",
       "ticket": "12",
       "action": "key.review",
@@ -154,14 +150,14 @@
       "success_status": 202
     },
     {
-      "route": "PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
+      "route": "PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
       "operation_id": "putConsumerKeyCostAlert",
       "ticket": "15",
       "action": "budget.write",
       "success_status": 200
     },
     {
-      "route": "DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
+      "route": "DELETE /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}",
       "operation_id": "deleteConsumerKeyCostAlert",
       "ticket": "15",
       "action": "budget.write",
@@ -171,16 +167,7 @@
   "errors": [
     {
       "case": "overlap-exceeds-limit",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
-      "status": 400,
-      "error": {
-        "code": "invalid_request",
-        "message": "Invalid request"
-      }
-    },
-    {
-      "case": "metadata-required-date",
-      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate",
       "status": 400,
       "error": {
         "code": "invalid_request",
@@ -189,7 +176,7 @@
     },
     {
       "case": "non-prod-expiry-exceeds-limit",
-      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys",
       "status": 400,
       "error": {
         "code": "invalid_request",
@@ -198,7 +185,7 @@
     },
     {
       "case": "limits-exceed-project",
-      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
+      "route": "PATCH /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}",
       "status": 400,
       "error": {
         "code": "invalid_request",
@@ -252,7 +239,7 @@
     },
     {
       "case": "prod-requires-approval",
-      "route": "POST /v1/admin/projects/{project_id}/keys",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys",
       "status": 403,
       "error": {
         "code": "approval_required",
@@ -261,7 +248,7 @@
     },
     {
       "case": "self-approval",
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/approve",
       "status": 403,
       "error": {
         "code": "self_approval_forbidden",
@@ -270,7 +257,7 @@
     },
     {
       "case": "self-rejection",
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/reject",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/reject",
       "status": 403,
       "error": {
         "code": "self_approval_forbidden",
@@ -297,7 +284,7 @@
     },
     {
       "case": "suspend-outside-workspace",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/suspend",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/suspend",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -306,7 +293,7 @@
     },
     {
       "case": "claim-outside-project",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/claim",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/claim",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -315,7 +302,7 @@
     },
     {
       "case": "attest-outside-project",
-      "route": "POST /v1/admin/projects/{project_id}/key-reviews/{review_id}/attest",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-reviews/{review_id}/attest",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -333,16 +320,7 @@
     },
     {
       "case": "not-requester",
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
-      "status": 404,
-      "error": {
-        "code": "not_found",
-        "message": "Resource not found"
-      }
-    },
-    {
-      "case": "other-project-admin-credential",
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/issue",
       "status": 404,
       "error": {
         "code": "not_found",
@@ -351,7 +329,7 @@
     },
     {
       "case": "duplicate-issue",
-      "route": "POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/key-requests/{request_id}/issue",
       "status": 409,
       "error": {
         "code": "invalid_state",
@@ -360,7 +338,7 @@
     },
     {
       "case": "duplicate-rotation",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate",
       "status": 409,
       "error": {
         "code": "invalid_state",
@@ -369,7 +347,7 @@
     },
     {
       "case": "resume-handover-overdue",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/resume",
+      "route": "POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/resume",
       "status": 409,
       "error": {
         "code": "invalid_state",
@@ -378,20 +356,11 @@
     },
     {
       "case": "restore-archived-project",
-      "route": "PUT /v1/admin/projects/{project_id}/status",
+      "route": "PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/status",
       "status": 409,
       "error": {
         "code": "invalid_state",
         "message": "Operation is invalid in the current state"
-      }
-    },
-    {
-      "case": "rotate-incomplete-metadata",
-      "route": "POST /v1/admin/projects/{project_id}/keys/{key_id}/rotate",
-      "status": 409,
-      "error": {
-        "code": "metadata_required",
-        "message": "Credential metadata is required"
       }
     },
     {
@@ -405,24 +374,6 @@
       "headers": {
         "Retry-After": "2"
       }
-    },
-    {
-      "case": "environment_backfill_already_set",
-      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
-      "status": 409,
-      "error": {
-        "code": "invalid_state",
-        "message": "Resource is in an incompatible state"
-      }
-    },
-    {
-      "case": "non_prod_backfill_requires_approval_permission",
-      "route": "PATCH /v1/admin/projects/{project_id}/keys/{key_id}",
-      "status": 403,
-      "error": {
-        "code": "forbidden",
-        "message": "Access denied"
-      }
     }
   ],
   "keys": [
@@ -430,11 +381,6 @@
       "id": "key-sample",
       "project_id": "sample-project",
       "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
       "created_at": "2026-12-08T00:00:00Z",
       "expires_at": "2027-03-08T00:00:00Z",
       "revoked_at": null,
@@ -446,22 +392,17 @@
       "owner_actor_id": "oidc:reporter",
       "owning_team": "reporting",
       "description": "Report summary",
-      "metadata_complete": true,
       "status": "active",
       "suspended_reason": null,
       "handover_state": "none",
       "rate_limit_rps": 8,
-      "max_concurrency": 2
+      "max_concurrency": 2,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "key-sample",
       "project_id": "sample-project",
       "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
       "created_at": "2026-12-08T00:00:00Z",
       "expires_at": "2027-03-08T00:00:00Z",
       "revoked_at": null,
@@ -473,22 +414,17 @@
       "owner_actor_id": "oidc:reporter",
       "owning_team": "reporting",
       "description": "Report summary",
-      "metadata_complete": true,
       "status": "suspended",
       "suspended_reason": "idle",
       "handover_state": "suspended_pending",
       "rate_limit_rps": 8,
-      "max_concurrency": 2
+      "max_concurrency": 2,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "key-sample",
       "project_id": "sample-project",
       "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
       "created_at": "2026-12-08T00:00:00Z",
       "expires_at": "2026-12-09T00:00:00Z",
       "revoked_at": null,
@@ -500,22 +436,17 @@
       "owner_actor_id": "oidc:reporter",
       "owning_team": "reporting",
       "description": "Report summary",
-      "metadata_complete": true,
       "status": "expired",
       "suspended_reason": null,
       "handover_state": "none",
       "rate_limit_rps": 8,
-      "max_concurrency": 2
+      "max_concurrency": 2,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "key-sample",
       "project_id": "sample-project",
       "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
       "created_at": "2026-12-08T00:00:00Z",
       "expires_at": "2027-03-08T00:00:00Z",
       "revoked_at": "2026-12-09T00:00:00Z",
@@ -527,75 +458,18 @@
       "owner_actor_id": "oidc:reporter",
       "owning_team": "reporting",
       "description": "Report summary",
-      "metadata_complete": true,
       "status": "revoked",
       "suspended_reason": null,
       "handover_state": "none",
       "rate_limit_rps": 8,
-      "max_concurrency": 2
-    },
-    {
-      "id": "key-legacy",
-      "project_id": "sample-project",
-      "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
-      "created_at": "2026-12-08T00:00:00Z",
-      "expires_at": "2027-03-08T00:00:00Z",
-      "revoked_at": null,
-      "last_used_at": null,
-      "lineage_id": "key-legacy",
-      "supersedes_key_id": null,
-      "revoke_after": null,
-      "environment": null,
-      "owner_actor_id": null,
-      "owning_team": null,
-      "description": null,
-      "metadata_complete": false,
-      "status": "active",
-      "suspended_reason": null,
-      "handover_state": "none",
-      "rate_limit_rps": 0,
-      "max_concurrency": 0
-    },
-    {
-      "id": "key-legacy",
-      "project_id": "sample-project",
-      "name": "Reports",
-      "role": "project",
-      "purpose": "consumer",
-      "workspace_ids": [
-        "reports"
-      ],
-      "created_at": "2026-12-08T00:00:00Z",
-      "expires_at": "2027-03-08T00:00:00Z",
-      "revoked_at": null,
-      "last_used_at": null,
-      "lineage_id": "key-legacy",
-      "supersedes_key_id": null,
-      "revoke_after": null,
-      "environment": null,
-      "owner_actor_id": null,
-      "owning_team": null,
-      "description": null,
-      "metadata_complete": false,
-      "status": "active",
-      "suspended_reason": null,
-      "handover_state": "none",
-      "rate_limit_rps": 0,
-      "max_concurrency": 0
+      "max_concurrency": 2,
+      "workspace_id": "sample-workspace"
     }
   ],
   "key_requests": [
     {
       "id": "request-sample",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "name": "Reports",
       "environment": "prod",
       "owner_actor_id": "oidc:reporter",
@@ -609,14 +483,12 @@
       "decided_at": null,
       "reason": null,
       "request_expires_at": "2026-12-15T00:00:00Z",
-      "key_id": null
+      "key_id": null,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "request-sample",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "name": "Reports",
       "environment": "prod",
       "owner_actor_id": "oidc:reporter",
@@ -630,14 +502,12 @@
       "decided_at": "2026-12-10T00:00:00Z",
       "reason": null,
       "request_expires_at": "2026-12-17T00:00:00Z",
-      "key_id": null
+      "key_id": null,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "request-sample",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "name": "Reports",
       "environment": "prod",
       "owner_actor_id": "oidc:reporter",
@@ -651,14 +521,12 @@
       "decided_at": "2026-12-10T00:00:00Z",
       "reason": "Purpose requires clarification",
       "request_expires_at": "2026-12-15T00:00:00Z",
-      "key_id": null
+      "key_id": null,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "request-sample",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "name": "Reports",
       "environment": "prod",
       "owner_actor_id": "oidc:reporter",
@@ -672,14 +540,12 @@
       "decided_at": null,
       "reason": null,
       "request_expires_at": "2026-12-15T00:00:00Z",
-      "key_id": null
+      "key_id": null,
+      "workspace_id": "sample-workspace"
     },
     {
       "id": "request-sample",
       "project_id": "sample-project",
-      "workspace_ids": [
-        "reports"
-      ],
       "name": "Reports",
       "environment": "prod",
       "owner_actor_id": "oidc:reporter",
@@ -693,7 +559,46 @@
       "decided_at": "2026-12-10T00:00:00Z",
       "reason": null,
       "request_expires_at": "2026-12-17T00:00:00Z",
-      "key_id": "key-sample"
+      "key_id": "key-sample",
+      "workspace_id": "sample-workspace"
+    }
+  ],
+  "key_reviews": [
+    {
+      "id": "review-due",
+      "workspace_id": "sample-workspace",
+      "project_id": "sample-project",
+      "lineage_id": "key-review-alpha",
+      "due_at": "2026-12-15T00:00:00Z",
+      "status": "due",
+      "attested_by": null,
+      "attested_at": null,
+      "outcome": null,
+      "note": null
+    },
+    {
+      "id": "review-overdue",
+      "workspace_id": "sample-workspace",
+      "project_id": "sample-project",
+      "lineage_id": "key-review-beta",
+      "due_at": "2026-12-07T00:00:00Z",
+      "status": "overdue",
+      "attested_by": null,
+      "attested_at": null,
+      "outcome": null,
+      "note": null
+    },
+    {
+      "id": "review-done",
+      "workspace_id": "sample-workspace",
+      "project_id": "sample-project",
+      "lineage_id": "key-review-alpha",
+      "due_at": "2026-12-08T00:00:00Z",
+      "status": "done",
+      "attested_by": "actor-reviewer",
+      "attested_at": "2026-12-08T00:00:00Z",
+      "outcome": "keep",
+      "note": "The reporting service still uses this Key lineage."
     }
   ],
   "project_statuses": [
@@ -738,7 +643,6 @@
     "non_prod_max_days": 30,
     "rotation_overlap_default_days": 14,
     "rotation_overlap_max_days": 90,
-    "legacy_expiry_backfill_days": 90,
     "request_ttl_days": 7,
     "handover_suspend_days": 14,
     "handover_revoke_days": 30,
@@ -748,22 +652,6 @@
     "idle_prod_notify_days": 90,
     "idle_prod_suspend_days": 120,
     "idle_non_prod_notify_days": 30,
-    "idle_non_prod_suspend_days": 45,
-    "metadata_required_from": null
-  },
-  "metadata_backfill": {
-    "prod": {
-      "environment": "prod",
-      "owner_actor_id": "oidc:reporter",
-      "owning_team": "reporting",
-      "description": "Report summary"
-    },
-    "non_prod": {
-      "environment": "non_prod",
-      "owner_actor_id": "oidc:reporter",
-      "owning_team": "reporting",
-      "description": "Test reports"
-    },
-    "audit_reason_code": "environment_backfilled"
+    "idle_non_prod_suspend_days": 45
   }
 }

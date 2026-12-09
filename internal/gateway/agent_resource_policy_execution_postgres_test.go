@@ -17,27 +17,31 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	const approvedNode = "approved-runner"
 	const project = "project-a"
 	capabilities := []string{agentresources.GatewayToolsOnly, agentresources.GatewayVerifiedFinish, agentresources.LayeredLoad}
-	admin := releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
-	admin.AgentResourcePolicyEnforcementEnabled = true
 	admin.AgentResourcePolicyHostApprovals = []AgentResourcePolicyHostApproval{{
-		NodeID: approvedNode, ProjectID: project, WorkspaceID: "qa", ModelRoute: routeNone,
+		NodeID: approvedNode, ProjectID: project, WorkspaceID: "qa", ModelRoute: routeGateway,
 		RuntimeCapabilities: capabilities,
 	}}
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	f = f.withReleaseAdmin(admin)
-	p := basicPolicy("qa")
-	for _, id := range []string{project, "project-b"} {
-		f.project(id, p, p)
+	p := basicPolicy()
+	p.ModelRequestBudget = 100
+	f.project("qa", p, p, project)
+	f.project("other", p, p, project)
+	seedResourceGatewayModel(t, f, "qa", "other")
+	aConfig := resourceGatewayAgent(testAgent)
+	aConfig.Tools = []string{"records.read"}
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", aConfig)
+	for _, workspaceID := range []string{"qa", "other"} {
+		f.want(200, "PUT", releaseProjectPath(Scope{WorkspaceID: workspaceID, ProjectID: project})+"/agents/"+testAgent, testAdmin, "",
+			map[string]bool{"allow_project_customization": false})
 	}
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
-	f.assignAgent(project, "qa", testAgent)
-	f.assignAgent("project-b", "qa", testAgent)
-	consumer := f.key(project, RoleProject, "qa").Token
-	otherConsumer := f.key("project-b", RoleProject, "qa").Token
+	consumer := f.key("qa", project).Token
+	otherConsumer := f.key("other", project).Token
 	path, ref := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "verified", "Protect the final output.")
 	literals := []string{"fixture-account", "fixture-account 903"}
 	profile, ok := newRedactionProfile(literals)
@@ -46,7 +50,7 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	}
 	db := f.releaseDB()
 	releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_step_profiles
-		(profile_id,profile_revision,project_id,sha256) VALUES ('qa-mask',1,$1,$2)`, project, profile.digest)
+		(profile_id,profile_revision,workspace_id,project_id,sha256) VALUES ('qa-mask',1,'qa',$1,$2)`, project, profile.digest)
 	releaseExec(t, db, `INSERT INTO gateway_agent_resource_redaction_profiles
 		(profile_id,profile_revision,literals) VALUES ('qa-mask',1,$1)`, pq.Array(literals))
 	rule := agentResourcePolicyTestOverride(project, agentresources.PlatformPolicyRequired, 1)
@@ -57,16 +61,18 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	agentResourcePolicyTestPublish(f, path, f.releaseWant(200, "PUT", path+"/draft", policyTestAuthor,
 		agentResourcePolicyTestDraft(0, 0, rule)), "publish-required-step")
 
-	legacy := f.node("legacy-runner", "self_managed", project, "project-b")
-	unapproved := f.node("unapproved-runner", "self_managed", project)
-	approved := f.node(approvedNode, "self_managed", project)
-	offer := resourceCapabilities(agentresources.MaxResolveBytes)
-	offer.ManifestVersions, offer.RuntimeCapabilities = []int{1, 2}, capabilities
-	for _, n := range []struct{ id, token string }{{"unapproved-runner", unapproved}, {approvedNode, approved}} {
-		f.want(200, "POST", "/nodes/"+n.id+"/register", n.token, "", map[string]any{
-			"capabilities": []string{"work"}, "agent_resource_capabilities": offer,
-		})
+	for _, workspaceID := range []string{"qa", "other"} {
+		publishResourceTestAgents(t, f, Scope{WorkspaceID: workspaceID, ProjectID: project}, 0, testAgent)
 	}
+
+	proj := NodeProject{WorkspaceID: "qa", ProjectID: project}
+	otherProj := NodeProject{WorkspaceID: "other", ProjectID: project}
+	unapproved := resourceTestNode(f, "unapproved-runner", proj)
+	approved := resourceTestNode(f, approvedNode, proj, otherProj)
+	offer := resourceCapabilities(agentresources.MaxResolveBytes)
+	offer.RuntimeCapabilities = capabilities
+	f.want(200, "POST", "/nodes/unapproved-runner/register", unapproved, "", resourceNodeReport(&offer))
+	f.want(200, "POST", "/nodes/"+approvedNode+"/register", approved, "", resourceNodeReport(&offer))
 	claim := func(status int, node, token, task, key string) corgiruntime.Assignment {
 		t.Helper()
 		out := f.want(status, "POST", "/nodes/"+node+"/claim", token, "", map[string]string{"task_id": task, "request_id": key})
@@ -75,14 +81,9 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		}
 		return unpack[struct{ Assignment corgiruntime.Assignment }](t, out).Assignment
 	}
-	id := f.submit(consumer, taskInput("verified-task"))
-	other := f.submit(otherConsumer, taskInput("other-project"))
-	claim(204, "legacy-runner", legacy, id, "legacy-denied")
+	id := f.submit(consumer, resourceTaskInput("verified-task", testAgent))
+	other := f.submit(otherConsumer, resourceTaskInput("other-project", testAgent))
 	claim(204, "unapproved-runner", unapproved, id, "unapproved-denied")
-	plain := claim(200, "legacy-runner", legacy, other, "other-accepted")
-	if plain.PolicyResources != nil {
-		t.Fatal("the platform resource leaked into an excluded Project")
-	}
 	a := claim(200, approvedNode, approved, id, "protected-accepted")
 	if a.PolicyResources == nil || !a.PolicyResources.VerifyText() || a.PolicyResources.ResultMode != agentresources.GatewayVerified ||
 		len(a.Tools) != 0 || len(a.PolicyResources.InstructionLayers[0].Entries) != 1 ||
@@ -122,18 +123,24 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		t.Fatal("diagnostics lost trusted evidence")
 	}
 
-	running := f.submit(consumer, taskInput("running-during-disable"))
+	trace := unpack[taskDiagnostic](t, f.want(200, "GET", "/admin/tasks/"+id+"/diagnostics", testAdmin, "", nil))
+	if trace.Config.PolicySnapshotDigest != a.PolicyResources.PolicySnapshotDigest || len(trace.Attempts) != 1 ||
+		trace.Attempts[0].PolicyDelivery == nil || len(trace.Attempts[0].PolicyDelivery.StepEvidence) != 1 {
+		t.Fatalf("diagnostics lost the resource policy digests or evidence: %+v", trace)
+	}
+
+	running := f.submit(consumer, resourceTaskInput("running-during-disable", testAgent))
 	b := claim(200, approvedNode, approved, running, "cancel-me")
-	queued := f.submit(consumer, taskInput("queued-during-disable"))
+	queued := f.submit(consumer, resourceTaskInput("queued-during-disable", testAgent))
 	disable := unpack[agentResourcePolicyDisable](t, f.releaseWant(202, "POST", path+"/emergency-disable", policyTestAuthor,
-		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{project}},
+		map[string]any{"scope": agentResourcePolicyDisableScope{Kind: "projects", Projects: []Scope{{WorkspaceID: "qa", ProjectID: project}}},
 			"confirm": true, "reason": "fixture-incident", "idempotency_key": "disable-once"}))
 	checkFault(t, f.want(409, "GET", "/tasks/"+id+"/result", consumer, "alice", nil), "resource_policy_emergency_disabled")
 	checkFault(t, f.want(409, "POST", operationPath+"/finish", approved, "", finish), "resource_policy_emergency_disabled")
 	if task := f.task(consumer, queued); task.Status != "cancelled" {
 		t.Fatalf("queued task not stopped: %s", task.Status)
 	}
-	beat := f.want(200, "POST", "/nodes/"+approvedNode+"/heartbeat", approved, "", map[string]any{"leases": []any{}})
+	beat := f.beat("/nodes/"+approvedNode, approved, nil)
 	if !bytes.Contains(beat.body, []byte(b.AttemptID)) || !bytes.Contains(beat.body, []byte("\"cancel_requested\":true")) ||
 		bytes.Contains(beat.body, []byte("Protect the final output.")) {
 		t.Fatalf("wrong cancellation signal: %s", beat.body)
@@ -144,8 +151,13 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 		Targets []agentResourcePolicyEmergencyTarget
 	}](t,
 		f.releaseWant(200, "GET", path+"/emergency-disables/"+disable.DisableID, policyTestAuthor, nil))
+	if task := f.task(otherConsumer, other); task.Status != "queued" || task.ReasonCode == errResourcePolicyEmergencyDisabled.Code {
+		t.Fatalf("emergency escaped its Workspace: %+v", task)
+	}
 	for _, want := range []string{"cancel_confirmed", "claim_blocked", "result_revoked"} {
-		if !slices.ContainsFunc(progress.Targets, func(target agentResourcePolicyEmergencyTarget) bool { return target.State == want }) {
+		if !slices.ContainsFunc(progress.Targets, func(target agentResourcePolicyEmergencyTarget) bool {
+			return target.State == want && target.WorkspaceID == "qa" && target.ProjectID == project
+		}) {
 			t.Fatalf("missing %s in %+v", want, progress.Targets)
 		}
 	}

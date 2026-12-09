@@ -94,7 +94,7 @@ type rudyChatTargetEvidence struct {
 	ProviderVersion   int64  `json:"provider_version,omitempty"`
 }
 
-func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatContext) (rudyChatReferences, error) {
+func (op *operation) rudyChatReferences(scope Scope, source rudyChatContext) (rudyChatReferences, error) {
 	refs := rudyChatReferences{Page: source.Page}
 	switch {
 	case source.GatewayDraftID != "" || source.ResourceID != "":
@@ -114,10 +114,6 @@ func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatCon
 			return refs, errNotFound
 		}
 		result, err := op.readRudyModelDiagnosis(scope, source.ProviderModelRef, source.TaskID, source.AttemptID)
-		if errors.Is(err, errNotFound) && result.Task != nil {
-			// The historical task is still authoritative when the current catalog lacks the model.
-			result.Status, result.Blockers, err = "unverified", []string{"model_not_in_catalog"}, nil
-		}
 		if err != nil {
 			return refs, err
 		}
@@ -134,7 +130,7 @@ func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatCon
 		return refs, err
 	case scope.WorkspaceID != "" && source.Page == "workbench":
 		var eligible bool
-		err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_workbench_eligible_models WHERE workspace_id=$1
+		err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_provider_eligible_models WHERE workspace_id=$1
 			AND (available_until IS NULL OR available_until>$2))`, scope.WorkspaceID, op.now).Scan(&eligible)
 		refs.HasEligibleModels = &eligible
 		return refs, err
@@ -142,17 +138,17 @@ func (op *operation) rudyChatReferences(scope workbenchScope, source rudyChatCon
 	return refs, nil
 }
 
-func (op *operation) reauthorizeRudyChatReferences(scope workbenchScope, source rudyChatContext) error {
+func (op *operation) reauthorizeRudyChatReferences(scope Scope, source rudyChatContext) error {
 	// Recheck access to the resource while keeping the version recorded in the turn.
 	source.DraftVersion = 0
 	_, err := op.rudyChatReferences(scope, source)
 	return err
 }
 
-func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChatContext) (*rudyChatDraftEvidence, error) {
+func (op *operation) rudyChatDraftEvidence(scope Scope, source rudyChatContext) (*rudyChatDraftEvidence, error) {
 	var draft rudyChatDraftEvidence
 	if source.GatewayDraftID != "" {
-		if scope != (workbenchScope{}) || source.GatewayDraftID != rudyGatewayDraftID {
+		if scope != (Scope{}) || source.GatewayDraftID != rudyGatewayDraftID {
 			return nil, errNotFound
 		}
 		if err := op.authorizeRudyGateway(); err != nil {
@@ -165,13 +161,16 @@ func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChat
 		}
 	} else {
 		draft.ResourceID = source.ResourceID
-		project, err := op.rudyChatResourceDraftProject(scope)
-		if err != nil {
+		if scope.WorkspaceID != "" && scope.ProjectID == "" {
+			return nil, errNotFound
+		}
+		if err := op.authorizeScope(string(agentResourceManagerGate), scope.WorkspaceID, scope.ProjectID); err != nil {
 			return nil, err
 		}
 		if err := op.row(`SELECT r.kind,CASE WHEN r.archive IS NULL AND d.resource_id IS NOT NULL THEN r.draft_version ELSE 0 END
 			FROM gateway_agent_resources r LEFT JOIN gateway_agent_resource_drafts d ON d.resource_id=r.id
-			WHERE r.id=$1 AND COALESCE(r.project_id,'')=$2`, draft.ResourceID, project).
+			WHERE r.id=$1 AND r.workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND r.project_id IS NOT DISTINCT FROM NULLIF($3,'')`,
+			draft.ResourceID, scope.WorkspaceID, scope.ProjectID).
 			Scan(&draft.Kind, &draft.DraftVersion); err != nil {
 			return nil, missing(err)
 		}
@@ -182,43 +181,20 @@ func (op *operation) rudyChatDraftEvidence(scope workbenchScope, source rudyChat
 	return &draft, nil
 }
 
-func (op *operation) rudyChatResourceDraftProject(scope workbenchScope) (string, error) {
-	reader := *op
-	reader.gate = adminScopeRead
-	var project string
-	if scope.WorkspaceID != "" {
-		if scope.ProjectID == "" {
-			return "", errNotFound
-		}
-		if err := op.row(`SELECT legacy_project_id FROM gateway_workbench_scope_mappings WHERE workspace_id=$1 AND project_id=$2`,
-			scope.WorkspaceID, scope.ProjectID).Scan(&project); err != nil {
-			return "", missing(err)
-		}
-		reader.workbenchAccess = workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
-		var err error
-		reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, project)
-		if err != nil {
-			return "", err
-		}
-	}
-	_, err := reader.agentResourceGrant(project, agentResourceManagerRoles...)
-	return project, err
-}
-
 func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatProviderEvidence, error) {
 	p := rudyChatProviderEvidence{ProviderID: ref.ProviderID, ModelID: ref.ModelID}
 	err := op.row(`SELECT p.version,p.enabled,p.credential IS NOT NULL OR EXISTS (SELECT 1 FROM gateway_provider_credentials c
 		  WHERE c.provider_id=p.id AND c.revoked_at IS NULL AND (c.expires_at IS NULL OR c.expires_at>$3)),p.sync_status,
-		EXISTS (SELECT 1 FROM gateway_workbench_provider_availability a WHERE a.provider_id=p.id
+		EXISTS (SELECT 1 FROM gateway_provider_availability a WHERE a.provider_id=p.id
 		  AND (a.available_until IS NULL OR a.available_until>$3)),m.enabled,m.present
-		FROM gateway_workbench_providers p LEFT JOIN gateway_workbench_provider_models m ON p.id=m.provider_id AND m.model_id=$2
+		FROM gateway_providers p LEFT JOIN gateway_provider_models m ON p.id=m.provider_id AND m.model_id=$2
 		WHERE p.id=$1 AND ($2='' OR m.model_id IS NOT NULL)`, ref.ProviderID, ref.ModelID, op.now).
 		Scan(&p.Version, &p.Enabled, &p.CredentialConfigured, &p.SyncStatus, &p.Available, &p.ModelEnabled, &p.ModelPresent)
 	return &p, missing(err)
 }
 
-func (op *operation) rudyChatVerificationEvidence(scope workbenchScope, id string) (*rudyChatTargetEvidence, error) {
-	if scope != (workbenchScope{}) {
+func (op *operation) rudyChatVerificationEvidence(scope Scope, id string) (*rudyChatTargetEvidence, error) {
+	if scope != (Scope{}) {
 		return nil, errNotFound
 	}
 	if err := op.authorizeRudyGateway(); err != nil {
@@ -243,13 +219,13 @@ func (op *operation) rudyChatVerificationEvidence(scope workbenchScope, id strin
 		ProviderID: check.ProviderID, ModelID: check.ModelID, ProviderVersion: check.ProviderVersion}, err
 }
 
-func (op *operation) rudyChatSandboxEvidence(scope workbenchScope, id string) (*rudyChatTargetEvidence, error) {
+func (op *operation) rudyChatSandboxEvidence(scope Scope, id string) (*rudyChatTargetEvidence, error) {
 	run, err := op.readRudySandboxEvidence(scope, id)
 	if err != nil {
 		return nil, err
 	}
 	target := rudyChatTargetEvidence{Kind: "sandbox", WorkID: id, Status: run.Status, ReasonCode: rudyChatReasonCode(run.Reason),
-		WorkerID: run.WorkerID, ActualWorkerID: run.ActualWorkerID, ModelID: run.ModelID,
+		WorkerID: run.WorkerID, ActualWorkerID: run.ActualWorkerID, ProviderID: run.ProviderID, ModelID: run.ModelID,
 		ResourceID: run.Draft.ID, DraftVersion: run.Draft.Version, Evidence: run.Evidence}
 	return &target, nil
 }

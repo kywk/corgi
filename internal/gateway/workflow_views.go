@@ -3,8 +3,6 @@ package gateway
 import (
 	"net/http"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // workflowRun is the allowlisted projection shared by consumers and the admin console.
@@ -45,7 +43,6 @@ type storedWorkflow struct {
 	view            workflowRun
 	userID          string
 	keyID           string
-	keyLineageID    string
 	approverID      string
 	parentAgentID   string
 	parentStatus    string
@@ -60,7 +57,7 @@ const workflowSelect = `SELECT r.id,r.project_id,r.workspace_id,r.workflow_id,r.
 	s1.agent_id,s1.agent_revision,s1.assignment_revision,COALESCE(t1.status,'undispatched'),
 	COALESCE(t1.id,''),COALESCE(t1.attempt_id,''),COALESCE(a1.lease_version,0),
 	s2.agent_id,s2.agent_revision,s2.assignment_revision,COALESCE(t2.status,'undispatched'),
-	COALESCE(t2.id,''),COALESCE(t2.attempt_id,''),COALESCE(p.key_lineage_id,'')
+	COALESCE(t2.id,''),COALESCE(t2.attempt_id,'')
 	FROM gateway_workflow_runs r JOIN gateway_tasks p ON p.id=r.parent_task_id AND p.project_id=r.project_id AND p.workspace_id=r.workspace_id
 	JOIN gateway_workflow_steps s1 ON s1.run_id=r.id AND s1.step=1
 	JOIN gateway_workflow_steps s2 ON s2.run_id=r.id AND s2.step=2
@@ -79,8 +76,7 @@ func scanWorkflow(row scanner) (storedWorkflow, error) {
 		&run.approverID, &v.Approval.Deadline, &run.approvedVersion, &v.Approval.ApprovedAt, &v.Reconciliation,
 		&v.CreatedAt, &v.UpdatedAt, &run.closed,
 		&first.AgentID, &first.AgentRevision, &first.AssignmentRevision, &first.Status, &first.TaskID, &first.AttemptID, &summaryVersion,
-		&second.AgentID, &second.AgentRevision, &second.AssignmentRevision, &second.Status, &second.TaskID, &second.AttemptID,
-		&run.keyLineageID)
+		&second.AgentID, &second.AgentRevision, &second.AssignmentRevision, &second.Status, &second.TaskID, &second.AttemptID)
 	if err != nil {
 		return run, missing(err)
 	}
@@ -131,27 +127,16 @@ func (op *operation) workflow(id string) (storedWorkflow, error) {
 }
 
 func (op *operation) ownedWorkflow() (storedWorkflow, error) {
+	p, err := op.consumerProject()
+	if err != nil {
+		return storedWorkflow{}, err
+	}
 	id := op.request.PathValue("run_id")
 	if !validID(id) {
 		return storedWorkflow{}, errNotFound
 	}
-	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.project_id=$2
-		AND r.user_id=$3 AND r.workspace_id=ANY($4)`, id, op.actor.ProjectID, op.actor.UserID, pq.Array(op.actor.WorkspaceIDs)))
-	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
-		return run, err
-	}
-	p, err := op.project(run.view.Scope.ProjectID)
-	if err != nil {
-		return run, err
-	}
-	return run, op.authorizeWorkflowLineage(p, run)
-}
-
-func (op *operation) authorizeWorkflowLineage(p Project, run storedWorkflow) error {
-	event := op.event
-	event.Action, event.TaskID, event.RequestID = "workflow.read", run.view.ParentTaskID, run.view.ID
-	event.ProjectID, event.WorkspaceID, event.PolicyVersion = p.ID, run.view.Scope.WorkspaceID, run.view.PolicyVersion
-	return op.authorizeConsumerLineage(p, run.keyLineageID, event)
+	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.workspace_id=$2 AND r.project_id=$3
+		AND r.user_id=$4 AND p.key_lineage_id=$5`, id, p.WorkspaceID, p.ID, op.actor.UserID, op.actor.keyLineageID))
 }
 
 func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
@@ -160,7 +145,7 @@ func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
 		return storedWorkflow{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
+	access := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
 	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1
 		AND ($2='' OR r.project_id=$2) AND ($3='' OR r.workspace_id=$3) AND (`+access+`)`, args...))
 }
@@ -179,8 +164,7 @@ func getWorkflowRun(op *operation) (reply, error) {
 }
 
 func getAdminWorkflowRun(op *operation) (reply, error) {
-	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id")
+	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -194,7 +178,7 @@ func getAdminWorkflowRun(op *operation) (reply, error) {
 
 func listAdminWorkflowRuns(op *operation) (reply, error) {
 	query, err := eventQueryValues(op.request.URL.RawQuery, "project_id", "workspace_id",
-		"workbench_project_id", "workbench_workspace_id", "limit", "cursor", "task_id")
+		"limit", "cursor", "task_id")
 	if err != nil {
 		return reply{}, err
 	}
@@ -219,7 +203,7 @@ func listAdminWorkflowRuns(op *operation) (reply, error) {
 		at, id = cursor.createdAt, cursor.id
 	}
 	args := []any{scope.ProjectID, scope.WorkspaceID, limit + 1, taskID, at, id}
-	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
+	access := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
 	rows, err := op.rows(workflowSelect+` WHERE ($1='' OR r.project_id=$1) AND ($2='' OR r.workspace_id=$2)
 		AND ($4='' OR p.id=$4 OR t1.id=$4 OR t2.id=$4)
 		AND ($5::timestamptz IS NULL OR (r.created_at,r.id)<($5,$6::text))

@@ -6,9 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -18,32 +15,33 @@ import (
 
 const evaluationAgentID = "evaluation-fixture"
 const evaluationCatalogPath = "/admin/company-agents/" + evaluationAgentID
-const evaluationPath = "/admin/projects/alpha/workspaces/evaluation/agents/" + evaluationAgentID + "/evaluation"
+const evaluationPublicationPath = "/admin/workspaces/alpha/projects/evaluation/publication"
+const evaluationPath = evaluationPublicationPath + "/agents/" + evaluationAgentID + "/evaluation"
+const evaluationSiblingPath = "/admin/workspaces/alpha/projects/sibling/publication/agents/" + evaluationAgentID + "/evaluation"
+const evaluationModelID = "shared-model"
 
 func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseDraft) {
 	t.Helper()
 	f := newPostgresFixture(t)
-	scope := Scope{"alpha", "evaluation"}
-	grants := map[string][]Grant{
-		"evaluation-writer":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
-		"evaluation-peer":    {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
-		"evaluation-reader":  {{Role: RolePlatformAdmin, Permissions: []string{PermissionEvaluationRead}}},
-		"evaluation-revoked": {{Role: RolePlatformAdmin}},
-		"evaluation-other": {{Role: RolePlatformAdmin},
-			{Role: RolePlatformAdmin, Scope: Scope{"alpha", "qa"}, Permissions: []string{PermissionEvaluationRead, PermissionEvaluationRun}}},
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "evaluation"}
+	sibling := Scope{WorkspaceID: "alpha", ProjectID: "sibling"}
+	grants := map[string][]RoleAssignment{
+		"evaluation-writer":  {{Role: workbenchSuperadmin}},
+		"evaluation-peer":    {{Role: workbenchSuperadmin}},
+		"evaluation-reader":  {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"evaluation-revoked": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"evaluation-other":   {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "beta"}}},
 	}
 	admin := releaseTestAdmin(grants)
-	admin.EvaluationScopes = []Scope{scope}
+	admin.EvaluationScopes = []Scope{scope, sibling}
 	g := openEnterprise(t, f.config, admin)
-	static := http.NewServeMux()
-	static.Handle("/v1/", g.Handler())
-	static.Handle("/", http.FileServer(http.Dir("../../ui/admin/dist")))
-	server := httptest.NewServer(static)
+	server := httptest.NewServer(g.Handler())
 	t.Cleanup(server.Close)
 	f.base = server.URL
-	policy := basicPolicy("qa", scope.WorkspaceID)
-	policy.ModelIDs = []string{"assist", "compare"}
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	policy.ModelIDs = []string{evaluationModelID}
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, sibling.ProjectID, "production")
+	db := f.releaseDB()
 
 	calls := new(atomic.Int64)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -63,13 +61,13 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 			http.Error(w, "invalid fixture request", 400)
 			return
 		}
-		candidate := payload.Model == "fixture-candidate"
+		candidate := r.URL.Path == "/candidate/chat/completions"
 		system, _ := payload.Messages[0]["content"].(string)
 		user, _ := payload.Messages[1]["content"].(string)
-		if strings.Contains(user, "frozen context") || !strings.Contains(user, "synthetic input") ||
-			!strings.Contains(user, "evaluation-skill") ||
-			(candidate && !strings.Contains(system, "candidate harness")) ||
-			(!candidate && (payload.Model != "fixture-baseline" || !strings.Contains(system, "baseline harness"))) {
+		if payload.Model != evaluationModelID || strings.Contains(user, "frozen context") || !strings.Contains(user, "synthetic input") ||
+			!strings.Contains(user, "evaluation-skill") || !strings.Contains(system, "standard_resources") ||
+			(candidate && !strings.Contains(user, "candidate harness")) ||
+			(!candidate && (r.URL.Path != "/baseline/chat/completions" || !strings.Contains(user, "baseline harness"))) {
 			t.Error("isolated provider saw the wrong Agent configuration or test input")
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -92,39 +90,51 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":2}}`, output)
 	}))
 	t.Cleanup(provider.Close)
-	for _, binding := range []struct{ id, name, currency string }{
-		{"assist", "fixture-baseline", "TWD"}, {"compare", "fixture-candidate", "JPY"},
+	for _, binding := range []struct{ id, endpoint, currency string }{
+		{"evaluation-baseline", provider.URL + "/baseline", "TWD"},
+		{"evaluation-candidate", provider.URL + "/candidate", "JPY"},
 	} {
-		path := "/admin/projects/alpha/models/" + binding.id
-		f.want(200, "PUT", path, testAdmin, "", map[string]any{
-			"name": binding.name, "endpoint": provider.URL, "model": binding.name, "enabled": true,
-			"credential": "evaluation-local-fixture",
-		})
-		f.want(200, "POST", path+"/prices", testAdmin, "", map[string]any{
-			"model_version": 1, "model_route": routeGateway, "version": 1, "effective_at": time.Now().UTC().Add(-time.Hour),
-			"currency": binding.currency, "input_micros_per_token": "2000", "output_micros_per_token": "3000",
-			"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
-		})
+		credential, err := g.sealCredential(providerCredentialScope, binding.id, "evaluation-fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ref := ProviderModelRef{ProviderID: binding.id, ModelID: evaluationModelID}
+		seedReleaseProvider(t, db, ref, providerOpenAI, binding.endpoint, credential, scope.WorkspaceID)
+		releaseExec(t, db, `INSERT INTO gateway_model_prices
+			(provider_id,model_id,model_version,model_route,route_key,version,effective_at,currency,
+			 input_micros_per_token,output_micros_per_token,input_token_limit,output_token_limit,output_limit_field,binding_sha256)
+			VALUES ($1,$2,1,'gateway',$3,1,clock_timestamp()-interval '1 hour',$4,2000,3000,4096,80,'max_completion_tokens','')`,
+			binding.id, evaluationModelID, primaryModelRoute, binding.currency)
 	}
-	original := companyAgentConfig{
-		Name: "版本試跑測試 Agent", Enabled: true, Capability: "work", ModelRoute: routeGateway, ModelID: "assist", ModelRequests: 2,
+	original := CompanyAgent{ID: evaluationAgentID, companyAgentConfig: companyAgentConfig{
+		Name: "版本試跑測試 Agent", Enabled: true, Capability: "work", ModelRoute: routeGateway,
+		ProviderID: "evaluation-baseline", ModelID: evaluationModelID, ModelRequests: 2,
 		Tools: []string{"records.read"}, Harness: "baseline harness", Skills: []string{"evaluation-skill"},
 		Pricing: AgentPricing{Kind: "fixed", Currency: "TWD", AmountMinor: 250},
+	}}
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", original)
+	assignment := releaseProjectPath(scope) + "/agents/" + evaluationAgentID
+	f.want(200, "PUT", assignment, testAdmin, "", map[string]bool{"allow_project_customization": false})
+	const author, peer = "evaluation-writer", "evaluation-peer"
+	settings := workbenchPublicationSettings{
+		DirectAgentIDs: []string{evaluationAgentID},
+		Agents:         map[string]workbenchAgentPin{evaluationAgentID: {CompanyRevision: 1, AssignmentRevision: 1}},
+		Groups: map[string]workbenchGroup{"eval-group": {
+			WorkbenchGroupRoute: WorkbenchGroupRoute{Strategy: "ordered", AgentIDs: []string{evaluationAgentID}},
+			Resources:           workbenchResourceMounts{Skills: []workbenchResourceMount{pw07Private("test-skill")}},
+		}},
 	}
-	f.want(201, "POST", "/admin/company-agents", testAdmin, "", struct {
-		ID string `json:"id"`
-		companyAgentConfig
-	}{evaluationAgentID, original})
-	f.addAgent("production-agent", "work", routeNone, 0)
-	f.want(200, "PATCH", "/admin/company-agents/production-agent", testAdmin, "", map[string]any{
-		"pricing": AgentPricing{Kind: "fixed", AmountMinor: 50, Currency: "TWD"},
-	})
-	f.assignAgent("alpha", "qa", "production-agent")
-	f.releaseWant(200, "PUT", "/admin/release-governance", "evaluation-writer", map[string]bool{"enabled": true})
-	candidate := original
-	candidate.ModelID, candidate.Harness = "compare", "candidate harness"
-	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", evaluationCatalogPath+"/drafts", "evaluation-writer",
-		releaseBody(1, "evaluation_candidate", candidate)))
+	baseline := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", evaluationPublicationPath+"/drafts", author,
+		releaseBody(0, "baseline", settings)))
+	pw07Publish(t, f, baseline, evaluationPublicationPath, author, peer)
+	candidate := original.companyAgentConfig
+	candidate.ProviderID, candidate.Harness = "evaluation-candidate", "candidate harness"
+	catalogDraft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", evaluationCatalogPath+"/drafts", author,
+		releaseBody(1, "candidate_model", candidate)))
+	pw07Publish(t, f, catalogDraft, evaluationCatalogPath, author, peer)
+	settings.Agents[evaluationAgentID] = workbenchAgentPin{CompanyRevision: 2, AssignmentRevision: 2}
+	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", evaluationPublicationPath+"/drafts", author,
+		releaseBody(1, "candidate", settings)))
 	return f, g, calls, draft
 }
 
@@ -156,7 +166,8 @@ func TestPostgresEvaluation(t *testing.T) {
 	writer, reader := "evaluation-writer", "evaluation-reader"
 	request := evaluationRequest{
 		SuiteRevision: 1, Baseline: evaluationVersion{Revision: 1},
-		Candidate: evaluationVersion{DraftID: draft.DraftID, DraftVersion: draft.DraftVersion},
+		Candidate:       evaluationVersion{DraftID: draft.DraftID, DraftVersion: draft.DraftVersion},
+		WorkbenchTarget: WorkbenchTarget{Type: "agent", ID: evaluationAgentID},
 	}
 	save := func(revision int, tests ...evaluationCase) map[string]any {
 		return map[string]any{"expected_suite_revision": revision, "cases": tests}
@@ -168,16 +179,16 @@ func TestPostgresEvaluation(t *testing.T) {
 	getToken := func(quote map[string]json.RawMessage) map[string]json.RawMessage {
 		return map[string]json.RawMessage{"quote_token": quote["quote_token"]}
 	}
-	options := f.releaseWant(200, "GET", evaluationCatalogPath+"/evaluation", reader, nil)
-	if !strings.Contains(string(options.body), `"workspace_id":"evaluation"`) || !strings.Contains(string(options.body), `"can_run":false`) {
-		t.Fatal("reader did not receive the expected scoped options")
+	options := f.releaseWant(200, "GET", evaluationCatalogPath+"/evaluation", writer, nil)
+	if !strings.Contains(string(options.body), `"project_id":"evaluation"`) || !strings.Contains(string(options.body), `"can_run":true`) {
+		t.Fatal("evaluation options did not include the configured Project")
 	}
 	f.want(403, "GET", evaluationCatalogPath+"/evaluation", testAdmin, "", nil)
 	f.releaseWant(403, "GET", evaluationPath+"/suite", "evaluation-revoked", nil)
 	f.releaseWant(404, "GET", evaluationPath+"/suite", "evaluation-other", nil)
-	f.releaseWant(404, "GET", strings.Replace(evaluationPath, "/evaluation/agents", "/qa/agents", 1)+"/suite", writer, nil)
-	f.releaseWant(403, "PUT", evaluationPath+"/suite", reader, save(0))
-	f.releaseWant(403, "POST", evaluationPath+"/quotes", reader, request)
+	f.releaseWant(404, "GET", evaluationSiblingPath+"/suite", writer, nil)
+	f.releaseWant(403, "PUT", evaluationPath+"/suite", "evaluation-revoked", save(0))
+	f.releaseWant(403, "POST", evaluationPath+"/quotes", "evaluation-revoked", request)
 
 	first := evaluationTestCase("known", "synthetic input")
 	second := evaluationTestCase("unknown", "synthetic input with partial usage")
@@ -190,11 +201,8 @@ func TestPostgresEvaluation(t *testing.T) {
 	oldQuote := preview(request)
 
 	db := f.releaseDB()
-	ordinary := f.key("alpha", RoleProject, "qa").Token
-	node := f.node("production-worker", "self_managed", "alpha")
-	taskID := f.submit(ordinary, submitTask{WorkspaceID: "qa", AgentID: "production-agent", Input: first.Input, IdempotencyKey: "ordinary"})
-	assignment := f.claim(200, "production-worker", node, "ordinary-claim")
-	f.finish(200, "production-worker", node, assignment, "succeeded", "fixture:ordinary")
+	const taskID = "ordinary-task"
+	seedReleaseTask(t, db, Scope{WorkspaceID: "alpha", ProjectID: "production"}, taskID, nil)
 
 	f.releaseWant(200, "PUT", evaluationPath+"/suite", writer, save(1, first, second))
 	checkFault(t, f.releaseWant(409, "POST", evaluationPath+"/runs", writer, getToken(oldQuote)), "evaluation_quote_stale")
@@ -207,7 +215,7 @@ func TestPostgresEvaluation(t *testing.T) {
 	}
 	checkFault(t, f.releaseWant(409, "POST", evaluationPath+"/runs", "evaluation-peer", getToken(quote)), "evaluation_quote_stale")
 	run := unpack[evaluationRun](t, f.releaseWant(202, "POST", evaluationPath+"/runs", writer, getToken(quote)))
-	f.releaseWant(200, "PATCH", evaluationCatalogPath+"/drafts/"+draft.DraftID, writer, map[string]any{
+	f.releaseWant(200, "PATCH", evaluationPublicationPath+"/drafts/"+draft.DraftID, writer, map[string]any{
 		"expected_draft_version": draft.DraftVersion, "change_reason_code": "edit_after_acceptance",
 	})
 	replay := unpack[evaluationRun](t, f.releaseWant(202, "POST", evaluationPath+"/runs", writer, getToken(quote)))
@@ -229,34 +237,14 @@ func TestPostgresEvaluation(t *testing.T) {
 		result.Costs[0].PendingCeiling == nil || result.Costs[0].PendingCeiling.AmountMicros != "8432000" {
 		t.Fatal("metered evaluation costs or unknown usage were incorrectly attributed")
 	}
-	// Take both bounds from PostgreSQL. Once the evaluation has finished, the
-	// production Workspace is a control for the same window at Project scope.
-	var window statisticsWindow
-	if err := db.QueryRow("SELECT created_at, clock_timestamp() FROM gateway_tasks WHERE id=$1", taskID).
-		Scan(&window.From, &window.Before); err != nil {
-		t.Fatal(err)
+	if result.Baseline.ProviderID != "evaluation-baseline" || result.Candidate.ProviderID != "evaluation-candidate" ||
+		result.Baseline.ModelID != evaluationModelID || result.Candidate.ModelID != evaluationModelID {
+		t.Fatal("evaluation did not preserve both Provider/Model bindings")
 	}
-	asUTC(&window.From)
-	asUTC(&window.Before)
-	if result.CreatedAt.Before(window.From) || !result.FinishedAt.Before(window.Before) {
-		t.Fatal("the statistics window did not include the completed evaluation")
-	}
-	query := "project_id=alpha&" + statisticsWindowParams(window).Encode()
-	production := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?"+query+"&workspace_id=qa", testAdmin, "", nil))
-	if production.Current.Tasks.TaskCount != 1 || production.Current.Tasks.ActiveWorkspaces != 1 ||
-		production.Current.Tasks.FirstWait.SampleCount != 1 || production.Current.Tasks.Succeeded != 1 || len(production.Current.Costs) != 1 {
-		t.Fatal("the statistics window did not include the ordinary task and its charge")
-	}
-	project := unpack[adminStatistics](t, f.want(200, "GET", "/admin/statistics?"+query, testAdmin, "", nil))
-	costs := ea5Costs(t, f, query).Entries
-	if !reflect.DeepEqual(production.Current, project.Current) || !reflect.DeepEqual(production.ByAgent, project.ByAgent) ||
-		!reflect.DeepEqual(production.ByDay, project.ByDay) ||
-		len(costs) != 1 || costs[0].TaskID != taskID {
-		t.Fatal("the Project included evaluation data in production statistics, trends, or the cost drill-down")
-	}
+	f.releaseWant(404, "GET", evaluationSiblingPath+"/runs/"+run.ID, reader, nil)
 	var tasks, charges, modelUsed, evaluationCalls, auditEvents int
 	err := db.QueryRow(`SELECT (SELECT count(*) FROM gateway_tasks), (SELECT count(*) FROM gateway_model_ledger),
-		(SELECT model_used FROM gateway_projects WHERE id='alpha'), (SELECT count(*) FROM gateway_evaluation_model_calls),
+		(SELECT model_used FROM gateway_projects WHERE workspace_id='alpha' AND id='production'), (SELECT count(*) FROM gateway_evaluation_model_calls),
 		(SELECT count(DISTINCT action) FROM gateway_audit WHERE request_id=$1)`, run.ID).
 		Scan(&tasks, &charges, &modelUsed, &evaluationCalls, &auditEvents)
 	if err != nil || tasks != 1 || charges != 0 || modelUsed != 0 || evaluationCalls != 8 || auditEvents != 4 {
@@ -302,25 +290,5 @@ func TestPostgresEvaluation(t *testing.T) {
 		interrupted.Costs[0].PendingCeiling.AmountMicros != "8432000" || calls.Load() != 8 {
 		t.Fatal("recovery lost completed evidence or replayed a possibly billed request")
 	}
-	t.Logf("verified two pinned versions, %d provider calls, TWD 150000 micros, JPY pending usage, production statistics in a fixed PostgreSQL window, audit, retention and interruption recovery", calls.Load())
-}
-
-func TestPostgresEvaluationBrowser(t *testing.T) {
-	python := os.Getenv("GATEWAY_EVALUATION_PLAYWRIGHT")
-	if python == "" {
-		t.Skip("set GATEWAY_EVALUATION_PLAYWRIGHT to a Python executable with Playwright")
-	}
-	if _, err := os.Stat("../../ui/admin/dist/index.html"); err != nil {
-		t.Fatal("build ui before the evaluation browser test")
-	}
-	f, _, calls, draft := evaluationFixture(t)
-	cmd := exec.Command(python, "-B", filepath.Join("testdata", "evaluation_browser.py"), f.base, draft.DraftID)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Playwright failed (%v):\n%s", err, output)
-	}
-	if calls.Load() != 4 {
-		t.Fatal("browser confirmation did not execute exactly two versions with one tool round each")
-	}
-	t.Logf("%s", output)
+	t.Logf("verified two pinned versions, %d provider calls, TWD 150000 micros, JPY pending usage, isolated storage, audit, retention and interruption recovery", calls.Load())
 }

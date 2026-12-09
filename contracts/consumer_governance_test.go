@@ -30,11 +30,6 @@ type governanceOperation struct {
 
 type governanceOpenAPI struct {
 	policyOpenAPI
-	Planned map[string]map[string]json.RawMessage `json:"x-corgi-planned-paths"`
-	Changes struct {
-		Paths   map[string]map[string]governanceOperation `json:"paths"`
-		Schemas map[string]policyWireSchema               `json:"schemas"`
-	} `json:"x-corgi-planned-changes"`
 	Webhooks map[string]struct {
 		Post struct {
 			Parameters []struct {
@@ -65,8 +60,6 @@ func (spec governanceOpenAPI) responseIncludes(t *testing.T, route string, statu
 	method, path, _ := strings.Cut(route, " ")
 	method = strings.ToLower(method)
 	for _, op := range []governanceOperation{
-		spec.Changes.Paths[path][method],
-		governanceOperationFromJSON(t, spec.Planned[path][method]),
 		governanceOperationFromJSON(t, spec.Paths[path][method]),
 	} {
 		response, ok := op.Responses[strconv.Itoa(status)]
@@ -93,7 +86,7 @@ func (spec governanceOpenAPI) responseIncludes(t *testing.T, route string, statu
 
 func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 	var spec governanceOpenAPI
-	readPW01JSON(t, "openapi-v1.json", &spec)
+	readJSON(t, "openapi-v1.json", &spec)
 	var fixture struct {
 		Contract  string
 		Endpoints []struct {
@@ -112,13 +105,14 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 		Keys            []json.RawMessage
 		KeyRequests     []json.RawMessage `json:"key_requests"`
+		KeyReviews      []json.RawMessage `json:"key_reviews"`
 		ProjectStatuses []json.RawMessage `json:"project_statuses"`
 		LeakReports     []json.RawMessage `json:"leak_reports"`
 		CostEntries     []json.RawMessage `json:"cost_entries"`
 		QueueReason     string            `json:"queue_reason"`
 		Settings        map[string]json.RawMessage
 	}
-	readPW01JSON(t, governanceFixtures+"http.json", &fixture)
+	readJSON(t, governanceFixtures+"http.json", &fixture)
 	if fixture.Contract != governanceContract || len(fixture.Endpoints) == 0 {
 		t.Fatal("missing HTTP contract fixture")
 	}
@@ -131,10 +125,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 		seen[endpoint.Route] = true
 		method = strings.ToLower(method)
-		op := governanceOperationFromJSON(t, spec.Planned[path][method])
-		if op.ID == "" {
-			op = governanceOperationFromJSON(t, spec.Paths[path][method])
-		}
+		op := governanceOperationFromJSON(t, spec.Paths[path][method])
 		if op.ID != endpoint.OperationID || op.Ticket != endpoint.Ticket || op.Action != endpoint.Action || op.Contract != fixture.Contract {
 			t.Errorf("%s differs from its OpenAPI operation", endpoint.Route)
 		}
@@ -145,26 +136,6 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 			t.Errorf("%s differs from its fixture authentication methods", endpoint.Route)
 		}
 	}
-	for path, item := range spec.Planned {
-		for method, raw := range item {
-			if method == "parameters" {
-				continue
-			}
-			op := governanceOperationFromJSON(t, raw)
-			route := strings.ToUpper(method) + " " + path
-			if op.Contract == governanceContract && !seen[route] {
-				t.Errorf("%s is missing from the HTTP fixture", route)
-			}
-		}
-	}
-	for path, item := range spec.Changes.Paths {
-		for method := range item {
-			if spec.Paths[path][method] == nil {
-				t.Errorf("planned change refers to an unpublished operation: %s %s", method, path)
-			}
-		}
-	}
-
 	seenCodes := make(map[string]bool)
 	for _, example := range fixture.Errors {
 		t.Run(example.Case, func(t *testing.T) {
@@ -186,11 +157,12 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 	}
 
-	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernedProjectKey"], fixture.Keys)
+	checkGovernanceStates(t, spec, spec.Components.Schemas["ProjectKey"], fixture.Keys)
 	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyRequest"], fixture.KeyRequests)
-	checkGovernanceStates(t, spec, objProjection(spec.Components.Schemas["GovernedProject"], "status", "status_reason", "status_changed_at"), fixture.ProjectStatuses)
+	checkGovernanceStates(t, spec, spec.Components.Schemas["GovernanceKeyReview"], fixture.KeyReviews)
+	checkGovernanceStates(t, spec, objProjection(spec.Components.Schemas["Project"], "status", "status_reason", "status_changed_at"), fixture.ProjectStatuses)
 	for _, entry := range fixture.CostEntries {
-		spec.schemaFields(t, objProjection(spec.Changes.Schemas["AdminCostEntry"], "key_id", "key_lineage_id"), entry)
+		spec.schemaFields(t, objProjection(spec.Components.Schemas["AdminCostEntry"], "key_id", "key_lineage_id"), entry)
 	}
 	if len(fixture.LeakReports) != 2 {
 		t.Fatal("expected matched and unmatched leak report results")
@@ -248,7 +220,7 @@ func checkGovernanceStates(t *testing.T, spec governanceOpenAPI, schema policyWi
 
 func TestConsumerEventFixtures(t *testing.T) {
 	var spec governanceOpenAPI
-	readPW01JSON(t, "openapi-v1.json", &spec)
+	readJSON(t, "openapi-v1.json", &spec)
 	var fixture struct {
 		Contract     string
 		Events       []json.RawMessage
@@ -259,7 +231,7 @@ func TestConsumerEventFixtures(t *testing.T) {
 			Signatures []string
 		}
 	}
-	readPW01JSON(t, governanceFixtures+"events.json", &fixture)
+	readJSON(t, governanceFixtures+"events.json", &fixture)
 	if fixture.Contract != "consumer-events-v1" {
 		t.Fatal("missing event contract fixture")
 	}
@@ -345,7 +317,7 @@ func TestConsumerEventFixtures(t *testing.T) {
 
 func TestConsumerKeyFormatFixture(t *testing.T) {
 	var spec governanceOpenAPI
-	readPW01JSON(t, "openapi-v1.json", &spec)
+	readJSON(t, "openapi-v1.json", &spec)
 	var fixture struct {
 		Contract, Prefix, Pattern, Alphabet string
 		Vectors                             []struct {
@@ -353,8 +325,8 @@ func TestConsumerKeyFormatFixture(t *testing.T) {
 			Checksum string
 		}
 	}
-	readPW01JSON(t, governanceFixtures+"key-format.json", &fixture)
-	pattern := spec.Components.Schemas["ProjectKeyV2Format"].Pattern
+	readJSON(t, governanceFixtures+"key-format.json", &fixture)
+	pattern := spec.Components.Schemas["ProjectKeyFormat"].Pattern
 	if fixture.Contract != governanceContract || pattern != fixture.Pattern || len(fixture.Alphabet) != 62 || len(fixture.Vectors) < 2 {
 		t.Fatal("missing v2 format rules or vectors")
 	}

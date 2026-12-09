@@ -18,7 +18,9 @@ import (
 type nodeFixtureTransport func(*http.Request) (*http.Response, error)
 
 func (f nodeFixtureTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	defer r.Body.Close()
+	if r.Body != nil {
+		defer r.Body.Close()
+	}
 	return f(r)
 }
 
@@ -49,9 +51,12 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 	http.DefaultTransport = nodeFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			return nil, err
+		var body []byte
+		if r.Body != nil {
+			var err error
+			if body, err = io.ReadAll(r.Body); err != nil {
+				return nil, err
+			}
 		}
 		bearer := r.Header.Get("Authorization")
 		switch r.URL.Host {
@@ -90,13 +95,13 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 		switch path {
 		case "register":
 			if !strings.Contains(string(body), `"kind":"`+role.kind+`"`) || !strings.Contains(string(body), `"model_route":"`+role.route+`"`) ||
-				role == worker && !strings.Contains(string(body), `"ready_models":{"notes-project":["assistant"]}`) ||
+				role == worker && !strings.Contains(string(body), `"ready_models":[{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}]`) ||
 				role == manager && !strings.Contains(string(body), `"ready_model_ids":["assistant-gateway"]`) {
 				t.Error("role config did not report its assigned identity and model readiness")
 			}
 			role.reg <- struct{}{}
 			return fixtureJSON(200, pulse)
-		case "heartbeat":
+		case "heartbeat", "sessions/sess-1/poll":
 			if role == manager && strings.Contains(string(body), `"draining":false`) {
 				managerHeartbeats++
 			}
@@ -104,17 +109,25 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 				pulse = strings.TrimSuffix(pulse, "}") + fmt.Sprintf(`,"assignments":[{"attempt_id":%q,"lease_version":1,"expires_at":%q}]}`,
 					"attempt-"+role.id, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
 			}
+			if path != "heartbeat" {
+				pulse = strings.TrimSuffix(pulse, "}") + `,"session":{"session_id":"sess-1","epoch":1,"transport":"long_poll","wake_reason":"heartbeat"}}`
+			}
 			return fixtureJSON(200, pulse)
 		case "sessions":
-			// An older Gateway has no session endpoint: the node falls back to polling.
-			return fixtureJSON(404, `{"error":{"code":"not_found","message":"not found"}}`)
+			root := nodePrefix[len("/corgi"):] + id + "/sessions/sess-1"
+			return fixtureJSON(200, fmt.Sprintf(`{"session_id":"sess-1","epoch":1,"heartbeat_interval_seconds":1,"lease_ttl_seconds":60,"poll_wait_max_seconds":1,`+
+				`"transports":{"websocket":%q,"long_poll":%q}}`, root+"/stream", root+"/poll"))
+		case "sessions/sess-1/stream":
+			return fixtureJSON(400, `{"error":{"code":"invalid_request","message":"no upgrade"}}`)
+		case "sessions/sess-1":
+			return fixtureJSON(204, "")
 		case "claim":
 			if role.claimed {
 				return fixtureJSON(204, "")
 			}
 			role.claimed, role.active = true, true
 			assignment := runtime.Assignment{Lease: runtime.Lease{AttemptID: "attempt-" + role.id, LeaseVersion: 1},
-				ExpiresAt: time.Now().Add(time.Minute), ProjectID: "notes-project", WorkspaceID: "qa", UserID: "owner",
+				ExpiresAt: time.Now().Add(time.Minute), ProjectID: "notes-project", WorkspaceID: "notes", UserID: "owner",
 				ModelID: role.model, ModelRequests: 1, Input: json.RawMessage(`{}`)}
 			if role == worker {
 				assignment.ModelRoute = runtime.ModelRouteNodeDirect
@@ -135,8 +148,12 @@ func TestNodeRoleConfigsStartStopAndRestartIndependently(t *testing.T) {
 				return fixtureJSON(200, `{"request_id":"model-0","status":"succeeded"}`)
 			}
 		case "attempts/attempt-" + role.id + "/finish":
+			if !role.active && strings.Contains(string(body), `"status":"cancelled"`) {
+				// A session snapshot sent before the first finish reconciles as an orphan.
+				return fixtureJSON(200, `{}`)
+			}
 			if !role.stored || !strings.Contains(string(body), `"status":"succeeded"`) || !strings.Contains(string(body), `"result_ref":"notes/attempt-`+role.id+`"`) {
-				t.Error("role did not finish with its stored result")
+				t.Errorf("role %s did not finish with its stored result: stored=%v body=%s", role.id, role.stored, body)
 			}
 			role.active = false
 			role.finished <- struct{}{}

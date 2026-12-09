@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
 import { json } from '../api';
-import type { AdminRequest, ReportScope } from '../api';
+import type { AdminRequest, AdminScope } from '../api';
 import { AdminForm, DateTime, field, identifier, isIdentifier, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { SectionNav } from '../section-nav';
 import { adminHref, scopeQuery } from '../routes';
@@ -38,7 +38,7 @@ export const budgetLabels: Record<CostBudgetAlert['status'], [string, BadgeTone]
   hard_limit_reached: ['已達硬上限', 'danger'],
 };
 export const sourceLabels: Record<CostEntry['source'], string> = {
-  task_fee: '成功任務費', managed_model: '受管模型', legacy_model: '歷史模型收據', external: '外部出口',
+  task_fee: '成功任務費', managed_model: '受管模型', external: '外部出口',
 };
 export const atBasisLabels: Record<CostEntry['at_basis'], string> = {
   charged: '收費時間', reserved: '預留時間', attempt_claimed: '領取時間（參考）', task_created: '建立時間（參考）',
@@ -49,7 +49,6 @@ const reasonLabels: Record<string, string> = {
   usage_invalid: '供應商回報的 token 格式或範圍無效',
   usage_out_of_bounds: '實測 token 超過預留上界',
   price_unavailable: '無可套用的價目快照',
-  legacy_receipt: '歷史收據缺少用量與價目',
   external_usage_unobservable: '宿主出口用量未知',
 };
 const outcomeLabels: Record<string, string> = { succeeded: '模型呼叫成功', failed: '模型呼叫失敗' };
@@ -112,7 +111,7 @@ function CostSummary({ totals, lineageHref }: { totals: CostTotals[]; lineageHre
   </Panel>;
 }
 
-function CostDetails({ entries, scope, canOpenTask }: { entries: CostEntry[]; scope: ReportScope; canOpenTask: boolean }) {
+function CostDetails({ entries, canOpenTask }: { entries: CostEntry[]; canOpenTask: boolean }) {
   return <DataTable caption="逐筆成本明細" className="enterprise-cost-details">
     <thead><tr>
       {['任務與範圍', '來源與時間', '帳務狀態', '成功任務費', '輸入／輸出 token', '估計供應商成本', '預留'].map(label =>
@@ -121,12 +120,12 @@ function CostDetails({ entries, scope, canOpenTask }: { entries: CostEntry[]; sc
     <tbody>{entries.map(row => {
       const [label, tone] = stateLabels[row.state];
       const usageApplies = row.source !== 'task_fee' && row.state !== 'released';
-      const taskScope = scope.workbench_workspace_id ? scopeQuery(scope) : { project_id: row.project_id, workspace_id: row.workspace_id };
+      const taskScope = { workspace_id: row.workspace_id, project_id: row.project_id };
       return <tr key={JSON.stringify([row.task_id, row.source, row.attempt_id, row.request_id, row.route_attempt])}>
         <th scope="row">
           {canOpenTask ? <a href={adminHref('tasks', { id: row.task_id, query: taskScope })} className="admin-row-link">{row.task_id}</a>
             : <code>{row.task_id}</code>}
-          <small className="admin-subline">{row.workbench_scope?.project_id ?? row.project_id} / {row.workbench_scope?.workspace_id ?? row.workspace_id}
+          <small className="admin-subline">{row.project_id} / {row.workspace_id}
             {row.effective_agent_id ?? row.agent_id ? ` · ${row.effective_agent_id ?? row.agent_id}` : ''}</small>
           {row.target ? <small className="admin-subline">{row.target.type === 'group' ? 'Group' : 'Agent'} · {row.target.id}</small> : null}
           {row.key_lineage_id ? <small className="admin-subline">譜系 <code>{row.key_lineage_id}</code></small>
@@ -179,15 +178,16 @@ export function queryDate(date: string) {
   return date.length === 10 ? `${date}T00:00:00Z` : date || undefined;
 }
 
-export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true, budgetRequest }: {
+export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true, budgetRequest, embedded = false }: {
   read: (query: CostQuery, signal: AbortSignal) => Promise<CostReport>;
   route: AdminRoute;
-  scope: ReportScope;
+  scope: AdminScope;
   onAccessLost: () => void;
   canOpenTask?: boolean;
   budgetRequest?: AdminRequest;
+  embedded?: boolean;
 }) {
-  const { project_id, workspace_id, workbench_workspace_id, workbench_project_id } = scope;
+  const { project_id, workspace_id } = scope;
   const currency = route.query.get('currency') ?? '';
   const from = route.query.get('from') ?? '';
   const before = route.query.get('before') ?? '';
@@ -212,48 +212,52 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
   const receipt = { task_id: taskId, attempt_id: attemptId, request_id: requestId, provider_id: providerId, execution_kind: executionKind };
   const all = route.query.has('all') ? '1' : undefined;
   const description = '金額以各幣別的最小貨幣單位呈現。供應商成本依預留時的價目估算。';
-  const budgets = !workbench_workspace_id && route.query.get('view') === 'budgets';
-  const shared = { ...scopeQuery(scope), ...receipt, all, view: budgets ? 'budgets' : undefined, ...agentFilterQuery(agentId), source: source ?? undefined,
+  const budgets = route.query.get('view') === 'budgets';
+  const targetPage: AdminRoute['page'] = embedded ? 'projects' : 'costs';
+  const routeOpts = (query: Record<string, string | undefined>) => embedded && project_id
+    ? { id: project_id, detail: 'costs', query: { workspace_id, ...query } }
+    : { query };
+  const shared = { ...(embedded ? {} : scopeQuery(scope)), ...receipt, all, view: budgets ? 'budgets' : undefined, ...agentFilterQuery(agentId), source: source ?? undefined,
     at_basis: atBasis ?? undefined, key_lineage_id: keyLineageId, group_by: groupBy, return_to: returnTo };
   const readReport = useCallback((signal: AbortSignal) => read({
-    project_id, workspace_id, workbench_workspace_id, workbench_project_id, agent_id: agentId, currency: currency || undefined, from: queryDate(from),
+    workspace_id, project_id: workspace_id ? project_id : undefined, agent_id: agentId, currency: currency || undefined, from: queryDate(from),
     task_id: taskId, attempt_id: attemptId, request_id: requestId, provider_id: providerId, execution_kind: executionKind,
     before: queryDate(windowEnd || before), source: source ?? undefined, at_basis: atBasis ?? undefined, offset: offset || undefined,
     key_lineage_id: budgets ? undefined : keyLineageId, group_by: budgets ? undefined : groupBy,
-  }, signal), [read, project_id, workspace_id, workbench_workspace_id, workbench_project_id, agentId, currency, from, before, source,
+  }, signal), [read, workspace_id, project_id, agentId, currency, from, before, source,
     atBasis, offset, windowEnd, taskId, attemptId, requestId, providerId, executionKind, budgets, keyLineageId, groupBy]);
   const result = useAdminRead(readReport);
   const denied = useAccessRecovery(result.failure, onAccessLost);
   const report = result.data;
-  const page = (position: number) => adminHref('costs', {
-    query: { ...shared, currency, from, before, offset: String(position), window_end: report?.before },
-  });
-  const lineageHref = (lineageId: string) => adminHref('costs', {
-    query: { ...shared, currency, from, before, key_lineage_id: lineageId, window_end: report?.before },
-  });
+  const page = (position: number) => adminHref(targetPage, routeOpts({
+    ...shared, currency, from, before, offset: String(position), window_end: report?.before,
+  }));
+  const lineageHref = (lineageId: string) => adminHref(targetPage, routeOpts({
+    ...shared, currency, from, before, key_lineage_id: lineageId, window_end: report?.before,
+  }));
   if (denied) return null;
   return <>
-    <OverviewDrilldownHeader returnTo={returnTo} title="成本與預算" description={description} />
-    {!workbench_workspace_id ? <SectionNav label="成本與預算分頁" items={[
+    {!embedded ? <OverviewDrilldownHeader returnTo={returnTo} title="成本與預算" description={description} /> : null}
+    <SectionNav label="成本與預算分頁" items={[
       { label: '成本明細', icon: 'costs', current: !budgets,
-        href: adminHref('costs', { query: { ...shared, currency, from, before, view: undefined } }) },
+        href: adminHref(targetPage, routeOpts({ ...shared, currency, from, before, view: undefined })) },
       { label: 'Project 預算', icon: 'shield', current: budgets,
-        href: adminHref('costs', { query: { ...shared, currency, from, before, view: 'budgets' } }) },
-    ]} /> : null}
+        href: adminHref(targetPage, routeOpts({ ...shared, currency, from, before, view: 'budgets' })) },
+    ]} />
     <Panel title={budgets ? '預算查詢' : '查詢期間'} actions={<Button compact disabled={result.loading} onClick={result.reload}>重新整理</Button>}>
-      {returnTo ? <p className="ag-hint">{description}</p> : null}
+      {returnTo || embedded ? <p className="ag-hint">{description}</p> : null}
       <form className="ag-stack" key={JSON.stringify([currency, from, before, providerId, executionKind, keyLineageId, groupBy])}
         onSubmit={event => {
           event.preventDefault();
           const values = new FormData(event.currentTarget);
-          window.location.hash = adminHref('costs', { query: {
+          window.location.hash = adminHref(targetPage, routeOpts({
             ...shared, currency: currency === 'unknown' ? currency : field(values, 'currency').toUpperCase(),
-            provider_id: workbench_workspace_id ? field(values, 'provider_id') : providerId, execution_kind: workbench_workspace_id
-              ? field(values, 'execution_kind') : executionKind,
+            provider_id: field(values, 'provider_id'),
+            execution_kind: field(values, 'execution_kind'),
             key_lineage_id: budgets ? keyLineageId : field(values, 'key_lineage_id'),
             group_by: budgets ? groupBy : field(values, 'group_by'),
             from: budgets ? from : field(values, 'from'), before: budgets ? before : field(values, 'before'),
-          } });
+          }));
         }}>
         <div className="admin-pool-lookup enterprise-filters">{!budgets ? <>
           <TextField label="起始日（UTC）" type="date" name="from" defaultValue={from.slice(0, 10)} />
@@ -271,7 +275,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
         </> : null}
         <Button type="submit">查詢</Button>
         </div>
-        {workbench_workspace_id ? <details className="admin-details" open={providerId || executionKind ? true : undefined}>
+        {!budgets ? <details className="admin-details" open={providerId || executionKind ? true : undefined}>
           <summary>Provider 與執行類型</summary>
           <div className="admin-filter-bar enterprise-filters">
             <TextField label="Provider ID" name="provider_id" defaultValue={providerId} {...identifier} />
@@ -283,7 +287,7 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
       </form>
       {taskId || attemptId || requestId ? <p className="ag-hint">
         {[taskId, attemptId, requestId].filter(Boolean).map(value => <code key={value}>{value} </code>)}
-        <a href={adminHref('costs', { query: { ...shared, from, before, currency, task_id: undefined, attempt_id: undefined, request_id: undefined } })}>
+        <a href={adminHref(targetPage, routeOpts({ ...shared, from, before, currency, task_id: undefined, attempt_id: undefined, request_id: undefined }))}>
           清除收據條件
         </a>
       </p> : null}
@@ -296,12 +300,12 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
     </Panel>
     {budgets && report ? (report.budgets.length ? <BudgetAlerts budgets={report.budgets} />
       : <Panel title="目前 Project 預算"><EmptyState heading="h3" title="此範圍沒有符合的預算" /></Panel>) : null}
-    {budgets && budgetRequest && project_id && !workspace_id && report && !result.error
-      ? <BudgetEditor request={budgetRequest} project={project_id} budgets={report.budgets} onSaved={result.reload} /> : null}
+    {budgets && budgetRequest && workspace_id && project_id && report && !result.error
+      ? <BudgetEditor request={budgetRequest} workspace={workspace_id} project={project_id} budgets={report.budgets} onSaved={result.reload} /> : null}
     {!budgets && report?.totals.length ? <CostSummary totals={report.totals} lineageHref={lineageHref} /> : null}
     {!budgets && report?.by_price_version?.length ? <PriceVersions versions={report.by_price_version} /> : null}
     {!budgets && report ? <Panel title="逐筆明細" flush={report.entries.length > 0}>
-      {report.entries.length ? <CostDetails entries={report.entries} scope={scope} canOpenTask={canOpenTask} />
+      {report.entries.length ? <CostDetails entries={report.entries} canOpenTask={canOpenTask} />
         : <EmptyState heading="h3" title="此範圍及期間沒有成本紀錄" />}
       {Number(offset) > 0 || report.next_offset !== undefined ? <nav className="admin-pagination ag-panel-body" aria-label="成本明細分頁">
         {Number(offset) > 0 ? <a href={page(Math.max(0, Number(offset) - 50))}>上一頁</a> : <span />}
@@ -311,24 +315,23 @@ export function CostPage({ read, route, scope, onAccessLost, canOpenTask = true,
   </>;
 }
 
-function BudgetEditor({ request, project, budgets, onSaved }: {
-  request: AdminRequest; project: string; budgets: CostBudgetAlert[]; onSaved: () => void;
+function BudgetEditor({ request, workspace, project, budgets, onSaved }: {
+  request: AdminRequest; workspace: string; project: string; budgets: CostBudgetAlert[]; onSaved: () => void;
 }) {
   const [currency, setCurrency] = useState('');
   const [message, setMessage] = useState('');
   const current = budgets.find(budget => budget.currency === currency);
   const day = current && Date.parse(current.period_end) - Date.parse(current.period_start) === 86_400_000;
   return <Panel title="設定 Project 預算">
-    <AdminForm title={`預算門檻 · ${project}`} submit="儲存預算" success={message} onSave={async (data, form) => {
+    <AdminForm title={`預算門檻 · ${workspace}／${project}`} submit="儲存預算" success={message} onSave={async (data, form) => {
       const warning = field(data, 'warning_micros');
       const limit = field(data, 'limit_micros');
       const limitField = form.elements.namedItem('limit_micros') as HTMLInputElement;
       limitField.setCustomValidity(BigInt(limit) < BigInt(warning) ? '上限須大於或等於提醒門檻。' : '');
       if (!limitField.reportValidity()) return;
       setMessage('');
-      await request(`/projects/${encodeURIComponent(project)}/cost-budgets/${currency}`, json('PUT', {
-        period: field(data, 'period'), mode: field(data, 'mode'), warning_micros: warning, limit_micros: limit,
-      }));
+      await request(`/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/cost-budgets/${encodeURIComponent(currency)}`,
+        json('PUT', { period: field(data, 'period'), mode: field(data, 'mode'), warning_micros: warning, limit_micros: limit }));
       setMessage(`已儲存 ${currency} 預算。`);
       onSaved();
     }}>

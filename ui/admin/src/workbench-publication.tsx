@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
-import type { AdminRequest, AdminSession } from './api';
+import { Button, DataTable, EmptyState, Field, Notice, StatusBadge, TaskStatusBadge } from '@agent-gateway/ui';
+import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { adminResources } from './api';
 import { PolicyResolutionView } from './agent-resource-policy/runtime';
 import { AdminForm, DateTime, field, isIdentifier, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
@@ -11,127 +11,88 @@ import { gatewayEnterprise } from './enterprise/scoped-client';
 import { ResourceEntry } from './enterprise/task-agent-configuration';
 import { utcBoundary } from './enterprise/overview-links';
 import type { AdminRoute } from './routes';
-import { adminHref, agentResourcesHref, projectHref } from './routes';
+import { projectHref, scopedHref } from './routes';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
-import type { WorkbenchScope } from './workbench-auth';
-import { legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchScopeQuery } from './workbench-auth';
+import { isSuperadmin, workbenchAction } from './workbench-auth';
 import type { EffectiveResources, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
 import { providerAPI, publicationAPI } from './workbench-api';
 import { emptyPublication, PublicationEditor } from './workbench-publication-editor';
-import { canReadRehearsals, rehearsalHref, WorkbenchRehearsalPage } from './workbench-rehearsal';
-import { DetailHeader } from './workbench-shell';
+import { canReadRehearsals } from './workbench-access';
+import { rehearsalHref } from './workbench-rehearsal';
 
 type PublicationAPI = ReturnType<typeof publicationAPI>;
 type Draft = ReleaseDraft<PublicationSettings>;
 type Revision = ReleaseRevision<PublicationSettings>;
 const draftStates: Record<Draft['state'], string> = { draft: '草稿', approved: '已核准', rejected: '已駁回', published: '已發布' };
 
-export function WorkbenchProjectPage({ request, route, scope, session, canReadTasks, canReadStatistics }: {
-  request: AdminRequest; route: AdminRoute; scope: WorkbenchScope; session: AdminSession;
+export function WorkbenchPublicationSection({ request, route, scope, session, canReadTasks, canReadStatistics }: {
+  request: AdminRequest; route: AdminRoute; scope: Required<AdminScope>; session: AdminSession;
   canReadTasks: boolean; canReadStatistics: boolean;
 }) {
   const api = useMemo(() => publicationAPI(request), [request]);
   const target = useMemo(() => ({ ...scope, agent_id: '' }), [scope.project_id, scope.workspace_id]);
-  const workspace = session.workbench?.workspaces.find(item => item.id === scope.workspace_id);
-  const canRelease = workbenchAction(session, 'release.publish', scope) || workbenchGlobalAdmin(session);
-  const canEvaluate = session.actor?.kind === 'human' && (workbenchAction(session, 'evaluation.run', scope) ||
-    Boolean(session.grants?.some(grant => grant.role === 'platform_admin' && !grant.scope.project_id &&
-      grant.permissions?.includes('agent.evaluation.read') && grant.permissions?.includes('agent.evaluation.run'))));
+  const canRelease = workbenchAction(session, 'release.publish', scope) || isSuperadmin(session);
+  const canEvaluate = session.actor?.kind === 'human' && (workbenchAction(session, 'evaluation.run', scope) || isSuperadmin(session));
   const canRehearse = canReadRehearsals(session, scope);
-
-  if (route.id === 'rehearsal' && !route.detail) {
-    if (!canRehearse || !scope.workspace_id || !scope.project_id) return <Notice message="目前無法存取這個調度演練。" />;
-    return <WorkbenchRehearsalPage key={`${scope.workspace_id}/${scope.project_id}`} request={request}
-      scope={{ workspace_id: scope.workspace_id, project_id: scope.project_id }} query={route.query} />;
-  }
-
-  if (!scope.project_id) {
-    const workspaces = (workspace ? [workspace] : session.workbench?.workspaces ?? []).filter(item => {
-      const scope = { workspace_id: item.id };
-      return workbenchGlobalAdmin(session) || workbenchAction(session, 'release.publish', scope) ||
-        workbenchAction(session, 'settings.read', scope);
-    });
-    return <>
-      <PageHeader title="專案工作台" />
-      <Panel title="可用 Project" flush>
-        {workspaces.some(item => item.project_ids.length) ? <DataTable caption="已授權 Project">
-          <thead><tr><th scope="col">Project</th><th scope="col">Workspace</th></tr></thead>
-          <tbody>{workspaces.flatMap(item => item.project_ids.map(project => <tr key={`${item.id}/${project}`}>
-            <th scope="row"><a href={workbenchHref('workbench', { workspace_id: item.id, project_id: project })}>{project}</a></th>
-            <td><code>{item.id}</code></td>
-          </tr>))}</tbody>
-        </DataTable> : <EmptyState heading="h3" title="此範圍尚無已授權的 Project" />}
-      </Panel>
-    </>;
-  }
 
   if (route.detail === 'evaluation') {
     const type = route.query.get('target_type');
     const id = route.query.get('target_id') ?? '';
-    if (!canEvaluate || !isIdentifier(route.id) || !isIdentifier(id) || (type !== 'agent' && type !== 'group')) {
+    const agent = route.query.get('agent_id') ?? '';
+    if (!canEvaluate || !isIdentifier(agent) || !isIdentifier(id) || (type !== 'agent' && type !== 'group')) {
       return <Notice message="目前無法存取這個版本試跑。" />;
     }
-    return <PublicationEvaluation key={`${route.id}/${type}/${id}`} api={api} scope={target} agent={route.id}
+    return <PublicationEvaluation key={`${agent}/${type}/${id}`} api={api} scope={target} agent={agent}
       target={{ type, id }} route={route} />;
   }
 
-  const legacy = legacyScopeForProject(session, scope);
-  const can = (action: string) => workbenchGlobalAdmin(session) || workbenchAction(session, action, scope);
-  const links: { label: string; href: string }[] = [];
-  if (legacy) {
-    if (can('agent.write') || can('settings.read')) links.push({ label: 'Agent 分配', href: projectHref(legacy.project_id, 'agents', legacy.workspace_id) });
-    if (can('key.issue')) links.push({ label: '消費端 API Keys', href: projectHref(legacy.project_id, 'keys', legacy.workspace_id) });
-    if (can('settings.read')) links.push({ label: 'Project 政策', href: projectHref(legacy.project_id, 'policy') });
-    if (can('budget.write')) links.push({ label: 'Project 預算', href: adminHref('costs', { query: { project_id: legacy.project_id, view: 'budgets' } }) });
-    if (can('harness.write') || can('skill.write')) links.push({ label: 'Harness 與 Skill', href: agentResourcesHref(legacy.project_id) });
-  }
   return <PublicationWorkspace key={`${scope.workspace_id}/${scope.project_id}/${canRelease}`} request={request} api={api} target={target}
     route={route} scope={scope} canRelease={canRelease} canReadTasks={canReadTasks} canReadStatistics={canReadStatistics}
-    canEvaluate={canEvaluate} canRehearse={canRehearse} links={links}
-    canCheckModels={workbenchAction(session, 'agent.write', scope) || workbenchGlobalAdmin(session)}
+    canEvaluate={canEvaluate} canRehearse={canRehearse}
+    canCheckModels={workbenchAction(session, 'agent.write', scope) || isSuperadmin(session)}
     canEdit={canRelease && session.actor?.kind === 'human'} actor={session.actor?.id} />;
 }
 
 function PublicationWorkspace({ request, api, target, route, scope, canRelease, canEdit, canCheckModels, canReadTasks, canReadStatistics,
-  canEvaluate, canRehearse, links, actor }: {
-  request: AdminRequest; api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: WorkbenchScope;
+  canEvaluate, canRehearse, actor }: {
+  request: AdminRequest; api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: Required<AdminScope>;
   canRelease: boolean; canEdit: boolean; canCheckModels: boolean; actor?: string;
   canReadTasks: boolean; canReadStatistics: boolean;
-  canEvaluate: boolean; canRehearse: boolean; links: { label: string; href: string }[];
+  canEvaluate: boolean; canRehearse: boolean;
 }) {
-  const home = workbenchHref('workbench', scope);
-  const draftHref = (id: string) => workbenchHref('workbench', scope, id, 'draft');
-  const revisionHref = (number: number) => workbenchHref('workbench', scope, String(number), 'revision');
-  const openedDraft = route.detail === 'draft' && route.id && canRelease;
-  const openedRevision = route.detail === 'revision' && /^[1-9]\d*$/.test(route.id);
-  const validPage = !route.id || Boolean(openedDraft || openedRevision);
+  const home = projectHref(scope);
+  const draftHref = (id: string) => projectHref(scope, undefined, { draft_id: id });
+  const revisionHref = (number: number) => projectHref(scope, undefined, { revision: String(number) });
+  const draftId = route.query.get('draft_id') ?? '';
+  const revisionParam = route.query.get('revision') ?? '';
+  const openedDraft = draftId && canRelease ? draftId : '';
+  const openedRevision = !openedDraft && /^[1-9]\d*$/.test(revisionParam) ? revisionParam : '';
+  const validPage = (!draftId && !revisionParam) || Boolean(openedDraft || openedRevision);
   const latest = useAdminRead(useCallback(signal => api.versions(target, signal, { limit: 1 }), [api, target]), undefined, validPage);
   const current = latest.data?.revisions[0];
   const versionLoading = !latest.data || latest.loading || Boolean(latest.error);
   if (!validPage) return <Notice message="找不到這個發布頁面。" />;
 
-  return <>
-    {route.id ? <DetailHeader title={openedDraft ? '專案發布草稿' : `發布版本 v${route.id}`}
-      id={openedDraft ? route.id : undefined} backHref={home} backLabel="返回專案發布" focusHeading />
-      : <PageHeader title={scope.project_id!} actions={<div className="ag-actions">
-        {canEdit && !versionLoading ? <a className="button primary"
-          href={adminHref('workbench', { query: { ...workbenchScopeQuery(scope), create: '1' } })}>新增發布草稿</a> : null}
-        <a className="button" href={workbenchHref('workbench', { workspace_id: scope.workspace_id })}>返回 Project 清單</a>
-      </div>} />}
+  return <div className="ag-stack">
+    {openedDraft || openedRevision ? <header className="ag-page-header">
+      <div><h2>{openedDraft ? `專案發布草稿 · ${openedDraft}` : `發布版本 v${openedRevision}`}</h2></div>
+      <div className="ag-actions"><a className="button" href={home}>返回專案發布</a></div>
+    </header> : canEdit && !versionLoading ? <div className="ag-actions">
+      <a className="button primary" href={projectHref(scope, undefined, { create: '1' })}>新增發布草稿</a>
+    </div> : null}
     <ReadFeedback resource={latest} label="目前發布版本" />
-    {openedDraft && latest.data ? <PublicationDraft key={route.id} id={route.id} api={api} target={target} current={current}
+    {openedDraft && latest.data ? <PublicationDraft key={openedDraft} id={openedDraft} api={api} target={target} scope={scope} current={current}
       actor={actor} canEdit={canEdit} versionLoading={versionLoading} onUpdate={latest.reload} onPublished={revision => {
         latest.reload();
         window.location.hash = revisionHref(revision);
       }} /> : null}
-    {openedRevision && latest.data && !latest.error ? <PublicationRevision key={route.id} api={api} target={target} revision={Number(route.id)}
+    {openedRevision && latest.data && !latest.error ? <PublicationRevision key={openedRevision} api={api} target={target} revision={Number(openedRevision)}
       currentRevision={current?.revision ?? 0} canEdit={canEdit} onRestore={draft => { window.location.hash = draftHref(draft.draft_id); }} /> : null}
-    {!route.id ? <>
+    {!openedDraft && !openedRevision ? <>
       {route.query.has('create') && canEdit && latest.data ? <NewPublicationDraft api={api} target={target} current={current}
         loading={versionLoading} onRefresh={latest.reload} onCancel={() => { window.location.hash = home; }} onCreated={draft => {
           window.location.hash = draftHref(draft.draft_id);
         }} /> : null}
-      {links.length ? <div className="ag-actions">{links.map(link => <a key={link.href} href={link.href}>{link.label}</a>)}</div> : null}
       {canReadStatistics || canReadTasks ? <ProjectActivity request={request} scope={scope} statistics={canReadStatistics} tasks={canReadTasks} /> : null}
       {latest.data && !latest.error ? <Panel title="已發布的 Group 與 Agent" actions={<Button compact disabled={latest.loading}
         onClick={latest.reload}>重新整理</Button>}>
@@ -139,38 +100,38 @@ function PublicationWorkspace({ request, api, target, route, scope, canRelease, 
           <p>發布版本 <a href={revisionHref(current.revision)}>v{current.revision}</a>
             {current.published_at ? <> · <DateTime value={current.published_at} /></> : null}</p>
           <PublicationTargets settings={current.settings} />
-          {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} revision={current} canEvaluate={canEvaluate} /> : null}
+          {canRelease ? <EffectiveResourceLookup key={current.revision} api={api} target={target} scope={scope} revision={current} canEvaluate={canEvaluate} /> : null}
         </> : <EmptyState title={current ? '目前版本未提供發布設定' : '尚無已發布版本'} heading="h3" />}
         <div className="ag-actions">
           {canRehearse ? <a href={rehearsalHref(scope)}>調度演練</a> : null}
-          {canReadTasks ? <a href={workbenchHref('nodes', scope)}>節點席位</a> : null}
+          {canReadTasks ? <a href={scopedHref('nodes', scope)}>節點席位</a> : null}
         </div>
       </Panel> : null}
-      {canCheckModels ? <EligibleModels request={request} workspace={scope.workspace_id!} /> : null}
+      {canCheckModels ? <EligibleModels request={request} workspace={scope.workspace_id} /> : null}
       {!latest.error ? <PublicationHistory api={api} target={target} route={route} scope={scope} canRelease={canRelease} /> : null}
     </> : null}
-  </>;
+  </div>;
 }
 
 function ProjectActivity({ request, scope, statistics, tasks }: {
-  request: AdminRequest; scope: WorkbenchScope; statistics: boolean; tasks: boolean;
+  request: AdminRequest; scope: Required<AdminScope>; statistics: boolean; tasks: boolean;
 }) {
   const { workspace_id, project_id } = scope;
   const reader = useMemo(() => gatewayEnterprise(adminResources(request), request), [request]);
   const readStatistics = useCallback((signal: AbortSignal) => reader.overview!(
-    workbenchScopeQuery({ workspace_id, project_id }), signal), [reader, workspace_id, project_id]);
+    { workspace_id, project_id }, signal), [reader, workspace_id, project_id]);
   const readFailed = useCallback((signal: AbortSignal) => reader.tasks({
-    project: '', workbenchWorkspace: workspace_id, workbenchProject: project_id, status: 'failed', query: '', limit: 5,
+    workspace: workspace_id, project: project_id, status: 'failed', query: '', limit: 5,
   }, signal), [reader, workspace_id, project_id]);
   const overview = useAdminRead(readStatistics, undefined, statistics);
   const failed = useAdminRead(readFailed, undefined, tasks);
   const current = overview.data?.current;
   const counts = current?.availability.tasks === 'unavailable' ? undefined : current?.tasks;
-  const taskList = adminHref('tasks', { query: { ...workbenchScopeQuery(scope), status: 'failed' } });
+  const taskList = scopedHref('tasks', scope, undefined, undefined, { status: 'failed' });
 
   return <Panel title="專案營運" actions={<div className="ag-actions">
-    {statistics ? <a href={workbenchHref('overview', scope)}>完整統計</a> : null}
-    {tasks ? <a href={workbenchHref('tasks', scope)}>任務清單</a> : null}
+    {statistics ? <a href={scopedHref('overview', scope)}>完整統計</a> : null}
+    {tasks ? <a href={scopedHref('tasks', scope)}>任務清單</a> : null}
   </div>}>
     <ReadFeedback resource={overview} label="專案統計" />
     {current ? <>
@@ -187,7 +148,7 @@ function ProjectActivity({ request, scope, statistics, tasks }: {
       <DataTable caption="此 Project 最近五筆失敗任務">
         <thead><tr><th scope="col">任務</th><th scope="col">狀態</th><th scope="col">更新時間</th></tr></thead>
         <tbody>{failed.data.tasks.map(task => <tr key={task.task_id}>
-          <th scope="row"><a href={adminHref('tasks', { id: task.task_id, query: { ...workbenchScopeQuery(scope), status: 'failed' } })}>{task.task_id}</a></th>
+          <th scope="row"><a href={scopedHref('tasks', scope, task.task_id, undefined, { status: 'failed' })}>{task.task_id}</a></th>
           <td><TaskStatusBadge status={task.status} />{task.reason_code ? <code className="admin-subline">{task.reason_code}</code> : null}</td>
           <td><DateTime value={task.updated_at} /></td>
         </tr>)}</tbody>
@@ -214,15 +175,15 @@ function NewPublicationDraft({ api, target, current, loading, onRefresh, onCance
 }
 
 function PublicationHistory({ api, target, route, scope, canRelease }: {
-  api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: WorkbenchScope; canRelease: boolean;
+  api: PublicationAPI; target: ReleaseTarget; route: AdminRoute; scope: Required<AdminScope>; canRelease: boolean;
 }) {
   const before = canRelease ? route.query.get('before_draft_id') || undefined : undefined;
   const rawRevision = route.query.get('before_revision');
   const beforeRevision = rawRevision && /^[1-9]\d*$/.test(rawRevision) ? Number(rawRevision) : undefined;
   const drafts = useAdminRead(useCallback(signal => api.drafts(target, signal, { before }), [api, target, before]), undefined, canRelease);
   const versions = useAdminRead(useCallback(signal => api.versions(target, signal, { before: beforeRevision }), [api, target, beforeRevision]));
-  const page = (draft?: string, revision?: number) => adminHref('workbench', {
-    query: { ...workbenchScopeQuery(scope), before_draft_id: draft, before_revision: revision?.toString() },
+  const page = (draft?: string, revision?: number) => projectHref(scope, undefined, {
+    before_draft_id: draft, before_revision: revision?.toString(),
   });
   return <>
     {canRelease ? <Panel title="發布草稿" flush actions={<Button compact disabled={drafts.loading} onClick={drafts.reload}>重新整理</Button>}>
@@ -230,7 +191,7 @@ function PublicationHistory({ api, target, route, scope, canRelease }: {
       {drafts.data?.drafts.length ? <DataTable caption="發布草稿">
         <thead><tr><th scope="col">草稿</th><th scope="col">提案人</th><th scope="col">狀態</th><th scope="col">更新時間</th></tr></thead>
         <tbody>{drafts.data.drafts.map(draft => <tr key={draft.draft_id}>
-          <th scope="row"><a href={workbenchHref('workbench', scope, draft.draft_id, 'draft')}>{draft.change_reason_code}</a>
+          <th scope="row"><a href={projectHref(scope, undefined, { draft_id: draft.draft_id })}>{draft.change_reason_code}</a>
             <span className="admin-subline">草稿 v{draft.draft_version} · 基準 v{draft.base_revision}</span></th>
           <td><code>{draft.author_id}</code></td>
           <td>{draftStates[draft.state]}</td><td>{draft.updated_at ? <DateTime value={draft.updated_at} /> : '—'}</td>
@@ -246,7 +207,7 @@ function PublicationHistory({ api, target, route, scope, canRelease }: {
       {versions.data?.revisions.length ? <DataTable caption="發布紀錄">
         <thead><tr><th scope="col">版本</th><th scope="col">發布者</th><th scope="col">發布時間</th><th scope="col">異動原因</th></tr></thead>
         <tbody>{versions.data.revisions.map(revision => <tr key={revision.revision}>
-          <th scope="row"><a href={workbenchHref('workbench', scope, String(revision.revision), 'revision')}>v{revision.revision}</a></th>
+          <th scope="row"><a href={projectHref(scope, undefined, { revision: String(revision.revision) })}>v{revision.revision}</a></th>
           <td><code>{revision.published_by}</code></td><td>{revision.published_at ? <DateTime value={revision.published_at} /> : '—'}</td>
           <td>{revision.change_reason_code}</td>
         </tr>)}</tbody>
@@ -259,8 +220,8 @@ function PublicationHistory({ api, target, route, scope, canRelease }: {
   </>;
 }
 
-function PublicationDraft({ id, api, target, current, canEdit, versionLoading, actor, onUpdate, onPublished }: {
-  id: string; api: PublicationAPI; target: ReleaseTarget; current?: Revision; canEdit: boolean;
+function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoading, actor, onUpdate, onPublished }: {
+  id: string; api: PublicationAPI; target: ReleaseTarget; scope: Required<AdminScope>; current?: Revision; canEdit: boolean;
   actor?: string; versionLoading: boolean; onUpdate: () => void; onPublished: (revision: number) => void;
 }) {
   const read = useAdminRead(useCallback(signal => api.draft(target, id, signal), [api, target, id]));
@@ -289,7 +250,7 @@ function PublicationDraft({ id, api, target, current, canEdit, versionLoading, a
         <div><dt>提案人</dt><dd><code>{draft.author_id}</code></dd></div>
         <div><dt>異動原因</dt><dd><code>{draft.change_reason_code}</code></dd></div>
         {draft.published_revision ? <div><dt>已發布版本</dt><dd>
-          <a href={workbenchHref('workbench', target, String(draft.published_revision), 'revision')}>v{draft.published_revision}</a>
+          <a href={projectHref(scope, undefined, { revision: String(draft.published_revision) })}>v{draft.published_revision}</a>
         </dd></div> : null}
       </dl>
       {staleBase && draft.state !== 'published' ? <Notice message="發布基準已變更。確認目前與草稿的差異後，再更新基準和執行預檢。" /> : null}
@@ -416,8 +377,8 @@ function MountSummary({ mounts }: { mounts?: PublicationMounts }) {
   </small> : null;
 }
 
-function EffectiveResourceLookup({ api, target, revision, canEvaluate }: {
-  api: PublicationAPI; target: ReleaseTarget; revision: Revision; canEvaluate: boolean;
+function EffectiveResourceLookup({ api, target, scope, revision, canEvaluate }: {
+  api: PublicationAPI; target: ReleaseTarget; scope: Required<AdminScope>; revision: Revision; canEvaluate: boolean;
 }) {
   const settings = revision.settings!;
   const choices: { target: PublicationTarget; members: string[] }[] = [
@@ -458,29 +419,33 @@ function EffectiveResourceLookup({ api, target, revision, canEvaluate }: {
       <EffectiveManifest manifest={result.agent_resources} />
       {result.agent_resource_policy ? <PolicyResolutionView snapshot={result.agent_resource_policy} /> : null}
     </div> : null}
-    {canEvaluate && member ? <div><a className="button secondary" href={evaluationHref(target, member, choice.target)}>試跑此目標的版本</a></div> : null}
+    {canEvaluate && member ? <div><a className="button secondary" href={evaluationHref(scope, member, choice.target)}>試跑此目標的版本</a></div> : null}
   </div>;
 }
 
-function evaluationHref(scope: WorkbenchScope, agent: string, target: PublicationTarget, run?: string) {
-  return adminHref('workbench', { id: agent, detail: 'evaluation', query: {
-    ...workbenchScopeQuery(scope), target_type: target.type, target_id: target.id, run_id: run,
-  } });
+function evaluationHref(scope: Required<AdminScope>, agent: string, target: PublicationTarget, run?: string) {
+  return projectHref(scope, 'evaluation', {
+    agent_id: agent, target_type: target.type, target_id: target.id, run_id: run,
+  });
 }
 
 function PublicationEvaluation({ api, scope, agent, target, route }: {
   api: PublicationAPI; scope: ReleaseTarget; agent: string; target: PublicationTarget; route: AdminRoute;
 }) {
   const [client] = useState(() => api.evaluation(scope, agent, target));
+  const projectScope: Required<AdminScope> = { workspace_id: scope.workspace_id!, project_id: scope.project_id! };
   return <div className="evaluation-page ag-stack">
-    <DetailHeader title="專案發布版本試跑" id={agent} backHref={workbenchHref('workbench', scope)} backLabel="返回專案發布" />
+    <header className="ag-page-header">
+      <div><h2>專案發布版本試跑 · <code>{agent}</code></h2></div>
+      <div className="ag-actions"><a className="button" href={projectHref(projectScope)}>返回專案發布</a></div>
+    </header>
     <Panel title="案例與版本比較">
       <p>{target.type === 'group' ? 'Group' : 'Agent'} <code>{target.id}</code> · 路徑上的 Agent <code>{agent}</code></p>
       <ScopedEvaluation api={client} governance={api} target={scope} scope={{
         project_id: scope.project_id!, workspace_id: scope.workspace_id!,
         project_name: scope.project_id!, workspace_name: scope.workspace_id!, can_run: true,
       }} runId={route.query.get('run_id') ?? ''} onRunSelect={run => {
-        window.location.hash = evaluationHref(scope, agent, target, run || undefined);
+        window.location.hash = evaluationHref(projectScope, agent, target, run || undefined);
       }} />
     </Panel>
   </div>;

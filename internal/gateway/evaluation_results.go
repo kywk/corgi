@@ -54,10 +54,10 @@ func listEvaluations(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid evaluation run cursor")
 	}
 	rows, err := op.rows(`SELECT `+evaluationRunFields+` FROM gateway_evaluation_runs
-		WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND (definition ? 'workbench_target')=$6 AND
+		WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND
 		($4='' OR (created_at,id)<(SELECT created_at,id FROM gateway_evaluation_runs
-			 WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND id=$4 AND (definition ? 'workbench_target')=$6))
-		ORDER BY created_at DESC,id DESC LIMIT $5`, target.ProjectID, target.WorkspaceID, target.AgentID, cursor, limit+1, op.workbenchPathScope().ProjectID != "")
+			 WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND id=$4))
+		ORDER BY created_at DESC,id DESC LIMIT $5`, target.ProjectID, target.WorkspaceID, target.AgentID, cursor, limit+1)
 	if err != nil {
 		return reply{}, err
 	}
@@ -136,8 +136,8 @@ func getEvaluation(op *operation) (reply, error) {
 	var raw, encrypted []byte
 	fields := append(detail.scanFields(&raw), &encrypted)
 	err = op.row("SELECT "+evaluationRunFields+`,CASE WHEN expires_at>$5 THEN execution_ciphertext END
-		FROM gateway_evaluation_runs WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND id=$4 AND (definition ? 'workbench_target')=$6`,
-		target.ProjectID, target.WorkspaceID, target.AgentID, id, op.now, op.workbenchPathScope().ProjectID != "").Scan(fields...)
+		FROM gateway_evaluation_runs WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3 AND id=$4`,
+		target.ProjectID, target.WorkspaceID, target.AgentID, id, op.now).Scan(fields...)
 	if err != nil {
 		return reply{}, missing(err)
 	}

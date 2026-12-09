@@ -3,7 +3,6 @@ package gateway
 import (
 	"net/http"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -15,50 +14,17 @@ type keyCostAlert struct {
 }
 
 func (g *Gateway) keyCostAlertRoutes() {
-	access := workbenchWorkspaceRoute(workbenchBudgetWrite, RoleProjectAdmin)
-	// A Key may be limited to a Workspace. Authorize its stored scope after
-	// authenticating the administrator and resolving mapped budget grants.
-	g.route("PUT /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", adminSession, "key.cost_alert.put", putKeyCostAlert, access)
-	g.route("DELETE /v1/admin/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}", adminSession, "key.cost_alert.delete", deleteKeyCostAlert, access)
+	const alert = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/cost-alerts/{currency}"
+	g.route("PUT "+alert, workbenchBudgetWrite, "key.cost_alert.put", putKeyCostAlert)
+	g.route("DELETE "+alert, workbenchBudgetWrite, "key.cost_alert.delete", deleteKeyCostAlert)
 }
 
 func (op *operation) costAlertKey() (ProjectKey, error) {
-	grants := op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)
-	if len(grants) == 0 && !op.hasWorkbenchRouteAction() {
-		return ProjectKey{}, errForbidden
-	}
-	projectID := op.request.PathValue("project_id")
-	if !slices.ContainsFunc(grants, func(g Grant) bool {
-		return g.Scope.ProjectID == "" || g.Scope.ProjectID == projectID
-	}) {
-		return ProjectKey{}, errNotFound
-	}
-	p, err := op.managedProject()
+	_, key, err := op.manageKey(workbenchBudgetWrite)
 	if err != nil {
 		return ProjectKey{}, err
-	}
-	key, err := scanKey(op.row("SELECT "+keyFields+" FROM gateway_keys WHERE project_id=$1 AND id=$2",
-		p.ID, op.request.PathValue("key_id")))
-	if err != nil {
-		return ProjectKey{}, err
-	}
-	covers := func(workspaceID string) bool {
-		return slices.ContainsFunc(grants, func(g Grant) bool { return g.Scope.covers(Scope{p.ID, workspaceID}) })
-	}
-	if !covers("") {
-		if key.Role != RoleProject || len(key.WorkspaceIDs) == 0 {
-			return ProjectKey{}, errNotFound
-		}
-		for _, workspaceID := range key.WorkspaceIDs {
-			if !covers(workspaceID) {
-				return ProjectKey{}, errNotFound
-			}
-		}
 	}
 	op.event.ResourceID = key.ID
-	if len(key.WorkspaceIDs) == 1 {
-		op.event.WorkspaceID = key.WorkspaceIDs[0]
-	}
 	return key, nil
 }
 
@@ -80,13 +46,14 @@ func putKeyCostAlert(op *operation) (reply, error) {
 	if alert.WarningMicros == "" {
 		alert.WarningMicros = "0"
 	}
-	if _, err := op.exec(`INSERT INTO gateway_key_cost_alerts (project_id,lineage_id,currency,period,warning_micros)
-		VALUES ($1,$2,$3,$4,$5) ON CONFLICT (project_id,lineage_id,currency) DO UPDATE
+	if _, err := op.exec(`INSERT INTO gateway_key_cost_alerts (workspace_id,project_id,lineage_id,currency,period,warning_micros)
+		VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (workspace_id,project_id,lineage_id,currency) DO UPDATE
 		SET period=excluded.period,warning_micros=excluded.warning_micros`,
-		key.ProjectID, key.LineageID, currency, alert.Period, alert.WarningMicros); err != nil {
+		key.WorkspaceID, key.ProjectID, key.LineageID, currency, alert.Period, alert.WarningMicros); err != nil {
 		return reply{}, err
 	}
-	_, err = op.exec(`SELECT gateway_observe_key_cost($1,$2,$3,$4,$5,$5)`, key.ProjectID, key.ID, key.LineageID, currency, op.now)
+	_, err = op.exec(`SELECT gateway_observe_key_cost($1,$2,$3,$4,$5,$6,$6)`,
+		key.WorkspaceID, key.ProjectID, key.ID, key.LineageID, currency, op.now)
 	return respond(http.StatusOK, alert), err
 }
 
@@ -99,8 +66,8 @@ func deleteKeyCostAlert(op *operation) (reply, error) {
 	if !agentCurrency.MatchString(currency) {
 		return reply{}, errNotFound
 	}
-	_, err = op.exec(`DELETE FROM gateway_key_cost_alerts WHERE project_id=$1 AND lineage_id=$2 AND currency=$3`,
-		key.ProjectID, key.LineageID, currency)
+	_, err = op.exec(`DELETE FROM gateway_key_cost_alerts WHERE workspace_id=$1 AND project_id=$2 AND lineage_id=$3 AND currency=$4`,
+		key.WorkspaceID, key.ProjectID, key.LineageID, currency)
 	return respond(http.StatusNoContent, nil), err
 }
 
@@ -109,7 +76,7 @@ func putCostBudgetWithEvents(op *operation) (reply, error) {
 	if err != nil {
 		return out, err
 	}
-	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$3)`,
-		op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
+	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$4,$4)`,
+		op.request.PathValue("workspace_id"), op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
 	return out, err
 }

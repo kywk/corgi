@@ -4,13 +4,10 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"sync/atomic"
@@ -19,47 +16,22 @@ import (
 
 	receiver "github.com/whippet/corgi/examples/event-receiver"
 	"github.com/whippet/corgi/internal/gateway"
+	"github.com/whippet/corgi/internal/testdb"
 )
 
+const ga10Workspace = "reports"
 const ga10Project = "sample-project"
+const ga10ProjectPath = "/v1/admin/workspaces/" + ga10Workspace + "/projects/" + ga10Project
 const ga10Subscription = "/v1/admin/event-subscriptions/ga10-receiver"
 
 func governanceTestConfig(t *testing.T) gateway.Config {
 	t.Helper()
-	raw := os.Getenv("GATEWAY_TEST_DATABASE_URL")
-	if raw == "" {
-		t.Skip("set GATEWAY_TEST_DATABASE_URL to an isolated PostgreSQL database")
-	}
-	dsn, err := url.Parse(raw)
-	if err != nil || (dsn.Scheme != "postgres" && dsn.Scheme != "postgresql") {
-		t.Fatal("invalid PostgreSQL test configuration")
-	}
-	db, err := sql.Open("postgres", raw)
-	if err != nil {
-		t.Fatal("open PostgreSQL fixture failed")
-	}
-	t.Cleanup(func() { db.Close() })
-	var nonce [12]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		t.Fatal("generate schema name failed")
-	}
-	schema := "corgi_governance_" + hex.EncodeToString(nonce[:])
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal("create isolated governance schema failed")
-	}
-	t.Cleanup(func() {
-		if _, err := db.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error("remove isolated governance schema failed")
-		}
-	})
-	params := dsn.Query()
-	params.Set("search_path", schema)
-	dsn.RawQuery = params.Encode()
+	dsn := testdb.New(t)
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal("generate fixture encryption key failed")
 	}
-	return gateway.Config{DatabaseURL: dsn.String(), EncryptionKey: key}
+	return gateway.Config{DatabaseURL: dsn, EncryptionKey: key}
 }
 
 func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator string) string {
@@ -68,23 +40,26 @@ func governanceTestGateway(t *testing.T, cfg gateway.Config, adminDir, operator 
 	defer cancel()
 	admin := gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
 		return gateway.AdminIdentity{Actor: gateway.Actor{Kind: "human", ID: operator},
-			Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}}}, nil
+			Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}}}, nil
 	}}
 	app, err := gateway.OpenWithAdmin(gateway.WithEventLoopbackHTTP(ctx), cfg, admin)
 	if err != nil {
 		t.Fatal("start Gateway failed")
 	}
 	t.Cleanup(func() { app.Close() })
-	handler := app.Handler()
-	if adminDir != "" {
-		mux := http.NewServeMux()
-		mux.Handle("/v1/", handler)
-		mux.Handle("/", http.FileServer(http.Dir(adminDir)))
-		handler = mux
-	}
-	server := httptest.NewServer(handler)
+	server := httptest.NewServer(governanceHandler(app.Handler(), adminDir))
 	t.Cleanup(server.Close)
 	return server.URL
+}
+
+func governanceHandler(handler http.Handler, adminDir string) http.Handler {
+	if adminDir == "" {
+		return handler
+	}
+	mux := http.NewServeMux()
+	mux.Handle("/v1/", handler)
+	mux.Handle("/", http.FileServer(http.Dir(adminDir)))
+	return mux
 }
 
 func ga10API(t *testing.T, ctx context.Context, base, method, path string, body any, want int, result any) {
@@ -130,13 +105,15 @@ type consumerEventKey struct {
 
 func issueConsumerEventKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
 	t.Helper()
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects",
-		map[string]any{"id": ga10Project, "name": "事件驗收專案", "limits": map[string]any{"workspace_ids": []string{"reports"}}}, 201, nil)
-	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/projects/"+ga10Project+"/workspaces/reports",
-		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces",
+		map[string]any{"id": ga10Workspace, "name": "Reports"}, 201, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces/"+ga10Workspace+"/projects",
+		map[string]any{"id": ga10Project, "name": "事件驗收專案"}, 201, nil)
 	var issued consumerEventKey
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects/"+ga10Project+"/keys",
-		map[string]any{"name": "fixture-key", "workspace_ids": []string{"reports"}}, 201, &issued)
+	ga10API(t, ctx, base, http.MethodPost, ga10ProjectPath+"/keys", map[string]any{
+		"name": "fixture-key", "environment": "non_prod", "owner_actor_id": "ga10-operator",
+		"owning_team": "qa", "description": "Event delivery fixture",
+	}, 201, &issued)
 	return issued
 }
 
@@ -188,16 +165,24 @@ func TestGA10EventOutlet(t *testing.T) {
 	}))
 	defer server.Close()
 
-	var subscription struct{ Secret string }
+	var subscription struct {
+		Secret      string
+		WorkspaceID string `json:"workspace_id"`
+		ProjectID   string `json:"project_id"`
+	}
 	ga10API(t, ctx, primary, http.MethodPut, ga10Subscription, map[string]any{
-		"url": server.URL + "/events", "project_id": ga10Project, "event_types": []string{"key.revoked"}, "enabled": true,
+		"url": server.URL + "/events", "workspace_id": ga10Workspace, "project_id": ga10Project,
+		"event_types": []string{"key.revoked"}, "enabled": true,
 	}, 200, &subscription)
+	if subscription.WorkspaceID != ga10Workspace || subscription.ProjectID != ga10Project {
+		t.Fatal("subscription response lost the selected scope")
+	}
 	handler, err := receiver.Handler(state, [][]byte{[]byte(subscription.Secret)})
 	if err != nil {
 		t.Fatal("start signing example failed")
 	}
 	verified.Store(&receiverHandler{handler})
-	ga10API(t, ctx, primary, http.MethodDelete, "/v1/admin/projects/"+ga10Project+"/keys/"+keyID, nil, 204, nil)
+	ga10API(t, ctx, primary, http.MethodDelete, ga10ProjectPath+"/keys/"+keyID, nil, 204, nil)
 
 	first := waitConsumerEventDelivery(t, ctx, peer, ga10Subscription, 1)
 	if first.EventID == "" || calls.Load() != 1 {

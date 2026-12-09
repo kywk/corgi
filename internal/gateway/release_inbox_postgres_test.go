@@ -11,36 +11,36 @@ import (
 func TestPostgresReleaseInbox(t *testing.T) {
 	const inbox = "/admin/release-inbox"
 	const author, reviewer = "inbox-author", "inbox-reviewer"
-	alphaQA, betaQA := Scope{"alpha", "qa"}, Scope{"beta", "qa"}
-	grants := map[string][]Grant{
-		author:      {{Role: RolePlatformAdmin}},
-		reviewer:    {{Role: RolePlatformAdmin}},
-		"project":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}},
-		"workspace": {{Role: RoleProjectAdmin, Scope: alphaQA}},
-		"mixed":     {{Role: RoleProjectAdmin, Scope: alphaQA}, {Role: RolePlatformAdmin, Scope: betaQA}, {Role: RoleOperator}},
-		"overlap":   {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha"}}, {Role: RoleProjectAdmin, Scope: alphaQA}},
-		"operator":  {{Role: RoleOperator}},
-		"auditor":   {{Role: RoleAuditor}},
+	alpha, beta := Scope{WorkspaceID: "alpha"}, Scope{WorkspaceID: "beta"}
+	grants := map[string][]RoleAssignment{
+		author:      {{Role: workbenchSuperadmin}},
+		reviewer:    {{Role: workbenchSuperadmin}},
+		"platform":  {{Role: workbenchSuperadmin}},
+		"workspace": {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"mixed":     {{Role: workbenchWorkspaceAdmin, Scope: alpha}, {Role: workbenchWorkspaceAdmin, Scope: beta}},
+		"overlap":   {{Role: workbenchWorkspaceAdmin, Scope: alpha}, {Role: workbenchWorkspaceManager, Scope: alpha}},
+		"observer":  {{Role: workbenchBusinessManager, Scope: alpha}},
+		"auditor":   {{Role: workbenchAudit}},
 		"no-grants": {},
 	}
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(grants))
-	f.project("alpha", basicPolicy("qa", "ops"), basicPolicy("qa", "ops"))
-	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
-	f.project("empty", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "ops")
+	f.project("beta", basicPolicy(), basicPolicy(), "qa")
+	f.project("empty", basicPolicy(), basicPolicy(), "qa")
+	seedReleaseFixtureModel(t, f.releaseDB(), alpha.WorkspaceID, beta.WorkspaceID)
 
 	catalog := companyAgentCatalogPath + "/agent-a"
-	config := companyAgentConfig{
-		Name: "Inbox fixture agent", Enabled: true, Capability: "work", ModelRoute: routeNone,
-		Tools: []string{}, Skills: []string{"format", "review"}, Pricing: AgentPricing{Kind: "free"},
-	}
+	config := releaseFixtureAgent("agent-a").companyAgentConfig
+	config.Skills = []string{"format", "review"}
 	for _, id := range []string{"agent-a", "agent-b", "agent-disabled"} {
 		f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", CompanyAgent{ID: id, companyAgentConfig: config})
 	}
-	f.assignAgent("alpha", "qa", "agent-disabled")
+	f.want(200, "PUT", "/admin/workspaces/alpha/projects/qa/agents/agent-disabled", testAdmin, "",
+		map[string]bool{"allow_project_customization": false})
 	f.want(200, "PATCH", companyAgentCatalogPath+"/agent-disabled", testAdmin, "", map[string]bool{"enabled": false})
-	const alphaAgent = "/admin/projects/alpha/workspaces/qa/agents/agent-a"
-	const opsAgent = "/admin/projects/alpha/workspaces/ops/agents/agent-a"
-	const betaAgent = "/admin/projects/beta/workspaces/qa/agents/agent-a"
+	const alphaAgent = "/admin/workspaces/alpha/projects/qa/agents/agent-a"
+	const opsAgent = "/admin/workspaces/alpha/projects/ops/agents/agent-a"
+	const betaAgent = "/admin/workspaces/beta/projects/qa/agents/agent-a"
 	for _, path := range []string{alphaAgent, opsAgent, betaAgent} {
 		f.want(200, "PUT", path, testAdmin, "", map[string]bool{"allow_project_customization": true})
 		f.want(200, "PATCH", path, testAdmin, "", map[string][]string{"skills": {"format"}})
@@ -116,20 +116,20 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	}
 
 	t.Run("grants and projection", func(t *testing.T) {
-		check(read("workspace", "?project_id=alpha"), 2, 1, qaDraft.DraftID)
-		check(read("project", "?project_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
+		check(read("workspace", "?workspace_id=alpha&project_id=qa"), 2, 1, qaDraft.DraftID)
+		check(read("workspace", "?workspace_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
 		check(read("overlap", ""), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
-		check(read("mixed", ""), 3, 3, betaPrivate.DraftID, betaDraft.DraftID, qaDraft.DraftID)
-		check(read("mixed", "?project_id=beta&workspace_id=qa"), 1, 2, betaPrivate.DraftID, betaDraft.DraftID)
-		check(read(author, "?project_id=empty&workspace_id=qa"), 0, 0)
+		check(read("mixed", ""), 4, 3, betaDraft.DraftID, opsDraft.DraftID, qaDraft.DraftID)
+		check(read("mixed", "?workspace_id=beta&project_id=qa"), 1, 1, betaDraft.DraftID)
+		check(read(author, "?workspace_id=empty&project_id=qa"), 0, 0)
 		check(read(author, "?view=counts"), 4, 6)
 		f.releaseWant(200, "GET", alphaAgent+"/drafts/"+qaDraft.DraftID, "workspace", nil)
 		checkFault(t, f.releaseWant(403, "GET", alphaPrivatePath+"/drafts/"+alphaPrivate.DraftID, "workspace", nil), "forbidden")
-		checkFault(t, f.releaseWant(404, "GET", catalog+"/drafts/"+catalogDraft.DraftID, "mixed", nil), "not_found")
-		for _, query := range []string{"?project_id=missing", "?project_id=alpha&workspace_id=ops", "?project_id=beta"} {
+		checkFault(t, f.releaseWant(403, "GET", catalog+"/drafts/"+catalogDraft.DraftID, "mixed", nil), "forbidden")
+		for _, query := range []string{"?workspace_id=alpha&project_id=missing", "?workspace_id=beta&project_id=ops", "?workspace_id=beta"} {
 			checkFault(t, f.releaseWant(404, "GET", inbox+query, "workspace", nil), "not_found")
 		}
-		for _, actor := range []string{"operator", "auditor", "no-grants"} {
+		for _, actor := range []string{"observer", "auditor", "no-grants"} {
 			checkFault(t, f.releaseWant(403, "GET", inbox, actor, nil), "forbidden")
 		}
 		anonymous, err := f.exchange("GET", inbox, "", "", nil, func(r *http.Request) {
@@ -139,9 +139,34 @@ func TestPostgresReleaseInbox(t *testing.T) {
 			t.Fatalf("anonymous inbox: HTTP %d (%v)", anonymous.code, err)
 		}
 		checkFault(t, anonymous, "unauthenticated")
-		for _, query := range []string{"?workspace_id=qa", "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=alpha&project_id=beta"} {
+		for _, query := range []string{"?project_id=qa", "?limit=0", "?limit=201", "?cursor=", "?cursor=!invalid", "?view=counts&limit=1", "?project_id=qa&project_id=ops"} {
 			checkFault(t, f.releaseWant(400, "GET", inbox+query, author, nil), "invalid_request")
 		}
+	})
+
+	t.Run("Project action revocations", func(t *testing.T) {
+		db := f.releaseDB()
+		scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+		for _, suffix := range []string{"/drafts", "/revisions", "/agent-revisions"} {
+			list := f.releaseWant(200, "GET", alphaAgent+suffix, "mixed", nil)
+			page := unpack[struct {
+				Drafts    []ReleaseDraft
+				Revisions []ReleaseRevision
+			}](t, list)
+			if len(page.Drafts)+len(page.Revisions) == 0 {
+				t.Fatalf("%s: expected a visible release record", suffix)
+			}
+		}
+		f.revokeFixtureAction(db, "mixed", workbenchPublish, scope)
+		check(read("mixed", ""), 2, 2, betaDraft.DraftID, opsDraft.DraftID)
+		check(read("mixed", "?workspace_id=alpha"), 1, 1, opsDraft.DraftID)
+		for _, suffix := range []string{"/drafts", "/revisions", "/agent-revisions"} {
+			checkFault(t, f.releaseWant(403, "GET", alphaAgent+suffix, "mixed", nil), "forbidden")
+			f.releaseWant(200, "GET", betaAgent+suffix, "mixed", nil)
+		}
+		f.revokeFixtureAction(db, "platform", workbenchPlatformPolicyWrite, scope)
+		check(read("platform", "?view=counts"), 4, 5)
+		check(read("platform", "?workspace_id=alpha"), 3, 2, opsDraft.DraftID, qaDraft.DraftID)
 	})
 
 	t.Run("cursor and state transitions", func(t *testing.T) {

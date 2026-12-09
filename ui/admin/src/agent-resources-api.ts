@@ -1,9 +1,8 @@
 import { AdminError, describeAdminError, json } from './api';
-import type { AdminActor, AdminGrant, AdminRequest, AdminRole, AdminScope } from './api';
+import type { AdminActor, AdminRequest, AdminScope } from './api';
 import { downloadPackageAttachment, resourcePackageAPI, selectedPackageFiles } from './agent-resource-package-api';
 import type { PackageDownload } from './agent-resource-package-api';
 import type { PackageFiles, ResourcePackage } from './agent-resource-package';
-import { hasGrant, managementRoles, platformRoles } from './enterprise/model';
 
 export type ResourceKind = 'harness' | 'skill';
 export type ResourceStatus = 'active' | 'archived';
@@ -29,6 +28,7 @@ interface ResourceEvent {
 export interface AgentResource extends Pick<ResourceSettings, 'slug' | 'name' | 'description'> {
   resource_id: string;
   scope: 'platform' | 'project';
+  workspace_id?: string;
   project_id?: string;
   kind: ResourceKind;
   status: ResourceStatus;
@@ -112,18 +112,6 @@ export interface ResourceEdit {
   [selectedPackageFiles]?: PackageFiles;
 }
 
-const readers: readonly AdminRole[] = ['auditor', 'operator'];
-
-export function resourceLibraryAccess(grants: AdminGrant[], projectId?: string): ResourceAccess | undefined {
-  const scope = { project_id: projectId };
-  if (hasGrant(grants, projectId ? managementRoles : platformRoles, scope)) return 'manage';
-  if (hasGrant(grants, readers, scope)) return 'read';
-}
-
-export function canBrowseProjectResources(grants: AdminGrant[]) {
-  return grants.some(grant => !grant.scope.workspace_id && readers.includes(grant.role));
-}
-
 const settingsLabels = {
   name: '名稱', slug: 'Slug', description: '用途', required_tools: '必要工具', text_body: '正文', package: 'Skill 套件',
 };
@@ -167,16 +155,16 @@ export function resourceNeedsReload(error: unknown) {
     error.status === 409 && error.code !== 'resource_digest_mismatch' && error.code !== 'resource_attachment_missing');
 }
 
-export function agentResourcesAPI(request: AdminRequest, projectId?: string) {
-  const scope = projectId ? `/projects/${encodeURIComponent(projectId)}` : '';
-  const collection = `${scope}/agent-resources`;
+export function agentResourcesAPI(request: AdminRequest, scope?: Required<AdminScope>) {
+  const prefix = scope ? `/workspaces/${encodeURIComponent(scope.workspace_id)}/projects/${encodeURIComponent(scope.project_id)}` : '';
+  const collection = `${prefix}/agent-resources`;
   const resource = (id: string) => `${collection}/${encodeURIComponent(id)}`;
   const draft = (id: string) => `${resource(id)}/draft`;
   const packages = resourcePackageAPI(request, resource);
   return {
     packages,
     async governance(signal: AbortSignal) {
-      return (await request<{ enabled: boolean }>(`${scope}/release-governance`, { signal })).enabled;
+      return (await request<{ enabled: boolean }>(`${prefix}/release-governance`, { signal })).enabled;
     },
     list({ kind, status, q, cursor }: ResourceFilters, signal: AbortSignal) {
       const query = new URLSearchParams();

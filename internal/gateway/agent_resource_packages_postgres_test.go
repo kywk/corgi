@@ -16,20 +16,24 @@ import (
 )
 
 func testAgentResourcePackageFixture(t *testing.T) fixture {
-	alpha := Scope{ProjectID: "alpha"}
+	alpha := Scope{WorkspaceID: "alpha"}
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 30 * time.Second
-	f = f.withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		"author":         {{Role: RoleProjectAdmin, Scope: alpha}},
-		"editor":         {{Role: RoleProjectAdmin, Scope: alpha}},
-		"reviewer":       {{Role: RoleProjectAdmin, Scope: alpha}},
-		"auditor":        {{Role: RoleAuditor, Scope: alpha}},
-		"workspace-only": {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}},
-		"root":           {{Role: RolePlatformAdmin}},
-	}))
-	p := basicPolicy("qa", "other")
-	f.project("alpha", p, p)
-	f.project("beta", p, p)
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor: {{Role: workbenchSuperadmin}}, policyTestReviewer: {{Role: workbenchSuperadmin}},
+		"author":         {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"editor":         {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"reviewer":       {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"auditor":        {{Role: workbenchAudit, Scope: alpha}},
+		"workspace-only": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
+		"root":           {{Role: workbenchSuperadmin}},
+	})
+	admin.AgentResourcePolicyHostApprovals = resourceNodeAdmin("worker").AgentResourcePolicyHostApprovals
+	f = f.withReleaseAdmin(admin)
+	p := basicPolicy()
+	p.ModelRequestBudget = 100
+	f.project("alpha", p, p, "qa", "other")
+	f.project("beta", p, p, "qa", "other")
 	return f
 }
 
@@ -158,15 +162,15 @@ func TestAgentResourcePackageRegistryPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	op := operation{tx: tx, ctx: context.Background()}
-	ready := agentresources.ReadyPackage{ProjectID: "alpha", PackageRequirement: agentresources.PackageRequirement{
+	ready := agentresources.ReadyPackage{WorkspaceID: "alpha", ProjectID: "qa", PackageRequirement: agentresources.PackageRequirement{
 		Ref: agentresources.Ref{ResourceID: created.Resource.ResourceID, Revision: 1}, HostType: "codex", PackageSHA256: settings.Package.SHA256,
 	}}
 	capabilities := agentresources.Capabilities{PackageHosts: []string{"codex"}, ReadyPackages: []agentresources.ReadyPackage{ready}}
-	node := Node{ProjectIDs: []string{"alpha", "beta"}}
+	node := Node{Projects: []NodeProject{{"alpha", "qa"}, {"beta", "qa"}}}
 	if err := op.validateAgentResourcePackageCapabilities(node, &capabilities); err != nil {
 		t.Fatal(err)
 	}
-	capabilities.ReadyPackages[0].ProjectID = "beta"
+	capabilities.ReadyPackages[0].WorkspaceID = "beta"
 	if err := op.validateAgentResourcePackageCapabilities(node, &capabilities); err != errNotFound {
 		t.Fatalf("another Project resolved a private ready package: %v", err)
 	}
@@ -199,8 +203,11 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	p := unpack[AgentResourcePreflight](t, f.releaseWant(200, "POST", path+"/draft/preflight", "author", map[string]int{"expected_draft_version": 1}))
 	f.releaseWant(200, "POST", path+"/draft/approve", "reviewer", map[string]any{"expected_draft_version": 1, "preflight_id": p.PreflightID})
 	f.releaseWant(200, "POST", path+"/publish", "reviewer", agentResourceTestPublish(1, "asset-package-release"))
-	f.addAgent(testAgent, "work", routeExternal, 0, "records.read")
-	const assignmentPath = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
+	seedResourceGatewayModel(t, f, "alpha")
+	a := resourceGatewayAgent(testAgent)
+	a.Tools = []string{"records.read"}
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
+	const assignmentPath = "/admin/workspaces/alpha/projects/qa/agents/" + testAgent
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
 		"allow_project_customization": true,
 		"agent_resource_delegation":   agentresources.Delegation{UseProjectSkills: true},
@@ -211,26 +218,24 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 			ManualSkills: []agentresources.ManualSkill{},
 		},
 	})
-	owner := f.key("alpha", RoleProject, "qa").Token
-	issued := unpack[struct {
-		Token string `json:"token"`
-	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": "worker", "name": "Worker", "kind": "worker", "mode": "self_managed", "model_route": routeExternal,
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"}, "workspace_ids": []string{"qa"},
-	}))
-	f.want(200, "POST", "/nodes/worker/register", issued.Token, "", map[string]any{
-		"kind": "worker", "model_route": routeExternal, "capabilities": []string{"work"},
-	})
-	otherToken := f.node("other", "self_managed", "alpha")
+	publishResourceTestAgents(t, f, Scope{WorkspaceID: "alpha", ProjectID: "qa"}, 0, testAgent)
+	owner := f.key("alpha", "qa").Token
+	project := NodeProject{WorkspaceID: "alpha", ProjectID: "qa"}
+	worker := resourceTestNode(f, "worker", project)
+	f.want(200, "POST", "/nodes/worker/register", worker, "", resourceNodeReport(nil))
+	otherToken := resourceTestNode(f, "other", project)
 	db := f.releaseDB()
 	extractAsset := func(a assignment) string {
 		t.Helper()
-		if a.AgentResources == nil || len(a.AgentResources.Entries) != 1 ||
-			a.AgentResources.Entries[0].Ref == nil || *a.AgentResources.Entries[0].Ref != ref ||
-			a.AgentResources.Entries[0].Package == nil || a.AgentResources.Hash() != a.AgentResources.ManifestSHA256 {
-			t.Fatalf("unexpected package manifest: %+v", a.AgentResources)
+		m := a.PolicyAgentResources
+		if m == nil || !m.VerifyText() || len(m.InstructionLayers[1].Entries) != 1 {
+			t.Fatalf("unexpected package manifest: %+v", m)
 		}
-		id := a.AgentResources.Entries[0].Package.Attachments[0].AssetID
+		entry := m.InstructionLayers[1].Entries[0]
+		if entry.Ref == nil || *entry.Ref != ref || entry.Package == nil {
+			t.Fatalf("unexpected package pin: %+v", entry)
+		}
+		id := entry.Package.Attachments[0].AssetID
 		if !validID(id) || id == digest {
 			t.Fatalf("assignment did not provide an attempt-scoped asset ID: %q", id)
 		}
@@ -239,56 +244,57 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	assetPath := func(node string, a assignment, id string, lease int64) string {
 		return fmt.Sprintf("/nodes/%s/attempts/%s/agent-resources/attachments/%s?lease_version=%d", node, a.AttemptID, id, lease)
 	}
-	id := f.submit(owner, taskInput("first-package-task"))
-	f.claim(204, "worker", issued.Token, "no-package-yet")
-	if got := f.task(owner, id); got.ReasonCode != "agent_resources_not_ready" {
+	id := f.submit(owner, resourceTaskInput("first-package-task", testAgent))
+	f.claim(204, "worker", worker, "no-package-yet")
+	if got := f.task(owner, id); got.ReasonCode != reasonResourcePolicyHostNotReady {
 		t.Fatalf("unexpected missing package reason: %+v", got)
 	}
-	f.want(200, "POST", "/nodes/worker/heartbeat", issued.Token, "", map[string]any{
+	f.beatWant(200, "/nodes/worker", worker, map[string]any{
 		"agent_resource_capabilities": agentresources.Capabilities{
-			ManifestVersions: []int{1}, ContentFormats: []string{"text/plain"}, MaxResolvedTextBytes: 32768,
-			PackageHosts: []string{settings.Package.HostType},
+			ManifestVersions: []int{2}, ContentFormats: []string{"text/plain"}, MaxResolvedTextBytes: 32768,
+			RuntimeCapabilities: []string{agentresources.LayeredLoad},
+			PackageHosts:        []string{settings.Package.HostType},
 			ReadyPackages: []agentresources.ReadyPackage{{
-				ProjectID: "alpha",
+				WorkspaceID: "alpha", ProjectID: "qa",
 				PackageRequirement: agentresources.PackageRequirement{
 					Ref: ref, HostType: settings.Package.HostType, PackageSHA256: settings.Package.SHA256,
 				},
 			}},
 		},
 	})
-	first := f.claim(200, "worker", issued.Token, "first-claim")
+	first := f.claim(200, "worker", worker, "first-claim")
 	asset := extractAsset(first)
-	if replay := f.claim(200, "worker", issued.Token, "first-claim"); extractAsset(replay) != asset {
+	if replay := f.claim(200, "worker", worker, "first-claim"); extractAsset(replay) != asset {
 		t.Fatal("replaying the same attempt changed its asset handle")
 	}
 	firstPath := assetPath("worker", first, asset, first.LeaseVersion)
-	if got := testAgentResourceBinaryRequest(f, 200, "GET", firstPath, "", issued.Token, nil, nil); !bytes.Equal(got.body, data) {
+	if got := testAgentResourceBinaryRequest(f, 200, "GET", firstPath, "", worker, nil, nil); !bytes.Equal(got.body, data) {
 		t.Fatal("attempt download changed attachment bytes")
 	}
 	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("other", first, asset, first.LeaseVersion), "", otherToken, nil, nil), "not_found")
-	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", first, digest, first.LeaseVersion), "", issued.Token, nil, nil), "not_found")
-	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", assetPath("worker", first, asset, first.LeaseVersion+1), "", issued.Token, nil, nil), "stale_lease")
+	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", first, digest, first.LeaseVersion), "", worker, nil, nil), "not_found")
+	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", assetPath("worker", first, asset, first.LeaseVersion+1), "", worker, nil, nil), "stale_lease")
 	f.want(200, "POST", "/tasks/"+id+"/cancel", owner, "alice", nil)
-	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", issued.Token, nil, nil), "stale_lease")
-	f.finish(200, "worker", issued.Token, first, "cancelled", "")
-	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", issued.Token, nil, nil), "stale_lease")
-	f.submit(owner, taskInput("next-package-task"))
-	second := f.claim(200, "worker", issued.Token, "second-claim")
+	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
+	f.finish(200, "worker", worker, first, "cancelled", "")
+	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", firstPath, "", worker, nil, nil), "stale_lease")
+	f.submit(owner, resourceTaskInput("next-package-task", testAgent))
+	second := f.claim(200, "worker", worker, "second-claim")
 	newAsset := extractAsset(second)
 	if newAsset == asset {
 		t.Fatal("a new attempt inherited the previous handle")
 	}
-	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", second, asset, second.LeaseVersion), "", issued.Token, nil, nil), "not_found")
+	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", assetPath("worker", second, asset, second.LeaseVersion), "", worker, nil, nil), "not_found")
 	secondPath := assetPath("worker", second, newAsset, second.LeaseVersion)
-	if _, err := db.Exec(`UPDATE gateway_nodes SET workspace_ids='{other}' WHERE id='worker'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='other' WHERE node_id='worker'`); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", secondPath, "", issued.Token, nil, nil), "not_found")
-	if _, err := db.Exec(`UPDATE gateway_nodes SET workspace_ids='{qa}' WHERE id='worker'`); err != nil {
+	checkFault(t, testAgentResourceBinaryRequest(f, 404, "GET", secondPath, "", worker, nil, nil), "not_found")
+	if _, err := db.Exec(`UPDATE gateway_node_projects SET project_id='qa' WHERE node_id='worker'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO gateway_agent_resource_revocations (resource_id,revision,revocation) VALUES ($1,1,'{}')`, ref.ResourceID); err != nil {
 		t.Fatal(err)
 	}
-	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", secondPath, "", issued.Token, nil, nil), "stale_lease")
+	checkFault(t, testAgentResourceBinaryRequest(f, 409, "GET", secondPath, "", worker, nil, nil), "stale_lease")
 }

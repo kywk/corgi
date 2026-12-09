@@ -15,9 +15,8 @@ import (
 )
 
 type rudySandboxModel struct {
-	Version  int64  `json:"version"`
-	Provider string `json:"provider_id,omitempty"`
-	Name     string `json:"provider_model_id"`
+	ProviderModelRef
+	Version int64 `json:"version"`
 }
 
 type rudySandboxBinding struct {
@@ -55,47 +54,51 @@ type rudySandboxBudget struct {
 	ProjectWindowTo *time.Time `json:"project_period_end,omitempty"`
 }
 
-func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandboxBinding, string, error) {
+func (op *operation) rudySandboxBinding(scope Scope, ref ProviderModelRef) (rudySandboxBinding, string, error) {
 	var b rudySandboxBinding
+	if err := op.requireProviderModel(scope, ref); err != nil {
+		if errors.Is(err, errPolicy) {
+			return b, "model_unavailable", nil
+		}
+		return b, "", err
+	}
+	m, err := op.schedulingProviderModel(scope.WorkspaceID, ref)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !m.readyOn(routeGateway) {
+		return b, "model_unavailable", nil
+	}
+	if err != nil {
+		return b, "", err
+	}
+	b.ProviderModelRef, b.Version = m.ref(), m.version
 	var mode string
-	err := op.row(`SELECT m.version,m.model,COALESCE(p.id,''),COALESCE(p.endpoint,m.endpoint),
-		COALESCE(p.credential,m.credential),COALESCE(p.kind,''),COALESCE(p.connection_mode,''),COALESCE(p.manager_revision,0)
-		FROM gateway_models m LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
-		WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND 'gateway'=ANY(m.routes)`, scope.ProjectID, modelID).
-		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
+	err = op.row(`SELECT endpoint,credential,kind,connection_mode,COALESCE(manager_revision,0) FROM gateway_providers WHERE id=$1`,
+		b.ProviderID).Scan(&b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, "model_unavailable", nil
 	}
 	if err != nil {
 		return b, "", err
 	}
-	allowed, err := op.legacyProviderModelAllowed(scope.ProjectID, scope.WorkspaceID, modelID)
-	if err != nil || !allowed {
-		return b, "model_unavailable", err
-	}
-	b.credentialScope, b.credentialID = scope.ProjectID, modelID
-	if b.Provider != "" {
-		b.credentialScope, b.credentialID = providerCredentialScope, b.Provider
-		switch {
-		case b.providerKind == providerOpenAI && mode == providerInbound:
-			b.endpoint += "/chat/completions"
-		case b.providerKind == providerManager && b.managerRevision > 0:
-			b.providerOutbound = mode == providerOutbound
-		default:
-			return b, "sandbox_model_unsupported", nil
-		}
+	b.credentialScope, b.credentialID = providerCredentialScope, b.ProviderID
+	switch {
+	case b.providerKind == providerOpenAI && mode == providerInbound:
+		b.endpoint += "/chat/completions"
+	case b.providerKind == providerManager && b.managerRevision > 0:
+		b.providerOutbound = mode == providerOutbound
+	default:
+		return b, "sandbox_model_unsupported", nil
 	}
 	if !b.providerOutbound && (b.endpoint == "" || len(b.encrypted) == 0) {
 		return b, "sandbox_model_unsupported", nil
 	}
-	b.price, err = op.modelPrice(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute)
+	b.price, err = op.modelPrice(b.ProviderID, b.ModelID, b.Version, routeGateway, primaryModelRoute)
 	if err != nil {
 		return b, "", err
 	}
 	if b.price == nil {
 		return b, "priced_model_required", nil
 	}
-	b.budget, err = op.costPriceUsable(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
+	b.budget, err = op.costPriceUsable(scope.WorkspaceID, scope.ProjectID, b.ProviderID, b.ModelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
 	if err == errCostRoute {
 		return b, "priced_model_required", nil
 	}
@@ -120,7 +123,7 @@ func dedicatedRudySandboxWorker(n Node) bool {
 
 func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (string, error) {
 	if n.Kind != "worker" || n.Mode != "managed" || n.ModelRoute != routeGateway || n.Capacity != 1 ||
-		!slices.Equal(n.ProjectIDs, []string{scope.ProjectID}) {
+		!slices.Equal(n.Projects, []NodeProject{{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID}}) {
 		return "worker_scope_unavailable", nil
 	}
 	if !rudySandboxIsolation(op.gateway.resourcePolicyHosts[resourcePolicyHostKey{n.ID, scope.ProjectID, scope.WorkspaceID, routeGateway}]) {
@@ -148,16 +151,19 @@ func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (s
 }
 
 func (op *operation) rudySandboxProject(scope Scope) (Project, string, error) {
-	p, err := op.project(scope.ProjectID)
+	p, err := op.project(scope.WorkspaceID, scope.ProjectID)
 	if err != nil {
 		return p, "", err
 	}
-	var enabled bool
-	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, scope.ProjectID, scope.WorkspaceID).Scan(&enabled); err != nil {
+	w, err := op.workspaceRecord(scope.WorkspaceID)
+	if err != nil {
 		return p, "", err
 	}
-	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, scope.WorkspaceID) {
+	if w.Status != workspaceActive {
 		return p, "workspace_unavailable", nil
+	}
+	if p.Status != projectActive {
+		return p, "project_unavailable", nil
 	}
 	return p, "", nil
 }
@@ -244,9 +250,13 @@ func (op *operation) quoteAutomaticRudySandboxModel(run *rudySandboxRun, a rudys
 	v := schedulingProject{project: p}
 	const noModel = "no_eligible_model"
 	blocker := noModel
-	for _, modelID := range p.Policy.ModelIDs {
+	models, err := op.rudySandboxModels(p)
+	if err != nil {
+		return "", err
+	}
+	for _, model := range models {
 		candidate := *run
-		candidate.ModelID = modelID
+		candidate.ProviderID, candidate.ModelID = model.providerID, model.modelID
 		budget, reason, err := op.quoteRudySandboxModel(&candidate, a)
 		if err != nil {
 			return "", err
@@ -272,8 +282,15 @@ func (op *operation) quoteAutomaticRudySandboxModel(run *rudySandboxRun, a rudys
 	return blocker, nil
 }
 
+func (op *operation) rudySandboxModels(project Project) ([]schedulingModel, error) {
+	if len(project.Policy.ModelIDs) == 0 {
+		return nil, nil
+	}
+	return op.selectableProviderModels(project.WorkspaceID, project.Policy.ModelIDs)
+}
+
 func (op *operation) quoteRudySandboxModel(run *rudySandboxRun, a rudysandbox.Assignment) (costBudget, string, error) {
-	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	binding, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	if err != nil || reason != "" {
 		return costBudget{}, reason, err
 	}
@@ -289,7 +306,7 @@ func (op *operation) quoteRudySandboxModel(run *rudySandboxRun, a rudysandbox.As
 		if err != nil {
 			return costBudget{}, "", err
 		}
-		_, bound, err := evaluationWire(request, binding.Name, *price)
+		_, bound, err := evaluationWire(request, binding.ModelID, *price)
 		if err == errEvaluationInput {
 			return costBudget{}, "model_input_limit", nil
 		}
@@ -323,7 +340,7 @@ func (op *operation) checkRudySandboxBudget(run rudySandboxRun, budget costBudge
 	if reason, err := v.projectBlocker(op, run.Budget.MaxRequests); reason != "" || err != nil {
 		return reason, err
 	}
-	err := op.checkCostCapacity(run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
+	err := op.checkCostCapacity(run.WorkspaceID, run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
 	if err == errCostBudget {
 		return errCostBudget.Code, nil
 	}
@@ -331,7 +348,7 @@ func (op *operation) checkRudySandboxBudget(run rudySandboxRun, budget costBudge
 }
 
 func (op *operation) currentRudySandboxBinding(run rudySandboxRun) (bool, error) {
-	b, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	b, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	return err == nil && reason == "" && b.digest() == run.BindingDigest && b.price.Version == run.Budget.PriceVersion, err
 }
 
@@ -339,7 +356,8 @@ func startRudySandbox(op *operation, projectID string) (reply, error) {
 	if !op.namedReleaseActor() {
 		return reply{}, errForbidden
 	}
-	resource, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	resource, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -382,7 +400,8 @@ func startRudySandbox(op *operation, projectID string) (reply, error) {
 	if end := *run.Budget.ProjectWindowTo; end.Before(deadline) {
 		deadline = end
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`, projectID, run.Budget.MaxRequests); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$3 WHERE workspace_id=$1 AND id=$2`,
+		run.WorkspaceID, run.ProjectID, run.Budget.MaxRequests); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_rudy_sandbox_runs SET status='queued',reserved_at=$2,deadline=$3,exposure_micros=$4
@@ -413,7 +432,7 @@ func (op *operation) recheckRudySandboxQuote(run rudySandboxRun, resource stored
 			return "evidence_plan_changed", nil
 		}
 	}
-	binding, reason, err := op.rudySandboxBinding(run.Scope, run.ModelID)
+	binding, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	if err != nil || reason != "" {
 		return reason, err
 	}
@@ -443,8 +462,8 @@ func (op *operation) closeRudySandbox(run rudySandboxRun, status, reason string,
 		if err := op.row(`SELECT count(*) FROM gateway_rudy_sandbox_calls WHERE run_id=$1`, run.ID).Scan(&spent); err != nil {
 			return err
 		}
-		if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
-			run.ProjectID, run.Budget.MaxRequests, spent); err != nil {
+		if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$3,model_used=model_used+$4 WHERE workspace_id=$1 AND id=$2`,
+			run.WorkspaceID, run.ProjectID, run.Budget.MaxRequests, spent); err != nil {
 			return err
 		}
 		if _, err := op.exec(`UPDATE gateway_rudy_sandbox_calls SET response_ciphertext=NULL,

@@ -1,0 +1,499 @@
+{
+  "contract": "single-track-v1",
+  "workspaces": [
+    {
+      "id": "ws-notes",
+      "name": "Notes",
+      "status": "active",
+      "created_at": "2026-12-08T00:00:00Z"
+    },
+    {
+      "id": "ws-records",
+      "name": "Records",
+      "status": "active",
+      "created_at": "2026-12-08T00:00:00Z"
+    }
+  ],
+  "projects": [
+    {
+      "workspace_id": "ws-notes",
+      "id": "pr-notes",
+      "name": "Notes",
+      "background": "合成 Project",
+      "policy_version": 1,
+      "limits": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 4,
+        "model_request_budget": 100,
+        "rate_limit_rps": 0
+      },
+      "policy": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 2,
+        "model_request_budget": 40
+      },
+      "model_requests_used": 0,
+      "model_requests_reserved": 0,
+      "status": "active",
+      "status_reason": null,
+      "status_changed_at": null,
+      "created_at": "2026-12-08T00:00:00Z"
+    },
+    {
+      "workspace_id": "ws-notes",
+      "id": "pr-intake",
+      "name": "Intake",
+      "background": "合成 Project",
+      "policy_version": 1,
+      "limits": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 4,
+        "model_request_budget": 100,
+        "rate_limit_rps": 0
+      },
+      "policy": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 2,
+        "model_request_budget": 40
+      },
+      "model_requests_used": 0,
+      "model_requests_reserved": 0,
+      "status": "active",
+      "status_reason": null,
+      "status_changed_at": null,
+      "created_at": "2026-12-08T00:00:00Z"
+    },
+    {
+      "workspace_id": "ws-records",
+      "id": "pr-records",
+      "name": "Records",
+      "background": "合成 Project",
+      "policy_version": 1,
+      "limits": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 4,
+        "model_request_budget": 100,
+        "rate_limit_rps": 0
+      },
+      "policy": {
+        "capabilities": [
+          "notes.summarize"
+        ],
+        "tools": [],
+        "resource_pools": [
+          "default"
+        ],
+        "model_ids": [
+          "summary-v1"
+        ],
+        "max_concurrency": 2,
+        "model_request_budget": 40
+      },
+      "model_requests_used": 0,
+      "model_requests_reserved": 0,
+      "status": "active",
+      "status_reason": null,
+      "status_changed_at": null,
+      "created_at": "2026-12-08T00:00:00Z"
+    }
+  ],
+  "keys": [
+    {
+      "id": "key-notes",
+      "workspace_id": "ws-notes",
+      "project_id": "pr-notes",
+      "name": "Consumer pr-notes",
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-notes-root",
+      "supersedes_key_id": null,
+      "revoke_after": null,
+      "environment": "non_prod",
+      "owner_actor_id": "actor-owner",
+      "owning_team": "notes",
+      "description": "合成 Key",
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 0,
+      "max_concurrency": 0
+    },
+    {
+      "id": "key-intake",
+      "workspace_id": "ws-notes",
+      "project_id": "pr-intake",
+      "name": "Consumer pr-intake",
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-intake-root",
+      "supersedes_key_id": null,
+      "revoke_after": null,
+      "environment": "non_prod",
+      "owner_actor_id": "actor-owner",
+      "owning_team": "notes",
+      "description": "合成 Key",
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 0,
+      "max_concurrency": 0
+    },
+    {
+      "id": "key-records",
+      "workspace_id": "ws-records",
+      "project_id": "pr-records",
+      "name": "Consumer pr-records",
+      "created_at": "2026-12-08T00:00:00Z",
+      "expires_at": "2027-03-08T00:00:00Z",
+      "revoked_at": null,
+      "last_used_at": null,
+      "lineage_id": "key-records-root",
+      "supersedes_key_id": null,
+      "revoke_after": null,
+      "environment": "non_prod",
+      "owner_actor_id": "actor-owner",
+      "owning_team": "notes",
+      "description": "合成 Key",
+      "status": "active",
+      "suspended_reason": null,
+      "handover_state": "none",
+      "rate_limit_rps": 0,
+      "max_concurrency": 0
+    }
+  ],
+  "principals": {
+    "key-notes": {
+      "kind": "key",
+      "key_id": "key-notes",
+      "user_id": "user-1"
+    },
+    "key-intake": {
+      "kind": "key",
+      "key_id": "key-intake",
+      "user_id": "user-1"
+    },
+    "key-records": {
+      "kind": "key",
+      "key_id": "key-records",
+      "user_id": "user-1"
+    },
+    "superadmin": {
+      "kind": "admin",
+      "role": "superadmin",
+      "scope": {}
+    },
+    "notes-admin": {
+      "kind": "admin",
+      "role": "workspace admin",
+      "scope": {
+        "workspace_id": "ws-notes"
+      }
+    }
+  },
+  "targets": {
+    "pr-notes": {
+      "publication_revision": 4,
+      "targets": [
+        {
+          "type": "agent",
+          "id": "summary"
+        },
+        {
+          "type": "group",
+          "id": "balanced",
+          "strategy": "round_robin"
+        },
+        {
+          "type": "group",
+          "id": "chain",
+          "strategy": "ordered"
+        }
+      ]
+    },
+    "pr-intake": {
+      "publication_revision": 1,
+      "targets": [
+        {
+          "type": "agent",
+          "id": "intake-triage"
+        }
+      ]
+    },
+    "pr-records": {
+      "publication_revision": 2,
+      "targets": [
+        {
+          "type": "agent",
+          "id": "summary"
+        }
+      ]
+    }
+  },
+  "tasks": [
+    {
+      "task_id": "task-notes-1",
+      "workspace_id": "ws-notes",
+      "project_id": "pr-notes",
+      "user_id": "user-1",
+      "capability": "notes.summarize",
+      "status": "queued",
+      "policy_version": 1,
+      "created_at": "2026-12-08T00:00:00Z",
+      "updated_at": "2026-12-08T00:00:00Z",
+      "agent_id": "summary"
+    }
+  ],
+  "steps": {
+    "create-workspace": {
+      "as": "superadmin",
+      "method": "POST",
+      "path": "/v1/admin/workspaces",
+      "body": {
+        "id": "ws-notes",
+        "name": "Notes"
+      },
+      "expect": {
+        "status": 201,
+        "body": "workspaces/0"
+      }
+    },
+    "create-project": {
+      "as": "notes-admin",
+      "method": "POST",
+      "path": "/v1/admin/workspaces/ws-notes/projects",
+      "body": {
+        "id": "pr-notes",
+        "name": "Notes"
+      },
+      "expect": {
+        "status": 201,
+        "body": "projects/0"
+      }
+    },
+    "issue-key": {
+      "as": "notes-admin",
+      "method": "POST",
+      "path": "/v1/admin/workspaces/ws-notes/projects/pr-notes/keys",
+      "body": {
+        "name": "Consumer pr-notes",
+        "environment": "non_prod",
+        "owner_actor_id": "actor-owner",
+        "owning_team": "notes"
+      },
+      "expect": {
+        "status": 201
+      }
+    },
+    "workspace-admin-cannot-create-workspace": {
+      "as": "notes-admin",
+      "method": "POST",
+      "path": "/v1/admin/workspaces",
+      "body": {
+        "id": "ws-extra",
+        "name": "Extra"
+      },
+      "expect": {
+        "status": 403,
+        "error_code": "forbidden"
+      }
+    },
+    "admin-other-workspace-project": {
+      "as": "notes-admin",
+      "method": "GET",
+      "path": "/v1/admin/workspaces/ws-records/projects/pr-records",
+      "expect": {
+        "status": 404,
+        "error_code": "not_found"
+      }
+    },
+    "admin-wrong-parent-project": {
+      "as": "notes-admin",
+      "method": "GET",
+      "path": "/v1/admin/workspaces/ws-notes/projects/pr-records",
+      "expect": {
+        "status": 404,
+        "error_code": "not_found"
+      }
+    },
+    "list-targets": {
+      "as": "key-notes",
+      "method": "GET",
+      "path": "/v1/targets",
+      "expect": {
+        "status": 200,
+        "body": "targets/pr-notes"
+      }
+    },
+    "submit-direct": {
+      "as": "key-notes",
+      "method": "POST",
+      "path": "/v1/tasks",
+      "body": {
+        "target": {
+          "type": "agent",
+          "id": "summary"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "notes-first"
+      },
+      "expect": {
+        "status": 202,
+        "body": {
+          "task_id": "task-notes-1"
+        }
+      }
+    },
+    "replay-submit": {
+      "as": "key-notes",
+      "method": "POST",
+      "path": "/v1/tasks",
+      "body": {
+        "target": {
+          "type": "agent",
+          "id": "summary"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "notes-first"
+      },
+      "expect": {
+        "status": 202,
+        "body": {
+          "task_id": "task-notes-1"
+        }
+      }
+    },
+    "submit-group": {
+      "as": "key-notes",
+      "method": "POST",
+      "path": "/v1/tasks",
+      "body": {
+        "target": {
+          "type": "group",
+          "id": "chain"
+        },
+        "input": {
+          "text": "合成筆記"
+        },
+        "idempotency_key": "notes-chain"
+      },
+      "expect": {
+        "status": 202
+      }
+    },
+    "reject-scope-fields": {
+      "as": "key-notes",
+      "method": "POST",
+      "path": "/v1/tasks",
+      "body": {
+        "workspace_id": "ws-records",
+        "target": {
+          "type": "agent",
+          "id": "summary"
+        },
+        "input": {},
+        "idempotency_key": "notes-scope"
+      },
+      "expect": {
+        "status": 400,
+        "error_code": "invalid_request"
+      }
+    },
+    "submit-unpublished-target": {
+      "as": "key-intake",
+      "method": "POST",
+      "path": "/v1/tasks",
+      "body": {
+        "target": {
+          "type": "agent",
+          "id": "summary"
+        },
+        "input": {},
+        "idempotency_key": "intake-wrong"
+      },
+      "expect": {
+        "status": 404,
+        "error_code": "not_found"
+      }
+    },
+    "read-own-task": {
+      "as": "key-notes",
+      "method": "GET",
+      "path": "/v1/tasks/task-notes-1",
+      "expect": {
+        "status": 200,
+        "body": "tasks/0"
+      }
+    },
+    "read-sibling-project-task": {
+      "as": "key-intake",
+      "method": "GET",
+      "path": "/v1/tasks/task-notes-1",
+      "expect": {
+        "status": 404,
+        "error_code": "not_found"
+      }
+    },
+    "read-other-workspace-task": {
+      "as": "key-records",
+      "method": "GET",
+      "path": "/v1/tasks/task-notes-1",
+      "expect": {
+        "status": 404,
+        "error_code": "not_found"
+      }
+    }
+  }
+}

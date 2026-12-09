@@ -107,13 +107,14 @@ type outboundScenario struct {
 
 func newOutboundScenario(t *testing.T) *outboundScenario {
 	t.Helper()
-	f := newPostgresFixture(t)
+	const workspace, project = "pw01-team-a", "pw01-alpha"
+	f := newPostgresFixture(t).withResourceHosts(routeGateway, []Scope{{WorkspaceID: workspace, ProjectID: project}}, "provider-worker")
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 30*time.Second
 	old := providerCallTick
 	providerCallTick = 100 * time.Millisecond
 	t.Cleanup(func() { providerCallTick = old })
 	ctx := context.Background()
-	g, err := Open(ctx, f.config)
+	g, err := OpenWithAdmin(ctx, f.config, f.adminConfig())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,15 +122,12 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	t.Cleanup(func() { server.Close(); g.Close() })
 	f.base = server.URL
 	db := f.releaseDB()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
-	policy.ModelIDs = append(policy.ModelIDs, "boreal-assist")
-	f.project("pw01-alpha", policy, policy)
-	if _, err := BackfillWorkbenchScopes(ctx, db, []WorkbenchScopeMapping{{
-		LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"},
-		Source: "os09", ConfirmedBy: "fixture"}}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	snapshot := consumerFixtureSnapshot("pw01-backup", "work", 8)
+	snapshot.ProviderID, snapshot.ModelID = "boreal", "summary-v1"
+	policy.ModelIDs = []string{snapshot.ModelID}
+	f.project(workspace, policy, policy, project)
 	f.want(200, "PUT", providerAdminPath+"/boreal", testAdmin, "", map[string]any{"kind": providerManager, "name": "Boreal",
 		"connection_mode": "outbound", "enabled": true, "expected_version": 0})
 	issued := unpack[ProviderCredential](t, f.want(201, "POST", providerAdminPath+"/boreal/credentials", testAdmin, "", nil))
@@ -137,19 +135,20 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	if got := s.provider.open(1, 4, 0, "summary-v1"); got.code != 200 {
 		t.Fatalf("open session: %d %s", got.code, got.body)
 	}
-	f.want(200, "PUT", "/admin/workbench/workspaces/pw01-team-a/provider-grants/boreal", testAdmin, "", map[string]bool{"enabled": true})
-	f.want(200, "PUT", "/admin/projects/pw01-alpha/models/boreal-assist", testAdmin, "", map[string]any{
-		"name": "boreal-assist", "enabled": true, "provider_model": ProviderModelRef{ProviderID: "boreal", ModelID: "summary-v1"}})
-	f.addAgent("pw01-backup", "work", routeGateway, 8)
-	f.want(200, "PATCH", "/admin/company-agents/pw01-backup", testAdmin, "", map[string]string{"model_id": "boreal-assist"})
-	f.assignAgent("pw01-alpha", "qa", "pw01-backup")
-	alpha := f.key("pw01-alpha", RoleProject, "qa").Token
-	s.node = f.node("provider-worker", "managed", "pw01-alpha")
-	f.want(200, "POST", "/nodes/provider-worker/heartbeat", s.node, "", map[string][]string{"ready_model_ids": {"boreal-assist"}})
-	input := taskInput("outbound-task")
-	input.AgentID = "pw01-backup"
-	f.submit(alpha, input)
-	s.work = f.claim(200, "provider-worker", s.node, "outbound")
+	f.grantProvider(workspace, snapshot.ProviderID)
+	f.addConsumerAgent(snapshot)
+	f.assignAgent(workspace, project, snapshot.AgentID)
+	key := f.key(workspace, project).Key
+	s.node = stNodeWithReady(f, "provider-worker", routeGateway, []string{snapshot.ModelID},
+		NodeProject{WorkspaceID: workspace, ProjectID: project})
+	taskID, err := seedAgentTask(t, g, key, snapshot, "outbound-task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.work = f.claimLoaded("provider-worker", s.node, "outbound")
+	if s.work.TaskID != taskID {
+		t.Fatal("worker did not claim the Provider-bound task")
+	}
 	return s
 }
 
@@ -523,7 +522,7 @@ func TestPostgresOutboundProviderLongWaitAndLegacy(t *testing.T) {
 	// A legacy retry of a running request still gets 409.
 	checkFault(t, within(t, s.model("long"), 5*time.Second), "model_request_pending")
 	// A second Gateway instance receives the result through NOTIFY.
-	second, err := Open(context.Background(), s.f.config)
+	second, err := OpenWithAdmin(context.Background(), s.f.config, s.f.adminConfig())
 	if err != nil {
 		t.Fatal(err)
 	}

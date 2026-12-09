@@ -2,7 +2,6 @@ package gateway
 
 import "slices"
 
-const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 const reasonKeyConcurrency = "key_concurrency_exhausted"
 
 // schedulingProject keeps live scheduling data within one transaction.
@@ -20,8 +19,8 @@ type schedulingKeyLimit struct {
 	limit     int64
 }
 
-const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
-const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.project_id=t.project_id`
+const schedulingKeyLimitFields = `t.key_lineage_id,COALESCE(k.max_concurrency,0)`
+const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.workspace_id=t.workspace_id AND k.project_id=t.project_id`
 
 func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
 	var key schedulingKeyLimit
@@ -44,7 +43,7 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 		return reasonProjectConcurrency, nil
 	}
 	if v.occupied == nil {
-		occupied, err := op.projectOccupied(v.project.ID)
+		occupied, err := op.projectOccupied(Scope{WorkspaceID: v.project.WorkspaceID, ProjectID: v.project.ID})
 		if err != nil {
 			return "", err
 		}
@@ -80,7 +79,7 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	}
 	var count int64
 	err := op.row(`SELECT count(*) FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id
-		WHERE t.project_id=$1 AND t.key_lineage_id=$2 AND a.reclaimed_at IS NULL`, v.project.ID, id).Scan(&count)
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.reclaimed_at IS NULL`, v.project.WorkspaceID, v.project.ID, id).Scan(&count)
 	if err == nil {
 		if v.lineageOccupied == nil {
 			v.lineageOccupied = make(map[string]int64)
@@ -98,21 +97,27 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, m
 			return "", err
 		}
 		model = v.models[modelID]
+	}
+	return v.nodeBlockerWithModel(op, node, workspaceID, modelID, model, resources)
+}
+
+func (v *schedulingProject) nodeBlockerWithModel(op *operation, node Node, workspaceID, modelID string, model schedulingModel, resources resourceSchedulingRequirements) (string, error) {
+	if modelID != "" {
 		if len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
 			return reasonNoNode, nil
 		}
-		if !node.readyForModel(v.project.ID, modelID, model) {
+		if !node.readyForModel(v.project.WorkspaceID, v.project.ID, modelID, model) {
 			return reasonModelNotReady, nil
 		}
 	}
 	if v.hardCost == nil {
-		hard, err := op.hasHardCostBudget(v.project.ID)
+		hard, err := op.hasHardCostBudget(v.project.WorkspaceID, v.project.ID)
 		if err != nil {
 			return "", err
 		}
 		v.hardCost = &hard
 	}
-	eligible, err := op.costRouteEligible(v.project.ID, modelID, model.version, node, *v.hardCost)
+	eligible, err := op.costRouteEligible(v.project.WorkspaceID, v.project.ID, model.providerID, modelID, model.version, node, *v.hardCost)
 	if err != nil {
 		return "", err
 	}

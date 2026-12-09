@@ -21,7 +21,7 @@ func (op *operation) checkRudyChatCredentials(settings rudyChatRouting, text str
 	for _, route := range settings.Routes {
 		ids = append(ids, route.ProviderID)
 	}
-	rows, err := op.rows(`SELECT p.id,p.credential FROM gateway_workbench_providers p
+	rows, err := op.rows(`SELECT p.id,p.credential FROM gateway_providers p
 		WHERE p.credential IS NOT NULL AND p.id=ANY($1::text[])
 		UNION ALL SELECT provider_id,credential FROM gateway_rudy_gateway_draft WHERE credential IS NOT NULL`,
 		pq.Array(ids))
@@ -57,11 +57,9 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 		attempt := rudyChatAttempt{ProviderModelRef: route.ProviderModelRef, Position: i + 1, Status: "skipped", UsageStatus: "not_sent"}
 		var dispatch modelDispatch
 		var changed bool
-		_, err := g.execute(r, adminSession, "rudy.chat.route", func(op *operation) (reply, error) {
+		_, err := g.execute(r, gateSession, "rudy.chat.route", func(op *operation) (reply, error) {
 			op.event.RequestID, op.event.ResourceID, op.event.Revision = work.WorkID, route.ProviderID+"/"+route.ModelID, settings.Version
-			if err := op.setRudyChatAuditScope(&op.event, work.Scope); err != nil {
-				return reply{}, err
-			}
+			op.event.WorkspaceID, op.event.ProjectID = work.Scope.WorkspaceID, work.Scope.ProjectID
 			return reply{}, op.prepareRudyChatDispatch(work, &attempt, route, &dispatch, &changed)
 		})
 		if err != nil {
@@ -121,7 +119,7 @@ func (op *operation) prepareRudyChatDispatch(work *storedRudyChatTurn, attempt *
 		op.event.ReasonCode = "routing_changed"
 		return nil
 	}
-	conn, reason, err := op.checkedRudyChatConnection(route, work.Scope.WorkspaceID)
+	conn, reason, err := op.checkedRudyChatConnection(route, work.Scope)
 	if err != nil {
 		return err
 	}
@@ -159,7 +157,7 @@ func (op *operation) saveRudyChatAttempts(id string, attempts []rudyChatAttempt)
 func rudyChatPrompt(work *storedRudyChatTurn, refs rudyChatReferences, credential, model string) ([]byte, string, error) {
 	// Keep the user question and typed Gateway evidence in an untrusted data message.
 	input, err := json.Marshal(struct {
-		Scope      workbenchScope     `json:"scope"`
+		Scope      Scope              `json:"scope"`
 		References rudyChatReferences `json:"references"`
 		Question   string             `json:"question"`
 	}{work.Scope, refs, work.private.Request.Question})
@@ -247,7 +245,7 @@ func (g *Gateway) finishRudyChatTurn(r *http.Request, work *storedRudyChatTurn) 
 		return err
 	}
 	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, gateway: g, request: r, gate: adminSession}
+	op := operation{ctx: ctx, tx: tx, now: now, gateway: g, request: r, gate: gateSession}
 	var accounted int64
 	resource := "rudy-chat"
 	for _, attempt := range work.Attempts {
@@ -273,10 +271,8 @@ func (g *Gateway) finishRudyChatTurn(r *http.Request, work *storedRudyChatTurn) 
 			return err
 		}
 		event := AuditEvent{At: now, Action: "rudy.chat.finish", Outcome: work.Status, ReasonCode: work.reason,
+			WorkspaceID: work.Scope.WorkspaceID, ProjectID: work.Scope.ProjectID,
 			Actor: &work.auditActor, RequestID: work.WorkID, ResourceID: resource, Revision: work.SettingsVersion}
-		if err := op.setRudyChatAuditScope(&event, work.Scope); err != nil {
-			return err
-		}
 		if err := op.audit(event); err != nil {
 			return err
 		}
@@ -288,10 +284,10 @@ func (op *operation) finishRudyChatContent(work *storedRudyChatTurn) error {
 	if id := work.private.Request.ConversationID; id != "" {
 		// A conversation can be erased or its owner revoked during a provider call.
 		// Settlement remains official even when this private exchange cannot be appended.
-		host, err := op.gateway.hostIdentity(op.request, adminSession)
+		host, err := op.gateway.hostIdentity(op.request, gateSession)
 		if err == nil {
 			op.host = host
-			op.actor, err = op.authenticate(adminSession)
+			op.actor, err = op.authenticate(gateSession)
 		}
 		if err == nil && op.actor.Actor.ID == work.actor {
 			_, err = op.authorizeRudyChat(work.Scope)
@@ -304,12 +300,12 @@ func (op *operation) finishRudyChatContent(work *storedRudyChatTurn) error {
 			return err
 		}
 		saved := false
-		if history, ok := any(op).(rudyChatHistory); ok && err == nil && op.actor.Actor.ID == work.actor {
+		if err == nil && op.actor.Actor.ID == work.actor {
 			answer := work.private.Answer
 			if answer == "" {
 				answer = op.chatGuidance(work.reason).Message
 			}
-			saved, err = history.appendRudyExchange(work.Scope.WorkspaceID, id, work.WorkID, work.private.Request.Question, answer)
+			saved, err = op.appendRudyExchange(work.Scope, id, work.WorkID, work.private.Request.Question, answer)
 			if err != nil {
 				return err
 			}

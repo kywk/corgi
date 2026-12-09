@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, StatusBadge } from '@agent-gateway/ui';
-import type { AdminClient, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project, Workspace } from './api';
-import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, Panel, ReadFeedback,
+import type { AdminClient, AdminScope, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, KeyMetadataEdit, Project } from './api';
+import { AdminForm, DateTime, field, identifier, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
 import { canReadGovernanceSettings } from './governance-settings';
 import { KeyCostAlertDialog } from './key-cost-alerts';
@@ -10,25 +10,24 @@ import { matchesKeyLifecycle, millisecondsPerDay, projectKeyStatus, type KeyLife
 import { KeyRateLimitForm } from './key-rate-limit';
 import { keyRequestsHref } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
+import { workbenchAction } from './workbench-auth';
 
-const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
 const environments = { prod: '正式環境', non_prod: '非正式環境' } satisfies Record<KeyEnvironment, string>;
 const keyStatuses = { active: '有效', suspended: '已暫停', expired: '已過期', revoked: '已撤銷' } as const;
 type IssuedKey = Awaited<ReturnType<AdminClient['rotateKey']>>;
 
-export function ProjectKeys({ client, project, platformAdmin, workspaceId, session, canWriteBudget = true, canApproveKey }: {
-  client: AdminClient; project: Pick<Project, 'id' | 'status'> & Partial<Pick<Project, 'limits'>>;
-  platformAdmin: boolean; workspaceId?: string; session?: AdminSession;
-  canWriteBudget?: boolean; canApproveKey?: (key: KeyEntry) => boolean;
+export function ProjectKeys({ client, project, session }: {
+  client: AdminClient;
+  project: Pick<Project, 'workspace_id' | 'id' | 'status'> & Partial<Pick<Project, 'limits'>>;
+  session: AdminSession;
 }) {
-  const projectId = project.id;
+  const { workspace_id: workspaceId, id: projectId } = project;
+  const scope = { workspace_id: workspaceId, project_id: projectId };
   const archived = project.status === 'archived';
-  const resource = useAdminRead(useCallback(signal => client.keys(projectId, signal), [client, projectId]));
-  const workspaces = useAdminRead(useCallback(signal => client.workspaces(projectId, signal), [client, projectId]));
+  const resource = useAdminRead(useCallback(signal => client.keys(workspaceId, projectId, signal), [client, workspaceId, projectId]));
   const [issuing, setIssuing] = useState(false);
   const [editTarget, setEditTarget] = useState<KeyEntry>();
   const [limitTarget, setLimitTarget] = useState<KeyEntry>();
-  const [metadataFilter, setMetadataFilter] = useState('');
   const [lifecycleFilter, setLifecycleFilter] = useState<KeyLifecycleFilter>('');
   const [handoverOnly, setHandoverOnly] = useState(false);
   const [handoverTarget, setHandoverTarget] = useState<KeyEntry>();
@@ -41,13 +40,14 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
   const { busy, error, reset, run } = useAdminAction();
   const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget ||
     limitTarget || handoverTarget || resource.loading || resource.error);
-  const canReadIdlePolicy = session ? canReadGovernanceSettings(session) : platformAdmin;
+  const canIssue = workbenchAction(session, 'key.issue', scope);
+  const canWriteBudget = workbenchAction(session, 'budget.write', scope);
+  const canReadIdlePolicy = canReadGovernanceSettings(session);
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
   const loadingIdlePolicy = settings.loading && !settings.data;
   const now = Date.now();
-  const keys = resource.data?.filter(key => !workspaceId || key.workspace_ids.length === 1 && key.workspace_ids[0] === workspaceId);
+  const keys = resource.data;
   const filtered = keys?.filter(key => (!handoverOnly || isPendingKeyHandover(key)) &&
-    (!metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete')) &&
     matchesKeyLifecycle(key, lifecycleFilter, now, settings.data));
   const heading = useRef<HTMLHeadingElement>(null);
   const lifecycleSelect = useRef<HTMLSelectElement>(null);
@@ -67,9 +67,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
     else heading.current?.focus();
   }, [locked]);
 
-  const requestScope = { project_id: projectId, workspace_id: workspaceId };
-  return <Panel title="API Keys" headingRef={heading} flush actions={archived ? undefined : <div className="ag-actions">
-    <a className="button compact" href={keyRequestsHref(requestScope, 'new')}>申請正式環境 Key</a>
+  return <Panel title="API Keys" headingRef={heading} flush actions={archived || !canIssue ? undefined : <div className="ag-actions">
+    <a className="button compact" href={keyRequestsHref(scope, 'new')}>申請正式環境 Key</a>
     <Button compact variant="primary" disabled={locked}
       onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>
   </div>}>
@@ -77,12 +76,6 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
       <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {keys?.length ? <search className="admin-pool-lookup admin-key-filters">
-        <Field label="中繼資料">{control => <select {...control} name="metadata"
-          value={metadataFilter} onChange={event => setMetadataFilter(event.currentTarget.value)}>
-          <option value="">全部</option>
-          <option value="incomplete">未指定</option>
-          <option value="complete">已補齊</option>
-        </select>}</Field>
         <Field label="生命週期">{control => <select {...control} name="lifecycle" ref={lifecycleSelect}
           value={lifecycleFilter} onChange={event => setLifecycleFilter(event.currentTarget.value as KeyLifecycleFilter)}>
           <option value="">全部</option>
@@ -97,38 +90,31 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
       </search> : null}
       {lifecycleFilter === 'idle' && !canReadIdlePolicy ? <p className="ag-hint">目前可篩選因閒置而暫停的 Key。</p> : null}
       <ReadFeedback resource={settings} label="閒置門檻" />
-      <span role="status" className="ag-sr-only">{(metadataFilter || lifecycleFilter || handoverOnly) && !loadingIdlePolicy && filtered
+      <span role="status" className="ag-sr-only">{(lifecycleFilter || handoverOnly) && !loadingIdlePolicy && filtered
         ? `符合篩選條件的 Key 共 ${filtered.length} 支` : ''}</span>
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
-      {issuing ? <>
-        <ReadFeedback resource={workspaces} label="Workspace" />
-        {workspaces.data && !workspaces.error ? <IssueKeyForm platformAdmin={platformAdmin} singleWorkspace={Boolean(workspaceId)}
-          workspaces={workspaces.data.filter(item => item.enabled && (!workspaceId || item.id === workspaceId) &&
-            (!project.limits || project.limits.workspace_ids.includes(item.id)))}
-          onCancel={() => setIssuing(false)} onSave={async values => {
-            setIssued(await client.issueKey(projectId, values));
-            setIssuing(false);
-            resource.reload();
-          }} /> : <div><Button compact onClick={() => setIssuing(false)}>取消核發</Button></div>}
-      </> : null}
+      {issuing ? <IssueKeyForm scope={scope} onCancel={() => setIssuing(false)} onSave={async values => {
+        setIssued(await client.issueKey(workspaceId, projectId, values));
+        setIssuing(false);
+        resource.reload();
+      }} /> : null}
       {editTarget ? <EditKeyMetadataForm key={editTarget.id} entry={editTarget}
-        canBackfillNonProd={platformAdmin || Boolean(canApproveKey?.(editTarget))}
         onCancel={() => setEditTarget(undefined)} onSave={async values => {
-          await client.updateKeyMetadata(projectId, editTarget.id, values);
+          await client.updateKeyMetadata(workspaceId, projectId, editTarget.id, values);
           setMessage(`已更新「${editTarget.name}」的中繼資料。`);
           setEditTarget(undefined);
           resource.reload();
         }} /> : null}
       {limitTarget ? <KeyRateLimitForm key={limitTarget.id} entry={limitTarget} ceiling={project.limits}
         onCancel={() => setLimitTarget(undefined)} onSave={async limits => {
-          const updated = await client.updateKeyMetadata(projectId, limitTarget.id, limits);
+          const updated = await client.updateKeyMetadata(workspaceId, projectId, limitTarget.id, limits);
           resource.replace((resource.data ?? []).map(key => key.id === updated.id ? updated : key));
           setMessage(`已更新「${updated.name}」的流量限制。`);
           setLimitTarget(undefined);
         }} /> : null}
       {rotationTarget ? <KeyRotationDialog key={rotationTarget.id} target={rotationTarget}
-        onRotate={days => client.rotateKey(projectId, rotationTarget.id, days)}
+        onRotate={days => client.rotateKey(workspaceId, projectId, rotationTarget.id, days)}
         onRotated={result => {
           setIssued(result);
           setRotationTarget(undefined);
@@ -165,7 +151,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
         {error ? <Notice message={error} /> : null}
         <div className="ag-actions">
           <Button variant="danger-outline" disabled={busy} onClick={() => { void run(async () => {
-            await client.revokeKey(projectId, revokeTarget.id);
+            await client.revokeKey(workspaceId, projectId, revokeTarget.id);
             setMessage(`已撤銷「${revokeTarget.name}」。`);
             setRevokeTarget(undefined);
             resource.reload();
@@ -175,16 +161,16 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
       </div> : null}
     </div>
     {filtered?.length ? <DataTable caption="已核發的 API Keys" className="admin-keys-table">
-      <thead><tr><th scope="col">Key</th><th scope="col">角色／範圍</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
+      <thead><tr><th scope="col">Key</th><th scope="col">中繼資料</th><th scope="col">時間</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
       <tbody>{filtered.map(key => {
         const status = projectKeyStatus(key, now);
         const pendingHandover = isPendingKeyHandover(key);
         const overdueHandover = key.handover_state === 'suspended_pending';
         const canSuspend = !archived && (status === 'active' || status === 'suspended') &&
-          !overdueHandover && (session ? canSuspendProjectKey(session, key) : platformAdmin);
+          !overdueHandover && canSuspendProjectKey(session, key);
         const suspensionLabel = status === 'suspended' ? '恢復' : '暫停';
-        const canManage = !archived && !key.revoked_at && (platformAdmin || key.role === 'project');
-        const canSetAlert = !archived && canWriteBudget && key.role === 'project';
+        const canManage = !archived && !key.revoked_at && canIssue;
+        const canSetAlert = !archived && canWriteBudget;
         return <tr key={key.id} role="row">
           <th scope="row" role="rowheader">
             {key.name}
@@ -192,9 +178,7 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
             <span className="admin-subline">譜系 ID {key.lineage_id ? <code>{key.lineage_id}</code> : '—'}</span>
             {key.supersedes_key_id ? <span className="admin-subline">前任 Key <code>{key.supersedes_key_id}</code></span> : null}
           </th>
-          <td role="cell">{roles[key.role]}<IdentifierList values={key.workspace_ids} /></td>
           <td role="cell">
-            {!key.metadata_complete ? <StatusBadge tone="danger" dot={false}>中繼資料未指定</StatusBadge> : null}
             <dl className="admin-key-dates admin-key-metadata">
               <div><dt>環境</dt><dd>{key.environment ? environments[key.environment] : '未指定'}</dd></div>
               <div><dt>負責人</dt><dd>{key.owner_actor_id ?? '未指定'}</dd></div>
@@ -210,10 +194,10 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
           </dl></td>
           <td role="cell"><StatusBadge tone={status === 'active' ? 'success' : 'neutral'}>{keyStatuses[status]}</StatusBadge>
             {pendingHandover ? <span className="admin-subline">{overdueHandover ? '交接逾期，待接手' : '待交接'}</span> : null}
-            {key.role === 'project' ? <dl className="admin-key-dates">
+            <dl className="admin-key-dates">
               <div><dt>每秒請求數上限</dt><dd>{key.rate_limit_rps || '不限'}</dd></div>
               <div><dt>並行上限</dt><dd>{key.max_concurrency || '不限'}</dd></div>
-            </dl> : null}
+            </dl>
             {key.suspended_reason ? <dl className="admin-key-dates admin-key-metadata">
               <div><dt>暫停原因</dt><dd>{key.suspended_reason}</dd></div>
             </dl> : null}
@@ -240,18 +224,18 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
               setEditTarget(key);
               setMessage('');
             }}>編輯中繼資料</Button> : null}
-            {canManage && key.role === 'project' ? <Button compact disabled={locked} aria-label={`設定 ${key.name} 的流量限制`}
+            {canManage ? <Button compact disabled={locked} aria-label={`設定 ${key.name} 的流量限制`}
               onClick={event => {
                 returnFocus.current = event.currentTarget;
                 setLimitTarget(key);
                 setMessage('');
               }}>流量限制</Button> : null}
-            {canManage && !key.revoke_after && key.metadata_complete ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
+            {canManage && !key.revoke_after ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               setRotationTarget(key);
               setMessage('');
             }}>輪替</Button> : null}
-            {canManage && key.role === 'project' ? <a className="button compact" href={keyRequestsHref(requestScope, 'new', key.lineage_id ?? key.id)}
+            {canManage ? <a className="button compact" href={keyRequestsHref(scope, 'new', key.lineage_id ?? key.id)}
               aria-label={`為 ${key.name} 申請新譜系`}>申請新譜系</a> : null}
             {canManage ? <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
@@ -263,9 +247,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
         </tr>;
       })}</tbody>
     </DataTable> : loadingIdlePolicy ? null : keys?.length ? <div className="ag-panel-body">
-      <EmptyState title={handoverOnly && !metadataFilter && !lifecycleFilter ? '目前沒有待交接的 API Keys' : '沒有符合篩選條件的 API Keys'} heading="h3" />
+      <EmptyState title={handoverOnly && !lifecycleFilter ? '目前沒有待交接的 API Keys' : '沒有符合篩選條件的 API Keys'} heading="h3" />
       <Button compact onClick={() => {
-        setMetadataFilter('');
         setLifecycleFilter('');
         setHandoverOnly(false);
         lifecycleSelect.current?.focus();
@@ -326,43 +309,23 @@ function KeyRotationDialog({ target, onRotate, onRotated, onDismiss }: {
   </dialog>;
 }
 
-function IssueKeyForm({ workspaces, platformAdmin, singleWorkspace, onCancel, onSave }: {
-  workspaces: Workspace[]; platformAdmin: boolean; singleWorkspace: boolean; onCancel: () => void;
+function IssueKeyForm({ scope, onCancel, onSave }: {
+  scope: Required<AdminScope>;
+  onCancel: () => void;
   onSave: (data: KeyIssue) => Promise<void>;
 }) {
-  const [role, setRole] = useState<KeyEntry['role']>('project');
-  const [scopeError, setScopeError] = useState(false);
   return <AdminForm title="核發 API Key" submit="核發" focusOnMount onCancel={onCancel} onSave={async (data, form) => {
-    const workspaceIds = role === 'project' ? data.getAll('workspace_ids').map(String) : [];
-    if (role === 'project' && !workspaceIds.length) {
-      setScopeError(true);
-      form.querySelector<HTMLInputElement>('input[name="workspace_ids"]')?.focus();
-      return;
-    }
     const metadata = readMetadata(data, form);
     if (!metadata || field(data, 'environment') !== 'non_prod') return;
-    await onSave({ ...metadata, environment: 'non_prod', name: field(data, 'name').trim(), role, workspace_ids: workspaceIds });
+    await onSave({ ...metadata, environment: 'non_prod', name: field(data, 'name').trim() });
   }}>
+    <p className="ag-hint">範圍 <code>{scope.workspace_id}</code>／<code>{scope.project_id}</code></p>
     <TextField label="名稱" name="name" maxLength={256} required />
     <Field label="環境" required hint="正式環境 Key 需經申請單核發。">{control => <select {...control} name="environment" defaultValue="">
       <option value="" disabled>請選擇環境</option>
       <option value="non_prod">{environments.non_prod}</option>
     </select>}</Field>
     <KeyMetadataFields />
-    {platformAdmin ? <Field label="角色" required>{control => <select {...control} name="role" value={role} onChange={event => {
-      setRole(event.currentTarget.value === 'project_admin' ? 'project_admin' : 'project');
-      setScopeError(false);
-    }}>
-      {Object.entries(roles).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-    </select>}</Field> : null}
-    {role === 'project' ? <fieldset className="admin-options" onChange={() => setScopeError(false)}>
-      <legend>授權 Workspace</legend>
-      {workspaces.length ? workspaces.map(workspace =>
-        <label className="admin-check" key={workspace.id}><input name="workspace_ids" type={singleWorkspace ? 'radio' : 'checkbox'} value={workspace.id} />
-          <span>{workspace.name} <code>{workspace.id}</code></span></label>)
-        : <p className="ag-hint">請先綁定並啟用 Workspace，再將它加入平台上限。</p>}
-      {scopeError ? <p className="ag-field-error" role="alert">消費端服務須選擇至少一個 Workspace。</p> : null}
-    </fieldset> : <p className="ag-hint">此角色的管理權限適用於整個 Project。</p>}
   </AdminForm>;
 }
 
@@ -386,23 +349,16 @@ export function readMetadata(data: FormData, form: HTMLFormElement) {
   return { owner_actor_id: field(data, 'owner_actor_id'), owning_team: field(data, 'owning_team'), description };
 }
 
-function EditKeyMetadataForm({ entry, canBackfillNonProd, onSave, onCancel }: {
-  entry: KeyEntry; canBackfillNonProd: boolean; onSave: (data: KeyMetadataEdit) => Promise<void>; onCancel: () => void;
+function EditKeyMetadataForm({ entry, onSave, onCancel }: {
+  entry: KeyEntry; onSave: (data: KeyMetadataEdit) => Promise<void>; onCancel: () => void;
 }) {
   return <AdminForm title="編輯 Key 中繼資料" submit="儲存中繼資料" focusOnMount onCancel={onCancel} onSave={async (data, form) => {
     const metadata = readMetadata(data, form);
     if (!metadata) return;
-    const environment = field(data, 'environment');
-    await onSave({ ...metadata, environment: environment === 'prod' || environment === 'non_prod' ? environment : undefined });
+    await onSave(metadata);
   }}>
     <p><strong>{entry.name}</strong> <code>{entry.id}</code></p>
-    {entry.environment ? <p>環境 {environments[entry.environment]}</p> :
-      <Field label="補登環境" hint="環境只能補登一次。已指定的環境如需變更，請走申請單。">{control =>
-        <select {...control} name="environment" defaultValue="">
-          <option value="">稍後補登</option>
-          <option value="prod">{environments.prod}</option>
-          {canBackfillNonProd ? <option value="non_prod">{environments.non_prod}</option> : null}
-        </select>}</Field>}
+    {entry.environment ? <p>環境 {environments[entry.environment]}（核發後不可變更，需要時請走申請單）</p> : null}
     <KeyMetadataFields entry={entry} />
   </AdminForm>;
 }

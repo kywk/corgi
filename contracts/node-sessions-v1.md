@@ -1,8 +1,8 @@
 # Corgi 節點 session v1 契約
 
-狀態：**已凍結**（契約版本 `1`，凍結日 2026-12-07）。本契約定義節點與 `outbound` 推論供應服務主動連向 Gateway 的 session、傳輸、通知、Manager 模式群組與推論反向呼叫。需求與決策（D1–D9）見[規格](../docs/requirements/outbound-sessions/spec.md)，設計理由見[介面設計](../docs/requirements/outbound-sessions/interfaces.md)。既有端點的欄位維持 [HTTP v1](http-v1.md)、[節點契約](agent-nodes-v1.md)、[Provider 契約](workbench-providers-v1.md)與 [Worker MCP v1](worker-mcp-v1.md)，本契約只新增、不改寫。
+狀態：**已凍結**（契約版本 `1`，凍結日 2026-12-07）。本契約定義節點與 `outbound` 推論供應服務主動連向 Gateway 的 session、傳輸、通知、Manager 模式群組與推論反向呼叫。需求與決策（D1–D9）見[規格](../docs/requirements/outbound-sessions/spec.md)，設計理由見[介面設計](../docs/requirements/outbound-sessions/interfaces.md)。相關契約：[HTTP v1](http-v1.md)、[節點契約](agent-nodes-v1.md)、[Provider 契約](workbench-providers-v1.md)與 [Worker MCP v1](worker-mcp-v1.md)。節點的存活與租約續期只走本契約的 session，沒有獨立的 HTTP 心跳端點。
 
-範例資料位於 [`fixtures/node-sessions/`](fixtures/node-sessions/README.md)，由 `node_sessions_test.go` 解析並檢查。OpenAPI 的新端點已全部實作並收在 [`openapi-v1.json`](openapi-v1.json) 的 `paths`（`x-corgi-planned-paths` 已清空，見[OpenAPI 狀態](#openapi-狀態)）。
+範例資料位於 [`fixtures/node-sessions/`](fixtures/node-sessions/README.md)，由 `node_sessions_test.go` 解析並檢查。端點收在 [`openapi-v1.json`](openapi-v1.json) 的 `paths`。
 
 ## 通則
 
@@ -112,7 +112,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 ### 心跳內容
 
-即既有 [`/heartbeat`](http-v1.md#執行節點) 請求的全部欄位（`draining`、`leases`、`ready_model_ids`、`ready_models`、`agent_resource_capabilities`），Manager 模式與 Worker 模式另可帶 `worker_pools`。心跳是對 `/heartbeat` 的等價替代：Gateway 在 session 上處理心跳時執行同一個交易。
+包含（`draining`、`leases`、`ready_model_ids`、`ready_models`、`agent_resource_capabilities`），Manager 模式與 Worker 模式另可帶 `worker_pools`。Gateway 在 session 上處理心跳時執行同一個交易。
 
 ### `state`
 
@@ -143,7 +143,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 ### 處理順序
 
 1. 驗證 token、節點與 `session_id` 的 `epoch`。
-2. 執行與 `/heartbeat` 相同的交易（更新 `last_heartbeat_at`、續租 `leases`、套用 `draining`、能力與群組宣告），提交後釋放資料庫連線。
+2. 執行心跳交易（更新 `last_heartbeat_at`、續租 `leases`、套用 `draining`、能力與群組宣告），提交後釋放資料庫連線。
 3. WebSocket 一律立即回 `state`；長輪詢依上節條件決定。
 4. 收到通知時以唯讀查詢組出 `state` 送出。
 
@@ -151,9 +151,9 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 ### 管理端設定
 
-`POST /v1/admin/nodes` 與 `PUT /v1/admin/nodes/{node_id}` 接受 `kind: "manager"`、`mode: "self_managed"`、`model_route: "external"`，`capacity` 為 1–64，其餘限制與外部 Worker 相同（單一 `project_ids` 項目、非空 `workspace_ids`）。外部 `worker` 維持 `capacity: 1`。
+`POST /v1/admin/nodes` 與 `PUT /v1/admin/nodes/{node_id}` 接受 `kind: "manager"`、`mode: "self_managed"`、`model_route: "external"`，`capacity` 為 1–64，其餘限制與外部 Worker 相同（恰好一筆 `projects`）。外部 `worker` 維持 `capacity: 1`。
 
-公司 Agent 在 `model_route: "external"` 時可設定 `external_models`（識別碼陣列，至多 16 項）。省略或空陣列代表不限模型；有值時只派給宣告其中任一模型的群組。
+公司 Agent 的 `model_route: "external"` 需要固定的 `provider_id` 與 `model_id`。前者指向外部 MCP AI Manager Provider，後者指定該 Provider 宣告的模型或能力。節點群組以 `model` 宣告支援的模型。
 
 ### 群組宣告
 
@@ -183,10 +183,10 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | --- | --- |
 | 群組不存在、`worker_slot` 不在 `0…capacity−1`、只提供其中一欄 | `400 invalid_request` |
 | 群組沒有名額，或該 `worker_slot` 已有未結束的 attempt | `409 capacity_exhausted` |
-| 沒有符合範圍、能力與 `external_models` 的任務 | `204` |
+| 沒有符合範圍、能力與 Agent 模型的任務 | `204` |
 | 成功 | `200 {"assignment":Assignment}`，Assignment 增加 `worker_pool`、`worker_slot`、`worker_model`（群組未宣告模型時省略）。 |
 
-`request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 沿用舊行為，只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_model`，管理台任務 attempt 以相同欄位顯示。
+`request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_model`，管理台任務 attempt 以相同欄位顯示。
 
 ### 管理端節點投影
 
@@ -194,7 +194,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 | 欄位 | 內容 |
 | --- | --- |
-| `connection_state` | `connected`（有未關閉且未過期的 session）或 `disconnected`。只用舊 `/heartbeat` 的節點為 `disconnected`，在線與否仍看既有 `status`。 |
+| `connection_state` | `connected`（有未關閉且未過期的 session）或 `disconnected`。沒有 session 的節點為 `disconnected`，在線與否仍看 `status`。 |
 | `transport` | `websocket`、`long_poll` 或 `null`。 |
 | `last_seen_at` | session 最後活動時間（RFC 3339）或 `null`。 |
 | `session_epoch` | 目前 session 的 epoch 或 `null`。 |
@@ -206,13 +206,13 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 ### Provider 設定與憑證
 
-`PUT /v1/admin/workbench/providers/{provider_id}` 對 `kind: "mcp_manager"` 新增 `connection_mode`：`inbound`（預設，省略即此值，行為不變）或 `outbound`。`outbound` 的 `endpoint` 須省略或為空字串，Gateway 不做背景同步，只接受推論供應服務開 session。`connection_mode` 建立後不可變更（`409 version_conflict`）。
+`PUT /v1/admin/providers/{provider_id}` 對 `kind: "mcp_manager"` 新增 `connection_mode`：`inbound`（預設，省略即此值，行為不變）或 `outbound`。`outbound` 的 `endpoint` 須省略或為空字串，Gateway 不做背景同步，只接受推論供應服務開 session。`connection_mode` 建立後不可變更（`409 version_conflict`）。
 
 Provider 回應新增：`connection_mode`、`connection_state`（`connected`、`disconnected`）、`transport`、`last_seen_at`、`session_epoch`。`inbound` Provider 的 `connection_state` 為 `disconnected`、其餘三欄為 `null`。
 
 | 方法與路徑 | 動作 | 請求與回應 |
 | --- | --- | --- |
-| `POST /v1/admin/workbench/providers/{provider_id}/credentials` | `provider.settings.write` | 請求 `{"credential_type":"bearer"}`（可省略），回 `201 ProviderCredential`，含只出現一次的 `token`。`mtls` 為保留值，回 `400 invalid_request`（D7）。僅 `outbound` Provider 可核發，否則 `409 invalid_state`。 |
+| `POST /v1/admin/providers/{provider_id}/credentials` | `provider.settings.write` | 請求 `{"credential_type":"bearer"}`（可省略），回 `201 ProviderCredential`，含只出現一次的 `token`。`mtls` 為保留值，回 `400 invalid_request`（D7）。僅 `outbound` Provider 可核發，否則 `409 invalid_state`。 |
 | `POST …/credentials/{credential_id}/rotate` | `provider.settings.write` | 請求 `{"overlap_seconds":3600}`（0–604800，省略為 3600），回 `201 ProviderCredential`（新 token），回應附 `previous_expires_at`。舊 token 在重疊期限到期後失效。 |
 | `DELETE …/credentials/{credential_id}` | `provider.settings.write` | 撤銷，回 `204`。使用中的 session 收到 `4001` 或 `401`。 |
 
@@ -281,20 +281,10 @@ Provider 的 `state`：
 | 設定 | `GATEWAY_MODEL_CALL_TIMEOUT`，單位秒，預設 300，範圍 10–3600。套用到 `openai_compatible`、`inbound` 與 `outbound`。 |
 | 告知節點 | `register` 與開 session 的回應帶 `model_call_timeout_seconds`。`node_direct` 以此值作為直連上游的逾時。 |
 | 長推論 | `POST /v1/nodes/{node_id}/attempts/{attempt_id}/model` 帶請求標頭 `X-Gateway-Model-Wait: 1`：Gateway 最多等 25 秒，未完成回 `202 {"request_id","status":"pending","retry_after_seconds":1}`。節點以完全相同的內容與 `request_id` 重送繼續等；完成後回原本的 `200`。重送打到其他實例時，透過 `NOTIFY` 取得結果。 |
-| 舊客戶端 | 未帶標頭時同步等待，期限為 `min(GATEWAY_MODEL_CALL_TIMEOUT, 60 秒)`；進行中的重送回 `409 model_request_pending`。 |
+| 未帶標頭 | 同步等待，期限為 `min(GATEWAY_MODEL_CALL_TIMEOUT, 60 秒)`；進行中的重送回 `409 model_request_pending`。 |
 | 失敗 | 超過 `GATEWAY_MODEL_CALL_TIMEOUT` 仍無結果，沿用既有 `unknown` 對帳，回 `502 model_provider_failed`。上游只呼叫一次。 |
 
 `X-Gateway-Model-Wait` 值只接受 `1`，其他值回 `400 invalid_request`。`202` 不扣額度也不建立新收據，只回報既有請求的處理中狀態。
-
-## 資料與遷移
-
-遷移號碼由 OS01 保留。所有遷移只新增資料表或欄位，可重複執行，舊版 Gateway 讀寫不受影響。
-
-| 遷移 | 負責任務 | 內容 |
-| --- | --- | --- |
-| `035.sql` | OS03 | `gateway_node_sessions`（`node_id` 主鍵、`session_id`、`epoch`、`protocol_version`、`transport`、`client_name`、`client_version`、`opened_at`、`last_seen_at`、`closed_at`） |
-| `036.sql` | OS07 | 節點 `worker_pools`；attempt 的 `worker_pool`、`worker_slot`、`worker_model`；公司 Agent 的 `external_models`；放寬外部 `manager` 節點的容量檢查 |
-| `037.sql` | OS09 | Provider `connection_mode`；`gateway_provider_credentials`（`credential_type` 預留 `mtls`、`token_hash`、可為空的 `mtls_fingerprint`、到期、撤銷）；`gateway_model_provider_sessions`；`gateway_model_provider_calls`（`call_id`、`provider_id`、`attempt_id`、`request_id`、`state`、`session_id`、`epoch`、`request_ciphertext`、`result_ciphertext`、`error_code`、`deadline`、各狀態時間） |
 
 ## 相依與授權
 
@@ -302,23 +292,17 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 
 ## 相容與變更流程
 
-### 相容規則
+### 訊息規則
 
-- 客戶端以 `POST /sessions` 是否回 `404`（路由不存在）判斷 Gateway 是否支援；不支援時退回既有 `/heartbeat` 與輪詢，記錄一次警告。
-- Gateway 繼續完整支援 `/heartbeat`、`/claim`、同步 `/model` 與 `inbound` 推論供應服務。新舊方式可在同一節點的不同程序之間切換，但同時只能有一個程序持有該節點憑證。
-- 新增的請求欄位皆為選用，省略時行為與舊版相同。接收端對本契約列出的訊息拒絕未知欄位的請求（`400 invalid_request`），對 Gateway 回應與 `state` 則客戶端須忽略未知欄位，以便後續擴充。
-- 既有 `ErrorCode` 列舉不變；本契約新增的錯誤碼在 OpenAPI 另以 `SessionErrorCode` 描述，實作任務將其併入。
-
-### OpenAPI 狀態
-
-`TestOpenAPIV1MatchesRoutes` 要求 `paths` 與已註冊路由一致。本契約的端點都已實作並收在 `paths`；`openapi-v1.json` 頂層的 `x-corgi-planned-paths` 目前為空。若日後新增端點先於實作，可暫記於 `x-corgi-planned-paths`（結構同 `paths`）與 `x-corgi-planned-changes`（既有端點的欄位變更）；實作任務註冊路由時，須同時把對應項目從 `x-corgi-planned-paths` 移入 `paths`，`node_sessions_test.go` 確保每個端點只存在其中一處。
+- 客戶端以 session 與 Gateway 保持存活；`POST /sessions` 回 `404` 表示 Gateway 不支援，客戶端不得退回其他心跳端點。
+- 新增的請求欄位皆為選用。接收端對本契約列出的訊息拒絕未知欄位的請求（`400 invalid_request`），對 Gateway 回應與 `state` 則客戶端須忽略未知欄位，以便後續擴充。
+- 本契約新增的錯誤碼在 OpenAPI 以 `SessionErrorCode` 描述。
 
 ### 變更流程
 
-1. 本契約與 `interfaces.md` 已凍結。任何變更先由實作任務以 `hc send` 向 PM 提出，說明原因、影響的任務與相容性。
+1. 本契約與 `interfaces.md` 已凍結。任何變更先由實作任務以 `hc send` 向 PM 提出，說明原因與影響的任務。
 2. 只有 OS01 寫入本契約、fixture 與 OpenAPI。PM 核可後由 OS01 修改，更新下表並重跑 `go test -race -count=1 ./contracts/...`。
-3. 相容的新增（新選用欄位、新 `wake_reason`、新錯誤碼）遞增次版號；不相容的變更（刪改欄位、改語意、改關閉碼）須新版本 `v2` 與雙軌期，不在 v1 內修改。
-4. 變更不得改動已保留的遷移號碼 035–037 的負責任務。
+3. 新增選用欄位、新 `wake_reason` 或新錯誤碼遞增次版號；刪改欄位、改語意或改關閉碼遞增主版號。
 
 | 版本 | 日期 | 內容 |
 | --- | --- | --- |

@@ -9,7 +9,7 @@ const taskResourcePolicyEmergency = `(EXISTS (
 ) OR EXISTS (
 	SELECT 1 FROM gateway_task_agent_resource_pins pin
 	JOIN gateway_agent_resource_policy_emergency_blocks b ON b.resource_id=pin.resource_id
-	WHERE pin.task_id=t.id AND (b.project_id IS NULL OR b.project_id=t.project_id)
+	WHERE pin.task_id=t.id AND (b.workspace_id IS NULL OR (b.workspace_id=t.workspace_id AND b.project_id=t.project_id))
 	AND b.restored_by_revision IS NULL
 ))`
 
@@ -65,7 +65,7 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 		SELECT DISTINCT t.id
 		FROM gateway_agent_resource_policy_emergency_blocks b
 		JOIN gateway_task_agent_resource_pins pin ON pin.resource_id=b.resource_id
-		JOIN gateway_tasks t ON t.id=pin.task_id AND (b.project_id IS NULL OR b.project_id=t.project_id)
+		JOIN gateway_tasks t ON t.id=pin.task_id AND (b.workspace_id IS NULL OR (b.workspace_id=t.workspace_id AND b.project_id=t.project_id))
 		WHERE b.operation_id=$1 AND b.restored_by_revision IS NULL
 	), affected_tasks AS (
 		SELECT id FROM pinned_tasks
@@ -74,10 +74,10 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 		JOIN gateway_workflow_steps summary ON summary.task_id=p.id AND summary.step=1
 		JOIN gateway_workflow_steps draft ON draft.run_id=summary.run_id AND draft.step=2 AND draft.task_id IS NOT NULL
 	), affected AS MATERIALIZED (
-		SELECT t.id,t.project_id,t.status,t.attempt_id,t.result_ref,t.prior_result_ref
+		SELECT t.id,t.workspace_id,t.project_id,t.status,t.attempt_id,t.result_ref,t.prior_result_ref
 		FROM affected_tasks a JOIN gateway_tasks t ON t.id=a.id
 	), attempt_targets AS (
-		SELECT t.id AS task_id,t.project_id,a.id AS attempt_id,a.lease_version,
+		SELECT t.id AS task_id,t.workspace_id,t.project_id,a.id AS attempt_id,a.lease_version,
 			CASE WHEN a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status IN ('running','cancelling')
 				THEN 'cancel_requested'
 				ELSE 'result_revoked' END AS state
@@ -85,7 +85,7 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 		WHERE (a.reclaimed_at IS NULL AND t.attempt_id=a.id AND t.status IN ('running','cancelling'))
 			OR COALESCE(a.finish_response->>'result_ref','')<>''
 	), task_targets AS (
-		SELECT t.id AS task_id,t.project_id,'' AS attempt_id,NULL::bigint AS lease_version,
+		SELECT t.id AS task_id,t.workspace_id,t.project_id,'' AS attempt_id,NULL::bigint AS lease_version,
 			CASE WHEN t.status IN ('queued','waiting_input') OR (t.result_ref='' AND t.prior_result_ref='')
 				THEN 'claim_blocked' ELSE 'result_revoked' END AS state
 		FROM affected t WHERE t.status IN ('queued','waiting_input')
@@ -94,8 +94,8 @@ func (op *operation) applyResourcePolicyEmergency(disableID string) error {
 		SELECT * FROM task_targets UNION ALL SELECT * FROM attempt_targets
 	)
 	INSERT INTO gateway_agent_resource_policy_emergency_targets
-		(disable_id,project_id,task_id,attempt_id,lease_version,state,updated_at)
-	SELECT $1,project_id,task_id,attempt_id,lease_version,state,$2 FROM targets
+		(disable_id,workspace_id,project_id,task_id,attempt_id,lease_version,state,updated_at)
+	SELECT $1,workspace_id,project_id,task_id,attempt_id,lease_version,state,$2 FROM targets
 	ON CONFLICT DO NOTHING`, disableID, op.now)
 	if err != nil {
 		return err

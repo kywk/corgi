@@ -27,14 +27,14 @@ def parse_utc(value):
 
 
 base, project_id, key_id, days = sys.argv[1:]
-keys_path = f"/v1/admin/projects/{project_id}/keys"
+keys_path = f"/v1/admin/workspaces/reports/projects/{project_id}/keys"
 step = "open Keys at 390px"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"{base}/#projects/{project_id}/keys")
+            page.goto(f"{base}/#projects/{project_id}/keys?workspace_id=reports")
             page.wait_for_load_state("networkidle")
             old_row = page.get_by_role("row").filter(has=page.locator("th > code").filter(has_text=key_id))
             trigger = old_row.get_by_role("button", name="輪替 fixture-key")

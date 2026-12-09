@@ -1,6 +1,6 @@
 """provider.sh 的驗證驅動（只用 Python 3 標準函式庫）。
 
-由 provider.sh 啟動；Gateway、隔離 schema 與輔助工具都已就緒。每個案例有獨立的 Provider、專案、節點與假上游，並行執行。
+由 provider.sh 啟動；Gateway、隔離資料庫 與輔助工具都已就緒。每個案例有獨立的 Provider、專案、節點與假上游，並行執行。
 輸出：每個案例一行 JSON（status、checks、evidence）。不輸出 token、Authorization 標頭或推論正文。
 """
 import http.server
@@ -25,8 +25,7 @@ GW_PORT = {1: int(ENV["OS_GW_PORT_1"]), 2: int(ENV["OS_GW_PORT_2"])}
 DB_PORT = int(ENV["OS_DB_PORT"])
 MANAGER_PY = ENV["OS_MANAGER_PY"]
 PYTHONS = {"nows": ENV["OS_SYS_PYTHON"], "ws": ENV["OS_WS_PYTHON"]}
-OSCTL, PROVIDERDB, BACKFILL = TMP + "/osctl", TMP + "/providerdb", TMP + "/backfill"
-BACKFILL_LOCK = threading.Lock()
+OSCTL, PROVIDERDB = TMP + "/osctl", TMP + "/providerdb"
 PRINT_LOCK = threading.Lock()
 CLEANUP = []  # 結束時要關閉的程序或伺服器
 
@@ -67,8 +66,9 @@ def code_of(payload):
     return error.get("code") if isinstance(error, dict) else None
 
 
-def admin(method, path, body=None, expect=None):
-    status, payload = request(method, GW[1] + "/v1" + path, ADMIN, body)
+def admin(method, path, body=None, expect=None, reviewer=False):
+    headers = {"X-Integration-Actor": "fixture-reviewer"} if reviewer else None
+    status, payload = request(method, GW[1] + "/v1" + path, ADMIN, body, headers=headers)
     if expect is not None and status != expect:
         raise RuntimeError("admin %s %s 回 %s %s" % (method, path, status, code_of(payload)))
     return status, payload
@@ -202,7 +202,7 @@ class Scope:
         self.name, self.gateway, self.python = name, gateway, PYTHONS[which_python]
         self.upstream = Upstream()
         self.project, self.team, self.agent, self.node = name + "-proj", name + "-team", name + "-agent", name + "-node"
-        self.model = name + "-assist"
+        self.model = "summary-v1"
         self.token = None
         self.checks, self.evidence = [], {}
         self.stop_beat = threading.Event()
@@ -214,14 +214,14 @@ class Scope:
 
     # -- 管理端 --
     def create_provider(self):
-        admin("PUT", "/admin/workbench/providers/" + self.name,
+        admin("PUT", "/admin/providers/" + self.name,
               {"kind": "mcp_manager", "name": self.name, "connection_mode": "outbound", "enabled": True,
                "expected_version": 0}, 200)
-        _, issued = admin("POST", "/admin/workbench/providers/%s/credentials" % self.name, {"credential_type": "bearer"}, 201)
+        _, issued = admin("POST", "/admin/providers/%s/credentials" % self.name, {"credential_type": "bearer"}, 201)
         self.token = issued["token"]
 
     def provider_view(self):
-        _, listing = admin("GET", "/admin/workbench/providers")
+        _, listing = admin("GET", "/admin/providers")
         for item in listing.get("providers", []):
             if item["id"] == self.name:
                 return item
@@ -238,45 +238,55 @@ class Scope:
         return view
 
     def catalog(self):
-        _, listing = admin("GET", "/admin/workbench/providers/%s/models" % self.name)
+        _, listing = admin("GET", "/admin/providers/%s/models" % self.name)
         return sorted(m["model_id"] for m in listing.get("models", []) if m.get("present"))
 
     def build_fixture(self):
-        policy = {"workspace_ids": ["qa"], "capabilities": ["work"], "tools": ["records.read"], "resource_pools": ["shared"],
-                  "max_concurrency": 1, "model_ids": ["assist", self.model], "model_request_budget": 1000}
-        admin("POST", "/admin/projects", {"id": self.project, "name": self.project, "background": "frozen context",
-                                          "policy": policy, "limits": policy}, 201)
-        admin("PUT", "/admin/projects/%s/workspaces/qa" % self.project, {"name": "qa", "enabled": True}, 200)
-        manifest = {"mappings": [{"legacy_scope": {"project_id": self.project, "workspace_id": "qa"},
-                                  "scope": {"project_id": self.project, "workspace_id": self.team},
-                                  "source": "os10", "confirmed_by": "provider.sh"}]}
-        path = "%s/%s-scope.json" % (TMP, self.name)
-        with open(path, "w") as target:
-            json.dump(manifest, target)
-        with BACKFILL_LOCK:
-            done = subprocess.run([BACKFILL, "-manifest", path], capture_output=True, text=True,
-                                  env={"PATH": ENV["PATH"], "GATEWAY_DATABASE_URL": ENV["PROVIDER_DSN"]})
-        if done.returncode != 0:
-            raise RuntimeError("backfill 失敗")
-        admin("PUT", "/admin/workbench/workspaces/%s/provider-grants/%s" % (self.team, self.name), {"enabled": True}, 200)
-        admin("PUT", "/admin/projects/%s/models/%s" % (self.project, self.model),
-              {"name": self.model, "enabled": True, "provider_model": {"provider_id": self.name, "model_id": "summary-v1"}}, 200)
-        admin("POST", "/admin/company-agents", {"id": self.agent, "name": self.agent, "enabled": True, "capability": "work",
-                                                "model_route": "gateway", "model_id": "assist", "model_requests": 500,
+        policy = {"capabilities": ["work"], "resource_pools": ["default"],
+                  "max_concurrency": 1, "model_ids": [self.model], "model_request_budget": 1000}
+        workspace = "/admin/workspaces/" + self.team
+        project = workspace + "/projects/" + self.project
+        admin("POST", "/admin/workspaces", {"id": self.team, "name": self.team}, 201)
+        admin("POST", workspace + "/projects", {"id": self.project, "name": self.project,
+                                                 "policy": policy, "limits": policy}, 201)
+        admin("PUT", workspace + "/provider-grants/" + self.name, {"enabled": True}, 200)
+        admin("POST", "/admin/company-agents", {"id": self.agent, "name": self.agent, "enabled": True,
+                                                "capability": "work", "model_route": "gateway",
+                                                "provider_id": self.name, "model_id": self.model, "model_requests": 500,
                                                 "tools": [], "pricing": {"kind": "free"}}, 201)
-        admin("PATCH", "/admin/company-agents/" + self.agent, {"model_id": self.model}, 200)
-        admin("PUT", "/admin/projects/%s/workspaces/qa/agents/%s" % (self.project, self.agent),
-              {"allow_project_customization": False}, 200)
-        _, key = admin("POST", "/admin/projects/%s/keys" % self.project,
-                       {"name": "fixture", "role": "project", "workspace_ids": ["qa"]}, 201)
+        _, assignment = admin("PUT", project + "/agents/" + self.agent, {"allow_project_customization": False}, 200)
+        _, draft = admin("POST", project + "/publication/drafts", {
+            "base_revision": 0, "change_reason_code": "provider_fixture",
+            "settings": {"direct_agent_ids": [self.agent], "groups": {}, "agents": {
+                self.agent: {"company_revision": assignment["agent"]["revision"], "assignment_revision": assignment["revision"]},
+            }},
+        }, 201)
+        draft_path = project + "/publication/drafts/" + draft["draft_id"]
+        expected = {"expected_draft_version": draft["draft_version"]}
+        admin("POST", draft_path + "/preflight", expected, 200)
+        admin("POST", draft_path + "/approve", expected, 200, reviewer=True)
+        admin("POST", draft_path + "/publish", expected, 200)
+        _, key = admin("POST", project + "/keys", {"name": "fixture", "environment": "non_prod",
+                       "owner_actor_id": "fixture-author", "owning_team": "qa"}, 201)
         _, node = admin("POST", "/admin/nodes", {"id": self.node, "name": self.node, "kind": "worker", "mode": "managed",
-                                                 "pool_id": "shared", "capacity": 1, "project_ids": [self.project]}, 201)
+                                                 "pool_id": "default", "capacity": 1, "projects": [
+                                                     {"workspace_id": self.team, "project_id": self.project}]}, 201)
         self.node_token = node["token"]
         base = GW[1] + "/v1/nodes/" + self.node
-        request("POST", base + "/register", self.node_token, {"capabilities": ["work"], "ready_model_ids": ["assist"]})
-        status, _ = request("POST", base + "/heartbeat", self.node_token, {"ready_model_ids": [self.model]})
+        registration = {"kind": "worker", "model_route": "gateway", "capabilities": ["work"],
+                        "ready_model_ids": [self.model], "agent_resource_capabilities": {
+                            "manifest_versions": [2], "content_formats": ["text/plain"],
+                            "max_resolved_text_bytes": 131072, "runtime_capabilities": ["layered_load"]}}
+        status, registered = request("POST", base + "/register", self.node_token, registration)
+        if status != 200:
+            raise RuntimeError("register 回 %s %s" % (status, code_of(registered)))
+        status, opened = request("POST", base + "/sessions", self.node_token, {
+            "protocol_version": 1, "client_name": "provider-fixture", "client_version": "1"})
+        if status != 200:
+            raise RuntimeError("open session 回 %s %s" % (status, code_of(opened)))
+        self.node_session = opened["session_id"]
         status_task, task = request("POST", GW[1] + "/v1/tasks", key["token"],
-                                    {"workspace_id": "qa", "agent_id": self.agent, "input": {"x": "synthetic-task", "y": 1},
+                                    {"target": {"type": "agent", "id": self.agent}, "input": {"x": "synthetic-task", "y": 1},
                                      "idempotency_key": "k-" + self.name}, headers={"X-Gateway-User-ID": "alice"})
         if status_task != 202:
             raise RuntimeError("submit 回 %s %s" % (status_task, code_of(task)))
@@ -285,13 +295,26 @@ class Scope:
             raise RuntimeError("claim 回 %s %s" % (status_claim, code_of(claim)))
         self.attempt = claim["assignment"]["attempt_id"]
         self.lease = claim["assignment"]["lease_version"]
+        manifest = claim["assignment"]["agent_resources"]
+        loaded, payload = request("POST", base + "/attempts/" + self.attempt + "/agent-resources/loaded", self.node_token, {
+            "lease_version": self.lease, "event_id": "fixture-loaded", "status": "loaded",
+            "manifest_sha256": manifest["manifest_sha256"], "policy_snapshot_digest": manifest["policy_snapshot_digest"],
+        })
+        if loaded != 200:
+            raise RuntimeError("resource load 回 %s %s" % (loaded, code_of(payload)))
         threading.Thread(target=self.heartbeat_loop, args=(base,), daemon=True).start()
 
     def heartbeat_loop(self, base):
         """維持租約（預設 60 秒），長推論期間不能讓 attempt 過期。"""
-        while not self.stop_beat.wait(10):
-            request("POST", base + "/heartbeat", self.node_token,
-                    {"leases": [{"attempt_id": self.attempt, "lease_version": self.lease}]}, timeout=10)
+        endpoint = base + "/sessions/" + self.node_session + "/poll"
+        sequence = 0
+        while not self.stop_beat.is_set():
+            sequence += 1
+            request("POST", endpoint, self.node_token, {
+                "seq": sequence, "wait_seconds": 10,
+                "leases": [{"attempt_id": self.attempt, "lease_version": self.lease}],
+            }, timeout=15)
+            self.stop_beat.wait(1)
 
     # -- /model --
     def next_id(self, label):
@@ -323,8 +346,8 @@ class Scope:
 
     # -- 收據 --
     def receipts(self):
-        dsn = ENV["PROVIDER_DSN"]
-        done = subprocess.run([PROVIDERDB, "-dsn", dsn, "-attempt", self.attempt], capture_output=True, text=True)
+        done = subprocess.run([PROVIDERDB, "-attempt", self.attempt], capture_output=True, text=True,
+                              env={**ENV, "PROVIDERDB_DSN": ENV["PROVIDER_DSN"]})
         if done.returncode != 0:
             return {"model_calls": [], "ledger": [], "provider_calls": []}
         return json.loads(done.stdout)
@@ -543,33 +566,17 @@ def case_sa11(scope):
     scope.wait_connected()
     scope.build_fixture()
     proxy_port, _ = start_proxy(GW_PORT[1])
-    long_id, old_id = scope.next_id("long"), scope.next_id("legacy")
-    results = {}
-    t_long = scope.spawn(results, "long", long_id, "TAG=%s DELAY=70" % long_id, wait=True,
-                         base="http://127.0.0.1:%d" % proxy_port, timeout=200)
-    t_old = scope.spawn(results, "old", old_id, "TAG=%s DELAY=70" % old_id, wait=False, timeout=200)
-    time.sleep(20)
-    retry = scope.model_call(old_id, "TAG=%s DELAY=70" % old_id, wait=False, timeout=20)
-    t_old.join(120)
-    t_long.join(150)
-    time.sleep(12)
-    long_result, old_result = results.get("long", {}), results.get("old", {})
-    long_receipt, old_receipt = scope.receipt(long_id), scope.receipt(old_id)
-    scope.check("長推論（X-Gateway-Model-Wait、經 60 秒讀取逾時 proxy）以 202 輪詢後取得 200",
-                long_result.get("status") == 200 and long_result.get("elapsed", 0) >= 68 and long_result.get("pending_replies", 0) >= 2,
-                "status=%s elapsed=%ss pending_202=%s" % (long_result.get("status"), long_result.get("elapsed"), long_result.get("pending_replies")))
+    long_id = scope.next_id("long")
+    result = scope.model_call(long_id, "TAG=%s DELAY=70" % long_id,
+                              base="http://127.0.0.1:%d" % proxy_port, timeout=200)
+    receipt = scope.receipt(long_id)
+    scope.check("長推論（經 60 秒讀取逾時 proxy）以 202 輪詢後取得 200",
+                result["status"] == 200 and result["elapsed"] >= 68 and result["pending_replies"] >= 2,
+                "status=%s elapsed=%ss pending_202=%s" % (result["status"], result["elapsed"], result["pending_replies"]))
     scope.check("長推論收據 succeeded，上游只被呼叫一次",
-                long_receipt["receipt"] == "succeeded" and up.count(long_id) == 1,
-                "receipt=%s provider_call=%s upstream_calls=%s call_id=%s" % (long_receipt["receipt"], long_receipt["provider_call"],
-                                                                             up.count(long_id), long_receipt["call_id"]))
-    scope.check("舊客戶端（未帶標頭）維持 60 秒上限，不是 200",
-                old_result.get("status") not in (200, None, -1) and 55 <= old_result.get("elapsed", 0) <= 66,
-                "status=%s code=%s elapsed=%ss" % (old_result.get("status"), old_result.get("code"), old_result.get("elapsed")))
-    scope.check("舊客戶端進行中的重送回 409 model_request_pending",
-                retry["status"] == 409 and retry["code"] == "model_request_pending", "status=%s code=%s" % (retry["status"], retry["code"]))
-    scope.check("舊客戶端的請求上游只被呼叫一次（重送與逾時都不重送上游）", up.count(old_id) == 1,
-                "upstream_calls=%s receipt=%s provider_call=%s ledger=%s call_id=%s" % (
-                    up.count(old_id), old_receipt["receipt"], old_receipt["provider_call"], old_receipt["ledger"], old_receipt["call_id"]))
+                receipt["receipt"] == "succeeded" and up.count(long_id) == 1,
+                "receipt=%s provider_call=%s upstream_calls=%s call_id=%s" % (receipt["receipt"], receipt["provider_call"],
+                                                                             up.count(long_id), receipt["call_id"]))
 
 
 def case_sa11_late(scope):

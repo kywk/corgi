@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlencode, urlsplit
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 CLIENT = "corgi-ea8"
@@ -157,9 +157,18 @@ def await_health(process, origin):
     raise RuntimeError("Gateway health check timed out")
 
 
+def register_group(base, bootstrap, group, role, scope, permissions=()):
+    request = Request(base + "v1/admin/role-assignments/fixture-" + secrets.token_hex(8), method="PUT",
+                      headers={"Authorization": f"Bearer {bootstrap}", "Content-Type": "application/json"},
+                      data=json.dumps({"group_id": group, "role": role, "scope": scope,
+                                       "permissions": list(permissions), "reason": "fixture-setup"}).encode())
+    with urlopen(request, timeout=5) as response:
+        if response.status != 201:
+            raise RuntimeError(f"Unable to register synthetic group (HTTP {response.status})")
+
+
 @contextmanager
-def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo", base_path="/corgi", extra_admin=None,
-                  group_permissions=None, project_wide=False):
+def local_gateway(binary, admin_dir, database_url, *, base_path="/corgi", extra_admin=None):
     with tempfile.TemporaryDirectory(prefix="corgi-ea8-") as path:
         key = Path(path) / "issuer.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", str(key)], capture_output=True, check=True)
@@ -172,7 +181,6 @@ def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo"
         bootstrap = secrets.token_urlsafe(32)
         issuer = f"http://127.0.0.1:{free_port()}"
         handler = issuer_handler(key, modulus, issuer, callback, secret)
-        scope = {"project_id": project, "workspace_id": "qa"}
         with ThreadingHTTPServer(("127.0.0.1", urlsplit(issuer).port), handler) as identity:
             thread = threading.Thread(target=identity.serve_forever, daemon=True)
             thread.start()
@@ -180,29 +188,20 @@ def local_gateway(binary, admin_dir, database_url, project, alt_workspace="demo"
                 "base_path": base_path,
                 "oidc": {
                     "issuer": issuer, "redirect_url": callback, "client_id": CLIENT, "client_secret": secret,
-                    "group_grants": {
-                        "platform": [{"role": "platform_admin", "scope": {}}],
-                        "reviewer": [{"role": "platform_admin", "scope": {}}],
-                        "project": [{"role": "project_admin", "scope": {"project_id": project} if project_wide else scope}],
-                        "operator": [{"role": "operator", "scope": selection} for selection in (
-                            scope, {"project_id": project, "workspace_id": alt_workspace},
-                        )],
-                        "auditor": [{"role": "auditor", "scope": scope}],
-                    },
                 },
                 **(extra_admin or {}),
             }
-            for group, permissions in (group_permissions or {}).items():
-                for grant in config["oidc"]["group_grants"][group]:
-                    grant["permissions"] = permissions
-            env = {**os.environ, "GATEWAY_DATABASE_URL": database_url, "GATEWAY_ADMIN_TOKEN": bootstrap,
+            env = {**os.environ, "GATEWAY_DATABASE_URL": database_url, "GATEWAY_BOOTSTRAP_TOKEN": bootstrap,
                    "GATEWAY_ENCRYPTION_KEY": base64.b64encode(secrets.token_bytes(32)).decode(),
                    "GATEWAY_ADMIN_CONFIG": json.dumps(config), "GATEWAY_ADMIN_DIR": str(admin_dir),
                    "GATEWAY_ADMIN_ORIGIN": origin, "GATEWAY_ADDR": f"127.0.0.1:{port}"}
             with subprocess.Popen([str(binary)], env=env) as process:
                 try:
                     await_health(process, origin)
-                    yield origin + base_path + "/", bootstrap
+                    base = origin + base_path + "/"
+                    for group in ("platform", "reviewer"):
+                        register_group(base, bootstrap, group, "superadmin", {})
+                    yield base, bootstrap
                 finally:
                     if process.poll() is None:
                         process.terminate()

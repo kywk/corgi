@@ -74,13 +74,16 @@ func (op *operation) audit(e AuditEvent) error {
 }
 
 func listAudit(op *operation) (reply, error) {
-	scope, err := op.queryScope()
+	query, err := eventQueryValues(op.request.URL.RawQuery, "workspace_id", "project_id", "after_id", "limit")
+	if err != nil {
+		return reply{}, err
+	}
+	scope, err := op.reportScope(query, workbenchAuditRead)
 	if err != nil {
 		return reply{}, err
 	}
 	var after int64
 	limit := int64(50)
-	query := op.request.URL.Query()
 	if raw := query.Get("after_id"); raw != "" {
 		after, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || after < 0 {
@@ -94,7 +97,7 @@ func listAudit(op *operation) (reply, error) {
 		}
 	}
 	args := []any{after, scope.ProjectID, scope.WorkspaceID, limit}
-	allowed := op.scopeFilter("project_id", "workspace_id", &args)
+	allowed := op.scopeFilter(workbenchAuditRead, &args, "workspace_id", "project_id")
 	rows, err := op.rows("SELECT id,"+auditRecordFields+` FROM gateway_audit
 		WHERE audit_retained AND id>$1 AND ($2='' OR project_id=$2) AND ($3='' OR workspace_id=$3)
 		AND `+allowed+" ORDER BY id LIMIT $4", args...)
@@ -113,18 +116,35 @@ func listAudit(op *operation) (reply, error) {
 		if actor.ID != "" {
 			e.Actor = &actor
 		}
-		reasonScope := Scope{e.ProjectID, e.WorkspaceID}
-		if e.ProjectID == "" && e.WorkspaceID != "" {
-			reasonScope = Scope{} // Canonical Workspace events require global access to free-text reasons.
-		}
-		if e.Reason != "" && op.authorize(reasonScope, RolePlatformAdmin) != nil {
-			e.Reason = ""
-		}
 		asUTC(&e.At)
 		if err == nil && lifecycleRead && len(lifecycle) != 0 {
 			err = json.Unmarshal(lifecycle, &e.LifecycleChange)
 		}
 		return e, err
 	})
-	return respond(200, map[string][]AuditEvent{"events": events}), err
+	if err != nil {
+		return reply{}, err
+	}
+	for i := range events {
+		e := &events[i]
+		reasonScope := Scope{WorkspaceID: e.WorkspaceID, ProjectID: e.ProjectID}
+		if e.Reason != "" && !op.can(workbenchPlatformPolicyWrite, reasonScope) {
+			e.Reason = ""
+		}
+	}
+	return respond(200, map[string][]AuditEvent{"events": events}), nil
+}
+
+// authorizeWholeScope requires the action throughout the target, including any
+// child scopes covered by a persisted export or subscription.
+func (op *operation) authorizeWholeScope(action Gate, scope Scope) error {
+	if err := op.authorize(action, scope); err != nil {
+		return err
+	}
+	for _, r := range op.actor.actionRevocations {
+		if r.Action == string(action) && scope.covers(r.Scope) {
+			return errForbidden
+		}
+	}
+	return nil
 }

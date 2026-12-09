@@ -40,7 +40,7 @@ Manager 模式的工頭是確定性程式，依名額與模型分配任務。讓
 | OS-08 推論供應反向呼叫 | `outbound` 推論供應服務以 session 回報清冊、容量與忙碌數，收到通知後接受推論並提交結果。未被接受前逾時算 `not_sent`，接受後逾時或斷線算 `unknown`。 | `max_workers` 為 N 時，同時 N+1 個推論中的第 N+1 個得到 `not_sent`，可走既有備援路由。服務接受呼叫後被終止，對應收據為 `unknown`，不重送上游。 |
 | OS-09 推論期限 | 單次推論期限由 Gateway 以環境變數設定，套用到所有 Provider。長推論不受 Gateway 或 Proxy 的連線逾時影響。 | 設定 `GATEWAY_MODEL_CALL_TIMEOUT=300`，一個 4 分鐘的推論經過 60 秒逾時的 Proxy 仍能成功，且只呼叫上游一次。 |
 | OS-10 多實例 | Gateway 多實例共用 PostgreSQL 時，任一實例的狀態變更可通知其他實例上的 session。通知遺失時，最晚在一個心跳或長輪詢週期內自我修正。 | 兩個實例分別承接送件與 session，延遲符合 OS-02。停用 LISTEN 連線後功能正確，延遲退化為 ≤ 25 秒。 |
-| OS-11 相容與切換 | 舊轉接器、舊內建節點與 `inbound` 推論供應服務的行為不變。新機制逐節點、逐 Provider 選用，而且可以退回。 | 新舊客戶端混合部署通過既有 A2–A5 與 Provider 回歸。退回舊轉接器或 `inbound` 後恢復原行為。 |
+| OS-11 連線與推論供應 | 節點只以 session 連線，WebSocket 被拒時改用長輪詢。`inbound` 推論供應服務保留；`outbound` 逐 Provider 選用。 | A2–A5 與 Provider 回歸通過；WebSocket 被拒時長輪詢可運作。 |
 | OS-12 安全 | 憑證只由客戶端持有並以 Bearer 送出，Gateway 只保存雜湊，並預留日後加入 mTLS 的欄位。在途推論內容加密保存，完成即清除正文。本機 attach socket 只有服務帳號可存取，Worker 程序拿不到節點憑證。 | 資料庫、回應、日誌不含明文 token、Authorization 標頭或推論正文。其他身分的 token 開 session 回 `404`；其他使用者無法連上 attach socket。 |
 | OS-13 可觀測性 | 提供 session、傳輸別、通知延遲、備援切換、session 被取代、Worker 群組使用率及推論結果的指標。管理台顯示連線狀態與 Worker 群組。 | `/metrics` 可讀取指標。管理台節點與 Provider 頁顯示 `connection_state`、`transport`、`last_seen_at`、`epoch`，Manager 節點另顯示各群組的使用中／上限。 |
 

@@ -1,10 +1,10 @@
 # Rudy 首個 Gateway 接入 v1
 
-平台管理者從登入後工作台的「Rudy」進入固定引導。接入草稿位於全平台範圍，以 `provider.settings.write` 驗讀寫權限。啟用另要求目前的管理身分為具名人員，來自已驗證的管理會話或可信宿主的具名管理身分。Bootstrap 可準備草稿、探索及實測。
+具全平台 `provider.settings.write` 的管理者可從管理台的「Rudy」進入接入引導。草稿與實測收據由平台範圍管理。啟用另要求目前的管理身分為具名人員，來自已驗證的管理會話或可信宿主的具名管理身分。Bootstrap 可準備草稿、探索及實測。
 
 ## 管理 API
 
-下表路徑以前綴 `/v1/admin/workbench/rudy/gateway` 為準。回應使用 `Cache-Control: no-store`，請求與回應 DTO 見 [OpenAPI](openapi-v1.json)。
+下表路徑以前綴 `/v1/admin/rudy/gateway` 為準。回應使用 `Cache-Control: no-store`，請求與回應 DTO 見 [OpenAPI](openapi-v1.json)。
 
 | 方法 | 請求 | 回應 |
 | --- | --- | --- |
@@ -34,7 +34,7 @@
 
 版本比較以同一模型及原實測工作呈現連線改動前後的結果。可單獨重新實測候選模型。 [版本比較及套用](rudy-apply-v1.md#客服模型版本比較)
 
-成功啟用會在同一交易建立已啟用的 `openai_compatible` Provider、儲存清冊和 Rudy 首個客服模型綁定，並留下 `rudy.gateway.activate` 稽核事件。新清冊僅啟用本次選定的模型。事件連結確認者、草稿版本及實測工作。相同具名確認者重送相同確認會取得原結果。Workspace 使用權沿用 [Provider grant](workbench-providers-v1.md) 管理。
+成功啟用會在同一交易建立已啟用的 `openai_compatible` Provider、儲存清冊和 Rudy 首個客服模型綁定，並留下 `rudy.gateway.activate` 稽核事件。新清冊僅啟用本次選定的模型。事件連結確認者、草稿版本及實測工作。相同具名確認者重送相同確認會取得原結果。Workspace 使用權沿用 [Provider 授權](workbench-providers-v1.md) 管理。
 
 | 代碼 | 條件 |
 | --- | --- |

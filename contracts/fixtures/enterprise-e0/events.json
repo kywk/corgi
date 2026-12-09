@@ -3,13 +3,13 @@
     {
       "schema_version": 1, "event_id": "evt-001", "at": "2026-12-01T09:02:10Z",
       "action": "revision.approve", "outcome": "ok", "reason_code": "approved",
-      "actor": {"kind": "human", "id": "actor-admin-b", "role": "platform_admin"}, "scope": {},
+      "actor": {"kind": "human", "id": "actor-admin-b", "role": "superadmin"}, "scope": {},
       "agent_id": "notes-summary", "draft_id": "draft-notes-b", "draft_version": 2, "change_reason_code": "model_route_update"
     },
     {
       "schema_version": 1, "event_id": "evt-002", "at": "2026-12-01T09:02:30Z",
       "action": "revision.publish", "outcome": "ok", "reason_code": "published",
-      "actor": {"kind": "human", "id": "actor-admin-a", "role": "platform_admin"}, "scope": {},
+      "actor": {"kind": "human", "id": "actor-admin-a", "role": "superadmin"}, "scope": {},
       "agent_id": "notes-summary", "draft_id": "draft-notes-b", "draft_version": 2, "change_reason_code": "model_route_update",
       "revision": 2, "previous_revision": 1
     },
@@ -78,13 +78,13 @@
     {
       "schema_version": 1, "event_id": "evt-011", "at": "2026-12-01T09:03:50Z",
       "action": "revision.approve", "outcome": "ok", "reason_code": "approved",
-      "actor": {"kind": "human", "id": "actor-admin-b", "role": "platform_admin"}, "scope": {},
+      "actor": {"kind": "human", "id": "actor-admin-b", "role": "superadmin"}, "scope": {},
       "agent_id": "notes-summary", "draft_id": "draft-notes-restore", "draft_version": 1, "change_reason_code": "restore_previous_configuration"
     },
     {
       "schema_version": 1, "event_id": "evt-012", "at": "2026-12-01T09:04:00Z",
       "action": "revision.rollback", "outcome": "ok", "reason_code": "restored",
-      "actor": {"kind": "human", "id": "actor-admin-a", "role": "platform_admin"}, "scope": {},
+      "actor": {"kind": "human", "id": "actor-admin-a", "role": "superadmin"}, "scope": {},
       "agent_id": "notes-summary", "draft_id": "draft-notes-restore", "draft_version": 1, "change_reason_code": "restore_previous_configuration",
       "revision": 3, "previous_revision": 2, "restored_from_revision": 1
     },

@@ -15,8 +15,8 @@ import (
 	"github.com/whippet/corgi/internal/gateway"
 )
 
-const trafficProject = "/v1/admin/projects/" + ga10Project
-const trafficAgentList = "/v1/agents?workspace_id=reports"
+const trafficProject = governanceProjectPath
+const trafficTargetList = "/v1/targets"
 
 type rateLimitProbe struct {
 	retryAfter chan int
@@ -42,8 +42,8 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 	for index := range apps {
 		app, err := gateway.OpenWithMetrics(ctx, cfg, gateway.AdminConfig{Identity: func(*http.Request) (gateway.AdminIdentity, error) {
 			return gateway.AdminIdentity{
-				Actor:  gateway.Actor{Kind: "human", ID: "load-fixture-operator"},
-				Grants: []gateway.Grant{{Role: gateway.RolePlatformAdmin}},
+				Actor:       gateway.Actor{Kind: "human", ID: "load-fixture-operator"},
+				Assignments: []gateway.RoleAssignment{{ID: "operator", Role: "superadmin"}},
 			}, nil
 		}})
 		if err != nil {
@@ -54,15 +54,21 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		t.Cleanup(server.Close)
 		apps[index], servers[index] = app, server
 	}
-	key := issueConsumerEventKey(t, ctx, servers[0].URL)
+	key := setupGovernanceKey(t, ctx, servers[0].URL)
 	var project gateway.Project
 	ga10API(t, ctx, servers[0].URL, http.MethodGet, trafficProject, nil, 200, &project)
-	project.Policy.WorkspaceIDs = project.Limits.WorkspaceIDs
+	ceiling := int64(4)
+	project.Limits.RateLimitRPS = &ceiling
 	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
-		"expected_version": project.PolicyVersion, "policy": project.Policy,
-	}, 200, nil)
+		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
+	}, 200, &project)
 	keyPath := trafficProject + "/keys/" + key.Key.ID
-	ga10API(t, ctx, servers[0].URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 1}, 200, nil)
+	ga10API(t, ctx, servers[0].URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 4}, 200, nil)
+	ceiling = 1
+	project.Limits.RateLimitRPS = &ceiling
+	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
+		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
+	}, 200, nil)
 
 	type completedRequest struct {
 		instance int
@@ -78,7 +84,7 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		for range requests {
 			go func() {
 				<-begin
-				result, err := caller.request(ctx, http.MethodGet, trafficAgentList, nil)
+				result, err := caller.request(ctx, http.MethodGet, trafficTargetList, nil)
 				results <- completedRequest{index, result, err}
 			}()
 		}
@@ -129,7 +135,7 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 
 	ga10API(t, ctx, servers[1].URL, http.MethodPost, keyPath+"/suspend", object{"reason": "GA17 fixture"}, 200, nil)
 	caller := api{base: servers[0].URL, client: http.DefaultClient, token: key.Token, user: "load-fixture-user"}
-	ptError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficAgentList, nil)
+	wantError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficTargetList, nil)
 	for index, app := range apps {
 		checkTrafficMetrics(t, app, denied[index])
 	}
@@ -176,7 +182,7 @@ func TestGA16KeyRateLimitsBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "traffic-fixture-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	issueConsumerEventKey(t, ctx, base)
+	setupGovernanceKey(t, ctx, base)
 	command := exec.CommandContext(ctx, python, "testdata/consumer-rate-limit-browser.py", base, ga10Project)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("GA16 browser failed: %s", output)

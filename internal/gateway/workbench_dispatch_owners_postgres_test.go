@@ -13,23 +13,27 @@ import (
 func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	base := newPostgresFixture(t)
 	base.config.LeaseTTL = 2 * time.Minute
-	admin := releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
+	const node = "pw10-worker"
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
+	capabilities := []string{agentresources.LayeredLoad}
+	admin.AgentResourcePolicyHostApprovals = []AgentResourcePolicyHostApproval{{
+		NodeID: node, WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, ModelRoute: routeGateway,
+		RuntimeCapabilities: capabilities,
+	}}
 	// Independent Gateways use the owners installed by Open and share the schema.
 	f, other := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
-	legacy := Scope{ProjectID: "pw10-legacy", WorkspaceID: "qa"}
-	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
-	projectPath := "/admin/projects/" + legacy.ProjectID
-	grantPath := "/admin/workbench/workspaces/" + scope.WorkspaceID + "/provider-grants/"
+	projectPath := "/admin/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID
+	publicationPath := projectPath + "/publication"
+	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
 	const primary, backup, groupID = "pw10-primary", "pw10-backup", "pw10-group"
-	const primaryAlias, backupAlias = "assist", "assist-backup"
-	policy := basicPolicy(legacy.WorkspaceID)
-	policy.ModelIDs = []string{primaryAlias, backupAlias}
+	policy := basicPolicy()
+	policy.ModelIDs = []string{"summary-v1"}
 	policy.ModelRequestBudget = 4
-	f.project(legacy.ProjectID, policy, policy)
-	pw07Map(t, f, legacy, scope)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
 	grant := func(g fixture, provider string, enabled bool) {
 		t.Helper()
 		g.releaseWant(200, "PUT", grantPath+provider, policyTestAuthor, map[string]bool{"enabled": enabled})
@@ -40,10 +44,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	t.Cleanup(primaryUpstream.Close)
 	t.Cleanup(backupUpstream.Close)
 	for _, source := range []struct {
-		id, alias, url string
-		fee            int64
+		id, url string
+		fee     int64
 	}{
-		{primary, primaryAlias, primaryUpstream.URL, 110}, {backup, backupAlias, backupUpstream.URL, 120},
+		{primary, primaryUpstream.URL, 110}, {backup, backupUpstream.URL, 120},
 	} {
 		path := providerAdminPath + "/" + source.id
 		f.want(200, "PUT", path, testAdmin, "", map[string]any{
@@ -54,18 +58,34 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 			t.Fatalf("Provider %s unavailable after sync: %s", source.id, synced.SyncErrorCode)
 		}
 		grant(f, source.id, true)
-		model := unpack[Model](t, f.want(200, "PUT", projectPath+"/models/"+source.alias, testAdmin, "", map[string]any{
-			"name": source.alias, "enabled": true, "provider_model": ProviderModelRef{ProviderID: source.id, ModelID: "summary-v1"},
-		}))
+		model := unpack[workbenchProviderModel](t, f.want(200, "PUT", path+"/models/summary-v1", testAdmin, "", map[string]bool{"enabled": true}))
 		ea6Price(f, model, routeGateway, "primary", "", 5)
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
 			"id": source.id, "name": source.id, "enabled": true, "capability": "work", "model_route": routeGateway,
-			"model_id": source.alias, "model_requests": 1, "pricing": AgentPricing{Kind: "fixed", AmountMinor: source.fee, Currency: "TWD"},
+			"provider_id": source.id, "model_id": "summary-v1", "model_requests": 1, "pricing": AgentPricing{Kind: "fixed", AmountMinor: source.fee, Currency: "TWD"},
 		})
-		f.assignAgent(legacy.ProjectID, legacy.WorkspaceID, source.id)
+		f.want(200, "PUT", projectPath+"/agents/"+source.id, testAdmin, "", map[string]bool{"allow_project_customization": false})
 	}
-	primaryPolicy, primaryRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-first-skill", "First member skill")
+	_, primaryRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-first-skill", "First member skill")
 	_, backupRef := agentResourcePolicyTestResource(f, platformAgentResourcesPath, "skill", "pw10-next-skill", "Backup member skill")
+	db := f.releaseDB()
+	for _, member := range []struct {
+		agentID string
+		ref     agentresources.Ref
+	}{{primary, primaryRef}, {backup, backupRef}} {
+		rule, err := json.Marshal(agentresources.PlatformPolicyRule{
+			State: agentresources.PlatformPolicyOptional, ResourceRevision: member.ref.Revision,
+			AgentIDs: []string{member.agentID}, RequiredHostCapabilities: capabilities,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_versions
+			(resource_id,revision,draft_version,baseline,author,published_by,published_at,reason,clear_emergency_disable_ids,preflight,review)
+			VALUES ($1,1,1,$2,'{}','{}',clock_timestamp(),'test','{}','{}','{}')`, member.ref.ResourceID, rule)
+		releaseExec(t, db, `INSERT INTO gateway_agent_resource_policy_current (resource_id,revision,draft_version)
+			VALUES ($1,1,1) ON CONFLICT (resource_id) DO UPDATE SET revision=1,draft_version=1`, member.ref.ResourceID)
+	}
 	groupSkill := pw07Private("pw10-group-skill")
 	settings := workbenchPublicationSettings{
 		DirectAgentIDs: []string{primary},
@@ -80,18 +100,18 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	publish := func(base int64) int64 {
 		t.Helper()
-		path := pw07PublicationPath(scope)
+		path := publicationPath
 		d := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(base, "pw10-review", settings)))
 		return pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer).Revision
 	}
 	firstRevision := publish(0)
-	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID).Token
+	key := f.key(scope.WorkspaceID, scope.ProjectID).Token
 	checkTargets := func(revision int64, ids ...string) {
 		t.Helper()
 		out := unpack[struct {
 			Revision int64                  `json:"publication_revision"`
 			Targets  []workbenchTargetRoute `json:"targets"`
-		}](t, other.want(200, "GET", "/workbench/targets", key, "alice", nil))
+		}](t, other.want(200, "GET", "/targets", key, "alice", nil))
 		var actual []string
 		for _, target := range out.Targets {
 			actual = append(actual, target.ID)
@@ -101,19 +121,40 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		}
 	}
 	checkTargets(firstRevision, primary, groupID)
-	const node = "pw10-worker"
 	nodePath := "/nodes/" + node
-	worker := f.node(node, "managed", legacy.ProjectID)
+	worker := f.node(node, "managed", scope.WorkspaceID)
 	f.want(200, "POST", nodePath+"/register", worker, "", map[string]any{
 		"capabilities": []string{"work"}, "ready_model_ids": policy.ModelIDs,
-		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
+		"agent_resource_capabilities": agentresources.Capabilities{
+			ManifestVersions: []int{agentresources.PolicyVersion}, ContentFormats: []string{agentresources.TextFormat},
+			RuntimeCapabilities: capabilities, MaxResolvedTextBytes: agentresources.MaxResolveBytes,
+		},
 	})
 	claimBody := func(id, request string) map[string]string {
 		return map[string]string{"task_id": id, "request_id": request}
 	}
+	acceptResources := func(g fixture, out wireResponse) assignment {
+		t.Helper()
+		wire := unpack[struct {
+			Assignment struct {
+				assignment
+				Resources agentresources.PolicyManifest `json:"agent_resources"`
+			} `json:"assignment"`
+		}](t, out).Assignment
+		a, manifest := wire.assignment, wire.Resources
+		if !manifest.VerifyText() {
+			t.Fatalf("claim returned an invalid policy manifest: %+v", manifest)
+		}
+		g.want(200, "POST", nodePath+"/attempts/"+a.AttemptID+"/agent-resources/loaded", worker, "", map[string]any{
+			"lease_version": a.LeaseVersion, "event_id": "loaded", "status": "loaded",
+			"manifest_sha256": manifest.ManifestSHA256, "policy_snapshot_digest": manifest.PolicySnapshotDigest,
+		})
+		a.PolicyAgentResources = &manifest
+		return a
+	}
 	claim := func(g fixture, id, request string) assignment {
 		t.Helper()
-		return unpack[map[string]assignment](t, g.want(200, "POST", nodePath+"/claim", worker, "", claimBody(id, request)))["assignment"]
+		return acceptResources(g, g.want(200, "POST", nodePath+"/claim", worker, "", claimBody(id, request)))
 	}
 	model := func(g fixture, a assignment, code int) wireResponse {
 		t.Helper()
@@ -130,11 +171,10 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	direct := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "agent", ID: primary}, Input: json.RawMessage(`{}`), IdempotencyKey: "direct"}
 	group := WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: "group", ID: groupID}, Input: direct.Input, IdempotencyKey: "group"}
 	directID := pw06Submit(f, key, direct)
-	legacyDirect := submitTask{WorkspaceID: legacy.WorkspaceID, AgentID: primary, Input: direct.Input, IdempotencyKey: direct.IdempotencyKey}
-	if replay := other.submit(key, legacyDirect); replay != directID {
-		t.Fatalf("legacy replay returned %s, want %s", replay, directID)
+	if replay := other.submit(key, direct); replay != directID {
+		t.Fatalf("replay returned %s, want %s", replay, directID)
 	}
-	other.want(404, "GET", "/workbench/tasks/"+directID, key, "another-user", nil)
+	other.want(404, "GET", "/tasks/"+directID, key, "another-user", nil)
 	first := claim(other, directID, "direct")
 	pw10CheckResources(t, first, primary, primaryRef, "")
 	primaryUpstream.Close() // The real Provider transport now confirms non-delivery at connect time.
@@ -144,9 +184,9 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		t.Fatalf("direct target must stop after confirmed non-delivery: %+v", view.Dispatch)
 	}
 
-	submitted := pw10ParallelPost(t, f, other, 202, "/workbench/tasks", key, "alice", group)
+	submitted := pw10ParallelPost(t, f, other, 202, "/tasks", key, "alice", group)
 	groupTask := unpack[map[string]string](t, submitted)["task_id"]
-	first = unpack[map[string]assignment](t, pw10ParallelPost(t, f, other, 200, nodePath+"/claim", worker, "", claimBody(groupTask, "first")))["assignment"]
+	first = acceptResources(f, pw10ParallelPost(t, f, other, 200, nodePath+"/claim", worker, "", claimBody(groupTask, "first")))
 	pw10CheckResources(t, first, primary, primaryRef, groupSkill.Private.TextBody)
 	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsReserved != 1 {
 		t.Fatalf("parallel claim reserved %d model requests, want 1", p.ModelRequestsReserved)
@@ -192,7 +232,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	if p := unpack[Project](t, f.want(200, "GET", projectPath, testAdmin, "", nil)); p.ModelRequestsUsed != 1 || p.ModelRequestsReserved != 0 {
 		t.Fatalf("model request accounting after replay: used=%d reserved=%d", p.ModelRequestsUsed, p.ModelRequestsReserved)
 	}
-	costPath := "/admin/costs?project_id=" + legacy.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
+	costPath := "/admin/costs?workspace_id=" + scope.WorkspaceID + "&project_id=" + scope.ProjectID + "&task_id=" + groupTask + "&source=task_fee"
 	costs := unpack[costPage](t, f.want(200, "GET", costPath, testAdmin, "", nil))
 	if len(costs.Entries) != 1 || costs.Entries[0].AgentID != primary || costs.Entries[0].EffectiveAgentID == nil || *costs.Entries[0].EffectiveAgentID != backup || costs.Entries[0].TaskFee == nil || *costs.Entries[0].TaskFee != "120" {
 		t.Fatalf("Group success did not charge exactly one fee for the backup Agent: %+v", costs.Entries)
@@ -208,13 +248,13 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	settings.Groups[groupID] = pausedGroup
 	pausedRevision := publish(secondRevision)
 	checkTargets(pausedRevision, primary)
-	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
+	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found") // Replay rechecks eligibility.
 	group.IdempotencyKey = "new-during-group-pause"
-	checkFault(t, other.want(404, "POST", "/workbench/tasks", key, "alice", group), "not_found")
-	if replay := other.submit(key, legacyDirect); replay != directID {
-		t.Fatalf("Group pause affected the v1 direct target: %s", replay)
+	checkFault(t, other.want(404, "POST", "/tasks", key, "alice", group), "not_found")
+	if replay := other.submit(key, direct); replay != directID {
+		t.Fatalf("Group pause affected the direct target: %s", replay)
 	}
-	checkFault(t, other.releaseWant(404, "POST", pw07PublicationPath(scope)+"/effective-resources", policyTestAuthor,
+	checkFault(t, other.releaseWant(404, "POST", publicationPath+"/effective-resources", policyTestAuthor,
 		map[string]any{"target": group.Target, "agent_id": primary}), "not_found")
 	notSent(other, beforePause)
 	stopped := pw06Trace(f, key, beforePause.TaskID)
@@ -246,9 +286,9 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	queued := pw06Submit(f, key, group)
 	grant(other, primary, false)
 	checkTargets(currentRevision, groupID)
-	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
 	direct.IdempotencyKey = "direct-after-grant-revoke"
-	checkFault(t, f.want(403, "POST", "/workbench/tasks", key, "alice", direct), "policy_denied")
+	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", direct), "policy_denied")
 	checkFault(t, model(f, running, 403), "policy_denied")
 	f.finish(200, node, worker, running, "cancelled", "")
 	selected := claim(f, queued, "queued-fallback")
@@ -261,19 +301,22 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	grant(f, primary, true)
 
 	// Only the prior attempt used primaryRef. Its fence must still cover the Group result.
-	f.releaseWant(202, "POST", primaryPolicy+"/emergency-disable", policyTestAuthor, map[string]any{
-		"scope":   agentResourcePolicyDisableScope{Kind: "projects", ProjectIDs: []string{legacy.ProjectID}},
-		"confirm": true, "idempotency_key": "pw10-disable", "reason": "fixture-incident",
-	})
+	releaseExec(t, db, `WITH disabled AS (
+		INSERT INTO gateway_agent_resource_policy_emergencies (id,resource_id,policy_revision,actor,reason,created_at)
+		VALUES ('pw10-disable',$1,1,'{}','fixture-incident',clock_timestamp()) RETURNING id,resource_id
+	)
+	INSERT INTO gateway_agent_resource_policy_emergency_blocks (operation_id,resource_id,workspace_id,project_id)
+	SELECT id,resource_id,$2,$3 FROM disabled`, primaryRef.ResourceID, scope.WorkspaceID, scope.ProjectID)
 	if blocked := pw06Trace(other, key, groupTask); blocked.Task.ResultRef != "" || blocked.Task.Status != "succeeded" {
 		t.Fatalf("previous attempt's resource fence lost the historical result boundary: %+v", blocked.Task)
 	}
 	checkFault(t, other.finish(409, node, worker, second, "succeeded", result), "resource_policy_emergency_disabled")
-	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
-	legacyDirect.IdempotencyKey = "legacy-after-emergency"
-	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", legacyDirect), "resource_policy_emergency_disabled")
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", direct), "resource_policy_emergency_disabled")
+	directOtherKey := direct
+	directOtherKey.IdempotencyKey = "direct-after-emergency"
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", directOtherKey), "resource_policy_emergency_disabled")
 	checkTargets(currentRevision, groupID)
-	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
+	beat := unpack[nodeHeartbeat](t, other.beatWant(200, nodePath, worker, nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
 		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {
 		t.Fatalf("backup must respect the task's earlier fence: %+v", beat.Assignments)
@@ -295,7 +338,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	}
 	f.finish(200, node, worker, selected, "cancelled", "")
 	group.IdempotencyKey = "after-backup-resource-revoke"
-	checkFault(t, f.want(409, "POST", "/workbench/tasks", key, "alice", group), "resource_revoked")
+	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", group), "resource_revoked")
 }
 
 func pw10ParallelPost(t *testing.T, a, b fixture, code int, path, token, user string, body any) wireResponse {
@@ -327,15 +370,23 @@ func pw10ParallelPost(t *testing.T, a, b fixture, code int, path, token, user st
 
 func pw10CheckResources(t *testing.T, a assignment, agentID string, ref agentresources.Ref, groupText string) {
 	t.Helper()
-	if a.AssignmentWork == nil || a.AgentID != agentID || a.AgentResources == nil || !a.AgentResources.VerifyText() ||
-		!slices.ContainsFunc(a.AgentResources.Entries, func(e agentresources.Entry) bool { return e.Ref != nil && *e.Ref == ref }) {
+	if a.AssignmentWork == nil || a.AgentID != agentID || a.PolicyAgentResources == nil {
 		t.Fatalf("Agent %s did not receive its pinned resource %v: %+v", agentID, ref, a.AssignmentWork)
 	}
 	var actual string
-	for _, e := range a.AgentResources.Entries {
-		if e.Source == "workbench_group_private" {
-			actual = e.TextBody
+	found := false
+	for _, layer := range a.PolicyAgentResources.InstructionLayers {
+		for _, e := range layer.Entries {
+			if e.Ref != nil && *e.Ref == ref {
+				found = true
+			}
+			if e.Source == "workbench_group_private" {
+				actual = e.TextBody
+			}
 		}
+	}
+	if !found {
+		t.Fatalf("Agent %s did not receive its pinned resource %v", agentID, ref)
 	}
 	if actual != groupText {
 		t.Fatalf("Agent %s got Group text %q, want %q", agentID, actual, groupText)

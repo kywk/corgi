@@ -11,13 +11,15 @@ import tempfile
 import time
 
 
-def infer(opencode, model, role, prompt):
+def infer(opencode, model, role, system, prompt):
     # Use a private server with the workstation credentials, an empty working directory and a text-only agent.
     with tempfile.TemporaryDirectory(prefix="corgi-model-") as folder:
         env = {key: os.environ[key] for key in ("HOME", "PATH", "LANG", "TMPDIR") if key in os.environ}
         env.setdefault("HOME", str(Path.home()))
-        profile = {"agent": {"classroom": {"mode": "primary", "description": "Classroom text response",
-                                           "permission": {"*": "deny"}}}}
+        profile = {"agents": {"classroom": {
+            "mode": "primary", "description": "Classroom text response", "system": system,
+            "permissions": [{"action": "*", "resource": "*", "effect": "deny"}],
+        }}}
         (Path(folder) / "opencode.json").write_text(json.dumps(profile))
         args = [opencode, "run", "--standalone", "--agent", "classroom", "--archived", "--model", model,
                 "--format", "json", "--title", "Corgi classroom " + role]
@@ -76,6 +78,30 @@ def record(task, role, model, status):
         print(json.dumps(entry), file=log)
 
 
+def load_instructions(bridge, task):
+    manifest = task["agent_resources"]
+    report = dict(attempt_id=task["attempt_id"], event_id="classroom-load",
+                  manifest_sha256=manifest["manifest_sha256"], policy_snapshot_digest=manifest["policy_snapshot_digest"])
+    try:
+        layers = manifest["instruction_layers"]
+        if manifest["manifest_version"] != 2 or [layer["layer"] for layer in layers] != ["platform_required", "standard"]:
+            raise ValueError("unsupported_manifest")
+        if (task.get("tools") or task.get("package_entrypoints") or manifest.get("required_steps")
+                or manifest["result_mode"] != "host_reference"):
+            raise ValueError("unsupported_resource")
+        texts = []
+        for layer in layers:
+            entries = layer["entries"]
+            if any(entry.get("package") or entry["content_format"] != "text/plain" for entry in entries):
+                raise ValueError("unsupported_resource")
+            texts.append("\n\n".join(f'{entry["source"]}:\n{entry["text_body"]}' for entry in entries))
+    except (KeyError, TypeError, ValueError):
+        bridge.tool("resources_loaded", **report, status="failed", error_code="load_failed")
+        raise
+    bridge.tool("resources_loaded", **report, status="loaded")
+    return texts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("worker_model", help="OpenCode model for the answer")
@@ -87,30 +113,35 @@ def main():
     config = parser.parse_args()
 
     bridge = Bridge()
-    bridge.tool("check_in")
-    task = bridge.tool("claim")["assignment"]
+    bridge.tool("check_in", agent_resource_capabilities={
+        "manifest_versions": [2], "content_formats": ["text/plain"],
+        "max_resolved_text_bytes": 131072, "runtime_capabilities": ["layered_load"],
+    })
+    claim = bridge.tool("claim")
+    if claim.get("status") == "empty":
+        return
+    task = claim["assignment"]
     attempt, task_id = task["attempt_id"], task["task_id"]
     try:
         scope = (task["project_id"], task["workspace_id"])
         if scope != (config.project_id, config.workspace_id) or task["agent_id"] not in config.agent_id:
             raise ValueError("wrong_scope")
-        if task.get("agent_resources") or task.get("tools"):
-            raise ValueError("unsupported_resource")
         if bridge.tool("status", attempt_id=attempt)["status"] != "running":
             bridge.tool("finish", attempt_id=attempt, status="cancelled")
             return
 
-        teaching = task.get("harness", "") + "\n" + task.get("domain_instructions", "")
+        platform, project = load_instructions(bridge, task)
+        system = "在國高中數理教室中工作。遵守下列平台指示。\n" + platform
         question = json.dumps(task["input"], ensure_ascii=False)
-        context = "在國高中數理教室中工作。遵守下列教學規範。\n" + teaching + "\n學生輸入 JSON：\n" + question
-        plan = infer(config.opencode, config.manager_model, "manager",
+        context = "Project 教學指示：\n" + project + "\n學生輸入 JSON：\n" + question
+        plan = infer(config.opencode, config.manager_model, "manager", system,
                      context + "\n為負責回答的老師整理簡短教學步驟，只輸出要點。")
         record(task_id, "manager", config.manager_model, "answered")
         if bridge.tool("status", attempt_id=attempt)["status"] != "running":
             bridge.tool("finish", attempt_id=attempt, status="cancelled")
             return
 
-        answer = infer(config.opencode, config.worker_model, "worker",
+        answer = infer(config.opencode, config.worker_model, "worker", system,
                        context + "\n下列為教學助理建議，請自行核對。\n" + plan +
                        "\n請直接以繁體中文回答學生。")
         record(task_id, "worker", config.worker_model, "answered")

@@ -21,9 +21,8 @@ const (
 )
 
 type rudySandboxRequest struct {
-	WorkspaceID  string             `json:"workspace_id"`
+	ProviderModelRef
 	WorkerID     string             `json:"worker_id"`
-	ModelID      string             `json:"model_id"`
 	Version      int64              `json:"draft_version"`
 	Cap          *int64             `json:"cost_cap_micros,string"`
 	Rounds       int64              `json:"model_requests_per_case"`
@@ -58,6 +57,7 @@ type rudySandboxRun struct {
 	rudySandboxDefinition
 	ID              string               `json:"run_id"`
 	WorkerID        string               `json:"target_worker_id"`
+	ProviderID      string               `json:"target_provider_id"`
 	ModelID         string               `json:"target_model_id"`
 	RequestedBy     string               `json:"requested_by"`
 	Status          string               `json:"status"`
@@ -79,6 +79,10 @@ type rudySandboxRun struct {
 	packed                                 []byte
 }
 
+func (r rudySandboxRun) targetModel() ProviderModelRef {
+	return ProviderModelRef{ProviderID: r.ProviderID, ModelID: r.ModelID}
+}
+
 type rudySandboxCleanup struct {
 	Gateway  string `json:"gateway"`
 	Worker   string `json:"worker"`
@@ -95,18 +99,18 @@ type rudySandboxUsage struct {
 }
 
 func (g *Gateway) rudySandboxRoutes() {
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/options", agentResourceManagerRoles, "", rudySandboxOptions)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", nil, "", listRudySandboxRuns)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", agentResourceManagerRoles, "sandbox.preflight", prepareRudySandbox)
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}", nil, "", getRudySandboxRun)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start", agentResourceManagerRoles, "sandbox.start", startRudySandbox)
-	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", roleNode, "sandbox.claim", claimRudySandbox)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/options", agentResourceManagerGate, "", rudySandboxOptions)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", gateSession, "", listRudySandboxRuns)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs", agentResourceManagerGate, "sandbox.preflight", prepareRudySandbox)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}", gateSession, "", getRudySandboxRun)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/start", agentResourceManagerGate, "sandbox.start", startRudySandbox)
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/claim", gateNode, "sandbox.claim", claimRudySandbox)
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/model", routeHandler(g.handleRudySandboxModel))
-	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", roleNode, "sandbox.finish", finishRudySandbox)
+	g.route("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/finish", gateNode, "sandbox.finish", finishRudySandbox)
 	g.rudySandboxTicketRoutes()
 }
 
-const rudySandboxRunFields = `id,project_id,workspace_id,worker_id,model_id,requested_by,status,reason_code,definition,
+const rudySandboxRunFields = `id,project_id,workspace_id,worker_id,provider_id,model_id,requested_by,status,reason_code,definition,
 	results,created_at,deadline,claimed_at,finished_at,worker_released_at,loaded,known_micros,exposure_micros,test_site_binding`
 
 func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
@@ -115,7 +119,7 @@ func scanRudySandboxRun(row scanner, private bool) (rudySandboxRun, error) {
 	var released *time.Time
 	var loaded bool
 	var exposure int64
-	fields := []any{&r.ID, &r.ProjectID, &r.WorkspaceID, &r.WorkerID, &r.ModelID, &r.RequestedBy, &r.Status, &r.Reason,
+	fields := []any{&r.ID, &r.ProjectID, &r.WorkspaceID, &r.WorkerID, &r.ProviderID, &r.ModelID, &r.RequestedBy, &r.Status, &r.Reason,
 		&definition, &results, &r.CreatedAt, &r.Deadline, &r.ClaimedAt, &r.FinishedAt, &released, &loaded, &r.Usage.Known, &exposure, &r.testSiteBinding}
 	if private {
 		fields = append(fields, &r.claimID, &r.credentialID, &r.packed)
@@ -177,6 +181,22 @@ func (op *operation) rudySandboxByID(id string) (rudySandboxRun, error) {
 		execution_ciphertext FROM gateway_rudy_sandbox_runs WHERE id=$1`, id), true)
 }
 
+func (op *operation) requestedRudyResource(scope Scope, lock bool) (storedAgentResource, error) {
+	id := op.request.PathValue("resource_id")
+	if !validID(id) {
+		return storedAgentResource{}, invalid("Invalid resource_id")
+	}
+	query := `SELECT ` + agentResourceFields + agentResourceData + ` WHERE r.id=$1 AND r.workspace_id=$2 AND r.project_id=$3`
+	if lock {
+		query += ` FOR UPDATE OF r`
+	}
+	resource, err := scanAgentResource(op.row(query, id, scope.WorkspaceID, scope.ProjectID))
+	if err == nil && op.event.Action != "" {
+		op.event.ResourceID = resource.ResourceID
+	}
+	return resource, err
+}
+
 func (op *operation) rudySandboxResourceRun(r storedAgentResource) (rudySandboxRun, error) {
 	id := op.request.PathValue("run_id")
 	if !validID(id) {
@@ -186,10 +206,10 @@ func (op *operation) rudySandboxResourceRun(r storedAgentResource) (rudySandboxR
 	if err != nil {
 		return run, err
 	}
-	if run.ProjectID != r.ProjectID || run.Draft.ID != r.ResourceID {
+	if run.WorkspaceID != op.request.PathValue("workspace_id") || run.ProjectID != r.ProjectID || run.Draft.ID != r.ResourceID {
 		return run, errNotFound
 	}
-	return run, op.authorize(run.Scope)
+	return run, nil
 }
 
 func (op *operation) rudySandboxAudit(run rudySandboxRun) {
@@ -210,10 +230,10 @@ func validateRudySandboxRequest(req rudySandboxRequest) error {
 }
 
 func validateRudySandboxSettings(req rudySandboxRequest) error {
-	if !validID(req.WorkspaceID) || req.WorkerID != "" && !validID(req.WorkerID) || req.ModelID != "" && !validID(req.ModelID) || req.Version <= 0 ||
+	if req.WorkerID != "" && !validID(req.WorkerID) || req.ProviderModelRef != (ProviderModelRef{}) && !req.ProviderModelRef.valid() || req.Version <= 0 ||
 		req.Cap == nil || *req.Cap < 0 || req.InputKind != "synthetic" || req.Rounds < 1 || req.Rounds > rudysandbox.MaxRounds ||
 		len(req.Cases) == 0 || len(req.Cases) > rudysandbox.MaxCases {
-		return invalid("Expected scope, draft version, synthetic cases, request allowance, cost cap and valid target IDs when specified")
+		return invalid("Expected draft version, synthetic cases, request allowance, cost cap and valid target identifiers when specified")
 	}
 	if req.TestSiteID != "" && (!validID(req.TestSiteID) || req.Rounds < 2) {
 		return invalid("A test site requires a site ID and at least two model requests per case")
@@ -274,14 +294,11 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if err := validateRudySandboxRequest(req); err != nil {
 		return reply{}, err
 	}
-	scope := Scope{projectID, req.WorkspaceID}
-	if err := op.authorize(scope, agentResourceManagerRoles...); err != nil {
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	if err := op.authorizeScope(workbenchAgentWrite, scope.WorkspaceID, scope.ProjectID); err != nil {
 		return reply{}, err
 	}
-	if err := op.requireExistingScope(scope); err != nil {
-		return reply{}, err
-	}
-	resource, err := op.requestedAgentResource(projectID, false)
+	resource, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -291,8 +308,8 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 		var priorID string
 		var priorDigest []byte
 		err := op.row(`SELECT id,preflight_digest FROM gateway_rudy_sandbox_runs
-			WHERE project_id=$1 AND resource_id=$2 AND requested_by=$3 AND preflight_key=$4`,
-			projectID, resource.ResourceID, op.actor.Actor.ID, req.PreflightKey).Scan(&priorID, &priorDigest)
+			WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 AND requested_by=$4 AND preflight_key=$5`,
+			scope.WorkspaceID, scope.ProjectID, resource.ResourceID, op.actor.Actor.ID, req.PreflightKey).Scan(&priorID, &priorDigest)
 		if err == nil {
 			if !bytes.Equal(priorDigest, digest) {
 				return reply{}, errConflict
@@ -318,17 +335,17 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if draft.DraftVersion != req.Version {
 		return reply{}, errAgentResourceDraftVersion
 	}
-	return op.prepareRudySandboxRun(resource, draft, req, rudySandboxDefinition{}, site, digest)
+	return op.prepareRudySandboxRun(scope, resource, draft, req, rudySandboxDefinition{}, site, digest)
 }
 
-func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft storedAgentResourceDraft,
+func (op *operation) prepareRudySandboxRun(scope Scope, resource storedAgentResource, draft storedAgentResourceDraft,
 	req rudySandboxRequest, definition rudySandboxDefinition, site *sandboxTestSite, preflightDigest []byte) (reply, error) {
 	id, err := randomID("sandbox-")
 	if err != nil {
 		return reply{}, err
 	}
 	run := rudySandboxRun{
-		Scope: Scope{resource.ProjectID, req.WorkspaceID}, ID: id, WorkerID: req.WorkerID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
+		Scope: scope, ID: id, WorkerID: req.WorkerID, ProviderID: req.ProviderID, ModelID: req.ModelID, RequestedBy: op.actor.Actor.ID,
 		Status: "prepared", CreatedAt: op.now, Deadline: op.now.Add(rudySandboxQuoteTTL),
 		rudySandboxDefinition: definition,
 		Cases:                 make([]rudysandbox.Result, 0, len(req.Cases)),
@@ -369,10 +386,10 @@ func (op *operation) prepareRudySandboxRun(resource storedAgentResource, draft s
 		return reply{}, err
 	}
 	_, err = op.exec(`INSERT INTO gateway_rudy_sandbox_runs
-		(id,project_id,workspace_id,resource_id,worker_id,model_id,model_version,requested_by,status,reason_code,
+		(id,project_id,workspace_id,resource_id,worker_id,provider_id,model_id,model_version,requested_by,status,reason_code,
 		 definition,execution_ciphertext,results,created_at,deadline,finished_at,currency,test_site_binding,preflight_key,preflight_digest)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULLIF($17,''),$18,NULLIF($19,''),$20)`,
-		id, resource.ProjectID, req.WorkspaceID, resource.ResourceID, run.WorkerID, run.ModelID, run.Model.Version, run.RequestedBy,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NULLIF($18,''),$19,NULLIF($20,''),$21)`,
+		id, scope.ProjectID, scope.WorkspaceID, resource.ResourceID, run.WorkerID, run.ProviderID, run.ModelID, run.Model.Version, run.RequestedBy,
 		run.Status, run.Reason, data, packed, results, op.now, run.Deadline, run.FinishedAt, run.Budget.Currency,
 		run.testSiteBinding, req.PreflightKey, preflightDigest)
 	if err != nil {
@@ -412,21 +429,22 @@ func (op *operation) rudySandboxReply(status int, id string) (reply, error) {
 }
 
 func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
-	resource, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	resource, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}
-	args := []any{projectID, resource.ResourceID}
-	allowed := op.scopeFilter("project_id", "workspace_id", &args)
-	rows, err := op.rows(`SELECT id,workspace_id,worker_id,status,definition->'draft',
+	rows, err := op.rows(`SELECT id,workspace_id,project_id,worker_id,status,definition->'draft',
 		COALESCE((definition->>'baseline_revision')::bigint,0),created_at FROM gateway_rudy_sandbox_runs
-		WHERE project_id=$1 AND resource_id=$2 AND `+allowed+` ORDER BY created_at DESC,id DESC LIMIT 30`, args...)
+		WHERE workspace_id=$1 AND project_id=$2 AND resource_id=$3 ORDER BY created_at DESC,id DESC LIMIT 30`,
+		scope.WorkspaceID, scope.ProjectID, resource.ResourceID)
 	if err != nil {
 		return reply{}, err
 	}
 	type summary struct {
 		ID               string            `json:"run_id"`
 		WorkspaceID      string            `json:"workspace_id"`
+		ProjectID        string            `json:"project_id"`
 		WorkerID         string            `json:"target_worker_id"`
 		Status           string            `json:"status"`
 		Draft            rudysandbox.Draft `json:"draft"`
@@ -436,7 +454,7 @@ func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
 	runs, err := collect(rows, func(row scanner) (summary, error) {
 		var record summary
 		var draft []byte
-		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.WorkerID, &record.Status, &draft, &record.BaselineRevision, &record.CreatedAt); err != nil {
+		if err := row.Scan(&record.ID, &record.WorkspaceID, &record.ProjectID, &record.WorkerID, &record.Status, &draft, &record.BaselineRevision, &record.CreatedAt); err != nil {
 			return record, err
 		}
 		asUTC(&record.CreatedAt)
@@ -447,7 +465,8 @@ func listRudySandboxRuns(op *operation, projectID string) (reply, error) {
 }
 
 func getRudySandboxRun(op *operation, projectID string) (reply, error) {
-	resource, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	resource, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}

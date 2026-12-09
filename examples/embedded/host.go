@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,39 +21,47 @@ import (
 )
 
 const (
-	projectID   = "embedded-example"
-	workspaceID = "notes"
-	ownerID     = "local-owner"
-	poolID      = "local"
-	capability  = "notes.summarize"
-	toolID      = "notes.read"
-	noteName    = "read_note"
-	modelID     = "assistant"
-	agentID     = "embedded-notes"
-	localURL    = "http://gateway.local"
-	projectPath = "/v1/admin/projects/" + projectID
+	projectID     = "embedded-example"
+	workspaceID   = "notes"
+	ownerID       = "local-owner"
+	poolID        = "local"
+	capability    = "notes.summarize"
+	toolID        = "notes.read"
+	noteName      = "read_note"
+	providerID    = "embedded-notes-provider"
+	agentID       = "embedded-notes"
+	localURL      = "http://gateway.local"
+	workspacePath = "/v1/admin/workspaces/" + workspaceID
+	projectPath   = workspacePath + "/projects/" + projectID
 )
+
+var resourceCapabilities = []string{"layered_load", "gateway_tools_only"}
 
 var notesTool = runtime.ToolDefinition{
 	ID: toolID, Name: noteName, Description: "Read the welcome note by ID",
 	Parameters: json.RawMessage(`{"type":"object","properties":{"note_id":{"type":"string","enum":["welcome"]}},"required":["note_id"],"additionalProperties":false}`),
 }
 
-type identityKey struct{}
+type adminKey struct{}
 
-func hostIdentity(req *http.Request) (gateway.Identity, error) {
-	// Only the host supplies this context value after selecting its local
-	// authenticated identity. Request headers cannot assert this identity.
-	identity, _ := req.Context().Value(identityKey{}).(gateway.Identity)
-	return identity, nil
+// hostAdminIdentity grants the host's own setup calls a superadmin assignment.
+// Only the host sets the context value; request headers cannot assert it.
+func hostAdminIdentity(req *http.Request) (gateway.AdminIdentity, error) {
+	actor, _ := req.Context().Value(adminKey{}).(string)
+	if actor == "" {
+		return gateway.AdminIdentity{}, nil
+	}
+	return gateway.AdminIdentity{
+		Actor:       gateway.Actor{Kind: "human", ID: actor},
+		Assignments: []gateway.RoleAssignment{{ID: actor, Role: "superadmin"}},
+	}, nil
 }
 
-func asAdmin(ctx context.Context) context.Context {
-	return context.WithValue(ctx, identityKey{}, gateway.Identity{Role: gateway.RolePlatformAdmin})
+func asAdmin(ctx context.Context, actor string) context.Context {
+	return context.WithValue(ctx, adminKey{}, actor)
 }
 
-// This transport adapts standard HTTP requests to the embedded Gateway handler
-// in-process. Managers connecting to a standalone Gateway use network HTTP.
+// This transport keeps the host's Gateway requests in-process.
 type localTransport struct{ handler http.Handler }
 
 func (t localTransport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -77,42 +86,52 @@ type host struct {
 }
 
 type modelConfig struct {
-	Name       string `json:"name"`
-	Endpoint   string `json:"endpoint"`
-	Model      string `json:"model"`
-	Enabled    bool   `json:"enabled"`
-	Credential string `json:"credential"`
+	Endpoint   string
+	Model      string
+	Credential string
 }
 
 func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
-	admin := asAdmin(ctx)
-	if err := h.call(admin, http.MethodGet, projectPath, nil, nil, ""); err != nil {
+	admin := asAdmin(ctx, "embedded-host")
+	var project gateway.Project
+	if err := h.call(admin, http.MethodGet, projectPath, nil, &project, ""); err != nil {
 		var fault *runtime.APIError
 		if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
 			return err
 		}
-		policy := gateway.Policy{
-			WorkspaceIDs: []string{workspaceID}, Capabilities: []string{capability}, Tools: []string{toolID},
-			ResourcePools: []string{poolID}, ModelIDs: []string{modelID}, MaxConcurrency: 1, ModelRequestBudget: 1000,
+		if err := h.call(admin, http.MethodGet, workspacePath, nil, nil, ""); err != nil {
+			if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
+				return err
+			}
+			if err := h.call(admin, http.MethodPost, "/v1/admin/workspaces", map[string]string{"id": workspaceID, "name": "Notes"}, nil, ""); err != nil {
+				return err
+			}
 		}
-		if err := h.call(admin, http.MethodPost, "/v1/admin/projects", map[string]any{
+		policy := gateway.Policy{
+			Capabilities: []string{capability}, Tools: []string{toolID},
+			ResourcePools: []string{poolID}, ModelIDs: []string{model.Model}, MaxConcurrency: 1, ModelRequestBudget: 1000,
+		}
+		if err := h.call(admin, http.MethodPost, workspacePath+"/projects", map[string]any{
 			"id": projectID, "name": "Embedded notes", "background": "The host owns a read-only collection of notes.",
 			"limits": policy, "policy": policy,
 		}, nil, ""); err != nil {
 			return err
 		}
+	} else if !slices.Contains(project.Policy.ModelIDs, model.Model) {
+		return errors.New("the embedded Project was initialized with a different model")
+	}
+	if err := h.configureProvider(admin, model); err != nil {
+		return err
+	}
+	if err := h.publishAgent(ctx, admin, model.Model); err != nil {
+		return err
 	}
 	if h.local.ProjectToken == "" {
-		if err := h.call(admin, http.MethodPut, projectPath+"/workspaces/"+workspaceID, map[string]any{
-			"name": "Notes", "enabled": true,
-		}, nil, ""); err != nil {
-			return err
-		}
 		var issued struct {
 			Token string `json:"token"`
 		}
 		if err := h.call(admin, http.MethodPost, projectPath+"/keys", map[string]any{
-			"name": "Notes consumer and tools", "workspace_ids": []string{workspaceID},
+			"name": "Notes consumer and tools", "environment": "non_prod", "owner_actor_id": ownerID, "owning_team": "notes",
 		}, &issued, ""); err != nil {
 			return err
 		}
@@ -121,26 +140,16 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 			return err
 		}
 	}
-	if err := h.call(admin, http.MethodPut, projectPath+"/models/"+modelID, model, nil, ""); err != nil {
-		return err
-	}
-	if err := h.ensureAgent(admin); err != nil {
-		return err
-	}
 	if h.local.NodeToken != "" {
 		return nil
 	}
-	suffix, err := randomSuffix()
-	if err != nil {
-		return err
-	}
-	h.local.NodeID = "embedded-" + suffix
 	var issued struct {
 		Token string `json:"token"`
 	}
 	if err := h.call(admin, http.MethodPost, "/v1/admin/nodes", map[string]any{
 		"id": h.local.NodeID, "name": "Embedded notes worker", "kind": "worker", "mode": "managed",
-		"pool_id": poolID, "capacity": 1, "project_ids": []string{projectID},
+		"pool_id": poolID, "capacity": 1, "model_route": "gateway",
+		"projects": []gateway.Scope{{WorkspaceID: workspaceID, ProjectID: projectID}},
 	}, &issued, ""); err != nil {
 		return err
 	}
@@ -148,33 +157,121 @@ func (h *host) bootstrap(ctx context.Context, model modelConfig) error {
 	return saveState(h.dir, h.local)
 }
 
-func (h *host) ensureAgent(admin context.Context) error {
+func (h *host) configureProvider(admin context.Context, model modelConfig) error {
+	const providers = "/v1/admin/providers"
+	type provider struct {
+		ID         string `json:"id"`
+		Version    int64  `json:"version"`
+		SyncStatus string `json:"sync_status"`
+		SyncError  string `json:"sync_error_code"`
+	}
+	var list struct {
+		Providers []provider `json:"providers"`
+	}
+	if err := h.call(admin, http.MethodGet, providers, nil, &list, ""); err != nil {
+		return err
+	}
+	var version int64
+	for _, entry := range list.Providers {
+		if entry.ID == providerID {
+			version = entry.Version
+			break
+		}
+	}
+	path := providers + "/" + providerID
+	if err := h.call(admin, http.MethodPut, path, map[string]any{
+		"kind": "openai_compatible", "name": "Embedded notes model", "enabled": true,
+		"endpoint": model.Endpoint, "credential": model.Credential, "expected_version": version,
+	}, nil, ""); err != nil {
+		return err
+	}
+	var synced provider
+	if err := h.call(admin, http.MethodPost, path+"/sync", nil, &synced, ""); err != nil {
+		return err
+	}
+	if synced.SyncStatus != "succeeded" {
+		return fmt.Errorf("embedded Provider sync: %s (%s)", synced.SyncStatus, synced.SyncError)
+	}
+	return h.call(admin, http.MethodPut, workspacePath+"/provider-grants/"+providerID,
+		map[string]bool{"enabled": true}, nil, "")
+}
+
+func (h *host) publishAgent(ctx, admin context.Context, modelID string) error {
+	publication := projectPath + "/publication"
+	if err := h.call(admin, http.MethodGet, publication, nil, nil, ""); err == nil {
+		return nil
+	} else if !isNotFound(err) {
+		return err
+	}
 	const catalog = "/v1/admin/company-agents"
-	if err := h.call(admin, http.MethodGet, catalog+"/"+agentID, nil, nil, ""); err != nil {
-		var fault *runtime.APIError
-		if !errors.As(err, &fault) || fault.Status != http.StatusNotFound {
+	var agent gateway.CompanyAgent
+	if err := h.call(admin, http.MethodGet, catalog+"/"+agentID, nil, &agent, ""); err != nil {
+		if !isNotFound(err) {
 			return err
 		}
 		if err := h.call(admin, http.MethodPost, catalog, map[string]any{
 			"id": agentID, "name": "Notes assistant", "enabled": true, "capability": capability,
-			"model_id": modelID, "model_route": "gateway", "model_requests": 2, "tools": []string{toolID},
+			"provider_id": providerID, "model_id": modelID, "model_route": "gateway", "model_requests": 2, "tools": []string{toolID},
 			"harness": "", "skills": []string{},
 			"pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""},
 		}, nil, ""); err != nil {
 			return err
 		}
+		if err := h.call(admin, http.MethodGet, catalog+"/"+agentID, nil, &agent, ""); err != nil {
+			return err
+		}
 	}
-	return h.call(admin, http.MethodPut, projectPath+"/workspaces/"+workspaceID+"/agents/"+agentID,
-		map[string]bool{"allow_project_customization": false}, nil, "")
+	var assignment gateway.WorkspaceAgentAssignment
+	if err := h.call(admin, http.MethodPut, projectPath+"/agents/"+agentID,
+		map[string]bool{"allow_project_customization": false}, &assignment, ""); err != nil {
+		return err
+	}
+	var draft struct {
+		ID      string `json:"draft_id"`
+		Version int64  `json:"draft_version"`
+	}
+	if err := h.call(admin, http.MethodPost, publication+"/drafts", map[string]any{
+		"base_revision": 0, "change_reason_code": "initial",
+		"settings": map[string]any{
+			"direct_agent_ids": []string{agentID}, "groups": map[string]any{},
+			"agents": map[string]map[string]int64{
+				agentID: {"company_revision": agent.Revision, "assignment_revision": assignment.Revision},
+			},
+		},
+	}, &draft, ""); err != nil {
+		return err
+	}
+	path := publication + "/drafts/" + url.PathEscape(draft.ID)
+	expected := map[string]int64{"expected_draft_version": draft.Version}
+	var preflight struct {
+		DraftVersion int64 `json:"draft_version"`
+		Blocked      bool  `json:"blocked"`
+	}
+	if err := h.call(admin, http.MethodPost, path+"/preflight", expected, &preflight, ""); err != nil {
+		return err
+	}
+	if preflight.Blocked {
+		return errors.New("embedded publication preflight is blocked")
+	}
+	expected["expected_draft_version"] = preflight.DraftVersion
+	if err := h.call(asAdmin(ctx, "embedded-reviewer"), http.MethodPost, path+"/approve", expected, nil, ""); err != nil {
+		return err
+	}
+	return h.call(admin, http.MethodPost, path+"/publish", expected, nil, "")
 }
 
-func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP bool) (err error) {
+func isNotFound(err error) bool {
+	var fault *runtime.APIError
+	return errors.As(err, &fault) && fault.Status == http.StatusNotFound
+}
+
+func (h *host) execute(ctx context.Context, modelID, idempotencyKey, input string, useMCP bool) (err error) {
 	node, err := runtime.NewNodeClient(localURL, h.local.NodeID, h.local.NodeToken, h.client)
 	if err != nil {
 		return err
 	}
 	tools := []runtime.ToolDefinition{notesTool}
-	var projects map[string]runtime.MCPConfig
+	var projects map[runtime.ProjectKey]runtime.MCPConfig
 	if useMCP {
 		config, closeMCP, err := startNotesMCP(h.local.ProjectToken)
 		if err != nil {
@@ -182,14 +279,16 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		}
 		defer closeMCP()
 		tools = nil
-		projects = map[string]runtime.MCPConfig{projectID: config}
+		projects = map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: workspaceID, ProjectID: projectID}: config}
 	}
 	worker, err := runtime.NewMCPChatWorker(node, tools, h.readNote, h.storeResult, projects)
 	if err != nil {
 		return err
 	}
 	manager, err := runtime.NewManager(node, worker, runtime.ManagerConfig{
-		Capacity: 1, Capabilities: []string{capability}, ReadyModelIDs: []string{modelID}, OnControlError: func(err error) { log.Print(err) },
+		Capacity: 1, Kind: "worker", ModelRoute: "gateway", Capabilities: []string{capability},
+		ReadyModelIDs: []string{modelID}, RuntimeCapabilities: resourceCapabilities,
+		OnControlError: func(err error) { log.Print(err) },
 	})
 	if err != nil {
 		return err
@@ -229,7 +328,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("wait for task %s (%s, %s): %w", taskID, view.Status, view.ReasonCode, ctx.Err())
 		case <-stopped:
 			return errors.New("node stopped before the task finished")
 		case <-poll.C:
@@ -238,18 +337,32 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 }
 
 func (h *host) submit(ctx context.Context, idempotencyKey, input string) (string, error) {
+	target := gateway.WorkbenchTaskTarget{Type: "agent", ID: agentID}
+	var discovery struct {
+		Targets []gateway.WorkbenchTaskTarget `json:"targets"`
+	}
+	if err := h.call(ctx, http.MethodGet, "/v1/targets", nil, &discovery, h.local.ProjectToken); err != nil {
+		return "", submissionError(err)
+	}
+	if !slices.Contains(discovery.Targets, target) {
+		return "", errors.New("embedded notes Agent is unavailable in the published targets")
+	}
 	var submitted struct {
 		TaskID string `json:"task_id"`
 	}
 	err := h.call(ctx, http.MethodPost, "/v1/tasks", map[string]any{
-		"workspace_id": workspaceID, "agent_id": agentID, "input": map[string]string{"task": input},
+		"target": target, "input": map[string]string{"task": input},
 		"idempotency_key": idempotencyKey,
 	}, &submitted, h.local.ProjectToken)
+	return submitted.TaskID, submissionError(err)
+}
+
+func submissionError(err error) error {
 	var fault *runtime.APIError
 	if errors.As(err, &fault) && fault.Status == http.StatusUnauthorized && fault.Code == "credential_suspended" {
-		return "", fmt.Errorf("Project Key 已暫停。請聯絡管理者，恢復後沿用原冪等鍵重新送件（%w）", err)
+		return fmt.Errorf("Project Key 已暫停。請聯絡管理者，恢復後沿用原冪等鍵重新送件（%w）", err)
 	}
-	return submitted.TaskID, err
+	return err
 }
 
 func (h *host) readNote(ctx context.Context, grant runtime.ToolGrant, arguments json.RawMessage) (json.RawMessage, error) {
@@ -296,9 +409,14 @@ func (h *host) storeResult(ctx context.Context, a runtime.Assignment, text strin
 }
 
 func (h *host) getTask(ctx context.Context, id string) (gateway.Task, error) {
-	var view gateway.Task
+	var view struct {
+		Task gateway.Task `json:"task"`
+	}
 	err := h.call(ctx, http.MethodGet, "/v1/tasks/"+url.PathEscape(id), nil, &view, h.local.ProjectToken)
-	return view, err
+	if err == nil && view.Task.ID != id {
+		err = errors.New("unexpected task response")
+	}
+	return view.Task, err
 }
 
 func (h *host) print(view gateway.Task) error {

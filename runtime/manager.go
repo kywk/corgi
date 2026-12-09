@@ -45,7 +45,7 @@ type ManagerConfig struct {
 	Kind          string
 	ModelRoute    ModelRoute
 	ReadyModelIDs []string
-	ReadyModels   map[string][]string
+	ReadyModels   []ProjectReadyModels
 	// RuntimeCapabilities enables v2 for a worker configured to honor these
 	// capabilities. Gateway independently checks deployment approval.
 	RuntimeCapabilities []string
@@ -53,11 +53,7 @@ type ManagerConfig struct {
 	ShutdownTimeout     time.Duration
 	OnRegistered        func()
 	OnControlError      func(error)
-	// UseSession opens a node session (WebSocket, long-poll fallback) instead of
-	// polling. A Gateway without sessions (404) returns the Manager to the
-	// legacy PollInterval protocol.
-	UseSession    bool
-	sessionTuning sessionTuning
+	sessionTuning       sessionTuning
 }
 
 type Manager struct {
@@ -96,12 +92,12 @@ func NewManager(client *NodeClient, worker Worker, config ManagerConfig) (*Manag
 		if len(config.ReadyModelIDs) != 0 {
 			return nil, errors.New("node_direct requires Project-scoped ready models")
 		}
-		models := make(map[string][]string, len(config.ReadyModels))
-		for projectID, ids := range config.ReadyModels {
-			if !identifier.MatchString(projectID) || !validIDs(ids) {
+		models := make([]ProjectReadyModels, 0, len(config.ReadyModels))
+		for _, entry := range config.ReadyModels {
+			if !identifier.MatchString(entry.ProjectID) || !identifier.MatchString(entry.WorkspaceID) || !validIDs(entry.ModelIDs) {
 				return nil, errors.New("invalid ready model or Project ID")
 			}
-			models[projectID] = append([]string{}, ids...)
+			models = append(models, ProjectReadyModels{entry.ProjectKey, append([]string{}, entry.ModelIDs...)})
 		}
 		ready.ReadyModels = &models
 	} else {
@@ -131,8 +127,6 @@ type nodeSession struct {
 	claimUncertain          bool
 	heartbeatDue            time.Time
 	healthy                 bool
-	resourceProtocol        bool
-	policyProtocol          bool
 	reportedResourceVersion int
 	resourceCapabilities    *agentresources.Capabilities
 
@@ -141,7 +135,6 @@ type nodeSession struct {
 	workHint     bool
 	lastClaim    time.Time
 	claimRetryAt time.Time
-	offerLevel   int
 	offerGen     uint64
 	offerVersion int
 }
@@ -150,10 +143,11 @@ type localAttempt struct {
 	guard           *leaseGuard
 	done            <-chan workerCompletion
 	outcome         Outcome
+	claimGen        uint64
 	missing         bool
 	orphan          bool
 	policy          *agentresources.PolicyManifest
-	project         string
+	scope           ProjectKey
 	expires         time.Time
 	dispatchNotSent bool
 }
@@ -187,21 +181,15 @@ func (m *Manager) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		h, err := m.client.register(ctx, m.config, m.ready)
 		if err == nil {
-			err = session.reconcile(h)
+			err = session.reconcile(h, 0)
 		}
 		if err == nil {
 			m.registered()
-			if m.config.UseSession {
-				session.link = newSessionLink(m.client, m.config.sessionTuning, func(ctx context.Context) (heartbeat, error) {
-					return m.client.register(ctx, m.config, m.ready)
-				})
-				session.link.start(context.WithoutCancel(ctx))
-				defer func() {
-					if session.link != nil {
-						session.link.stop()
-					}
-				}()
-			}
+			session.link = newSessionLink(m.client, m.config.sessionTuning, func(ctx context.Context) (heartbeat, error) {
+				return m.client.register(ctx, m.config, m.ready)
+			})
+			session.link.start(context.WithoutCancel(ctx))
+			defer session.link.stop()
 			return session.run(workCtx, stopWork)
 		}
 		if registrationRejected(err) {
@@ -214,15 +202,7 @@ func (m *Manager) Run(ctx context.Context) error {
 }
 
 func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) error {
-	var rejected error
-	if s.link != nil {
-		var legacy bool
-		if rejected, legacy = s.runSession(ctx); legacy {
-			rejected = s.runPolling(ctx)
-		}
-	} else {
-		rejected = s.runPolling(ctx)
-	}
+	rejected := s.runSession(ctx)
 	stopWork()
 	if rejected != nil {
 		// An unauthenticated or disabled node can no longer confirm reclamation.
@@ -230,27 +210,6 @@ func (s *nodeSession) run(ctx context.Context, stopWork context.CancelFunc) erro
 		return errors.Join(rejected, s.waitForWorkers(ctx))
 	}
 	return s.drain(ctx)
-}
-
-func (s *nodeSession) runPolling(ctx context.Context) (rejected error) {
-	for ctx.Err() == nil {
-		if !time.Now().Before(s.heartbeatDue) {
-			if rejected = s.pulse(ctx, false); rejected != nil {
-				break
-			}
-		}
-		s.collect()
-		if rejected = s.finish(ctx); rejected != nil {
-			break
-		}
-		if s.healthy && time.Now().Before(s.heartbeatDue) && len(s.attempts) < s.manager.config.Capacity && !s.hasOrphans() && ctx.Err() == nil {
-			if rejected = s.claim(ctx); rejected != nil {
-				break
-			}
-		}
-		pause(ctx, min(s.manager.config.PollInterval, time.Until(s.heartbeatDue)))
-	}
-	return rejected
 }
 
 func (s *nodeSession) hasOrphans() bool {
@@ -292,14 +251,16 @@ func (s *nodeSession) claim(ctx context.Context) error {
 		return nil
 	}
 	if assignment.CancelRequested || !assignment.ExpiresAt.After(time.Now()) || ctx.Err() != nil {
-		s.attempts[assignment.Lease] = &localAttempt{outcome: Outcome{Status: Cancelled}}
+		s.attempts[assignment.Lease] = &localAttempt{outcome: Outcome{Status: Cancelled}, claimGen: s.publish(false, true)}
 		return nil
 	}
 	guard := newLeaseGuard(ctx, assignment.ExpiresAt)
 	done := make(chan workerCompletion, 1)
-	s.attempts[assignment.Lease] = &localAttempt{
-		guard: guard, done: done, policy: assignment.PolicyResources, project: assignment.ProjectID, expires: assignment.ExpiresAt,
+	attempt := &localAttempt{
+		guard: guard, done: done, policy: assignment.PolicyResources, scope: ProjectKey{assignment.WorkspaceID, assignment.ProjectID}, expires: assignment.ExpiresAt,
 	}
+	s.attempts[assignment.Lease] = attempt
+	attempt.claimGen = s.publish(false, true)
 	capabilities := s.resourceCapabilities
 	go func() {
 		defer s.notify()
@@ -364,15 +325,10 @@ func validOutcome(outcome Outcome, gatewayVerified bool) bool {
 }
 
 func (s *nodeSession) pulse(ctx context.Context, draining bool) error {
-	if s.link != nil {
-		return s.pulseSession(ctx, draining)
-	}
-	leases, readiness := s.heartbeatInputs(draining)
-	return s.pulseLegacy(ctx, draining, leases, readiness)
+	return s.pulseSession(ctx, draining)
 }
 
-// heartbeatInputs gathers the heartbeat content shared by /heartbeat and the
-// session transports.
+// heartbeatInputs gathers the heartbeat content sent through the session.
 func (s *nodeSession) heartbeatInputs(draining bool) ([]Lease, nodeReadiness) {
 	leases := make([]Lease, 0, len(s.attempts))
 	for lease, attempt := range s.attempts {
@@ -391,60 +347,16 @@ func (s *nodeSession) heartbeatInputs(draining bool) ([]Lease, nodeReadiness) {
 	return leases, readiness
 }
 
-func (s *nodeSession) pulseLegacy(ctx context.Context, draining bool, leases []Lease, readiness nodeReadiness) error {
-	h, err := s.manager.client.heartbeat(ctx, draining, readiness, leases)
-	if readiness.AgentResourceCapabilities != nil && len(readiness.AgentResourceCapabilities.RuntimeCapabilities) != 0 && hasCode(err, "invalid_request") {
-		readiness.AgentResourceCapabilities = textResourceCapabilities()
-		h, err = s.manager.client.heartbeat(ctx, draining, readiness, leases)
-	}
-	if readiness.AgentResourceCapabilities != nil && hasCode(err, "invalid_request") {
-		// A different Gateway instance may still be running the legacy API.
-		h, err = s.manager.client.heartbeat(ctx, draining, s.manager.ready, leases)
-		readiness = s.manager.ready
-	}
-	registered := false
-	if !draining && hasCode(err, "invalid_state") {
-		h, err = s.manager.client.register(ctx, s.manager.config, s.manager.ready)
-		if registrationRejected(err) {
-			return err
-		}
-		registered = err == nil
-		s.reportedResourceVersion = 0
-	}
-	if err == nil {
-		if sent := readiness.AgentResourceCapabilities; !registered && sent != nil {
-			s.reportedResourceVersion = sent.ManifestVersions[len(sent.ManifestVersions)-1]
-		}
-		err = s.reconcile(h)
-	}
-	if err == nil {
-		if registered {
-			s.manager.registered()
-		}
-		return nil
-	}
-	s.healthy = false
-	s.heartbeatDue = time.Now().Add(s.manager.config.PollInterval)
-	if nodeRejected(err) {
-		return err
-	}
-	s.manager.report(err)
-	return nil
-}
-
 func (s *nodeSession) resourceOffer() *agentresources.Capabilities {
-	if !s.resourceProtocol {
+	if len(s.manager.config.RuntimeCapabilities) == 0 {
 		return nil
 	}
 	offer := textResourceCapabilities()
-	if s.policyProtocol && len(s.manager.config.RuntimeCapabilities) != 0 {
-		offer.ManifestVersions = append(offer.ManifestVersions, agentresources.PolicyVersion)
-		offer.RuntimeCapabilities = s.manager.config.RuntimeCapabilities
-	}
+	offer.RuntimeCapabilities = s.manager.config.RuntimeCapabilities
 	return offer
 }
 
-func (s *nodeSession) reconcile(h heartbeat) error {
+func (s *nodeSession) reconcile(h heartbeat, gen uint64) error {
 	m := s.manager
 	if m.config.ModelRoute != "" && h.Agent.nodeIdentity != (nodeIdentity{m.client.nodeID, m.config.Kind, m.config.ModelRoute}) {
 		return errNodeIdentity
@@ -454,8 +366,6 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	}
 	s.heartbeatDue = time.Now().Add(time.Duration(h.HeartbeatIntervalSeconds) * time.Second)
 	s.healthy = true
-	s.resourceProtocol = h.resourceProtocol || s.resourceProtocol && h.Agent.AgentResourceCapabilities != nil
-	s.policyProtocol = h.policyProtocol && h.resourceProtocol
 	s.resourceCapabilities = IntersectResourceCapabilities(s.resourceOffer(), h.Agent.AgentResourceCapabilities)
 	remote := make(map[Lease]leaseStatus, len(h.Assignments))
 	for _, a := range h.Assignments {
@@ -463,8 +373,16 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 	}
 	for lease, attempt := range s.attempts {
 		a, tracked := remote[lease]
+		delete(remote, lease)
+		if gen < attempt.claimGen {
+			// A heartbeat sent before the claim may still be in flight.
+			if tracked && a.CancelRequested {
+				attempt.cancel()
+			}
+			continue
+		}
 		attempt.missing = !tracked
-		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.project, attempt.policy) {
+		if !tracked || a.CancelRequested || attempt.policy != nil && !s.resourceCapabilities.SupportsPolicy(attempt.scope.WorkspaceID, attempt.scope.ProjectID, attempt.policy) {
 			attempt.cancel()
 		} else {
 			attempt.expires = a.ExpiresAt
@@ -472,7 +390,6 @@ func (s *nodeSession) reconcile(h heartbeat) error {
 				attempt.guard.renew(a.ExpiresAt)
 			}
 		}
-		delete(remote, lease)
 	}
 	if s.claimUncertain {
 		// Retrying the same claim distinguishes a lost response in this session

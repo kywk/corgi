@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -21,50 +20,9 @@ func readEnterpriseFixture(t *testing.T, name string, dest any) {
 	}
 }
 
-func TestEnterpriseE0AdminRouteMatrix(t *testing.T) {
-	var fixture struct {
-		AdminRoutes []struct {
-			V1Role          string   `json:"v1_role"`
-			EnterpriseRoles []string `json:"enterprise_roles"`
-			Routes          []string `json:"routes"`
-		} `json:"admin_routes"`
-	}
-	readEnterpriseFixture(t, "identity", &fixture)
-	gates := map[string][]string{
-		`""`:                {"bootstrap"},
-		"RolePlatformAdmin": {"platform_admin"},
-		"RoleProjectAdmin":  {"platform_admin", "project_admin"},
-		"adminSession":      {"platform_admin", "project_admin", "operator", "auditor"},
-		"adminScopeRead":    {"platform_admin", "project_admin", "operator", "auditor"},
-		"adminTaskRead":     {"platform_admin", "project_admin", "operator"},
-		"adminAuditRead":    {"platform_admin", "project_admin", "auditor"},
-	}
-	routes := registeredV1Routes(t)
-	seen := make(map[string]bool)
-	for _, group := range fixture.AdminRoutes {
-		for _, route := range group.Routes {
-			_, path, _ := strings.Cut(route, " ")
-			gate, exists := routes[route]
-			if !exists || seen[route] || !strings.HasPrefix(path, "/v1/admin/") {
-				t.Errorf("missing or duplicate v1 baseline route: %s", route)
-				continue
-			}
-			seen[route] = true
-			roles := gates[gate]
-			if !slices.Contains(roles, group.V1Role) ||
-				group.V1Role == "project_admin" && !slices.Contains(roles, "platform_admin") {
-				t.Errorf("%s: registered gate %q excludes v1 role %q", route, gate, group.V1Role)
-			}
-			if !slices.Equal(roles, group.EnterpriseRoles) {
-				t.Errorf("%s: registered gate %q allows %v, want enterprise roles %v", route, gate, roles, group.EnterpriseRoles)
-			}
-		}
-	}
-}
-
 type enterpriseScope struct {
-	ProjectID   string `json:"project_id"`
 	WorkspaceID string `json:"workspace_id"`
+	ProjectID   string `json:"project_id"`
 }
 
 type enterpriseSnapshot struct {

@@ -2,87 +2,57 @@ package gateway
 
 import "slices"
 
-type workbenchSessionView struct {
-	Assignments []workbenchSessionAssignment `json:"assignments"`
-	Workspaces  []workbenchSessionWorkspace  `json:"workspaces"`
+// adminSessionView is GET /v1/admin/session: the named actor, the role
+// assignments in force with their actions, and the Workspaces visible to them.
+type adminSessionView struct {
+	Actor       Actor               `json:"actor"`
+	Assignments []sessionAssignment `json:"assignments"`
+	Workspaces  []sessionWorkspace  `json:"workspaces"`
 }
 
-type workbenchSessionAssignment struct {
-	workbenchAssignment
+type sessionAssignment struct {
+	RoleAssignment
 	Actions []string `json:"actions"`
 }
 
-type workbenchSessionWorkspace struct {
-	ID           string                    `json:"id"`
-	ProjectIDs   []string                  `json:"project_ids"`
-	LegacyScopes []workbenchSessionMapping `json:"legacy_scopes"`
+type sessionWorkspace struct {
+	ID         string   `json:"id"`
+	ProjectIDs []string `json:"project_ids"`
 }
 
-type workbenchSessionMapping struct {
-	ProjectID   string `json:"project_id"`
-	LegacyScope Scope  `json:"legacy_scope"`
-}
-
-// The v1 role is a presentation hint for Workbench-only sessions. Only
-// source grants ever participate in a request's authorization.
-func workbenchSessionRole(assignments []workbenchAssignment) Role {
-	for _, candidate := range []struct {
-		role   string
-		legacy Role
-	}{
-		{workbenchSuperadmin, RolePlatformAdmin},
-		{workbenchWorkspaceAdmin, RoleProjectAdmin},
-		{workbenchWorkspaceManager, RoleOperator},
-		{workbenchAIManager, RoleOperator},
-		{workbenchBusinessManager, RoleAuditor},
-		{workbenchAudit, RoleAuditor},
-	} {
-		if slices.ContainsFunc(assignments, func(a workbenchAssignment) bool { return a.Role == candidate.role }) {
-			return candidate.legacy
+func (op *operation) adminSessionView() (adminSessionView, error) {
+	actor := op.actor.Actor
+	actor.Role = displayRole(op.actor.Assignments)
+	view := adminSessionView{Actor: actor, Assignments: []sessionAssignment{}, Workspaces: []sessionWorkspace{}}
+	for _, a := range op.actor.Assignments {
+		actions := slices.Clone(workbenchRoleActions[a.Role])
+		for _, permission := range a.Permissions {
+			if !slices.Contains(actions, permission) {
+				actions = append(actions, permission)
+			}
 		}
+		view.Assignments = append(view.Assignments, sessionAssignment{a, actions})
 	}
-	return ""
-}
-
-func (op *operation) workbenchSession() (*workbenchSessionView, error) {
-	view := &workbenchSessionView{Assignments: []workbenchSessionAssignment{}, Workspaces: []workbenchSessionWorkspace{}}
-	for _, a := range op.actor.workbenchAssignments {
-		actions := append(slices.Clone(workbenchRoleActions[a.Role]), a.Permissions...)
-		view.Assignments = append(view.Assignments, workbenchSessionAssignment{a, actions})
-	}
-	if !op.gateway.workbenchScopes {
-		return view, nil
-	}
-	rows, err := op.rows(`SELECT w.id,COALESCE(p.id,''),COALESCE(m.legacy_project_id,''),COALESCE(m.legacy_workspace_id,'')
-		FROM gateway_workbench_workspaces w LEFT JOIN gateway_workbench_projects p ON p.workspace_id=w.id
-		LEFT JOIN gateway_workbench_scope_mappings m ON m.project_id=p.id ORDER BY w.id,p.id`)
+	rows, err := op.rows(`SELECT w.id,COALESCE(p.id,'') FROM gateway_workspaces w
+		LEFT JOIN gateway_projects p ON p.workspace_id=w.id ORDER BY w.id,p.id`)
 	if err != nil {
-		return nil, err
+		return view, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var workspace, project string
-		var legacy Scope
-		if err := rows.Scan(&workspace, &project, &legacy.ProjectID, &legacy.WorkspaceID); err != nil {
-			return nil, err
+		if err := rows.Scan(&workspace, &project); err != nil {
+			return view, err
 		}
-		visible := slices.ContainsFunc(op.actor.workbenchAssignments, func(a workbenchAssignment) bool {
-			return a.covers(workbenchScope{WorkspaceID: workspace})
-		}) || slices.ContainsFunc(op.actor.Grants, func(g Grant) bool { return g.Scope.covers(legacy) })
-		if !visible {
+		if !slices.ContainsFunc(op.actor.Assignments, func(a RoleAssignment) bool { return a.Scope.covers(Scope{WorkspaceID: workspace}) }) {
 			continue
 		}
 		if len(view.Workspaces) == 0 || view.Workspaces[len(view.Workspaces)-1].ID != workspace {
-			view.Workspaces = append(view.Workspaces, workbenchSessionWorkspace{
-				ID: workspace, ProjectIDs: []string{}, LegacyScopes: []workbenchSessionMapping{},
-			})
+			view.Workspaces = append(view.Workspaces, sessionWorkspace{ID: workspace, ProjectIDs: []string{}})
 		}
 		if project != "" {
 			w := &view.Workspaces[len(view.Workspaces)-1]
 			w.ProjectIDs = append(w.ProjectIDs, project)
-			if legacy.ProjectID != "" {
-				w.LegacyScopes = append(w.LegacyScopes, workbenchSessionMapping{ProjectID: project, LegacyScope: legacy})
-			}
 		}
 	}
 	return view, rows.Err()

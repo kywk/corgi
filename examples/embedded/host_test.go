@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -16,12 +17,18 @@ func TestHostSuspendedSubmission(t *testing.T) {
 	calls := 0
 	suspended := true
 	h := host{client: &http.Client{Transport: localTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/targets" {
+			w.Write([]byte(`{"publication_revision":1,"targets":[{"type":"agent","id":"embedded-notes"}]}`))
+			return
+		}
 		calls++
-		var body struct {
-			Key string `json:"idempotency_key"`
+		var body map[string]any
+		want := map[string]any{
+			"target": map[string]any{"type": "agent", "id": agentID},
+			"input":  map[string]any{"task": "Synthetic input"}, "idempotency_key": key,
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/tasks" ||
-			json.NewDecoder(r.Body).Decode(&body) != nil || body.Key != key {
+			json.NewDecoder(r.Body).Decode(&body) != nil || !reflect.DeepEqual(body, want) {
 			t.Error("unexpected submission")
 			w.WriteHeader(http.StatusBadRequest)
 			return

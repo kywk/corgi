@@ -27,19 +27,20 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 20 * time.Second
-	f.base = f.start()
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	f = pw06Start(f.withResourceHosts(routeGateway, []Scope{scope}, "n1", "n2"), consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}})
 	db, err := sql.Open("postgres", f.config.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	policy, limits := basicPolicy("qa"), basicPolicy("qa")
+	policy, limits := basicPolicy(), basicPolicy()
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 10, 20
-	f.project("alpha", policy, limits)
+	f.project("alpha", policy, limits, "qa")
 	f.gatewayModel("alpha", true)
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", testAgent)
-	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", RoleProject, "qa").Token,
+	return nodeSessionEnv{f: f, db: db, key: f.key("alpha", "qa").Token,
 		node: f.node("n1", "managed", "alpha"), other: f.node("n2", "managed", "alpha")}
 }
 
@@ -73,6 +74,48 @@ func (e nodeSessionEnv) poll(node, token, sid string, body any) (int, map[string
 	var state map[string]any
 	_ = json.Unmarshal(got.body, &state)
 	return got.code, state
+}
+
+// beatWant sends one heartbeat through a fresh long-poll session of the node
+// and expects the given status for the heartbeat. A nil body is an empty heartbeat.
+func (f fixture) beatWant(code int, nodePath, token string, body any, configure ...func(*http.Request)) wireResponse {
+	f.t.Helper()
+	openedWire, err := f.exchange("POST", nodePath+"/sessions", token, "", map[string]any{
+		"protocol_version": 1, "client_name": "test", "client_version": "1",
+	}, configure...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if openedWire.code != 200 {
+		if openedWire.code != code {
+			f.t.Fatalf("open session: got %d, want %d: %s", openedWire.code, code, openedWire.body)
+		}
+		return openedWire
+	}
+	opened := unpack[sessionInfo](f.t, openedWire)
+	message := map[string]any{"wait_seconds": 1}
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err == nil {
+			err = json.Unmarshal(data, &message)
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if _, set := message["wait_seconds"]; !set {
+			message["wait_seconds"] = 1
+		}
+	}
+	got, err := f.exchange("POST", nodePath+"/sessions/"+opened.SessionID+"/poll", token, "", message, configure...)
+	if err != nil || got.code != code {
+		f.t.Fatalf("session poll: got %d, want %d: %v %s", got.code, code, err, got.body)
+	}
+	return got
+}
+
+func (f fixture) beat(nodePath, token string, body any) wireResponse {
+	f.t.Helper()
+	return f.beatWant(200, nodePath, token, body)
 }
 
 func wakeReason(state map[string]any) string {
@@ -197,7 +240,7 @@ func TestPostgresNodeSessionOpenAndRejections(t *testing.T) {
 
 	// A node that has not registered cannot open a session.
 	fresh := unpack[map[string]json.RawMessage](t, e.f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
+		"id": "fresh", "name": "fresh", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}},
 	}))
 	var token string
 	_ = json.Unmarshal(fresh["token"], &token)
@@ -452,7 +495,7 @@ func TestPostgresNodeSessionNotifications(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	e.f.want(200, "PUT", "/admin/nodes/n1", testAdmin, "", map[string]any{
 		"id": "n1", "name": "renamed", "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1,
-		"project_ids": []string{"alpha"}, "enabled": false,
+		"projects": []NodeProject{{WorkspaceID: "alpha", ProjectID: "qa"}}, "enabled": false,
 	})
 	if state := nsAwait(t, hanging, 3*time.Second); wakeReason(state) != "policy" {
 		t.Fatalf("policy wake = %v", state)
@@ -591,23 +634,20 @@ func TestPostgresNodeSessionRevokedCredentialEndsSession(t *testing.T) {
 	checkFault(t, e.f.want(401, "POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{}), "unauthenticated")
 }
 
-func TestPostgresNodeSessionHeartbeatMatchesLegacy(t *testing.T) {
-	e := newNodeSessionEnv(t)
+func TestPostgresNodeSessionHeartbeatBodyValidation(t *testing.T) {
+	f := newPostgresFixture(t)
+	f.base = f.start()
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
+	e := nodeSessionEnv{f: f, node: f.node("n1", "managed", "alpha")}
 	s := e.open("n1", e.node)
-	// Legacy heartbeats keep working beside a session and use the same fields.
-	legacy := unpack[map[string]any](t, e.f.want(200, "POST", "/nodes/n1/heartbeat", e.node, "", map[string]any{"draining": true}))
-	code, state := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1, "draining": false, "ready_model_ids": []string{"assist"}})
+	code, state := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1, "draining": true})
 	if code != 200 {
 		t.Fatalf("poll = %d %v", code, state)
 	}
-	agent, legacyAgent := state["agent"].(map[string]any), legacy["agent"].(map[string]any)
-	if agent["status"] == "draining" || legacyAgent["status"] != "draining" || agent["node_id"] != "n1" {
-		t.Fatalf("agents differ: %v vs %v", agent, legacyAgent)
+	if agent := state["agent"].(map[string]any); agent["status"] != "draining" || agent["node_id"] != "n1" {
+		t.Fatalf("heartbeat did not apply draining: %v", agent)
 	}
-	if state["heartbeat_interval_seconds"] != legacy["heartbeat_interval_seconds"] || state["lease_ttl_seconds"] != legacy["lease_ttl_seconds"] {
-		t.Fatalf("timing differs: %v vs %v", state, legacy)
-	}
-	// An invalid body is rejected like on /heartbeat.
+	e.f.want(404, "POST", "/nodes/n1/heartbeat", e.node, "", map[string]any{})
 	checkFault(t, e.f.want(400, "POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{"wait_seconds": 0}), "invalid_request")
 	checkFault(t, e.f.want(400, "POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{"wait_seconds": 1, "nonsense": 1}), "invalid_request")
 }
@@ -617,39 +657,11 @@ func TestPostgresNodeSessionDefaults(t *testing.T) {
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 0
 	f.config.Sessions.PollWaitMax = time.Minute
 	f.base = f.start()
-	f.project("alpha", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
 	token := f.node("n1", "managed", "alpha")
 	info := unpack[sessionInfo](t, f.want(200, "POST", "/nodes/n1/sessions", token, "", map[string]any{"protocol_version": 1}))
 	if info.LeaseTTL != 60 || info.HeartbeatInterval != 10 || info.PollWaitMax != 25 {
 		t.Fatalf("defaults = %+v", info)
-	}
-}
-
-func TestPostgresNodeSessionMigrationRerun(t *testing.T) {
-	e := newNodeSessionEnv(t)
-	s := e.open("n1", e.node)
-	body, err := migrations.ReadFile("migrations/035.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		if _, err := e.db.Exec(string(body)); err != nil {
-			t.Fatalf("migration must be repeatable: %v", err)
-		}
-	}
-	if code, _ := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1}); code != 200 {
-		t.Fatalf("session lost after migration rerun: %d", code)
-	}
-	// Opening the same database again (a second instance) keeps the sessions.
-	other := e.f
-	other.base = other.start()
-	got, err := other.exchange("POST", "/nodes/n1/sessions/"+s.SessionID+"/poll", e.node, "", map[string]any{"wait_seconds": 1})
-	if err != nil || got.code != 200 {
-		t.Fatalf("second instance = %v %v", got.code, err)
-	}
-	var count int
-	if err := e.db.QueryRow(`SELECT count(*) FROM gateway_schema_migrations WHERE version=35`).Scan(&count); err != nil || count != 1 {
-		t.Fatalf("migration 35 recorded %d times (%v)", count, err)
 	}
 }
 

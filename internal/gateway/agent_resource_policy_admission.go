@@ -82,28 +82,17 @@ func (r *resourceSchedulingRequirements) scan(manifest, policy []byte) error {
 }
 
 func (r resourceSchedulingRequirements) blocker(g *Gateway, node Node, projectID, workspaceID string) string {
-	capabilities := node.AgentResourceCapabilities
-	if r.policy != nil && (r.policy.PolicyFormatVersion != agentresources.PolicyVersion ||
-		(r.policy.Resolution.ManifestVersion != agentresources.Version && !r.policy.RequiresV2()) ||
-		r.policy.ProjectID != projectID || r.policy.WorkspaceID != workspaceID) {
-		return reasonResourcePolicyHostNotReady
-	}
-	if r.policy == nil || !r.policy.RequiresV2() {
-		if !capabilities.Supports(projectID, r.manifest) {
-			return reasonAgentResourcesNotReady
-		}
+	if r.policy == nil && r.manifest == nil {
 		return ""
 	}
-	if r.manifest == nil || capabilities == nil {
+	if r.policy == nil || r.manifest == nil || r.policy.PolicyFormatVersion != agentresources.PolicyVersion ||
+		!r.policy.RequiresV2() || r.policy.ProjectID != projectID || r.policy.WorkspaceID != workspaceID {
 		return reasonResourcePolicyHostNotReady
 	}
-	manifest := *r.manifest
-	manifest.ManifestVersion = agentresources.PolicyVersion
 	approved := g.resourcePolicyHosts[resourcePolicyHostKey{node.ID, projectID, workspaceID, node.ModelRoute}]
-	declared := capabilities.RuntimeCapabilities
-	required := r.policy.Resolution.RequiredHostCapabilities
-	if !slices.Contains(approved, agentresources.LayeredLoad) || !slices.Contains(declared, agentresources.LayeredLoad) ||
-		!subset(required, approved) || !subset(required, declared) || !capabilities.Supports(projectID, &manifest) {
+	manifest := &agentresources.PolicyManifest{PolicyResolution: r.policy.Resolution}
+	if !slices.Contains(approved, agentresources.LayeredLoad) || !subset(manifest.RequiredHostCapabilities, approved) ||
+		!node.AgentResourceCapabilities.SupportsPolicy(workspaceID, projectID, manifest) {
 		return reasonResourcePolicyHostNotReady
 	}
 	return ""
@@ -114,7 +103,7 @@ func (t taskState) resourceSchedulingRequirements() resourceSchedulingRequiremen
 }
 
 func (op *operation) requireTaskResourcePolicyLoaded(a attemptState, t taskState) error {
-	if t.resourcePolicy == nil || !t.resourcePolicy.RequiresV2() {
+	if t.resourcePolicy == nil {
 		if a.resourcePolicySnapshotDigest != nil {
 			return errStale
 		}
@@ -140,10 +129,10 @@ func (op *operation) requireTaskResourcePolicyLoaded(a attemptState, t taskState
 	return nil
 }
 
-// A direct model receipt can describe an old v1 reservation without granting
-// a new dispatch. v2 reserve/start require the active loaded lease on every call.
+// Model reservations tied to a resource policy require the active loaded lease
+// on every call, including when replaying a receipt.
 func (op *operation) checkModelPermitReplay(a attemptState, t taskState) error {
-	if a.resourcePolicySnapshotDigest != nil || t.resourcePolicy != nil && t.resourcePolicy.RequiresV2() {
+	if a.resourcePolicySnapshotDigest != nil || t.resourcePolicy != nil {
 		return op.checkAttemptPolicy(a, t)
 	}
 	return op.checkTaskResourcePolicy(t)
