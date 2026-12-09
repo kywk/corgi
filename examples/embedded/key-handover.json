@@ -1,0 +1,9 @@
+{
+  "owner_actor_id": "departing-operator",
+  "offboard": {
+    "reason": "操作者已離職，服務由所屬團隊接手"
+  },
+  "claim": {
+    "owning_team": "service-operations"
+  }
+}

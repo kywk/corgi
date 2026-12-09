@@ -45,9 +45,9 @@ func (op *operation) scanKey(row scanner) (ProjectKey, error) {
 
 func (key *ProjectKey) projectGovernance(now time.Time) {
 	key.MetadataComplete = key.keyMetadata.complete()
-	// The governed wire shape includes defaults until the lifecycle and limit
-	// features start storing their state.
-	key.HandoverState = "none"
+	if key.HandoverState == "" {
+		key.HandoverState = "none"
+	}
 	switch {
 	case key.RevokedAt != nil:
 		key.Status = "revoked"

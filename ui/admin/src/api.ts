@@ -58,6 +58,7 @@ export interface KeyEntry {
   metadata_complete?: boolean;
   status?: 'active' | 'suspended' | 'expired' | 'revoked';
   suspended_reason?: string | null;
+  handover_state?: 'none' | 'pending' | 'suspended_pending';
   rate_limit_rps?: number;
   max_concurrency?: number;
 }

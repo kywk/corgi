@@ -141,6 +141,10 @@ func TestPostgresKeySuspensionHandoverGuard(t *testing.T) {
 	if _, _, err := op.suspendProjectKey(key.ProjectID, key.ID, keyHandoverOverdue, ""); err != nil {
 		t.Fatal("seed the handover suspension")
 	}
+	if _, err := op.exec(`UPDATE gateway_keys SET handover_state='suspended_pending',
+		handover_due_at=$2,handover_suspended_at=$2 WHERE id=$1`, key.ID, op.now); err != nil {
+		t.Fatal("record the overdue handover state")
+	}
 	if err := op.commit(); err != nil {
 		t.Fatal("commit the handover suspension")
 	}

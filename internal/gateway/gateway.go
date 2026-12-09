@@ -274,6 +274,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 	go g.sweepProviderCalls(runCtx)
 	g.startEventOutlet(runCtx, ctx)
 	g.startKeyLifecycleSweep(runCtx)
+	g.startKeyHandoverSweep(runCtx)
 	g.startKeyReviews(runCtx)
 	g.sessions.start(runCtx, &g.background, cfg.DatabaseURL, func(ctx context.Context, n Notification) error {
 		return notifyTx(ctx, g.db, n, g.sessions.origin())

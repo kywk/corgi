@@ -51,6 +51,14 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 送件後七天內須完成審核，核准後重新起算七天領取期限。平台可透過 `request_ttl_days` 調整兩段期限。領取會建立新譜系，原譜系可用到管理者撤銷或原有效期限屆滿。同範圍輪替沿用上方的輪替操作。
 
+## 離職交接 Project Key
+
+平台管理者在可捨棄的範例 Project，為 Key 設定範例中的 `owner_actor_id`。向 `POST /v1/admin/actors/{actor_id}/offboard` 送出 `offboard` 物件。回應依序列出撤銷的會話、角色指派與待交接 Key 筆數。重送可取得原結果。訂閱 `key.handover_pending` 可取得 Key 作用域、原負責人與交接期限。 [離職與接手請求範例](key-handover.json)
+
+接手人可在管理台的 API Keys 頁選擇「交接狀態 → 待交接」，開啟「接手」並確認。API 對應 `POST /v1/admin/projects/{project_id}/keys/{key_id}/claim`，需在 Key 的完整作用域內擁有 `key.issue`。送出範例中的 `claim` 物件可更新所屬團隊，省略 `owning_team` 則沿用。接手後的負責人為呼叫者。
+
+初始治理設定為 14 天未接手則以 `handover_overdue` 暫停，暫停後再 30 天未接手則以 `handover_abandoned` 撤銷。交接逾期暫停的 Key 須先接手，再由具權限的操作者恢復。
+
 ## 確認 Project Key 複核
 
 在管理台開啟「Key 複核」，依「到期」「逾期」「已完成」查閱譜系。透過 API 查詢時，使用 `GET /v1/admin/key-reviews?project_id=sample-project&workspace_id=reports&status=due`。查詢需要 `key.review` 或 `audit.read`。確認需要涵蓋該譜系的 `key.review`。

@@ -233,7 +233,28 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
   go test -count=1 -v ./integration -run '^TestGA8KeyRequestBrowser$'
 ```
 
-### Key 定期複核（GA12）
+## 離職交接（GA11）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例核對會話、個人及群組指派撤銷、跨 Project／Workspace 404、重送筆數、接手稽核與遷移 057 重跑。以注入時鐘推進暫停及撤銷設定，核對暫停後接手前恢復回 409、接手後可恢復，以及逾期撤銷的任務取消。跨元件案例使用兩個 Gateway 與本機事件收端，核對待交接事件和原結果重送。 [離職與接手範例](../examples/embedded/key-handover.json)
+
+```sh
+go test -race -count=1 ./internal/gateway -run '^TestPostgresGA11'
+go test -count=1 ./integration -run '^TestGA11ConsumerKeyHandoverEvent$'
+```
+
+建置管理台並安裝 Chromium 後，可執行 1280px 與 390px 的鍵盤案例。檢查待交接篩選、開啟與取消確認、焦點回復、接手結果和窄版溢出。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+npm --prefix ui run e2e:install
+GATEWAY_TEST_KEY_HANDOVER_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -count=1 -v ./integration -run '^TestGA11ConsumerKeyHandoverBrowser$'
+```
+
+## Key 定期複核（GA12）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL。Gateway 案例用注入時鐘核對環境週期、通知邊界、寬限期、輪替中的譜系撤銷、跨範圍 404、稽核匯出與 058 遷移重跑。跨元件案例讓兩個 Gateway 共用資料庫，核對本機收端收到 `review.due` 和 `review.overdue`，另一個 Gateway 也能讀到同一筆複核。 [凍結事件 fixture](../contracts/fixtures/consumer-governance/events.json)
 

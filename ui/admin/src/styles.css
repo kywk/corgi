@@ -260,6 +260,8 @@ select.ag-input:not([multiple], [size]) {
 .ag-table th code { font-weight: 450; }
 .ag-ui .ag-table { min-width: 32rem; }
 .admin-keys-table { container-type: inline-size; }
+.admin-key-filters { max-width: 46rem; }
+.admin-key-filters select { min-block-size: 44px; }
 .admin-key-dates { display: grid; gap: 4px; margin: 0; }
 .admin-key-dates > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .admin-key-dates dt { color: var(--muted); font-size: var(--admin-caption); }

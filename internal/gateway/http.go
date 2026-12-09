@@ -139,6 +139,7 @@ func (g *Gateway) routes() {
 	g.mux.HandleFunc("GET /v1/admin/session/oidc/callback", g.finishOIDC)
 	g.route("PUT /v1/admin/actors/{actor_id}/grant-revocations", RolePlatformAdmin, "auth.grant", setGrantRevocation)
 	g.route("DELETE /v1/admin/actors/{actor_id}/sessions", RolePlatformAdmin, "auth.sessions.revoke", revokeActorSessions)
+	g.keyHandoverRoutes()
 	g.route("GET /v1/admin/bootstrap-credentials", RolePlatformAdmin, "", listBootstrapCredentials)
 	g.route("DELETE /v1/admin/bootstrap-credentials/{credential_id}", RolePlatformAdmin, "credential.revoke", revokeBootstrapCredential)
 	g.workbenchRoutes()
