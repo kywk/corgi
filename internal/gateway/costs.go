@@ -9,21 +9,10 @@ import (
 )
 
 func (g *Gateway) costRoutes() {
-	g.route("GET /v1/admin/costs", adminSession, "", listCosts)
-	g.route("POST /v1/admin/providers/{provider_id}/models/{model_id}/prices", adminSession, "model.price.write", createModelPrice)
-	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", adminSession, "budget.write", putCostBudgetHandler)
-	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-reconciliations", adminSession, "budget.write", reconcileProjectModel)
+	g.route("GET /v1/admin/costs", workbenchCostRead, "", listCosts)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-budgets/{currency}", workbenchBudgetWrite, "cost.budget", putCostBudgetWithEvents)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/cost-reconciliations", workbenchBudgetWrite, "model.reconcile", reconcileProjectModel)
 	g.keyCostAlertRoutes()
-}
-
-func putCostBudgetHandler(op *operation) (reply, error) {
-	out, err := putCostBudget(op)
-	if err != nil {
-		return out, err
-	}
-	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$4,$4)`,
-		op.request.PathValue("workspace_id"), op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
-	return out, err
 }
 
 type costEntry struct {
@@ -93,6 +82,7 @@ func (v *costTotal) scanTargets() []any {
 
 type budgetAlert struct {
 	costBudget
+	WorkspaceID string    `json:"workspace_id"`
 	ProjectID   string    `json:"project_id"`
 	Currency    string    `json:"currency"`
 	PeriodStart time.Time `json:"period_start"`
@@ -112,9 +102,11 @@ type costPage struct {
 	NextOffset     *int             `json:"next_offset,omitempty"`
 }
 
-// A price version is scoped to its legacy Project, model and route key.
+// A Provider model's price version can be used in more than one Project.
 type costPriceTotal struct {
+	WorkspaceID  string    `json:"workspace_id"`
 	ProjectID    string    `json:"project_id"`
+	ProviderID   string    `json:"provider_id"`
 	ModelID      string    `json:"model_id"`
 	ModelRoute   string    `json:"model_route"`
 	RouteKey     string    `json:"route_key"`
@@ -125,10 +117,10 @@ type costPriceTotal struct {
 	costTotal
 }
 
-const costPriceDimensions = `project_id,model_id,model_route,route_key,price_version,period_start,period_end`
+const costPriceDimensions = `workspace_id,project_id,provider_id,model_id,model_route,route_key,price_version,period_start,period_end`
 
 func (p *costPriceTotal) scanTargets() []any {
-	return append([]any{&p.ProjectID, &p.ModelID, &p.ModelRoute, &p.RouteKey, &p.PriceVersion,
+	return append([]any{&p.WorkspaceID, &p.ProjectID, &p.ProviderID, &p.ModelID, &p.ModelRoute, &p.RouteKey, &p.PriceVersion,
 		&p.PeriodStart, &p.PeriodEnd, &p.EntryCount}, p.costTotal.scanTargets()...)
 }
 
@@ -150,12 +142,14 @@ const costEntries = `
 	LEFT JOIN gateway_attempts a ON a.id=t.attempt_id AND a.task_id=t.id AND t.status='succeeded'
 	UNION ALL
 	SELECT 'managed_model',l.reserved_at,'reserved',t.project_id,t.workspace_id,t.agent_id,t.id,a.id,l.request_id,
-		l.route_attempt,l.route_key,l.model_route,l.provider_id,l.model_id,l.model_version,NULL,NULL,
+		l.route_attempt,l.route_key,l.model_route,l.provider_id,l.model_id,l.model_version,
+		(t.agent_snapshot->>'agent_revision')::bigint,(t.agent_snapshot->>'assignment_revision')::bigint,
 		(l.price_snapshot->>'version')::bigint,(l.price_snapshot->>'effective_at')::timestamptz,
 		l.price_snapshot->>'input_micros_per_token',l.price_snapshot->>'output_micros_per_token',l.period_start,l.period_end,
 		l.state,COALESCE(l.outcome,''),l.reason_code,l.currency,NULL,l.input_tokens,l.output_tokens,l.estimated_cost_micros,
 		CASE WHEN l.state IN ('reserved','started','pending') THEN l.reserved_cost_micros END,l.key_id,l.key_lineage_id
-	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id JOIN gateway_model_ledger l ON l.attempt_id=a.id
+	FROM scoped_tasks t JOIN gateway_attempts a ON a.task_id=t.id
+	JOIN gateway_model_ledger l ON l.attempt_id=a.id AND l.workspace_id=t.workspace_id AND l.project_id=t.project_id
 	UNION ALL
 	SELECT 'external',COALESCE(a.claimed_at,t.created_at),CASE WHEN a.claimed_at IS NULL THEN 'task_created' ELSE 'attempt_claimed' END,
 		t.project_id,t.workspace_id,t.agent_id,t.id,a.id,'',NULL,'',a.model_route,'','',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
@@ -181,7 +175,7 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 		filters.attemptID, filters.requestID, filters.routeAttempt, filters.routeKey, filters.priceVersion,
 		filters.targetType, filters.targetID, filters.executionKind, filters.effectiveAgentID, filters.providerID,
 		filters.keyLineageID}
-	allowed := op.scopeFilterSQL(workbenchCostRead, "t.workspace_id", &args)
+	allowed := op.scopeFilter(workbenchCostRead, &args, "t.workspace_id", "t.project_id")
 	return `WITH scoped_tasks AS NOT MATERIALIZED (
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
@@ -237,17 +231,10 @@ func listCosts(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, invalid("Invalid cost query")
 	}
-	workspaceID, projectID := query.Get("workspace_id"), query.Get("project_id")
-	if projectID != "" && workspaceID == "" {
-		return reply{}, invalid("project_id requires workspace_id")
-	}
-	if workspaceID != "" && !validID(workspaceID) || projectID != "" && !validID(projectID) {
-		return reply{}, invalid("Invalid cost scope")
-	}
-	if err := op.authorizeScope(workbenchCostRead, workspaceID, projectID); err != nil {
+	scope, err := op.reportScope(query, workbenchCostRead)
+	if err != nil {
 		return reply{}, err
 	}
-	scope := Scope{ProjectID: projectID, WorkspaceID: workspaceID}
 	agentID, err := queryAgentID(query)
 	if err != nil {
 		return reply{}, err
@@ -398,7 +385,7 @@ func (op *operation) costTotals(cte string, args []any, groupByLineage bool) ([]
 func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, error) {
 	rows, err := op.rows(cte+` SELECT `+costPriceDimensions+`,count(*),`+costTotalFields+` FROM filtered
 		WHERE price_version IS NOT NULL GROUP BY `+costPriceDimensions+`,currency
-		ORDER BY currency,project_id,model_id,model_route,route_key,price_version,period_start,period_end`, args...)
+		ORDER BY currency,`+costPriceDimensions, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -413,8 +400,8 @@ func (op *operation) costPriceTotals(cte string, args []any) ([]costPriceTotal, 
 
 func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAlert, error) {
 	args := []any{op.now, scope.WorkspaceID, scope.ProjectID, currency}
-	allowed := op.scopeFilterSQL(workbenchCostRead, "b.workspace_id", &args)
-	rows, err := op.rows(`SELECT b.project_id,b.currency,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
+	allowed := op.scopeFilter(workbenchCostRead, &args, "b.workspace_id", "b.project_id")
+	rows, err := op.rows(`SELECT b.workspace_id,b.project_id,b.currency,b.period,b.mode,b.warning_micros,b.limit_micros,w.start,e.finish,
 		v.estimate::text,v.hold::text,
 		CASE WHEN v.estimate+v.hold >= b.limit_micros
 			THEN CASE WHEN b.mode='hard' THEN 'hard_limit_reached' ELSE 'shadow_limit_reached' END
@@ -434,7 +421,7 @@ func (op *operation) costBudgetAlerts(scope Scope, currency string) ([]budgetAle
 	}
 	return collect(rows, func(row scanner) (budgetAlert, error) {
 		var b budgetAlert
-		err := row.Scan(&b.ProjectID, &b.Currency, &b.Period, &b.Mode, &b.Warning, &b.Limit,
+		err := row.Scan(&b.WorkspaceID, &b.ProjectID, &b.Currency, &b.Period, &b.Mode, &b.Warning, &b.Limit,
 			&b.PeriodStart, &b.PeriodEnd, &b.Estimated, &b.Hold, &b.Status)
 		asUTC(&b.PeriodStart)
 		asUTC(&b.PeriodEnd)

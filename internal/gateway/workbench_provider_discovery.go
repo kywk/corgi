@@ -45,7 +45,7 @@ func scanProviderSyncJob(row scanner) (providerSyncJob, error) {
 
 func (g *Gateway) syncWorkbenchProvider(r *http.Request) (reply, error) {
 	var job providerSyncJob
-	_, err := g.execute(r, adminSession, "provider.sync", func(op *operation) (reply, error) {
+	_, err := g.execute(r, gateSession, "provider.sync", func(op *operation) (reply, error) {
 		if err := op.authorizeProviderAction(providerSettingsWrite, ""); err != nil {
 			return reply{}, err
 		}

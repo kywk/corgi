@@ -90,7 +90,7 @@ const workflowStops = `SELECT r.id,r.project_id,r.workspace_id,r.user_id,p.id,p.
 				UNION ALL SELECT p.agent_id,(p.agent_snapshot->>'agent_revision')::bigint,
 					(p.agent_snapshot->>'assignment_revision')::bigint
 			) pins WHERE NOT EXISTS (
-				SELECT 1 FROM gateway_workspace_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
+				SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
 				WHERE s.project_id=r.project_id AND s.workspace_id=r.workspace_id AND s.agent_id=pins.agent_id
 				AND a.enabled AND a.deleted_at IS NULL AND pins.agent_revision=(
 					SELECT max(v.revision) FROM gateway_release_revisions v

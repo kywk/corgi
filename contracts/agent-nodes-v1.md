@@ -42,14 +42,14 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 `POST /v1/nodes/notes-local-worker/register`
 
 ```json
-{"kind":"worker","model_route":"node_direct","capabilities":["notes.summarize"],"ready_models":{"notes-project":["assistant"]}}
+{"kind":"worker","model_route":"node_direct","capabilities":["notes.summarize"],"ready_models":[{"workspace_id":"notes","project_id":"notes-project","model_ids":["assistant"]}]}
 ```
 
 不支援的欄位組合回 `400 invalid_request`，報到身分或路由與核發值不符回 `409 invalid_state`。其他 node ID 的有效 token 回 `404 not_found`。
 
 ## 常駐 session 與 Manager 模式
 
-節點可改以主動連出的常駐 session 取代輪詢：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的 `external_models` 限制可派的群組。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
+節點只透過主動連出的常駐 session 連線：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的 `external_models` 限制可派的群組。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
 
 ## 節點設定 v1
 
@@ -64,8 +64,10 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
   "model_route": "node_direct",
   "capacity": 1,
   "capabilities": ["notes.summarize"],
-  "projects": {
-    "notes-project": {
+  "projects": [
+    {
+      "workspace_id": "notes",
+      "project_id": "notes-project",
       "result_url": "https://notes.example.internal/results",
       "token_env": "NOTES_RESULT_TOKEN",
       "models": {
@@ -76,11 +78,11 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
         }
       }
     }
-  }
+  ]
 }
 ```
 
-`projects.<project_id>.models` 只用於 `node_direct`，以 `model_id` 查找完整 Chat Completions URL、供應商模型名稱及 Bearer 環境變數。節點按 Project 隔離同名模型，以有效端點與存在的憑證產生 `ready_models`，作業時以該 attempt 的 Project 和 model ID 精確查找，使用系統 TLS 信任根並拒絕重新導向。端點須使用 HTTPS，測試 fixture 可用 loopback HTTP。設定缺漏不得標記該模型就緒。`gateway` 使用既有 `ready_model_ids` 與 Gateway 模型設定。Manager 可從既有節點設定加上 `kind: "manager"`、`model_route: "gateway"` 後，以核發的 Manager 身分啟動。`tool_urls`、`mcp`、`result_url` 與 callback `token_env` 沿用[既有 runtime 配置與格式](../runtime/README.md#獨立節點)。
+`projects[]` 每項以 `workspace_id` 加 `project_id` 識別，且不得重複；`projects[].models` 只用於 `node_direct`，以 `model_id` 查找完整 Chat Completions URL、供應商模型名稱及 Bearer 環境變數。節點按 Project 隔離同名模型，以有效端點與存在的憑證產生 `ready_models`，作業時以該 attempt 的 Project 和 model ID 精確查找，使用系統 TLS 信任根並拒絕重新導向。端點須使用 HTTPS，測試 fixture 可用 loopback HTTP。設定缺漏不得標記該模型就緒。`gateway` 使用既有 `ready_model_ids` 與 Gateway 模型設定。Manager 可從既有節點設定加上 `kind: "manager"`、`model_route: "gateway"` 後，以核發的 Manager 身分啟動。`tool_urls`、`mcp`、`result_url` 與 callback `token_env` 沿用[既有 runtime 配置與格式](../runtime/README.md#獨立節點)。
 
 設定由部署者持有。任務或 Agent 無法覆寫路由、provider 設定、節點憑證、工具或結果端點。啟動以 `register` 回應中的 `agent` 及後續心跳確認報到，依回傳的 TTL 及 session 的租約續期間隔管理租約。停止時先停派新件，再停止工作並對帳已知 attempt。重啟用相同身分前須確認前一個程序已停止，重新報到後先核對舊租約再領件。
 

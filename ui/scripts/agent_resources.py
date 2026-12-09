@@ -59,9 +59,9 @@ def main():
     parser.add_argument("--url", required=True)
     parser.add_argument("--browser-channel")
     args = parser.parse_args()
-    token = os.environ.get("GATEWAY_ADMIN_TOKEN")
+    token = os.environ.get("GATEWAY_BOOTSTRAP_TOKEN")
     if not token:
-        parser.error("Set the isolated service's GATEWAY_ADMIN_TOKEN")
+        parser.error("Set the isolated service's GATEWAY_BOOTSTRAP_TOKEN")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, channel=args.browser_channel)
         try:

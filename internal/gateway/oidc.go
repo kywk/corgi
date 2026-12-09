@@ -25,13 +25,12 @@ const (
 )
 
 type OIDCConfig struct {
-	Issuer          string             `json:"issuer"`
-	ClientID        string             `json:"client_id"`
-	ClientSecret    string             `json:"client_secret,omitempty"`
-	RedirectURL     string             `json:"redirect_url"`
-	TokenAuthMethod string             `json:"token_auth_method,omitempty"`
-	Scopes          []string           `json:"scopes,omitempty"`
-	GroupGrants     map[string][]Grant `json:"group_grants"`
+	Issuer          string   `json:"issuer"`
+	ClientID        string   `json:"client_id"`
+	ClientSecret    string   `json:"client_secret,omitempty"`
+	RedirectURL     string   `json:"redirect_url"`
+	TokenAuthMethod string   `json:"token_auth_method,omitempty"`
+	Scopes          []string `json:"scopes,omitempty"`
 }
 
 type oidcLogin struct {
@@ -39,7 +38,6 @@ type oidcLogin struct {
 	oauth    oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
-	groups   map[string][]Grant
 }
 
 func oidcURL(raw string) (*url.URL, bool) {
@@ -93,18 +91,6 @@ func configureOIDC(ctx context.Context, admin AdminConfig, origin string) (strin
 	if origin != "" && origin != redirectOrigin {
 		return "", "", nil, fmt.Errorf("configure matching OIDC redirect and admin origins")
 	}
-	groups := make(map[string][]Grant, len(cfg.GroupGrants))
-	for group, grants := range cfg.GroupGrants {
-		if !validLabel(group, 512) || len(grants) == 0 {
-			return "", "", nil, fmt.Errorf("configure named OIDC groups with grants")
-		}
-		for _, grant := range grants {
-			if !validGrant(grant) {
-				return "", "", nil, fmt.Errorf("configure valid OIDC group roles, scopes and permissions")
-			}
-		}
-		groups[group] = mergeGrants(grants)
-	}
 	scopes := []string{oidc.ScopeOpenID}
 	for _, scope := range cfg.Scopes {
 		if !validLabel(scope, 256) || strings.ContainsAny(scope, " \t\r\n") {
@@ -152,7 +138,7 @@ func configureOIDC(ctx context.Context, admin AdminConfig, origin string) (strin
 	}
 	endpoint.AuthStyle = style
 	flow := &oidcLogin{
-		issuer: cfg.Issuer, client: client, groups: groups,
+		issuer: cfg.Issuer, client: client,
 		oauth: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 			Endpoint: endpoint, RedirectURL: cfg.RedirectURL, Scopes: scopes},
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
@@ -321,25 +307,21 @@ func (op *operation) finishOIDC(identity oidcBrowserIdentity, returnTo string) (
 		op.event.ReasonCode = "group_not_approved"
 		return reply{}, err
 	}
-	// Preserve the v1 group snapshot per cookie. Workbench additionally uses
-	// the latest signed observation to remove groups from older cookies.
-	if _, err := op.exec(`UPDATE gateway_admin_actors SET workbench_groups=$2,workbench_client_id=$3,
-		workbench_groups_issued_at=$4,workbench_pending_identity=false WHERE id=$1 AND
-		(workbench_client_id<>$3 OR workbench_groups_issued_at IS NULL OR workbench_groups_issued_at<=$4)`,
+	// Each cookie keeps its approved group snapshot; the latest signed
+	// observation removes groups from older cookies.
+	if _, err := op.exec(`UPDATE gateway_admin_actors SET oidc_groups=$2,oidc_client_id=$3,
+		oidc_groups_issued_at=$4,pending_identity=false WHERE id=$1 AND
+		(oidc_client_id<>$3 OR oidc_groups_issued_at IS NULL OR oidc_groups_issued_at<=$4)`,
 		id, pq.Array(approved), op.gateway.oidc.oauth.ClientID, identity.issued); err != nil {
 		return reply{}, err
 	}
-	grants, err := op.oidcGrants(id, approved)
+	assignments, err := op.currentAssignments(id, approved, true)
 	if err != nil {
 		return reply{}, err
 	}
-	assignments, err := op.currentWorkbenchAssignments(id, approved, true)
-	if err != nil {
-		return reply{}, err
-	}
-	actor := Actor{Kind: "human", ID: id, Role: firstAdminRole(grants)}
+	actor := Actor{Kind: "human", ID: id, Role: displayRole(assignments)}
 	op.event.Actor = &actor
-	if len(grants) == 0 && len(assignments) == 0 {
+	if len(assignments) == 0 {
 		op.event.ReasonCode = "grant_revoked"
 		if len(approved) == 0 {
 			op.event.ReasonCode = "group_not_approved"
@@ -352,7 +334,7 @@ func (op *operation) finishOIDC(identity oidcBrowserIdentity, returnTo string) (
 		return reply{}, errForbidden
 	}
 	op.event.ReasonCode = "authenticated"
-	p := principal{Identity: Identity{Role: actor.Role}, AdminIdentity: AdminIdentity{actor, grants}, workbenchAssignments: assignments}
+	p := principal{AdminIdentity: AdminIdentity{actor, assignments}}
 	out, err := op.createAdminSession("oidc", p, nil, approved, adminSessionTTL)
 	out.status, out.location, out.body = http.StatusSeeOther, returnTo, nil
 	return out, err

@@ -109,15 +109,14 @@ func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 }
 
 func (g *Gateway) taskRoutes() {
-	g.route("GET /v1/agents", RoleProject, "", listAgents)
-	g.route("POST /v1/tasks", RoleProject, "task.create", createTask)
-	g.route("GET /v1/tasks/{id}", RoleProject, "", getTask)
-	g.route("POST /v1/tasks/{id}/cancel", RoleProject, "task.cancel", cancelTask)
-	g.route("POST /v1/tasks/{id}/resume", RoleProject, "task.resume", resumeTask)
-	taskRead := workbenchWorkspaceRoute(workbenchSettingsRead, RoleOperator)
-	g.route("GET /v1/admin/tasks", adminTaskRead, "", listTasks, taskRead)
-	g.route("GET /v1/admin/tasks/{id}", adminTaskRead, "", getAdminTask, taskRead)
-	g.route("POST /v1/tool-grants/{id}/consume", RoleProject, "tool.consume", consumeGrant)
+	g.route("GET /v1/agents", gateConsumer, "", listAgents)
+	g.route("POST /v1/tasks", gateConsumer, "task.create", createTask)
+	g.route("GET /v1/tasks/{id}", gateConsumer, "", getTask)
+	g.route("POST /v1/tasks/{id}/cancel", gateConsumer, "task.cancel", cancelTask)
+	g.route("POST /v1/tasks/{id}/resume", gateConsumer, "task.resume", resumeTask)
+	g.route("GET /v1/admin/tasks", workbenchSettingsRead, "", listTasks)
+	g.route("GET /v1/admin/tasks/{id}", workbenchSettingsRead, "", getAdminTask)
+	g.route("POST /v1/tool-grants/{id}/consume", gateConsumer, "tool.consume", consumeGrant)
 	g.workbenchDispatchRoutes()
 }
 
@@ -263,12 +262,10 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 	if err := p.checkCreation(); err != nil {
 		return err
 	}
-	if err := op.requireTaskModel(taskState{
-		Task:              Task{WorkspaceID: body.WorkspaceID, ProjectID: p.ID},
-		ModelID:           snapshot.ModelID,
-		AttemptModelRoute: snapshot.ModelRoute,
-	}, 0); err != nil {
-		return err
+	if snapshot.ModelID != "" {
+		if _, err := op.findProviderModel(body.WorkspaceID, snapshot.ModelID, snapshot.ModelRoute); err != nil {
+			return err
+		}
 	}
 	storedSnapshot, err := json.Marshal(snapshot)
 	if err != nil {
@@ -539,21 +536,23 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
 					OR (d.task_id IS NULL AND t.model_id<>'' AND NOT EXISTS (
-						SELECT 1 FROM gateway_workbench_provider_grants g
-						JOIN gateway_workbench_providers pr ON pr.id=g.provider_id
-						JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-						LEFT JOIN gateway_workbench_provider_availability avail ON avail.provider_id=pr.id
+						SELECT 1 FROM gateway_provider_grants g
+						JOIN gateway_providers pr ON pr.id=g.provider_id
+						JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+						LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
 						WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled
-							AND m.model_id=t.model_id AND m.enabled AND m.present
-							AND ('node_direct'=ANY(m.routes) OR ('gateway'=ANY(m.routes)
+							AND m.model_id=t.model_id AND m.enabled
+							AND ('node_direct'=ANY(m.routes) OR ('gateway'=ANY(m.routes) AND m.present
 								AND avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$1)))))
 					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
 						SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
 						WHERE s.workspace_id=t.workspace_id AND s.project_id=t.project_id AND s.agent_id=t.agent_id
 							AND c.enabled AND c.deleted_at IS NULL)))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (
-				NOT n.enabled OR NOT (t.project_id=ANY(n.project_ids)) OR NOT (p.policy->'resource_pools' ? n.pool_id)
-				OR (n.model_route='external' AND (NOT (t.workspace_id=ANY(n.workspace_ids)) OR EXISTS (
+				NOT n.enabled OR NOT EXISTS (SELECT 1 FROM gateway_node_projects np WHERE np.node_id=n.id
+					AND np.workspace_id=t.workspace_id AND np.project_id=t.project_id)
+				OR NOT (p.policy->'resource_pools' ? n.pool_id)
+				OR (n.model_route='external' AND (EXISTS (
 					SELECT 1 FROM gateway_cost_budgets b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.mode='hard')))
 				OR (t.agent_snapshot IS NOT NULL AND n.model_route IS DISTINCT FROM t.agent_snapshot->>'model_route')
 				OR CASE WHEN t.agent_snapshot #>> '{agent_resource_policy,resolution,manifest_version}'='2'
@@ -565,16 +564,17 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
 				OR (t.model_id<>'' AND (n.model_route<>a.model_route OR NOT EXISTS (
-					SELECT 1 FROM gateway_workbench_provider_grants g
-					JOIN gateway_workbench_providers pr ON pr.id=g.provider_id
-					JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-					LEFT JOIN gateway_workbench_provider_availability avail ON avail.provider_id=pr.id
-					WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled AND m.enabled AND m.present
+					SELECT 1 FROM gateway_provider_grants g
+					JOIN gateway_providers pr ON pr.id=g.provider_id
+					JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+					LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
+					WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled AND m.enabled
 						AND m.version=a.model_version AND a.model_route=ANY(m.routes)
-						AND ((d.task_id IS NOT NULL AND m.provider_id=d.provider_id AND m.model_id=d.provider_model_id)
-							OR (d.task_id IS NULL AND m.model_id=t.model_id))
+						AND m.provider_id=COALESCE(da.provider_id,b.provider_id)
+						AND m.model_id=COALESCE(da.provider_model_id,b.model_id)
 						AND (a.model_route<>'gateway'
-							OR (avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$1))))))) THEN 'policy_revoked'
+							OR (m.present AND avail.provider_id IS NOT NULL
+								AND (avail.available_until IS NULL OR avail.available_until>$1))))))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t
@@ -585,6 +585,8 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
 		LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_workbench_dispatch_attempts da ON da.attempt_id=a.id
+		LEFT JOIN gateway_model_attempt_bindings b ON b.attempt_id=a.id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (

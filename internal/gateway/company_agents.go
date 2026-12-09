@@ -188,18 +188,15 @@ func (c agentResourceColumn[T]) Value() (driver.Value, error) {
 }
 
 func (g *Gateway) companyAgentRoutes() {
-	g.route("GET /v1/admin/company-agents", RolePlatformAdmin, "", listCompanyAgentCatalog)
-	g.route("POST /v1/admin/company-agents", RolePlatformAdmin, "company_agent.create", createCompanyAgent)
-	g.route("GET /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "", getCompanyAgent)
-	g.route("PATCH /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "company_agent.update", updateCompanyAgent)
-	g.route("DELETE /v1/admin/company-agents/{agent_id}", RolePlatformAdmin, "company_agent.delete", deleteCompanyAgent)
-	read := workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin, workbenchAgentWrite)
-	manage := workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents", RoleProjectAdmin, "", listWorkspaceAgents, read)
-	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RoleProjectAdmin, "", getWorkspaceAgent, read)
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RolePlatformAdmin, "workspace_agent.put", putWorkspaceAgent, manage)
-	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RoleProjectAdmin, "workspace_agent.customize", customizeWorkspaceAgent, workbenchWorkspaceRoute(workbenchAgentWrite, RoleProjectAdmin))
-	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", RolePlatformAdmin, "workspace_agent.revoke", revokeWorkspaceAgent, manage)
+	g.route("GET /v1/admin/company-agents", workbenchPlatformPolicyWrite, "", listCompanyAgentCatalog)
+	g.route("POST /v1/admin/company-agents", workbenchPlatformPolicyWrite, "company_agent.create", createCompanyAgent)
+	g.route("GET /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "", getCompanyAgent)
+	g.route("PATCH /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.update", updateCompanyAgent)
+	g.route("DELETE /v1/admin/company-agents/{agent_id}", workbenchPlatformPolicyWrite, "company_agent.delete", deleteCompanyAgent)
+	g.route("GET /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchSettingsRead+" or "+workbenchAgentWrite, "", getWorkspaceAgent)
+	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.put", putWorkspaceAgent)
+	g.route("PATCH /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchAgentWrite, "workspace_agent.customize", customizeWorkspaceAgent)
+	g.route("DELETE /v1/admin/projects/{project_id}/workspaces/{workspace_id}/agents/{agent_id}", workbenchProjectWrite, "workspace_agent.revoke", revokeWorkspaceAgent)
 	g.releaseRoutes()
 }
 
@@ -446,13 +443,14 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents a
 			JOIN gateway_project_agents s ON s.agent_id=a.id
 			WHERE a.id=$1 AND a.model_id<>$2
-			AND NOT EXISTS (SELECT 1 FROM gateway_workbench_provider_grants g
-				JOIN gateway_workbench_providers p ON p.id=g.provider_id
-				JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
-				LEFT JOIN gateway_workbench_provider_availability avail ON avail.provider_id=p.id
+			AND NOT EXISTS (SELECT 1 FROM gateway_provider_grants g
+				JOIN gateway_providers p ON p.id=g.provider_id
+				JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+				LEFT JOIN gateway_provider_availability avail ON avail.provider_id=p.id
 				WHERE g.workspace_id=s.workspace_id AND g.enabled AND p.enabled AND m.model_id=$2
-					AND m.enabled AND m.present AND $3=ANY(m.routes)
-					AND ($3<>'gateway' OR (avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$4)))))`,
+					AND m.enabled AND $3=ANY(m.routes)
+					AND ($3<>'gateway' OR (m.present AND avail.provider_id IS NOT NULL
+						AND (avail.available_until IS NULL OR avail.available_until>$4)))))`,
 			a.ID, a.ModelID, a.ModelRoute, op.now).Scan(&denied); err != nil {
 			return err
 		}
@@ -467,7 +465,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	}
 	if !subset(previousSkills, a.Skills) {
 		// Remove revoked selections so approving a skill again does not restore an override.
-		_, err := op.exec(`UPDATE gateway_workspace_agents s
+		_, err := op.exec(`UPDATE gateway_project_agents s
 			SET skills=ARRAY(SELECT skill FROM unnest(s.skills) AS selected(skill) WHERE skill=ANY($2))
 			WHERE s.agent_id=$1 AND NOT (s.skills <@ $2)`, a.ID, pq.Array(a.Skills))
 		return err
@@ -502,6 +500,6 @@ func (op *operation) removeCompanyAgent(id string) error {
 	if _, err := op.exec(`UPDATE gateway_company_agents SET enabled=false,deleted_at=$2 WHERE id=$1`, id, op.now); err != nil {
 		return err
 	}
-	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE agent_id=$1`, id)
+	_, err := op.exec(`DELETE FROM gateway_project_agents WHERE agent_id=$1`, id)
 	return err
 }

@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// refclient：以 cmd/node 作為參考客戶端驗證 SA5 與既有 /heartbeat 回歸。
+// refclient：以 cmd/node 作為參考客戶端驗證 SA5 。
 // token 只經由子程序環境變數傳遞，不寫入設定檔、不輸出。
 
 type nodeProc struct {
@@ -23,11 +23,11 @@ type nodeProc struct {
 	code int
 }
 
-func startNodeProc(bin, dir, name, gateway, nodeID, token, project string, disableSession bool) (*nodeProc, error) {
+func startNodeProc(bin, dir, name, gateway, nodeID, token, workspace, project string) (*nodeProc, error) {
 	cfg := object{
 		"gateway_url": gateway, "node_id": nodeID, "kind": "worker", "model_route": "gateway", "capacity": 1,
-		"capabilities": []string{capability}, "disable_session": disableSession,
-		"projects": object{project: object{"result_url": "http://127.0.0.1:9/result"}},
+		"capabilities": []string{capability},
+		"projects":     []object{{"workspace_id": workspace, "project_id": project, "result_url": "http://127.0.0.1:9/result"}},
 	}
 	raw, _ := json.Marshal(cfg)
 	cfgPath := filepath.Join(dir, name+".json")
@@ -116,7 +116,7 @@ func (f *fixture) adminNode(ctx context.Context, id string) (adminNode, error) {
 func (f *fixture) createNode(ctx context.Context, id string) (string, error) {
 	status, body, err := f.admin.do(ctx, "POST", "/v1/admin/nodes", object{
 		"id": id, "name": id, "kind": "worker", "mode": "managed", "model_route": "gateway", "capacity": 1,
-		"pool_id": f.pool, "project_ids": []string{f.project},
+		"pool_id": f.pool, "projects": []object{{"workspace_id": f.workspace, "project_id": f.project}},
 	})
 	if err != nil || status != 201 {
 		return "", fmt.Errorf("核發節點失敗：HTTP %d %s", status, errCode(body))
@@ -169,8 +169,8 @@ func cmdRefClient(ctx context.Context, args []string) int {
 			p.stop()
 		}
 	}()
-	start := func(name, id, token string, legacy bool) *nodeProc {
-		p, err := startNodeProc(*bin, *dir, name, trimURL(*gw), id, token, f.project, legacy)
+	start := func(name, id, token string) *nodeProc {
+		p, err := startNodeProc(*bin, *dir, name, trimURL(*gw), id, token, f.workspace, f.project)
 		if err != nil {
 			emit(object{"scenario": name, "status": "fail", "reason": err.Error()})
 			return nil
@@ -186,7 +186,7 @@ func cmdRefClient(ctx context.Context, args []string) int {
 		emit(object{"scenario": "sa5_superseded", "status": "fail", "reason": err.Error()})
 		return 1
 	}
-	a := start("old", id, token, false)
+	a := start("old", id, token)
 	if a == nil {
 		return 1
 	}
@@ -199,7 +199,7 @@ func cmdRefClient(ctx context.Context, args []string) int {
 		}
 		return false
 	})
-	b := start("new", id, token, false)
+	b := start("new", id, token)
 	if b == nil {
 		return 1
 	}
@@ -233,39 +233,5 @@ func cmdRefClient(ctx context.Context, args []string) int {
 	status, body, err := foreign.do(ctx, "POST", "/v1/nodes/"+id+"/sessions", object{"protocol_version": 1, "client_name": "os12-sa5", "client_version": "0"})
 	report("sa5_foreign_token", err == nil && status == 404 && errCode(body) == "not_found", object{"http_status": status, "error_code": errCode(body)})
 
-	// 既有 /heartbeat 回歸：舊協定的 cmd/node（disable_session）與直接 /heartbeat。
-	legacyID := "os12-legacy-" + runID()
-	legacyToken, err := f.createNode(ctx, legacyID)
-	if err != nil {
-		emit(object{"scenario": "heartbeat_regression", "status": "fail", "reason": err.Error()})
-		return 1
-	}
-	l := start("legacy", legacyID, legacyToken, true)
-	if l == nil {
-		return 1
-	}
-	var ln adminNode
-	online := waitFor(30*time.Second, func() bool {
-		n, err := f.adminNode(ctx, legacyID)
-		ln = n
-		return err == nil && n.LastHeartbeatAt != nil && n.Status != "offline"
-	})
-	direct := api{base: trimURL(*gw), token: otherToken, hc: admin.hc}
-	if rs, rb, rerr := direct.do(ctx, "POST", "/v1/nodes/"+otherID+"/register", object{"kind": "worker", "model_route": "gateway", "capabilities": []string{capability}}); rerr != nil || rs != 200 {
-		emit(object{"scenario": "heartbeat_regression", "status": "fail", "reason": fmt.Sprintf("register HTTP %d %s", rs, errCode(rb))})
-		return 1
-	}
-	hs, hb, herr := direct.do(ctx, "POST", "/v1/nodes/"+otherID+"/heartbeat", object{"leases": []lease{}})
-	var hbOut struct {
-		Agent struct {
-			Status string `json:"status"`
-		} `json:"agent"`
-		Assignments []assignment `json:"assignments"`
-	}
-	_ = json.Unmarshal(hb, &hbOut)
-	report("heartbeat_regression", online && l.running() && ln.ConnectionState == "disconnected" && herr == nil && hs == 200, object{
-		"legacy_node_status": ln.Status, "legacy_connection_state": ln.ConnectionState, "legacy_process_running": l.running(),
-		"direct_heartbeat_http": hs, "direct_heartbeat_status": hbOut.Agent.Status, "direct_heartbeat_assignments": len(hbOut.Assignments),
-	})
 	return exitFor(results...)
 }

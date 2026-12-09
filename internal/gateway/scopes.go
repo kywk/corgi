@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,51 +48,21 @@ type projectMenu struct {
 func (g *Gateway) scopeRoutes() {
 	const w = "/v1/admin/workspaces/{workspace_id}"
 	const p = w + "/projects/{project_id}"
-	g.route("GET /v1/admin/workspaces", adminSession, "", listWorkspaces)
-	g.route("POST /v1/admin/workspaces", adminSession, "workspace.create", createWorkspace)
-	g.route("GET "+w, adminSession, "", getWorkspace)
-	g.route("PATCH "+w, adminSession, "workspace.update", updateWorkspace)
-	g.route("PUT "+w+"/status", adminSession, "workspace.status.update", setWorkspaceStatus)
-	g.route("GET "+w+"/projects", adminSession, "", listProjects)
-	g.route("POST "+w+"/projects", adminSession, "project.create", createProject)
-	g.route("GET "+p, adminSession, "", getProject)
-	g.route("PATCH "+p, adminSession, "project.update", updateProject)
-}
-
-// resolveScope checks that the scope exists. A Project ID is ambiguous without
-// its Workspace, so a Project scope must name both.
-func (op *operation) resolveScope(scope workbenchScope) (workbenchScope, error) {
-	if scope == (workbenchScope{}) {
-		return scope, nil
-	}
-	if !scope.valid() || scope.WorkspaceID == "" {
-		return scope, errNotFound
-	}
-	var found string
-	if scope.ProjectID != "" {
-		err := op.row(`SELECT id FROM gateway_projects WHERE workspace_id=$1 AND id=$2`,
-			scope.WorkspaceID, scope.ProjectID).Scan(&found)
-		return scope, missing(err)
-	}
-	err := op.row(`SELECT id FROM gateway_workspaces WHERE id=$1`, scope.WorkspaceID).Scan(&found)
-	return scope, missing(err)
-}
-
-// requireExistingScope returns 404 unless the (workspace_id, project_id) pair exists.
-func (op *operation) requireExistingScope(scope Scope) error {
-	if scope == (Scope{}) {
-		return nil
-	}
-	_, err := op.resolveScope(workbenchScope{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID})
-	return err
+	g.route("GET /v1/admin/workspaces", gateSession, "", listWorkspaces)
+	g.route("POST /v1/admin/workspaces", gateSession, "workspace.create", createWorkspace)
+	g.route("GET "+w, gateSession, "", getWorkspace)
+	g.route("PATCH "+w, gateSession, "workspace.update", updateWorkspace)
+	g.route("PUT "+w+"/status", gateSession, "workspace.status.update", setWorkspaceStatus)
+	g.route("GET "+w+"/projects", workbenchProjectWrite, "", listProjects)
+	g.route("POST "+w+"/projects", workbenchProjectWrite, "project.create", createProject)
+	g.route("GET "+p, gateSession, "", getProject)
+	g.route("PATCH "+p, gateSession, "project.update", updateProject)
 }
 
 // authorizeScope returns 403 when the actor lacks the action anywhere, and 404
 // when the scope is missing or outside the actor's assignments.
 func (op *operation) authorizeScope(action, workspaceID, projectID string) error {
-	_, err := decideWorkbench(op.actor.workbenchAssignments, action, workbenchScope{WorkspaceID: workspaceID, ProjectID: projectID},
-		op.legacyGlobalWorkbenchAction(action), op.resolveScope)
-	return err
+	return op.authorize(Gate(action), Scope{WorkspaceID: workspaceID, ProjectID: projectID})
 }
 
 func (op *operation) authorizedProject(action, workspaceID, projectID string) (Project, error) {
@@ -106,21 +75,7 @@ func (op *operation) authorizedProject(action, workspaceID, projectID string) (P
 // visibleWorkspaces reports whether the actor holds the action globally or, if
 // not, the Workspaces on which it holds it.
 func (op *operation) visibleWorkspaces(action string) (all bool, ids []string) {
-	if op.legacyGlobalWorkbenchAction(action) {
-		return true, nil
-	}
-	for _, a := range op.actor.workbenchAssignments {
-		if !a.allows(action) {
-			continue
-		}
-		if a.Scope.WorkspaceID == "" {
-			return true, nil
-		}
-		if !slices.Contains(ids, a.Scope.WorkspaceID) {
-			ids = append(ids, a.Scope.WorkspaceID)
-		}
-	}
-	return false, ids
+	return op.allowedWorkspaces(Gate(action).actions())
 }
 
 // scopeFilterSQL restricts a query to the Workspaces returned by visibleWorkspaces.
@@ -176,7 +131,7 @@ func listWorkspaces(op *operation) (reply, error) {
 }
 
 func createWorkspace(op *operation) (reply, error) {
-	if err := op.authorizeScope(workbenchProjectWrite, "", ""); err != nil {
+	if err := op.authorizeScope(workbenchWorkspaceWrite, "", ""); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -213,7 +168,7 @@ func getWorkspace(op *operation) (reply, error) {
 }
 
 func updateWorkspace(op *operation) (reply, error) {
-	w, err := op.pathWorkspace(workbenchProjectWrite)
+	w, err := op.pathWorkspace(workbenchWorkspaceWrite)
 	if err != nil {
 		return reply{}, err
 	}
@@ -236,14 +191,11 @@ func updateWorkspace(op *operation) (reply, error) {
 	return respond(http.StatusOK, w), err
 }
 
-// Archiving a Workspace needs a platform-level grant and an explicit reason.
+// Only a superadmin changes a Workspace status, with an explicit reason.
 // Its Projects must already be archived, which revokes their Keys.
 func setWorkspaceStatus(op *operation) (reply, error) {
 	id := op.request.PathValue("workspace_id")
-	if err := op.authorizeScope(workbenchProjectWrite, "", ""); err != nil {
-		return reply{}, err
-	}
-	if err := op.authorizeScope(workbenchProjectWrite, id, ""); err != nil {
+	if err := op.authorizeScope(workbenchWorkspaceWrite, id, ""); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -477,8 +429,8 @@ func (op *operation) workbenchConsumerScope(identity WorkbenchConsumerIdentity) 
 	if !live {
 		return Scope{}, Project{}, errUnauthenticated
 	}
-	op.actor.Identity = Identity{Role: RoleProject, ProjectID: identity.Scope.WorkspaceID,
-		WorkspaceIDs: []string{identity.Scope.ProjectID}, UserID: identity.UserID}
+	op.actor.Identity = Identity{WorkspaceID: identity.Scope.WorkspaceID,
+		ProjectID: identity.Scope.ProjectID, UserID: identity.UserID}
 	p, err := op.project(identity.Scope.WorkspaceID, identity.Scope.ProjectID)
 	return identity.Scope, p, err
 }

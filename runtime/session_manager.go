@@ -19,9 +19,7 @@ func (s *nodeSession) notify() {
 	}
 }
 
-// sessionBeat builds the heartbeat content for the current local state. The
-// degrade level mirrors the legacy fallbacks for Gateways that reject the
-// agent-resource capability offer.
+// sessionBeat builds the heartbeat content for the current local state.
 func (s *nodeSession) sessionBeat(draining bool) sessionBeat {
 	leases, readiness := s.heartbeatInputs(draining)
 	sort.Slice(leases, func(i, j int) bool {
@@ -30,14 +28,6 @@ func (s *nodeSession) sessionBeat(draining bool) sessionBeat {
 		}
 		return leases[i].LeaseVersion < leases[j].LeaseVersion
 	})
-	caps := readiness.AgentResourceCapabilities
-	switch {
-	case caps == nil:
-	case s.offerLevel >= 2:
-		readiness.AgentResourceCapabilities = nil
-	case s.offerLevel == 1 && len(caps.RuntimeCapabilities) != 0:
-		readiness.AgentResourceCapabilities = textResourceCapabilities()
-	}
 	return sessionBeat{nodeReadiness: readiness, Draining: draining, Leases: leases}
 }
 
@@ -51,25 +41,25 @@ func (s *nodeSession) publish(draining, force bool) uint64 {
 }
 
 // runSession drives claiming and finishing from session state instead of a
-// timer. legacy reports that the Gateway has no sessions.
-func (s *nodeSession) runSession(ctx context.Context) (rejected error, legacy bool) {
+// timer.
+func (s *nodeSession) runSession(ctx context.Context) (rejected error) {
 	for ctx.Err() == nil {
-		if rejected, legacy = s.drainEvents(); rejected != nil || legacy {
-			return rejected, legacy
+		if rejected = s.drainEvents(); rejected != nil {
+			return rejected
 		}
 		if s.healthy && !time.Now().Before(s.heartbeatDue) {
 			s.healthy = false // no state within the freshness window
 		}
 		s.collect()
 		if rejected = s.finish(ctx); rejected != nil {
-			return rejected, false
+			return rejected
 		}
 		s.publish(false, false)
 		if s.healthy && s.canClaim(ctx) {
 			before := len(s.attempts)
 			s.lastClaim = time.Now()
 			if rejected = s.claim(ctx); rejected != nil {
-				return rejected, false
+				return rejected
 			}
 			if len(s.attempts) > before {
 				continue
@@ -80,11 +70,11 @@ func (s *nodeSession) runSession(ctx context.Context) (rejected error, legacy bo
 				s.workHint = false
 			}
 		}
-		if rejected, legacy = s.waitSession(ctx); rejected != nil || legacy {
-			return rejected, legacy
+		if rejected = s.waitSession(ctx); rejected != nil {
+			return rejected
 		}
 	}
-	return nil, false
+	return nil
 }
 
 func (s *nodeSession) canClaim(ctx context.Context) bool {
@@ -93,20 +83,20 @@ func (s *nodeSession) canClaim(ctx context.Context) bool {
 		!now.Before(s.claimRetryAt) && (s.workHint || now.Sub(s.lastClaim) >= claimSafetyInterval)
 }
 
-func (s *nodeSession) drainEvents() (error, bool) {
+func (s *nodeSession) drainEvents() error {
 	for {
 		select {
 		case ev := <-s.link.events:
-			if rejected, legacy := s.handleEvent(ev); rejected != nil || legacy {
-				return rejected, legacy
+			if rejected := s.handleEvent(ev); rejected != nil {
+				return rejected
 			}
 		default:
-			return nil, false
+			return nil
 		}
 	}
 }
 
-func (s *nodeSession) waitSession(ctx context.Context) (error, bool) {
+func (s *nodeSession) waitSession(ctx context.Context) error {
 	timeout := 30 * time.Second
 	shorten := func(d time.Duration) { timeout = min(timeout, d) }
 	now := time.Now()
@@ -134,11 +124,11 @@ func (s *nodeSession) waitSession(ctx context.Context) (error, bool) {
 	case <-s.wake:
 	case <-timer.C:
 	}
-	return nil, false
+	return nil
 }
 
 // pulseSession sends one heartbeat through the session and waits for the state
-// that answers it. Draining and shutdown use it the way /heartbeat was used.
+// that answers it. Draining and shutdown use it.
 func (s *nodeSession) pulseSession(ctx context.Context, draining bool) error {
 	gen := s.publish(draining, true)
 	timer := time.NewTimer(5 * time.Second)
@@ -153,12 +143,8 @@ func (s *nodeSession) pulseSession(ctx context.Context, draining bool) error {
 			s.manager.report(errors.New("node session heartbeat timed out"))
 			return nil
 		case ev := <-s.link.events:
-			rejected, legacy := s.handleEvent(ev)
-			if rejected != nil {
+			if rejected := s.handleEvent(ev); rejected != nil {
 				return rejected
-			}
-			if legacy {
-				return s.pulse(ctx, draining)
 			}
 			if ev.state != nil && ev.gen >= gen {
 				return nil
@@ -168,38 +154,29 @@ func (s *nodeSession) pulseSession(ctx context.Context, draining bool) error {
 }
 
 // handleEvent applies one link event to the node's local state.
-func (s *nodeSession) handleEvent(ev sessionEvent) (rejected error, legacy bool) {
+func (s *nodeSession) handleEvent(ev sessionEvent) error {
 	switch {
-	case ev.unsupported:
-		s.link.stop()
-		s.link = nil
-		return nil, true
 	case ev.err != nil:
-		return ev.err, false
+		return ev.err
 	case ev.beatRejected:
-		if s.offerLevel >= 2 {
-			return &APIError{Status: 400, Code: "invalid_request"}, false
-		}
-		s.offerLevel++
-		s.offerGen = 0
-		return nil, false
+		return &APIError{Status: 400, Code: "invalid_request"}
 	case ev.state == nil:
-		return nil, false
+		return nil
 	}
 	st := ev.state
 	err := s.reconcile(st.heartbeat)
 	if err != nil {
 		s.healthy = false
 		if nodeRejected(err) {
-			return err, false
+			return err
 		}
 		s.manager.report(err)
-		return nil, false
+		return nil
 	}
 	if ev.registered {
 		s.reportedResourceVersion = 0
 		s.manager.registered()
-		return nil, false
+		return nil
 	}
 	interval := time.Duration(st.HeartbeatIntervalSeconds) * time.Second
 	fresh := 3 * interval
@@ -211,5 +188,5 @@ func (s *nodeSession) handleEvent(ev sessionEvent) (rejected error, legacy bool)
 	if s.offerGen != 0 && ev.gen >= s.offerGen {
 		s.reportedResourceVersion, s.offerGen = s.offerVersion, 0
 	}
-	return nil, false
+	return nil
 }

@@ -38,7 +38,7 @@ func (op *operation) readAgentResourceUpgradeTarget(projectID string, target Rel
 	if projectID != "" && target.ProjectID != projectID {
 		return errNotFound
 	}
-	platform := op.authorize(target.Scope, RolePlatformAdmin) == nil
+	platform := op.authorize(workbenchPlatformPolicyWrite, target.Scope) == nil
 	if target.ProjectID == "" {
 		if !platform {
 			return errNotFound
@@ -46,7 +46,7 @@ func (op *operation) readAgentResourceUpgradeTarget(projectID string, target Rel
 		_, err := op.companyAgent(target.AgentID)
 		return err
 	}
-	if !platform && op.authorize(target.Scope, RoleProjectAdmin) != nil {
+	if !platform && op.authorize(workbenchProjectWrite, target.Scope) != nil {
 		return errNotFound
 	}
 	assignment, err := op.workspaceAgent(target.ProjectID, target.WorkspaceID, target.AgentID)

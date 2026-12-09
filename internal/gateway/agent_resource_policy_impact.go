@@ -88,7 +88,7 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 		a.agent_resources-'manual_skills',s.agent_resources-ARRAY['manual_harness','manual_skills'],
 		jsonb_path_query_array(a.agent_resources,'$.manual_skills[*].required_tools[*]'),
 		jsonb_path_query_array(s.agent_resources,'$.manual_skills[*].required_tools[*]')
-		FROM gateway_workspace_agents s
+		FROM gateway_project_agents s
 		JOIN gateway_workspaces w ON w.project_id=s.project_id AND w.id=s.workspace_id
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		ORDER BY s.project_id,s.workspace_id,s.agent_id`)

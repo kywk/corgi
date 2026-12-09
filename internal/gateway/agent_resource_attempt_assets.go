@@ -115,7 +115,7 @@ func getAttemptAgentResourceAttachment(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if !slices.Contains(node.ProjectIDs, t.ProjectID) || !node.allowsWorkspace(t.WorkspaceID) {
+	if !node.allows(t.WorkspaceID, t.ProjectID) {
 		return reply{}, errNotFound
 	}
 	if err := op.runningAttempt(a, t); err != nil {

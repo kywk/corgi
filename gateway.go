@@ -12,7 +12,6 @@ type (
 	Config                          = core.Config
 	SessionConfig                   = core.SessionConfig
 	A2AConfig                       = core.A2AConfig
-	Role                            = core.Role
 	Identity                        = core.Identity
 	IdentityProvider                = core.IdentityProvider
 	AdminConfig                     = core.AdminConfig
@@ -23,8 +22,8 @@ type (
 	OIDCConfig                      = core.OIDCConfig
 	BootstrapToken                  = core.BootstrapToken
 	Actor                           = core.Actor
+	RoleAssignment                  = core.RoleAssignment
 	Scope                           = core.Scope
-	Grant                           = core.Grant
 	WorkbenchConsumerIdentity       = core.WorkbenchConsumerIdentity
 	ProviderModelRef                = core.ProviderModelRef
 	WorkbenchPublishedCatalog       = core.WorkbenchPublishedCatalog
@@ -58,19 +57,10 @@ type (
 )
 
 const (
-	RolePlatformAdmin            = core.RolePlatformAdmin
-	RoleProjectAdmin             = core.RoleProjectAdmin
-	RoleProject                  = core.RoleProject
-	RoleOperator                 = core.RoleOperator
-	RoleAuditor                  = core.RoleAuditor
-	PermissionAuditExport        = core.PermissionAuditExport
-	PermissionWorkflowApprove    = core.PermissionWorkflowApprove
-	PermissionAgentLifecycleRead = core.PermissionAgentLifecycleRead
-	PermissionAgentLifecycleEdit = core.PermissionAgentLifecycleEdit
-	A2APath                      = core.A2APath
-	A2AAgentCardPath             = core.A2AAgentCardPath
-	PermissionEvaluationRead     = core.PermissionEvaluationRead
-	PermissionEvaluationRun      = core.PermissionEvaluationRun
+	PermissionAuditExport   = core.PermissionAuditExport
+	PermissionKeyLeakReport = core.PermissionKeyLeakReport
+	A2APath                 = core.A2APath
+	A2AAgentCardPath        = core.A2AAgentCardPath
 )
 
 // Open migrates the configured database and starts lease expiration.

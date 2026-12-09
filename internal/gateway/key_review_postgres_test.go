@@ -63,14 +63,13 @@ func sweepReviewsTogether(t *testing.T, apps ...*Gateway) {
 func TestPostgresGA12KeyReviews(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
 	peer, second := startConsumerLineageFixture(f, AdminConfig{Identity: func(*http.Request) (AdminIdentity, error) {
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Grants: []Grant{{
-			Role: RoleAuditor, Scope: Scope{"alpha", "qa"}, Permissions: []string{PermissionAuditExport},
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: "review-auditor"}, Assignments: []RoleAssignment{{
+			Role: workbenchAudit, Scope: Scope{WorkspaceID: "alpha"}, Permissions: []string{PermissionAuditExport},
 		}}}, nil
 	}}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	legacy := f.key("alpha", RoleProject, "qa")
-	prod := f.key("alpha", RoleProject, "qa")
-	nonProd := f.key("alpha", RoleProject, "qa")
-	f.key("alpha", RoleProjectAdmin)
+	legacy := f.key("alpha", "qa")
+	prod := f.key("alpha", "qa")
+	nonProd := f.key("alpha", "qa")
 	metadata := loadKeyGovernanceFixture(t)
 	defaults := metadata.Settings
 	rotationRequest(f, 200, "PATCH", rotationKeysPath+"/"+prod.Key.ID, testAdmin, metadata.Backfill.Prod)
@@ -191,7 +190,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	}
 
 	checkpoint := unpack[auditCheckpoint](t, rotationRequest(peer, 201, "POST", "/admin/audit/exports", "", map[string]any{
-		"scope": Scope{"alpha", "qa"}, "query": eventFilters{Action: auditKeyReview, Outcome: "ok"}, "snapshot": true,
+		"scope": Scope{WorkspaceID: "qa", ProjectID: "alpha"}, "query": eventFilters{Action: auditKeyReview, Outcome: "ok"}, "snapshot": true,
 	}))
 	delivery := rotationRequest(peer, 200, "GET", "/admin/audit/exports/"+checkpoint.ID, "", nil)
 	wantAudit := map[string]string{
@@ -201,7 +200,7 @@ func TestPostgresGA12KeyReviews(t *testing.T) {
 	}
 	for _, event := range unpack[auditDelivery](t, delivery).Events {
 		id := event.ResourceID + "/" + event.ReasonCode
-		if event.CredentialID == "" || wantAudit[id] != event.CredentialID || event.Scope != (Scope{"alpha", "qa"}) || event.Actor == nil {
+		if event.CredentialID == "" || wantAudit[id] != event.CredentialID || event.Scope != (Scope{WorkspaceID: "qa", ProjectID: "alpha"}) || event.Actor == nil {
 			t.Fatal("unexpected or duplicate exported review record")
 		}
 		delete(wantAudit, id)
@@ -273,9 +272,9 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	qa := f.key("alpha", RoleProject, "qa").Key.ID
-	multi := f.key("alpha", RoleProject, "qa", "ops").Key.ID
-	other := f.key("beta", RoleProject, "qa").Key.ID
+	qa := f.key("alpha", "qa").Key.ID
+	multi := f.key("alpha", "qa", "ops").Key.ID
+	other := f.key("beta", "qa").Key.ID
 	seedScope(t, app.db, "review-team", "review-qa")
 	sweepReviewsTogether(t, app)
 	reviews := make(map[string]keyReview)
@@ -288,7 +287,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	login := func(subject, role string) *http.Client {
 		t.Helper()
 		rotationRequest(f, 201, "PUT", "/admin/workbench/role-assignments/"+subject, testAdmin, map[string]any{
-			"subject": subject, "role": role, "scope": workbenchScope{WorkspaceID: "review-team"}, "reason": " review fixture ",
+			"subject": subject, "role": role, "scope": Scope{WorkspaceID: "review-team"}, "reason": " review fixture ",
 		})
 		idp.workbenchIdentity(subject, nil)
 		client := enterpriseBrowserClient(t)
@@ -318,7 +317,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	}
 	checkFault(t, request(manager, 400, "POST", reviewAttestationPath(reviews[qa]), keyReviewAttestation{"keep", " "}), "invalid_request")
 	request(manager, 200, "POST", reviewAttestationPath(reviews[qa]), attest)
-	legacyAdmin := f.key("alpha", RoleProjectAdmin)
-	rotationRequest(f, 200, "GET", keyReviewsPath+"?project_id=alpha", legacyAdmin.Token, nil)
-	checkFault(t, rotationRequest(f, 403, "POST", reviewAttestationPath(reviews[multi]), legacyAdmin.Token, attest), "forbidden")
+	legacyAdmin := f.workspaceAdmin("alpha")
+	rotationRequest(f, 200, "GET", keyReviewsPath+"?project_id=alpha", legacyAdmin, nil)
+	checkFault(t, rotationRequest(f, 403, "POST", reviewAttestationPath(reviews[multi]), legacyAdmin, attest), "forbidden")
 }

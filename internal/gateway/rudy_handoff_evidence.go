@@ -67,7 +67,7 @@ func getRudyConversationEvidence(op *operation) (reply, error) {
 
 func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (rudyEvidenceSummary, error) {
 	result := rudyEvidenceSummary{Evidence: ref, Checked: []rudyEvidenceFact{}, Results: []rudyEvidenceFact{}, Pending: []string{}}
-	scope := workbenchScope{WorkspaceID: workspace, ProjectID: ref.ProjectID}
+	scope := Scope{WorkspaceID: workspace, ProjectID: ref.ProjectID}
 	switch ref.Kind {
 	case "model":
 		diagnosis, err := op.readRudyModelDiagnosis(scope, ref.model(), "", "")
@@ -83,7 +83,7 @@ func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (ru
 		result.Results = append(result.Results, rudyEvidenceFact{"status", diagnosis.Status})
 		result.Pending = append(result.Pending, diagnosis.Blockers...)
 	case "task":
-		if _, err := op.authorizeWorkbench(workbenchSettingsRead, scope); err != nil {
+		if _, err := op.decide(workbenchSettingsRead, scope); err != nil {
 			return result, err
 		}
 		task, _, err := op.rudyTaskDiagnosis(&scope, ref.WorkID, ref.AttemptID)
@@ -151,32 +151,22 @@ func (s *rudyEvidenceSummary) addStatus(status, reason string) {
 	}
 }
 
-func (op *operation) readRudySandboxEvidence(scope workbenchScope, id string) (rudySandboxRun, error) {
+func (op *operation) readRudySandboxEvidence(scope Scope, id string) (rudySandboxRun, error) {
 	if scope.WorkspaceID == "" {
 		return rudySandboxRun{}, errNotFound
 	}
-	var legacy Scope
-	err := op.row(`SELECT s.project_id,s.workspace_id FROM gateway_rudy_sandbox_runs s WHERE s.id=$1
+	var run Scope
+	err := op.row(`SELECT s.workspace_id,s.project_id FROM gateway_rudy_sandbox_runs s WHERE s.id=$1
 		AND s.workspace_id=$2 AND ($3='' OR s.project_id=$3)`,
-		id, scope.WorkspaceID, scope.ProjectID).Scan(&legacy.ProjectID, &legacy.WorkspaceID)
+		id, scope.WorkspaceID, scope.ProjectID).Scan(&run.WorkspaceID, &run.ProjectID)
 	if err != nil {
 		return rudySandboxRun{}, missing(err)
 	}
-	// Use the same whole-library grant and exact run scope as the Sandbox read
+	// The same whole-library action and exact run scope as the Sandbox read
 	// route. Having access to Rudy in this Workspace alone grants neither.
-	reader := *op
-	reader.gate = adminScopeRead
-	reader.workbenchAccess = workbenchProjectRoute(workbenchHarnessWrite, RoleProjectAdmin)
-	reader.workbenchGrants, err = reader.workbenchLegacyGrants(reader.workbenchAccess, legacy.ProjectID)
-	if err != nil {
-		return rudySandboxRun{}, err
-	}
-	if _, err := reader.agentResourceGrant(legacy.ProjectID); err != nil {
-		return rudySandboxRun{}, err
-	}
-	if err := reader.authorize(legacy); err != nil {
+	if err := op.authorize(agentResourceManagerGate, run); err != nil {
 		return rudySandboxRun{}, err
 	}
 	return scanRudySandboxRun(op.row(`SELECT `+rudySandboxRunFields+` FROM gateway_rudy_sandbox_runs
-		WHERE id=$1 AND project_id=$2 AND workspace_id=$3`, id, legacy.ProjectID, legacy.WorkspaceID), false)
+		WHERE id=$1 AND project_id=$2 AND workspace_id=$3`, id, run.ProjectID, run.WorkspaceID), false)
 }

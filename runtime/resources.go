@@ -17,7 +17,7 @@ var resourceDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func textResourceCapabilities() *agentresources.Capabilities {
 	return &agentresources.Capabilities{
-		ManifestVersions: []int{agentresources.Version}, ContentFormats: []string{agentresources.TextFormat},
+		ManifestVersions: []int{agentresources.PolicyVersion}, ContentFormats: []string{agentresources.TextFormat},
 		MaxResolvedTextBytes: agentresources.MaxResolveBytes,
 	}
 }

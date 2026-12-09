@@ -10,12 +10,12 @@ import (
 func TestPostgresAgentLifecycle(t *testing.T) {
 	const owner, purpose = "actor-oidc-fixture-owner", "整理測試筆記"
 	const editor, admin, auditor, redacted, scoped = "lifecycle-editor", "catalog-admin", "audit-reader", "audit-metadata", "scoped-admin"
-	host := releaseTestAdmin(map[string][]Grant{
-		editor:   {{Role: RolePlatformAdmin, Permissions: []string{PermissionAgentLifecycleRead, PermissionAgentLifecycleEdit}}},
-		admin:    {{Role: RolePlatformAdmin}},
-		auditor:  {{Role: RoleAuditor, Permissions: []string{PermissionAgentLifecycleRead, PermissionAuditExport}}},
-		redacted: {{Role: RoleAuditor, Permissions: []string{PermissionAuditExport}}},
-		scoped:   {{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "fixture-scope"}, Permissions: []string{PermissionAgentLifecycleRead, PermissionAgentLifecycleEdit}}},
+	host := releaseTestAdmin(map[string][]RoleAssignment{
+		editor:   {{Role: workbenchSuperadmin, Permissions: []string{workbenchAgentWrite, workbenchAgentWrite}}},
+		admin:    {{Role: workbenchSuperadmin}},
+		auditor:  {{Role: workbenchAudit, Permissions: []string{workbenchAgentWrite, PermissionAuditExport}}},
+		redacted: {{Role: workbenchAudit, Permissions: []string{PermissionAuditExport}}},
+		scoped:   {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "fixture-scope"}, Permissions: []string{workbenchAgentWrite, workbenchAgentWrite}}},
 	})
 	f := newPostgresFixture(t).withReleaseAdmin(host)
 	db := f.releaseDB()

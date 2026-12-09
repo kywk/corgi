@@ -3,8 +3,6 @@ package gateway
 import (
 	"net/http"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 // workflowRun is the allowlisted projection shared by consumers and the admin console.
@@ -136,7 +134,7 @@ func (op *operation) ownedWorkflow() (storedWorkflow, error) {
 		return storedWorkflow{}, errNotFound
 	}
 	run, err := scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1 AND r.project_id=$2
-		AND r.user_id=$3 AND r.workspace_id=ANY($4)`, id, op.actor.ProjectID, op.actor.UserID, pq.Array(op.actor.WorkspaceIDs)))
+		AND r.user_id=$3 AND r.workspace_id=$4`, id, op.actor.ProjectID, op.actor.UserID, op.actor.WorkspaceID))
 	if err != nil || !op.actor.outsideKeyLineage(run.keyLineageID) {
 		return run, err
 	}
@@ -160,7 +158,7 @@ func (op *operation) adminWorkflow(scope Scope) (storedWorkflow, error) {
 		return storedWorkflow{}, errNotFound
 	}
 	args := []any{id, scope.ProjectID, scope.WorkspaceID}
-	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
+	access := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
 	return scanWorkflow(op.row(workflowSelect+` WHERE r.id=$1
 		AND ($2='' OR r.project_id=$2) AND ($3='' OR r.workspace_id=$3) AND (`+access+`)`, args...))
 }
@@ -219,7 +217,7 @@ func listAdminWorkflowRuns(op *operation) (reply, error) {
 		at, id = cursor.createdAt, cursor.id
 	}
 	args := []any{scope.ProjectID, scope.WorkspaceID, limit + 1, taskID, at, id}
-	access := op.reportScopeFilter("r.project_id", "r.workspace_id", &args)
+	access := op.scopeFilter(op.gate, &args, "r.workspace_id", "r.project_id")
 	rows, err := op.rows(workflowSelect+` WHERE ($1='' OR r.project_id=$1) AND ($2='' OR r.workspace_id=$2)
 		AND ($4='' OR p.id=$4 OR t1.id=$4 OR t2.id=$4)
 		AND ($5::timestamptz IS NULL OR (r.created_at,r.id)<($5,$6::text))

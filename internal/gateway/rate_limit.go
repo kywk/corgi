@@ -47,7 +47,7 @@ func newKeyRateLimiter() *keyRateLimiter {
 func (op *operation) limitConsumerRequest(actor principal) error {
 	// Only the consumer HTTP v1 operations publish this response. Host
 	// identities, node credentials and the separate A2A protocol bypass it.
-	if actor.Role != RoleProject || actor.keyRateLimitRPS == 0 || !strings.HasPrefix(op.request.URL.Path, "/v1/") {
+	if actor.Actor.Kind != "consumer" || actor.keyRateLimitRPS == 0 || !strings.HasPrefix(op.request.URL.Path, "/v1/") {
 		return nil
 	}
 	if retryAfter := op.gateway.keyRateLimits.take(actor.keyID, actor.keyRateLimitRPS, op.now); retryAfter != "" {

@@ -19,13 +19,13 @@ func testAgentResourcePackageFixture(t *testing.T) fixture {
 	alpha := Scope{ProjectID: "alpha"}
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 30 * time.Second
-	f = f.withReleaseAdmin(releaseTestAdmin(map[string][]Grant{
-		"author":         {{Role: RoleProjectAdmin, Scope: alpha}},
-		"editor":         {{Role: RoleProjectAdmin, Scope: alpha}},
-		"reviewer":       {{Role: RoleProjectAdmin, Scope: alpha}},
-		"auditor":        {{Role: RoleAuditor, Scope: alpha}},
-		"workspace-only": {{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "alpha", WorkspaceID: "qa"}}},
-		"root":           {{Role: RolePlatformAdmin}},
+	f = f.withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
+		"author":         {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"editor":         {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"reviewer":       {{Role: workbenchWorkspaceAdmin, Scope: alpha}},
+		"auditor":        {{Role: workbenchAudit, Scope: alpha}},
+		"workspace-only": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"root":           {{Role: workbenchSuperadmin}},
 	}))
 	p := basicPolicy("qa", "other")
 	f.project("alpha", p, p)
@@ -162,7 +162,7 @@ func TestAgentResourcePackageRegistryPostgres(t *testing.T) {
 		Ref: agentresources.Ref{ResourceID: created.Resource.ResourceID, Revision: 1}, HostType: "codex", PackageSHA256: settings.Package.SHA256,
 	}}
 	capabilities := agentresources.Capabilities{PackageHosts: []string{"codex"}, ReadyPackages: []agentresources.ReadyPackage{ready}}
-	node := Node{ProjectIDs: []string{"alpha", "beta"}}
+	node := Node{Projects: []NodeProject{{"ws", "alpha"}, {"ws", "beta"}}}
 	if err := op.validateAgentResourcePackageCapabilities(node, &capabilities); err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 			ManualSkills: []agentresources.ManualSkill{},
 		},
 	})
-	owner := f.key("alpha", RoleProject, "qa").Token
+	owner := f.key("alpha", "qa").Token
 	issued := unpack[struct {
 		Token string `json:"token"`
 	}](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
@@ -244,7 +244,7 @@ func TestAgentResourceAttemptAssetsPostgres(t *testing.T) {
 	if got := f.task(owner, id); got.ReasonCode != "agent_resources_not_ready" {
 		t.Fatalf("unexpected missing package reason: %+v", got)
 	}
-	f.want(200, "POST", "/nodes/worker/heartbeat", issued.Token, "", map[string]any{
+	f.beatWant(200, "/nodes/worker", issued.Token, map[string]any{
 		"agent_resource_capabilities": agentresources.Capabilities{
 			ManifestVersions: []int{1}, ContentFormats: []string{"text/plain"}, MaxResolvedTextBytes: 32768,
 			PackageHosts: []string{settings.Package.HostType},

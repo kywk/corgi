@@ -28,8 +28,7 @@ os_init provider
 OS_SCHEMA="os10_provider_$(date -u +%s)_$$"
 export OS_SCHEMA
 os_db_prepare
-( cd "$OS_ROOT" && go build -o "$OS_TMP/providerdb" ./integration/outbound-sessions/providerdb \
-    && go build -o "$OS_TMP/backfill" ./cmd/workbench-backfill ) || { os_log '建置輔助工具失敗'; exit 1; }
+( cd "$OS_ROOT" && go build -o "$OS_TMP/providerdb" ./integration/outbound-sessions/providerdb ) || { os_log '建置輔助工具失敗'; exit 1; }
 
 # G1：預設期限 300 秒（SA9、SA10、SA11 長推論）；G2：期限 90 秒（SA11 超過截止時間）。同一資料庫。
 os_start_gateway 1 GATEWAY_MODEL_CALL_TIMEOUT=300

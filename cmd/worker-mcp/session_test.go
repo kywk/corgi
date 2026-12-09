@@ -26,7 +26,7 @@ type sessionGateway struct {
 	closeCode     int  // close the stream with this application code
 	opens, closes int
 	frames, polls int
-	leased        int // heartbeats that carried the lease
+	leased        int  // heartbeats that carried the lease
 	rolledBack    bool // answer every session request with 404, as an older Gateway
 	legacyBeats   int  // timed /heartbeat requests forwarded to the fixture
 }

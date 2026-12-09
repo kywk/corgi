@@ -27,15 +27,16 @@ func TestNodeAgentResourceCapabilityReport(t *testing.T) {
 	}{
 		{"omitted", "", 0, true},
 		{"null", `null`, 0, true},
-		{"minimum", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 1, true},
-		{"maximum", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":[],"ready_packages":[]}`, 131072, true},
-		{"unknown version", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
-		{"duplicate version", `{"manifest_versions":[1,1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
-		{"unknown format", `{"manifest_versions":[1],"content_formats":["text/html"],"max_resolved_text_bytes":1}`, 0, false},
-		{"missing capacity", `{"manifest_versions":[1],"content_formats":["text/plain"]}`, 0, false},
-		{"over limit", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":131073}`, 0, false},
-		{"unknown field", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"other":true}`, 0, false},
-		{"null hosts", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"package_hosts":null}`, 0, false},
+		{"minimum", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 1, true},
+		{"maximum", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":131072,"package_hosts":[],"ready_packages":[],"runtime_capabilities":["layered_load"]}`, 131072, true},
+		{"v1 manifest", `{"manifest_versions":[1],"content_formats":["text/plain"],"max_resolved_text_bytes":1}`, 0, false},
+		{"both versions", `{"manifest_versions":[1,2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"duplicate version", `{"manifest_versions":[2,2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"unknown format", `{"manifest_versions":[2],"content_formats":["text/html"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"missing capacity", `{"manifest_versions":[2],"content_formats":["text/plain"],"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"over limit", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":131073,"runtime_capabilities":["layered_load"]}`, 0, false},
+		{"unknown field", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"],"other":true}`, 0, false},
+		{"null hosts", `{"manifest_versions":[2],"content_formats":["text/plain"],"max_resolved_text_bytes":1,"runtime_capabilities":["layered_load"],"package_hosts":null}`, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var raw json.RawMessage
@@ -82,7 +83,7 @@ func resourceDispatchFixture(t *testing.T) (fixture, string) {
 		},
 	})
 	f.assignAgent("alpha", "qa", resourceDispatchAgent)
-	return f, f.key("alpha", RoleProject, "qa").Token
+	return f, f.key("alpha", "qa").Token
 }
 
 func resourceCapabilities(size int) agentresources.Capabilities {
@@ -179,7 +180,7 @@ func TestPostgresAgentResourceNegotiationAndDispatch(t *testing.T) {
 		t.Fatal("registration without resource capabilities did not clear negotiation")
 	}
 	full := resourceCapabilities(size)
-	f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{"agent_resource_capabilities": full})
+	f.beatWant(200, nodePath, token, map[string]any{"agent_resource_capabilities": full})
 	nodes := unpack[map[string][]Node](t, f.want(200, "GET", "/admin/nodes", testAdmin, "", nil))["nodes"]
 	if len(nodes) != 1 || !reflect.DeepEqual(nodes[0].AgentResourceCapabilities, &full) {
 		t.Fatalf("admin node capabilities = %+v", nodes)
@@ -201,7 +202,7 @@ func TestPostgresAgentResourceNegotiationAndDispatch(t *testing.T) {
 		t.Fatalf("heartbeat did not reconcile the same manifest: %+v", beat)
 	}
 
-	wire := f.want(200, "POST", nodePath+"/heartbeat", token, "", map[string]any{
+	wire := f.beatWant(200, nodePath, token, map[string]any{
 		"agent_resource_capabilities": low, "leases": []leaseReference{{AttemptID: a.AttemptID, LeaseVersion: a.LeaseVersion}},
 	})
 	beat = unpack[nodeHeartbeat](t, wire)
@@ -316,8 +317,8 @@ func TestPostgresAgentResourceLoadReceipts(t *testing.T) {
 	}
 	operator, _ := ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
 		workspace := r.Header.Get("X-EA3-Actor")
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: workspace}, Grants: []Grant{
-			{Role: RoleOperator, Scope: Scope{ProjectID: "alpha", WorkspaceID: workspace}},
+		return AdminIdentity{Actor: Actor{Kind: "human", ID: workspace}, Assignments: []RoleAssignment{
+			{Role: workbenchWorkspaceManager, Scope: Scope{ProjectID: "alpha", WorkspaceID: workspace}},
 		}}, nil
 	})
 	projected := ea3Scoped(t, operator, 200, "GET", taskPath, "qa", nil)

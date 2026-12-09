@@ -115,7 +115,7 @@ func dedicatedRudySandboxWorker(n Node) bool {
 
 func (op *operation) rudySandboxWorker(n Node, scope Scope, currentID string) (string, error) {
 	if n.Kind != "worker" || n.Mode != "managed" || n.ModelRoute != routeGateway || n.Capacity != 1 ||
-		!slices.Equal(n.ProjectIDs, []string{scope.ProjectID}) {
+		!slices.Equal(n.Projects, []NodeProject{{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID}}) {
 		return "worker_scope_unavailable", nil
 	}
 	if !rudySandboxIsolation(op.gateway.resourcePolicyHosts[resourcePolicyHostKey{n.ID, scope.ProjectID, scope.WorkspaceID, routeGateway}]) {

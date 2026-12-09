@@ -30,7 +30,7 @@ const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.al
 	s.domain_instructions,s.skills,s.agent_resources,s.agent_resource_delegation,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.project_id=s.project_id AND r.workspace_id=s.workspace_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
-	FROM gateway_workspace_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
+	FROM gateway_project_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
 	WHERE s.project_id=$1 AND s.workspace_id=$2 AND a.deleted_at IS NULL`
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
@@ -174,7 +174,7 @@ func putWorkspaceAgent(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if err := op.requireLegacyReleaseWrite(ReleaseTarget{Scope: Scope{w.ProjectID, w.ID}, AgentID: a.ID}); err != nil {
+	if err := op.requireLegacyReleaseWrite(ReleaseTarget{Scope: Scope{WorkspaceID: w.ID, ProjectID: w.ProjectID}, AgentID: a.ID}); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -277,7 +277,7 @@ func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
 			return errPolicy
 		}
 	}
-	_, err := op.exec(`INSERT INTO gateway_workspace_agents
+	_, err := op.exec(`INSERT INTO gateway_project_agents
 		(project_id,workspace_id,agent_id,allow_project_customization,domain_instructions,skills,agent_resources,agent_resource_delegation)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id,workspace_id,agent_id) DO UPDATE SET
 		allow_project_customization=excluded.allow_project_customization,domain_instructions=excluded.domain_instructions,
@@ -301,7 +301,7 @@ func (c *AgentCustomization) normalize() error {
 }
 
 func (s WorkspaceAgentAssignment) releaseTarget() ReleaseTarget {
-	return ReleaseTarget{Scope: Scope{s.ProjectID, s.WorkspaceID}, AgentID: s.AgentID}
+	return ReleaseTarget{Scope: Scope{WorkspaceID: s.WorkspaceID, ProjectID: s.ProjectID}, AgentID: s.AgentID}
 }
 
 func revokeWorkspaceAgent(op *operation) (reply, error) {
@@ -320,7 +320,7 @@ func revokeWorkspaceAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) removeWorkspaceAgent(target ReleaseTarget) error {
-	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
+	_, err := op.exec(`DELETE FROM gateway_project_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
 		target.ProjectID, target.WorkspaceID, target.AgentID)
 	return err
 }

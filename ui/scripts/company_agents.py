@@ -270,9 +270,9 @@ def main():
     parser.add_argument("--browser-channel", help="Use an installed browser channel such as chrome")
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
-    token = args.token_file.read_text().strip() if args.token_file else os.environ.get("GATEWAY_ADMIN_TOKEN")
+    token = args.token_file.read_text().strip() if args.token_file else os.environ.get("GATEWAY_BOOTSTRAP_TOKEN")
     if not token:
-        parser.error("Set GATEWAY_ADMIN_TOKEN or supply --token-file for the isolated service")
+        parser.error("Set GATEWAY_BOOTSTRAP_TOKEN or supply --token-file for the isolated service")
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:

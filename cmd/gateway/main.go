@@ -54,8 +54,8 @@ func run() error {
 			return errors.New("GATEWAY_ADMIN_CONFIG must contain one valid admin configuration JSON object")
 		}
 	}
-	adminToken := os.Getenv("GATEWAY_ADMIN_TOKEN")
-	monitor, err := monitorSettings(os.Getenv("GATEWAY_METRICS_ADDR"), os.Getenv("GATEWAY_METRICS_TOKEN"), adminToken, admin)
+	bootstrapToken := os.Getenv("GATEWAY_BOOTSTRAP_TOKEN")
+	monitor, err := monitorSettings(os.Getenv("GATEWAY_METRICS_ADDR"), os.Getenv("GATEWAY_METRICS_TOKEN"), bootstrapToken, admin)
 	if err != nil {
 		return err
 	}
@@ -85,7 +85,7 @@ func run() error {
 		}
 	}
 	app, err := openGateway(ctx, gateway.Config{
-		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), AdminToken: adminToken,
+		DatabaseURL: os.Getenv("GATEWAY_DATABASE_URL"), BootstrapToken: bootstrapToken,
 		EncryptionKey: key, AdminOrigin: os.Getenv("GATEWAY_ADMIN_ORIGIN"), A2A: a2a,
 		Sessions: sessions, DBMaxOpenConns: dbConns, ModelCallTimeout: callTimeout,
 	}, admin)

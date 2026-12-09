@@ -107,7 +107,7 @@ func (v *schedulingProject) nodeBlockerWithModel(op *operation, node Node, works
 		if len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
 			return reasonNoNode, nil
 		}
-		if !node.readyForModel(v.project.ID, modelID, model) {
+		if !node.readyForModel(v.project.WorkspaceID, v.project.ID, modelID, model) {
 			return reasonModelNotReady, nil
 		}
 	}

@@ -54,36 +54,33 @@ func (op *operation) initializeProjectResourcePolicy(projectID string) error {
 }
 
 func (g *Gateway) projectResourcePolicyRoutes() {
-	g.route("GET /v1/admin/projects/{project_id}/effective-agent-resources", adminScopeRead, "", listEffectiveProjectResources)
-	g.route("PUT /v1/admin/projects/{project_id}/effective-agent-resources/{resource_id}/selection", adminScopeRead,
-		"agent_resource_policy.selection.put", putProjectResourceSelection)
-	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview", adminScopeRead,
-		"agent_resource_policy.migration.preview", previewProjectResourceMigration)
-	g.route("GET /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview/{preview_id}", adminScopeRead, "", getProjectResourceMigration)
-	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/activate", adminScopeRead,
-		"agent_resource_policy.migration.activate", activateProjectResourceMigration)
+	g.route("GET /v1/admin/projects/{project_id}/effective-agent-resources", workbenchAgentWrite, "", listEffectiveProjectResources)
+	g.route("PUT /v1/admin/projects/{project_id}/effective-agent-resources/{resource_id}/selection", workbenchAgentWrite, "agent_resource_policy.selection.put", putProjectResourceSelection)
+	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview", gateSession, "agent_resource_policy.migration.preview", previewProjectResourceMigration)
+	g.route("GET /v1/admin/projects/{project_id}/agent-resource-policy-migration/preview/{preview_id}", gateSession, "", getProjectResourceMigration)
+	g.route("POST /v1/admin/projects/{project_id}/agent-resource-policy-migration/activate", gateSession, "agent_resource_policy.migration.activate", activateProjectResourceMigration)
 }
 
-func (op *operation) projectResourcePolicyAccess() (Project, Grant, error) {
+func (op *operation) projectResourcePolicyAccess() (Project, RoleAssignment, error) {
 	scope := Scope{ProjectID: op.request.PathValue("project_id")}
 	if !scope.valid() {
-		return Project{}, Grant{}, errNotFound
+		return Project{}, RoleAssignment{}, errNotFound
 	}
-	if err := op.authorize(scope); err != nil {
-		return Project{}, Grant{}, err
+	if err := op.authorize(gateSession, scope); err != nil {
+		return Project{}, RoleAssignment{}, err
 	}
 	p, err := op.managedProject()
 	if err != nil {
-		return p, Grant{}, err
+		return p, RoleAssignment{}, err
 	}
-	for _, grant := range op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin) {
+	for _, grant := range op.assignmentsWithRole(workbenchSuperadmin, workbenchWorkspaceAdmin) {
 		if !grant.Scope.covers(scope) {
 			continue
 		}
 		if op.namedReleaseActor() {
-			revoked, err := op.projectResourcePolicyGrantRevoked(op.actor.Actor.ID, grant)
+			revoked, err := op.actorRevoked(op.actor.Actor.ID, agentResourceManagerGate.actions(), grant.Scope)
 			if err != nil {
-				return p, Grant{}, err
+				return p, RoleAssignment{}, err
 			}
 			if revoked {
 				continue
@@ -94,15 +91,7 @@ func (op *operation) projectResourcePolicyAccess() (Project, Grant, error) {
 		}
 		return p, grant, nil
 	}
-	return p, Grant{}, errForbidden
-}
-
-func (op *operation) projectResourcePolicyGrantRevoked(actorID string, grant Grant) (bool, error) {
-	var revoked bool
-	err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_admin_grant_revocations WHERE actor_id=$1
-		AND role=$2 AND project_id=$3 AND workspace_id=$4 AND permission='')`,
-		actorID, grant.Role, grant.Scope.ProjectID, grant.Scope.WorkspaceID).Scan(&revoked)
-	return revoked, err
+	return p, RoleAssignment{}, errForbidden
 }
 
 type projectResourceScopedActor struct {

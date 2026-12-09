@@ -20,9 +20,9 @@ func TestPostgresKeyLifecycleGA13Idle(t *testing.T) {
 	settings.IdleProdNotifyDays, settings.IdleProdSuspendDays = 6, 9
 	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
 	start := clock.now()
-	idle := f.key("alpha", RoleProject, "qa")
-	legacy := f.key("alpha", RoleProject, "qa").Key
-	prod := f.key("alpha", RoleProject, "qa").Key
+	idle := f.key("alpha", "qa")
+	legacy := f.key("alpha", "qa").Key
+	prod := f.key("alpha", "qa").Key
 	path := func(id string) string { return "/v1" + rotationKeysPath + "/" + id }
 	governanceRequest(t, app, 200, "platform", "PATCH", path(idle.Key.ID), frozen.Backfill.NonProd)
 	governanceRequest(t, app, 200, "platform", "PATCH", path(prod.ID), frozen.Backfill.Prod)

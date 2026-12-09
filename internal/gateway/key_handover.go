@@ -26,9 +26,8 @@ type actorOffboarding struct {
 }
 
 func (g *Gateway) keyHandoverRoutes() {
-	g.route("POST /v1/admin/actors/{actor_id}/offboard", RolePlatformAdmin, "auth.offboard", offboardActor)
-	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/claim", RoleProjectAdmin, "key.claim", claimProjectKey,
-		workbenchWorkspaceRoute(workbenchKeyIssue, RoleProjectAdmin))
+	g.route("POST /v1/admin/actors/{actor_id}/offboard", workbenchAssign, "auth.offboard", offboardActor)
+	g.route("POST /v1/admin/projects/{project_id}/keys/{key_id}/claim", workbenchKeyIssue, "key.claim", claimProjectKey)
 }
 
 func offboardActor(op *operation) (reply, error) {
@@ -89,8 +88,6 @@ func (op *operation) revokeOffboardSessions(actorID string, result *actorOffboar
 	if op.gateway.oidc != nil {
 		clientID = op.gateway.oidc.oauth.ClientID
 	}
-	// Older sessions may still carry a v1 group grant that is absent from
-	// the latest Workbench group observation.
 	var groups []string
 	err := op.row(`WITH revoked AS (
 		DELETE FROM gateway_sessions WHERE actor_id=$1 RETURNING approved_groups,oidc_client_id
@@ -105,42 +102,19 @@ func (op *operation) revokeOffboardAssignments(actorID string, groups []string) 
 	// Revoke direct assignments and only this actor's membership in shared
 	// group assignments. Bump Workbench revisions as the individual APIs do.
 	err := op.row(`WITH direct AS (
-		UPDATE gateway_workbench_role_assignments SET revoked_at=$2,revision=revision+1
+		UPDATE gateway_role_assignments SET revoked_at=$2,revision=revision+1
 		WHERE actor_id=$1 AND revoked_at IS NULL RETURNING id
 	), group_revocations AS (
-		INSERT INTO gateway_workbench_assignment_revocations (assignment_id,actor_id)
-		SELECT a.id,u.id FROM gateway_admin_actors u JOIN gateway_workbench_role_assignments a
-		ON a.issuer=u.issuer AND a.group_id=ANY(u.workbench_groups)
+		INSERT INTO gateway_role_assignment_revocations (assignment_id,actor_id)
+		SELECT a.id,u.id FROM gateway_admin_actors u JOIN gateway_role_assignments a
+		ON a.issuer=u.issuer AND a.group_id=ANY(u.oidc_groups)
 		WHERE u.id=$1 AND a.revoked_at IS NULL ON CONFLICT DO NOTHING RETURNING assignment_id
 	), revised AS (
-		UPDATE gateway_workbench_role_assignments a SET revision=a.revision+1
+		UPDATE gateway_role_assignments a SET revision=a.revision+1
 		FROM group_revocations r WHERE a.id=r.assignment_id RETURNING a.id
 	)
 	SELECT (SELECT count(*) FROM direct)+(SELECT count(*) FROM revised)`, actorID, op.now).Scan(&count)
-	if err != nil || op.gateway.oidc == nil {
-		return count, err
-	}
-	var currentGroups []string
-	err = op.row(`SELECT workbench_groups FROM gateway_admin_actors WHERE id=$1 AND issuer=$2`,
-		actorID, op.gateway.oidc.issuer).Scan(pq.Array(&currentGroups))
-	if errors.Is(err, sql.ErrNoRows) {
-		return count, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	grants, err := op.oidcGrants(actorID, append(currentGroups, groups...))
-	if err != nil {
-		return 0, err
-	}
-	for _, grant := range grants {
-		if _, err := op.exec(`INSERT INTO gateway_admin_grant_revocations (actor_id,role,project_id,workspace_id,permission)
-			VALUES ($1,$2,$3,$4,'') ON CONFLICT DO NOTHING`, actorID, grant.Role, grant.Scope.ProjectID, grant.Scope.WorkspaceID); err != nil {
-			return 0, err
-		}
-		count++
-	}
-	return count, nil
+	return count, err
 }
 
 func (op *operation) markKeyHandovers(actorID string) (int, error) {

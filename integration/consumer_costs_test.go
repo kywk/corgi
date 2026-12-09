@@ -24,7 +24,7 @@ func TestGA14CostLineage(t *testing.T) {
 	cfg.LeaseTTL = time.Minute
 	cfg.Identity = func(r *http.Request) (gateway.Identity, error) {
 		if r.Header.Get("X-Corgi-Fixture") == "embedded" {
-			return gateway.Identity{Role: gateway.RoleProject, ProjectID: projectID, WorkspaceIDs: []string{workspace}, UserID: owner}, nil
+			return gateway.Identity{WorkspaceID: projectID, ProjectID: workspace, UserID: owner}, nil
 		}
 		return gateway.Identity{}, nil
 	}

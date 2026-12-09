@@ -60,21 +60,19 @@ CREATE TABLE gateway_admin_actors (
     id text NOT NULL,
     issuer text NOT NULL,
     subject text NOT NULL,
-    workbench_groups text[] DEFAULT '{}'::text[] NOT NULL,
-    workbench_client_id text DEFAULT ''::text NOT NULL,
-    workbench_groups_issued_at timestamp with time zone,
-    workbench_pending_identity boolean DEFAULT false NOT NULL
+    oidc_groups text[] DEFAULT '{}'::text[] NOT NULL,
+    oidc_client_id text DEFAULT ''::text NOT NULL,
+    oidc_groups_issued_at timestamp with time zone,
+    pending_identity boolean DEFAULT false NOT NULL
 );
 
 CREATE TABLE gateway_admin_grant_revocations (
     actor_id text NOT NULL,
-    role text NOT NULL,
-    project_id text NOT NULL,
-    workspace_id text NOT NULL,
     permission text NOT NULL,
-    CONSTRAINT gateway_admin_grant_revocations_check CHECK (((workspace_id = ''::text) OR (project_id <> ''::text))),
-    CONSTRAINT gateway_admin_grant_revocations_permission_check CHECK ((permission = ANY (ARRAY[''::text, 'audit.export'::text, 'agent.lifecycle.read'::text, 'agent.lifecycle.edit'::text, 'key.leak.report'::text]))),
-    CONSTRAINT gateway_admin_grant_revocations_role_check CHECK ((role = ANY (ARRAY['platform_admin'::text, 'project_admin'::text, 'operator'::text, 'auditor'::text])))
+    workspace_id text DEFAULT ''::text NOT NULL,
+    project_id text DEFAULT ''::text NOT NULL,
+    CONSTRAINT gateway_admin_grant_revocations_permission_check CHECK ((permission <> ''::text)),
+    CONSTRAINT gateway_admin_grant_revocations_scope_check CHECK (((project_id = ''::text) OR (workspace_id <> ''::text)))
 );
 
 CREATE TABLE gateway_bootstrap_credentials (
@@ -109,12 +107,12 @@ CREATE TABLE gateway_sessions (
     CONSTRAINT gateway_session_identity CHECK ((((source = 'bootstrap'::text) AND (actor_id = ''::text) AND (bootstrap_hash IS NOT NULL)) OR ((source = 'emergency'::text) AND (actor_id <> ''::text) AND (bootstrap_hash IS NOT NULL)) OR ((source = 'oidc'::text) AND (actor_id <> ''::text) AND (oidc_client_id <> ''::text) AND (bootstrap_hash IS NULL))))
 );
 
-CREATE TABLE gateway_workbench_assignment_revocations (
+CREATE TABLE gateway_role_assignment_revocations (
     assignment_id text NOT NULL,
     actor_id text NOT NULL
 );
 
-CREATE TABLE gateway_workbench_role_assignments (
+CREATE TABLE gateway_role_assignments (
     id text NOT NULL,
     role text NOT NULL,
     actor_id text,
@@ -125,13 +123,13 @@ CREATE TABLE gateway_workbench_role_assignments (
     revision bigint DEFAULT 1 NOT NULL,
     revoked_at timestamp with time zone,
     key_leak_report boolean DEFAULT false NOT NULL,
-    CONSTRAINT gateway_workbench_role_assignments_check CHECK ((((actor_id IS NOT NULL) AND (issuer IS NULL) AND (group_id IS NULL)) OR ((actor_id IS NULL) AND (issuer IS NOT NULL) AND (group_id IS NOT NULL)))),
-    CONSTRAINT gateway_workbench_role_assignments_check1 CHECK (((role <> 'superadmin'::text) OR (workspace_id = ''::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check2 CHECK (((role <> ALL (ARRAY['workspace admin'::text, 'workspace manager'::text])) OR (workspace_id <> ''::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check3 CHECK (((NOT audit_export) OR (role = 'audit'::text))),
-    CONSTRAINT gateway_workbench_role_assignments_check4 CHECK (((NOT key_leak_report) OR (role = 'audit'::text))),
-    CONSTRAINT gateway_workbench_role_assignments_revision_check CHECK ((revision > 0)),
-    CONSTRAINT gateway_workbench_role_assignments_role_check CHECK ((role = ANY (ARRAY['superadmin'::text, 'ai manager'::text, 'workspace admin'::text, 'workspace manager'::text, 'business manager'::text, 'audit'::text])))
+    CONSTRAINT gateway_role_assignments_check CHECK ((((actor_id IS NOT NULL) AND (issuer IS NULL) AND (group_id IS NULL)) OR ((actor_id IS NULL) AND (issuer IS NOT NULL) AND (group_id IS NOT NULL)))),
+    CONSTRAINT gateway_role_assignments_check1 CHECK (((role <> 'superadmin'::text) OR (workspace_id = ''::text))),
+    CONSTRAINT gateway_role_assignments_check2 CHECK (((role <> ALL (ARRAY['workspace admin'::text, 'workspace manager'::text])) OR (workspace_id <> ''::text))),
+    CONSTRAINT gateway_role_assignments_check3 CHECK (((NOT audit_export) OR (role = 'audit'::text))),
+    CONSTRAINT gateway_role_assignments_check4 CHECK (((NOT key_leak_report) OR (role = 'audit'::text))),
+    CONSTRAINT gateway_role_assignments_revision_check CHECK ((revision > 0)),
+    CONSTRAINT gateway_role_assignments_role_check CHECK ((role = ANY (ARRAY['superadmin'::text, 'ai manager'::text, 'workspace admin'::text, 'workspace manager'::text, 'business manager'::text, 'audit'::text])))
 );
 
 ALTER TABLE ONLY gateway_admin_actors
@@ -141,7 +139,7 @@ ALTER TABLE ONLY gateway_admin_actors
     ADD CONSTRAINT gateway_admin_actors_pkey PRIMARY KEY (id);
 
 ALTER TABLE ONLY gateway_admin_grant_revocations
-    ADD CONSTRAINT gateway_admin_grant_revocations_pkey PRIMARY KEY (actor_id, role, project_id, workspace_id, permission);
+    ADD CONSTRAINT gateway_admin_grant_revocations_pkey PRIMARY KEY (actor_id, permission, workspace_id, project_id);
 
 ALTER TABLE ONLY gateway_bootstrap_credentials
     ADD CONSTRAINT gateway_bootstrap_credentials_pkey PRIMARY KEY (id);
@@ -155,19 +153,19 @@ ALTER TABLE ONLY gateway_oidc_transactions
 ALTER TABLE ONLY gateway_sessions
     ADD CONSTRAINT gateway_sessions_pkey PRIMARY KEY (token_hash);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_pkey PRIMARY KEY (assignment_id, actor_id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_pkey PRIMARY KEY (assignment_id, actor_id);
 
-ALTER TABLE ONLY gateway_workbench_role_assignments
-    ADD CONSTRAINT gateway_workbench_role_assignments_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY gateway_role_assignments
+    ADD CONSTRAINT gateway_role_assignments_pkey PRIMARY KEY (id);
 
 CREATE INDEX gateway_oidc_transactions_expiry ON gateway_oidc_transactions USING btree (expires_at);
 
 CREATE INDEX gateway_sessions_actor ON gateway_sessions USING btree (actor_id) WHERE (actor_id <> ''::text);
 
-CREATE INDEX gateway_workbench_assignments_actor ON gateway_workbench_role_assignments USING btree (actor_id) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_role_assignments_actor ON gateway_role_assignments USING btree (actor_id) WHERE (revoked_at IS NULL);
 
-CREATE INDEX gateway_workbench_assignments_group ON gateway_workbench_role_assignments USING btree (issuer, group_id) WHERE (revoked_at IS NULL);
+CREATE INDEX gateway_role_assignments_group ON gateway_role_assignments USING btree (issuer, group_id) WHERE (revoked_at IS NULL);
 
 
 -- section: keys
@@ -2254,7 +2252,6 @@ CREATE TABLE gateway_nodes (
     mode text NOT NULL,
     pool_id text NOT NULL,
     capacity integer NOT NULL,
-    project_ids text[] NOT NULL,
     enabled boolean DEFAULT true NOT NULL,
     token_hash bytea NOT NULL,
     capabilities text[] DEFAULT '{}'::text[] NOT NULL,
@@ -2262,8 +2259,7 @@ CREATE TABLE gateway_nodes (
     draining boolean DEFAULT false NOT NULL,
     heartbeat_at timestamp with time zone,
     model_route text NOT NULL,
-    workspace_ids text[] DEFAULT '{}'::text[] NOT NULL,
-    ready_models jsonb DEFAULT '{}'::jsonb NOT NULL,
+    ready_models jsonb DEFAULT '[]'::jsonb NOT NULL,
     model_accounting boolean DEFAULT false NOT NULL,
     agent_resource_capabilities jsonb,
     worker_pools jsonb,
@@ -2271,8 +2267,16 @@ CREATE TABLE gateway_nodes (
     CONSTRAINT gateway_nodes_capacity_check CHECK ((capacity > 0)),
     CONSTRAINT gateway_nodes_kind_check CHECK ((kind = ANY (ARRAY['manager'::text, 'worker'::text]))),
     CONSTRAINT gateway_nodes_mode_check CHECK ((mode = ANY (ARRAY['managed'::text, 'self_managed'::text]))),
-    CONSTRAINT gateway_nodes_model_route_check CHECK ((((mode = 'managed'::text) AND (model_route = ANY (ARRAY['gateway'::text, 'node_direct'::text])) AND (cardinality(workspace_ids) = 0)) OR ((mode = 'self_managed'::text) AND (model_route = 'none'::text) AND (cardinality(workspace_ids) = 0)) OR ((mode = 'self_managed'::text) AND (model_route = 'external'::text) AND (((kind = 'worker'::text) AND (capacity = 1)) OR ((kind = 'manager'::text) AND ((capacity >= 1) AND (capacity <= 64)))) AND (cardinality(project_ids) = 1) AND (cardinality(workspace_ids) > 0)))),
+    CONSTRAINT gateway_nodes_model_route_check CHECK ((((mode = 'managed'::text) AND (model_route = ANY (ARRAY['gateway'::text, 'node_direct'::text]))) OR ((mode = 'self_managed'::text) AND (model_route = 'none'::text)) OR ((mode = 'self_managed'::text) AND (model_route = 'external'::text) AND (((kind = 'worker'::text) AND (capacity = 1)) OR ((kind = 'manager'::text) AND ((capacity >= 1) AND (capacity <= 64))))))),
+    CONSTRAINT gateway_nodes_ready_models_check CHECK ((jsonb_typeof(ready_models) = 'array'::text)),
     CONSTRAINT gateway_nodes_worker_pools_check CHECK (((worker_pools IS NULL) OR (jsonb_typeof(worker_pools) = 'array'::text)))
+);
+
+CREATE TABLE gateway_node_projects (
+    node_id text NOT NULL,
+    workspace_id text NOT NULL,
+    project_id text NOT NULL,
+    CONSTRAINT gateway_node_projects_pkey PRIMARY KEY (node_id, workspace_id, project_id)
 );
 
 CREATE TABLE gateway_resource_pools (
@@ -2299,6 +2303,14 @@ ALTER TABLE ONLY gateway_nodes
 ALTER TABLE ONLY gateway_resource_pools
     ADD CONSTRAINT gateway_resource_pools_pkey PRIMARY KEY (pool_id);
 
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_node_id_fkey FOREIGN KEY (node_id) REFERENCES gateway_nodes(id) ON DELETE CASCADE;
+
+ALTER TABLE ONLY gateway_node_projects
+    ADD CONSTRAINT gateway_node_projects_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id) ON DELETE CASCADE;
+
+CREATE INDEX gateway_node_projects_project ON gateway_node_projects USING btree (workspace_id, project_id);
+
 CREATE INDEX gateway_node_credentials_node ON gateway_node_credentials USING btree (node_id, issued_at, id);
 
 CREATE UNIQUE INDEX gateway_node_sessions_session_id_idx ON gateway_node_sessions USING btree (session_id);
@@ -2309,7 +2321,7 @@ CREATE FUNCTION gateway_import_node_credential() RETURNS trigger
     AS $$
 BEGIN
     INSERT INTO gateway_node_credentials (id, node_id, token_hash)
-        VALUES ('node-v1-' || nextval('gateway_node_credential_ids'), NEW.id, NEW.token_hash);
+        VALUES ('node-' || nextval('gateway_node_credential_ids'), NEW.id, NEW.token_hash);
     RETURN NEW;
 END;
 $$;
@@ -2842,14 +2854,14 @@ ALTER TABLE ONLY gateway_projects
 ALTER TABLE ONLY gateway_admin_grant_revocations
     ADD CONSTRAINT gateway_admin_grant_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
-ALTER TABLE ONLY gateway_workbench_assignment_revocations
-    ADD CONSTRAINT gateway_workbench_assignment_revocations_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES gateway_workbench_role_assignments(id);
+ALTER TABLE ONLY gateway_role_assignment_revocations
+    ADD CONSTRAINT gateway_role_assignment_revocations_assignment_id_fkey FOREIGN KEY (assignment_id) REFERENCES gateway_role_assignments(id);
 
-ALTER TABLE ONLY gateway_workbench_role_assignments
-    ADD CONSTRAINT gateway_workbench_role_assignments_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
+ALTER TABLE ONLY gateway_role_assignments
+    ADD CONSTRAINT gateway_role_assignments_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES gateway_admin_actors(id);
 
 
 -- section: keys/links

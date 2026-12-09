@@ -108,7 +108,7 @@ func TestPostgresAdminTaskPagination(t *testing.T) {
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2025, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	for _, task := range []Task{
@@ -174,7 +174,7 @@ func TestPostgresPW09TaskListExecutionSummary(t *testing.T) {
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	admin := f.key("alpha", RoleProjectAdmin).Token
+	admin := f.workspaceAdmin("alpha")
 	f.node("statistics-node", "managed", "alpha", "beta")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)

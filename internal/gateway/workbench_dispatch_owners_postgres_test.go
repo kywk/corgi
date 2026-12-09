@@ -13,9 +13,9 @@ import (
 func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	base := newPostgresFixture(t)
 	base.config.LeaseTTL = 2 * time.Minute
-	admin := releaseTestAdmin(map[string][]Grant{
-		policyTestAuthor:   {{Role: RolePlatformAdmin}},
-		policyTestReviewer: {{Role: RolePlatformAdmin}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		policyTestAuthor:   {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
 	})
 	// Independent Gateways use the owners installed by Open and share the schema.
 	f, other := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
@@ -85,7 +85,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 		return pw07Publish(t, f, d, path, policyTestAuthor, policyTestReviewer).Revision
 	}
 	firstRevision := publish(0)
-	key := f.key(legacy.ProjectID, RoleProject, legacy.WorkspaceID).Token
+	key := f.key(legacy.ProjectID, legacy.WorkspaceID).Token
 	checkTargets := func(revision int64, ids ...string) {
 		t.Helper()
 		out := unpack[struct {
@@ -273,7 +273,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	legacyDirect.IdempotencyKey = "legacy-after-emergency"
 	checkFault(t, f.want(409, "POST", "/tasks", key, "alice", legacyDirect), "resource_policy_emergency_disabled")
 	checkTargets(currentRevision, groupID)
-	beat := unpack[nodeHeartbeat](t, other.want(200, "POST", nodePath+"/heartbeat", worker, "", nil))
+	beat := unpack[nodeHeartbeat](t, other.beatWant(200, nodePath, worker, nil))
 	if len(beat.Assignments) != 1 || beat.Assignments[0].AttemptID != selected.AttemptID || !beat.Assignments[0].CancelRequested ||
 		beat.Assignments[0].ReasonCode != "resource_policy_emergency_disabled" {
 		t.Fatalf("backup must respect the task's earlier fence: %+v", beat.Assignments)

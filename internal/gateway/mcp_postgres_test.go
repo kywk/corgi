@@ -22,9 +22,9 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	policy.ModelRequestBudget = 40
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	qaKey := f.key("alpha", RoleProject, "qa").Token
-	opsKey := f.key("alpha", RoleProject, "ops").Token
-	betaKey := f.key("beta", RoleProject, "qa").Token
+	qaKey := f.key("alpha", "qa").Token
+	opsKey := f.key("alpha", "ops").Token
+	betaKey := f.key("beta", "qa").Token
 
 	const (
 		args       = `{"note_id":"welcome","revision":9007199254740993,"route":{"count":4.2e1,"label":" 城市 ","ready":false,"unset":null}}`
@@ -260,7 +260,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			worker, err := runtime.NewMCPChatWorker(node, nil, nil, func(_ context.Context, _ runtime.Assignment, text string) (string, error) {
 				stored = text
 				return "ref:mcp", nil
-			}, map[string]runtime.MCPConfig{"alpha": {
+			}, map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: "alpha", ProjectID: "qa"}: {
 				Endpoint: mcp.URL + path, ProjectKey: tc.key, Token: mcpToken,
 				Tools: map[string]runtime.MCPToolBinding{
 					"records.read": {Name: "records.lookup", FunctionName: "lookup_record"},

@@ -25,7 +25,6 @@ func RunRudySandboxWorker(ctx context.Context, client *NodeClient) error {
 		return errors.New("sandbox Worker requires a Gateway client")
 	}
 	caps := textResourceCapabilities()
-	caps.ManifestVersions = append(caps.ManifestVersions, agentresources.PolicyVersion)
 	caps.RuntimeCapabilities = []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly, "egress_isolation"}
 	config := ManagerConfig{Kind: "worker", ModelRoute: ModelRouteGateway, Capabilities: []string{rudysandbox.Capability, rudysandbox.TicketCapability}}
 	registered, err := client.register(ctx, config, nodeReadiness{AgentResourceCapabilities: caps})
@@ -53,10 +52,7 @@ func pulseRudySandboxWorker(ctx context.Context, c *NodeClient, caps *agentresou
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			_, err := c.heartbeat(ctx, false, nodeReadiness{AgentResourceCapabilities: caps}, nil)
-			if hasCode(err, "invalid_state") {
-				_, err = c.register(ctx, config, nodeReadiness{AgentResourceCapabilities: caps})
-			}
+			_, err := c.register(ctx, config, nodeReadiness{AgentResourceCapabilities: caps})
 			if nodeRejected(err) {
 				return err
 			}

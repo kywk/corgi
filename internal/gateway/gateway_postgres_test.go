@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,11 +37,11 @@ func newPostgresFixture(t *testing.T) fixture {
 	t.Helper()
 	dsn := testdb.New(t)
 	return fixture{t: t, config: Config{
-		DatabaseURL: dsn, AdminToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
+		DatabaseURL: dsn, BootstrapToken: testAdmin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
 		Identity: func(r *http.Request) (Identity, error) {
 			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {
-				return Identity{Role: RoleProject, ProjectID: "alpha", WorkspaceIDs: []string{"qa"}, UserID: "alice"}, nil
+				return Identity{WorkspaceID: "alpha", ProjectID: "qa", UserID: "alice"}, nil
 			}
 			return Identity{}, nil
 		},
@@ -51,7 +52,7 @@ func (f fixture) start() string {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	app, err := Open(ctx, f.config)
+	app, err := OpenWithAdmin(ctx, f.config, AdminConfig{Identity: testAdminIdentity})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -85,7 +86,10 @@ func (f fixture) exchangeAt(method, path, token, user string, body any, configur
 	if err != nil {
 		return wireResponse{}, err
 	}
-	if token != "" {
+	if strings.HasPrefix(token, testAdminPrefix) {
+		// A host-asserted administrator: the fixture's AdminIdentityProvider reads this header.
+		request.Header.Set("X-Test-Admin", token)
+	} else if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	} else {
 		request.Header.Set("X-Test-Host-Session", "verified-project-session")
@@ -180,16 +184,49 @@ type issuedKey struct {
 	Token string     `json:"token"`
 }
 
-func (f fixture) key(project string, role Role, workspaces ...string) issuedKey {
-	f.t.Helper()
-	return unpack[issuedKey](f.t, f.want(201, "POST", "/admin/projects/"+project+"/keys", testAdmin, "",
-		map[string]any{"name": "fixture", "role": role, "workspace_ids": workspaces}))
+const testAdminPrefix = "test-admin|"
+
+// testAdminIdentity maps the X-Test-Admin header "test-admin|<role>|<workspace>"
+// to one named human with a single role assignment, like a host-provided identity.
+func testAdminIdentity(r *http.Request) (AdminIdentity, error) {
+	parts := strings.Split(r.Header.Get("X-Test-Admin"), "|")
+	if len(parts) != 3 {
+		return AdminIdentity{}, nil
+	}
+	id := "test-" + strings.ReplaceAll(parts[1], " ", "-") + "-" + parts[2]
+	return AdminIdentity{
+		Actor:       Actor{Kind: "human", ID: id},
+		Assignments: []RoleAssignment{{ID: id, Role: parts[1], Scope: Scope{WorkspaceID: parts[2]}}},
+	}, nil
 }
 
-func (f fixture) node(id, mode string, projects ...string) string {
+// workspaceAdmin returns a token for a host-asserted workspace admin of the Workspace.
+func (f fixture) workspaceAdmin(workspace string) string {
+	return testAdminPrefix + workbenchWorkspaceAdmin + "|" + workspace
+}
+
+func (f fixture) key(project string, workspaces ...string) issuedKey {
 	f.t.Helper()
+	return unpack[issuedKey](f.t, f.want(201, "POST", "/admin/projects/"+project+"/keys", testAdmin, "",
+		map[string]any{"name": "fixture", "workspace_ids": workspaces}))
+}
+
+// node issues a worker node authorized for every Project of the named Workspaces.
+func (f fixture) node(id, mode string, workspaces ...string) string {
+	f.t.Helper()
+	var projects []NodeProject
+	for _, workspace := range workspaces {
+		listed := unpack[struct {
+			Projects []struct {
+				ID string `json:"id"`
+			} `json:"projects"`
+		}](f.t, f.want(200, "GET", "/admin/workspaces/"+workspace+"/projects", testAdmin, "", nil))
+		for _, p := range listed.Projects {
+			projects = append(projects, NodeProject{WorkspaceID: workspace, ProjectID: p.ID})
+		}
+	}
 	wire := f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "project_ids": projects,
+		"id": id, "name": id, "kind": "worker", "mode": mode, "pool_id": "shared", "capacity": 1, "projects": projects,
 	})
 	token := unpack[map[string]json.RawMessage](f.t, wire)["token"]
 	var value string
@@ -323,10 +360,10 @@ func TestPostgresProjectBoundary(t *testing.T) {
 	f.project("beta", bPolicy, bPolicy)
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent("alpha", "qa", testAgent)
-	aKey := f.key("alpha", RoleProject, "qa")
-	aOps := f.key("alpha", RoleProject, "ops").Token
-	bKey := f.key("beta", RoleProject, "qa").Token
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
+	aKey := f.key("alpha", "qa")
+	aOps := f.key("alpha", "ops").Token
+	bKey := f.key("beta", "qa").Token
+	projectAdmin := f.workspaceAdmin("alpha")
 	checkFault(t, f.want(403, "GET", "/admin/projects", aKey.Token, "alice", nil), "forbidden")
 	checkFault(t, f.want(404, "GET", "/admin/projects/beta", projectAdmin, "", nil), "not_found")
 	over := aPolicy
@@ -441,7 +478,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", "metered")
 	f.assignAgent("beta", "qa", testAgent)
-	alpha, beta := f.key("alpha", RoleProject, "qa").Token, f.key("beta", RoleProject, "qa").Token
+	alpha, beta := f.key("alpha", "qa").Token, f.key("beta", "qa").Token
 	node := f.node("node", "managed", "alpha", "beta")
 	self := f.node("external", "self_managed", "alpha")
 	modeled := taskInput("model-task")
@@ -634,7 +671,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 		f.project(p.project, policy, policy)
 		f.addAgent(p.capability, p.capability, routeNone, 0)
 		f.assignAgent(p.project, "qa", p.capability)
-		p.projectKey = f.key(p.project, RoleProject, "qa").Token
+		p.projectKey = f.key(p.project, "qa").Token
 		p.nodeKey = f.node(p.node, "self_managed", p.project)
 		f.want(200, "POST", "/nodes/"+p.node+"/register", p.nodeKey, "", map[string][]string{
 			"capabilities": {p.capability},
@@ -645,7 +682,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 	}
 	alpha, beta := parties[0], parties[1]
 	poolPath := "/admin/resource-pools/shared"
-	projectAdmin := f.key("alpha", RoleProjectAdmin).Token
+	projectAdmin := f.workspaceAdmin("alpha")
 	checkFault(t, f.want(403, "PUT", poolPath, projectAdmin, "", map[string]int{"capacity": 1}), "forbidden")
 
 	reserve := func(p participant, key string, status int) wireResponse {
@@ -752,7 +789,7 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", "over-budget")
 	f.assignAgent("alpha", "qa", testAgent)
-	key := f.key("alpha", RoleProject, "qa").Token
+	key := f.key("alpha", "qa").Token
 	for i := range claimCandidatePageSize {
 		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
 		blocked.AgentID = "over-budget"
@@ -781,8 +818,8 @@ func TestPostgresClaimByTask(t *testing.T) {
 	f.assignAgent("alpha", "ops", testAgent)
 	f.assignAgent("beta", "qa", testAgent)
 	f.assignAgent("alpha", "qa", "other-agent")
-	alphaKey := f.key("alpha", RoleProject, "qa", "ops").Token
-	betaKey := f.key("beta", RoleProject, "qa").Token
+	alphaKey := f.key("alpha", "qa", "ops").Token
+	betaKey := f.key("beta", "qa").Token
 	alphaNode := f.node("alpha-node", "self_managed", "alpha")
 	f.node("beta-node", "self_managed", "beta")
 

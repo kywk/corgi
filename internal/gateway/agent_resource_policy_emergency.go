@@ -164,7 +164,7 @@ func getAgentResourcePolicyDisable(op *operation, resource storedAgentResource) 
 	if err != nil {
 		return reply{}, err
 	}
-	cursorKey := []string{resource.ResourceID, id, op.actor.Actor.ID, string(op.actor.Role)}
+	cursorKey := []string{resource.ResourceID, id, op.actor.Actor.ID, string(op.actor.Actor.Role)}
 	offset, err := agentResourcePolicyPageOffset(query.Get("cursor"), cursorKey)
 	if err != nil {
 		return reply{}, err

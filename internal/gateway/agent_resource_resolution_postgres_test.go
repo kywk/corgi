@@ -25,8 +25,8 @@ func TestAgentResourceResolutionPostgres(t *testing.T) {
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	admin := f.key("alpha", RoleProjectAdmin).Token
-	consumer := f.key("alpha", RoleProject, "qa").Token
+	admin := f.workspaceAdmin("alpha")
+	consumer := f.key("alpha", "qa").Token
 	const agentID = "resource-resolution"
 	const company = "/admin/company-agents/" + agentID
 	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + agentID

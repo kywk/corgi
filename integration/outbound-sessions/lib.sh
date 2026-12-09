@@ -54,6 +54,13 @@ os_db_prepare() {
     exit 0
   fi
   OS_SCHEMA_READY=1
+  # 隔離 schema 以 Flyway 建表；search_path 由 defaultSchema 指定。
+  local rest=${OS_DB_BASE#postgres://} creds hostdb
+  creds=${rest%%@*}; hostdb=${rest#*@}; hostdb=${hostdb%%\?*}
+  if ! FLYWAY_URL="jdbc:postgresql://$hostdb" FLYWAY_USER="${creds%%:*}" FLYWAY_PASSWORD="${creds#*:}" \
+      FLYWAY_DEFAULT_SCHEMA="$OS_SCHEMA" FLYWAY_SCHEMAS="$OS_SCHEMA" "$OS_ROOT/scripts/flyway.sh" migrate >"$OS_TMP/flyway.log" 2>&1; then
+    os_log "Flyway migrate 失敗，見 $OS_TMP/flyway.log"; exit 1
+  fi
 }
 
 # os_start_gateway <編號> [額外環境變數…]：啟動第 N 個 Gateway，位址存入 OS_GW_URL_<N>。
@@ -61,7 +68,7 @@ os_start_gateway() {
   local n=$1; shift
   local port=$((OS_BASE_PORT + n)) mport=$((OS_BASE_PORT + 100 + n))
   [[ $port -ne 18081 && $mport -ne 18081 ]] || { os_log '拒絕使用 18081'; exit 2; }
-  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_ADMIN_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
+  env GATEWAY_DATABASE_URL="$(os_db_url)" GATEWAY_BOOTSTRAP_TOKEN="$OS_ADMIN_TOKEN" GATEWAY_ENCRYPTION_KEY="$OS_ENC_KEY" \
     GATEWAY_ADDR="127.0.0.1:$port" GATEWAY_METRICS_ADDR="127.0.0.1:$mport" GATEWAY_METRICS_TOKEN="$OS_METRICS_TOKEN" "$@" \
     "$OS_GATEWAY_BIN" >>"$OS_TMP/gateway-$n.log" 2>&1 &
   OS_PIDS[$n]=$!

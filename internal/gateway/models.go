@@ -232,7 +232,7 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 	var dispatch *modelDispatch
 	var actor principal
 	var hold bool
-	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 		if err := decode(r, &call, false); err != nil {
 			return reply{}, err
 		}
@@ -352,7 +352,7 @@ func (g *Gateway) holdPendingModel(r *http.Request, call modelCall) (reply, erro
 // replayModel answers a retry from the stored receipt.
 func (g *Gateway) replayModel(r *http.Request, call modelCall) (reply, error) {
 	var dispatch *modelDispatch
-	out, err := g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+	out, err := g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 		var out reply
 		var err error
 		out, dispatch, err = op.prepareModel(call)
@@ -382,7 +382,7 @@ func (g *Gateway) dispatchManagedModel(r *http.Request, call modelCall, dispatch
 			return out, nil
 		}
 		next := modelRouteAttempt{RequestID: call.RequestID, Sequence: dispatch.key.Sequence + 1, RouteKey: keys[0]}
-		_, err = g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+		_, err = g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 			a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 			if err != nil {
 				return reply{}, err
@@ -407,7 +407,7 @@ func (g *Gateway) dispatchModelRoute(r *http.Request, call modelCall, dispatch *
 	var token string
 	var dispatchBefore time.Time
 	var coolingDown bool
-	_, startErr := g.execute(r, roleNode, "model.start", func(op *operation) (reply, error) {
+	_, startErr := g.execute(r, gateNode, "model.start", func(op *operation) (reply, error) {
 		a, t, err := op.modelAttempt(call.Version, call.RequestID, routeGateway)
 		if err != nil {
 			return reply{}, err

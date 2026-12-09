@@ -15,7 +15,7 @@ func previewAgentResourcesWithPolicyVisibility(op *operation) (reply, error) {
 		return out, err
 	}
 	grant, err := op.agentResourcePolicyReadGrant()
-	if err == nil && grant.Role == RolePlatformAdmin {
+	if err == nil && grant.Role == workbenchSuperadmin {
 		return out, nil
 	}
 	if err != nil && !errors.Is(err, errForbidden) && !errors.Is(err, errNotFound) {

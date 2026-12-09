@@ -13,7 +13,7 @@
 | Agent 資源 | [Agent 資源 v1](agent-resources-v1.md)、[Agent 資源政策](agent-resource-policy.md)、[runtime manifest v2](agent-resource-runtime-v2.md) |
 | 消費端治理 | [消費端事件 v1](consumer-events-v1.md)，Key、申請單、複核與成本見本文[消費端治理管理路由](#消費端治理管理路由) |
 
-獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至已由 Flyway 建立 schema 的 PostgreSQL，啟動時檢查 Flyway 版本與預期一致，不一致即拒絕啟動並說明目前與預期版本。以 `GATEWAY_ADMIN_TOKEN` 設定 bootstrap 憑證，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, AdminToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。
+獨立服務與自治宿主共用此契約。Go module 為 `github.com/whippet/corgi`，套件為 `gateway`。獨立服務入口為 `go run ./cmd/gateway`，預設監聽 `127.0.0.1:8080`。它以 `GATEWAY_DATABASE_URL` 連線至已由 Flyway 建立 schema 的 PostgreSQL，啟動時檢查 Flyway 版本與預期一致，不一致即拒絕啟動並說明目前與預期版本。以 `GATEWAY_BOOTSTRAP_TOKEN` 設定 bootstrap 憑證，以 `GATEWAY_ENCRYPTION_KEY`（base64 編碼的 32 bytes）保護模型憑證。重啟需保留資料庫與加密金鑰。自治宿主可呼叫 `gateway.Open(ctx, gateway.Config{DatabaseURL: dsn, BootstrapToken: token, EncryptionKey: key})`，掛載 `app.Handler()` 並在關閉時呼叫 `app.Close()`。兩個模式使用相同持久層。
 
 ## 通用格式與身分
 
@@ -226,6 +226,7 @@ IdP 以 discovery 發布授權、token 與 JWKS 端點，並在簽名 ID Token �
 | PUT `/v1/admin/role-assignments/{assignment_id}` | 傳 `role`、`scope`、`reason`，以及 `actor_id`、`subject`、`group_id` 三者之一。`audit` 可額外帶 `permissions:["audit.export"]`、`["key.leak.report"]` 或兩者。新建回 201，等值重送或恢復回 200。 |
 | POST `/v1/admin/role-assignments/{assignment_id}/revoke` | 傳 `reason`，撤銷整筆指派，回 204。 |
 | PUT `/v1/admin/actors/{actor_id}/role-assignments/{assignment_id}/revocation` | 傳 `revoked`、`reason`，只撤銷或恢復該 actor 從指定群組指派取得的權限，回 204。 |
+| PUT `/v1/admin/actors/{actor_id}/grant-revocations` | 以動作為單位撤銷或恢復具名 actor 在某範圍的單一動作；傳 `permission`、`scope`、`revoked`、`reason`，回 204。撤銷後該動作在此範圍回 403，其餘動作不受影響；與角色指派撤銷並存。 |
 | GET `/v1/admin/effective-permissions` | 傳 `action`，可加 `workspace_id`、`project_id`。回 200 `{action,scope,assignment_ids,reason_code}`，`reason_code` 為 `role_assignment`。指定 `project_id` 時必須一併指定 `workspace_id`。缺少動作回 403，目標查無或超出範圍回 404。 |
 
 指派 ID 固定對應來源、角色、範圍與權限。變更其中一項時可建立新的指派 ID，再撤銷原指派。群組來源綁定目前設定的 OIDC issuer。尚未登入的個人可使用該 issuer 的已知 `subject` 預建具名 actor，之後以簽章驗證的 `(iss, sub)` 登入。同名帳號與電子郵件都無法取代此識別。撤權在下次請求生效。將可用 `superadmin` 人數降為零的同時操作回 409 `last_superadmin`。群組路徑以最近一次簽章驗證的成員紀錄為依據。較新的已驗證登入也可使舊會話失去群組權限；已發行的會話只採用該次登入核准的群組。
@@ -293,7 +294,7 @@ Project Key 包含 `id`、`workspace_id`、`project_id`、`name`、`created_at`�
 
 輪替核發同一範圍的新憑證，回應只提供一次 token。各自到期或撤銷前可並行使用。到期或撤銷後，下一次使用該憑證回 401。
 
-部署設定的額外 bootstrap Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和 `GATEWAY_ADMIN_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依已失效憑證建立的 cookie 也會在該憑證失效後被拒絕。
+部署設定的額外 bootstrap Bearer 可放在 `GATEWAY_ADMIN_CONFIG.bootstrap_tokens`，每筆為 `{"token":"…","expires_at":"…"}`。可和 `GATEWAY_BOOTSTRAP_TOKEN` 並行，並透過 BootstrapCredential 清單確認最後使用時間，再撤銷舊 token。此清單只回傳 ID、用途、期限、最後使用及適用時的緊急操作者 ID。依已失效憑證建立的 cookie 也會在該憑證失效後被拒絕。
 
 ### 消費端治理管理路由
 

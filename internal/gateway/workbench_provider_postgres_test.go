@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -143,9 +144,9 @@ func stSubmitTask(t *testing.T, g *Gateway, workspaceID, projectID string, consu
 	op := operation{
 		ctx: ctx, tx: tx, now: now, gateway: g,
 		actor: principal{
-			Identity:     Identity{Role: RoleProject, WorkspaceIDs: []string{workspaceID}, ProjectID: projectID, UserID: "alice"},
-			AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: "alice", Role: RoleProject}},
-			keyID:        consumer.keyID, keyLineageID: consumer.lineageID,
+			Identity:      Identity{WorkspaceID: workspaceID, ProjectID: projectID, UserID: "alice"},
+			AdminIdentity: AdminIdentity{Actor: Actor{Kind: "consumer", ID: "alice"}},
+			keyID:         consumer.keyID, keyLineageID: consumer.lineageID,
 		},
 		event: AuditEvent{At: now, ProjectID: projectID, WorkspaceID: workspaceID, UserID: "alice"},
 	}
@@ -171,11 +172,11 @@ func stSubmitTask(t *testing.T, g *Gateway, workspaceID, projectID string, consu
 	return taskID, nil
 }
 
-func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, projects ...string) string {
+func stNodeWithReady(f fixture, id, modelRoute string, readyModels []string, projects ...NodeProject) string {
 	f.t.Helper()
 	wire := f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": id, "name": id, "kind": "worker", "mode": "managed", "model_route": modelRoute,
-		"pool_id": "shared", "capacity": 1, "project_ids": projects,
+		"pool_id": "shared", "capacity": 1, "projects": projects,
 	})
 	token := unpack[map[string]json.RawMessage](f.t, wire)["token"]
 	var value string
@@ -192,7 +193,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 30*time.Second, 2*time.Minute
 	ctx := context.Background()
-	g, err := Open(ctx, f.config)
+	g, err := OpenWithAdmin(ctx, f.config, AdminConfig{Identity: testAdminIdentity})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,28 +238,9 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 
 	notesKey := stSeedKey(t, db, "ws-notes", "pr-notes", "k-notes")
 	recordsKey := stSeedKey(t, db, "ws-records", "pr-records", "k-records")
-	// Platform role check via AdminIdentity with RoleProjectAdmin.
-	scopedAdmin := f
-	gScoped := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
-		if r.Header.Get("X-Test-Scope-Admin") == "project" {
-			return AdminIdentity{
-				Actor:  Actor{Kind: "human", ID: "pa"},
-				Grants: []Grant{{Role: RoleProjectAdmin, Scope: Scope{ProjectID: "pr-notes", WorkspaceID: "ws-notes"}}},
-			}, nil
-		}
-		return AdminIdentity{}, nil
-	}})
-	srvScoped := httptest.NewServer(gScoped.Handler())
-	t.Cleanup(func() { srvScoped.Close(); gScoped.Close() })
-	scopedAdmin.base = srvScoped.URL
-	forbiddenResp, err := scopedAdmin.exchange("GET", providerAdminPath, "", "", nil, func(r *http.Request) {
-		r.Header.Del("X-Test-Host-Session")
-		r.Header.Set("X-Test-Scope-Admin", "project")
-	})
-	if err != nil || forbiddenResp.code != 403 {
-		t.Fatalf("non-global role listed providers: %d %v %s", forbiddenResp.code, err, forbiddenResp.body)
-	}
-	checkFault(t, forbiddenResp, "forbidden")
+	workspaceAdmin := f.workspaceAdmin("ws-notes")
+	checkFault(t, f.want(403, "GET", providerAdminPath, workspaceAdmin, "", nil), "forbidden")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/ws-records/models", workspaceAdmin, "", nil), "not_found")
 
 	settings := func(id string, version int64, enabled bool, sendCredential bool) map[string]any {
 		endpoint := upstream.URL + "/v1"
@@ -299,7 +281,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 		for modelID, enabled := range provider.Models {
 			m := unpack[workbenchProviderModel](t, f.want(200, "PUT", providerAdminPath+"/"+id+"/models/"+modelID,
 				testAdmin, "", map[string]bool{"enabled": enabled}))
-			if m.Version != 2 || !slicesEqual(m.Routes, []string{routeGateway}) {
+			if m.Version != 1 || !slices.Equal(m.Routes, []string{routeGateway}) {
 				t.Fatalf("unexpected provider model version/routes: %+v", m)
 			}
 		}
@@ -326,7 +308,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 
 	wantBoreal := []workbenchProviderModel{{
-		ProviderModelRef: frozen.Bindings["backup"], Enabled: true, Present: true, Version: 2, Routes: []string{routeGateway},
+		ProviderModelRef: frozen.Bindings["backup"], Enabled: true, Present: true, Version: 1, Routes: []string{routeGateway},
 	}}
 	for mode, reason := range map[int32]string{1: "manager_discovery_failed", 2: "manager_revision_conflict"} {
 		source.managerMode.Store(mode)
@@ -374,14 +356,15 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	eligible("ws-notes", [][2]string{{"boreal", "summary-v1"}})
 	eligible("ws-records", nil)
 	f.want(200, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings("atlas", 2, true, false))
-	if _, err := db.Exec(`UPDATE gateway_workbench_providers SET available_until=now()-interval '1 second' WHERE id='boreal'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_providers SET available_until=now()-interval '1 second' WHERE id='boreal'`); err != nil {
 		t.Fatal(err)
 	}
 	eligible("ws-notes", [][2]string{{"atlas", "summary-v1"}})
 	syncProvider("boreal")
 	eligible("ws-notes", frozen.Eligible["before"]["ws-notes"])
 
-	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"}, "pr-notes", "pr-records")
+	node := stNodeWithReady(f, "provider-worker", routeGateway, []string{"summary-v1"},
+		NodeProject{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, NodeProject{WorkspaceID: "ws-records", ProjectID: "pr-records"})
 	doModelCall := func(status int, work assignment, id string) wireResponse {
 		t.Helper()
 		return f.want(status, "POST", "/nodes/provider-worker/attempts/"+work.AttemptID+"/model", node, "",
@@ -416,7 +399,7 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	r.Header.Set("Authorization", "Bearer "+node)
 	var prepared *modelDispatch
 	var actor principal
-	_, err = g.execute(r, roleNode, "model.request", func(op *operation) (reply, error) {
+	_, err = g.execute(r, gateNode, "model.request", func(op *operation) (reply, error) {
 		actor = op.actor
 		out, dispatch, err := op.prepareModel(call)
 		prepared = dispatch
@@ -498,18 +481,6 @@ func TestPostgresWorkbenchProviderLifecycle(t *testing.T) {
 	}
 }
 
-func slicesEqual(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
-}
-
 // A replacement attempt or settings write cannot be undone by stale network I/O.
 func TestPostgresWorkbenchProviderStaleSync(t *testing.T) {
 	f := postgresFixture(t)
@@ -518,7 +489,7 @@ func TestPostgresWorkbenchProviderStaleSync(t *testing.T) {
 	settings := map[string]any{"kind": providerOpenAI, "name": "Atlas", "endpoint": "https://provider.invalid/v1",
 		"enabled": true, "expected_version": 0, "credential": providerTestCredential}
 	f.want(200, "PUT", providerAdminPath+"/atlas", testAdmin, "", settings)
-	if _, err := db.Exec(`UPDATE gateway_workbench_providers SET sync_sequence=2 WHERE id='atlas'`); err != nil {
+	if _, err := db.Exec(`UPDATE gateway_providers SET sync_sequence=2 WHERE id='atlas'`); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()

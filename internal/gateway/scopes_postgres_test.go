@@ -13,11 +13,11 @@ import (
 // assignments. Going through HTTP also runs the request-wide policy sweep,
 // which belongs to the Key and task tickets.
 
-var superadmin = []workbenchAssignment{{ID: "root", Role: workbenchSuperadmin}}
+var superadmin = []RoleAssignment{{ID: "root", Role: workbenchSuperadmin}}
 
 type scopeCall struct {
 	g           *Gateway
-	assignments []workbenchAssignment
+	assignments []RoleAssignment
 }
 
 func (c scopeCall) do(t *testing.T, handle endpoint, method, target string, body any, values ...string) (reply, error) {
@@ -35,7 +35,7 @@ func (c scopeCall) do(t *testing.T, handle endpoint, method, target string, body
 		r.SetPathValue(values[i], values[i+1])
 	}
 	op := &operation{ctx: ctx, tx: tx, now: now, request: r, gateway: c.g, event: AuditEvent{At: now}}
-	op.actor.workbenchAssignments = c.assignments
+	op.actor.Assignments = c.assignments
 	out, err := handle(op)
 	if err != nil {
 		return out, err
@@ -156,8 +156,8 @@ func TestPostgresScopeBoundaries(t *testing.T) {
 	seedScope(t, g.db, "ws-a", "pr-2")
 	seedScope(t, g.db, "ws-b", "pr-1")
 	seedScope(t, g.db, "ws-b", "pr-only-b")
-	wsAdmin := scopeCall{g, []workbenchAssignment{{ID: "a", Role: workbenchWorkspaceAdmin, Scope: workbenchScope{WorkspaceID: "ws-a"}}}}
-	manager := scopeCall{g, []workbenchAssignment{{ID: "m", Role: workbenchWorkspaceManager, Scope: workbenchScope{WorkspaceID: "ws-a"}}}}
+	wsAdmin := scopeCall{g, []RoleAssignment{{ID: "a", Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "ws-a"}}}}
+	manager := scopeCall{g, []RoleAssignment{{ID: "m", Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "ws-a"}}}}
 	nobody := scopeCall{g, nil}
 
 	// Own Project is readable.
@@ -178,8 +178,8 @@ func TestPostgresScopeBoundaries(t *testing.T) {
 	// Writes and workspace-wide actions need the right role.
 	manager.fails(t, errForbidden, createProject, "POST", "/", map[string]any{"id": "pr-3", "name": "x"}, "workspace_id", "ws-a")
 	manager.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-1")
-	wsAdmin.fails(t, errNotFound, createWorkspace, "POST", "/", map[string]any{"id": "ws-new", "name": "x"})
-	wsAdmin.fails(t, errNotFound, setWorkspaceStatus, "PUT", "/", map[string]any{"status": "archived", "reason": "x"}, "workspace_id", "ws-a")
+	wsAdmin.fails(t, errForbidden, createWorkspace, "POST", "/", map[string]any{"id": "ws-new", "name": "x"})
+	wsAdmin.fails(t, errForbidden, setWorkspaceStatus, "PUT", "/", map[string]any{"status": "archived", "reason": "x"}, "workspace_id", "ws-a")
 	nobody.fails(t, errForbidden, getWorkspace, "GET", "/", nil, "workspace_id", "ws-a")
 	nobody.fails(t, errForbidden, getProject, "GET", "/", nil, "workspace_id", "ws-a", "project_id", "pr-1")
 

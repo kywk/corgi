@@ -89,9 +89,9 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 	f, app, clock, start := lineageFixture(t)
 	frozen := governanceLineageFixture(t)
-	root := f.key("alpha", RoleProject, "qa")
-	other := f.key("alpha", RoleProject, "qa")
-	otherWorkspace := f.key("alpha", RoleProject, "ops")
+	root := f.key("alpha", "qa")
+	other := f.key("alpha", "qa")
+	otherWorkspace := f.key("alpha", "ops")
 	if root.Key.LineageID != root.Key.ID || other.Key.LineageID != other.Key.ID {
 		t.Fatal("newly issued keys must begin their own lineages")
 	}
@@ -229,19 +229,19 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 func TestPostgresConsumerLineageLegacyVisibilityRoute(t *testing.T) {
 	f := newPostgresFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)
-	admin := releaseTestAdmin(map[string][]Grant{
-		"other-platform-manager": {{Role: RolePlatformAdmin, Scope: Scope{ProjectID: "beta"}}},
+	admin := releaseTestAdmin(map[string][]RoleAssignment{
+		"other-platform-manager": {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "beta"}}},
 	})
 	f, app := startConsumerLineageFixture(f, admin, func() time.Time { return now })
 	policy := basicPolicy("qa")
 	f.project("alpha", policy, policy)
 	f.project("beta", policy, policy)
-	projectAdmin := f.key("alpha", RoleProjectAdmin)
-	consumer := f.key("alpha", RoleProject, "qa")
+	projectAdmin := f.workspaceAdmin("alpha")
+	consumer := f.key("alpha", "qa")
 
 	until := now.Add(180 * 24 * time.Hour)
 	body := map[string]any{"until": until}
-	checkFault(t, f.want(403, "PUT", legacyVisibilityPath, projectAdmin.Token, "", body), "forbidden")
+	checkFault(t, f.want(403, "PUT", legacyVisibilityPath, projectAdmin, "", body), "forbidden")
 	checkFault(t, f.want(403, "PUT", legacyVisibilityPath, consumer.Token, "alice", body), "forbidden")
 	checkFault(t, f.releaseWant(404, "PUT", legacyVisibilityPath, "other-platform-manager", body), "not_found")
 	missing := strings.Replace(legacyVisibilityPath, "/alpha/", "/missing/", 1)
@@ -253,7 +253,7 @@ func TestPostgresConsumerLineageLegacyVisibilityRoute(t *testing.T) {
 	}
 
 	project := unpack[Project](t, f.want(200, "PUT", legacyVisibilityPath, testAdmin, "", body))
-	stored := unpack[Project](t, f.want(200, "GET", "/admin/projects/alpha", projectAdmin.Token, "", nil))
+	stored := unpack[Project](t, f.want(200, "GET", "/admin/projects/alpha", projectAdmin, "", nil))
 	if project.ID != "alpha" || project.LegacyVisibilityUntil == nil || !project.LegacyVisibilityUntil.Equal(until) ||
 		stored.LegacyVisibilityUntil == nil || !stored.LegacyVisibilityUntil.Equal(until) {
 		t.Fatal("legacy visibility was not saved to the requested Project")
@@ -280,7 +280,7 @@ func TestPostgresConsumerLineageD7(t *testing.T) {
 	if task := f.task("", id); task.Status != "succeeded" || task.ResultRef != "result/finished" {
 		t.Fatal("credential expiry interrupted an active attempt")
 	}
-	key = f.key("alpha", RoleProject, "qa")
+	key = f.key("alpha", "qa")
 	id = f.submit(key.Token, taskInput("in-flight-at-revoke"))
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
 	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+key.Key.ID, testAdmin, "", nil)

@@ -57,12 +57,12 @@ type rudyGatewayState struct {
 }
 
 func (g *Gateway) rudyGatewayRoutes() {
-	g.route("GET /v1/admin/workbench/rudy/gateway", adminSession, "", getRudyGateway)
-	g.route("PUT /v1/admin/workbench/rudy/gateway", adminSession, "rudy.gateway.draft.save", putRudyGateway)
+	g.route("GET /v1/admin/workbench/rudy/gateway", gateSession, "", getRudyGateway)
+	g.route("PUT /v1/admin/workbench/rudy/gateway", gateSession, "rudy.gateway.draft.save", putRudyGateway)
 	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/discover", routeHandler(g.discoverRudyGateway))
 	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/verifications", routeHandler(g.verifyRudyGateway))
-	g.route("GET /v1/admin/workbench/rudy/gateway/verifications/{work_id}", adminSession, "", getRudyVerification)
-	g.route("POST /v1/admin/workbench/rudy/gateway/activate", adminSession, "rudy.gateway.activate", activateRudyGateway)
+	g.route("GET /v1/admin/workbench/rudy/gateway/verifications/{work_id}", gateSession, "", getRudyVerification)
+	g.route("POST /v1/admin/workbench/rudy/gateway/activate", gateSession, "rudy.gateway.activate", activateRudyGateway)
 }
 
 func (op *operation) authorizeRudyGateway() error {
@@ -235,7 +235,7 @@ func (op *operation) requireUnusedRudyProvider(id string) error {
 
 func (g *Gateway) discoverRudyGateway(r *http.Request) (reply, error) {
 	var job providerSyncJob
-	_, err := g.execute(r, adminSession, "rudy.gateway.discover", func(op *operation) (reply, error) {
+	_, err := g.execute(r, gateSession, "rudy.gateway.discover", func(op *operation) (reply, error) {
 		if err := op.authorizeRudyGateway(); err != nil {
 			return reply{}, err
 		}
@@ -297,7 +297,7 @@ func (g *Gateway) discoverRudyGateway(r *http.Request) (reply, error) {
 	if err := op.commit(); err != nil {
 		return reply{}, err
 	}
-	return g.execute(r, adminSession, "", getRudyGateway)
+	return g.execute(r, gateSession, "", getRudyGateway)
 }
 
 func activateRudyGateway(op *operation) (reply, error) {

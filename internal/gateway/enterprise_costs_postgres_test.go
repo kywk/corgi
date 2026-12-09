@@ -25,7 +25,7 @@ func ea5Fixtures(t *testing.T) (fixture, fixture, *Gateway, *Gateway, *sql.DB) {
 	one.config.LeaseTTL = time.Minute
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	g1, err := Open(ctx, one.config)
+	g1, err := OpenWithAdmin(ctx, one.config, AdminConfig{Identity: testAdminIdentity})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +85,11 @@ func ea5SetupOpenAIModel(t *testing.T, f fixture, providerID, endpoint, credenti
 			// When primary endpoint is intentionally unreachable at setup (e.g. fallback tests),
 			// insert the catalog row directly as discovered.
 			db := adminTaskFixtureDB(t, f)
-			if _, err := db.Exec(`INSERT INTO gateway_workbench_provider_models (provider_id,model_id,enabled,present)
+			if _, err := db.Exec(`INSERT INTO gateway_provider_models (provider_id,model_id,enabled,present)
 				VALUES ($1,$2,true,true) ON CONFLICT (provider_id,model_id) DO NOTHING`, providerID, modelID); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`UPDATE gateway_workbench_providers SET catalog_verified=true,sync_status='succeeded' WHERE id=$1`, providerID); err != nil {
+			if _, err := db.Exec(`UPDATE gateway_providers SET catalog_verified=true,sync_status='succeeded' WHERE id=$1`, providerID); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -106,7 +106,7 @@ func ea5SetupOpenAIModel(t *testing.T, f fixture, providerID, endpoint, credenti
 
 func ea5Price(t *testing.T, f fixture, model workbenchProviderModel, route, routeKey, currency, binding string, version int64, effective time.Time, inputRate, outputRate string, outputLimit int) {
 	t.Helper()
-	f.want(200, "POST", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID+"/prices", testAdmin, "", map[string]any{
+	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID+"/prices", testAdmin, "", map[string]any{
 		"model_version": model.Version, "model_route": route, "route_key": routeKey, "version": version, "effective_at": effective,
 		"currency": currency, "input_micros_per_token": inputRate, "output_micros_per_token": outputRate,
 		"input_token_limit": 10, "output_token_limit": outputLimit, "output_limit_field": "max_completion_tokens", "binding_sha256": binding,
@@ -193,7 +193,7 @@ func TestPostgresEA5GatewayCostLedger(t *testing.T) {
 	ea5Budget(f, "ws-beta", "alpha", "TWD", "month", "hard", "500", "900")
 
 	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-ea5-alpha")
-	node := stNodeWithReady(f, "metered", routeGateway, []string{"assist"}, "alpha")
+	node := stNodeWithReady(f, "metered", routeGateway, []string{"assist"}, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"})
 	taskID, err := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, "agent-ea5", "work", "assist", routeGateway, 8,
 		AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"}, "priced-chat")
 	if err != nil {
@@ -389,7 +389,7 @@ func TestPostgresEA5MultiCurrencyAndStatisticsReconciliation(t *testing.T) {
 	ea5Budget(f, "ws-alpha", "alpha", "USD", "month", "hard", "100", "500")
 
 	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-multi")
-	node := stNodeWithReady(f, "multi-node", routeGateway, []string{"m-twd", "m-usd"}, "alpha")
+	node := stNodeWithReady(f, "multi-node", routeGateway, []string{"m-twd", "m-usd"}, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"})
 
 	// TWD task + model call + fixed TWD fee.
 	if _, err := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, "agent-twd", "work", "m-twd", routeGateway, 2,
@@ -415,12 +415,13 @@ func TestPostgresEA5MultiCurrencyAndStatisticsReconciliation(t *testing.T) {
 	f.finish(200, "multi-node", node, aUSD, "succeeded", "ref:usd")
 
 	// Seed a sibling Project charge to confirm project isolation on ledger & statistics.
-	sibTask, err := stSubmitTask(t, g1, "ws-alpha", "gamma", consumer, "agent-twd", "work", "m-twd", routeGateway, 1,
+	siblingKey := stSeedKey(t, db, "ws-alpha", "gamma", "k-gamma")
+	sibTask, err := stSubmitTask(t, g1, "ws-alpha", "gamma", siblingKey, "agent-twd", "work", "m-twd", routeGateway, 1,
 		AgentPricing{Kind: "fixed", AmountMinor: 999, Currency: "TWD"}, "task-gamma")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sibNode := stNodeWithReady(f, "gamma-node", routeGateway, []string{"m-twd"}, "gamma")
+	sibNode := stNodeWithReady(f, "gamma-node", routeGateway, []string{"m-twd"}, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "gamma"})
 	aSib := f.claim(200, "gamma-node", sibNode, "claim-gamma")
 	f.finish(200, "gamma-node", sibNode, aSib, "cancelled", "")
 	ea3Exec(t, db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at) VALUES ($1,999,'TWD',$2)`, sibTask, now)
@@ -495,7 +496,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 	const node = "direct-metered"
 	token := unpack[issuedKey](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": "node_direct",
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
+		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "ws-alpha", ProjectID: "alpha"}},
 	})).Token
 	setHeaders := func(r *http.Request) {
 		r.Header.Set(modelmeter.AccountingHeader, "1")
@@ -510,7 +511,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 		return wire
 	}
 	report := map[string]any{"kind": "worker", "model_route": "node_direct", "capabilities": []string{"work"},
-		"ready_models": map[string][]string{"alpha": {"assist"}}}
+		"ready_models": []ProjectReadyModels{{NodeProject: NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"}, ModelIDs: []string{"assist"}}}}
 	request(f, 200, "/register", report, setHeaders)
 	ea5Budget(f, "ws-alpha", "alpha", "USD", "day", "hard", "240", "300")
 	ea5Budget(f, "ws-alpha", "alpha", "TWD", "day", "hard", "240", "300")
@@ -594,7 +595,7 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := primaryRouteAttempt("old-period")
-	opts := modelReservationOptions{providerID: "ea5-direct", requestHash: bytes.Repeat([]byte{0xaa}, 32), nodeAccounting: true, bindingDigest: binding}
+	opts := modelReservationOptions{ref: model.ProviderModelRef, requestHash: bytes.Repeat([]byte{0xaa}, 32), nodeAccounting: true, bindingDigest: binding}
 	if _, created, err := op.reserveManagedModel(state, current, key, opts); err != nil || !created {
 		t.Fatalf("reserve before period boundary: %v", err)
 	}
@@ -653,9 +654,9 @@ func TestPostgresEA5DirectCancellationAndPeriod(t *testing.T) {
 	}
 }
 
-func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
-	f, _, g1, g2, db := ea5Fixtures(t)
-	ea5Budget(f, "ws-alpha", "alpha", "TWD", "month", "shadow", "0", "99")
+func TestPostgresEA5ScopedCosts(t *testing.T) {
+	f, _, _, g2, db := ea5Fixtures(t)
+	ea5Budget(f, "ws-alpha", "alpha", "TWD", "month", "shadow", "10", "99")
 	ea5Budget(f, "ws-beta", "beta", "TWD", "month", "shadow", "0", "99")
 
 	// Rejected legacy_model filter and missing workspace_id.
@@ -664,20 +665,22 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 
 	// Seed settled managed_model and task_fee receipts across ws-alpha/alpha, ws-alpha/gamma, and ws-beta/beta.
 	at := time.Now().UTC().Add(-time.Minute)
-	seedHistory := func(ws, p, taskID, nodeID string, fee int64, route string) string {
-		seedAdminTask(t, db, Task{ID: taskID, WorkspaceID: ws, ProjectID: p, CreatedAt: at, Status: "succeeded"}, nodeID, 1)
+	seedHistory := func(ws, p, taskID string, fee int64, route string) string {
+		seedAdminTask(t, db, Task{ID: taskID, WorkspaceID: ws, ProjectID: p, CreatedAt: at, Status: "succeeded"}, "", 0)
 		attemptID := seedStatisticsAttempt(t, db, taskID, 1, at, route)
 		if fee > 0 {
 			ea3Exec(t, db, `INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at) VALUES ($1,$2,'TWD',$3)`, taskID, fee, at)
 		}
 		return attemptID
 	}
-	_ = stNodeWithReady(f, "hist-alpha", routeGateway, []string{"assist"}, "alpha")
-	alphaAttempt := seedHistory("ws-alpha", "alpha", "t-alpha", "hist-alpha", 77, routeGateway)
-	_ = seedHistory("ws-alpha", "gamma", "t-gamma", "hist-alpha", 55, routeGateway)
-	_ = seedHistory("ws-beta", "beta", "t-beta", "hist-alpha", 88, routeGateway)
-	_ = seedHistory("ws-alpha", "alpha", "t-ext", "hist-alpha", 0, routeExternal)
+	_ = stNodeWithReady(f, "statistics-node", routeGateway, nil, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"})
+	alphaAttempt := seedHistory("ws-alpha", "alpha", "t-alpha", 77, routeGateway)
+	_ = seedHistory("ws-alpha", "gamma", "t-gamma", 55, routeGateway)
+	_ = seedHistory("ws-beta", "beta", "t-beta", 88, routeGateway)
+	_ = seedHistory("ws-alpha", "alpha", "t-ext", 0, routeExternal)
 
+	ea3Exec(t, db, `INSERT INTO gateway_providers (id,kind,name,endpoint,enabled) VALUES ('p-alpha','openai_compatible','Alpha','https://example.invalid/v1',true)`)
+	ea3Exec(t, db, `INSERT INTO gateway_provider_models (provider_id,model_id) VALUES ('p-alpha','assist')`)
 	ea3Exec(t, db, `INSERT INTO gateway_model_calls (attempt_id,request_id,request_hash,status) VALUES ($1,'alpha-managed','h','succeeded')`, alphaAttempt)
 	ea3Exec(t, db, `INSERT INTO gateway_model_ledger (attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,
 		provider_id,model_id,model_version,model_route,reserved_at,period_start,period_end,currency,price_snapshot,
@@ -686,43 +689,17 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 		'{"version":1,"input_micros_per_token":"3","output_micros_per_token":"8"}',40,'settled','succeeded','estimated',2,1,14)`,
 		alphaAttempt, at, at.Add(time.Hour))
 
-	// Scoped business manager on ws-alpha must not see ws-beta or access ws-beta/beta or mismatched ws-beta/alpha.
-	runScopedCost := func(assignments []workbenchAssignment, rawQuery string, wantErr *apiError) costPage {
+	scoped := testAdminPrefix + workbenchBusinessManager + "|ws-alpha"
+	loadScoped := func(query string) costPage {
 		t.Helper()
-		ctx := context.Background()
-		tx, now, err := g1.transaction(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback()
-		r := httptest.NewRequest("GET", "/v1/admin/costs?"+rawQuery, nil)
-		op := &operation{
-			ctx: ctx, tx: tx, now: now, request: r, gateway: g1, event: AuditEvent{At: now},
-			actor: principal{
-				AdminIdentity:        AdminIdentity{Actor: Actor{Kind: "human", ID: "scope-costs"}},
-				workbenchAssignments: assignments,
-			},
-		}
-		rep, err := listCosts(op)
-		if wantErr != nil {
-			if err != wantErr {
-				t.Fatalf("costs %q: got err %v, want %v", rawQuery, err, wantErr)
-			}
-			return costPage{}
-		}
-		if err != nil || rep.status != 200 {
-			t.Fatalf("costs %q: status %d err %v", rawQuery, rep.status, err)
-		}
-		return rep.body.(costPage)
+		return unpack[costPage](t, f.want(200, "GET", "/admin/costs?"+query, scoped, "", nil))
 	}
+	checkFault(t, f.want(404, "GET", "/admin/costs?workspace_id=ws-beta&project_id=beta", scoped, "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", "/admin/costs?workspace_id=ws-beta&project_id=alpha", scoped, "", nil), "not_found")
+	checkFault(t, f.want(403, "GET", "/admin/costs?workspace_id=ws-alpha&project_id=alpha",
+		testAdminPrefix+workbenchAudit+"|ws-alpha", "", nil), "forbidden")
+	alphaPage := loadScoped("workspace_id=ws-alpha&project_id=alpha")
 
-	wsAlphaRole := []workbenchAssignment{{ID: "bm-alpha", Role: workbenchBusinessManager, Scope: workbenchScope{WorkspaceID: "ws-alpha"}}}
-	runScopedCost(wsAlphaRole, "workspace_id=ws-beta&project_id=beta", errNotFound)
-	runScopedCost(wsAlphaRole, "workspace_id=ws-beta&project_id=alpha", errNotFound)
-	runScopedCost([]workbenchAssignment{{ID: "reader-only", Role: workbenchAudit, Scope: workbenchScope{WorkspaceID: "ws-alpha"}}},
-		"workspace_id=ws-alpha&project_id=alpha", errForbidden)
-
-	alphaPage := runScopedCost(wsAlphaRole, "workspace_id=ws-alpha&project_id=alpha", nil)
 	if len(alphaPage.Entries) != 3 || len(alphaPage.Budgets) != 1 || alphaPage.Budgets[0].Status != "warning" ||
 		!slices.ContainsFunc(alphaPage.Entries, func(e costEntry) bool {
 			return e.TaskID == "t-alpha" && e.Source == "managed_model" && e.RequestID == "alpha-managed" &&
@@ -738,7 +715,7 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 			t.Fatalf("alpha cost query leaked sibling/foreign task: %+v", e)
 		}
 	}
-	wsAll := runScopedCost(wsAlphaRole, "workspace_id=ws-alpha", nil)
+	wsAll := loadScoped("")
 	if !slices.ContainsFunc(wsAll.Entries, func(e costEntry) bool { return e.TaskID == "t-gamma" }) ||
 		slices.ContainsFunc(wsAll.Entries, func(e costEntry) bool { return e.TaskID == "t-beta" }) {
 		t.Fatalf("workspace-level query leaked foreign workspace or missed sibling project: %+v", wsAll.Entries)
@@ -748,7 +725,7 @@ func TestPostgresEA5ScopedHistoricalCosts(t *testing.T) {
 	ea5Budget(f, "ws-alpha", "alpha", "TWD", "month", "hard", "0", "99")
 	extNode := unpack[issuedKey](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": "external-ea5", "name": "External", "kind": "worker", "mode": "self_managed", "model_route": "external",
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"}, "workspace_ids": []string{"ws-alpha"},
+		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "ws-alpha", ProjectID: "alpha"}},
 	})).Token
 	f.want(200, "POST", "/nodes/external-ea5/register", extNode, "", map[string]any{
 		"kind": "worker", "model_route": "external", "capabilities": []string{"work"},

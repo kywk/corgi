@@ -47,8 +47,22 @@ func hostIdentity(req *http.Request) (gateway.Identity, error) {
 	return identity, nil
 }
 
+type adminKey struct{}
+
+// hostAdminIdentity grants the host's own setup calls a superadmin assignment.
+// Only the host sets the context value; request headers cannot assert it.
+func hostAdminIdentity(req *http.Request) (gateway.AdminIdentity, error) {
+	if admin, _ := req.Context().Value(adminKey{}).(bool); !admin {
+		return gateway.AdminIdentity{}, nil
+	}
+	return gateway.AdminIdentity{
+		Actor:       gateway.Actor{Kind: "human", ID: "embedded-host"},
+		Assignments: []gateway.RoleAssignment{{ID: "embedded-host", Role: "superadmin"}},
+	}, nil
+}
+
 func asAdmin(ctx context.Context) context.Context {
-	return context.WithValue(ctx, identityKey{}, gateway.Identity{Role: gateway.RolePlatformAdmin})
+	return context.WithValue(ctx, adminKey{}, true)
 }
 
 // This transport adapts standard HTTP requests to the embedded Gateway handler
@@ -174,7 +188,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		return err
 	}
 	tools := []runtime.ToolDefinition{notesTool}
-	var projects map[string]runtime.MCPConfig
+	var projects map[runtime.ProjectKey]runtime.MCPConfig
 	if useMCP {
 		config, closeMCP, err := startNotesMCP(h.local.ProjectToken)
 		if err != nil {
@@ -182,7 +196,7 @@ func (h *host) execute(ctx context.Context, idempotencyKey, input string, useMCP
 		}
 		defer closeMCP()
 		tools = nil
-		projects = map[string]runtime.MCPConfig{projectID: config}
+		projects = map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: workspaceID, ProjectID: projectID}: config}
 	}
 	worker, err := runtime.NewMCPChatWorker(node, tools, h.readNote, h.storeResult, projects)
 	if err != nil {
