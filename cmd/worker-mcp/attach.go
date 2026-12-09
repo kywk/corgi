@@ -114,7 +114,7 @@ func (h attachHost) invoke(ctx context.Context, name string, raw json.RawMessage
 		}
 		h.bridge.mu.Lock()
 		defer h.bridge.mu.Unlock()
-		if !h.bridge.ready || h.bridge.stateFailed {
+		if !h.bridge.ready.Load() || h.bridge.stateFailed {
 			return nil, invalidState
 		}
 		return h.bridge.readiness(), ""
