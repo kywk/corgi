@@ -131,11 +131,14 @@ func (op *operation) issueKeyWithMetadata(p Project, key ProjectKey, metadata ke
 }
 
 func updateKeyMetadata(op *operation) (reply, error) {
-	_, key, err := op.manageKey()
+	project, key, err := op.manageKey()
 	if err != nil {
 		return reply{}, err
 	}
-	var body keyMetadataInput
+	var body struct {
+		keyMetadataInput
+		keyTrafficLimitInput
+	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
@@ -153,11 +156,17 @@ func updateKeyMetadata(op *operation) (reply, error) {
 			}
 		}
 	}
+	rps, concurrency, err := body.keyTrafficLimitInput.validate(project.Limits)
+	if err != nil {
+		return reply{}, err
+	}
 	updated, err := op.scanKey(op.row(`UPDATE gateway_keys SET
 		environment=COALESCE($3,environment), owner_actor_id=COALESCE($4,owner_actor_id),
-		owning_team=COALESCE($5,owning_team), description=COALESCE($6,description)
+		owning_team=COALESCE($5,owning_team), description=COALESCE($6,description),
+		rate_limit_rps=COALESCE($7,rate_limit_rps), max_concurrency=COALESCE($8,max_concurrency)
 		WHERE project_id=$1 AND id=$2 AND ($3::text IS NULL OR environment IS NULL)
-		RETURNING `+keyFields, key.ProjectID, key.ID, metadata.Environment, metadata.OwnerActorID, metadata.OwningTeam, metadata.Description))
+		RETURNING `+keyFields, key.ProjectID, key.ID, metadata.Environment, metadata.OwnerActorID, metadata.OwningTeam, metadata.Description,
+		rps, concurrency))
 	if err == errNotFound && metadata.Environment != nil {
 		return reply{}, errState
 	}

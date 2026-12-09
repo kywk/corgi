@@ -249,6 +249,27 @@ go test -race -count=1 ./integration -run '^TestGA15CostAlerts$'
 go test -race -count=1 ./internal/gateway -run '^(TestPostgresKeyCostAlertMigration052|TestPostgresBudgetAlertModeChange)$'
 ```
 
+## 消費端 Key 流量與指標（GA16、GA17）
+
+設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。雙實例案例以總上限每秒 1 次，同時向各 Gateway 發出 24 筆請求。確認各實例按比例補充額度、超限回 429 `rate_limited` 並帶 `Retry-After`，並用指標 fixture 核對標籤及數量。Gateway 套件另驗證遷移 056 重跑、同譜系派工搶佔、並行額滿原因及其他譜系繼續領件。 [宿主重送範例](../examples/consumer-rate-limit/README.md) · [指標 fixture](../contracts/fixtures/consumer-governance/metrics.prom)
+
+```sh
+go test -race -count=1 ./internal/gateway/... ./contracts/...
+go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsTwoInstances$'
+go test -count=1 ./examples/consumer-rate-limit
+```
+
+以正式管理台搭配同一測試資料庫完成平台上限、Key 兩個上限、超界欄位驗證、焦點返回及 390px 版面驗收。瀏覽器沿用上方的 Playwright Chromium 設定。
+
+```sh
+npm --prefix ui run build:ui
+npm --prefix ui run build -w @agent-gateway/admin
+GATEWAY_TEST_RATE_LIMIT_ADMIN_DIR="$PWD/ui/admin/dist" \
+GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python" \
+PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
+  go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsBrowser$'
+```
+
 ## Rudy 正式三旅程
 
 在儲存庫根目錄準備 Go 1.23 以上及其 race detector 所需的 C 工具鏈、Node.js 22.12 以上、Python 3.10 以上和專用 PostgreSQL。將 `GATEWAY_TEST_DATABASE_URL` 設為該資料庫的連線字串，帳號須可建立及刪除自己的測試 schema。測試會啟動真實 Gateway、建立合成資料與本機上游，並用正式管理台建置產物重播各旅程。 [工作台操作指南](../docs/guides/rudy-assistant.md)
