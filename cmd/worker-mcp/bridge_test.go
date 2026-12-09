@@ -237,8 +237,11 @@ func TestDomainMCPConsumesGrantAndUsesBoundName(t *testing.T) {
 func testConfig(t *testing.T, f *fixture, useMCP bool) config {
 	t.Helper()
 	schema := json.RawMessage(`{"type":"object"}`)
-	project := projectConfig{ResultURL: "https://domain.test/result", TokenEnv: "CALLBACK_TOKEN",
-		ToolURLs: map[string]string{wantTool: "https://domain.test/tool"}}
+	project := projectConfig{
+		ProjectKey: runtime.ProjectKey{WorkspaceID: "workspace-test", ProjectID: "project-test"},
+		ResultURL:  "https://domain.test/result", TokenEnv: "CALLBACK_TOKEN",
+		ToolURLs: map[string]string{wantTool: "https://domain.test/tool"},
+	}
 	if useMCP {
 		project.ToolURLs = nil
 		project.MCP = &mcpConfig{Endpoint: "https://domain.test/mcp", ProjectKeyEnv: "PROJECT_KEY", TokenEnv: "MCP_TOKEN",
@@ -248,7 +251,7 @@ func testConfig(t *testing.T, f *fixture, useMCP bool) config {
 		GatewayURL: "https://gateway.test/corgi/", NodeID: "node-test", Kind: "worker", ModelRoute: "external", Capacity: 1,
 		StateDir: filepath.Join(t.TempDir(), "state"), Capabilities: []string{"notes.summarize"},
 		Tools:    []runtime.ToolDefinition{{ID: wantTool, Name: "read_note", Description: "Read", Parameters: schema}},
-		Projects: map[string]projectConfig{"project-test": project},
+		Projects: []projectConfig{project},
 	}
 	if !cfg.prepare(func(key string) string { return key }) {
 		t.Fatal("invalid fixture configuration")
@@ -279,6 +282,7 @@ func newTestSession(t *testing.T, cfg config) *testSession {
 		t.Fatal("state directory allowed two process locks")
 	}
 	b := newBridge(context.Background(), cfg, s, state)
+	b.tuning = sessionTuning{backoffUnit: time.Millisecond, minPollGap: 20 * time.Millisecond}
 	inReader, inWriter := io.Pipe()
 	outReader, outWriter := io.Pipe()
 	lines := make(chan testReply)
@@ -445,6 +449,7 @@ type fixture struct {
 	activeClaimsWhileDraining                                             int
 	grants, consumes, domainCalls, resultCalls, resultWrites, finishCalls int
 	toolStarted                                                           chan struct{}
+	grantExpiry                                                           time.Time
 	stored, finishBody, final                                             string
 	resources                                                             *fixtureResources
 	seatPool                                                              string // the seat named by the last claim
@@ -523,8 +528,22 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		f.cancelReason = "lease_expired"
 	}
 	switch r.URL.Path {
-	case nodePath + "/sessions": // a Gateway without node sessions
-		return response(404, nil), nil
+	case nodePath + "/sessions":
+		return response(200, map[string]any{
+			"session_id": "sess-1", "epoch": 1, "heartbeat_interval_seconds": 1, "lease_ttl_seconds": 10,
+			"poll_wait_max_seconds": 1,
+			"transports": map[string]string{
+				"websocket": "/v1/nodes/node-test/sessions/sess-1/stream",
+				"long_poll": "/v1/nodes/node-test/sessions/sess-1/poll",
+			},
+		}), nil
+	case nodePath + "/sessions/sess-1":
+		if r.Method == http.MethodDelete {
+			return response(204, nil), nil
+		}
+		return nil, fmt.Errorf("unexpected Gateway request %s %s", r.Method, r.URL.Path)
+	case nodePath + "/sessions/sess-1/stream":
+		return backendError(400, invalidRequest), nil
 	case nodePath + "/register":
 		var body struct {
 			Kind      string          `json:"kind"`
@@ -533,40 +552,32 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 			Resources json.RawMessage `json:"agent_resource_capabilities"`
 		}
 		f.decode(r, &body)
-		if body.Kind != "worker" && body.Kind != "manager" || body.Route != "external" || !body.Draining || body.Resources != nil {
+		if body.Kind != "worker" && body.Kind != "manager" || body.Route != "external" || !body.Draining {
 			f.t.Errorf("invalid register request %+v", body)
 		}
 		if f.resources != nil {
 			f.resources.accepted = nil
 		}
-		f.draining = body.Draining
-		return f.beatResponse(), nil
-	case nodePath + "/heartbeat":
-		var body struct {
-			Draining  bool
-			Leases    []runtime.Lease
-			Resources *agentresources.Capabilities `json:"agent_resource_capabilities"`
-		}
-		f.decode(r, &body)
 		if body.Resources != nil {
-			if f.resources == nil {
-				f.t.Error("sent a resource capability to a legacy Gateway")
+			var offer agentresources.Capabilities
+			if f.resources == nil || json.Unmarshal(body.Resources, &offer) != nil || !reflect.DeepEqual(offer.ManifestVersions, []int{2}) {
+				f.t.Error("invalid resource offer")
 				return backendError(400, invalidRequest), nil
 			}
 			f.resources.offers++
-			if len(body.Resources.PackageHosts) != 0 || len(body.Resources.ReadyPackages) != 0 {
-				if f.resources.attachmentBody == "" {
-					f.t.Error("advertised package support from a text-only bridge")
-				}
-				if f.resources.rejectPackages {
-					return backendError(400, invalidRequest), nil
-				}
-			}
-			f.resources.accepted = body.Resources
 			if f.resources.limit != 0 {
-				body.Resources.MaxResolvedTextBytes = min(body.Resources.MaxResolvedTextBytes, f.resources.limit)
+				offer.MaxResolvedTextBytes = min(offer.MaxResolvedTextBytes, f.resources.limit)
 			}
+			f.resources.accepted = &offer
 		}
+		f.draining = body.Draining
+		return response(200, f.beat()), nil
+	case nodePath + "/sessions/sess-1/poll":
+		var body struct {
+			sessionBeat
+			WaitSeconds int64 `json:"wait_seconds"`
+		}
+		f.decode(r, &body)
 		f.draining = body.Draining
 		if len(body.Leases) > 0 && f.assigned && f.cancelReason == "" {
 			if len(body.Leases) != 1 || body.Leases[0] != f.work().Lease {
@@ -576,7 +587,9 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 				f.expiry = time.Now().UTC().Add(f.leaseTTL())
 			}
 		}
-		return f.beatResponse(), nil
+		state := f.beat()
+		state["session"] = map[string]any{"session_id": "sess-1", "epoch": 1, "transport": "long_poll", "wake_reason": "heartbeat"}
+		return response(200, state), nil
 	case nodePath + "/claim":
 		var body struct {
 			RequestID  string `json:"request_id"`
@@ -596,6 +609,9 @@ func (f *fixture) control(r *http.Request) (*http.Response, error) {
 		f.decode(r, &body)
 		if body.Version != 41 || body.ToolID != wantTool || string(body.Arguments) != `{"n":9007199254740993,"note_id":"welcome"}` {
 			f.t.Errorf("incorrect grant request: %+v", body)
+		}
+		if f.grantExpiry.IsZero() {
+			f.grantExpiry = f.expiry
 		}
 		return response(200, f.grant()), nil
 	case nodePath + "/attempts/attempt-test/finish":
@@ -618,16 +634,20 @@ func (f *fixture) work() assignment {
 		ResumeInput: json.RawMessage(`"resume"`), PriorResultRef: "results/prior",
 	}}
 	if f.resources != nil {
-		a.AgentResources = f.resources.manifest
-		a.Harness, a.DomainInstructions, a.Skills = "platform legacy", "project legacy", []string{"notes.format"}
+		a.PolicyResources = f.resources.manifest
+		a.Skills = []string{"notes.format"}
 	}
 	return a
 }
 
 func (f *fixture) grant() runtime.ToolGrant {
 	a := f.work()
+	expiry := f.grantExpiry
+	if expiry.IsZero() {
+		expiry = f.expiry
+	}
 	return runtime.ToolGrant{ID: "grant-test", TaskID: a.TaskID, AttemptID: a.AttemptID, ToolID: wantTool,
-		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, UserID: a.UserID, ExpiresAt: f.expiry}
+		ProjectID: a.ProjectID, WorkspaceID: a.WorkspaceID, UserID: a.UserID, ExpiresAt: expiry}
 }
 
 func (f *fixture) beat() map[string]any {
@@ -651,14 +671,6 @@ func (f *fixture) beat() map[string]any {
 	}
 	return map[string]any{"agent": agent,
 		"assignments": assignments, "heartbeat_interval_seconds": 1, "lease_ttl_seconds": 10}
-}
-
-func (f *fixture) beatResponse() *http.Response {
-	resp := response(200, f.beat())
-	if f.resources != nil {
-		resp.Header.Set(agentresources.ProtocolHeader, "1")
-	}
-	return resp
 }
 
 func (f *fixture) claim(id string) (*http.Response, error) {

@@ -303,7 +303,7 @@ func (b *bridge) saveResult(ctx context.Context, f *finishRecord) fault {
 	}
 	b.storing = true
 	lease := *b.state.Lease
-	project := b.cfg.Projects[lease.ProjectID]
+	project, _ := b.cfg.project(lease.WorkspaceID, lease.ProjectID)
 	output := f.Output
 	work, release := b.guard.bind(ctx)
 	b.mu.Unlock()

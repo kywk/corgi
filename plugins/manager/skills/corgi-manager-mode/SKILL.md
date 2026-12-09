@@ -13,7 +13,7 @@ Manager 模式讓一個節點宣告多個 Worker 群組（模型與數量），�
 
 依序詢問，未回答的欄位保持待定，不自行猜測：
 
-1. 節點：Gateway 網址、節點 ID（管理者已用 `kind: "manager"`、`model_route: "external"` 核發）、節點容量（1–64）、Project、能力、`state_dir`、結果回呼端點。節點 token 只由部署者放進環境變數 `GATEWAY_NODE_TOKEN`，不寫入 JSON、命令列或紀錄。
+1. 收集 Gateway 網址、節點 ID（管理者已用 `kind: "manager"`、`model_route: "external"` 核發）、節點容量（1–64）、能力、`state_dir` 和結果回呼端點。依節點授權，在 `projects` 填入一筆含 `workspace_id` 與 `project_id` 的設定。節點 token 只由部署者放進環境變數 `GATEWAY_NODE_TOKEN`。
 2. 群組（最多 16 個）：每組的 `pool_id`、模型識別碼 `model`、數量 `capacity`、宿主類型。**各群組數量加總不得超過節點容量。** 公司 Agent 若設定 `external_models`，只會派給宣告相符模型的群組；群組未宣告 `model` 代表不限模型。
 3. 宿主指令：每組一個 argv 陣列（不經 shell），例如 `claude -p --model sonnet …`、`codex exec …`。任務內容不會改變指令。另設 `working_dir`（每個名額實際使用 `working_dir/<pool_id>-<slot>`，彼此獨立）、`env_allowlist`（只傳入列出的變數，不得含節點或回呼憑證）、`max_runtime_seconds`、`stop_grace_seconds`。
 4. 回述整份設定，取得使用者明確同意後才寫檔：從 `manager-mode.serve.example.json` 複製後填入。
