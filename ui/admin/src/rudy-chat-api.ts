@@ -1,8 +1,7 @@
 import { json } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import type { RudyGatewayState } from './rudy-gateway-api';
 import type { Diagnosis } from './rudy-model-diagnosis';
-import type { WorkbenchScope } from './workbench-auth';
 import type { ProviderModelRef } from './workbench-api';
 
 export interface RudyChatContext extends Partial<ProviderModelRef> {
@@ -17,7 +16,7 @@ export interface RudyChatContext extends Partial<ProviderModelRef> {
 }
 
 export interface RudyChatRequest {
-  scope: WorkbenchScope;
+  scope: AdminScope;
   context: RudyChatContext;
   question: string;
   conversation_id?: string;
@@ -56,7 +55,7 @@ interface TokenUsage {
 
 export interface RudyChatTurn {
   work_id: string;
-  scope: WorkbenchScope;
+  scope: AdminScope;
   conversation_id?: string;
   settings_version: number;
   status: 'running' | 'answered' | 'guidance';
@@ -94,7 +93,7 @@ export interface RudyChatTurn {
 }
 
 export interface RudyChatState {
-  scope: WorkbenchScope;
+  scope: AdminScope;
   can_ask: boolean;
   quota: Omit<RudyGatewayState['quota'], 'pool'> & { pool: 'platform_support' };
   plan: RudyGatewayState['verification_plan'];
@@ -129,11 +128,11 @@ export interface RudyChatSettings extends RudyChatRouting {
   verifications: RudyChatModelCheck[];
 }
 
-const path = '/workbench/rudy/chat';
+const path = '/rudy/chat';
 
 export function rudyChatAPI(request: AdminRequest) {
   return {
-    read: (scope: WorkbenchScope, conversationId: string | undefined, signal: AbortSignal) => {
+    read: (scope: AdminScope, conversationId: string | undefined, signal: AbortSignal) => {
       const params = new URLSearchParams();
       if (scope.workspace_id) params.set('workspace_id', scope.workspace_id);
       if (scope.project_id) params.set('project_id', scope.project_id);

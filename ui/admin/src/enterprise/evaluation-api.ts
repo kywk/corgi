@@ -108,7 +108,7 @@ export function evaluationAPI(request: AdminRequest) {
     options: (agent: string, signal: AbortSignal) => request<{ enabled: boolean; scopes: EvaluationScope[] }>(
       `/company-agents/${pathPart(agent)}/evaluation`, { signal }),
     forScope: (agent: string, scope: EvaluationScope) => scopedEvaluationAPI(request,
-      `/projects/${pathPart(scope.project_id)}/workspaces/${pathPart(scope.workspace_id)}/agents/${pathPart(agent)}/evaluation`),
+      `/workspaces/${pathPart(scope.workspace_id)}/projects/${pathPart(scope.project_id)}/agents/${pathPart(agent)}/evaluation`),
   };
 }
 
@@ -119,7 +119,9 @@ export function scopedEvaluationAPI(request: AdminRequest, path: string, workben
     save: (suite: EvaluationSuite, cases: EvaluationCase[]) => request<EvaluationSuite>(`${path}/suite`,
       json('PUT', { expected_suite_revision: suite.suite_revision, cases })),
     quote: (suiteRevision: number, baseline: EvaluationRef, candidate: EvaluationRef) => request<EvaluationQuote>(`${path}/quotes`,
-      json('POST', { suite_revision: suiteRevision, baseline, candidate, workbench_target: workbenchTarget })),
+      json('POST', workbenchTarget
+        ? { suite_revision: suiteRevision, baseline, candidate, workbench_target: workbenchTarget }
+        : { suite_revision: suiteRevision, baseline, candidate })),
     submit: (quote: EvaluationQuote) => request<EvaluationRun>(`${path}/runs`, json('POST', { quote_token: quote.quote_token })),
     runs: (signal: AbortSignal, before?: string) => request<EvaluationHistory>(
       `${path}/runs?limit=15${before ? `&before_run_id=${part(before)}` : ''}`, { signal }),

@@ -2,13 +2,11 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
 import { AdminError } from './api';
-import type { AdminRequest, AdminSession } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { DateTime, isIdentifier, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { money } from './enterprise/costs';
 import { ResourceEntry } from './enterprise/task-agent-configuration';
-import { adminHref } from './routes';
-import { legacyScopeForProject, workbenchAction, workbenchHref, workbenchScopeQuery } from './workbench-auth';
-import type { WorkbenchScope } from './workbench-auth';
+import { projectHref } from './routes';
 import type { PublicationTarget } from './workbench-api';
 import { rehearsalAPI } from './workbench-rehearsal-api';
 import type { RehearsalCandidate, RehearsalFault, RehearsalRun, RehearsalStatus, RehearsalTarget } from './workbench-rehearsal-api';
@@ -39,25 +37,17 @@ const reasonLabels: Record<string, string> = {
   model_cost_route_unavailable: '此模型路徑不具備硬上限要求的費率或計量條件',
 };
 
-export function canReadRehearsals(session: AdminSession, scope: WorkbenchScope) {
-  if (session.actor?.kind !== 'human' || !scope.workspace_id || !scope.project_id) return false;
-  if (workbenchAction(session, 'evaluation.run', scope) || workbenchAction(session, 'roles.assign')) return true;
-  const legacy = legacyScopeForProject(session, scope);
-  return Boolean(legacy && session.grants?.some(grant => grant.role === 'platform_admin' &&
-    grant.permissions?.includes('agent.evaluation.read') &&
-    (!grant.scope.project_id || grant.scope.project_id === legacy.project_id) &&
-    (!grant.scope.workspace_id || grant.scope.workspace_id === legacy.workspace_id)));
-}
-
-export function rehearsalHref(scope: WorkbenchScope, route: { run_id?: string; before_run_id?: string } = {}) {
-  return adminHref('workbench', { id: 'rehearsal', query: { ...workbenchScopeQuery(scope), ...route } });
+export function rehearsalHref(scope: Required<AdminScope>, route: { run_id?: string; before_run_id?: string } = {}) {
+  return projectHref(scope, 'rehearsal', route);
 }
 
 function targetKey(target: PublicationTarget) { return `${target.type}:${target.id}`; }
 function targetLabel(target: PublicationTarget) { return `${target.type === 'group' ? 'Group' : 'Agent'} · ${target.id}`; }
 function isDenied(failure: unknown) { return failure instanceof AdminError && [401, 403, 404].includes(failure.status); }
 
-export function WorkbenchRehearsalPage({ request, scope, query }: { request: AdminRequest; scope: Required<WorkbenchScope>; query: URLSearchParams }) {
+export function WorkbenchRehearsalPage({ request, scope, query, embedded = false }: {
+  request: AdminRequest; scope: Required<AdminScope>; query: URLSearchParams; embedded?: boolean;
+}) {
   const { workspace_id, project_id } = scope;
   const api = useMemo(() => rehearsalAPI(request, workspace_id, project_id), [request, workspace_id, project_id]);
   const runID = query.get('run_id');
@@ -66,10 +56,12 @@ export function WorkbenchRehearsalPage({ request, scope, query }: { request: Adm
       <Notice message="找不到這筆演練紀錄。" />;
   }
   const before = query.get('before_run_id') ?? '';
-  return <RehearsalHome api={api} scope={scope} before={before} />;
+  return <RehearsalHome api={api} scope={scope} before={before} embedded={embedded} />;
 }
 
-function RehearsalHome({ api, scope, before }: { api: RehearsalAPI; scope: Required<WorkbenchScope>; before: string }) {
+function RehearsalHome({ api, scope, before, embedded }: {
+  api: RehearsalAPI; scope: Required<AdminScope>; before: string; embedded: boolean;
+}) {
   const catalog = useAdminRead(api.targets);
   const history = useAdminRead(useCallback(signal => api.runs(before, signal), [api, before]));
   const action = useAdminAction();
@@ -84,8 +76,8 @@ function RehearsalHome({ api, scope, before }: { api: RehearsalAPI; scope: Requi
   const enabled = Boolean(publication?.can_run && !catalog.loading && !catalog.error && !action.busy);
 
   return <>
-    <PageHeader title="調度演練" description="依目前發布設定驗證選路與備援，使用隔離情境記錄每次候選及費用狀態。"
-      actions={<a className="button" href={workbenchHref('workbench', scope)}>返回專案工作台</a>} />
+    {!embedded ? <PageHeader title="調度演練" description="依目前發布設定驗證選路與備援，使用隔離情境記錄每次候選及費用狀態。"
+      actions={<a className="button" href={projectHref(scope)}>返回專案工作台</a>} /> : null}
     {unavailable ? <Notice message="這個 Project 的隔離演練目前無法存取。" retry={refresh} retryLabel="重新檢查存取權" /> : <>
       <ReadFeedback resource={catalog} label="已發布的調用目標" />
       {publication && !catalog.error ? <Panel title="已發布的調用目標" actions={<Button compact disabled={catalog.loading || action.busy}
@@ -155,7 +147,7 @@ function RehearsalTopology({ project, target, revision }: { project: string; tar
   </ol>;
 }
 
-function RehearsalDetail({ api, scope, id }: { api: RehearsalAPI; scope: WorkbenchScope; id: string }) {
+function RehearsalDetail({ api, scope, id }: { api: RehearsalAPI; scope: Required<AdminScope>; id: string }) {
   const run = useAdminRead(useCallback(signal => api.run(id, signal), [api, id]));
   return <>
     <DetailHeader title="調度演練明細" id={id} backHref={rehearsalHref(scope)} backLabel="返回調度演練" focusHeading />

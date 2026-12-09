@@ -8,18 +8,21 @@ import type { AgentResourceRef, ManualAgentSkill } from '../agent-resource-confi
 import { ManualSkillValues, ReferenceValues } from '../agent-resource-controls';
 import { WorkspaceResourcePreview } from '../agent-resource-preview';
 import { AdminError, describeAdminError } from '../api';
+import type { AdminSession } from '../api';
 import { WorkspaceAssignmentForm } from '../assignment-form';
 import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
+import { hasScopedAction } from '../workbench-access';
+import { sessionKey, workbenchAction, workbenchRoles } from '../workbench-auth';
 import { DetailHeader } from '../workbench-shell';
 import { AgentInspector } from './agent-inspector';
 import { AgentWorkbench, clearAgentWorkbench } from './agent-workbench';
-import { auditRoles, hasSessionGrant, managementRoles, platformRoles, releaseAffectedWorkspaces, releaseReadinessLabel, roleLabels, sessionKey } from './model';
+import { releaseAffectedWorkspaces, releaseReadinessLabel } from './model';
 import type {
   EnterpriseResources, Governance, ReleaseConfig, ReleaseDiff, ReleaseDraft, ReleaseDrafts, ReleaseEditor,
-  ReleasePreflight, ReleaseRevision, ReleaseTarget, ReleaseVersions, ScopedSession,
+  ReleasePreflight, ReleaseRevision, ReleaseTarget, ReleaseVersions,
 } from './model';
 import { useAccessRecovery } from './scoped-client';
 import { AgentLifecycle, LifecycleValues, lifecycleFieldLabels, type AgentLifecycleSource } from './agent-lifecycle';
@@ -33,16 +36,19 @@ const draftLabels: Record<ReleaseDraft['state'], string> = {
 export function releaseHref(target: ReleaseTarget, draft?: string, revision?: number, returnTo?: string) {
   const { project_id: project, workspace_id: workspace, agent_id: id } = target;
   const query = { draft_id: draft, revision: revision?.toString(), return_to: returnTo };
-  return project ? adminHref('projects', { id: project, detail: 'agents', query: {
-    workspace_id: workspace, agent_id: id, ...query, view: draft || query.revision ? undefined : 'release',
-  } }) : adminHref('company-agents', { id, query });
+  return project && workspace ? projectHref({ workspace_id: workspace, project_id: project }, 'agents', {
+    agent_id: id, ...query, view: draft || query.revision ? undefined : 'release',
+  }) : adminHref('company-agents', { id, query });
 }
 
 export function AuditRevision({ governance, target, revision, linked, session, onAccessLost }: {
-  governance: Governance; target: ReleaseTarget; revision: number; linked: boolean; session: ScopedSession; onAccessLost: () => void;
+  governance: Governance; target: ReleaseTarget; revision: number; linked: boolean; session: AdminSession; onAccessLost: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
-  const allowed = hasSessionGrant(session, auditRoles, target) && Boolean(agent && Number.isSafeInteger(revision) && revision > 0 &&
+  const canAudit = project && workspace
+    ? hasScopedAction(session, { workspace_id: workspace, project_id: project }, 'audit.read', 'agent.write', 'release.publish', 'settings.read')
+    : workbenchAction(session, 'audit.read') || workbenchAction(session, 'agent.write');
+  const allowed = canAudit && Boolean(agent && Number.isSafeInteger(revision) && revision > 0 &&
     (!project || workspace) && (!linked || project));
   const read = useCallback((signal: AbortSignal) => governance.version({ agent_id: agent, project_id: project, workspace_id: workspace },
     revision, linked, signal), [governance, agent, project, workspace, revision, linked]);
@@ -214,7 +220,7 @@ function CreationFeedback({ creation, onRecover, label }: {
 }
 
 function CreateCompanyDraft({ governance, session, onAccessLost }: {
-  governance: Governance; session: ScopedSession; onAccessLost: () => void;
+  governance: Governance; session: AdminSession; onAccessLost: () => void;
 }) {
   const [existing, setExisting] = useState<ReleaseTarget>();
   const creation = useDraftCreation(governance, session.actor?.id, (target, draft) => {
@@ -255,9 +261,9 @@ function useWorkbenchRecovery(onAccessLost?: () => void) {
   }, [onAccessLost]);
 }
 
-function canEditLifecycle(session: ScopedSession) {
-  return session.actor?.kind === 'human' && hasSessionGrant(session, platformRoles, {}, 'agent.lifecycle.read') &&
-    hasSessionGrant(session, platformRoles, {}, 'agent.lifecycle.edit');
+function canEditLifecycle(session: AdminSession) {
+  return session.actor.kind === 'human' && (workbenchAction(session, 'agent.lifecycle.edit') || workbenchAction(session, 'roles.assign')) &&
+    (workbenchAction(session, 'agent.lifecycle.read') || workbenchAction(session, 'roles.assign'));
 }
 
 function companyReleaseSettings(settings?: ReleaseConfig | null) {
@@ -272,12 +278,12 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
   catalog: NonNullable<EnterpriseResources['companyAgents']>; governance: Governance;
   detail?: EnterpriseResources['companyAgent'];
   lifecycleFixtures?: EnterpriseResources['lifecycleFixtures']; showTaskHistory?: boolean;
-  route: AdminRoute; session: ScopedSession; summary?: ReactNode; onAccessLost: () => void;
+  route: AdminRoute; session: AdminSession; summary?: ReactNode; onAccessLost: () => void;
 }) {
   const agents = useAdminRead(catalog);
   const recover = useWorkbenchRecovery(onAccessLost);
   const denied = useAccessRecovery(agents.failure, recover);
-  const named = session.actor?.kind === 'human' && hasSessionGrant(session, platformRoles, {});
+  const named = session.actor.kind === 'human' && workbenchAction(session, 'agent.write');
   const create = named && route.query.has('create') && !route.id;
   const selectedId = route.id || (create ? '' : route.agentId ?? '');
   const agent = agents.data?.find(candidate => candidate.id === selectedId);
@@ -294,7 +300,7 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
       : agentDetail.failure instanceof AdminError && agentDetail.failure.status === 403 ? { state: 'denied' }
       : agentDetail.error ? { state: 'failed', retry: agentDetail.reload }
       : !detailData?.lifecycle_supported ? { state: 'unavailable' }
-      : !hasSessionGrant(session, platformRoles, {}, 'agent.lifecycle.read') ? { state: 'denied' }
+      : !(workbenchAction(session, 'agent.lifecycle.read') || workbenchAction(session, 'roles.assign')) ? { state: 'denied' }
       : { state: 'ready', data: detailData.lifecycle ?? {}, revision: detailData.revision },
   };
   const createAction = named && !create ? <a className={`button ${selectedId ? 'secondary' : 'primary'}`}
@@ -338,16 +344,16 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
 
 export function GovernedAssignments({ resources, project, workspace, session, onAccessLost, canCustomize = true }: {
   resources: EnterpriseResources; project: string; workspace: string;
-  session: ScopedSession; onAccessLost?: () => void; canCustomize?: boolean;
+  session: AdminSession; onAccessLost?: () => void; canCustomize?: boolean;
 }) {
   const route = useRoute();
-  const read = useCallback((signal: AbortSignal) => resources.workspaceAgents!(project, workspace, signal), [resources, project, workspace]);
+  const read = useCallback((signal: AbortSignal) => resources.workspaceAgents!(workspace, project, signal), [resources, workspace, project]);
   const resource = useAdminRead(read);
   const recover = useWorkbenchRecovery(onAccessLost);
   const governance = resources.governance!;
-  const scope = { project_id: project, workspace_id: workspace };
-  const platform = hasSessionGrant(session, platformRoles, scope);
-  const canAssign = platform && session.actor?.kind === 'human';
+  const scope = { workspace_id: workspace, project_id: project };
+  const platform = workbenchAction(session, 'roles.assign', scope);
+  const canAssign = platform && session.actor.kind === 'human';
   const selectedId = route.query.get('agent_id') ?? '';
   const selected = resource.data?.find(assignment => assignment.agent_id === selectedId);
   const [choosing, setChoosing] = useState(false);
@@ -356,15 +362,15 @@ export function GovernedAssignments({ resources, project, workspace, session, on
   const denied = useAccessRecovery(resource.failure ?? (missing ? new AdminError(404) : undefined), recover);
   const releaseKey = selectedId ? releaseView(route.query) : undefined;
   const owner = sessionKey(session);
-  const listScope = JSON.stringify([project, workspace]);
-  const globalCatalog = hasSessionGrant(session, platformRoles, {});
+  const listScope = JSON.stringify([workspace, project]);
+  const globalCatalog = workbenchAction(session, 'agent.write');
   const request = governance.agentResourceRequest;
   const readAgent = useCallback((signal: AbortSignal) => resources.companyAgent!(selectedId, signal), [resources, selectedId]);
   const catalogAgent = useAdminRead(readAgent, undefined,
     Boolean(request && globalCatalog && resources.companyAgent && releaseKey && resource.data && !selected));
   const company = selected?.agent ?? catalogAgent.data;
   const companyRevision = selected?.agent.revision;
-  const sourceHref = companyRevision && hasSessionGrant(session, auditRoles, scope)
+  const sourceHref = companyRevision && hasScopedAction(session, scope, 'audit.read', 'agent.write', 'release.publish', 'settings.read')
     ? globalCatalog ? releaseHref({ agent_id: selectedId }, undefined, companyRevision)
       : adminHref('audit', { id: selectedId, detail: 'revision', query: { ...scopeQuery(scope), linked: '1', revision: String(companyRevision) } })
     : undefined;
@@ -383,7 +389,7 @@ export function GovernedAssignments({ resources, project, workspace, session, on
         secondary: assignment.allow_project_customization ? '開放委派欄位' : '平台設定' }))}
       selectedId={selectedId} hrefFor={id => agentSelectionHref(id, scope)} releaseKey={releaseKey}
       inspector={selectedId ? <AgentInspector id={selectedId} agent={selected?.agent} assignment={selected} scope={{ project, workspace }}
-        backHref={projectHref(project, 'agents', workspace)} backLabel="返回 Agent 分配" sourceHref={sourceHref} request={request}
+        backHref={projectHref(scope, 'agents')} backLabel="返回 Agent 分配" sourceHref={sourceHref} request={request}
         taskHistoryHref={resources.taskAgentConfiguration && selected && !releaseKey ? agentTaskHistoryHref(selected.agent_id, scope) : undefined}
         readDrafts={writable} releaseOpen={Boolean(releaseKey)}
         releaseHref={canInspect ? releaseKey ? agentSelectionHref(selectedId, scope) : releaseHref(target) : undefined} /> : undefined}
@@ -430,7 +436,7 @@ function ReleaseScope({ target, includeAgent = true }: { target: ReleaseTarget; 
 }
 
 function ReleaseWorkbench({ lifecycle, target, governance, session, route, writable, edit, preview, onChanged, onAccessLost }: {
-  target: ReleaseTarget; governance: Governance; session: ScopedSession; route: AdminRoute;
+  target: ReleaseTarget; governance: Governance; session: AdminSession; route: AdminRoute;
   lifecycle?: AgentLifecycleSource; writable: boolean; edit?: Editor; preview?: DraftPreview; onChanged: () => void; onAccessLost?: () => void;
 }) {
   const { agent_id: agent, project_id: project, workspace_id: workspace } = target;
@@ -457,8 +463,8 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
   const restore = useDraftCreation(governance, session.actor?.id, openDraft, onAccessLost);
   const active = versions.data?.current_revision ?? 0;
   const current = versions.data?.revisions[0];
-  const canWrite = writable && session.actor?.kind === 'human';
-  const platform = hasSessionGrant(session, platformRoles, target);
+  const canWrite = writable && session.actor.kind === 'human';
+  const platform = workbenchAction(session, 'roles.assign', target);
   const canRemove = Boolean(active && !current?.deleted && platform);
   const baseReady = Boolean(versions.data && !versions.loading && !versions.error);
   const viewingDraft = writable && Boolean(selectedDraft || creating);
@@ -572,7 +578,9 @@ function ReleaseWorkbench({ lifecycle, target, governance, session, route, writa
                 <code>{revision.published_by}</code> <code>{revision.change_reason_code}</code>
               </p> : null}
               {revision.restored_from_revision != null ? <p>回復自版本 {revision.restored_from_revision}</p> : null}
-              {hasSessionGrant(session, auditRoles, target) ? <a href={revisionAuditHref(target, revision.revision)}>查看版本 {revision.revision} 稽核</a> : null}
+              {(target.project_id ? hasScopedAction(session, target, 'audit.read', 'agent.write', 'release.publish')
+                : workbenchAction(session, 'audit.read') || workbenchAction(session, 'agent.write'))
+                ? <a href={revisionAuditHref(target, revision.revision)}>查看版本 {revision.revision} 稽核</a> : null}
               {canWrite && !revision.deleted && active !== revision.revision && (platform ||
                 revision.settings && 'customization' in revision.settings && revision.settings.allow_project_customization)
                 ? <div><Button compact disabled={!baseReady || restore.action.busy || Boolean(restore.action.issue?.recovery) || restore.matches.length > 0}
@@ -605,7 +613,7 @@ type DraftAttempt =
 
 function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, remove, canRemove, canWrite, current, baseReady,
   versionRead, onDraftChanged, onCreated, onPublished, onReadVersions, onClose, onAccessLost }: {
-  lifecycle?: AgentLifecycleSource; id?: string; target: ReleaseTarget; governance: Governance; session: ScopedSession; edit?: Editor; preview?: DraftPreview;
+  lifecycle?: AgentLifecycleSource; id?: string; target: ReleaseTarget; governance: Governance; session: AdminSession; edit?: Editor; preview?: DraftPreview;
   remove: boolean; canRemove: boolean; canWrite: boolean; current?: ReleaseRevision; baseReady: boolean;
   versionRead?: 'failed' | 'loading';
   onDraftChanged: () => void; onCreated: (target: ReleaseTarget, draft: ReleaseDraft) => void; onPublished: () => void;
@@ -638,7 +646,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
   const approved = draft?.state === 'approved' && Boolean(reviewer || !draft.review);
   const author = Boolean(session.actor && session.actor.id === draft?.author_id);
   const reviewable = Boolean(canWrite && !author && !editedByActor && !reviewDenied &&
-    hasSessionGrant(session, project ? managementRoles : platformRoles, target));
+    (project ? workbenchAction(session, 'release.publish', target) || workbenchAction(session, 'agent.write', target) : workbenchAction(session, 'roles.assign')));
   const blocked = Boolean(proof?.blocked);
   const released = draft?.state === 'published';
   const publishedRevision = released ? draft.published_revision : undefined;
@@ -895,7 +903,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
               : released ? (reviewer || draft.reviewer_id ? '已核准' : '已發布')
               : canReview && !blocked ? '待核准' : shownProof && !shownProof.approval_required ? '可直接發布' : '待確認'}
               {reviewer || draft.reviewer_id ? <span className="release-reviewer">
-                <code>{reviewer?.actor_id ?? draft.reviewer_id}</code>{reviewer?.actor_role ? ` · ${roleLabels[reviewer.actor_role]}` : null}
+                <code>{reviewer?.actor_id ?? draft.reviewer_id}</code>{reviewer?.actor_role ? ` · ${(workbenchRoles as Record<string, string>)[reviewer.actor_role] ?? reviewer.actor_role}` : null}
                 {reviewer?.at ? <><br /><DateTime value={reviewer.at} /></> : null}
               </span> : null}
             </dd></div>
@@ -930,16 +938,19 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
 }
 
 function PublishedResult({ revision, version, draft, target, session }: {
-  revision: number; version?: ReleaseRevision; draft: ReleaseDraft; target: ReleaseTarget; session: ScopedSession;
+  revision: number; version?: ReleaseRevision; draft: ReleaseDraft; target: ReleaseTarget; session: AdminSession;
 }) {
+  const canAudit = target.project_id
+    ? hasScopedAction(session, target, 'audit.read', 'agent.write', 'release.publish')
+    : workbenchAction(session, 'audit.read') || workbenchAction(session, 'agent.write');
   return <section className="release-published">
     <p role="status"><strong>版本 {revision} 已發布。</strong></p>
     <dl className="release-scope">
       <div><dt>發布者</dt><dd><code>{version?.published_by ?? '未回報'}</code></dd></div>
       <div><dt>發布時間</dt><dd><DateTime value={version?.published_at} /></dd></div>
     </dl>
-    {hasSessionGrant(session, auditRoles, target) ? <a href={revisionAuditHref(target, revision)}>查看發布稽核</a> : null}
-    {!target.project_id && draft.settings && hasSessionGrant(session, platformRoles, {}) ? <div className="release-next">
+    {canAudit ? <a href={revisionAuditHref(target, revision)}>查看發布稽核</a> : null}
+    {!target.project_id && draft.settings && workbenchAction(session, 'agent.write') ? <div className="release-next">
       <p>選擇 Project 與 Workspace，再以這個 Agent 建立分配草稿。</p>
       <a href={adminHref('projects')}>前往 Workspace 分配</a>
     </div> : null}
@@ -1109,19 +1120,19 @@ function affectedLabel(affected: NonNullable<ReturnType<typeof releaseAffectedWo
 }
 
 function WorkspaceCheck({ check, target, session, changes, comparisonId, historical }: {
-  check: NonNullable<ReleasePreflight['workspace_checks']>[number]; target: ReleaseTarget; session: ScopedSession;
+  check: NonNullable<ReleasePreflight['workspace_checks']>[number]; target: ReleaseTarget; session: AdminSession;
   changes: ReleaseDiff[]; comparisonId: string; historical?: boolean;
 }) {
   const { project_id: project, workspace_id: workspace } = check;
   const reason = check.after?.reason_code;
   const fields = reason && Object.hasOwn(blockingFields, reason) ? blockingFields[reason] : undefined;
-  const projectScope = { project_id: project };
-  const canManageProject = project && hasSessionGrant(session, managementRoles, projectScope);
-  const canManageModels = project && hasSessionGrant(session, platformRoles, projectScope);
+  const checkScope = workspace && project ? { workspace_id: workspace, project_id: project } : undefined;
+  const canManageProject = Boolean(checkScope && (workbenchAction(session, 'project.write', checkScope) || workbenchAction(session, 'settings.read', checkScope)));
+  const canManageModels = Boolean(workspace && workbenchAction(session, 'provider.read'));
   const culprit = fields ? changes.findIndex(change => fields.includes(change.field)) : -1;
-  const destination = reason === 'policy_denied' && canManageProject ? { href: projectHref(project, 'policy'), label: '前往政策與配額' }
-    : reason === 'model_not_ready' && canManageModels ? { href: projectHref(project, 'models'), label: '前往模型設定' }
-    : reason === 'skill_not_allowed' && hasSessionGrant(session, platformRoles, {}) ?
+  const destination = reason === 'policy_denied' && canManageProject && checkScope ? { href: projectHref(checkScope, 'policy'), label: '前往政策與配額' }
+    : reason === 'model_not_ready' && canManageModels ? { href: adminHref('providers', { query: { workspace_id: workspace } }), label: '前往 Provider 與模型' }
+    : reason === 'skill_not_allowed' && workbenchAction(session, 'agent.write') ?
       { href: agentSelectionHref(target.agent_id), label: '前往公司 Agent 設定' } : undefined;
   return <li>
     <h4><code>{project}/{workspace}</code></h4>
@@ -1147,7 +1158,7 @@ function WorkspaceCheck({ check, target, session, changes, comparisonId, histori
 }
 
 function Preflight({ result, target, session, comparisonId, historical, beforeExists, afterExists, showInstructions }: {
-  result: ReleasePreflight; target: ReleaseTarget; session: ScopedSession; comparisonId: string; historical?: boolean;
+  result: ReleasePreflight; target: ReleaseTarget; session: AdminSession; comparisonId: string; historical?: boolean;
   beforeExists: boolean; afterExists: boolean; showInstructions?: boolean;
 }) {
   const affected = releaseAffectedWorkspaces(result.affected_workspaces);

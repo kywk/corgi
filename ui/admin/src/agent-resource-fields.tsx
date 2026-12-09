@@ -7,7 +7,7 @@ import {
 import { useWorkspaceResourceOptions } from './agent-resource-preview';
 import type { ResourcePreviewScope } from './agent-resource-preview';
 import type { ResourceOption } from './agent-resource-reads';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { ReadFeedback, TextAreaField } from './components';
 
 const catalogReferenceFields = [
@@ -58,10 +58,11 @@ export function WorkspaceResourceFields({ request, scope, catalog = emptyCatalog
   request: AdminRequest; scope: ResourcePreviewScope; catalog?: CatalogAgentResources; delegation: AgentResourceDelegation;
   value: AssignmentAgentResources; onChange: (value: AssignmentAgentResources) => void;
 }) {
+  const projectScope: Required<AdminScope> = { workspace_id: scope.workspace, project_id: scope.project };
   const resource = useWorkspaceResourceOptions(request, scope, true);
   const options = resource.error ? undefined : resource.data?.platform_options;
   const { harness_supplement: harness, select_approved_skills: platformSkills, use_project_skills: projectSkills, write_manual_skills: manual } = delegation;
-  const inventory = useResourceInventory(request, scope.project, harness || projectSkills);
+  const inventory = useResourceInventory(request, projectScope, harness || projectSkills);
   const inherited = value.platform_skill_refs === null || !platformSkills;
   const platformRefs = value.platform_skill_refs ?? [];
   const defaults = optionReferences(options?.default_skill_refs, catalog.default_skill_refs);
@@ -80,7 +81,7 @@ export function WorkspaceResourceFields({ request, scope, catalog = emptyCatalog
         {add => <>
           {options?.allowed_harness_refs ? <ReferenceOptionPicker label="平台 Harness 版本" options={options.allowed_harness_refs}
             value={value.harness_refs} onAdd={add} /> : null}
-          <InventoryReferencePicker request={request} project={scope.project} inventory={inventory} kind="harness"
+          <InventoryReferencePicker request={request} scope={projectScope} inventory={inventory} kind="harness"
             label="Project Harness" value={value.harness_refs} onAdd={add} />
         </>}
       </ReferenceField>
@@ -105,7 +106,7 @@ export function WorkspaceResourceFields({ request, scope, catalog = emptyCatalog
     </> : null}
     {projectSkills ? <ReferenceField label="Project Skill 引用" value={value.project_skill_refs}
       onChange={refs => onChange({ ...value, project_skill_refs: refs })}>
-      {add => <InventoryReferencePicker request={request} project={scope.project} inventory={inventory} kind="skill"
+      {add => <InventoryReferencePicker request={request} scope={projectScope} inventory={inventory} kind="skill"
         label="Project Skill" value={value.project_skill_refs} onAdd={add} />}
     </ReferenceField> : null}
     {manual ? <ManualSkillsField value={value.manual_skills} onChange={skills => onChange({ ...value, manual_skills: skills })} /> : null}

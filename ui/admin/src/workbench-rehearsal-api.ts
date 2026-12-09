@@ -53,7 +53,7 @@ export interface RehearsalRun extends RehearsalSummary {
 }
 
 export function rehearsalAPI(request: AdminRequest, workspace: string, project: string) {
-  const path = `/workbench/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/rehearsals`;
+  const path = `/workspaces/${encodeURIComponent(workspace)}/projects/${encodeURIComponent(project)}/rehearsals`;
   return {
     targets: (signal: AbortSignal) => request<{ publication_revision: number; can_run: boolean; targets: RehearsalTarget[] }>(
       `${path}/targets`, { signal }),

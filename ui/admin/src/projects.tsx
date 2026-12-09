@@ -2,20 +2,28 @@ import { ProjectListLink } from './project-list-link';
 import { ProjectStatusLabel, ProjectStatusPanel } from './project-status';
 import { ListSearch } from './list-search';
 import { useCallback, useRef, useState } from 'react';
-import { Button, DataTable, EmptyState, PageHeader, StatusBadge } from '@agent-gateway/ui';
-import type { AdminActor, AdminClient, AdminGrant, AdminRequest, Policy, Project, Workspace } from './api';
+import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
+import type { AdminClient, AdminScope, AdminSession, Policy, Project } from './api';
 import { AgentResourcesPage } from './agent-resource-route';
-import type { ResourceAccess } from './agent-resources-api';
-import { DetailHeader } from './workbench-shell';
-import { SectionNav } from './section-nav';
 import { AdminForm, field, idHint, IdentifierList, identifier, ids, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
-import { ProjectKeys } from './keys';
-import { ProjectModels } from './models';
-import { ProjectAgents } from './project-agents';
-import { agentResourcesHref, projectHref } from './routes';
-import type { EnterpriseResources, ScopedSession } from './enterprise/model';
-import { hasGrant, platformRoles } from './enterprise/model';
+import { CostPage } from './enterprise/costs';
+import { DiagnosticsPage } from './enterprise/diagnostics';
+import type { EnterpriseResources } from './enterprise/model';
 import { useAccessRecovery } from './enterprise/scoped-client';
+import { ProjectKeys } from './keys';
+import { keyRequestsHref, canOpenKeyRequests } from './key-requests-api';
+import { canOpenKeyReviews } from './key-review-api';
+import { KeyReviewsPage } from './key-reviews';
+import { ProjectNodeAvailability } from './nodes';
+import { ProjectAgents } from './project-agents';
+import { adminHref, projectHref, scopedHref } from './routes';
+import type { AdminRoute } from './routes';
+import { SectionNav } from './section-nav';
+import { canReadRehearsals, resourceLibraryAccess } from './workbench-access';
+import { workbenchAction } from './workbench-auth';
+import { WorkbenchPublicationSection } from './workbench-publication';
+import { WorkbenchRehearsalPage } from './workbench-rehearsal';
+import { DetailHeader } from './workbench-shell';
 
 const number = new Intl.NumberFormat('zh-TW');
 
@@ -32,187 +40,241 @@ function ProjectQuota({ project }: { project: Project }) {
   </div>;
 }
 
-export function ProjectsPage({ client, platformAdmin }: { client: AdminClient; platformAdmin: boolean }) {
-  const resource = useAdminRead(client.projects);
-  const [creating, setCreating] = useState(false);
+export function ProjectsPage({ client, session, scope }: {
+  client: AdminClient; session: AdminSession; scope: AdminScope;
+}) {
+  const canWriteWorkspace = workbenchAction(session, 'workspace.write');
+  const readWorkspaces = useCallback((signal: AbortSignal) => client.workspaces(signal), [client]);
+  const workspaces = useAdminRead(readWorkspaces);
+  const workspaceId = scope.workspace_id || (session.workspaces.length === 1 ? session.workspaces[0].id : '');
+  const canWriteProject = Boolean(workspaceId && workbenchAction(session, 'project.write', { workspace_id: workspaceId }));
+  const readProjects = useCallback((signal: AbortSignal) => client.projects(workspaceId, signal), [client, workspaceId]);
+  const projectsRead = useAdminRead(readProjects, undefined, Boolean(workspaceId));
+
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [creatingProject, setCreatingProject] = useState(false);
   const [query, setQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
-  const projects = resource.data ?? [];
+
+  const projects = projectsRead.data ?? [];
   const term = query.trim().toLowerCase();
   const visible = projects.filter(project =>
     project.name.toLowerCase().includes(term) || project.id.toLowerCase().includes(term));
   const enabled = projects.filter(project => project.policy.max_concurrency > 0).length;
   const totalUsed = projects.reduce((sum, project) => sum + project.model_requests_used, 0);
+
   return <>
-    <PageHeader title="Projects" description="管理各產品的 Workspace、任務政策與服務憑證。"
-      actions={platformAdmin ? <Button variant="primary" onClick={() => setCreating(!creating)} aria-expanded={creating}>新增 Project</Button> : undefined} />
-    {creating ? <Panel title="新增 Project">
-      <AdminForm title="Project 基本資料" submit="建立 Project" onCancel={() => setCreating(false)} onSave={async data => {
-        const project = await client.createProject({ id: field(data, 'id'), name: field(data, 'name').trim(), background: field(data, 'background') });
-        window.location.hash = projectHref(project.id);
+    <PageHeader title={workspaceId ? `Projects · ${workspaceId}` : 'Projects 與 Workspaces'}
+      description="在右上角選單切換 Workspace；展開個別 Project 以管理 Key、Agent、發布、政策、成本與任務。"
+      actions={<div className="ag-actions">
+        {canWriteProject ? <Button variant="primary" onClick={() => setCreatingProject(value => !value)}
+          aria-expanded={creatingProject}>新增 Project</Button> : null}
+        {canWriteWorkspace ? <Button onClick={() => setCreatingWorkspace(value => !value)}
+          aria-expanded={creatingWorkspace}>新增 Workspace</Button> : null}
+      </div>} />
+    {creatingWorkspace && canWriteWorkspace ? <Panel title="新增 Workspace">
+      <AdminForm title="Workspace 基本資料" submit="建立 Workspace" onCancel={() => setCreatingWorkspace(false)} onSave={async data => {
+        const ws = await client.createWorkspace({ id: field(data, 'id'), name: field(data, 'name').trim() });
+        setCreatingWorkspace(false);
+        window.location.hash = adminHref('projects', { query: { workspace_id: ws.id } });
+      }}>
+        <TextField label="Workspace ID" name="id" required hint={idHint} {...identifier} />
+        <TextField label="名稱" name="name" required />
+      </AdminForm>
+    </Panel> : null}
+    {creatingProject && canWriteProject && workspaceId ? <Panel title={`新增 Project（${workspaceId}）`}>
+      <AdminForm title="Project 基本資料" submit="建立 Project" onCancel={() => setCreatingProject(false)} onSave={async data => {
+        const project = await client.createProject(workspaceId, {
+          id: field(data, 'id'), name: field(data, 'name').trim(), background: field(data, 'background'),
+        });
+        window.location.hash = projectHref({ workspace_id: workspaceId, project_id: project.id });
       }}>
         <TextField label="Project ID" name="id" required hint={idHint} {...identifier} />
         <TextField label="名稱" name="name" required />
         <TextAreaField label="背景" name="background" rows={4} hint="提供給 Agent 的工作背景。授權範圍另由任務政策設定。" />
       </AdminForm>
     </Panel> : null}
-    <ReadFeedback resource={resource} label="Projects" />
-    {resource.data ? <>
-      <dl className="project-summary" aria-label="Project 總覽">
-        <div><dt>Project 總數</dt><dd>{number.format(projects.length)}</dd></div>
-        <div><dt>已開放派工</dt><dd>{number.format(enabled)}</dd></div>
-        <div><dt>已使用模型請求</dt><dd>{number.format(totalUsed)} <small>次</small></dd></div>
-      </dl>
-      <Panel title="Project 清單" flush actions={<Button compact disabled={resource.loading} onClick={resource.reload}>重新整理</Button>}>
-        {projects.length ? <>
-          <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
-            matches={visible.length} total={projects.length} />
-          {visible.length ? <DataTable caption="Project 清單" className="project-table">
-            <thead><tr><th scope="col">Project</th><th scope="col">狀態</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
-            <tbody>{visible.map(project => <tr key={project.id}>
-              <td><ProjectListLink {...project} href={projectHref(project.id)} /></td>
-              <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
-              <td>v{project.policy_version}</td>
-              <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
-              <td><ProjectQuota project={project} /></td>
-            </tr>)}</tbody>
-          </DataTable> : <EmptyState title="找不到符合的 Project" text="請試試其他名稱或 ID。" heading="h3"
-            action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}
-        </> : <EmptyState title="尚無 Project" text={platformAdmin ? '新增 Project 後即可綁定 Workspace 並設定任務政策。' : '請向平台管理者確認 Project 授權。'} heading="h3" />}
+
+    {!workspaceId ? <>
+      <ReadFeedback resource={workspaces} label="Workspaces" />
+      <Panel title="選擇 Workspace" flush actions={<Button compact disabled={workspaces.loading} onClick={workspaces.reload}>重新整理</Button>}>
+        {(workspaces.data ?? session.workspaces).length ? <DataTable caption="已授權的 Workspaces">
+          <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">Projects</th></tr></thead>
+          <tbody>{(workspaces.data ?? session.workspaces.map(item => ({
+            id: item.id, name: item.id, status: 'active' as const, created_at: '',
+          }))).map(ws => {
+            const projectsInWs = session.workspaces.find(item => item.id === ws.id)?.project_ids ?? [];
+            return <tr key={ws.id}>
+              <th scope="row">
+                <a href={adminHref('projects', { query: { workspace_id: ws.id } })}>{ws.name}</a>
+                {ws.name !== ws.id ? <code className="admin-subline">{ws.id}</code> : null}
+              </th>
+              <td><StatusBadge tone={ws.status === 'active' ? 'success' : 'neutral'}>{ws.status === 'active' ? '使用中' : '已封存'}</StatusBadge></td>
+              <td>{projectsInWs.length ? <div className="ag-actions">
+                {projectsInWs.map(pid => <a key={pid} href={projectHref({ workspace_id: ws.id, project_id: pid })}><code>{pid}</code></a>)}
+              </div> : '—'}</td>
+            </tr>;
+          })}</tbody>
+        </DataTable> : <EmptyState heading="h3" title="目前沒有可用的 Workspace" text="請聯絡平台超級管理者建立 Workspace 或指派權限。" />}
       </Panel>
-    </> : null}
+    </> : <>
+      <ReadFeedback resource={projectsRead} label="Projects" />
+      {projectsRead.data ? <>
+        <dl className="project-summary" aria-label="Project 總覽">
+          <div><dt>Project 總數</dt><dd>{number.format(projects.length)}</dd></div>
+          <div><dt>已開放派工</dt><dd>{number.format(enabled)}</dd></div>
+          <div><dt>已使用模型請求</dt><dd>{number.format(totalUsed)} <small>次</small></dd></div>
+        </dl>
+        <Panel title="Project 清單" flush actions={<Button compact disabled={projectsRead.loading} onClick={projectsRead.reload}>重新整理</Button>}>
+          {projects.length ? <>
+            <ListSearch entity="Project" query={query} onChange={setQuery} inputRef={searchInput}
+              matches={visible.length} total={projects.length} />
+            {visible.length ? <DataTable caption="Project 清單" className="project-table">
+              <thead><tr><th scope="col">Project</th><th scope="col">狀態</th><th scope="col">政策版本</th><th scope="col">派工上限</th><th scope="col">模型請求</th></tr></thead>
+              <tbody>{visible.map(project => <tr key={project.id}>
+                <td><ProjectListLink {...project} href={projectHref({ workspace_id: workspaceId, project_id: project.id })} /></td>
+                <td>{project.status ? <ProjectStatusLabel status={project.status} /> : '—'}</td>
+                <td>v{project.policy_version}</td>
+                <td>{project.policy.max_concurrency ? `${number.format(project.policy.max_concurrency)} 席` : <StatusBadge>暫停派工</StatusBadge>}</td>
+                <td><ProjectQuota project={project} /></td>
+              </tr>)}</tbody>
+            </DataTable> : <EmptyState title="找不到符合的 Project" text="請試試其他名稱或 ID。" heading="h3"
+              action={<Button compact onClick={() => { setQuery(''); searchInput.current?.focus(); }}>清除搜尋</Button>} />}
+          </> : <EmptyState title="此 Workspace 尚無 Project" text={canWriteProject ? '新增 Project 後即可設定 Key、Agent、發布與政策。' : '請向管理者確認 Project 授權。'} heading="h3" />}
+        </Panel>
+      </> : null}
+    </>}
   </>;
 }
 
 const projectTabs = [
-  ['workspaces', '基本資料與 Workspace', 'projects'],
+  ['', '概覽與發布', 'workbench'],
+  ['keys', 'Keys 與治理', 'key'],
   ['agents', 'Agent 分配', 'company-agents'],
   ['agent-resources', 'Harness 與 Skill', 'agent-resources'],
-  ['policy', '政策與配額', 'shield'],
-  ['keys', 'API Keys', 'key'],
-  ['models', '模型', 'model'],
+  ['policy', '政策與設定', 'shield'],
+  ['costs', '成本與預算', 'costs'],
+  ['tasks', '任務與診斷', 'tasks'],
+  ['rehearsal', '調度演練', 'workbench'],
 ] as const;
 
-export function ProjectPageHeader({ title, id, backHref }: { title: string; id?: string; backHref: string }) {
-  return <DetailHeader title={title} id={id} backHref={backHref} backLabel="返回 Project 清單" idLabel="Project ID" />;
-}
-
-export function ProjectPage({ client, id, detail, platformAdmin, workspaceId, enterprise, session, onAccessLost, resourceLibrary,
-  readOnly = false }: {
-  client: AdminClient; id: string; detail?: string; platformAdmin: boolean; workspaceId?: string;
-  enterprise?: EnterpriseResources; session?: ScopedSession; onAccessLost?: () => void;
-  resourceLibrary?: { request: AdminRequest; access: ResourceAccess; actor?: AdminActor };
-  readOnly?: boolean;
+export function ProjectPage({ client, resources, route, scope, session, onAccessLost }: {
+  client: AdminClient; resources: EnterpriseResources; route: AdminRoute;
+  scope: Required<AdminScope>; session: AdminSession; onAccessLost: () => void;
 }) {
-  const resource = useAdminRead(useCallback(signal => client.project(id, signal), [client, id]));
-  const denied = useAccessRecovery(resource.failure, onAccessLost);
+  const { workspace_id: workspaceId, project_id: projectId } = scope;
+  const canReadProject = workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'project.write', scope);
+  const canWriteProject = workbenchAction(session, 'project.write', scope);
+  const canWriteLimits = workbenchAction(session, 'platform.policy.write', scope) || workbenchAction(session, 'roles.assign', scope);
+  const canKeys = workbenchAction(session, 'key.issue', scope) || workbenchAction(session, 'key.suspend', scope) ||
+    workbenchAction(session, 'key.approve', scope) || workbenchAction(session, 'key.review', scope);
+  const canAgents = workbenchAction(session, 'agent.write', scope) || workbenchAction(session, 'release.publish', scope) ||
+    canReadProject || workbenchAction(session, 'roles.assign', scope);
+  const resourceAccess = resourceLibraryAccess(session, scope);
+  const canCosts = Boolean(resources.costs && (workbenchAction(session, 'cost.read', scope) || workbenchAction(session, 'budget.write', scope)));
+  const canTasks = workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'statistics.read', scope);
+  const canStats = workbenchAction(session, 'statistics.read', scope);
+  const canRehearse = canReadRehearsals(session, scope);
+  const canPublish = workbenchAction(session, 'release.publish', scope) || workbenchAction(session, 'agent.write', scope) || canReadProject;
+
+  const resource = useAdminRead(useCallback(signal => client.project(workspaceId, projectId, signal), [client, workspaceId, projectId]),
+    undefined, canReadProject);
+  const denied = useAccessRecovery(canReadProject ? resource.failure : undefined, onAccessLost);
   const project = resource.data;
   const archived = project?.status === 'archived';
-  const canChangeStatus = !readOnly && (session ? hasGrant(session.grants, platformRoles, { project_id: id }) : platformAdmin);
-  const tabs = projectTabs.filter(([tab]) => (platformAdmin || tab !== 'models') && (resourceLibrary || tab !== 'agent-resources') &&
-    (!readOnly || tab === 'policy' || tab === 'workspaces') && (!archived || tab !== 'agents' && tab !== 'agent-resources'));
-  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? (workspaceId && !readOnly && !archived ? 'agents' : 'workspaces');
-  if (denied && onAccessLost) return null;
+
+  const detail = route.detail === 'evaluation' ? '' : route.detail;
+  const tabs = projectTabs.filter(([tab]) => {
+    switch (tab) {
+      case '': return canPublish;
+      case 'keys': return canKeys;
+      case 'agents': return canAgents && !archived;
+      case 'agent-resources': return Boolean(resourceAccess) && !archived;
+      case 'policy': return canReadProject;
+      case 'costs': return canCosts;
+      case 'tasks': return canTasks;
+      case 'rehearsal': return canRehearse && !archived;
+    }
+  });
+  const active = tabs.find(([tab]) => tab === detail)?.[0] ?? tabs[0]?.[0];
+  if (denied) return null;
+
   return <>
-    <ProjectPageHeader title={project?.name ?? id} id={enterprise ? undefined : id} backHref={enterprise ? '#projects?all=1' : '#projects'} />
-    <ReadFeedback resource={resource} label="Project" />
-    {project?.status ? <ProjectStatusPanel project={project} status={project.status} client={client} editable={canChangeStatus}
+    <DetailHeader title={project?.name ?? projectId} id={`${workspaceId} / ${projectId}`}
+      backHref={adminHref('projects', { query: { workspace_id: workspaceId } })} backLabel="返回 Project 清單" idLabel="Workspace 與 Project ID" />
+    {canReadProject ? <ReadFeedback resource={resource} label="Project" /> : null}
+    {project?.status ? <ProjectStatusPanel project={project} status={project.status} client={client} editable={canWriteProject}
       onSaved={resource.replace} onReload={resource.reload} /> : null}
-    {project || active === 'agent-resources' ? <>
-      <SectionNav label="Project 設定分頁" items={tabs.map(([tab, label, icon]) => ({
-        label, icon, href: projectHref(id, tab, tab === 'agents' ? workspaceId : undefined), current: active === tab,
+    {tabs.length && active !== undefined ? <>
+      <SectionNav label="Project 功能分頁" items={tabs.map(([tab, label, icon]) => ({
+        label, icon, href: projectHref(scope, tab || undefined), current: active === tab,
       }))} />
-      {active === 'agent-resources' && resourceLibrary ? <AgentResourcesPage {...resourceLibrary} projectId={id} grants={session?.grants} /> : null}
-      {active === 'workspaces' && project ? readOnly || archived ? <Panel title="Project 資訊">
-        <dl className="workbench-facts"><div><dt>名稱</dt><dd>{project.name}</dd></div>
-          <div><dt>背景</dt><dd className="resource-preserve">{project.background}</dd></div></dl>
-      </Panel> : <ProjectSettings client={client} project={project} onSaved={resource.replace} platformAdmin={platformAdmin} /> : null}
-      {active === 'agents' ? <ProjectAgents client={client} projectId={id} platformAdmin={platformAdmin}
-        workspaceId={workspaceId} enterprise={enterprise} session={session} onAccessLost={onAccessLost} /> : null}
-      {active === 'policy' && project ? <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
-        reloading={resource.loading} platformAdmin={platformAdmin} readOnly={readOnly || archived} /> : null}
-      {active === 'keys' && project ? <ProjectKeys key={archived ? 'archived' : 'editable'} client={client} project={project} platformAdmin={platformAdmin && !workspaceId}
-        workspaceId={workspaceId} session={session} /> : null}
-      {active === 'models' ? <ProjectModels client={client} projectId={id} providerCatalog={Boolean(session?.workbench)} readOnly={archived} /> : null}
-    </> : null}
-  </>;
-}
-
-export function ProjectResourceLibrary({ projectId, projectName, ...library }: {
-  projectId: string; projectName?: string; request: AdminRequest; access: ResourceAccess; actor?: AdminActor; grants: AdminGrant[];
-}) {
-  return <>
-    <ProjectPageHeader title={projectName ?? projectId} id={projectId} backHref="#projects?all=1" />
-    <SectionNav label="Project 設定分頁" items={[{
-      label: 'Harness 與 Skill', icon: 'agent-resources', href: agentResourcesHref(projectId), current: true,
-    }]} />
-    <AgentResourcesPage {...library} projectId={projectId} />
-  </>;
-}
-
-function ProjectSettings({ client, project, onSaved, platformAdmin }: {
-  client: AdminClient; project: Project; onSaved: (project: Project) => void; platformAdmin: boolean;
-}) {
-  const resource = useAdminRead(useCallback(signal => client.workspaces(project.id, signal), [client, project.id]));
-  const [editing, setEditing] = useState<Workspace | 'new'>();
-  const [message, setMessage] = useState('');
-  const [projectMessage, setProjectMessage] = useState('');
-  return <div className="admin-split">
-    <Panel title="Workspace" flush actions={<Button compact variant="primary" disabled={Boolean(editing || resource.loading || resource.error || (!platformAdmin && !project.limits.workspace_ids.length))}
-      onClick={() => { setEditing('new'); setMessage(''); }}>綁定 Workspace</Button>}>
-      {editing ? <div className="ag-panel-body admin-inline-editor">
-        <WorkspaceForm key={editing === 'new' ? 'new' : editing.id} workspace={editing === 'new' ? undefined : editing}
-          onCancel={() => setEditing(undefined)} onSave={async (id, values) => {
-            const createOnly = editing === 'new';
-            const saved = await client.saveWorkspace(project.id, id, values, createOnly);
-            const workspaces = resource.data ?? [];
-            resource.replace(createOnly ? [...workspaces, saved] : workspaces.map(item => item.id === saved.id ? saved : item));
-            setEditing(undefined);
-            setMessage(`已儲存 Workspace「${saved.name}」。`);
-          }} />
+      {active === '' ? <WorkbenchPublicationSection request={client.request} route={route} scope={scope} session={session}
+        canReadTasks={canTasks} canReadStatistics={canStats} /> : null}
+      {active === 'keys' ? <div className="ag-stack">
+        <ProjectKeys key={archived ? 'archived' : 'editable'} client={client}
+          project={project ?? { workspace_id: workspaceId, id: projectId, status: 'active' }} session={session} />
+        {canOpenKeyRequests(session, scope) ? <Panel title="正式環境 Key 申請單">
+          <div className="ag-actions">
+            <a className="button" href={keyRequestsHref(scope)}>檢視申請佇列</a>
+            {!archived && workbenchAction(session, 'key.issue', scope)
+              ? <a className="button primary" href={keyRequestsHref(scope, 'new')}>申請正式環境 Key</a> : null}
+          </div>
+        </Panel> : null}
+        {canOpenKeyReviews(session, scope) ? <KeyReviewsPage embedded request={client.request} session={session}
+          scope={scope} onAccessLost={onAccessLost} /> : null}
       </div> : null}
-      {message ? <p className="admin-table-feedback admin-success" role="status">{message}</p> : null}
-      {resource.error || (resource.loading && !resource.data) ? <div className="ag-panel-body"><ReadFeedback resource={resource} label="Workspace" /></div> : null}
-      {resource.data?.length ? <DataTable caption="綁定的 Workspace" className="workspace-table">
-        <thead><tr><th scope="col">Workspace</th><th scope="col">狀態</th><th scope="col">操作</th></tr></thead>
-        <tbody>{resource.data.map(workspace => <tr key={workspace.id}>
-          <td><strong>{workspace.name}</strong></td>
-          <td><StatusBadge tone={workspace.enabled ? 'success' : 'neutral'}>{workspace.enabled ? '已啟用' : '已停用'}</StatusBadge></td>
-          <td>{platformAdmin || project.limits.workspace_ids.includes(workspace.id) ? <Button compact disabled={Boolean(editing || resource.error)} aria-label={`編輯 Workspace ${workspace.id}`} onClick={() => { setEditing(workspace); setMessage(''); }}>編輯</Button> : null}</td>
-        </tr>)}</tbody>
-      </DataTable> : resource.data && !editing ? <EmptyState title="尚未綁定 Workspace" text="綁定後可在任務政策中啟用該 Workspace。" heading="h3" /> : null}
-    </Panel>
-    <Panel title="Project 資訊">
-      <AdminForm title="編輯基本資料" submit="儲存基本資料" success={projectMessage}
-        onSave={async data => {
-          setProjectMessage('');
-          onSaved(await client.updateProject(project.id, { name: field(data, 'name').trim(), background: field(data, 'background') }));
-          setProjectMessage('已儲存基本資料。');
-        }}>
-        <TextField label="名稱" name="name" defaultValue={project.name} required />
-        <TextAreaField label="背景" name="background" defaultValue={project.background} rows={5} />
-      </AdminForm>
-    </Panel>
-  </div>;
+      {active === 'agents' ? <ProjectAgents client={client} scope={scope} enterprise={resources}
+        session={session} onAccessLost={onAccessLost} /> : null}
+      {active === 'agent-resources' && resourceAccess ? <AgentResourcesPage request={client.request}
+        scope={scope} access={resourceAccess} session={session} /> : null}
+      {active === 'policy' && project ? <div className="ag-stack">
+        {canWriteProject && !archived ? <ProjectSettings client={client} project={project} onSaved={resource.replace} />
+          : <Panel title="Project 資訊">
+            <dl className="workbench-facts">
+              <div><dt>Workspace</dt><dd><code>{project.workspace_id}</code></dd></div>
+              <div><dt>名稱</dt><dd>{project.name}</dd></div>
+              <div><dt>背景</dt><dd className="resource-preserve">{project.background}</dd></div>
+            </dl>
+          </Panel>}
+        <ProjectPolicy client={client} project={project} onSaved={resource.replace} onReload={resource.reload}
+          reloading={resource.loading} canWriteLimits={canWriteLimits} readOnly={!canWriteProject || Boolean(archived)} />
+      </div> : null}
+      {active === 'costs' && resources.costs ? <CostPage embedded read={resources.costs} route={route} scope={scope}
+        onAccessLost={onAccessLost} canOpenTask={canTasks}
+        budgetRequest={workbenchAction(session, 'budget.write', scope) ? client.request : undefined} /> : null}
+      {active === 'tasks' ? <div className="ag-stack">
+        <DiagnosticsPage embedded resources={resources} route={route} scope={scope} session={session}
+          onAccessLost={onAccessLost} canCompare={canAgents} canReadCosts={canCosts} />
+        <ProjectNodeAvailability embedded request={client.request} scope={scope} />
+        <p><a href={scopedHref('workflows', scope)}>查看工作流程執行</a></p>
+      </div> : null}
+      {active === 'rehearsal' ? <WorkbenchRehearsalPage embedded key={`${workspaceId}/${projectId}`}
+        request={client.request} scope={scope} query={route.query} /> : null}
+    </> : <Notice message="目前身分在此 Project 沒有可用的管理功能。" />}
+  </>;
 }
 
-function WorkspaceForm({ workspace, onCancel, onSave }: {
-  workspace?: Workspace;
-  onCancel: () => void;
-  onSave: (id: string, values: Pick<Workspace, 'name' | 'enabled'>) => Promise<void>;
+function ProjectSettings({ client, project, onSaved }: {
+  client: AdminClient; project: Project; onSaved: (project: Project) => void;
 }) {
-  return <AdminForm title={workspace ? `編輯 ${workspace.id}` : '綁定新 Workspace'} submit="儲存 Workspace" onCancel={onCancel}
-    onSave={data => onSave(workspace?.id ?? field(data, 'id'), {
-      name: field(data, 'name').trim(), enabled: data.has('enabled'),
-    })}>
-    {workspace ? null : <TextField label="Workspace ID" name="id" required hint={idHint} {...identifier} />}
-    <TextField label="名稱" name="name" required defaultValue={workspace?.name} />
-    <label className="admin-check"><input type="checkbox" name="enabled" defaultChecked={workspace?.enabled ?? true} />啟用 Workspace</label>
-  </AdminForm>;
+  const [projectMessage, setProjectMessage] = useState('');
+  return <Panel title="Project 資訊">
+    <AdminForm title="編輯基本資料" submit="儲存基本資料" success={projectMessage}
+      onSave={async data => {
+        setProjectMessage('');
+        onSaved(await client.updateProject(project.workspace_id, project.id, {
+          name: field(data, 'name').trim(), background: field(data, 'background'),
+        }));
+        setProjectMessage('已儲存基本資料。');
+      }}>
+      <TextField label="名稱" name="name" defaultValue={project.name} required />
+      <TextAreaField label="背景" name="background" defaultValue={project.background} rows={5} />
+    </AdminForm>
+  </Panel>;
 }
 
 const policyFields = [
-  ['workspace_ids', 'Workspace ID'],
   ['capabilities', '能力'],
   ['tools', '工具'],
   ['resource_pools', '資源池 ID'],
@@ -221,7 +283,6 @@ const policyFields = [
 
 function readPolicy(data: FormData, prefix: string): Policy {
   return {
-    workspace_ids: ids(data, `${prefix}workspace_ids`),
     capabilities: ids(data, `${prefix}capabilities`),
     tools: ids(data, `${prefix}tools`),
     resource_pools: ids(data, `${prefix}resource_pools`),
@@ -248,9 +309,9 @@ function PolicyFields({ title, value, prefix, disabled, rateLimit }: {
   </fieldset>;
 }
 
-function ProjectPolicy({ client, project, onSaved, onReload, reloading, platformAdmin, readOnly }: {
+function ProjectPolicy({ client, project, onSaved, onReload, reloading, canWriteLimits, readOnly }: {
   client: AdminClient; project: Project; onSaved: (project: Project) => void; onReload: () => void; reloading: boolean;
-  platformAdmin: boolean; readOnly: boolean;
+  canWriteLimits: boolean; readOnly: boolean;
 }) {
   const [success, setSuccess] = useState('');
   const [saving, setSaving] = useState(false);
@@ -277,9 +338,9 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           setSuccess('');
           setSaving(true);
           try {
-            const saved = await client.savePolicy(project.id, {
+            const saved = await client.savePolicy(project.workspace_id, project.id, {
               expected_version: project.policy_version,
-              limits: platformAdmin ? { ...readPolicy(data, 'limit_'), rate_limit_rps: Number(field(data, 'limit_rate_limit_rps')) } : undefined,
+              limits: canWriteLimits ? { ...readPolicy(data, 'limit_'), rate_limit_rps: Number(field(data, 'limit_rate_limit_rps')) } : undefined,
               policy: readPolicy(data, 'policy_'),
             });
             onSaved(saved);
@@ -289,7 +350,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           }
         }}>
         <div className="admin-policy-grid">
-          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!platformAdmin} rateLimit={project.limits.rate_limit_rps ?? 0} />
+          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!canWriteLimits} rateLimit={project.limits.rate_limit_rps ?? 0} />
           <PolicyFields title="啟用政策" prefix="policy_" value={project.policy} />
         </div>
       </AdminForm>}

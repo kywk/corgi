@@ -29,7 +29,11 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
   const formId = useId();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
-  const names = new Map((projects.failure ? [] : projects.data ?? []).map(project => [project.id, project.name]));
+  const projectList = projects.failure ? [] : projects.data ?? [];
+  const names = new Map(projectList.map(project => [project.id, project.name]));
+  const projectScopes = new Map(projectList.flatMap(project =>
+    project.workspace_id ? [[project.id, { workspace_id: project.workspace_id, project_id: project.id }] as const] : [],
+  ));
   const current = new Map(policy.settings.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
   const candidate = new Map(settings.project_overrides.map(({ project_id, rule }) => [project_id, rule]));
   const saved = new Map((edit?.original ?? policy.settings).project_overrides.map(({ project_id, rule }) => [project_id, rule]));
@@ -95,7 +99,7 @@ export function ProjectPolicyScope({ policy, settings, projects, readOnly, edit 
           const published = live ?? policy.settings.baseline;
           const changed = Boolean(rule) !== Boolean(live) || !samePolicyRule(effective, published);
           return <tr key={id} className={changed ? 'policy-scope-changed' : undefined}>
-            <th scope="row">{names.has(id) ? <a className="admin-row-link" href={agentResourcesHref(id)}>{name}</a> : name}
+            <th scope="row">{projectScopes.has(id) ? <a className="admin-row-link" href={agentResourcesHref(projectScopes.get(id))}>{name}</a> : name}
               {rule ? <RuleDetails rule={rule} /> : null}</th>
             <td>
               {edit && names.has(id) ? <select className="ag-input" aria-label={`開放方式 · ${name}`} name={`rule-${id}`} form={formId}

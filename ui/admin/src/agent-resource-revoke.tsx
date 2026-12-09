@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react';
+import type { AdminScope } from './api';
 import { Button } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField, useAdminAction } from './components';
 import { ResourceFailure } from './agent-resource-content';
@@ -7,10 +8,10 @@ import type { ResourceOperationsAPI } from './agent-resource-operations-api';
 import { resourceNeedsReload } from './agent-resources-api';
 import type { ResourceVersion } from './agent-resources-api';
 
-export function ResourceRevoke({ api, version, projectId, usageTotal, disabled, reload, onRevoked }: {
+export function ResourceRevoke({ api, version, scope, usageTotal, disabled, reload, onRevoked }: {
   api: ResourceOperationsAPI;
   version: ResourceVersion;
-  projectId?: string;
+  scope?: Required<AdminScope>;
   usageTotal?: number;
   disabled: boolean;
   reload: () => void;
@@ -48,7 +49,7 @@ export function ResourceRevoke({ api, version, projectId, usageTotal, disabled, 
       }}>
         <h1 id={title}>撤銷「{version.name}」v{version.revision}</h1>
         <div className="resource-operation-context">
-          <span>{projectId ? <>Project <code>{projectId}</code></> : '平台資源庫'}</span>
+          <span>{scope ? <>Project <code>{scope.project_id}</code></> : '平台資源庫'}</span>
           {usageTotal !== undefined ? <span>授權範圍內有 {usageTotal} 筆直接引用</span> : null}
         </div>
         <p id={impact}>引用此版本的任務將停止新送件、重試與領件。排隊中的任務會標記撤銷，執行中的任務會啟動取消流程。</p>

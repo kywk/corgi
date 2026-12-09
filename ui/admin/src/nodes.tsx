@@ -2,9 +2,9 @@ import { useCallback, useId, useState } from 'react';
 import { Button, DataTable, EmptyState, Field, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { BadgeTone } from '@agent-gateway/ui';
 import type { NodeAgentResourceCapabilities } from './agent-resource-metadata';
-import type { AdminClient, AdminRequest, GatewayNode, NodeSettings, ReportScope } from './api';
+import type { AdminClient, AdminRequest, AdminScope, GatewayNode, NodeProjectScope, NodeSettings } from './api';
 import { ConnectionSummary, WorkerPools } from './outbound-sessions-view';
-import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, ids, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
+import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, isIdentifier, OneTimeToken, Panel, ReadFeedback, TextAreaField, TextField, useAdminRead } from './components';
 
 const health: Record<GatewayNode['status'], { label: string; tone: BadgeTone }> = {
   online: { label: '在線', tone: 'success' },
@@ -19,15 +19,17 @@ type NodeWithAgentResources = GatewayNode & { agent_resource_capabilities?: Node
 type AvailableNode = Pick<GatewayNode, 'node_id' | 'name' | 'kind' | 'mode' | 'status' | 'capacity' |
   'available_slots' | 'last_heartbeat_at' | 'ready_model_ids'> & { model_route: string };
 
-export function ProjectNodeAvailability({ request, scope }: { request: AdminRequest; scope: ReportScope }) {
-  const { workbench_workspace_id, workbench_project_id } = scope;
+export function ProjectNodeAvailability({ request, scope, embedded = false }: {
+  request: AdminRequest; scope: AdminScope; embedded?: boolean;
+}) {
+  const { workspace_id, project_id } = scope;
   const read = useCallback(async (signal: AbortSignal) => {
-    const query = new URLSearchParams({ workbench_workspace_id: workbench_workspace_id!, workbench_project_id: workbench_project_id! });
+    const query = new URLSearchParams({ workspace_id: workspace_id!, ...(project_id ? { project_id } : {}) });
     return (await request<{ nodes: AvailableNode[] }>(`/nodes/availability?${query}`, { signal })).nodes;
-  }, [request, workbench_workspace_id, workbench_project_id]);
+  }, [request, workspace_id, project_id]);
   const nodes = useAdminRead(read, seatRefreshMs);
   return <>
-    <PageHeader title="Project 節點席位" />
+    {!embedded ? <PageHeader title="Project 節點席位" /> : null}
     <Panel title="執行節點可用量" flush actions={<Button compact onClick={nodes.reload} disabled={nodes.loading}>重新整理</Button>}>
       <ReadFeedback resource={nodes} label="Project 節點席位" />
       {nodes.data?.length ? <DataTable caption="Project 節點席位">
@@ -53,7 +55,8 @@ export function NodesPage({ client }: { client: AdminClient }) {
   const [message, setMessage] = useState('');
   const [query, setQuery] = useState('');
   const keyword = query.trim().toLowerCase();
-  const nodes = resource.data?.filter(node => [node.node_id, node.name, node.pool_id, ...(node.project_ids ?? []),
+  const nodeScopeLabels = (node: GatewayNode) => (node.projects ?? []).map(item => `${item.workspace_id}/${item.project_id}`);
+  const nodes = resource.data?.filter(node => [node.node_id, node.name, node.pool_id, ...nodeScopeLabels(node),
     ...(node.capabilities ?? []), ...(node.ready_model_ids ?? [])].some(value => value.toLowerCase().includes(keyword)));
   const editedNode = editing && editing !== 'new' ? resource.data?.find(node => node.node_id === editing.id) : undefined;
   const showEditor = editing === 'new' || Boolean(editedNode);
@@ -96,7 +99,7 @@ export function NodesPage({ client }: { client: AdminClient }) {
             <th scope="row"><strong>{node.name}</strong><code className="admin-subline">{node.node_id}</code>
               <span className="admin-subline ag-hint">{node.kind === 'manager' ? 'Manager' : 'Worker'} · {node.mode === 'managed' ? '受管' : '自管'}</span>
               <NodeCapabilities node={node} /></th>
-            <td><code>{node.pool_id}</code><IdentifierList values={node.project_ids} /></td>
+            <td><code>{node.pool_id}</code><IdentifierList values={nodeScopeLabels(node)} /></td>
             <td><StatusBadge tone={state.tone}>{state.label}</StatusBadge></td>
             <td><ConnectionSummary source={node} /></td>
             <td className="admin-seat-count"><strong>{node.available_slots}</strong>／{node.capacity}<WorkerPools pools={node.worker_pools} /></td>
@@ -191,18 +194,50 @@ function ResourcePoolEditor({ client, lookup, onSaved }: {
   </>;
 }
 
+function parseNodeProjects(raw: string): NodeProjectScope[] {
+  const seen = new Set<string>();
+  const scopes: NodeProjectScope[] = [];
+  for (const token of raw.split(/[\s,]+/).filter(Boolean)) {
+    const slash = token.indexOf('/');
+    const workspace_id = slash > 0 ? token.slice(0, slash) : '';
+    const project_id = slash > 0 ? token.slice(slash + 1) : '';
+    if (!isIdentifier(workspace_id) || !isIdentifier(project_id)) {
+      throw new Error(`「${token}」格式無效，請使用 workspace_id/project_id（每行或逗號分隔）。`);
+    }
+    const key = `${workspace_id}/${project_id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      scopes.push({ workspace_id, project_id });
+    }
+  }
+  return scopes;
+}
+
 function NodeForm({ node, onCancel, onSave }: {
   node?: GatewayNode; onCancel: () => void; onSave: (id: string, values: NodeSettings, enabled: boolean) => Promise<void>;
 }) {
   return <AdminForm title={node ? '編輯節點設定' : '新增節點設定'} submit={node ? '儲存節點' : '登錄並核發憑證'} onCancel={onCancel}
-    onSave={data => onSave(node?.node_id ?? field(data, 'id'), {
-      name: field(data, 'name').trim(),
-      kind: field(data, 'kind') === 'manager' ? 'manager' : 'worker',
-      mode: field(data, 'mode') === 'self_managed' ? 'self_managed' : 'managed',
-      pool_id: field(data, 'pool_id'),
-      capacity: Number(field(data, 'capacity')),
-      project_ids: ids(data, 'project_ids'),
-    }, data.has('enabled'))}>
+    onSave={data => {
+      const textarea = document.querySelector<HTMLTextAreaElement>('textarea[name="projects"]');
+      let projects: NodeProjectScope[];
+      try {
+        projects = parseNodeProjects(field(data, 'projects'));
+        textarea?.setCustomValidity('');
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : '授權範圍格式無效。';
+        textarea?.setCustomValidity(message);
+        textarea?.reportValidity();
+        return Promise.reject(cause);
+      }
+      return onSave(node?.node_id ?? field(data, 'id'), {
+        name: field(data, 'name').trim(),
+        kind: field(data, 'kind') === 'manager' ? 'manager' : 'worker',
+        mode: field(data, 'mode') === 'self_managed' ? 'self_managed' : 'managed',
+        pool_id: field(data, 'pool_id'),
+        capacity: Number(field(data, 'capacity')),
+        projects,
+      }, data.has('enabled'));
+    }}>
     {node ? null : <TextField label="節點 ID" name="id" required hint={idHint} {...identifier} />}
     <TextField label="名稱" name="name" required defaultValue={node?.name} />
     <div className="admin-numeric">
@@ -215,7 +250,10 @@ function NodeForm({ node, onCancel, onSave }: {
     </div>
     <TextField label="資源池 ID" name="pool_id" required {...identifier} defaultValue={node?.pool_id} />
     <TextField label="席位總數" name="capacity" type="number" min={1} step={1} required defaultValue={node?.capacity ?? 1} />
-    <TextAreaField label="授權 Project ID" name="project_ids" rows={3} hint="每行填一個識別碼，也可用逗號分隔。" defaultValue={node?.project_ids?.join('\n')} />
+    <TextAreaField label="授權範圍（workspace_id/project_id）" name="projects" rows={3}
+      hint="每行填一個 workspace_id/project_id，也可用逗號分隔。external 節點須恰有一項。"
+      defaultValue={node?.projects?.map(item => `${item.workspace_id}/${item.project_id}`).join('\n')}
+      onInput={event => event.currentTarget.setCustomValidity('')} />
     {node ? <label className="admin-check"><input type="checkbox" name="enabled" defaultChecked={node.enabled} />啟用節點</label> : null}
   </AdminForm>;
 }

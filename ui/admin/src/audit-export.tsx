@@ -8,8 +8,8 @@ import type { AuditExportFilters } from './workbench-api';
 import type { WorkbenchScope } from './workbench-auth';
 import { DetailHeader } from './workbench-shell';
 
-export function AuditExportStart({ request, scope, canonical, filters, keyword }: {
-  request: AdminRequest; scope: WorkbenchScope; canonical: boolean; filters: AuditExportFilters; keyword?: string;
+export function AuditExportStart({ request, scope, filters, keyword }: {
+  request: AdminRequest; scope: WorkbenchScope; filters: AuditExportFilters; keyword?: string;
 }) {
   const api = useMemo(() => auditExportAPI(request), [request]);
   const { run, busy, error } = useAdminAction();
@@ -19,7 +19,7 @@ export function AuditExportStart({ request, scope, canonical, filters, keyword }
       : <div className="ag-actions"><Button disabled={busy} onClick={() => {
         void run(async () => {
           const back = window.location.hash;
-          const checkpoint = await api.create(scope, filters, canonical);
+          const checkpoint = await api.create(scope, filters);
           window.location.hash = adminHref('audit', { id: checkpoint.checkpoint_id, detail: 'export', query: { return_to: back } });
         });
       }}>{busy ? '建立中…' : '建立目前條件的匯出'}</Button></div>}

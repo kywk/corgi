@@ -31,7 +31,7 @@ export interface RudyEvidenceSummary {
   checked: RudyEvidenceFact[];
   results: RudyEvidenceFact[];
   pending: string[];
-  sandbox_source?: { legacy_project_id: string; resource_id: string };
+  sandbox_source?: { workspace_id: string; project_id: string; resource_id: string };
 }
 
 export interface RudyHandoffPreview {
@@ -47,7 +47,7 @@ export interface RudyHandoff {
 }
 
 export function rudyHistoryAPI(request: AdminRequest, workspace: string) {
-  const root = `/workbench/workspaces/${encodeURIComponent(workspace)}/rudy`;
+  const root = `/workspaces/${encodeURIComponent(workspace)}/rudy`;
   const conversations = `${root}/conversations`;
   const conversation = (id: string) => `${conversations}/${encodeURIComponent(id)}`;
   return {

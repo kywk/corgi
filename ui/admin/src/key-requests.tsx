@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, DataTable, EmptyState, Notice, PageHeader, StatusBadge } from '@agent-gateway/ui';
 import type { AdminClient, AdminScope, AdminSession } from './api';
-import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, Panel, ReadFeedback,
+import { AdminForm, DateTime, field, identifier, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
 import { canActOnKeyRequest, claimKeyRequest, decideKeyRequest, keyRequestsHref, keyRequestStatuses,
   readKeyRequests, submitKeyRequest } from './key-requests-api';
@@ -22,7 +22,7 @@ function RequestStatus({ status }: { status: KeyRequestStatus }) {
 
 export function KeyRequestsPage({ client, route, session }: { client: AdminClient; route: AdminRoute; session: AdminSession }) {
   const scope = route.scope;
-  const pageKey = JSON.stringify([session.actor?.id, session.actor?.kind, scope.project_id, scope.workspace_id, route.id]);
+  const pageKey = JSON.stringify([session.actor.id, session.actor.kind, scope.workspace_id, scope.project_id, route.id]);
   if (route.id === 'new') return <KeyRequestFormPage key={pageKey} client={client} scope={scope} session={session}
     lineage={route.query.get('replaces_lineage_id') ?? undefined} />;
   return <KeyRequestReadPage key={pageKey} client={client} scope={scope} session={session} id={route.id}
@@ -32,39 +32,25 @@ export function KeyRequestsPage({ client, route, session }: { client: AdminClien
 function KeyRequestFormPage({ client, scope, session, lineage }: {
   client: AdminClient; scope: AdminScope; session: AdminSession; lineage?: string;
 }) {
-  const project = scope.project_id;
-  const allowed = Boolean(project && canActOnKeyRequest(session, 'key.issue', scope));
-  const workspaces = useAdminRead(useCallback(signal => client.workspaces(project!, signal), [client, project]), undefined, allowed);
-  const [scopeError, setScopeError] = useState(false);
-  const workspaceError = useId();
-  const available = workspaces.data?.filter(item => item.enabled && canActOnKeyRequest(session, 'key.issue', {
-    project_id: project, workspace_id: item.id,
-  }));
+  const { workspace_id: workspace, project_id: project } = scope;
+  const allowed = Boolean(workspace && project && canActOnKeyRequest(session, 'key.issue', { workspace_id: workspace, project_id: project }));
   const back = keyRequestsHref(scope);
-  if (!project || !allowed) return <>
+  if (!workspace || !project || !allowed) return <>
     <PageHeader title="申請正式環境 Key" />
-    <Notice message="請從具核發權限的 Project 開啟申請。" />
+    <Notice message="請從具核發權限的 Project（含 Workspace）開啟申請。" />
     <a href={back}>返回 Key 申請單</a>
   </>;
+  const target = { workspace_id: workspace, project_id: project };
   return <div className="ag-stack admin-key-requests">
-    <PageHeader title="申請正式環境 Key" description={`Project ${project}`} />
-    <div className="ag-panel"><div className="ag-panel-body" onSubmitCapture={event => {
-      const form = event.target;
-      if (!(form instanceof HTMLFormElement) || form.querySelector('input[name="workspace_ids"]:checked')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      setScopeError(true);
-      form.querySelector<HTMLInputElement>('input[name="workspace_ids"]')?.focus();
-    }}>
-      <ReadFeedback resource={workspaces} label=" Workspace" />
-      {available?.length && !workspaces.error ? <AdminForm title="申請資料" submit="送出申請" focusOnMount
+    <PageHeader title="申請正式環境 Key" description={`${workspace} / ${project}`} />
+    <div className="ag-panel"><div className="ag-panel-body">
+      <AdminForm title="申請資料" submit="送出申請" focusOnMount
         onCancel={() => { window.location.hash = back; }} onSave={async (data, form) => {
-          const workspaceIds = data.getAll('workspace_ids').map(String);
           const metadata = readMetadata(data, form);
           if (!metadata) return;
           const expires = field(data, 'expires_at');
-          const result = await submitKeyRequest(client.request, project, {
-            ...metadata, name: field(data, 'name').trim(), workspace_ids: workspaceIds,
+          const result = await submitKeyRequest(client.request, target, {
+            ...metadata, name: field(data, 'name').trim(),
             expires_at: expires ? new Date(expires).toISOString() : undefined,
             replaces_lineage_id: field(data, 'replaces_lineage_id') || undefined,
           });
@@ -72,21 +58,12 @@ function KeyRequestFormPage({ client, scope, session, lineage }: {
         }}>
         <TextField label="名稱" name="name" maxLength={256} required />
         <KeyMetadataFields />
-        <fieldset className="admin-options" aria-describedby={scopeError ? workspaceError : undefined} onChange={() => setScopeError(false)}>
-          <legend>授權 Workspace</legend>
-          {available.map(item => <label className="admin-check" key={item.id}>
-            <input name="workspace_ids" type="checkbox" value={item.id} defaultChecked={item.id === scope.workspace_id || available.length === 1} />
-            <span>{item.name ?? item.id} {item.name && item.name !== item.id ? <code>{item.id}</code> : null}</span>
-          </label>)}
-          {scopeError ? <p className="ag-field-error" id={workspaceError} role="alert">請選擇至少一個 Workspace。</p> : null}
-        </fieldset>
         <TextField label="Key 到期時間（本地時間）" name="expires_at" type="datetime-local"
           hint="留空時，領取後套用 Gateway 的預設期限。" />
         <TextField label="原譜系 ID" name="replaces_lineage_id" {...identifier} defaultValue={lineage}
           hint="擴大範圍或改為正式環境時填寫。領取後會建立新譜系。" />
-      </AdminForm> : available?.length === 0 && !workspaces.error ? <EmptyState heading="h3" title="目前沒有可申請的 Workspace" /> : null}
+      </AdminForm>
     </div></div>
-    {!available?.length ? <a className="admin-key-request-link" href={back}>返回 Key 申請單</a> : null}
   </div>;
 }
 
@@ -119,9 +96,9 @@ function KeyRequestReadPage({ client, scope, session, id, focus }: {
     </div>;
   }
 
-  const canSubmit = Boolean(project && canActOnKeyRequest(session, 'key.issue', scope));
+  const canSubmit = Boolean(workspace && project && canActOnKeyRequest(session, 'key.issue', { workspace_id: workspace, project_id: project }));
   return <div className="ag-stack admin-key-requests">
-    <PageHeader title="Key 申請單" description={project ? `Project ${project}${workspace ? ` / Workspace ${workspace}` : ''}` : undefined}
+    <PageHeader title="Key 申請單" description={workspace ? `${workspace}${project ? ` / ${project}` : ''}` : undefined}
       actions={canSubmit ? <a className="button primary" href={keyRequestsHref(scope, 'new')}>申請正式環境 Key</a> : undefined} />
     <Panel title="審核佇列" flush>
       <div className="ag-panel-body ag-stack">
@@ -141,8 +118,8 @@ function KeyRequestReadPage({ client, scope, session, id, focus }: {
         <thead><tr><th scope="col">申請</th><th scope="col">狀態</th></tr></thead>
         <tbody>{resource.data.map(item => <tr key={item.id}>
           <th scope="row"><a ref={item.id === focus ? returnFocus : undefined} className="admin-row-link"
-            href={keyRequestsHref({ project_id: item.project_id, workspace_id: workspace }, item.id)}>{item.name}</a>
-            <span className="admin-subline"><code>{item.project_id}</code> / {item.workspace_ids.join('、')}</span>
+            href={keyRequestsHref({ workspace_id: item.workspace_id, project_id: item.project_id }, item.id)}>{item.name}</a>
+            <span className="admin-subline"><code>{item.workspace_id}</code> / <code>{item.project_id}</code></span>
           </th>
           <td><RequestStatus status={item.status} />
             {item.status === 'pending' || item.status === 'approved' ? <span className="admin-subline"><DateTime value={item.request_expires_at} utc /></span> : null}
@@ -167,9 +144,9 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
   const rejectButton = useRef<HTMLButtonElement>(null);
   const focusReturn = useRef(false);
   const focusDecision = useRef<'approve' | 'reject'>(null);
-  const mine = item.requested_by === session.actor?.id;
-  const allows = (action: 'key.issue' | 'key.approve') => item.workspace_ids.every(workspace =>
-    canActOnKeyRequest(session, action, { project_id: item.project_id, workspace_id: workspace }));
+  const mine = item.requested_by === session.actor.id;
+  const target = { workspace_id: item.workspace_id, project_id: item.project_id };
+  const allows = (action: 'key.issue' | 'key.approve') => canActOnKeyRequest(session, action, target);
   const canDecide = item.status === 'pending' && !mine && allows('key.approve');
   const canClaim = item.status === 'approved' && mine && allows('key.issue');
 
@@ -198,8 +175,8 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
       <div className="ag-stack">
         <RequestStatus status={item.status} />
         <dl className="admin-key-request-details">
+          <div><dt>Workspace</dt><dd><code>{item.workspace_id}</code></dd></div>
           <div><dt>Project</dt><dd><code>{item.project_id}</code></dd></div>
-          <div><dt>Workspace</dt><dd><IdentifierList values={item.workspace_ids} /></dd></div>
           <div><dt>申請人</dt><dd><code>{item.requested_by}</code></dd></div>
           <div><dt>負責人</dt><dd><code>{item.owner_actor_id}</code></dd></div>
           <div><dt>所屬團隊</dt><dd>{item.owning_team}</dd></div>
@@ -244,7 +221,7 @@ function KeyRequestDetails({ item: initial, client, session, reload, back }: {
     </Panel>
     <div className="ag-actions">
       <a className="admin-key-request-link" href={back}>返回審核佇列</a>
-      {item.key_id ? <a className="admin-key-request-link" href={projectHref(item.project_id, 'keys', item.workspace_ids.length === 1 ? item.workspace_ids[0] : undefined)}>開啟 Project Keys</a> : null}
+      {item.key_id ? <a className="admin-key-request-link" href={projectHref({ workspace_id: item.workspace_id, project_id: item.project_id }, 'keys')}>開啟 Project Keys</a> : null}
     </div>
   </div>;
 }

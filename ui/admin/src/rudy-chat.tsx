@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button, Notice } from '@agent-gateway/ui';
 import { AdminError, describeAdminError } from './api';
-import type { AdminRequest } from './api';
+import type { AdminRequest, AdminScope } from './api';
 import { DateTime, ReadFeedback, TextAreaField, useAdminAction, useAdminRead } from './components';
 import { adminHref } from './routes';
 import { rudyChatAPI, rudyChatRequestKey } from './rudy-chat-api';
@@ -9,7 +9,6 @@ import type { RudyChatContext, RudyChatGuidance, RudyChatRequest, RudyChatTurn }
 import type { RudyPageContext } from './rudy-context';
 import { rudyHistoryAPI } from './rudy-history-api';
 import type { RudyEvidenceRef } from './rudy-history-api';
-import type { WorkbenchScope } from './workbench-auth';
 import './rudy-chat.css';
 
 const chatErrors: Record<string, string> = {
@@ -40,12 +39,12 @@ const routeReasons: Record<string, string> = {
 };
 const number = new Intl.NumberFormat('zh-TW');
 
-function pageReference(page: string, scope: WorkbenchScope, source: RudyPageContext, canReadTasks: boolean): RudyChatContext {
+function pageReference(page: string, scope: AdminScope, source: RudyPageContext, canReadTasks: boolean): RudyChatContext {
   if (source.verificationWorkId && !scope.workspace_id) return { page, verification_work_id: source.verificationWorkId };
   if (source.sandboxRunId && scope.workspace_id) return { page, sandbox_run_id: source.sandboxRunId };
   const draft = source.draft;
   if (draft?.kind === 'gateway' && !scope.workspace_id) return { page, gateway_draft_id: draft.id, draft_version: draft.version };
-  if (draft?.kind === 'resource' && (source.legacyScope ? scope.project_id : !scope.workspace_id)) {
+  if (draft?.kind === 'resource' && (source.scope?.project_id ? scope.project_id : !scope.workspace_id)) {
     return { page: 'agent-resources', resource_id: draft.id, draft_version: draft.version };
   }
   if (source.taskId && scope.workspace_id && canReadTasks) return { page, task_id: source.taskId, attempt_id: source.attemptId };
@@ -59,7 +58,7 @@ function historyEvidence(context: RudyChatContext, project?: string): RudyEviden
 }
 
 export function RudyChatPanel({ request, scope, page, source, canReadTasks, conversationId, saveHistory = false, onTurn }: {
-  request: AdminRequest; scope: WorkbenchScope; page: string; source: RudyPageContext; canReadTasks: boolean;
+  request: AdminRequest; scope: AdminScope; page: string; source: RudyPageContext; canReadTasks: boolean;
   conversationId?: string; saveHistory?: boolean; onTurn?: (turn: RudyChatTurn) => void;
 }) {
   const heading = useId();

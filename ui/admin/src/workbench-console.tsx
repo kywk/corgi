@@ -1,160 +1,87 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { DataTable, EmptyState, Field, Loading, Notice, PageHeader } from '@agent-gateway/ui';
-import type { AdminClient, AdminConnection, AdminRequest, ReportScope } from './api';
+import type { AdminClient, AdminConnection, AdminScope, AdminSession } from './api';
 import { AuditExportPage, AuditExportStart } from './audit-export';
-import { Panel } from './components';
+import { Panel, ReadFeedback, useAdminRead } from './components';
+import { CompanyAgentsPage } from './company-agents';
+import { AgentResourcesPage } from './agent-resource-route';
+import { CompanyEvaluation, CompanyEvaluationEntry } from './enterprise/agent-evaluation';
 import { CostPage } from './enterprise/costs';
 import { AuditSearchPage, DiagnosticsPage } from './enterprise/diagnostics';
-import { auditRoles, canList, hasGrant, roleLabels } from './enterprise/model';
-import type { EnterpriseResources, ScopedSession } from './enterprise/model';
+import type { EnterpriseResources } from './enterprise/model';
 import { OverviewPage } from './enterprise/overview';
-import { gatewayEnterprise, useScopedClient } from './enterprise/scoped-client';
+import { releaseTargetEnabled } from './enterprise/release-api';
+import { ReleaseInboxPage, ReleaseInboxSummary } from './enterprise/release-inbox';
+import { AuditRevision, GovernedCatalog } from './enterprise/releases';
+import { gatewayEnterprise, useAccessRecovery, useScopedClient } from './enterprise/scoped-client';
 import { WorkflowPage } from './enterprise/workflows';
 import { EventDeliveriesPage, EventSubscriptionsPage } from './event-subscriptions';
+import { canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
 import { KeyLeakReportPage } from './key-leak-report';
-import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
 import { KeyRequestsPage } from './key-requests';
 import { KeyReviewsPage } from './key-reviews';
-import { canReadGovernanceSettings, canWriteGovernanceSettings, GovernanceSettingsPage } from './governance-settings';
-import { ProjectNodeAvailability } from './nodes';
+import { NodesPage, ProjectNodeAvailability } from './nodes';
+import { ProjectPage, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
-import { RudyGatewayPage } from './rudy-gateway';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
 import { RudyEntry } from './rudy-context';
+import { RudyGatewayPage } from './rudy-gateway';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
-import { canManageEventSubscriptions, canReportKeyLeak, v1PageAllowed } from './workbench-access';
-import type { WorkbenchScope, WorkbenchSession } from './workbench-auth';
-import { anyWorkbenchAction, legacyScopeForProject, workbenchAction, workbenchGlobalAdmin, workbenchHref, workbenchRoles,
-  workbenchScopeQuery, workbenchScopesForLegacy } from './workbench-auth';
+import { entryHref, homeHref, pageAllowed, resourceLibraryAccess } from './workbench-access';
+import type { WorkbenchWorkspace } from './workbench-auth';
+import { anyWorkbenchAction, isSuperadmin, workbenchAction, workbenchRoles } from './workbench-auth';
 import { IdentityPage } from './workbench-identity';
-import { WorkbenchProjectPage } from './workbench-publication';
-import { canReadRehearsals } from './workbench-rehearsal';
 import { adminNavigation, WorkbenchShell } from './workbench-shell';
 
-type LegacyContentProps = {
-  client: AdminClient; request: AdminRequest; resources: EnterpriseResources; session: ScopedSession;
-  route: AdminRoute; globalAdministrator: boolean; onAccessLost: () => void;
-};
 type Props = {
-  connection: AdminConnection; session: ScopedSession & { workbench: WorkbenchSession };
-  onLogout: () => Promise<void>; legacyContent: (props: LegacyContentProps) => ReactNode;
+  connection: AdminConnection;
+  session: AdminSession;
+  onLogout: () => Promise<void>;
+  resources?: EnterpriseResources;
+  mode?: string;
+  fixtureControls?: ReactNode;
 };
 
-export function WorkbenchConsole({ connection, session, onLogout, legacyContent }: Props) {
+export function WorkbenchConsole({ connection, session, onLogout, resources, mode, fixtureControls }: Props) {
   const route = useRoute();
-  const projection = session.workbench;
-  const scope = {
-    workspace_id: route.query.get('workbench_workspace_id') || undefined,
-    project_id: route.query.get('workbench_project_id') || undefined,
-  };
-  const selected = projection.workspaces.find(workspace => workspace.id === scope.workspace_id);
-  const scoped = route.query.has('workbench_workspace_id') || route.query.has('workbench_project_id');
-  const legacyScoped = Boolean(route.scope.project_id || route.scope.workspace_id);
-  const validScope = !scoped || Boolean(selected && (!scope.project_id || selected.project_ids.includes(scope.project_id)) &&
-    !legacyScoped && route.query.getAll('workbench_workspace_id').length <= 1 && route.query.getAll('workbench_project_id').length <= 1 &&
-    !(route.query.has('workbench_project_id') && !scope.project_id));
-  const globalAdministrator = workbenchGlobalAdmin(session) || workbenchAction(session, 'roles.assign');
+  const scope = route.scope;
+  const selected = session.workspaces.find(workspace => workspace.id === scope.workspace_id);
+  const globalAdministrator = isSuperadmin(session) || workbenchAction(session, 'roles.assign');
+  const validScope = !scope.workspace_id || isSuperadmin(session) || Boolean(
+    selected && (!scope.project_id || selected.project_ids.includes(scope.project_id)),
+  );
 
-  function allowed(page: AdminPage, target: WorkbenchScope, current = false) {
-    const legacy = current && !target.workspace_id ? route.scope : {};
-    const fromLegacy = (name: AdminPage) => v1PageAllowed(name, session, legacy, true);
-    const report = (action: string) => target.workspace_id
-      ? workbenchAction(session, action, target) || workbenchGlobalAdmin(session)
-      : anyWorkbenchAction(session, action) || fromLegacy(page) || globalAdministrator;
-    switch (page) {
-      case 'scope':
-      case 'access': return true;
-      case 'workbench': return current && route.id === 'rehearsal'
-        ? canReadRehearsals(session, target) : report('settings.read') || report('release.publish');
-      case 'providers': return anyWorkbenchAction(session, 'provider.read') || globalAdministrator;
-      case 'event-subscriptions':
-        return canManageEventSubscriptions(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
-      case 'key-leak-report':
-        return canReportKeyLeak(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
-      case 'key-requests': return canOpenKeyRequests(session) && (!current || !target.workspace_id);
-      case 'key-reviews': return report('key.review') || report('audit.read');
-      case 'governance-settings':
-        return canReadGovernanceSettings(session) && (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id);
-      case 'rudy': return (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write') ||
-        !route.id && workbenchAction(session, 'project.write')) &&
-        (!current || !target.workspace_id && !legacy.project_id && !legacy.workspace_id && !route.detail);
-      case 'overview': return report('statistics.read');
-      case 'costs': return report('cost.read');
-      case 'audit':
-        if (current && route.detail === 'export') return anyWorkbenchAction(session, 'audit.export') ||
-          session.grants.some(grant => grant.permissions?.includes('audit.export'));
-        return report('audit.read');
-      case 'tasks':
-      case 'workflows':
-        return target.workspace_id ? globalAdministrator || workbenchAction(session, 'settings.read', target)
-          : globalAdministrator || fromLegacy(page) || anyWorkbenchAction(session, 'settings.read');
-      case 'projects': return globalAdministrator || fromLegacy(page) ||
-        anyWorkbenchAction(session, 'settings.read', 'project.write', 'key.issue', 'agent.write', 'harness.write', 'skill.write');
-      case 'release-inbox': return globalAdministrator || fromLegacy(page);
-      case 'nodes': return target.project_id ? globalAdministrator || workbenchAction(session, 'settings.read', target)
-        : globalAdministrator || fromLegacy(page);
-      case 'company-agents':
-      case 'agent-resources': return globalAdministrator || fromLegacy(page);
-    }
-  }
+  const allowed = (page: AdminPage, target: AdminScope, current = false) =>
+    pageAllowed(page, session, target, current ? route.id : '', current ? route.detail : '', current);
 
-  function href(page: AdminPage, target: WorkbenchScope = scope) {
-    if (page === 'key-reviews' && !target.workspace_id) return adminHref(page, { query: scopeQuery(route.scope) });
-    if (page === 'key-requests') {
-      const legacy = legacyScopeForProject(session, target);
-      const project = route.page === 'projects' ? route.id : route.scope.project_id;
-      return keyRequestsHref(legacy ?? (project ? { project_id: project, workspace_id: route.scope.workspace_id } : {}));
-    }
-    if (page === 'rudy' || page === 'event-subscriptions' || page === 'key-leak-report' || page === 'governance-settings') return adminHref(page);
-    if (page === 'projects') {
-      const legacy = legacyScopeForProject(session, target);
-      return legacy ? projectHref(legacy.project_id) : adminHref(page);
-    }
-    return page === 'company-agents' || page === 'agent-resources' || page === 'nodes' && !target.project_id || page === 'release-inbox'
-      ? adminHref(page) : workbenchHref(page, target);
-  }
-
-  function home(target: WorkbenchScope) {
-    const projectionScope = !target.workspace_id && projection.workspaces.length === 1
-      ? { workspace_id: projection.workspaces[0].id } : target;
-    const workspace = projection.workspaces.find(item => item.id === projectionScope.workspace_id);
-    const next = workspace?.project_ids.length === 1 && !projectionScope.project_id
-      ? { ...projectionScope, project_id: workspace.project_ids[0] } : projectionScope;
-    if (globalAdministrator || anyWorkbenchAction(session, 'release.publish') && allowed('workbench', next)) return href('workbench', next);
-    if (allowed('providers', next)) return href('providers', next);
-    if (allowed('overview', next)) return href('overview', next);
-    if (allowed('audit', next)) return href('audit', next);
-    return href('scope', next);
-  }
-
-  const entry = home(validScope ? scope : {});
-  useEffect(() => { if (route.isEntry) window.location.replace(entry); }, [route.isEntry, entry]);
+  const entry = homeHref(session, validScope ? scope : {});
   const canOpen = !route.notFound && validScope && allowed(route.page, scope, true);
-  const roles = [...new Set([
-    ...projection.assignments.map(assignment => workbenchRoles[assignment.role] ?? assignment.role),
-    ...session.grants.map(grant => roleLabels[grant.role]),
-  ])];
-  const scopeKey = JSON.stringify([route.page, scope.workspace_id, scope.project_id, route.scope.project_id, route.scope.workspace_id,
-    route.page === 'projects' ? route.id : undefined]);
-  const visibleWorkspaces = projection.workspaces;
+  const roles = [...new Set(session.assignments.map(assignment => workbenchRoles[assignment.role] ?? assignment.role))];
+  const scopeKey = JSON.stringify([route.page, scope.workspace_id, scope.project_id]);
+  const visibleWorkspaces = session.workspaces;
+
   const scopePicker = <div className="enterprise-picker">
     <Field label="目前 Workspace">{control => <select {...control} value={canOpen ? scope.workspace_id ?? '' : ''}
       onChange={event => {
         const workspace = visibleWorkspaces.find(item => item.id === event.currentTarget.value);
-        const next = { workspace_id: workspace?.id };
+        const next: AdminScope = workspace ? { workspace_id: workspace.id } : {};
         const keepPage = canScopePage(route.page) && allowed(route.page, next);
-        window.location.hash = keepPage ? href(route.page, next) : home(next);
+        window.location.hash = keepPage ? scopedNavigationHref(route.page, next) : homeHref(session, next);
       }}>
       <option value="">選擇 Workspace</option>
       {visibleWorkspaces.map(workspace => <option value={workspace.id} key={workspace.id}>{workspace.id}</option>)}
     </select>}</Field>
     {selected?.project_ids.length && canOpen ? <Field label="目前 Project">{control => <select {...control} value={scope.project_id ?? ''}
       onChange={event => {
-        const next = { workspace_id: scope.workspace_id, project_id: event.currentTarget.value || undefined };
-        window.location.hash = canScopePage(route.page) && allowed(route.page, next) ? href(route.page, next) : home(next);
+        const next: AdminScope = {
+          workspace_id: scope.workspace_id,
+          project_id: event.currentTarget.value || undefined,
+        };
+        const keepPage = canScopePage(route.page) && allowed(route.page, next);
+        window.location.hash = keepPage ? scopedNavigationHref(route.page, next) : homeHref(session, next);
       }}>
       <option value="">Workspace 全部 Project</option>
       {selected.project_ids.map(id => <option value={id} key={id}>{id}</option>)}
@@ -162,58 +89,69 @@ export function WorkbenchConsole({ connection, session, onLogout, legacyContent 
   </div>;
 
   const location = canOpen && route.page === 'event-subscriptions' && route.detail === 'deliveries' ? '投遞紀錄'
-    : canOpen && route.page === 'workbench' && route.id === 'rehearsal' ? '調度演練' : undefined;
+    : canOpen && route.page === 'projects' && route.detail === 'rehearsal' ? '調度演練'
+      : canOpen && route.page === 'projects' && route.id ? route.id : undefined;
+
   const shell = <WorkbenchShell page={canOpen ? route.page : 'scope'} home={entry} location={location}
-    canNavigate={page => allowed(page, canOpen ? scope : {})} href={page => href(page, canOpen ? scope : {})}
-    workspace={canOpen ? scope.workspace_id ?? route.scope.workspace_id : undefined}
-    project={canOpen ? scope.project_id ?? (route.page === 'projects' ? route.id || undefined : route.scope.project_id) : undefined}
+    canNavigate={page => allowed(page, canOpen ? scope : {})}
+    href={page => entryHref(page, canOpen ? scope : {})}
+    workspace={canOpen ? scope.workspace_id : undefined}
+    project={canOpen ? scope.project_id : undefined}
+    deployment={mode} controls={fixtureControls}
     scopePicker={scopePicker} roles={roles.join('、') || '無有效授權'} actor={session.actor?.id} onLogout={onLogout}
     topbarAction={<RudyEntry global />}>
-    {route.isEntry ? <Loading text="正在開啟管理台…" /> : !canOpen ? <>
+    {route.isEntry ? <EntryRedirect target={entry} /> : !canOpen ? <>
       <PageHeader title="目前無法存取這個頁面" />
       <Notice message="請從目前已授權的 Workspace 或 Project 重新選擇。" />
       <p><a href={entry}>返回授權首頁</a></p>
-    </> : route.page === 'scope' ? <ScopeHome projection={projection} href={home} /> :
+    </> : route.page === 'scope' ? <ScopeHome workspaces={session.workspaces} href={target => homeHref(session, target)} /> :
       <WorkbenchContent key={scopeKey} connection={connection} session={session} route={route} scope={scope}
-        canonical={scoped} globalAdministrator={globalAdministrator} legacyContent={legacyContent}
+        injectedResources={resources} globalAdministrator={globalAdministrator}
         canReadTasks={allowed('tasks', scope)} canReadCosts={allowed('costs', scope)} />}
     <RudyHandoffRoute request={connection.request} query={route.query} />
   </WorkbenchShell>;
 
-  const legacyAdmin = workbenchGlobalAdmin(session);
   const diagnose = 'rudy.model.diagnose';
-  if (!legacyAdmin && !anyWorkbenchAction(session, diagnose)) return shell;
-  const diagnosisWorkspaces = visibleWorkspaces.filter(item => legacyAdmin || workbenchAction(session, diagnose, { workspace_id: item.id }));
-  const mappings = canOpen && !scoped ? workbenchScopesForLegacy(session, {
-    ...route.scope, project_id: route.page === 'projects' ? route.id || undefined : route.scope.project_id,
-  }) : [];
-  const contextScope: WorkbenchScope = canOpen ? scoped ? scope : mappings.length === 1 ? mappings[0] : {} : {};
+  if (!isSuperadmin(session) && !anyWorkbenchAction(session, diagnose)) return shell;
+  const diagnosisWorkspaces = visibleWorkspaces.filter(item => isSuperadmin(session) || workbenchAction(session, diagnose, { workspace_id: item.id }));
   const source = canOpen && route.id ? route.page === 'providers' ? { providerId: route.id }
     : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
-  return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={contextScope}
+  return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={canOpen ? scope : {}}
     address={window.location.hash} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
-    allowGlobalChat={legacyAdmin || workbenchAction(session, diagnose)}
-    scopeForLegacy={legacy => {
-      const scopes = workbenchScopesForLegacy(session, legacy);
-      return scopes.length === 1 ? scopes[0] : undefined;
-    }}
+    allowGlobalChat={isSuperadmin(session) || workbenchAction(session, diagnose)}
     canUseHistory={session.actor?.kind === 'human'}
-    canReadTasks={target => legacyAdmin || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
+    canReadTasks={target => isSuperadmin(session) || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
+}
+
+function EntryRedirect({ target }: { target: string }) {
+  useEffect(() => {
+    if (window.location.hash !== target) window.location.replace(target);
+  }, [target]);
+  return <Loading text="正在開啟管理台…" />;
+}
+
+function scopedNavigationHref(page: AdminPage, target: AdminScope) {
+  if (page === 'projects') {
+    return target.workspace_id && target.project_id
+      ? projectHref({ workspace_id: target.workspace_id, project_id: target.project_id })
+      : adminHref('projects', { query: scopeQuery(target) });
+  }
+  return entryHref(page, target);
 }
 
 function canScopePage(page: AdminPage) {
-  return page === 'workbench' || page === 'providers' || page === 'overview' || page === 'costs' ||
+  return page === 'projects' || page === 'providers' || page === 'overview' || page === 'costs' ||
     page === 'tasks' || page === 'workflows' || page === 'audit' || page === 'access' || page === 'nodes' || page === 'key-reviews';
 }
 
-function ScopeHome({ projection, href }: { projection: WorkbenchSession; href: (scope: WorkbenchScope) => string }) {
+function ScopeHome({ workspaces, href }: { workspaces: readonly WorkbenchWorkspace[]; href: (scope: AdminScope) => string }) {
   return <>
     <PageHeader title="選擇授權範圍" />
     <Panel title="可用 Workspace" flush>
-      {projection.workspaces.length ? <DataTable caption="已授權 Workspace">
+      {workspaces.length ? <DataTable caption="已授權 Workspace">
         <thead><tr><th scope="col">Workspace</th><th scope="col">Project</th></tr></thead>
-        <tbody>{projection.workspaces.map(workspace => <tr key={workspace.id}>
+        <tbody>{workspaces.map(workspace => <tr key={workspace.id}>
           <th scope="row"><a href={href({ workspace_id: workspace.id })}>{workspace.id}</a></th>
           <td>{workspace.project_ids.map(project => <a key={project} className="admin-subline" href={href({
             workspace_id: workspace.id, project_id: project,
@@ -225,8 +163,8 @@ function ScopeHome({ projection, href }: { projection: WorkbenchSession; href: (
 }
 
 function WorkbenchContent({ connection, ...props }: {
-  connection: AdminConnection; session: Props['session']; route: AdminRoute; scope: WorkbenchScope; canonical: boolean;
-  globalAdministrator: boolean; legacyContent: Props['legacyContent']; canReadTasks: boolean; canReadCosts: boolean;
+  connection: AdminConnection; session: AdminSession; route: AdminRoute; scope: AdminScope;
+  injectedResources?: EnterpriseResources; globalAdministrator: boolean; canReadTasks: boolean; canReadCosts: boolean;
 }) {
   const [failed, setFailed] = useState('');
   const [retry, setRetry] = useState(0);
@@ -237,72 +175,107 @@ function WorkbenchContent({ connection, ...props }: {
     : <ScopedWorkbenchContent key={retry} {...props} connection={connection} onAccessLost={onAccessLost} />;
 }
 
-function ScopedWorkbenchContent({ connection, session, route, scope, canonical, globalAdministrator, legacyContent,
+function ScopedWorkbenchContent({ connection, session, route, scope, injectedResources, globalAdministrator,
   onAccessLost, canReadTasks, canReadCosts }: {
-  connection: AdminConnection; session: Props['session']; route: AdminRoute; scope: WorkbenchScope; canonical: boolean;
-  globalAdministrator: boolean; legacyContent: Props['legacyContent']; onAccessLost: () => void;
+  connection: AdminConnection; session: AdminSession; route: AdminRoute; scope: AdminScope;
+  injectedResources?: EnterpriseResources; globalAdministrator: boolean; onAccessLost: () => void;
   canReadTasks: boolean; canReadCosts: boolean;
 }) {
   const { client, request } = useScopedClient(connection);
-  const resources = useMemo(() => gatewayEnterprise(client, request), [client, request]);
-  const reportScope: ReportScope = canonical ? workbenchScopeQuery(scope) : scopeQuery(route.scope);
-  const legacy = route.scope;
-  const canCompare = canonical ? globalAdministrator || workbenchAction(session, 'settings.read', scope)
-    : globalAdministrator || hasGrant(session.grants, ['platform_admin', 'project_admin'], legacy);
+  const resources = useMemo(() => injectedResources ?? gatewayEnterprise(client, request), [injectedResources, client, request]);
+  const canCompare = globalAdministrator || workbenchAction(session, 'settings.read', scope);
+
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
     case 'key-requests': return <KeyRequestsPage client={client} route={route} session={session} />;
-    case 'key-reviews': return <KeyReviewsPage request={request} session={session} legacy={legacy} canonical={scope} onAccessLost={onAccessLost} />;
+    case 'key-reviews': return <KeyReviewsPage request={request} session={session} scope={scope} onAccessLost={onAccessLost} />;
     case 'governance-settings': return <GovernanceSettingsPage client={client} editable={canWriteGovernanceSettings(session)} />;
     case 'event-subscriptions':
       return route.detail === 'deliveries' ? <EventDeliveriesPage key={route.id} client={client} id={route.id} />
         : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
-    case 'workbench': return <WorkbenchProjectPage request={request} route={route} scope={scope} session={session}
-      canReadTasks={canReadTasks} canReadStatistics={workbenchGlobalAdmin(session) || workbenchAction(session, 'statistics.read', scope)} />;
+    case 'projects':
+      if (route.id) {
+        if (!scope.workspace_id || !scope.project_id) return <Notice message="Project 頁面必須同時指定 Workspace 與 Project。" />;
+        return <ProjectPage client={client} resources={resources} route={route}
+          scope={{ workspace_id: scope.workspace_id, project_id: scope.project_id }} session={session} onAccessLost={onAccessLost} />;
+      }
+      return <ProjectsPage client={client} session={session} scope={scope} />;
+    case 'company-agents':
+      return <CatalogContent resources={resources} client={client} route={route} session={session} onAccessLost={onAccessLost} />;
+    case 'agent-resources': {
+      const access = resourceLibraryAccess(session);
+      return access ? <AgentResourcesPage request={request} access={access} session={session} />
+        : <Notice message="目前無法存取 Harness 與 Skill 資源庫。" />;
+    }
+    case 'release-inbox':
+      return <ReleaseInboxPage read={resources.releaseInbox} route={route} scope={scope} onAccessLost={onAccessLost} />;
     case 'rudy': return <RudyGatewayPage request={request} workID={route.id}
       actorID={session.actor?.kind === 'human' ? session.actor.id : undefined}
-      canConfigureGateway={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write')}
-      canCreateWorkspace={workbenchGlobalAdmin(session) || workbenchAction(session, 'project.write')}
-      workspaces={session.workbench.workspaces} />;
+      canConfigureGateway={globalAdministrator || workbenchAction(session, 'provider.settings.write')}
+      canCreateWorkspace={globalAdministrator || workbenchAction(session, 'workspace.write')}
+      workspaces={session.workspaces} />;
     case 'providers': return <ProvidersPage request={request} id={route.id} detail={route.detail} scope={scope}
       creating={route.query.has('create')}
-      canReadCatalog={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.read')}
-      canConfigure={workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.settings.write')}
-      canGrant={Boolean(scope.workspace_id && (workbenchGlobalAdmin(session) || workbenchAction(session, 'provider.grant.write', scope)))} />;
-    case 'access': return <IdentityPage request={request} projection={session.workbench} scope={scope}
+      canReadCatalog={globalAdministrator || anyWorkbenchAction(session, 'provider.read')}
+      canConfigure={globalAdministrator || workbenchAction(session, 'provider.settings.write')}
+      canGrant={Boolean(scope.workspace_id && (globalAdministrator || workbenchAction(session, 'provider.grant.write', scope)))} />;
+    case 'access': return <IdentityPage request={request} projection={session} scope={scope}
       canAssign={globalAdministrator} canRevokeSessions={globalAdministrator || workbenchAction(session, 'session.revoke')} />;
-    case 'overview': return <OverviewPage resources={resources} route={route} scope={reportScope} session={session} onAccessLost={onAccessLost}
-      workbenchLinks={{ tasks: canReadTasks, costs: canReadCosts }} />;
+    case 'overview': return <OverviewPage resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost} />;
     case 'costs': {
-      const mapped = workbenchScopesForLegacy(session, legacy);
-      const canEditBudget = !canonical && Boolean(legacy.project_id && !legacy.workspace_id) &&
-        (globalAdministrator || mapped.length > 0 && mapped.every(item => workbenchAction(session, 'budget.write', item)));
-      return <CostPage read={resources.costs!} route={route} scope={reportScope} onAccessLost={onAccessLost}
+      const canEditBudget = Boolean(scope.workspace_id && scope.project_id) &&
+        (globalAdministrator || workbenchAction(session, 'budget.write', scope));
+      return <CostPage read={resources.costs!} route={route} scope={scope} onAccessLost={onAccessLost}
         canOpenTask={canReadTasks} budgetRequest={canEditBudget ? request : undefined} />;
     }
     case 'tasks': return route.detail === 'agent-configuration' && !canCompare ? <Notice message="目前無法存取任務配置比對。" />
-      : <DiagnosticsPage resources={resources} route={route} scope={reportScope} session={session} onAccessLost={onAccessLost}
+      : <DiagnosticsPage resources={resources} route={route} scope={scope} session={session} onAccessLost={onAccessLost}
         canCompare={canCompare} canReadCosts={canReadCosts} />;
-    case 'workflows': return <WorkflowPage reads={resources.workflows!} id={route.id} query={route.query} scope={reportScope} onAccessLost={onAccessLost} />;
+    case 'workflows': return <WorkflowPage reads={resources.workflows!} id={route.id} query={route.query} scope={scope} onAccessLost={onAccessLost} />;
     case 'nodes':
-      if (scope.project_id) return <ProjectNodeAvailability request={request} scope={reportScope} />;
-      break;
+      return scope.project_id && scope.workspace_id
+        ? <ProjectNodeAvailability request={request} scope={scope} />
+        : <NodesPage client={client} />;
     case 'audit': {
       if (route.detail === 'export' && route.id) return <AuditExportPage request={request} id={route.id} back={route.query.get('return_to') ?? undefined} />;
-      if (route.detail === 'revision') break;
-      const canExport = canonical ? workbenchAction(session, 'audit.export', scope) ||
-        hasGrant(session.grants, auditRoles, {}, 'audit.export') :
-        workbenchAction(session, 'audit.export') || hasGrant(session.grants, auditRoles, legacy, 'audit.export');
-      return <AuditSearchPage audit={resources.audit!} route={route} scope={reportScope} session={session} onAccessLost={onAccessLost}
-        exportControls={canExport ? (filters, keyword) => <AuditExportStart request={request} canonical={canonical || workbenchAction(session, 'audit.export') && !legacy.project_id}
-          scope={canonical ? scope : legacy} filters={filters} keyword={keyword} /> : undefined} />;
+      if (route.detail === 'revision' && resources.governance) {
+        return <AuditRevision governance={resources.governance}
+          target={{ workspace_id: scope.workspace_id, project_id: scope.project_id, agent_id: route.id }}
+          revision={Number(route.query.get('revision'))}
+          linked={route.query.has('linked')} session={session} onAccessLost={onAccessLost} />;
+      }
+      const canExport = workbenchAction(session, 'audit.export', scope) || isSuperadmin(session);
+      return <AuditSearchPage audit={resources.audit!} route={route} scope={scope} session={session} onAccessLost={onAccessLost}
+        exportControls={canExport ? (filters, keyword) => <AuditExportStart request={request} scope={scope}
+          filters={filters} keyword={keyword} /> : undefined} />;
     }
+    default: return <Notice message="找不到這個管理頁面。" />;
   }
-  if (route.page === 'projects' && (legacy.workspace_id && !route.id || legacy.project_id && route.id && legacy.project_id !== route.id)) {
-    return <Notice message="Project 與 Workspace 的網址範圍不一致。" />;
+}
+
+function CatalogContent({ resources, client, route, session, onAccessLost }: {
+  resources: EnterpriseResources; client?: AdminClient; route: AdminRoute;
+  session: AdminSession; onAccessLost: () => void;
+}) {
+  const inspect = useCallback((signal: AbortSignal) => resources.releaseEnabled!(undefined, signal), [resources]);
+  const checkRelease = useCallback((id: string, signal: AbortSignal) => releaseTargetEnabled(
+    resources.governance!, { agent_id: id }, signal), [resources]);
+  const mode = useAdminRead(inspect, undefined, Boolean(resources.releaseEnabled));
+  const denied = useAccessRecovery(mode.failure, onAccessLost);
+  if (denied) return null;
+  if (route.id && route.detail === 'evaluation' && resources.governance && !resources.lifecycleFixtures) {
+    return <CompanyEvaluation key={route.id} agent={route.id} api={resources.evaluation} governance={resources.governance}
+      session={session} />;
   }
-  if (route.page === 'audit' && !globalAdministrator && !canList(session.grants, auditRoles, legacy)) {
-    return <Notice message="目前無法存取這筆既有版本紀錄。" />;
+  if (resources.releaseEnabled && mode.data === undefined) return <ReadFeedback resource={mode} label="發布治理設定" />;
+  const summary = resources.releaseInbox && !route.id && !route.agentId
+    ? <ReleaseInboxSummary read={resources.releaseInbox} onAccessLost={onAccessLost} /> : undefined;
+  const lifecycleRead = workbenchAction(session, 'agent.lifecycle.read') || isSuperadmin(session);
+  if ((mode.data !== false || route.id || lifecycleRead) && resources.governance && resources.companyAgents) {
+    return <GovernedCatalog catalog={resources.companyAgents} detail={resources.companyAgent} governance={resources.governance} route={route}
+      session={session} lifecycleFixtures={resources.lifecycleFixtures} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost} />;
   }
-  return legacyContent({ client, request, resources, session, route, globalAdministrator, onAccessLost });
+  return client ? <CompanyAgentsPage client={client} checkRelease={resources.governance ? checkRelease : undefined}
+    selectedId={route.agentId} summary={summary} showTaskHistory={Boolean(resources.taskAgentConfiguration)} onAccessLost={onAccessLost}
+    evaluation={resources.evaluation ? agent => <CompanyEvaluationEntry agent={agent} session={session} /> : undefined} /> : null;
 }

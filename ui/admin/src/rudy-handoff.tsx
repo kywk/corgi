@@ -3,10 +3,9 @@ import { Button, Field, Notice } from '@agent-gateway/ui';
 import { AdminError } from './api';
 import type { AdminRequest } from './api';
 import { DateTime, ReadFeedback, useAdminAction, useAdminRead } from './components';
-import { adminHref, agentResourcesHref } from './routes';
+import { adminHref, agentResourcesHref, scopedHref } from './routes';
 import { rudyHistoryAPI } from './rudy-history-api';
 import type { RudyEvidenceFact, RudyEvidenceSummary, RudyHandoffPreview } from './rudy-history-api';
-import { workbenchHref } from './workbench-auth';
 
 const objectives = { model: '確認模型使用資格', task: '追查任務執行結果', sandbox: '核對隔離試跑與清理結果', gateway: '核對 Gateway 模型實測' };
 const labels: Record<string, string> = {
@@ -36,10 +35,11 @@ const pending: Record<string, string> = {
 function workHref(workspace: string, { evidence, sandbox_source }: RudyEvidenceSummary) {
   switch (evidence.kind) {
     case 'model': return undefined;
-    case 'task': return workbenchHref('tasks', { workspace_id: workspace, project_id: evidence.project_id }, evidence.work_id);
-    case 'sandbox': return sandbox_source && agentResourcesHref(sandbox_source.legacy_project_id, {
-      resource_id: sandbox_source.resource_id, sandbox: '1', sandbox_run: evidence.work_id,
-    });
+    case 'task': return scopedHref('tasks', { workspace_id: workspace, project_id: evidence.project_id }, evidence.work_id);
+    case 'sandbox': return sandbox_source && agentResourcesHref(
+      { workspace_id: sandbox_source.workspace_id, project_id: sandbox_source.project_id },
+      { resource_id: sandbox_source.resource_id, sandbox: '1', sandbox_run: evidence.work_id },
+    );
     case 'gateway': return adminHref('rudy', { id: evidence.work_id });
   }
 }
@@ -106,7 +106,7 @@ export function RudyHandoffShare({ api, workspace, conversationID }: {
     void action.run(async () => {
       const handoff = await api.share(conversationID, preview.preview_token);
       const url = new URL(window.location.href);
-      url.hash = adminHref('scope', { query: { workbench_workspace_id: workspace, rudy_handoff: handoff.handoff_id } });
+      url.hash = adminHref('scope', { query: { workspace_id: workspace, rudy_handoff: handoff.handoff_id } });
       setLink(url.href);
       setPreview(undefined);
     });
@@ -137,7 +137,7 @@ export function RudyHandoffShare({ api, workspace, conversationID }: {
 }
 
 export function RudyHandoffRoute({ request, query }: { request: AdminRequest; query: URLSearchParams }) {
-  const workspace = query.get('workbench_workspace_id');
+  const workspace = query.get('workspace_id');
   const id = query.get('rudy_handoff');
   return workspace && id ? <RudyHandoffDialog key={JSON.stringify([workspace, id])}
     request={request} workspace={workspace} id={id} /> : null;
@@ -151,7 +151,7 @@ function RudyHandoffDialog({ request, workspace, id }: { request: AdminRequest; 
   const denied = handoff.failure instanceof AdminError && [403, 404].includes(handoff.failure.status);
   useLayoutEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
   return <dialog className="ag-ui rudy-panel rudy-shared-handoff" aria-labelledby={title} ref={dialog}
-    onClose={() => { window.location.hash = workbenchHref('scope', { workspace_id: workspace }); }}>
+    onClose={() => { window.location.hash = scopedHref('scope', { workspace_id: workspace }); }}>
     <header>
       <h1 id={title}>Rudy 診斷交接</h1>
       <Button compact onClick={() => dialog.current?.close()}>關閉交接</Button>

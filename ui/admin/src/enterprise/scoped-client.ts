@@ -45,10 +45,10 @@ export function useScopedClient(connection: Pick<AdminConnection, 'request'>) {
 
 export function gatewayEnterprise(client: ReturnType<typeof adminResources>, request: AdminRequest): EnterpriseResources {
   return {
-    projects: async signal => (await request<{ projects: ProjectOption[] }>(
-      '/projects?view=menu', { signal })).projects,
-    workspaces: async (project, signal) => (await request<{ workspaces: ScopeWorkspace[] }>(
-      `/projects/${encodeURIComponent(project)}/workspaces?view=menu`, { signal })).workspaces,
+    workspaces: async signal => (await request<{ workspaces: ScopeWorkspace[] }>(
+      '/workspaces?view=menu', { signal })).workspaces,
+    projects: async (workspace, signal) => (await request<{ projects: ProjectOption[] }>(
+      `/workspaces/${encodeURIComponent(workspace)}/projects?view=menu`, { signal })).projects,
     tasks: client.tasks,
     task: client.task,
     companyAgents: client.companyAgents,
@@ -57,7 +57,7 @@ export function gatewayEnterprise(client: ReturnType<typeof adminResources>, req
     releaseInbox: (query, signal) => request<ReleaseInbox>(`/release-inbox?${parameters({ ...query })}`, { signal }),
     governance: releaseGovernance(request),
     evaluation: evaluationAPI(request),
-    releaseEnabled: (project, signal) => releaseEnabled(request, project, signal),
+    releaseEnabled: (scope, signal) => releaseEnabled(request, scope, signal),
     diagnostics: (id, scope, cursor, signal) => request<TaskDiagnostics>(
       `/tasks/${encodeURIComponent(id)}/diagnostics?${parameters({ ...scope, cursor, limit: '50' })}`, { signal }),
     taskAgentConfiguration: (id, scope, signal) => request<TaskAgentConfiguration>(
