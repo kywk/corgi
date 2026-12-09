@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 // fixtureDoc reads the frozen node-sessions-v1 examples so the fake Gateway
@@ -132,6 +133,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	case path == "/register":
 		g.writeJSON(w, 200, g.state(nil, nil, "", ""))
 	case path == "/sessions" && r.Method == http.MethodPost:
+		g.checkAccounting(r)
 		g.mu.Lock()
 		g.opens++
 		n := g.opens
@@ -144,6 +146,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 			g.sessionOpened()
 		}
 	case path == prefix+"/stream":
+		g.checkAccounting(r)
 		g.mu.Lock()
 		g.streams++
 		n := g.streams
@@ -153,6 +156,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		g.acceptSocket(w, r)
 	case path == prefix+"/poll":
+		g.checkAccounting(r)
 		g.mu.Lock()
 		g.polls++
 		n := g.polls
@@ -184,6 +188,45 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		g.t.Errorf("unexpected node operation %q", path)
 		g.errorJSON(w, 404, "not_found")
+	}
+}
+
+func (g *fakeGateway) checkAccounting(r *http.Request) {
+	if r.Header.Get(modelmeter.AccountingHeader) != "1" {
+		g.t.Error("session request omitted the model accounting capability")
+	}
+}
+
+func TestSessionReconcilesLeaseWithPostClaimHeartbeat(t *testing.T) {
+	lease := Lease{AttemptID: "attempt-1", LeaseVersion: 3}
+	for _, test := range []struct {
+		name     string
+		gen      uint64
+		cancel   bool
+		wantStop bool
+	}{
+		{name: "pre-claim heartbeat", gen: 1},
+		{name: "pushed snapshot without lease"},
+		{name: "post-claim heartbeat without lease", gen: 2, wantStop: true},
+		{name: "pushed cancellation", cancel: true, wantStop: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			guard := newLeaseGuard(context.Background(), time.Now().Add(time.Minute))
+			defer guard.stop()
+			s := nodeSession{manager: &Manager{}, attempts: map[Lease]*localAttempt{
+				lease: {guard: guard, done: make(chan workerCompletion, 1), claimGen: 2},
+			}}
+			state := sessionState{heartbeat: heartbeat{HeartbeatIntervalSeconds: 1}}
+			if test.cancel {
+				state.Assignments = []leaseStatus{{Lease: lease, CancelRequested: true}}
+			}
+			if err := s.handleEvent(sessionEvent{state: &state, gen: test.gen}); err != nil {
+				t.Fatal(err)
+			}
+			if stopped := guard.ctx.Err() != nil; stopped != test.wantStop {
+				t.Fatalf("worker stopped = %t, want %t", stopped, test.wantStop)
+			}
+		})
 	}
 }
 

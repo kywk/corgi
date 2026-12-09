@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"github.com/whippet/corgi/internal/modelmeter"
 )
 
 // Node session client (contracts/node-sessions-v1.md). A sessionLink owns one
@@ -392,8 +393,11 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 	httpClient.Timeout = 0 // the dial honors ctx; a client timeout would cut the stream
 	dialCtx, cancelDial := context.WithTimeout(ctx, sessionOpenTimeout)
 	conn, resp, err := websocket.Dial(dialCtx, l.client.rootURL+opened.Transports.WebSocket, &websocket.DialOptions{
-		HTTPClient:   &httpClient,
-		HTTPHeader:   http.Header{"Authorization": []string{"Bearer " + l.client.token}},
+		HTTPClient: &httpClient,
+		HTTPHeader: http.Header{
+			"Authorization":             {"Bearer " + l.client.token},
+			modelmeter.AccountingHeader: {"1"},
+		},
 		Subprotocols: []string{sessionSubprotocol},
 	})
 	cancelDial()
@@ -412,7 +416,6 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 	var (
 		sentMu   sync.Mutex
 		sent     = map[int64]uint64{}
-		lastAck  atomic.Uint64
 		gotState atomic.Bool
 	)
 	connCtx, cancel := context.WithCancel(ctx)
@@ -431,13 +434,10 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 			if st.Type != "state" {
 				continue
 			}
-			gen := lastAck.Load()
+			var gen uint64
 			if st.Ack != nil {
 				sentMu.Lock()
-				if g, ok := sent[*st.Ack]; ok {
-					gen = g
-					lastAck.Store(g)
-				}
+				gen = sent[*st.Ack]
 				sentMu.Unlock()
 			}
 			if gotState.CompareAndSwap(false, true) {
@@ -446,7 +446,7 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 				l.mu.Unlock()
 			}
 			st.Session.Transport = "websocket"
-			l.emit(connCtx, &st, uint64(gen), nil)
+			l.emit(connCtx, &st, gen, nil)
 		}
 	}()
 
@@ -597,7 +597,9 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 		_, headers, err := postGateway(pollCtx, &httpClient, l.client.rootURL+opened.Transports.LongPoll, l.client.token, "", struct {
 			sessionBeat
 			WaitSeconds int64 `json:"wait_seconds"`
-		}{beat, wait}, &st)
+		}{beat, wait}, &st, func(req *http.Request) {
+			req.Header.Set(modelmeter.AccountingHeader, "1")
+		})
 		cancel()
 		if err != nil {
 			if kicked.Load() && ctx.Err() == nil {

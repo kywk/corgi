@@ -528,7 +528,7 @@ func applyNodeHeartbeat(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_nodes SET draining=COALESCE($2,draining),
-		ready_model_ids=COALESCE($3,ready_model_ids),heartbeat_at=$4,ready_models=COALESCE($5,ready_models),model_accounting=$6,
+		ready_model_ids=COALESCE($3,ready_model_ids),heartbeat_at=$4,ready_models=COALESCE($5,ready_models),model_accounting=model_accounting OR $6,
 		agent_resource_capabilities=CASE WHEN $7::jsonb IS NULL THEN agent_resource_capabilities ELSE NULLIF($7::jsonb,'null'::jsonb) END,
 		worker_pools=CASE WHEN $8 THEN $9::jsonb ELSE worker_pools END
 		WHERE id=$1`,
