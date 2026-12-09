@@ -141,12 +141,12 @@ func (op *operation) rudyModelEvidence(workspace string, ref ProviderModelRef) (
 	var eligible bool
 	err := op.row(`SELECT p.version,p.enabled,p.sync_status,p.sync_error_code,p.last_sync_success_at,p.manager_revision,
 		m.enabled,m.present,CASE WHEN g.enabled THEN 'granted' WHEN g.enabled=false THEN 'revoked' ELSE 'missing' END,
-		EXISTS (SELECT 1 FROM gateway_workbench_provider_availability a WHERE a.provider_id=p.id
+		EXISTS (SELECT 1 FROM gateway_provider_availability a WHERE a.provider_id=p.id
 			AND (a.available_until IS NULL OR a.available_until>$4)),
-		EXISTS (SELECT 1 FROM gateway_workbench_eligible_models e WHERE e.workspace_id=$1 AND e.provider_id=$2 AND e.model_id=$3
+		EXISTS (SELECT 1 FROM gateway_provider_eligible_models e WHERE e.workspace_id=$1 AND e.provider_id=$2 AND e.model_id=$3
 			AND (e.available_until IS NULL OR e.available_until>$4))
-		FROM gateway_workbench_providers p JOIN gateway_workbench_provider_models m ON m.provider_id=p.id
-		LEFT JOIN gateway_workbench_provider_grants g ON g.provider_id=p.id AND g.workspace_id=$1
+		FROM gateway_providers p JOIN gateway_provider_models m ON m.provider_id=p.id
+		LEFT JOIN gateway_provider_grants g ON g.provider_id=p.id AND g.workspace_id=$1
 		WHERE p.id=$2 AND m.model_id=$3`, workspace, ref.ProviderID, ref.ModelID, op.now).
 		Scan(&m.ProviderVersion, &m.ProviderEnabled, &m.SyncStatus, &m.SyncErrorCode, &m.LastSyncSuccessAt, &m.ManagerRevision,
 			&m.ModelEnabled, &m.ModelPresent, &m.WorkspaceGrant, &m.ProviderAvailable, &eligible)

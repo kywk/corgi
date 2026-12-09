@@ -178,7 +178,7 @@ func parseAdminTaskQuery(query url.Values) (opts adminTaskQuery, err error) {
 // Pull only the public Task fields and the data needed to explain a queued task.
 const adminTaskBaseSelect = `SELECT t.id,t.project_id,t.workspace_id,t.user_id,t.agent_id,t.capability,t.status,
 	t.policy_version,t.created_at,t.updated_at,t.reason_code,a.id AS attempt_id,a.node_id,a.lease_version,a.expires_at,
-	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),COALESCE(t.agent_snapshot->>'provider_id',''),
+	t.model_id,t.model_requests,COALESCE(t.agent_snapshot->>'model_route',''),
 	CASE WHEN t.status='queued' THEN ARRAY(SELECT jsonb_array_elements_text(v.policy->'resource_pools')) END,
 	gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources') AS resource_metadata,
 	CASE WHEN t.status='queued' THEN t.agent_snapshot->'agent_resource_policy' END AS resource_policy,
@@ -202,7 +202,7 @@ func scanAdminTask(row scanner) (adminTaskRow, error) {
 	var workbenchProject, workbenchWorkspace, targetType, targetID *string
 	err := row.Scan(&t.ID, &t.ProjectID, &t.WorkspaceID, &t.UserID, &t.AgentID, &t.Capability, &t.Status,
 		&t.PolicyVersion, &t.CreatedAt, &t.UpdatedAt, &t.ReasonCode, &attemptID, &nodeID, &version, &expiry,
-		&t.ModelID, &t.ModelRequests, &t.ModelRoute, &t.providerID, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
+		&t.ModelID, &t.ModelRequests, &t.ModelRoute, pq.Array(&t.ResourcePools), &resources, &policy, &dispatchedAt, &loadReceipt,
 		&worker.WorkerPool, &worker.WorkerSlot, &worker.WorkerModel, &externalModels,
 		&workbenchProject, &workbenchWorkspace, &targetType, &targetID, &t.EffectiveAgentID, &t.ExecutionKind, &t.PublicationRev,
 		&t.WorkflowRunID, &t.WorkflowStep)

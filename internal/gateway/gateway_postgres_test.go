@@ -532,7 +532,7 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"fixture-provider"` ||
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || string(body["model"]) != `"assist"` ||
 			r.Header.Get("Authorization") != "Bearer "+providerKey {
 			t.Error("proxy did not set the configured model and credential")
 		}
@@ -544,13 +544,8 @@ func TestPostgresSchedulingAndReclamation(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"fixture"}}]}`)
 	}))
 	defer provider.Close()
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "model", "endpoint": provider.URL + "/v1/chat/completions", "model": "fixture-provider",
-		"enabled": true, "credential": providerKey,
-	}))
-	if !model.CredentialConfigured {
-		t.Fatal("model credential was not set")
-	}
+	model := ea5SetupOpenAIModel(t, f, "fixture-model", provider.URL+"/v1", providerKey, "assist", []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/alpha/provider-grants/"+model.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	f.claim(204, "external", self, "self-after-config")
 	f.claim(204, "node", node, "reclaim-required")
 	beatPath := "/nodes/node/heartbeat"
@@ -680,6 +675,7 @@ func TestPostgresSharedPoolAcrossNodes(t *testing.T) {
 		policy.ModelRequestBudget = 10
 		f.project(p.project, policy, policy)
 		scope := Scope{WorkspaceID: p.project, ProjectID: "qa"}
+		seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 		f.addAgent(p.capability, p.capability, routeGateway, 1)
 		seedConsumerAgent(t, db, scope, p.capability)
 		p.projectKey = seedConsumerKey(t, db, scope, "").Token
@@ -806,6 +802,7 @@ func TestPostgresClaimScansLaterPage(t *testing.T) {
 	db := f.releaseDB()
 	seedConsumerAgent(t, db, scope, "over-budget")
 	seedConsumerAgent(t, db, scope, testAgent)
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	key := seedConsumerKey(t, db, scope, "").Token
 	for i := range claimCandidatePageSize {
 		blocked := taskInput(fmt.Sprintf("over-budget-%d", i))
@@ -846,6 +843,9 @@ func TestPostgresClaimByTask(t *testing.T) {
 	seedConsumerAgent(t, db, opsScope, testAgent)
 	seedConsumerAgent(t, db, betaScope, testAgent)
 	seedConsumerAgent(t, db, alphaScope, "other-agent")
+	for _, workspaceID := range []string{alphaScope.WorkspaceID, betaScope.WorkspaceID} {
+		seedConsumerModel(t, db, workspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
+	}
 	alphaKey := seedConsumerKey(t, db, alphaScope, "").Token
 	opsKey := seedConsumerKey(t, db, opsScope, "").Token
 	betaKey := seedConsumerKey(t, db, betaScope, "").Token

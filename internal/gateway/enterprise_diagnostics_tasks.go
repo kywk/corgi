@@ -125,9 +125,8 @@ type queueDecision struct {
 func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDecision, error) {
 	p := v.project
 	result := queueDecision{modelRoute: t.ModelRoute}
-	scope := Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}
-	model, err := op.taskSchedulingModel(scope, ProviderModelRef{ProviderID: t.providerID, ModelID: t.ModelID}, t.workbench)
-	if err != nil {
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, t.ModelRoute, t.workbench)
+	if err != nil && !errors.Is(err, errPolicy) {
 		return result, err
 	}
 	result.modelVersion = model.version
@@ -155,7 +154,7 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 			// Only the pools that accept the task count as capacity.
 			node.AvailableSlots = node.freeWorkerSlots(t.externalModels)
 		}
-		reason, err := v.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, model, t.resourceSchedulingRequirements())
+		reason, err := v.nodeBlockerWithModel(op, node, t.WorkspaceID, t.ModelID, model, t.resourceSchedulingRequirements())
 		if err != nil {
 			return result, err
 		}

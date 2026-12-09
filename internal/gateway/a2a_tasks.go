@@ -146,8 +146,7 @@ func (g *Gateway) a2aCall(r *http.Request, call a2aRPCRequest) (any, error) {
 const a2aTaskContext = `COALESCE(t.a2a_context_id,t.id)`
 
 const a2aScopedTasks = ` FROM gateway_tasks t WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.user_id=$3
-	AND t.agent_id=$4 AND t.key_lineage_id=$5
-	AND (t.a2a_context_id IS NOT NULL OR EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id))`
+	AND t.key_lineage_id=$4`
 
 const a2aTaskSelect = `SELECT t.id,` + a2aTaskContext + `,t.status,t.updated_at,t.result_ref` + a2aScopedTasks
 
@@ -172,7 +171,7 @@ func (op *operation) a2aScope() ([]any, error) {
 
 func (op *operation) a2aScopeArgs() []any {
 	a := op.gateway.a2a
-	return []any{a.WorkspaceID, a.ProjectID, op.actor.UserID, a.AgentID, op.actor.keyLineageID}
+	return []any{a.WorkspaceID, a.ProjectID, op.actor.UserID, op.actor.keyLineageID}
 }
 
 type a2aTask struct {
@@ -224,7 +223,7 @@ func (t a2aTaskRecord) view(includeArtifacts bool) a2aTask {
 }
 
 func (op *operation) readA2ATask(scope []any, id string) (a2aTaskRecord, error) {
-	return scanA2ATask(op.row(a2aTaskSelect+` AND t.id=$6`, append(scope, id)...))
+	return scanA2ATask(op.row(a2aTaskSelect+` AND t.id=$5`, append(scope, id)...))
 }
 
 func (op *operation) a2aTaskView(t a2aTaskRecord, includeArtifacts bool) (a2aTask, error) {
@@ -267,6 +266,9 @@ func (g *Gateway) accessA2ATask(r *http.Request, id string, cancel bool) (a2aTas
 			}
 			updated, err := op.cancel(t.Task)
 			if err != nil {
+				return reply{}, err
+			}
+			if err := op.expireWorkflowRuns(); err != nil {
 				return reply{}, err
 			}
 			record.status, record.updatedAt, record.resultRef = updated.Status, updated.UpdatedAt, updated.ResultRef
@@ -347,7 +349,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 		if len(m.ReferenceTaskIDs) > 0 {
 			var count, blocked int
 			if err := op.row(`SELECT count(*),count(*) FILTER (WHERE `+taskResourcePolicyEmergency+`)`+
-				a2aScopedTasks+` AND t.id=ANY($6)`, append(scope, pq.Array(m.ReferenceTaskIDs))...).
+				a2aScopedTasks+` AND t.id=ANY($5)`, append(scope, pq.Array(m.ReferenceTaskIDs))...).
 				Scan(&count, &blocked); err != nil {
 				return reply{}, err
 			}
@@ -362,7 +364,7 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 		if id == "" {
 			if m.ContextID != "" {
 				var exists bool
-				if err := op.row(`SELECT EXISTS (SELECT 1`+a2aScopedTasks+` AND `+a2aTaskContext+`=$6)`,
+				if err := op.row(`SELECT EXISTS (SELECT 1`+a2aScopedTasks+` AND `+a2aTaskContext+`=$5)`,
 					append(scope, m.ContextID)...).Scan(&exists); err != nil {
 					return reply{}, err
 				}
@@ -370,9 +372,8 @@ func (g *Gateway) sendA2AMessage(r *http.Request, p *a2aSendParams, notification
 					return reply{}, invalid("Unknown contextId")
 				}
 			}
-			requestKey := jsonHash([]string{a.AgentID, m.ID})
 			id, err = op.enqueueA2ATask(project, a.AgentID, input,
-				"a2a/"+base64.RawURLEncoding.EncodeToString(requestKey), m.ContextID)
+				"a2a/"+base64.RawURLEncoding.EncodeToString(tokenHash(m.ID)), m.ContextID)
 		} else {
 			err = op.resumeA2ATask(scope, m.TaskID, m.ContextID, m.ID, input)
 		}

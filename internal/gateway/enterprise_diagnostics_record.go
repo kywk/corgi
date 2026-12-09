@@ -8,13 +8,8 @@ type taskEventDetails struct {
 
 func (op *operation) checkAttemptPolicy(a attemptState, t taskState) error {
 	err := op.runningAttempt(a, t)
-	if err == nil && !t.workbench && t.ModelID != "" {
-		scope := Scope{WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID}
-		model, modelErr := op.taskSchedulingModel(scope, ProviderModelRef{ProviderID: t.providerID, ModelID: t.ModelID}, false)
-		err = modelErr
-		if err == nil && (!model.readyOn(a.ModelRoute) || model.version != a.ModelVersion) {
-			err = errPolicy
-		}
+	if err == nil {
+		err = op.requireAttemptModel(a, t)
 	}
 	if err == nil {
 		err = op.checkWorkbenchLease(t, a.ModelVersion)

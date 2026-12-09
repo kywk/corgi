@@ -75,7 +75,11 @@ func TestPostgresA2A(t *testing.T) {
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	db := f.releaseDB()
+	const httpAgent = "published-http-agent"
+	f.addAgent(httpAgent, "work", routeGateway, 1)
+	seedConsumerAgent(t, db, scope, httpAgent)
 	seedConsumerAgent(t, db, scope, testAgent)
+	seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	ownerKey := seedConsumerKey(t, db, scope, "")
 	alice := ownerKey.Token
 	otherProject := seedConsumerKey(t, db, Scope{WorkspaceID: "alpha", ProjectID: "other"}, "").Token
@@ -88,27 +92,29 @@ func TestPostgresA2A(t *testing.T) {
 		PublicURL: "https://agent.example.test/a2a", ProjectID: scope.ProjectID, WorkspaceID: scope.WorkspaceID, AgentID: testAgent,
 		Description: "Runs the fixture capability",
 	}
-	f = pw06Start(f, consumerFixturePublication{scope: {consumerFixtureSnapshot(testAgent, "work", 1)}})
+	f = pw06Start(f, consumerFixturePublication{scope: {consumerFixtureSnapshot(httpAgent, "work", 1)}})
 	type targetList struct {
 		Revision int64                  `json:"publication_revision"`
 		Targets  []workbenchTargetRoute `json:"targets"`
 	}
 	if found := unpack[targetList](t, f.want(200, "GET", "/targets", alice, "alice", nil)); found.Revision != 1 ||
-		len(found.Targets) != 1 || found.Targets[0].ID != testAgent {
+		len(found.Targets) != 1 || found.Targets[0].ID != httpAgent {
 		t.Fatalf("unexpected published targets: %+v", found)
 	}
 	if found := unpack[targetList](t, f.want(200, "GET", "/targets", otherProject, "alice", nil)); found.Revision != 0 || len(found.Targets) != 0 {
 		t.Fatalf("another Project's publication appeared in the target list: %+v", found)
 	}
 	const firstKey = "first"
-	nativeID := f.submit(alice, taskInput(firstKey))
-	if replay := f.submit(rotatedKey, taskInput(firstKey)); replay != nativeID {
+	nativeRequest := taskInput(firstKey)
+	nativeRequest.Target.ID = httpAgent
+	nativeID := f.submit(alice, nativeRequest)
+	if replay := f.submit(rotatedKey, nativeRequest); replay != nativeID {
 		t.Fatalf("rotated Key returned task %s, want %s", replay, nativeID)
 	}
-	if separate := f.submit(otherLineage, taskInput(firstKey)); separate == nativeID {
+	if separate := f.submit(otherLineage, nativeRequest); separate == nativeID {
 		t.Fatal("an independent Key lineage reused a task")
 	}
-	if separate := unpack[map[string]string](t, f.want(202, "POST", "/tasks", alice, "bob", taskInput(firstKey)))["task_id"]; separate == nativeID {
+	if separate := unpack[map[string]string](t, f.want(202, "POST", "/tasks", alice, "bob", nativeRequest))["task_id"]; separate == nativeID {
 		t.Fatal("another user reused a task")
 	}
 	f.want(404, "GET", "/tasks/"+nativeID, otherLineage, "alice", nil)
@@ -116,11 +122,11 @@ func TestPostgresA2A(t *testing.T) {
 	f.want(404, "GET", "/tasks/"+nativeID, otherWorkspace, "alice", nil)
 	f.want(404, "GET", "/agents", alice, "alice", nil)
 	f.want(404, "GET", "/workbench/targets", alice, "alice", nil)
-	f.want(404, "POST", "/workbench/tasks", alice, "alice", taskInput(firstKey))
+	f.want(404, "POST", "/workbench/tasks", alice, "alice", nativeRequest)
 	f.want(400, "POST", "/tasks", alice, "alice", map[string]any{
 		"target": WorkbenchTaskTarget{Type: "agent", ID: testAgent}, "input": struct{}{}, "idempotency_key": "scope-override", "workspace_id": "other",
 	})
-	checkFault(t, f.want(404, "POST", "/tasks", otherProject, "alice", taskInput(firstKey)), "not_found")
+	checkFault(t, f.want(404, "POST", "/tasks", otherProject, "alice", nativeRequest), "not_found")
 	const leases = "/resources/leases"
 	leaseBody := map[string]string{"node_id": node, "idempotency_key": "a2a-resource"}
 	lease := unpack[ResourceLease](t, f.want(201, "POST", leases, alice, "alice", leaseBody))
@@ -179,6 +185,9 @@ func TestPostgresA2A(t *testing.T) {
 	}
 	f.a2aResult(200, -32001, otherLineage, "alice", "GetTask", get(nativeID))
 	f.a2aResult(401, -32000, "", "", "GetTask", get(nativeID))
+	if cancelled := unpack[a2aTask](t, f.a2aResult(200, 0, rotatedKey, "alice", "CancelTask", get(nativeID))); cancelled.Status.State != "TASK_STATE_CANCELED" {
+		t.Fatalf("A2A did not cancel the HTTP task: %+v", cancelled)
+	}
 	f.a2aResult(200, -32005, alice, "alice", "SendMessage", a2aTestMessage("file", "", "", `[{"url":"https://example.test/file"}]`))
 	for _, test := range []struct{ method, params string }{
 		{"ListTasks", `{"context_id":"ctx-a","contextId":"ctx-b"}`},

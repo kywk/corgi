@@ -50,7 +50,6 @@ type taskState struct {
 	ResumeInput                   json.RawMessage
 	Background                    string
 	PriorResultRef                string
-	providerID                    string
 	ModelID                       string
 	ModelRequests                 int64
 	ModelRoute                    string
@@ -104,7 +103,6 @@ func scanTask(row scanner) (taskState, error) {
 
 func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 	t.AgentSnapshot = snapshot
-	t.providerID = snapshot.ProviderID
 	t.ModelRoute, t.agentResources, t.resourcePolicy = snapshot.ModelRoute, snapshot.Resources, snapshot.ResourcePolicy
 	t.externalModels = snapshot.ExternalModels
 }
@@ -155,6 +153,19 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 	if err := p.checkCreation(); err != nil {
 		return err
 	}
+	ref := ProviderModelRef{ProviderID: snapshot.ProviderID, ModelID: snapshot.ModelID}
+	if snapshot.ModelID != "" {
+		if !ref.valid() {
+			return errPolicy
+		}
+		model, err := op.schedulingProviderModel(p.WorkspaceID, ref)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !model.readyOn(snapshot.ModelRoute) {
+			return errPolicy
+		}
+		if err != nil {
+			return err
+		}
+	}
 	storedSnapshot, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
@@ -168,6 +179,12 @@ func (op *operation) insertTask(id string, p Project, snapshot CompanyAgentSnaps
 		idempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot, op.actor.keyLineageID)
 	if err != nil {
 		return err
+	}
+	if snapshot.ModelID != "" {
+		if _, err := op.exec(`INSERT INTO gateway_task_model_bindings (task_id,provider_id,model_id) VALUES ($1,$2,$3)`,
+			id, ref.ProviderID, ref.ModelID); err != nil {
+			return err
+		}
 	}
 	if err := op.checkTaskResourcePolicyByID(id); err != nil {
 		return err
@@ -397,9 +414,18 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 			WHEN t.status='cancelling' THEN ''
 			WHEN `+taskPinnedResourceRevoked+` THEN 'resource_revoked'
 			WHEN w.status<>'active' OR p.status='archived' OR k.revoked_at IS NOT NULL
-				OR ((t.status<>'queued' OR NOT EXISTS (SELECT 1 FROM gateway_dispatches d WHERE d.task_id=t.id)) AND (
+				OR ((t.status<>'queued' OR d.task_id IS NULL) AND (
 					NOT (p.policy->'capabilities' ? t.capability) OR NOT (p.policy->'tools' ?& t.tools)
 					OR (t.model_id<>'' AND NOT (p.policy->'model_ids' ? t.model_id))
+					OR (d.task_id IS NULL AND t.model_id<>'' AND NOT EXISTS (
+						SELECT 1 FROM gateway_provider_grants g
+						JOIN gateway_providers pr ON pr.id=g.provider_id
+						JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+						LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
+						WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled
+							AND m.provider_id=b.provider_id AND m.model_id=b.model_id AND m.enabled
+							AND ('node_direct'=ANY(m.routes) OR ('gateway'=ANY(m.routes) AND m.present
+								AND avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$1)))))
 					OR (t.agent_snapshot ? 'agent_revision' AND NOT EXISTS (
 						SELECT 1 FROM gateway_project_agents s JOIN gateway_company_agents c ON c.id=s.agent_id
 						WHERE s.workspace_id=t.workspace_id AND s.project_id=t.project_id AND s.agent_id=t.agent_id
@@ -419,7 +445,18 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 				OR COALESCE(a.id=ANY($3::text[]),false)
 				OR NOT (v.policy->'resource_pools' ? n.pool_id)
 				OR NOT (t.capability=ANY(n.capabilities))
-				OR (t.model_id<>'' AND n.model_route<>a.model_route)) THEN 'policy_revoked'
+				OR (t.model_id<>'' AND (n.model_route<>a.model_route OR NOT EXISTS (
+					SELECT 1 FROM gateway_provider_grants g
+					JOIN gateway_providers pr ON pr.id=g.provider_id
+					JOIN gateway_provider_models m ON m.provider_id=g.provider_id
+					LEFT JOIN gateway_provider_availability avail ON avail.provider_id=pr.id
+					WHERE g.workspace_id=t.workspace_id AND g.enabled AND pr.enabled AND m.enabled
+						AND m.version=a.model_version AND a.model_route=ANY(m.routes)
+						AND m.provider_id=COALESCE(da.provider_id,b.provider_id)
+						AND m.model_id=COALESCE(da.provider_model_id,b.model_id)
+						AND (a.model_route<>'gateway'
+							OR (m.present AND avail.provider_id IS NOT NULL
+								AND (avail.available_until IS NULL OR avail.available_until>$1))))))) THEN 'policy_revoked'
 			WHEN t.status='running' AND (a.expires_at <= $1 OR n.heartbeat_at <= $2) THEN 'lease_expired'
 			ELSE '' END AS reason
 		FROM gateway_tasks t
@@ -429,6 +466,9 @@ func (op *operation) expire(incompatibleResourceAttempts ...string) error {
 		LEFT JOIN gateway_keys k ON k.id=t.key_id
 		LEFT JOIN gateway_attempts a ON a.id=t.attempt_id
 		LEFT JOIN gateway_nodes n ON n.id=a.node_id
+		LEFT JOIN gateway_dispatches d ON d.task_id=t.id
+		LEFT JOIN gateway_dispatch_attempts da ON da.attempt_id=a.id
+		LEFT JOIN gateway_task_model_bindings b ON b.task_id=t.id
 		WHERE t.status IN ('queued','running','waiting_input')
 			OR (t.status='cancelling' AND t.reason_code<>'resource_policy_emergency_disabled')
 	), changed AS (

@@ -32,6 +32,15 @@ func seedConsumerAgent(t *testing.T, db *sql.DB, scope Scope, agentID string) {
 		VALUES ($1,$2,$3,false)`, scope.WorkspaceID, scope.ProjectID, agentID)
 }
 
+func seedConsumerModel(t *testing.T, db *sql.DB, workspaceID string, ref ProviderModelRef) {
+	t.Helper()
+	releaseExec(t, db, `INSERT INTO gateway_providers (id,kind,name,endpoint,enabled,credential,catalog_verified)
+		VALUES ($1,'openai_compatible',$1,'https://example.invalid',true,$2,true) ON CONFLICT DO NOTHING`, ref.ProviderID, []byte{1})
+	releaseExec(t, db, `INSERT INTO gateway_provider_models (provider_id,model_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, ref.ProviderID, ref.ModelID)
+	releaseExec(t, db, `INSERT INTO gateway_provider_grants (workspace_id,provider_id,enabled)
+		VALUES ($1,$2,true) ON CONFLICT DO NOTHING`, workspaceID, ref.ProviderID)
+}
+
 type consumerFixturePublication map[Scope][]CompanyAgentSnapshot
 
 func (s consumerFixturePublication) catalog(_ *operation, scope Scope) (int64, []workbenchTargetRoute, error) {
@@ -40,9 +49,6 @@ func (s consumerFixturePublication) catalog(_ *operation, scope Scope) (int64, [
 	}
 	var routes []workbenchTargetRoute
 	for _, snapshot := range s[scope] {
-		if snapshot.AgentID == "" {
-			continue
-		}
 		target := WorkbenchTaskTarget{Type: "agent", ID: snapshot.AgentID}
 		routes = append(routes, workbenchTargetRoute{WorkbenchTaskTarget: target, Agents: []string{snapshot.AgentID}})
 	}

@@ -67,12 +67,12 @@ func (s *pw06TestPublications) resolve(op *operation, scope Scope, request Workb
 		Snapshot: snapshot, scope: scope}, err
 }
 
-func (s *pw06TestPublications) binding(_ *operation, scope Scope, model ProviderModelRef) (workbenchDispatchModel, error) {
+func (s *pw06TestPublications) binding(op *operation, scope Scope, model ProviderModelRef) (workbenchDispatchModel, error) {
 	primary := s.fixture.Bindings[s.fixture.Publication.DirectIDs[0]]
 	if scope != s.fixture.Scope || model.ProviderID == primary.Provider && s.revoked.Load() {
 		return workbenchDispatchModel{}, errPolicy
 	}
-	return workbenchDispatchModel{ProviderID: model.ProviderID, ModelID: model.ModelID, Version: 1}, nil
+	return (workbenchDispatchOwners{}).binding(op, scope, model)
 }
 
 func pw06Start(f fixture, publications workbenchDispatchSource) fixture {
@@ -143,6 +143,9 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			f := newPostgresFixture(t)
 			a, b, db, key, source := pw06Setup(f, test.concurrency, test.budget)
 			scope := source.fixture.Scope
+			for _, ref := range source.fixture.Bindings {
+				seedConsumerModel(t, db, scope.WorkspaceID, ProviderModelRef{ProviderID: ref.Provider, ModelID: ref.Model})
+			}
 			catalog := unpack[struct {
 				Revision int64                  `json:"publication_revision"`
 				Targets  []workbenchTargetRoute `json:"targets"`
@@ -270,18 +273,9 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	for i, agent := range source.fixture.Publication.Groups["chain"].Agents {
 		ref := source.fixture.Bindings[agent]
 		endpoint := []string{primary, backup.URL}[i]
-		path := "/admin/providers/" + ref.Provider
-		f.want(200, "PUT", path, testAdmin, "", map[string]any{
-			"kind": providerOpenAI, "enabled": true, "name": ref.Provider, "endpoint": endpoint, "credential": "fixture", "expected_version": 0,
-		})
-		releaseExec(t, db, `UPDATE gateway_providers SET catalog_verified=true WHERE id=$1`, ref.Provider)
-		releaseExec(t, db, `INSERT INTO gateway_provider_models (provider_id,model_id) VALUES ($1,$2)`, ref.Provider, ref.Model)
+		model := ea5SetupOpenAIModel(t, f, ref.Provider, endpoint, "fixture", ref.Model, []string{routeGateway}, nil)
 		f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+ref.Provider, testAdmin, "", map[string]bool{"enabled": true})
-		f.want(200, "POST", path+"/models/"+ref.Model+"/prices", testAdmin, "", map[string]any{
-			"model_version": 1, "model_route": routeGateway, "route_key": "primary", "version": 1, "effective_at": time.Now().Add(-time.Hour),
-			"currency": "TWD", "input_micros_per_token": "4", "output_micros_per_token": "6",
-			"input_token_limit": 10, "output_token_limit": 5, "output_limit_field": "max_completion_tokens",
-		})
+		ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 	}
 	token := pw06Node(f, scope, "worker")
 	claim := func(g fixture, id, requestID string) assignment {

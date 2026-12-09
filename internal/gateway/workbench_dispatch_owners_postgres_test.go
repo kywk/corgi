@@ -22,7 +22,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	legacy := Scope{ProjectID: "pw10-legacy", WorkspaceID: "qa"}
 	scope := Scope{ProjectID: "pw10-project", WorkspaceID: "pw10-team"}
 	projectPath := "/admin/projects/" + legacy.ProjectID
-	grantPath := "/admin/workbench/workspaces/" + scope.WorkspaceID + "/provider-grants/"
+	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
 	const primary, backup, groupID = "pw10-primary", "pw10-backup", "pw10-group"
 	const primaryAlias, backupAlias = "assist", "assist-backup"
 	policy := basicPolicy(legacy.WorkspaceID)
@@ -54,9 +54,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 			t.Fatalf("Provider %s unavailable after sync: %s", source.id, synced.SyncErrorCode)
 		}
 		grant(f, source.id, true)
-		model := unpack[Model](t, f.want(200, "PUT", projectPath+"/models/"+source.alias, testAdmin, "", map[string]any{
-			"name": source.alias, "enabled": true, "provider_model": ProviderModelRef{ProviderID: source.id, ModelID: "summary-v1"},
-		}))
+		model := unpack[workbenchProviderModel](t, f.want(200, "PUT", path+"/models/summary-v1", testAdmin, "", map[string]bool{"enabled": true}))
 		ea6Price(f, model, routeGateway, "primary", "", 5)
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
 			"id": source.id, "name": source.id, "enabled": true, "capability": "work", "model_route": routeGateway,

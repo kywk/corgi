@@ -268,8 +268,14 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
-	if err := op.requireLegacyProviderModel(s.ProjectID, s.WorkspaceID, s.Agent.ModelID); err != nil {
-		return err
+	if s.Agent.ModelID != "" {
+		models, err := op.schedulingModels(Project{WorkspaceID: s.WorkspaceID, Policy: Policy{ModelIDs: []string{s.Agent.ModelID}}})
+		if err != nil {
+			return err
+		}
+		if !s.Agent.modelReady(models) {
+			return errPolicy
+		}
 	}
 	_, err := op.exec(`INSERT INTO gateway_project_agents
 		(project_id,workspace_id,agent_id,allow_project_customization,domain_instructions,skills,agent_resources,agent_resource_delegation)
@@ -353,9 +359,6 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 		if !a.modelReady(models) {
 			return WorkspaceAgentAssignment{}, errPolicy
 		}
-		if err := op.requireLegacyProviderModel(p.ID, workspaceID, a.ModelID); err != nil {
-			return WorkspaceAgentAssignment{}, err
-		}
 	}
 	return s, nil
 }
@@ -420,13 +423,7 @@ func (op *operation) listCompanyAgents(p Project, workspaceID string) ([]Company
 	for _, s := range assignments {
 		a := s.Agent
 		if a.Enabled && a.allowedBy(p.Policy) && a.modelReady(models) {
-			allowed, err := op.legacyProviderModelAllowed(p.ID, workspaceID, a.ModelID)
-			if err != nil {
-				return nil, err
-			}
-			if allowed {
-				agents = append(agents, CompanyAgentSummary{ID: a.ID, Name: a.Name})
-			}
+			agents = append(agents, CompanyAgentSummary{ID: a.ID, Name: a.Name})
 		}
 	}
 	return agents, nil

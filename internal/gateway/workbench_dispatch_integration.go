@@ -37,14 +37,15 @@ func (workbenchDispatchOwners) resolve(op *operation, scope Scope, target Workbe
 }
 
 func (workbenchDispatchOwners) binding(op *operation, scope Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
+	if err := op.requireProviderModel(scope, ref); err != nil {
+		return workbenchDispatchModel{}, err
+	}
 	var version int64
 	err := op.row(`SELECT m.version
 		FROM gateway_provider_models m
-		JOIN gateway_provider_eligible_models e USING (provider_id,model_id)
-		WHERE e.workspace_id=$1 AND m.provider_id=$2 AND m.model_id=$3
-			AND (e.available_until IS NULL OR e.available_until>$4)
+		WHERE m.provider_id=$1 AND m.model_id=$2
 			AND m.routes=ARRAY['gateway']::text[] AND m.fallback IS NULL`,
-		scope.WorkspaceID, ref.ProviderID, ref.ModelID, op.now).Scan(&version)
+		ref.ProviderID, ref.ModelID).Scan(&version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return workbenchDispatchModel{}, errPolicy
 	}

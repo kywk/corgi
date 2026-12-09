@@ -39,7 +39,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	pw07Map(t, f, legacy, scope)
 	pw07Map(t, f, otherLegacy, otherScope)
 	pw07Map(t, f, production, productionScope)
-	grantPath := "/admin/workbench/workspaces/" + scope.WorkspaceID + "/provider-grants/"
+	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
 	upstream := &providerTestSource{}
 	provider := httptest.NewServer(upstream)
 	t.Cleanup(provider.Close)
@@ -51,9 +51,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 		})
 		f.want(200, "POST", path+"/sync", testAdmin, "", nil)
 		f.releaseWant(200, "PUT", grantPath+member.id, author, map[string]bool{"enabled": true})
-		model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/"+legacy.ProjectID+"/models/"+member.alias, testAdmin, "", map[string]any{
-			"name": member.alias, "enabled": true, "provider_model": ProviderModelRef{ProviderID: member.id, ModelID: "summary-v1"},
-		}))
+		model := unpack[workbenchProviderModel](t, f.want(200, "PUT", path+"/models/summary-v1", testAdmin, "", map[string]bool{"enabled": true}))
 		if member.id == primary {
 			ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 		}
@@ -216,13 +214,13 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	if stored := f.releaseWant(200, "GET", readPath, reader, nil); !pw06EqualReply(t, accepted.body, stored.body) {
 		t.Fatal("new publication changed history")
 	}
-	ea5Budget(f, legacy.ProjectID, "TWD", "month", "hard", "0", "69")
+	ea5Budget(f, scope.WorkspaceID, scope.ProjectID, "TWD", "month", "hard", "0", "69")
 	blocked := start(chain, "first_connect_timeout", "hard-cost")
 	assertRehearsalOutcomes(t, blocked, "blocked", "blocked", "not_reached")
 	if blocked.ReasonCode != errCostBudget.Code || blocked.Candidates[0].InjectedFault != "" {
 		t.Fatalf("fault was applied to a budget-blocked candidate: %+v", blocked)
 	}
-	ea5Budget(f, legacy.ProjectID, "TWD", "month", "shadow", "0", "69")
+	ea5Budget(f, scope.WorkspaceID, scope.ProjectID, "TWD", "month", "shadow", "0", "69")
 	f.releaseWant(200, "PUT", grantPath+primary, author, map[string]bool{"enabled": false})
 	preSkipped := start(chain, "first_connect_timeout", "grant-revoked")
 	assertRehearsalOutcomes(t, preSkipped, "failed", "skipped", "not_sent")

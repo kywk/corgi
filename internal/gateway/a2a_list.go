@@ -61,14 +61,14 @@ func (p a2aListParams) list(op *operation) (reply, error) {
 		}
 		at, id = &cursor.At, cursor.ID
 	}
-	const filters = ` AND ($6='' OR ` + a2aTaskContext + `=$6) AND ($7::text[] IS NULL OR t.status=ANY($7))
-		AND ($8::timestamptz IS NULL OR t.updated_at >= $8)`
+	const filters = ` AND ($5='' OR ` + a2aTaskContext + `=$5) AND ($6::text[] IS NULL OR t.status=ANY($6))
+		AND ($7::timestamptz IS NULL OR t.updated_at >= $7)`
 	page := a2aListResponse{PageSize: pageSize, Tasks: []a2aTask{}}
 	if err := op.row(`SELECT count(*)`+a2aScopedTasks+filters, args...).Scan(&page.TotalSize); err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(a2aTaskSelect+filters+` AND ($9::timestamptz IS NULL OR (t.updated_at,t.id)<($9,$10))
-		ORDER BY t.updated_at DESC,t.id DESC LIMIT $11`, append(args, at, id, pageSize+1)...)
+	rows, err := op.rows(a2aTaskSelect+filters+` AND ($8::timestamptz IS NULL OR (t.updated_at,t.id)<($8,$9))
+		ORDER BY t.updated_at DESC,t.id DESC LIMIT $10`, append(args, at, id, pageSize+1)...)
 	if err != nil {
 		return reply{}, err
 	}

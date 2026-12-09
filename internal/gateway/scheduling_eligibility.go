@@ -1,12 +1,6 @@
 package gateway
 
-import (
-	"database/sql"
-	"errors"
-	"slices"
-
-	"github.com/lib/pq"
-)
+import "slices"
 
 const reasonAgentResourcesNotReady = "agent_resources_not_ready"
 const reasonKeyConcurrency = "key_concurrency_exhausted"
@@ -26,7 +20,7 @@ type schedulingKeyLimit struct {
 	limit     int64
 }
 
-const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
+const schedulingKeyLimitFields = `t.key_lineage_id,COALESCE(k.max_concurrency,0)`
 const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.workspace_id=t.workspace_id AND k.project_id=t.project_id`
 
 func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
@@ -86,8 +80,7 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	}
 	var count int64
 	err := op.row(`SELECT count(*) FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id
-		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.reclaimed_at IS NULL`,
-		v.project.WorkspaceID, v.project.ID, id).Scan(&count)
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_lineage_id=$3 AND a.reclaimed_at IS NULL`, v.project.WorkspaceID, v.project.ID, id).Scan(&count)
 	if err == nil {
 		if v.lineageOccupied == nil {
 			v.lineageOccupied = make(map[string]int64)
@@ -97,37 +90,19 @@ func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, e
 	return count, err
 }
 
-func (op *operation) taskSchedulingModel(scope Scope, ref ProviderModelRef, dispatch bool) (schedulingModel, error) {
+// Both scans prefilter scope, capability and pool before evaluating the node.
+func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, modelID string, resources resourceSchedulingRequirements) (string, error) {
 	var model schedulingModel
-	if !ref.valid() {
-		return model, nil
-	}
-	if dispatch {
-		if op.gateway.workbenchDispatch == nil {
-			return model, errWorkbenchDispatchUnavailable
+	if modelID != "" {
+		if err := v.loadSchedulingModels(op); err != nil {
+			return "", err
 		}
-		binding, err := op.gateway.workbenchDispatch.binding(op, scope, ref)
-		if workbenchCandidateDenied(err) {
-			return model, nil
-		}
-		return schedulingModel{version: binding.Version, routes: []string{routeGateway}, enabled: true, credential: true}, err
+		model = v.models[modelID]
 	}
-	err := op.row(`SELECT m.version,m.routes,(m.enabled AND m.present AND p.enabled AND g.enabled),
-		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$4))
-		FROM gateway_provider_models m
-		JOIN gateway_providers p ON p.id=m.provider_id
-		JOIN gateway_provider_grants g ON g.provider_id=m.provider_id AND g.workspace_id=$1
-		LEFT JOIN gateway_provider_availability a ON a.provider_id=m.provider_id
-		WHERE m.provider_id=$2 AND m.model_id=$3`, scope.WorkspaceID, ref.ProviderID, ref.ModelID, op.now).
-		Scan(&model.version, pq.Array(&model.routes), &model.enabled, &model.credential)
-	if errors.Is(err, sql.ErrNoRows) {
-		return schedulingModel{}, nil
-	}
-	return model, err
+	return v.nodeBlockerWithModel(op, node, workspaceID, modelID, model, resources)
 }
 
-// Both scans prefilter scope, capability and pool before evaluating the node.
-func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, modelID string, model schedulingModel, resources resourceSchedulingRequirements) (string, error) {
+func (v *schedulingProject) nodeBlockerWithModel(op *operation, node Node, workspaceID, modelID string, model schedulingModel, resources resourceSchedulingRequirements) (string, error) {
 	if modelID != "" {
 		if len(model.routes) != 0 && !slices.Contains(model.routes, node.ModelRoute) {
 			return reasonNoNode, nil
@@ -137,13 +112,13 @@ func (v *schedulingProject) nodeBlocker(op *operation, node Node, workspaceID, m
 		}
 	}
 	if v.hardCost == nil {
-		hard, err := op.hasHardCostBudget(v.project.ID)
+		hard, err := op.hasHardCostBudget(v.project.WorkspaceID, v.project.ID)
 		if err != nil {
 			return "", err
 		}
 		v.hardCost = &hard
 	}
-	eligible, err := op.costRouteEligible(v.project.ID, modelID, model.version, node, *v.hardCost)
+	eligible, err := op.costRouteEligible(v.project.WorkspaceID, v.project.ID, model.providerID, modelID, model.version, node, *v.hardCost)
 	if err != nil {
 		return "", err
 	}

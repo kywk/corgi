@@ -61,7 +61,7 @@ func (op *operation) projectResourceMigrationEligibleNodes(p Project, plans []pr
 			if !node.eligible(p, t) {
 				continue
 			}
-			reason, err := view.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, view.models[t.ModelID], requirements)
+			reason, err := view.nodeBlocker(op, node, t.WorkspaceID, t.ModelID, requirements)
 			if err != nil {
 				return 0, false, dependencies, err
 			}

@@ -115,7 +115,7 @@ func (op *operation) checkRudySandboxDispatch(run rudySandboxRun) (rudySandboxBi
 	if p.Policy.ModelRequestBudget-p.ModelRequestsUsed < p.ModelRequestsReserved {
 		return b, reasonModelBudget, nil
 	}
-	err = op.checkCostCapacity(run.ProjectID, run.Budget.Currency, b.budget, op.now, 0)
+	err = op.checkCostCapacity(run.WorkspaceID, run.ProjectID, run.Budget.Currency, b.budget, op.now, 0)
 	if err == errCostBudget {
 		return b, errCostBudget.Code, nil
 	}

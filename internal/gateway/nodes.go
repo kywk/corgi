@@ -3,6 +3,7 @@ package gateway
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"slices"
@@ -785,17 +786,17 @@ func claimTask(op *operation) (reply, error) {
 const claimCandidatePageSize = 64
 
 type claimCandidate struct {
-	id, projectID, workspaceID, modelID, providerID string
-	modelRequests, queueOrder                       int64
-	resources                                       resourceSchedulingRequirements
-	keyLimit                                        schedulingKeyLimit
-	workbench                                       bool
+	id, projectID, workspaceID, modelID string
+	modelRequests, queueOrder           int64
+	resources                           resourceSchedulingRequirements
+	keyLimit                            schedulingKeyLimit
+	workbench                           bool
 }
 
 func scanClaimCandidate(row scanner) (claimCandidate, error) {
 	var c claimCandidate
 	var manifest, policy []byte
-	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.providerID, &c.modelRequests, &c.queueOrder, &manifest, &policy,
+	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.modelRequests, &c.queueOrder, &manifest, &policy,
 		&c.workbench, &c.keyLimit.lineageID, &c.keyLimit.limit)
 	if err == nil {
 		err = c.resources.scan(manifest, policy)
@@ -812,7 +813,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 	projects := make(map[Scope]*schedulingProject)
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
-		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,COALESCE(t.agent_snapshot->>'provider_id',''),t.model_requests,t.queue_order,
+		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
 			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.workspace_id=t.workspace_id AND v.project_id=t.project_id AND v.version=t.policy_version
@@ -848,7 +849,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 				if !ready || !slices.Contains(node.Capabilities, t.Capability) || !slices.Contains(t.ResourcePools, node.PoolID) {
 					continue
 				}
-				c.modelID, c.providerID, c.modelRequests, c.resources = t.ModelID, t.providerID, t.ModelRequests, t.resourceSchedulingRequirements()
+				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
 			}
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
@@ -873,11 +874,14 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if reason != "" {
 				continue
 			}
-			model, err := op.taskSchedulingModel(scope, ProviderModelRef{ProviderID: c.providerID, ModelID: c.modelID}, c.workbench)
+			model, err := op.claimProviderModel(c.workspaceID, c.id, c.modelID, node.ModelRoute, c.workbench)
+			if errors.Is(err, errPolicy) {
+				continue
+			}
 			if err != nil {
 				return "", 0, err
 			}
-			reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, model, c.resources)
+			reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, model, c.resources)
 			if err != nil {
 				return "", 0, err
 			}
@@ -904,6 +908,13 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
+	model, err := op.claimProviderModel(t.WorkspaceID, t.ID, t.ModelID, node.ModelRoute, t.workbench)
+	if err != nil {
+		return reply{}, err
+	}
+	if model.version != modelVersion {
+		return reply{}, errPolicy
+	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
 		return reply{}, err
 	}
