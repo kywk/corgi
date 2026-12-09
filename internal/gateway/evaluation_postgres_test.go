@@ -41,9 +41,9 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	server := httptest.NewServer(static)
 	t.Cleanup(server.Close)
 	f.base = server.URL
-	policy := basicPolicy("qa", scope.WorkspaceID)
+	policy := basicPolicy()
 	policy.ModelIDs = []string{"assist", "compare"}
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa", scope.WorkspaceID)
 
 	calls := new(atomic.Int64)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

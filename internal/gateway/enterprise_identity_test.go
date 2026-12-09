@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -87,9 +86,9 @@ func TestPostgresEnterpriseEmergency(t *testing.T) {
 
 func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 	f := postgresFixture(t)
-	p := basicPolicy("qa", "staging")
-	f.project("alpha", p, p)
-	f.project("beta", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa", "staging")
+	f.project("beta", p, p, "qa", "staging")
 	var revoked atomic.Bool
 	g := openEnterprise(t, f.config, AdminConfig{Identity: func(r *http.Request) (AdminIdentity, error) {
 		if r.Header.Get("X-Test-Admin-Role") != "actor" {
@@ -128,16 +127,15 @@ func TestPostgresEnterpriseEmbeddedScope(t *testing.T) {
 
 func TestPostgresEnterpriseMachineCredentials(t *testing.T) {
 	f := postgresFixture(t)
-	p := basicPolicy("qa")
-	f.project("alpha", p, p)
-	f.project("beta", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa")
+	f.project("beta", p, p, "qa")
 	oldKey := f.key("alpha", "qa")
-	keyPath := "/admin/projects/alpha/keys/" + oldKey.Key.ID
-	f.backfillKeyForRotation(keyPath)
+	keyPath := "/admin/workspaces/alpha/projects/qa/keys/" + oldKey.Key.ID
 	newKey := unpack[issuedKey](t, f.want(201, "POST", keyPath+"/rotate", testAdmin, "",
 		map[string]any{"expires_at": time.Now().Add(time.Hour)}))
 	for _, key := range []issuedKey{oldKey, newKey} {
-		if key.Key.Purpose != "consumer" || key.Key.ExpiresAt == nil || !slices.Equal(key.Key.WorkspaceIDs, []string{"qa"}) {
+		if key.Key.WorkspaceID != "alpha" || key.Key.ProjectID != "qa" || key.Key.ExpiresAt == nil {
 			t.Fatalf("invalid issued key: %+v", key.Key)
 		}
 		f.want(200, "GET", "/agents?workspace_id=qa", key.Token, "alice", nil)
@@ -191,9 +189,9 @@ func TestPostgresEnterpriseNodeRotationInFlight(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 30*time.Second
 	f.base = f.start()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 1
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa")
 	called, release := make(chan struct{}, 1), make(chan struct{}, 1)
 	var invocations atomic.Int64
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

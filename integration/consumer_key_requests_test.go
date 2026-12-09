@@ -18,25 +18,43 @@ import (
 	receiver "github.com/whippet/corgi/examples/event-receiver"
 )
 
-const ga8RequestPath = "/v1/admin/projects/" + ga10Project + "/key-requests"
+const governanceWorkspace = "reports"
+const governanceProjectPath = "/v1/admin/workspaces/" + governanceWorkspace + "/projects/" + ga10Project
+const ga8RequestPath = governanceProjectPath + "/key-requests"
 const ga8RequestExample = "../examples/embedded/prod-key-request.json"
 
 func ga8Project(t *testing.T, ctx context.Context, base string) {
 	t.Helper()
-	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/projects",
-		map[string]any{"id": ga10Project, "name": "申請單驗收專案", "limits": map[string]any{"workspace_ids": []string{"reports"}}}, 201, nil)
-	ga10API(t, ctx, base, http.MethodPut, "/v1/admin/projects/"+ga10Project+"/workspaces/reports",
-		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
+	createConsumerGovernanceProject(t, ctx, base, governanceWorkspace, ga10Project, nil)
+}
+
+func createConsumerGovernanceProject(t *testing.T, ctx context.Context, base, workspaceID, projectID string, policy object) {
+	t.Helper()
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces", object{"id": workspaceID, "name": workspaceID}, 201, nil)
+	ga10API(t, ctx, base, http.MethodPost, "/v1/admin/workspaces/"+workspaceID+"/projects",
+		object{"id": projectID, "name": projectID, "limits": policy, "policy": policy}, 201, nil)
+}
+
+func setupGovernanceKey(t *testing.T, ctx context.Context, base string) consumerEventKey {
+	t.Helper()
+	ga8Project(t, ctx, base)
+	var issued consumerEventKey
+	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", governanceKeyBody("fixture-key"), 201, &issued)
+	return issued
+}
+
+func governanceKeyBody(name string) object {
+	return object{"name": name, "environment": "non_prod", "owner_actor_id": "fixture-owner", "owning_team": "reporting"}
 }
 
 type ga8Event struct {
-	ID, Type     string
-	Version      int
-	OccurredAt   time.Time `json:"occurred_at"`
-	ProjectID    string    `json:"project_id"`
-	WorkspaceIDs []string  `json:"workspace_ids"`
-	Subject      map[string]string
-	Data         map[string]string
+	ID, Type    string
+	Version     int
+	OccurredAt  time.Time `json:"occurred_at"`
+	ProjectID   string    `json:"project_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Subject     map[string]string
+	Data        map[string]string
 }
 
 func TestGA8KeyRequestDelivery(t *testing.T) {
@@ -90,7 +108,7 @@ func TestGA8KeyRequestDelivery(t *testing.T) {
 	var subscription struct{ Secret string }
 	subscriptionPath := "/v1/admin/event-subscriptions/ga8-receiver"
 	ga10API(t, ctx, reviewer, http.MethodPut, subscriptionPath, map[string]any{
-		"url": server.URL + "/events", "project_id": ga10Project, "event_types": types, "enabled": true,
+		"url": server.URL + "/events", "event_types": types, "enabled": true,
 	}, 200, &subscription)
 	key := []byte(subscription.Secret)
 	if len(key) == 0 {
@@ -117,7 +135,7 @@ func TestGA8KeyRequestDelivery(t *testing.T) {
 			}
 			example, found := frozen[event.Type]
 			if !found || !slices.Contains(types, event.Type) || event.ID == "" || event.OccurredAt.IsZero() ||
-				event.Version != example.Version || event.ProjectID != example.ProjectID || !slices.Equal(event.WorkspaceIDs, example.WorkspaceIDs) ||
+				event.Version != example.Version || event.ProjectID != ga10Project || event.WorkspaceID != governanceWorkspace ||
 				!reflect.DeepEqual(event.Subject, map[string]string{"kind": example.Subject["kind"], "id": request.ID}) ||
 				!reflect.DeepEqual(event.Data, map[string]string{"status": example.Data["status"], "request_id": request.ID}) {
 				t.Fatal("signed event did not match the frozen request envelope")

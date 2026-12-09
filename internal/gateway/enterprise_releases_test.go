@@ -133,9 +133,9 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	f.base = origin
 	db := f.releaseDB()
 
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	a := CompanyAgent{ID: testAgent, companyAgentConfig: companyAgentConfig{
 		Name: "Fixture", Enabled: true, Capability: "work", ModelRoute: routeNone,
 		Tools: []string{"records.read"}, Skills: []string{"review", "summarize"}, Pricing: AgentPricing{Kind: "free"},

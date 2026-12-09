@@ -4,33 +4,36 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 )
 
-const trafficProjectPath = "/admin/projects/alpha"
+const trafficProjectPath = "/admin/workspaces/alpha/projects/qa"
 
 func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
-	f := postgresFixture(t)
+	f, app := startConsumerLineageFixture(newPostgresFixture(t), AdminConfig{Identity: testAdminIdentity}, time.Now)
 	peer := f
 	peer.base = peer.start()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.MaxConcurrency = 3
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa")
+	otherPolicy := basicPolicy()
+	f.project("beta", otherPolicy, otherPolicy, "qa")
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "beta", "qa", testAgent)
 	nodeOne := f.node("claim-one", "self_managed", "alpha")
 	nodeTwo := f.node("claim-two", "self_managed", "alpha")
 
-	old := f.key("alpha", "qa")
+	old := f.scopeKey("alpha", "qa")
 	path := trafficProjectPath + "/keys/" + old.Key.ID
-	f.backfillKeyForRotation(path)
 	f.want(200, "PATCH", path, testAdmin, "", map[string]int{"max_concurrency": 1})
 	next := unpack[issuedKey](t, f.want(201, "POST", path+"/rotate", testAdmin, "", nil))
 	if next.Key.LineageID != old.Key.LineageID || next.Key.MaxConcurrency != 1 {
 		t.Fatal("rotation did not inherit the lineage and concurrency limit")
 	}
 
-	oldTask := f.submit(old.Token, taskInput("before-rotation"))
-	newTask := peer.submit(next.Token, taskInput("after-rotation"))
+	oldTask := seedGovernedTask(t, app, old.Key, governedTask("before-rotation"), nil)
+	newTask := seedGovernedTask(t, app, next.Key, governedTask("after-rotation"), nil)
 	type claim struct {
 		response wireResponse
 		err      error
@@ -63,8 +66,16 @@ func TestPostgresKeyConcurrencyAcrossGatewayInstances(t *testing.T) {
 		t.Fatal("queued task did not report the Key concurrency reason")
 	}
 
-	unlimited := f.key("alpha", "qa")
-	otherTask := f.submit(unlimited.Token, taskInput("unlimited-lineage"))
+	beta := f.scopeKey("beta", "qa")
+	betaInput := governedTask("same-project-id-other-workspace")
+	betaTask := seedGovernedTask(t, app, beta.Key, betaInput, nil)
+	betaWorker := f.node("claim-beta-workspace", "self_managed", "beta")
+	if got := peer.claim(200, "claim-beta-workspace", betaWorker, "other-workspace"); got.TaskID != betaTask {
+		t.Fatal("capacity from a same-named Project in another Workspace blocked the claim")
+	}
+
+	unlimited := f.scopeKey("alpha", "qa")
+	otherTask := seedGovernedTask(t, app, unlimited.Key, governedTask("unlimited-lineage"), nil)
 	availableNode, availableCredential := "claim-two", nodeTwo
 	if runningNode == availableNode {
 		availableNode, availableCredential = "claim-one", nodeOne

@@ -15,49 +15,26 @@ import (
 )
 
 func TestGA14CostLineage(t *testing.T) {
-	const projectID = "sample-project"
-	const agentID = "sample-agent"
-	const poolID = "sample-pool"
-	const nodeID = "cost-worker"
 	const costsPath = "/v1/admin/costs?"
 	cfg := governanceTestConfig(t)
-	cfg.LeaseTTL = time.Minute
-	cfg.Identity = func(r *http.Request) (gateway.Identity, error) {
-		if r.Header.Get("X-Corgi-Fixture") == "embedded" {
-			return gateway.Identity{WorkspaceID: projectID, ProjectID: workspace, UserID: owner}, nil
-		}
-		return gateway.Identity{}, nil
-	}
 	adminDir := os.Getenv("GATEWAY_TEST_COST_ADMIN_DIR")
 	base := governanceTestGateway(t, cfg, adminDir, "ga14-finance")
-	h := harness{admin: api{base: base, client: &http.Client{Timeout: 10 * time.Second}}}
-	p := h.setUpProject(t, projectID, poolID, []string{workspace}, nil)
-	h.createAgent(t, agentID, "none", "", nil, object{"kind": "fixed", "amount_minor": 125, "currency": "TWD"})
-	h.assignAgent(t, p, workspace, agentID)
-	worker := h.admin
-	worker.token = h.issueNode(t, nodeID, poolID, "self_managed", "none", []string{projectID}, nil)
-	nodePath := "/v1/nodes/" + nodeID
-	worker.want(t, 200, "POST", nodePath+"/register", object{"capabilities": []string{capability}})
-	embedded := h.admin
-	embedded.headers = map[string]string{"X-Corgi-Fixture": "embedded"}
-	consumers := []api{p.consumers[workspace], h.projectKey(t, projectID, workspace), embedded}
-	taskIDs := make([]string, 0, len(consumers))
-	for i, consumer := range consumers {
-		requestID := "sample-task-" + strconv.Itoa(i)
-		task := readJSON[struct {
-			ID string `json:"task_id"`
-		}](t, consumer.want(t, 202, "POST", "/v1/tasks", taskRequest(requestID, workspace, agentID)))
-		work := readJSON[struct {
-			Assignment struct {
-				AttemptID    string `json:"attempt_id"`
-				LeaseVersion int64  `json:"lease_version"`
-			}
-		}](t, worker.want(t, 200, "POST", nodePath+"/claim",
-			object{"request_id": requestID, "task_id": task.ID})).Assignment
-		worker.want(t, 200, "POST", nodePath+"/attempts/"+work.AttemptID+"/finish", object{
-			"lease_version": work.LeaseVersion, "reclaimed": true, "status": "succeeded", "result_ref": "sample/result",
-		})
-		taskIDs = append(taskIDs, task.ID)
+	admin := api{base: base, client: &http.Client{Timeout: 10 * time.Second}}
+	ctx := context.Background()
+	first := setupGovernanceKey(t, ctx, base)
+	var second consumerEventKey
+	ga10API(t, ctx, base, http.MethodPost, governanceProjectPath+"/keys", governanceKeyBody("other-lineage"), 201, &second)
+	db := ga13Database(t, cfg)
+	scopeKey := gateway.Scope{WorkspaceID: governanceWorkspace, ProjectID: ga10Project}
+	var taskIDs []string
+	for i, keyID := range []string{first.Key.ID, second.Key.ID, ""} {
+		taskID := "sample-task-" + strconv.Itoa(i)
+		seedConsumerGovernanceTask(t, db, taskID, scopeKey, keyID, "succeeded")
+		if _, err := db.Exec(`INSERT INTO gateway_task_charges (task_id,amount_minor,currency,charged_at)
+			VALUES ($1,125,'TWD',clock_timestamp())`, taskID); err != nil {
+			t.Fatal(err)
+		}
+		taskIDs = append(taskIDs, taskID)
 	}
 
 	type costReport struct {
@@ -71,12 +48,12 @@ func TestGA14CostLineage(t *testing.T) {
 			Fees    string  `json:"successful_task_fees_minor"`
 		}
 	}
-	scope := "project_id=" + projectID + "&currency=TWD"
-	projectCosts := readJSON[costReport](t, h.admin.want(t, 200, "GET", costsPath+scope, nil))
+	scope := "workspace_id=" + governanceWorkspace + "&project_id=" + ga10Project + "&currency=TWD"
+	projectCosts := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope, nil))
 	if len(projectCosts.Totals) != 1 || projectCosts.Totals[0].Fees != "375" {
 		t.Fatal("Project costs must include both consumer Keys and the embedded charge")
 	}
-	grouped := readJSON[costReport](t, h.admin.want(t, 200, "GET", costsPath+scope+"&group_by=key_lineage", nil))
+	grouped := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope+"&group_by=key_lineage", nil))
 	if len(grouped.Entries) != 3 || len(grouped.Totals) != 3 {
 		t.Fatal("expected one charge and total for each Key lineage and the embedded identity")
 	}
@@ -113,7 +90,7 @@ func TestGA14CostLineage(t *testing.T) {
 		t.Fatal("lineage totals do not reconcile with the Project total")
 	}
 	for taskID, lineage := range byTask {
-		filtered := readJSON[costReport](t, h.admin.want(t, 200, "GET", costsPath+scope+"&key_lineage_id="+url.QueryEscape(lineage), nil))
+		filtered := readJSON[costReport](t, admin.want(t, 200, "GET", costsPath+scope+"&key_lineage_id="+url.QueryEscape(lineage), nil))
 		if len(filtered.Entries) != 1 || filtered.Entries[0].TaskID != taskID ||
 			len(filtered.Totals) != 1 || filtered.Totals[0].Fees != "125" {
 			t.Fatal("the exact lineage filter must apply to both details and totals")
@@ -128,7 +105,7 @@ func TestGA14CostLineage(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		command := exec.CommandContext(ctx, python, "testdata/consumer-costs-browser.py",
-			base, projectID, byTask[taskIDs[0]], byTask[taskIDs[1]])
+			base, ga10Project, byTask[taskIDs[0]], byTask[taskIDs[1]])
 		output, err := command.CombinedOutput()
 		if err != nil {
 			t.Fatalf("GA14 browser failed at %s", strings.TrimSpace(string(output)))

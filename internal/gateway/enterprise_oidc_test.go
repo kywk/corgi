@@ -378,10 +378,10 @@ func TestPostgresEnterpriseOIDCValidation(t *testing.T) {
 
 func TestPostgresEnterpriseOIDCScope(t *testing.T) {
 	f := postgresFixture(t)
-	notes := basicPolicy("qa", "staging", "demo")
-	records := basicPolicy("qa")
-	f.project("notes-project", notes, notes)
-	f.project("records-project", records, records)
+	notes := basicPolicy()
+	records := basicPolicy()
+	f.project("notes-project", notes, notes, "qa", "staging", "demo")
+	f.project("records-project", records, records, "qa")
 
 	test := enterpriseOIDCGateway(t, f, "/corgi")
 	f = test.fixture
@@ -448,9 +448,9 @@ func TestPostgresEnterpriseOIDCBrowser(t *testing.T) {
 	for _, prefix := range []string{"", "/corgi"} {
 		t.Run(prefix+"/", func(t *testing.T) {
 			f := postgresFixture(t)
-			policy := basicPolicy("qa")
-			f.project("notes-project", policy, policy)
-			f.project("records-project", policy, policy)
+			policy := basicPolicy()
+			f.project("notes-project", policy, policy, "qa")
+			f.project("records-project", policy, policy, "qa")
 			f = enterpriseOIDCGateway(t, f, prefix).fixture
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()

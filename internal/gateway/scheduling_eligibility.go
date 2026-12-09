@@ -44,7 +44,7 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 		return reasonProjectConcurrency, nil
 	}
 	if v.occupied == nil {
-		occupied, err := op.projectOccupied(v.project.WorkspaceID, v.project.ID)
+		occupied, err := op.projectOccupied(Scope{WorkspaceID: v.project.WorkspaceID, ProjectID: v.project.ID})
 		if err != nil {
 			return "", err
 		}

@@ -38,10 +38,6 @@ func (op *operation) checkProjectManagement(p Project) error {
 	if op.request.Method == http.MethodGet || op.request.Method == http.MethodHead {
 		return nil
 	}
-	if op.gate == workbenchKeyIssue || op.gate == workbenchKeySuspend {
-		// Key handlers authorize the Key's scope before checking whether the change is allowed.
-		return nil
-	}
 	return p.checkWritable()
 }
 
@@ -89,7 +85,7 @@ func setProjectStatus(op *operation) (reply, error) {
 	}
 	op.event.ReasonCode, op.event.Reason = p.Status, body.Reason
 	err = op.emit(governanceEvent{
-		Type: "project.status_changed", ProjectID: p.ID,
+		Type: "project.status_changed", Scope: Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID},
 		Subject: eventSubject{Kind: "project", ID: p.ID},
 		Data:    map[string]string{"status": p.Status, "reason": body.Reason},
 	})
@@ -97,13 +93,13 @@ func setProjectStatus(op *operation) (reply, error) {
 }
 
 func (op *operation) archiveProject(p Project) error {
-	rows, err := op.rows(`SELECT id,COALESCE(lineage_id,id) FROM gateway_keys
+	rows, err := op.rows(`SELECT id,lineage_id FROM gateway_keys
 		WHERE workspace_id=$1 AND project_id=$2 AND revoked_at IS NULL ORDER BY id`, p.WorkspaceID, p.ID)
 	if err != nil {
 		return err
 	}
 	keys, err := collect(rows, func(row scanner) (ProjectKey, error) {
-		key := ProjectKey{ProjectID: p.ID}
+		key := ProjectKey{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
 		err := row.Scan(&key.ID, &key.LineageID)
 		return key, err
 	})
@@ -117,20 +113,20 @@ func (op *operation) archiveProject(p Project) error {
 		}
 		if changed {
 			if err := op.audit(AuditEvent{At: op.now, Action: "key.revoke", Outcome: "ok", ReasonCode: archiveReason,
-				ProjectID: p.ID, PolicyVersion: p.PolicyVersion, CredentialID: key.ID, Actor: op.event.Actor}); err != nil {
+				WorkspaceID: p.WorkspaceID, ProjectID: p.ID, PolicyVersion: p.PolicyVersion, CredentialID: key.ID, Actor: op.event.Actor}); err != nil {
 				return err
 			}
 		}
 	}
-	if err := op.cancelKeylessProjectTasks(p.ID); err != nil {
+	if err := op.cancelKeylessProjectTasks(p.WorkspaceID, p.ID); err != nil {
 		return err
 	}
 	return op.expire()
 }
 
-func (op *operation) cancelKeylessProjectTasks(projectID string) error {
-	rows, err := op.rows(taskSelect+` WHERE t.project_id=$1 AND t.key_id IS NULL
-		AND t.status IN ('queued','running','waiting_input') ORDER BY t.id`, projectID)
+func (op *operation) cancelKeylessProjectTasks(workspaceID, projectID string) error {
+	rows, err := op.rows(taskSelect+` WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.key_id IS NULL
+		AND t.status IN ('queued','running','waiting_input') ORDER BY t.id`, workspaceID, projectID)
 	if err != nil {
 		return err
 	}
@@ -143,7 +139,7 @@ func (op *operation) cancelKeylessProjectTasks(projectID string) error {
 			return err
 		}
 		if err := op.audit(AuditEvent{At: op.now, Action: "task.cancel", Outcome: "ok", ReasonCode: archiveReason,
-			ProjectID: projectID, WorkspaceID: task.WorkspaceID, UserID: task.UserID, PolicyVersion: task.PolicyVersion,
+			WorkspaceID: workspaceID, ProjectID: projectID, UserID: task.UserID, PolicyVersion: task.PolicyVersion,
 			TaskID: task.ID, AgentID: task.AgentID, Actor: op.event.Actor}); err != nil {
 			return err
 		}

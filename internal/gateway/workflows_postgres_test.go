@@ -65,9 +65,9 @@ func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 	f.config.LeaseTTL = time.Minute
 	base, close := startEA7(f)
 	f.base = base
-	policy := basicPolicy("qa", "ops")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 12
-	f.project("alpha", policy, policy)
+	f.project("alpha", policy, policy, "qa", "ops")
 	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
 		"name": "Synthetic model", "model": "fixture", "enabled": true, "endpoint": "http://127.0.0.1:1",
 		"credential": "fixture-only",
@@ -75,12 +75,12 @@ func ea7Fixtures(t *testing.T) (fixture, func(), string, string) {
 	f.addAgent("workflow-parent", "work", routeGateway, 3, "records.read")
 	f.addAgent("document-summary", "work", routeGateway, 1)
 	f.addAgent("handoff-draft", "work", routeGateway, 1, "records.read")
-	for _, workspace := range policy.WorkspaceIDs {
+	for _, workspace := range []string{"qa", "ops"} {
 		for _, agent := range []string{"workflow-parent", "document-summary", "handoff-draft"} {
 			f.assignAgent("alpha", workspace, agent)
 		}
 	}
-	consumer := f.key("alpha", "qa", "ops").Token
+	consumer := f.key("alpha", "qa").Token
 	node := f.node("workflow-fixture-node", "managed", "alpha")
 	return f, close, consumer, node
 }
@@ -130,9 +130,9 @@ func ea7Claim(f fixture, code int, node, key, task string) assignment {
 func TestPostgresConsumerLineageWorkflow(t *testing.T) {
 	f := postgresFixture(t)
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
-	policy := basicPolicy(scope.ProjectID, "ops")
+	policy := basicPolicy()
 	policy.ModelIDs = []string{}
-	f.project(scope.WorkspaceID, policy, policy)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, "ops")
 	db := f.releaseDB()
 	for _, agent := range []string{"workflow-parent", "document-summary", "handoff-draft"} {
 		f.addAgent(agent, "work", routeNone, 0)

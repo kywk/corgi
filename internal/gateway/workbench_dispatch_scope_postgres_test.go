@@ -65,8 +65,8 @@ func (s consumerFixturePublication) resolve(_ *operation, scope Scope, target Wo
 	return WorkbenchAttemptConfiguration{}, errNotFound
 }
 
-func (consumerFixturePublication) binding(_ *operation, _ Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: 1}, nil
+func (consumerFixturePublication) binding(op *operation, scope Scope, ref ProviderModelRef) (workbenchDispatchModel, error) {
+	return (workbenchDispatchOwners{}).binding(op, scope, ref)
 }
 
 func consumerFixtureSnapshot(agent, capability string, requests int64) CompanyAgentSnapshot {

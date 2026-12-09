@@ -13,8 +13,8 @@ func TestAgentResourceUpgradesPostgres(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"author": {manager}, "another-author": {manager},
 	}))
-	policy := basicPolicy(scope.WorkspaceID)
-	f.project(scope.ProjectID, policy, policy)
+	policy := basicPolicy()
+	f.project(scope.ProjectID, policy, policy, scope.WorkspaceID)
 	settings := agentResourceTestSettings("Summarize in three fields.")
 	settings.RequiredTools = []string{}
 	create := agentResourceTestCreate("create-upgrade-skill", settings)

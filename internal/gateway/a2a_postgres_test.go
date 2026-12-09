@@ -70,8 +70,8 @@ func TestPostgresA2A(t *testing.T) {
 	if res, err := f.exchangeAt("GET", "/.well-known/agent-card.json", "", "", nil); err != nil || res.code != 404 {
 		t.Fatalf("A2A discovery must be opt-in: %+v %v", res, err)
 	}
-	f.project("alpha", basicPolicy("qa", "other"), basicPolicy("qa", "other"))
-	f.project("beta", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa", "other")
+	f.project("beta", basicPolicy(), basicPolicy(), "qa")
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
 	db := f.releaseDB()

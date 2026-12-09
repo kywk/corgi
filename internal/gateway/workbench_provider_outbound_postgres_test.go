@@ -121,10 +121,10 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	t.Cleanup(func() { server.Close(); g.Close() })
 	f.base = server.URL
 	db := f.releaseDB()
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 100
 	policy.ModelIDs = append(policy.ModelIDs, "boreal-assist")
-	f.project("pw01-alpha", policy, policy)
+	f.project("pw01-alpha", policy, policy, "qa")
 	seedScope(t, db, "pw01-team-a", "pw01-alpha")
 	f.want(200, "PUT", providerAdminPath+"/boreal", testAdmin, "", map[string]any{"kind": providerManager, "name": "Boreal",
 		"connection_mode": "outbound", "enabled": true, "expected_version": 0})

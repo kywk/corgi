@@ -6,14 +6,13 @@ import (
 	"log"
 	"os"
 	"time"
-
-	"github.com/lib/pq"
 )
 
 const keyIdleReason = "idle"
 
 // KeyLifecycleAction describes one event or suspension that the next sweep would apply.
 type KeyLifecycleAction struct {
+	WorkspaceID      string `json:"workspace_id"`
 	ProjectID        string `json:"project_id"`
 	KeyID            string `json:"key_id"`
 	Action           string `json:"action"`
@@ -23,7 +22,6 @@ type KeyLifecycleAction struct {
 type dueKeyLifecycleAction struct {
 	KeyLifecycleAction
 	lineageID     string
-	workspaceIDs  []string
 	lastUsedAt    *time.Time
 	policyVersion int64
 	referenceAt   time.Time
@@ -111,7 +109,7 @@ func (op *operation) planKeyLifecycle() ([]dueKeyLifecycleAction, error) {
 	// Key can enter at the 7- or 1-day window without backfilling earlier notices.
 	// If thresholds are reversed, suspension still waits for the notice threshold.
 	rows, err := op.rows(`WITH eligible AS (
-		SELECT k.id,k.project_id,COALESCE(k.lineage_id,k.id) AS lineage_id,k.workspace_ids,
+		SELECT k.id,k.workspace_id,k.project_id,k.lineage_id,
 			k.expires_at,k.last_used_at,k.suspended_at IS NULL AS active,p.policy_version,
 			COALESCE(k.last_used_at,k.created_at) AS activity_at,
 			EXTRACT(EPOCH FROM ($1::timestamptz - COALESCE(k.last_used_at,k.created_at))) / 86400 AS idle_days,
@@ -120,11 +118,11 @@ func (op *operation) planKeyLifecycle() ([]dueKeyLifecycleAction, error) {
 			CASE WHEN k.expires_at <= $1 + INTERVAL '24 hours' THEN 1
 				WHEN k.expires_at <= $1 + INTERVAL '168 hours' THEN 7
 				WHEN k.expires_at <= $1 + INTERVAL '720 hours' THEN 30 END AS expiry_milestone
-		FROM gateway_keys k JOIN gateway_projects p ON p.id=k.project_id
-		WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > $1)
+		FROM gateway_keys k JOIN gateway_projects p ON p.workspace_id=k.workspace_id AND p.id=k.project_id
+		WHERE k.revoked_at IS NULL AND k.expires_at > $1
 			AND (k.revoke_after IS NULL OR k.revoke_after > $1)
 	)
-	SELECT k.project_id,k.id,a.action,a.milestone,k.lineage_id,k.workspace_ids,k.last_used_at,
+	SELECT k.workspace_id,k.project_id,k.id,a.action,a.milestone,k.lineage_id,k.last_used_at,
 		k.policy_version,a.reference_at,GREATEST(k.notify_days,k.suspend_days)
 	FROM eligible k CROSS JOIN LATERAL (VALUES
 		('key.idle', 0, k.activity_at, k.active AND k.idle_days >= k.notify_days, 1),
@@ -135,15 +133,15 @@ func (op *operation) planKeyLifecycle() ([]dueKeyLifecycleAction, error) {
 		SELECT 1 FROM gateway_key_lifecycle_actions done WHERE done.key_id=k.id AND done.action=a.action
 			AND done.days_before_expiry=a.milestone AND done.reference_at=a.reference_at
 	)
-	ORDER BY k.project_id,k.id,a.apply_order`, op.now, settings.IdleNonProdNotifyDays, settings.IdleProdNotifyDays,
+	ORDER BY k.workspace_id,k.project_id,k.id,a.apply_order`, op.now, settings.IdleNonProdNotifyDays, settings.IdleProdNotifyDays,
 		settings.IdleNonProdSuspendDays, settings.IdleProdSuspendDays)
 	if err != nil {
 		return nil, err
 	}
 	return collect(rows, func(row scanner) (dueKeyLifecycleAction, error) {
 		var item dueKeyLifecycleAction
-		err := row.Scan(&item.ProjectID, &item.KeyID, &item.Action, &item.DaysBeforeExpiry,
-			&item.lineageID, pq.Array(&item.workspaceIDs), &item.lastUsedAt, &item.policyVersion, &item.referenceAt, &item.suspendDays)
+		err := row.Scan(&item.WorkspaceID, &item.ProjectID, &item.KeyID, &item.Action, &item.DaysBeforeExpiry,
+			&item.lineageID, &item.lastUsedAt, &item.policyVersion, &item.referenceAt, &item.suspendDays)
 		return item, err
 	})
 }
@@ -157,19 +155,15 @@ func (op *operation) applyKeyLifecycleAction(item dueKeyLifecycleAction) error {
 		return err
 	}
 	if item.Action == "key.suspended" {
-		key, changed, err := op.suspendProjectKey(item.ProjectID, item.KeyID, keyIdleReason, "")
+		key, changed, err := op.suspendProjectKey(item.WorkspaceID, item.ProjectID, item.KeyID, keyIdleReason, "")
 		if err != nil || !changed {
 			return err
 		}
-		event := AuditEvent{At: op.now, Action: "key.suspend", Outcome: "ok", ReasonCode: keyIdleReason,
-			ProjectID: key.ProjectID, PolicyVersion: item.policyVersion, CredentialID: key.ID,
-			Actor: &Actor{Kind: "system", ID: "gateway"}}
-		if len(key.WorkspaceIDs) == 1 {
-			event.WorkspaceID = key.WorkspaceIDs[0]
-		}
-		return op.audit(event)
+		return op.audit(AuditEvent{At: op.now, Action: "key.suspend", Outcome: "ok", ReasonCode: keyIdleReason,
+			WorkspaceID: key.WorkspaceID, ProjectID: key.ProjectID, PolicyVersion: item.policyVersion, CredentialID: key.ID,
+			Actor: &Actor{Kind: "system", ID: "gateway"}})
 	}
-	key := ProjectKey{ID: item.KeyID, ProjectID: item.ProjectID, LineageID: item.lineageID, WorkspaceIDs: item.workspaceIDs}
+	key := ProjectKey{ID: item.KeyID, WorkspaceID: item.WorkspaceID, ProjectID: item.ProjectID, LineageID: item.lineageID}
 	if item.Action == "key.expiring" {
 		return op.emit(key.governanceEvent(item.Action, map[string]string{"expires_at": item.referenceAt.UTC().Format(time.RFC3339Nano)}))
 	}

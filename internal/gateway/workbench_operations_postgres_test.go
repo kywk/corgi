@@ -11,9 +11,9 @@ import (
 
 func TestPostgresPW08LedgerProjection(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	f.node("statistics-node", "managed", "alpha")
 	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)
@@ -101,8 +101,8 @@ func TestPostgresPW08LedgerProjection(t *testing.T) {
 func TestPostgresPW08DispatchAttempts(t *testing.T) {
 	f := postgresFixture(t)
 	db := adminTaskFixtureDB(t, f)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
 	f.node("statistics-node", "managed", "alpha")
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	seedAdminTask(t, db, Task{ID: "fallback", ProjectID: "alpha", CreatedAt: at, Status: "succeeded"}, "backup-binding", 1)
@@ -175,9 +175,9 @@ func TestPostgresPW08DispatchAttempts(t *testing.T) {
 
 func TestPostgresPW08AuditSnapshot(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	db := adminTaskFixtureDB(t, f)
 	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	event := func(project, task string) {

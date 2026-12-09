@@ -67,9 +67,9 @@ const managerNode = "/nodes/notes-team"
 // newManagerEnv creates the fixture's Project and registered five-slot manager.
 func newManagerEnv(t *testing.T, f fixture) managerEnv {
 	t.Helper()
-	policy := basicPolicy("notes-ws")
+	policy := basicPolicy()
 	policy.Capabilities, policy.ResourcePools, policy.MaxConcurrency = []string{"notes.summarize"}, []string{"default"}, 10
-	f.project("notes-project", policy, policy)
+	f.project("notes-project", policy, policy, "notes-ws")
 	e := managerEnv{f: f, fx: readPoolFixture(t), key: f.key("notes-project", "notes-ws").Token}
 	e.token = unpack[struct {
 		Token string `json:"token"`

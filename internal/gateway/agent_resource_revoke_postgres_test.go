@@ -12,8 +12,8 @@ func TestAgentResourceRevocationAndRetentionPostgres(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
 		"root": {{Role: workbenchSuperadmin}},
 	}))
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
 	consumer := f.key("alpha", "qa").Token
 
 	path, ref := publishTestAgentResource(f, platformAgentResourcesPath, "harness", "Use a short answer.")

@@ -489,7 +489,7 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 		out.ReasonCode = "agent_disabled"
 	case !w.Enabled:
 		out.ReasonCode = "workspace_disabled"
-	case !slices.Contains(p.Policy.WorkspaceIDs, w.WorkspaceID) || !agent.allowedBy(p.Policy):
+	case p.WorkspaceID != w.WorkspaceID || !agent.allowedBy(p.Policy):
 		out.ReasonCode = "policy_denied"
 	case agent.ModelID != "" && !model.readyOn(agent.ModelRoute):
 		out.ReasonCode = "model_not_ready"

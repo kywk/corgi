@@ -10,10 +10,10 @@ import (
 
 func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
-	key := f.key("alpha", "qa", "ops").Token
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
+	key := f.key("alpha", "qa").Token
 	bKey := f.key("beta", "qa").Token
 	admin := f.workspaceAdmin("alpha")
 	db := adminTaskFixtureDB(t, f)

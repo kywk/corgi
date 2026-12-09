@@ -37,7 +37,7 @@ try:
             for width in (1280, 390):
                 step = f"{width}px filter pending Key handovers"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys")
+                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
                 page.wait_for_load_state("networkidle")
 
                 table = page.get_by_role("region", name="已核發的 API Keys", exact=True)

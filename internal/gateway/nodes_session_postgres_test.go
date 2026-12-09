@@ -33,9 +33,9 @@ func newNodeSessionEnv(t *testing.T) nodeSessionEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	policy, limits := basicPolicy("qa"), basicPolicy("qa")
+	policy, limits := basicPolicy(), basicPolicy()
 	policy.ModelRequestBudget, limits.ModelRequestBudget = 10, 20
-	f.project("alpha", policy, limits)
+	f.project("alpha", policy, limits, "qa")
 	f.gatewayModel("alpha", true)
 	f.addAgent(testAgent, "work", routeGateway, 1)
 	f.assignAgent("alpha", "qa", testAgent)
@@ -622,7 +622,7 @@ func TestPostgresNodeSessionRevokedCredentialEndsSession(t *testing.T) {
 func TestPostgresNodeSessionHeartbeatBodyValidation(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.base = f.start()
-	f.project("alpha", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
 	e := nodeSessionEnv{f: f, node: f.node("n1", "managed", "alpha")}
 	s := e.open("n1", e.node)
 	code, state := e.poll("n1", e.node, s.SessionID, map[string]any{"wait_seconds": 1, "draining": true})
@@ -642,7 +642,7 @@ func TestPostgresNodeSessionDefaults(t *testing.T) {
 	f.config.HeartbeatInterval, f.config.LeaseTTL = 10*time.Second, 0
 	f.config.Sessions.PollWaitMax = time.Minute
 	f.base = f.start()
-	f.project("alpha", basicPolicy("qa"), basicPolicy("qa"))
+	f.project("alpha", basicPolicy(), basicPolicy(), "qa")
 	token := f.node("n1", "managed", "alpha")
 	info := unpack[sessionInfo](t, f.want(200, "POST", "/nodes/n1/sessions", token, "", map[string]any{"protocol_version": 1}))
 	if info.LeaseTTL != 60 || info.HeartbeatInterval != 10 || info.PollWaitMax != 25 {

@@ -40,7 +40,7 @@ func prepareRecovery(ctx context.Context, a *api) (recoverySeed, error) {
 		return recoverySeed{}, err
 	}
 	token, err := a.createProject(ctx, recoveryProject, recoveryAgent, gateway.Policy{
-		WorkspaceIDs: []string{workspace}, Capabilities: []string{recoveryAgent}, ResourcePools: []string{pool},
+		Capabilities: []string{recoveryAgent}, ResourcePools: []string{pool},
 		ModelIDs: []string{recoveryAgent}, MaxConcurrency: 1, ModelRequestBudget: 12,
 	})
 	if err != nil {

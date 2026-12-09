@@ -140,7 +140,7 @@ func reserveResource(op *operation) (reply, error) {
 		return reply{}, errNotFound
 	}
 	op.event.NodeID = node.ID
-	occupied, err := op.projectOccupied(p.WorkspaceID, p.ID)
+	occupied, err := op.projectOccupied(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID})
 	if err != nil {
 		return reply{}, err
 	}

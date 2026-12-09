@@ -68,8 +68,8 @@ func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 
 func TestPostgresLegacyAgentResourcePersistence(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
 	projectAdmin := f.workspaceAdmin("alpha")
 	a := testResourceCompanyAgent()
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
@@ -129,8 +129,8 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 		author: {{Role: workbenchSuperadmin}}, reviewer: {{Role: workbenchSuperadmin}},
 		projectAdmin: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
 	}))
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
 	a := testResourceCompanyAgent()
 	catalogPath := companyAgentCatalogPath + "/" + a.ID
 	assignmentPath := "/admin/projects/alpha/workspaces/qa/agents/" + a.ID

@@ -40,21 +40,17 @@ def response_for(method, path):
     return lambda response: response.request.method == method and response.url.endswith(path)
 
 
-base, project_id, key_id, issue_path, backfill_path = sys.argv[1:]
-keys_path = f"/v1/admin/projects/{project_id}/keys"
+base, project_id, issue_path = sys.argv[1:]
+keys_path = f"/v1/admin/workspaces/reports/projects/{project_id}/keys"
 issue = json.loads(Path(issue_path).read_text())
-backfill = json.loads(Path(backfill_path).read_text())
 step = "open the Key list"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"{base}/#projects/{project_id}/keys")
+            page.goto(f"{base}/#projects/{project_id}/keys?workspace_id=reports")
             page.wait_for_load_state("networkidle")
-            legacy = page.get_by_role("row").filter(has=page.locator("th > code").filter(has_text=key_id))
-            expect(legacy.get_by_text("中繼資料未指定", exact=True)).to_be_visible()
-            expect(legacy.get_by_role("button", name="輪替 fixture-key")).to_have_count(0)
             check_width(page)
 
             step = "open issuance and validate required metadata"
@@ -66,7 +62,7 @@ try:
             name = form.get_by_role("textbox", name="名稱", exact=True)
             environment = form.get_by_role("combobox", name="環境", exact=True)
             fields = metadata_fields(form)
-            for control in (environment, *fields.values()):
+            for control in (environment, fields["owner_actor_id"], fields["owning_team"]):
                 assert control.evaluate("node => node.required && node.validity.valueMissing")
             type_value(page, name, issue["name"])
             page.keyboard.press("Enter")
@@ -79,14 +75,11 @@ try:
             expect(environment).to_have_value("non_prod")
             for field, control in fields.items():
                 type_value(page, control, issue[field])
-            workspace = form.get_by_role("checkbox", name="Reports reports")
-            tab_to(page, workspace)
-            page.keyboard.press("Space")
             submit = form.get_by_role("button", name="核發", exact=True)
             tab_to(page, submit)
             with page.expect_response(response_for("POST", keys_path)) as result:
                 page.keyboard.press("Enter")
-            assert result.value.status == 201 and result.value.headers.get("deprecation") is None
+            assert result.value.status == 201
             assert all(result.value.request.post_data_json[field] == value for field, value in issue.items())
             expect(page.get_by_role("heading", name="已核發 API Key", exact=True)).to_be_focused()
             tab_to(page, page.get_by_role("button", name="關閉憑證", exact=True))
@@ -94,33 +87,6 @@ try:
             issued = page.get_by_role("row").filter(has_text=issue["name"])
             expect(issued.get_by_text(issue["owner_actor_id"], exact=True)).to_be_visible()
             expect(issued.get_by_text("非正式環境", exact=True)).to_be_visible()
-
-            step = "filter and backfill the legacy Key"
-            filter_control = page.get_by_label("中繼資料", exact=True)
-            tab_to(page, filter_control)
-            filter_control.select_option("incomplete")
-            expect(filter_control).to_have_value("incomplete")
-            expect(issued).to_have_count(0)
-            editor = legacy.get_by_role("button", name="編輯 fixture-key 的中繼資料")
-            tab_to(page, editor)
-            page.keyboard.press("Enter")
-            edit = page.get_by_role("form", name="編輯 Key 中繼資料", exact=True)
-            backfill_environment = edit.get_by_role("combobox", name="補登環境", exact=True)
-            tab_to(page, backfill_environment)
-            backfill_environment.select_option(backfill["environment"])
-            for field, control in metadata_fields(edit).items():
-                type_value(page, control, backfill[field])
-            save = edit.get_by_role("button", name="儲存中繼資料", exact=True)
-            tab_to(page, save)
-            with page.expect_response(response_for("PATCH", f"{keys_path}/{key_id}")) as result:
-                page.keyboard.press("Enter")
-            assert result.value.status == 200 and result.value.json()["metadata_complete"] is True
-            expect(legacy).to_have_count(0)
-            tab_to(page, filter_control)
-            filter_control.select_option("complete")
-            expect(filter_control).to_have_value("complete")
-            expect(legacy.get_by_role("button", name="輪替 fixture-key")).to_be_visible()
-            check_width(page)
 
             step = "open governance settings and save a lifetime"
             tab_to(page, page.get_by_role("button", name="導覽", exact=True))

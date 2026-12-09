@@ -101,10 +101,10 @@ func pw06Setup(f fixture, concurrency int, requestBudget int64) (fixture, fixtur
 	s := &pw06TestPublications{fixture: readPW06Fixture(t)}
 	f, second := pw06Start(f, s), pw06Start(f, s)
 	scope := s.fixture.Scope
-	policy := basicPolicy(scope.ProjectID)
+	policy := basicPolicy()
 	policy.ModelIDs = []string{"summary-v1"}
 	policy.MaxConcurrency, policy.ModelRequestBudget = concurrency, requestBudget
-	f.project(scope.WorkspaceID, policy, policy)
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID)
 	db := f.releaseDB()
 	for i, agent := range s.fixture.Publication.Groups["chain"].Agents {
 		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
@@ -263,7 +263,11 @@ func TestPostgresPW06ConfirmedAndUnknownDelivery(t *testing.T) {
 	base := newPostgresFixture(t)
 	primary := ea6UnavailableEndpoint(t)
 	var backupSends, primarySends atomic.Int64
-	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"summary-v1"}]}`)
+			return
+		}
 		backupSends.Add(1)
 		fmt.Fprint(w, ea6Completion)
 	}))

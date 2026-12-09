@@ -342,9 +342,9 @@ func createProject(op *operation) (reply, error) {
 	}
 	limits, _ := json.Marshal(p.Limits)
 	policy, _ := json.Marshal(p.Policy)
-	created, err := scanProject(op.row(`INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy)
-		VALUES ($1,$2,$3,$4,1,$5,$6) ON CONFLICT (workspace_id,id) DO NOTHING RETURNING `+projectFields,
-		p.WorkspaceID, p.ID, p.Name, p.Background, limits, policy))
+	created, err := scanProject(op.row(`INSERT INTO gateway_projects (workspace_id,id,name,background,policy_version,limits,policy,rps_limit)
+		VALUES ($1,$2,$3,$4,1,$5,$6,$7) ON CONFLICT (workspace_id,id) DO NOTHING RETURNING `+projectFields,
+		p.WorkspaceID, p.ID, p.Name, p.Background, limits, policy, projectRateLimit(p.Limits)))
 	if err == errNotFound {
 		return reply{}, errState
 	}

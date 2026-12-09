@@ -386,14 +386,14 @@ func budgetFits(p Project, requests int64) bool {
 	return left >= p.ModelRequestsReserved && requests <= left-p.ModelRequestsReserved
 }
 
-func (op *operation) projectOccupied(workspaceID, projectID string) (int, error) {
+func (op *operation) projectOccupied(scope Scope) (int, error) {
 	var occupied int
 	err := op.row(`SELECT
 		(SELECT count(*) FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
 			WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL)
 		+ (SELECT count(*) FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND status IN ('active','cancelling'))
 		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE workspace_id=$1 AND project_id=$2 AND status IN ('queued','running'))`,
-		workspaceID, projectID).Scan(&occupied)
+		scope.WorkspaceID, scope.ProjectID).Scan(&occupied)
 	return occupied, err
 }
 

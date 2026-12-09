@@ -15,7 +15,7 @@ import (
 	"github.com/whippet/corgi/internal/gateway"
 )
 
-const trafficProject = "/v1/admin/projects/" + ga10Project
+const trafficProject = governanceProjectPath
 const trafficAgentList = "/v1/agents?workspace_id=reports"
 
 type rateLimitProbe struct {
@@ -54,15 +54,21 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 		t.Cleanup(server.Close)
 		apps[index], servers[index] = app, server
 	}
-	key := issueConsumerEventKey(t, ctx, servers[0].URL)
+	key := setupGovernanceKey(t, ctx, servers[0].URL)
 	var project gateway.Project
 	ga10API(t, ctx, servers[0].URL, http.MethodGet, trafficProject, nil, 200, &project)
-	project.Policy.WorkspaceIDs = project.Limits.WorkspaceIDs
+	ceiling := int64(4)
+	project.Limits.RateLimitRPS = &ceiling
 	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
-		"expected_version": project.PolicyVersion, "policy": project.Policy,
-	}, 200, nil)
+		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
+	}, 200, &project)
 	keyPath := trafficProject + "/keys/" + key.Key.ID
-	ga10API(t, ctx, servers[0].URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 1}, 200, nil)
+	ga10API(t, ctx, servers[0].URL, http.MethodPatch, keyPath, object{"rate_limit_rps": 4}, 200, nil)
+	ceiling = 1
+	project.Limits.RateLimitRPS = &ceiling
+	ga10API(t, ctx, servers[0].URL, http.MethodPut, trafficProject+"/policy", object{
+		"expected_version": project.PolicyVersion, "policy": project.Policy, "limits": project.Limits,
+	}, 200, nil)
 
 	type completedRequest struct {
 		instance int
@@ -176,7 +182,7 @@ func TestGA16KeyRateLimitsBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "traffic-fixture-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	issueConsumerEventKey(t, ctx, base)
+	setupGovernanceKey(t, ctx, base)
 	command := exec.CommandContext(ctx, python, "testdata/consumer-rate-limit-browser.py", base, ga10Project)
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("GA16 browser failed: %s", output)

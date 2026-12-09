@@ -2,22 +2,23 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
-
-const legacyVisibilityPath = "/admin/projects/alpha/legacy-visibility"
 
 func startConsumerLineageFixture(f fixture, admin AdminConfig, clock func() time.Time) (fixture, *Gateway) {
 	f.t.Helper()
 	app, err := open(context.Background(), f.config, admin, false, clock)
 	if err != nil {
 		f.t.Fatalf("open lineage fixture: %v", err)
+	}
+	app.workbenchDispatch = consumerFixturePublication{
+		{WorkspaceID: "alpha", ProjectID: "qa"}: {consumerFixtureSnapshot(testAgent, "work", 1)},
 	}
 	server := httptest.NewServer(app.Handler())
 	f.t.Cleanup(func() {
@@ -32,17 +33,61 @@ func lineageFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, time.Time) 
 	t.Helper()
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 10 * time.Minute
-	f.config.A2A = &A2AConfig{PublicURL: "https://agent.example.test/a2a", ProjectID: "alpha", WorkspaceID: "qa",
+	f.config.A2A = &A2AConfig{PublicURL: "https://agent.example.test/a2a", WorkspaceID: "alpha", ProjectID: "qa",
 		AgentID: testAgent, Description: "Consumer lineage fixture"}
 	start := time.Now().UTC().Truncate(time.Second)
 	clock := new(atomic.Int64)
 	clock.Store(start.Unix())
 	f, app := startConsumerLineageFixture(f, AdminConfig{}, func() time.Time { return time.Unix(clock.Load(), 0) })
-	p := basicPolicy("qa", "ops")
-	f.project("alpha", p, p)
+	p := basicPolicy()
+	f.project("alpha", p, p, "qa", "ops")
 	f.addAgent(testAgent, "work", routeNone, 0)
-	f.assignAgent("alpha", "qa", testAgent)
+	seedGovernanceAgent(t, app.db, "alpha", "qa", testAgent)
+	seedConsumerModel(t, app.db, "alpha", ProviderModelRef{ProviderID: "fixture-provider", ModelID: "assist"})
 	return f, app, clock, start
+}
+
+func seedGovernanceAgent(t *testing.T, db *sql.DB, workspaceID, projectID, agentID string) {
+	t.Helper()
+	if _, err := db.Exec(`INSERT INTO gateway_project_agents (workspace_id,project_id,agent_id,allow_project_customization)
+		VALUES ($1,$2,$3,false)`, workspaceID, projectID, agentID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func governedTask(key string) WorkbenchTaskSubmission {
+	return taskInput(key)
+}
+
+// Seed the accepted task at the consumer boundary without resolving Agent resources.
+func seedGovernedTask(t *testing.T, app *Gateway, key ProjectKey, body WorkbenchTaskSubmission, a2aContext *string) string {
+	t.Helper()
+	ctx := context.Background()
+	tx, now, err := app.transaction(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
+	op.actor.UserID, op.actor.keyID, op.actor.keyLineageID = "alice", key.ID, key.LineageID
+	p, err := op.project(key.WorkspaceID, key.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := randomID("task-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := CompanyAgentSnapshot{AgentID: body.Target.ID, Capability: "work", ModelRoute: routeNone,
+		Tools: []string{}, Pricing: AgentPricing{Kind: "free"}}
+	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
+	if err := op.insertTask(id, p, snapshot, body.Input, key.ID, body.IdempotencyKey, taskSubmissionHash(scope, op.actor, body, a2aContext), a2aContext); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 type lineageFixtureFailure struct {
@@ -57,11 +102,6 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 		t.Fatal(err)
 	}
 	var frozen struct {
-		Endpoints []struct {
-			Route         string
-			Action        string
-			SuccessStatus int `json:"success_status"`
-		}
 		Errors []struct {
 			Case string
 			lineageFixtureFailure
@@ -70,15 +110,6 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 	if err := json.Unmarshal(data, &frozen); err != nil {
 		t.Fatal(err)
 	}
-	found := false
-	for _, endpoint := range frozen.Endpoints {
-		if endpoint.Route == "PUT /v1/admin/projects/{project_id}/legacy-visibility" {
-			found = endpoint.Action == "platform_admin" && endpoint.SuccessStatus == 200
-		}
-	}
-	if !found {
-		t.Fatal("frozen legacy visibility operation is missing or has an unexpected gate")
-	}
 	failures := make(map[string]lineageFixtureFailure)
 	for _, example := range frozen.Errors {
 		failures[example.Case] = example.lineageFixtureFailure
@@ -86,22 +117,21 @@ func governanceLineageFixture(t *testing.T) map[string]lineageFixtureFailure {
 	return failures
 }
 
-func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
-	f, app, clock, start := lineageFixture(t)
+func TestPostgresConsumerLineageGA1(t *testing.T) {
+	f, app, _, _ := lineageFixture(t)
 	frozen := governanceLineageFixture(t)
-	root := f.key("alpha", "qa")
-	other := f.key("alpha", "qa")
-	otherWorkspace := f.key("alpha", "ops")
+	root := f.scopeKey("alpha", "qa")
+	other := f.scopeKey("alpha", "qa")
+	otherProject := f.scopeKey("alpha", "ops")
 	if root.Key.LineageID != root.Key.ID || other.Key.LineageID != other.Key.ID {
 		t.Fatal("newly issued keys must begin their own lineages")
 	}
-	rotate := "/admin/projects/alpha/keys/" + root.Key.ID + "/rotate"
-	f.backfillKeyForRotation("/admin/projects/alpha/keys/" + root.Key.ID)
-	request := taskInput("shared-request")
-	id := f.submit(root.Token, request)
+	rotate := "/admin/workspaces/alpha/projects/qa/keys/" + root.Key.ID + "/rotate"
+	request := governedTask("shared-request")
+	id := seedGovernedTask(t, app, root.Key, request, nil)
 	worker := f.node("lineage-worker", "self_managed", "alpha")
 	f.finish(200, "lineage-worker", worker, f.claim(200, "lineage-worker", worker, "first-attempt"), "succeeded", "result/first")
-	reserve := map[string]any{"workspace_id": "qa", "node_id": "lineage-worker", "idempotency_key": "first-lease"}
+	reserve := map[string]any{"node_id": "lineage-worker", "idempotency_key": "first-lease"}
 	lease := unpack[ResourceLease](t, f.want(201, "POST", "/resources/leases", root.Token, "alice", reserve))
 	leasePath := "/resources/leases/" + lease.ID
 	rotated := unpack[issuedKey](t, f.want(201, "POST", rotate, testAdmin, "", nil))
@@ -114,19 +144,13 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 	if ref := f.task(rotated.Token, id).ResultRef; ref != "result/first" {
 		t.Fatalf("rotated key returned result reference %q", ref)
 	}
-	for _, credential := range []string{rotated.Token, ""} {
-		f.want(200, "GET", leasePath, credential, "alice", nil)
-	}
+	f.want(200, "GET", leasePath, rotated.Token, "alice", nil)
+	f.want(401, "GET", leasePath, "", "", nil)
 	f.want(200, "POST", leasePath+"/renew", rotated.Token, "alice", map[string]int{"lease_version": 1})
 	f.want(201, "POST", "/resources/leases", rotated.Token, "alice", reserve)
-	if ref := f.task("", id).ResultRef; ref != "result/first" {
-		t.Fatal("embedded owner could not read the task")
-	}
-	if replay := f.submit("", request); replay != id {
-		t.Fatal("embedded owner lost its Project-scoped retry")
-	}
-
 	taskPath := "/tasks/" + id
+	f.want(401, "GET", taskPath, "", "", nil)
+	f.want(401, "POST", "/tasks", "", "", request)
 	for _, scope := range []struct {
 		name, key, user string
 	}{
@@ -146,75 +170,34 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 		f.want(404, "POST", leasePath+"/renew", scope.key, scope.user, map[string]int{"lease_version": 1})
 		f.want(404, "POST", leasePath+"/release", scope.key, scope.user, map[string]any{"lease_version": 1, "reclaimed": true})
 	}
-	f.want(404, "POST", "/resources/leases", other.Token, "alice", reserve)
-	otherID := f.submit(other.Token, request)
+	f.want(404, "GET", taskPath, otherProject.Token, "alice", nil)
+	otherID := seedGovernedTask(t, app, other.Key, request, nil)
 	if otherID == id || f.submit(other.Token, request) != otherID {
 		t.Fatal("different lineages must have independent task receipts")
 	}
-	f.want(409, "POST", "/tasks", rotated.Token, "bob", request)
+	f.want(202, "POST", "/tasks", rotated.Token, "bob", request)
 
 	t.Run("A2A", func(t *testing.T) {
 		f := f
 		f.t = t
-		message := a2aTestMessage("lineage-message", "", "", `[{"text":"fixture"}]`)
-		type result struct{ Task a2aTask }
-		task := unpack[result](t, f.a2aResult(200, 0, root.Token, "alice", "SendMessage", message)).Task
-		get := map[string]string{"id": task.ID}
+		contextID := "lineage-context"
+		taskID := seedGovernedTask(t, app, root.Key, governedTask("lineage-message"), &contextID)
+		get := map[string]string{"id": taskID}
 		f.a2aResult(200, 0, rotated.Token, "alice", "GetTask", get)
-		f.a2aResult(200, 0, "", "", "GetTask", get)
+		f.a2aResult(401, -32000, "", "", "GetTask", get)
 		f.a2aResult(200, -32001, other.Token, "alice", "GetTask", get)
 		f.a2aResult(200, -32001, other.Token, "alice", "CancelTask", get)
-		resume := a2aTestMessage("lineage-resume", task.ID, "", `[{"text":"fixture"}]`)
+		resume := a2aTestMessage("lineage-resume", taskID, "", `[{"text":"fixture"}]`)
 		f.a2aResult(200, -32001, other.Token, "alice", "SendMessage", resume)
-		list := unpack[a2aListResponse](t, f.a2aResult(200, 0, other.Token, "alice", "ListTasks", struct{}{}))
+		list := unpack[a2aListResponse](t, f.a2aResult(200, 0, other.Token, "alice", "ListTasks", map[string]string{"contextId": contextID}))
 		if list.TotalSize != 0 || len(list.Tasks) != 0 {
 			t.Fatal("A2A listed a task in another lineage")
 		}
 	})
 
-	until := start.Add(time.Minute)
-	p := unpack[Project](t, f.want(200, "PUT", legacyVisibilityPath, testAdmin, "", map[string]any{"until": until}))
-	if p.LegacyVisibilityUntil == nil || !p.LegacyVisibilityUntil.Equal(until) {
-		t.Fatal("Project did not return the requested transition period")
-	}
-	f.want(200, "GET", taskPath, other.Token, "alice", nil)
-	f.want(200, "GET", leasePath, other.Token, "alice", nil)
-	f.want(404, "GET", taskPath, otherWorkspace.Token, "alice", nil)
-	f.want(404, "GET", taskPath, other.Token, "bob", nil)
-	f.want(404, "GET", leasePath, other.Token, "bob", nil)
-	if f.submit(rotated.Token, request) != id || f.submit(other.Token, request) != otherID {
-		t.Fatal("enabling transition changed previously separate receipts")
-	}
-	transition := taskInput("transition-request")
-	transitionID := f.submit(rotated.Token, transition)
-	if f.submit(other.Token, transition) != transitionID {
-		t.Fatal("transition did not restore Project-wide replay")
-	}
-	for _, entry := range []struct{ action, column, id string }{
-		{"task.read", "task_id", id}, {"resource.read", "request_id", lease.ID},
-	} {
-		var found bool
-		query := `SELECT EXISTS (SELECT 1 FROM gateway_audit WHERE project_id='alpha' AND workspace_id='qa'
-			AND user_id='alice' AND credential_id=$1 AND action=$2 AND reason_code='legacy_visibility' AND ` + entry.column + `=$3)`
-		if err := app.db.QueryRow(query, other.Key.ID, entry.action, entry.id).Scan(&found); err != nil || !found {
-			t.Fatalf("missing %s transition audit: %v", entry.action, err)
-		}
-	}
-	clock.Store(until.Unix())
-	f.want(404, "GET", taskPath, other.Token, "alice", nil)
-	f.want(404, "GET", leasePath, other.Token, "alice", nil)
-	if f.submit(other.Token, transition) == transitionID {
-		t.Fatal("expired transition still has Project-wide replay")
-	}
-	f.want(200, "PUT", legacyVisibilityPath, testAdmin, "", map[string]any{"until": until.Add(time.Minute)})
-	p = unpack[Project](t, f.want(200, "PUT", legacyVisibilityPath, testAdmin, "", map[string]any{"until": nil}))
-	if p.LegacyVisibilityUntil != nil {
-		t.Fatal("cleared transition must be null")
-	}
-	f.want(404, "GET", taskPath, other.Token, "alice", nil)
 	f.want(200, "POST", leasePath+"/release", rotated.Token, "alice", map[string]any{"lease_version": 1, "reclaimed": true})
 
-	keys := unpack[map[string][]ProjectKey](t, f.want(200, "GET", "/admin/projects/alpha/keys", testAdmin, "", nil))["keys"]
+	keys := unpack[map[string][]ProjectKey](t, f.want(200, "GET", "/admin/workspaces/alpha/projects/qa/keys", testAdmin, "", nil))["keys"]
 	for _, key := range keys {
 		if key.ID == rotated.Key.ID {
 			if key.LineageID != root.Key.ID || key.ExpiresAt == nil || key.LastUsedAt == nil {
@@ -226,64 +209,26 @@ func TestPostgresConsumerLineageGA1GA2(t *testing.T) {
 	t.Fatal("rotated key missing from Key list")
 }
 
-func TestPostgresConsumerLineageLegacyVisibilityRoute(t *testing.T) {
-	f := newPostgresFixture(t)
-	now := time.Now().UTC().Truncate(time.Second)
-	admin := releaseTestAdmin(map[string][]RoleAssignment{
-		"other-platform-manager": {{Role: workbenchSuperadmin, Scope: Scope{WorkspaceID: "beta"}}},
-	})
-	f, app := startConsumerLineageFixture(f, admin, func() time.Time { return now })
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
-	projectAdmin := f.workspaceAdmin("alpha")
-	consumer := f.key("alpha", "qa")
-
-	until := now.Add(180 * 24 * time.Hour)
-	body := map[string]any{"until": until}
-	checkFault(t, f.want(403, "PUT", legacyVisibilityPath, projectAdmin, "", body), "forbidden")
-	checkFault(t, f.want(403, "PUT", legacyVisibilityPath, consumer.Token, "alice", body), "forbidden")
-	checkFault(t, f.releaseWant(404, "PUT", legacyVisibilityPath, "other-platform-manager", body), "not_found")
-	missing := strings.Replace(legacyVisibilityPath, "/alpha/", "/missing/", 1)
-	checkFault(t, f.want(404, "PUT", missing, testAdmin, "", body), "not_found")
-	for _, invalidBody := range []map[string]any{
-		{}, {"until": "invalid"}, {"until": now}, {"until": until.Add(time.Second)},
-	} {
-		checkFault(t, f.want(400, "PUT", legacyVisibilityPath, testAdmin, "", invalidBody), "invalid_request")
-	}
-
-	project := unpack[Project](t, f.want(200, "PUT", legacyVisibilityPath, testAdmin, "", body))
-	stored := unpack[Project](t, f.want(200, "GET", "/admin/projects/alpha", projectAdmin, "", nil))
-	if project.ID != "alpha" || project.LegacyVisibilityUntil == nil || !project.LegacyVisibilityUntil.Equal(until) ||
-		stored.LegacyVisibilityUntil == nil || !stored.LegacyVisibilityUntil.Equal(until) {
-		t.Fatal("legacy visibility was not saved to the requested Project")
-	}
-	var audited bool
-	err := app.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM gateway_audit WHERE project_id='alpha'
-		AND action='project.legacy_visibility' AND reason_code='legacy_visibility_enabled' AND outcome='ok')`).Scan(&audited)
-	if err != nil || !audited {
-		t.Fatalf("missing successful legacy visibility update audit: %v", err)
-	}
-}
-
 func TestPostgresConsumerLineageD7(t *testing.T) {
-	f, _, clock, start := lineageFixture(t)
-	key := unpack[issuedKey](t, f.want(201, "POST", "/admin/projects/alpha/keys", testAdmin, "",
-		map[string]any{"name": "Short expiry", "workspace_ids": []string{"qa"}, "expires_at": start.Add(time.Second)}))
+	f, app, clock, start := lineageFixture(t)
+	key := f.scopeKey("alpha", "qa", func(m map[string]any) {
+		m["name"] = "Short expiry"
+		m["expires_at"] = start.Add(time.Second)
+	})
 	const workerID = "lineage-worker"
 	worker := f.node(workerID, "self_managed", "alpha")
-	id := f.submit(key.Token, taskInput("in-flight-at-expiry"))
+	id := seedGovernedTask(t, app, key.Key, governedTask("in-flight-at-expiry"), nil)
 	attempt := f.claim(200, workerID, worker, "expire-claim")
 	clock.Store(start.Add(time.Second).Unix())
-	f.want(401, "POST", "/tasks", key.Token, "alice", taskInput("after-expiry"))
+	f.want(401, "POST", "/tasks", key.Token, "alice", governedTask("after-expiry"))
 	f.finish(200, workerID, worker, attempt, "succeeded", "result/finished")
 	if task := f.task("", id); task.Status != "succeeded" || task.ResultRef != "result/finished" {
 		t.Fatal("credential expiry interrupted an active attempt")
 	}
-	key = f.key("alpha", "qa")
-	id = f.submit(key.Token, taskInput("in-flight-at-revoke"))
+	key = f.scopeKey("alpha", "qa")
+	id = seedGovernedTask(t, app, key.Key, governedTask("in-flight-at-revoke"), nil)
 	attempt = f.claim(200, workerID, worker, "revoke-claim")
-	f.want(204, "DELETE", "/admin/projects/alpha/keys/"+key.Key.ID, testAdmin, "", nil)
+	f.want(204, "DELETE", "/admin/workspaces/alpha/projects/qa/keys/"+key.Key.ID, testAdmin, "", nil)
 	task := f.task("", id)
 	if task.Status != "cancelling" || task.ReasonCode != "policy_revoked" {
 		t.Fatal("credential revocation did not stop the active attempt")

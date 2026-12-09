@@ -35,14 +35,14 @@ def post_to(path):
 
 requester_base, reviewer_base, project, example_path = sys.argv[1:]
 example = json.loads(Path(example_path).read_text())
-requests_path = f"/v1/admin/projects/{project}/key-requests"
+requests_path = f"/v1/admin/workspaces/reports/projects/{project}/key-requests"
 step = "open the applicant form"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             requester = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-            requester.goto(f"{requester_base}/#projects/{project}/keys")
+            requester.goto(f"{requester_base}/#projects/{project}/keys?workspace_id=reports")
             requester.wait_for_load_state("networkidle")
             tab_to(requester, requester.get_by_role("link", name="申請正式環境 Key", exact=True))
             requester.keyboard.press("Enter")
@@ -76,7 +76,7 @@ try:
 
             step = "open the reviewer queue and filter pending requests"
             reviewer = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-            reviewer.goto(f"{reviewer_base}/#projects/{project}/keys")
+            reviewer.goto(f"{reviewer_base}/#projects/{project}/keys?workspace_id=reports")
             reviewer.wait_for_load_state("networkidle")
             tab_to(reviewer, reviewer.get_by_role("button", name="導覽", exact=True))
             reviewer.keyboard.press("Enter")

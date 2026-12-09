@@ -31,26 +31,22 @@ type eventSubject struct {
 }
 
 type governanceEvent struct {
-	Type         string       `json:"type"`
-	ProjectID    string       `json:"project_id"`
-	WorkspaceIDs []string     `json:"workspace_ids"`
-	Subject      eventSubject `json:"subject"`
-	Data         any          `json:"data"`
+	Scope
+	Type    string       `json:"type"`
+	Subject eventSubject `json:"subject"`
+	Data    any          `json:"data"`
 }
 
 // emit records a v1 envelope and its matching deliveries in the caller's transaction.
 // Data must contain only the governance metadata defined for the event type.
 func (op *operation) emit(event governanceEvent) error {
-	if !slices.Contains(consumerEventTypes[:], event.Type) || !validID(event.ProjectID) ||
+	if !slices.Contains(consumerEventTypes[:], event.Type) || !event.Scope.valid() ||
 		!validID(event.Subject.Kind) || !validID(event.Subject.ID) {
 		return errors.New("invalid consumer event")
 	}
 	id, err := randomID("evt-")
 	if err != nil {
 		return err
-	}
-	if event.WorkspaceIDs == nil {
-		event.WorkspaceIDs = []string{}
 	}
 	body, err := json.Marshal(struct {
 		ID         string    `json:"id"`
@@ -61,14 +57,15 @@ func (op *operation) emit(event governanceEvent) error {
 	if err != nil {
 		return err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_event_outbox (id, event_type, project_id, body)
-		VALUES ($1, $2, $3, $4)`, id, event.Type, event.ProjectID, body); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_event_outbox (id, event_type, workspace_id, project_id, body)
+		VALUES ($1, $2, $3, $4, $5)`, id, event.Type, event.WorkspaceID, event.ProjectID, body); err != nil {
 		return err
 	}
 	_, err = op.exec(`INSERT INTO gateway_event_deliveries (subscription_id, event_id, next_attempt_at, queued_at)
-		SELECT id, $1, $4, $4 FROM gateway_event_subscriptions
-		WHERE enabled AND $2 = ANY(event_types) AND (project_id IS NULL OR project_id = $3)`,
-		id, event.Type, event.ProjectID, op.now)
+		SELECT id, $1, $5, $5 FROM gateway_event_subscriptions
+		WHERE enabled AND $2 = ANY(event_types)
+			AND (workspace_id IS NULL OR workspace_id = $3) AND (project_id IS NULL OR project_id = $4)`,
+		id, event.Type, event.WorkspaceID, event.ProjectID, op.now)
 	return err
 }
 

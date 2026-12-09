@@ -17,11 +17,15 @@ import (
 )
 
 func TestPostgresManagedMCPTool(t *testing.T) {
-	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
+	f := newPostgresFixture(t)
+	scope := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 2)
+	snapshot.Tools = []string{"records.read"}
+	f = pw06Start(f, consumerFixturePublication{scope: {snapshot}})
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 40
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	qaKey := f.key("alpha", "qa").Token
 	opsKey := f.key("alpha", "ops").Token
 	betaKey := f.key("beta", "qa").Token
@@ -171,6 +175,10 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 	defer mcp.Close()
 
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			fmt.Fprint(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		var req struct {
 			Tools []struct {
 				Function runtime.ToolDefinition `json:"function"`
@@ -208,12 +216,11 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 		fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"first-call","type":"function","function":{"name":%q,"arguments":%q}}]},"finish_reason":"tool_calls"}]}`, name, args)
 	}))
 	defer model.Close()
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "MCP model fixture", "endpoint": model.URL, "model": "fixture", "enabled": true, "credential": "fixture-model-key",
-	})
+	provider := ea5SetupOpenAIModel(t, f, snapshot.ProviderID, model.URL, "fixture-model-key", snapshot.ModelID, []string{routeGateway}, nil)
+	f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+provider.ProviderID, testAdmin, "", map[string]bool{"enabled": true})
 	const nodeID = "mcp-worker"
 	f.addAgent(testAgent, "work", routeGateway, 2, "records.read")
-	f.assignAgent("alpha", "qa", testAgent)
+	seedConsumerAgent(t, f.releaseDB(), scope, testAgent)
 	nodeToken := f.node(nodeID, "managed", "alpha")
 	for _, tc := range []struct {
 		name           string
