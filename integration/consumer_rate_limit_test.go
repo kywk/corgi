@@ -135,7 +135,7 @@ func TestGA16KeyRateLimitsTwoInstances(t *testing.T) {
 
 	ga10API(t, ctx, servers[1].URL, http.MethodPost, keyPath+"/suspend", object{"reason": "GA17 fixture"}, 200, nil)
 	caller := api{base: servers[0].URL, client: http.DefaultClient, token: key.Token, user: "load-fixture-user"}
-	ptError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficTargetList, nil)
+	wantError(t, caller, http.StatusUnauthorized, "credential_suspended", http.MethodGet, trafficTargetList, nil)
 	for index, app := range apps {
 		checkTrafficMetrics(t, app, denied[index])
 	}

@@ -2,17 +2,23 @@ FROM golang:1.23.12-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go ./
+COPY db/ db/
 COPY internal/ internal/
+COPY runtime/ runtime/
 COPY cmd/consumer-key-idle-report/ cmd/consumer-key-idle-report/
 COPY cmd/node/ cmd/node/
-COPY runtime/ runtime/
 COPY cmd/worker-mcp/ cmd/worker-mcp/
+COPY contracts/fixtures/ contracts/fixtures/
+COPY examples/consumer-costs/ examples/consumer-costs/
+COPY examples/embedded/ examples/embedded/
 COPY examples/event-receiver/ examples/event-receiver/
 COPY integration/ integration/
 RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -o /out/ \
-      ./integration/cmd/gateway-fixture ./cmd/consumer-key-idle-report ./cmd/node ./cmd/worker-mcp \
+      ./cmd/consumer-key-idle-report ./cmd/node ./cmd/worker-mcp \
     && CGO_ENABLED=0 go test -mod=readonly -c -o /out/acceptance ./integration
 
 FROM debian:bookworm-slim
 COPY --from=build /out/ /usr/local/bin/
+COPY --from=build /src/integration/testdata/ /fixtures/integration/testdata/
+COPY --from=build /src/contracts/fixtures/ /fixtures/contracts/fixtures/
+COPY --from=build /src/examples/ /fixtures/examples/

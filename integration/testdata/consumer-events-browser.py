@@ -70,7 +70,7 @@ try:
             activate(page, page.get_by_role("link", name="查看投遞紀錄", exact=True))
             expect(page.get_by_role("heading", name="投遞紀錄", exact=True)).to_be_focused()
             expect(one_time).to_have_count(0)
-            assert page.request.delete(f"{base}/v1/admin/projects/sample-project/keys/{key_id}").status == 204
+            assert page.request.delete(f"{base}/v1/admin/workspaces/reports/projects/sample-project/keys/{key_id}").status == 204
             refresh = page.get_by_role("button", name="重新整理", exact=True)
             activate(page, refresh)
             expect(page.get_by_text("已送達", exact=True)).to_be_visible(timeout=12000)

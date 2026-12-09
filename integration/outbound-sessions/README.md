@@ -1,11 +1,11 @@
 # 對外常駐連線驗收工具（OS12）
 
-多實例、網路故障、負載、參考客戶端、推論供應服務與回切腳本，依[節點 session 契約](../../contracts/node-sessions-v1.md)撰寫。已授權節點在候選版本開啟 session 應回 200。回切演練另驗舊版 Gateway 回 404 後客戶端能退回心跳協定。
+多實例、網路故障、負載、參考客戶端與推論供應服務腳本，依[節點 session 契約](../../contracts/node-sessions-v1.md)撰寫。已授權節點在候選版本開啟 session 應回 200。
 
 ## 安全規則
 
-- 只連本機迴路位址，**永遠拒絕 18081**（工具與腳本都有檢查）。資料庫預設 `postgres://ostest:ostest@127.0.0.1:55437/os12?sslmode=disable`，可用 `OS_DB_BASE` 覆寫（仍限本機）。
-- 每次執行建立獨立 schema（`os12_<名稱>_<時間>_<PID>`），結束時刪除；隔離資料庫不可用時回報 `skipped`。
+- 從 `GATEWAY_TEST_DATABASE_URL` 取得隔離 PostgreSQL，帳號需具備 `CREATEDB`。Gateway 與測試工具都使用本機迴路位址。
+- 每次執行建立獨立資料庫，先以 `scripts/flyway.sh migrate` 遷移，再啟動 Gateway。測試結束後回收本次的資料庫。
 - Gateway 的管理與指標 token 為每次執行隨機產生，只存在於環境變數與暫存目錄，不輸出。輸出只含 HTTP 狀態與錯誤碼，不含 Authorization 標頭或推論正文。
 
 ## 指令
@@ -17,12 +17,14 @@
 | `multi-instance.sh [-n 20] [-d 5]` | 兩個 Gateway 共用一個 PostgreSQL。階段：單實例 WebSocket（p95 ≤ 1 秒）、跨實例 WebSocket 與長輪詢（≤ 2 秒）、終止 LISTEN 連線後的退化（≤ 25 秒，並讀取 `gateway_notify_listener_up`）。 | SA2 |
 | `netfault.sh [-s 情境]` | 中斷 45／70 秒、Proxy 拒絕升級、Proxy 60 秒讀取逾時、Gateway 滾動重啟。每個情境一行 JSON：租約狀態、傳輸切換序列、重連秒數、重複執行檢查。 | SA3、SA4、SA12 |
 | `refclient.sh` | 以 `cmd/node` 為參考客戶端：同一身分兩個程序（舊者收到 `session_superseded` 並停止）、他人 token 開 session 回 `404`。節點用 `gateway` 路由（`cmd/node` 不支援 `external`，external 由 `worker-mcp` 負責）。 | SA5 |
-| `load.sh [-n 2000] [-d 30m] [-r 2]` | 單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session，同時以基準流量送件；取樣 RSS、goroutine、資料庫連線數與 session 數，輸出 p95 通知延遲。結束後自動執行 SA13 掃描。結果與[容量基準](../../docs/guides/enterprise-capacity-baseline.md)比較。 | 負載列 |
+| `load.sh [-n 2000] [-d 30m] [-r 2]` | 單一 Gateway 維持 N 個閒置 WebSocket 與 N 個長輪詢 session，同時以基準流量送件；取樣 RSS、goroutine、資料庫連線數與 session 數，輸出 p95 通知延遲。結束後自動執行 SA13 掃描。 | 負載列 |
+| `provider.sh [-c 案例[,案例…]] [-w WS_PYTHON]` | 啟動假上游及主動連出的推論 Provider，驗證清冊、收據、容量、連線中斷及推論期限。`sa9_nows` 用未安裝 websockets 的 Python，其餘案例需要已安裝 websockets 的 Python。 | SA1、SA9–SA11 |
 
 ```sh
 ./integration/outbound-sessions/multi-instance.sh
 PROXY_BACKEND=go ./integration/outbound-sessions/netfault.sh -s outage_45s
 ./integration/outbound-sessions/load.sh -n 2000 -d 30m
+./integration/outbound-sessions/provider.sh -c sa9_nows
 ```
 
 `load.sh` 會嘗試提高 `ulimit -n`；N=2000 約需 8,000 個檔案描述符。
@@ -36,7 +38,7 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 
 ## 結構與判定
 
-- `osctl/`：Go 工具。`schema`（建立／刪除 schema）、`notify`、`fault`、`load`、`proxy`（單獨執行故障 proxy）。包含依契約撰寫的最小參考客戶端（WebSocket 優先、`upgrade` 失敗改長輪詢、45 秒無訊息重連、指數退避、定時重試 WebSocket）。
+- `osctl/`：Go 工具。`database`（建立／回收驗收資料庫）、`notify`、`fault`、`load`、`proxy`（單獨執行故障 proxy）。包含依契約撰寫的最小參考客戶端（WebSocket 優先、`upgrade` 失敗改長輪詢、45 秒無訊息重連、指數退避、定時重試 WebSocket）。
 - 退出碼：`0` 全部 pass 或 skipped；`1` 有 fail；`2` 參數或安全檢查不符。
 - 各情境判定：
   - `outage_45s`：恢復後收到 `state`，原 attempt 提交 `200`（租約版本不變）。
@@ -55,5 +57,4 @@ go vet ./integration/outbound-sessions/... && go test -race -count=1 ./integrati
 - 關閉 LISTEN 以 `pg_terminate_backend` 持續終止 `LISTEN` 連線模擬；若 OS02 提供關閉 LISTEN 的設定，可改用該設定。
 - 領件、提交使用既有 `/claim`、`/finish` 端點；Assignment 欄位名稱依 [HTTP v1](../../contracts/http-v1.md#節點與租約)。
 - 通知延遲以送件回應後起算；`wake_reason` 與 `work_available` 依契約解析。
-- 測試節點須在 `register` 宣告任務的 `capabilities`：Gateway 只通知同 Project、範圍、能力與路由相符且啟用未停派的已連線節點；external 路由的 `ready_model_ids` 必須省略。
-- 結果記錄於 `HANDOFF-os12.md`，驗收紀錄（[acceptance.md](../../docs/requirements/outbound-sessions/acceptance.md)）在寫入範圍之外，由 PM 更新。
+- 受管測試節點在 `register` 宣告任務能力、就緒模型及資源格式。Gateway 通知範圍、能力及路由相符且可派工的節點。

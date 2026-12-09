@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 )
@@ -110,7 +111,7 @@ func (e *faultEnv) start(ctx context.Context, name string, mut func(px faulter) 
 			return nil, err
 		}
 	}
-	id := fmt.Sprintf("os12-%s-%d", name, time.Now().Unix()%100000)
+	id := "os12-" + strings.ReplaceAll(name, "_", "-")
 	token, err := e.f.issueNode(ctx, id)
 	if err != nil {
 		px.Close()
@@ -172,6 +173,9 @@ func (s *scenarioRun) takeTask(ctx context.Context) error {
 			return err
 		}
 		if a != nil {
+			if err := direct.loadResources(ctx, *a); err != nil {
+				return err
+			}
 			s.claimed = a
 			s.hold.set(*a)
 			return nil
@@ -270,12 +274,15 @@ func rejectUpgrade(ctx context.Context, e *faultEnv) scenarioResult {
 	}
 	defer s.stop()
 	res := s.res
-	t0 := time.Now()
-	if t, ok := s.rec.since(time.Time{}, "poll_up"); ok {
-		res.FallbackSeconds = secs(t.Sub(t0))
+	rejected, rejectedOK := s.rec.since(time.Time{}, "ws_down")
+	poll, pollOK := s.rec.since(rejected, "poll_up")
+	res.add("改用長輪詢", rejectedOK && pollOK, "")
+	if rejectedOK && pollOK {
+		res.FallbackSeconds = secs(poll.Sub(rejected))
 	}
-	res.add("改用長輪詢", s.rec.count("poll_up") > 0, "")
-	_ = s.takeTask(ctx)
+	if err := s.takeTask(ctx); err != nil {
+		return failOrSkip(name, err)
+	}
 	_ = s.px.RejectUpgrade(0)
 	e.quiet("  %s：解除阻擋，等待回到 WebSocket", name)
 	back := false

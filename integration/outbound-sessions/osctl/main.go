@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -22,8 +23,8 @@ func emit(v any) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `osctl <schema|notify|fault|load|proxy|refclient> [flags]
-  schema create|drop  -dsn …            建立／刪除隔離 schema（環境變數 OS_SCHEMA）
+	fmt.Fprintln(os.Stderr, `osctl <database|notify|fault|load|proxy|refclient> [flags]
+  database create|drop                建立／刪除本次驗收的獨立測試資料庫
   notify              -gateway-a … -gateway-b …
   fault               -gateway … [-scenario all|outage_45s|outage_70s|reject_upgrade|proxy_read_timeout_60s|gateway_rolling_restart]
   load                -gateway … -n 2000
@@ -42,8 +43,8 @@ func main() {
 	defer stop()
 	var code int
 	switch os.Args[1] {
-	case "schema":
-		code = cmdSchema(ctx, os.Args[2:])
+	case "database":
+		code = cmdDatabase(ctx, os.Args[2:])
 	case "notify":
 		code = cmdNotify(ctx, os.Args[2:])
 	case "fault":
@@ -74,35 +75,37 @@ func adminAPI(gateway string) (api, error) {
 	return api{base: trimURL(gateway), token: tok, hc: newHTTPClient(30*time.Second, true)}, nil
 }
 
-func runID() string { return fmt.Sprintf("%x", time.Now().UnixNano()%0xffffff) }
+func runID() string {
+	if id := os.Getenv("OS_FIXTURE_RUN"); id != "" {
+		return id
+	}
+	return fmt.Sprintf("%x", time.Now().UnixNano()%0xffffff)
+}
 
-func cmdSchema(ctx context.Context, args []string) int {
-	fs := flag.NewFlagSet("schema", flag.ExitOnError)
-	dsn := fs.String("dsn", "", "資料庫位址（僅限本機）")
-	name := fs.String("name", os.Getenv("OS_SCHEMA"), "schema 名稱")
-	if len(args) < 1 {
-		usage()
+var fixtureDatabaseName = regexp.MustCompile(`^corgi_os_[a-z0-9_]+_[0-9]+_[0-9]+$`)
+
+func cmdDatabase(ctx context.Context, args []string) int {
+	dsn, name := os.Getenv("GATEWAY_TEST_DATABASE_URL"), os.Getenv("OS_DATABASE")
+	if len(args) != 1 || !fixtureDatabaseName.MatchString(name) || guardDSN(dsn) != nil {
+		fmt.Fprintln(os.Stderr, "隔離驗收資料庫設定無效")
 		return 2
 	}
-	action := args[0]
-	_ = fs.Parse(args[1:])
-	if err := guardDSN(*dsn); err != nil || *name == "" || strings.ContainsAny(*name, "\"'; ") {
-		fmt.Fprintln(os.Stderr, "dsn 或 schema 名稱無效", err)
+	commands := map[string]string{
+		"create": `CREATE DATABASE "` + name + `"`,
+		"drop":   `DROP DATABASE IF EXISTS "` + name + `" WITH (FORCE)`,
+	}
+	command := commands[args[0]]
+	if command == "" {
 		return 2
 	}
-	db, err := sql.Open("postgres", *dsn)
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, "無法開啟隔離 PostgreSQL")
 		return 1
 	}
 	defer db.Close()
-	q := map[string]string{"create": `create schema if not exists "` + *name + `"`, "drop": `drop schema if exists "` + *name + `" cascade`}[action]
-	if q == "" {
-		usage()
-		return 2
-	}
-	if _, err := db.ExecContext(ctx, q); err != nil {
-		fmt.Fprintln(os.Stderr, "資料庫錯誤：", err)
+	if _, err := db.ExecContext(ctx, command); err != nil {
+		fmt.Fprintln(os.Stderr, "隔離驗收資料庫操作失敗")
 		return 1
 	}
 	return 0
