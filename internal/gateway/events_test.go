@@ -411,6 +411,47 @@ func TestPostgresEventDeliveryBackoff(t *testing.T) {
 	checkEventMetrics(t, app, "gateway_event_outbox_pending 0", `gateway_event_deliveries_total{result="delivered"} 1`)
 }
 
+func TestPostgresEventDeliveryTenMinuteOutage(t *testing.T) {
+	fixture := newPostgresFixture(t)
+	clock := newEventTestClock()
+	app := eventTestGateway(t, fixture.config, clock)
+	const id = "outage-receiver"
+	eventAPI(t, app, http.MethodPut, eventSubscriptionPath+id, "", eventSubscriptionBody("https://receiver.example.invalid/events", "", "key.revoked", true), 200, nil)
+	testEmitEvent(t, app)
+	event := eventDeliveriesFor(t, app, id)[0]
+
+	online := false
+	client := newEventHTTPClient()
+	client.Transport = eventRoundTrip(func(*http.Request) (*http.Response, error) {
+		if !online {
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: http.StatusAccepted, Body: http.NoBody}, nil
+	})
+	outlet := eventOutlet{app, client, false}
+	ctx := context.Background()
+	started := clock.now()
+	for _, seconds := range []int{0, 30, 90, 210, 450} {
+		clock.advance(started.Add(time.Duration(seconds) * time.Second).Sub(clock.now()))
+		if processed, err := outlet.deliverNext(ctx); err != nil || !processed {
+			t.Fatal("outlet did not attempt delivery during the outage")
+		}
+	}
+	online = true
+	clock.advance(started.Add(10 * time.Minute).Sub(clock.now()))
+	if processed, err := outlet.deliverNext(ctx); err != nil || processed {
+		t.Fatal("outlet attempted delivery before the next scheduled retry")
+	}
+	clock.advance(started.Add(930 * time.Second).Sub(clock.now()))
+	if processed, err := outlet.deliverNext(ctx); err != nil || !processed {
+		t.Fatal("outlet did not retry after the receiver recovered")
+	}
+	delivered := eventDeliveriesFor(t, app, id)[0]
+	if delivered.EventID != event.EventID || delivered.Status != eventDelivered || delivered.Attempts != 6 {
+		t.Fatal("the original event did not reach the receiver after the outage")
+	}
+}
+
 func checkEventMetrics(t *testing.T, app *Gateway, expected ...string) {
 	t.Helper()
 	out := httptest.NewRecorder()

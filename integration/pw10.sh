@@ -2,12 +2,14 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: integration/pw10.sh [offline|gateway|upgrade]' >&2
+  printf '%s\n' 'Usage: integration/pw10.sh [offline|gateway|upgrade|governance-rollback]' >&2
   exit 2
 }
 
 run_upgrade() (
-  legacy=$(git rev-parse --verify '07b09a9^{commit}')
+  legacy=$(git rev-parse --verify "$1^{commit}")
+  acceptance_flag=$2
+  acceptance_test=$3
   candidate=$(git rev-parse HEAD)
   dirty=false
   if [[ -n $(git status --porcelain -- go.mod go.sum gateway.go cmd/gateway cmd/workbench-backfill internal runtime) ]]; then
@@ -47,7 +49,9 @@ run_upgrade() (
   export CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOTOOLCHAIN=local GOWORK=off
   (cd -- "$scratch/legacy" && go build -mod=readonly -o "$scratch/bin/gateway-legacy" ./cmd/gateway)
   go build -mod=readonly -o "$scratch/bin/gateway-candidate" ./cmd/gateway
-  go build -mod=readonly -o "$scratch/bin/workbench-backfill" ./cmd/workbench-backfill
+  if [[ $acceptance_flag == CORGI_PW10_UPGRADE ]]; then
+    go build -mod=readonly -o "$scratch/bin/workbench-backfill" ./cmd/workbench-backfill
+  fi
   go test -mod=readonly -c -o "$scratch/bin/acceptance" ./integration
 
   started=true
@@ -55,9 +59,9 @@ run_upgrade() (
   docker run --rm --init --network none --pull never \
     --mount "type=volume,source=${project}_postgres-socket,target=/var/run/postgresql,readonly" \
     --mount "type=bind,source=$scratch/bin,target=/pw10,readonly" \
-    --env CORGI_PW10_UPGRADE=1 --entrypoint /pw10/acceptance postgres:16 \
-    -test.run '^TestPW10UpgradeRollback$' -test.v -test.timeout 2m
-  printf '%s\n' '[PW10 upgrade] Upgrade, backfill and rollback acceptance passed'
+    --env "$acceptance_flag=1" --entrypoint /pw10/acceptance postgres:16 \
+    -test.run "^${acceptance_test}$" -test.v -test.timeout 2m
+  printf '[%s] Upgrade and rollback acceptance passed\n' "$acceptance_test"
 )
 
 if (( $# > 1 )); then
@@ -98,6 +102,7 @@ case "${1-offline}" in
       -run "^TestPostgres(A2A|ProjectBoundary|${identity_tests}|${operations_tests})$" -count=1 -v
     printf '%s\n' '[PW10 gateway] Existing Gateway regressions passed'
     ;;
-  upgrade) run_upgrade ;;
+  upgrade) run_upgrade 07b09a9 CORGI_PW10_UPGRADE TestPW10UpgradeRollback ;;
+  governance-rollback) run_upgrade 4d3c80d CORGI_GOVERNANCE_ROLLBACK TestGA19ConsumerGovernanceRollback ;;
   *) usage ;;
 esac

@@ -101,11 +101,75 @@ PM 派工時依合併順序填入，執行 Agent 不得自行取號。
 go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsTwoInstances$'
 ```
 
+## Ticket 17 整合驗收
+
+從儲存庫根目錄執行。先將 `GATEWAY_TEST_DATABASE_URL` 指向一次性的隔離 PostgreSQL。下表 `cg` 為 race 模式的重跑指令。Compose 的 PostgreSQL 與測試 schema 各次重新建立。
+
+```sh
+cg() { go test -race -count=1 -p 1 "$@"; }
+```
+
+瀏覽器案例先安裝、建置管理台並載入環境變數。既有 Chromium 也可透過 `GATEWAY_TEST_BROWSER_EXECUTABLE` 指定。
+
+```sh
+npm --prefix ui ci
+npm --prefix ui run build
+npm --prefix ui run e2e:install
+export PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers"
+export GATEWAY_TEST_BROWSER_PYTHON="$PWD/ui/.venv/bin/python"
+for area in COST EVENT EXPIRY KEY_HANDOVER KEY_LIFECYCLE KEY_METADATA KEY_REQUEST KEY_REVIEW KEY_SUSPEND LEAK PROJECT_STATUS RATE_LIMIT ROTATION; do
+  export "GATEWAY_TEST_${area}_ADMIN_DIR=$PWD/ui/admin/dist"
+done
+```
+
+| 案例 | 隔離結果 | 重跑指令 |
+| --- | --- | --- |
+| GA1 譜系可見範圍 | 通過，輪替前資料、使用者隔離、過渡旗標到期 | `cg ./internal/gateway -run '^TestPostgresConsumerLineage'` · `./integration/run.sh PT` |
+| GA2 冪等範圍 | 通過，同譜系重送與跨譜系分開建單 | `cg ./internal/gateway -run '^TestPostgresConsumerLineageGA1GA2$'` · `./integration/run.sh PT` |
+| GA3 輪替重疊期 | 通過，期限、拒絕條件與手機鍵盤操作 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyRotation\|GA3KeyRotationBrowser)'` |
+| GA4 補期限 | 通過，唯讀清單、遷移及重跑稽核 | `cg ./cmd/consumer-key-expiry-report -run '^TestPostgresLegacyKeyExpiryGA4$'` |
+| GA5 過期與撤銷 | 通過，舊租約可完工，撤銷走取消及回收 | `cg ./integration -run '^TestGA5ConsumerKey'` |
+| GA6 中繼資料 | 通過，舊請求警示、強制日期、補登與管理台 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyMetadata\|GA6ConsumerKeyAdminBrowser)'` |
+| GA7 暫停與 Project 狀態 | 通過，暫停、恢復、唯讀與封存拒絕 | `cg ./internal/gateway ./integration -run '^Test(Postgres(KeySuspension\|GA7ProjectStatus\|ProjectStatusMigration054)\|GA7)'` |
+| GA8 分級核發與審核 | 通過，雙人審核、一次領取、兩段期限與跨範圍拒絕 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyRequest\|GA8KeyRequest)'` |
+| GA9 外洩與格式 | 通過，通報、撤銷、事件與離線檢查碼 | `cg ./internal/gateway ./contracts ./integration -run '^Test(PostgresGA9\|PostgresProjectKeyFormat\|ConsumerKeyFormatFixture\|GA9)'` · `python3 examples/key-scanner/verify.py --fixture contracts/fixtures/consumer-governance/key-format.json` |
+| GA10 事件出口 | 通過，雙實例投遞、驗章、回滾、重送與模擬收端停機 10 分鐘 | `cg ./internal/gateway ./integration -run '^Test(PostgresEvent(Outlet\|Delivery)\|GA10EventOutlet)'` · `./integration/consumer-events.sh` |
+| GA11 離職交接 | 通過，撤權、交接、逾期暫停及撤銷 | `cg ./internal/gateway ./integration -run '^Test(PostgresGA11\|GA11ConsumerKeyHandover)'` |
+| GA12 定期複核 | 通過，通知、確認、撤銷、跨範圍拒絕與匯出 | `cg ./internal/gateway ./integration -run '^Test(Postgres(GA12KeyReview\|KeyReviewMigration058)\|GA12PeriodicKeyReview)'` |
+| GA13 閒置 | 通過，雙實例去重、再次使用重置與唯讀試跑 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyLifecycleGA13\|GA13KeyLifecycle)'` |
+| GA14 成本歸屬 | 通過，譜系總額與 Project 對帳、舊明細為空值 | `cg ./internal/gateway ./integration -run '^Test(PostgresCostLineageMigration049\|GA14CostLineage)'` |
+| GA15 軟性警示與預算事件 | 通過，單週期去重、警示及硬限觸發 | `cg ./internal/gateway ./integration -run '^Test(Postgres(KeyCostAlertMigration052\|BudgetAlertModeChange)\|GA15CostAlerts)'` |
+| GA16 流量 | 通過，雙實例 429、退避標頭、Key 並行額滿與 Project 上限 | `cg ./internal/gateway ./integration -run '^Test(Postgres(KeyLimitsAndMigration056\|KeyConcurrencyAcrossGatewayInstances)\|GA16KeyRateLimits)'` |
+| GA17 觀測 | 通過，指標數值及標籤符合 fixture | `cg ./integration -run '^TestGA16KeyRateLimitsTwoInstances$'` |
+| GA18 管理台 | 通過，390px 鍵盤操作核發、審核、領取、暫停、恢復、接手、複核及訂閱 | `cg ./integration -run '^TestGA(6ConsumerKeyAdminBrowser\|7ConsumerKeySuspensionBrowser\|8KeyRequestBrowser\|10EventOutletBrowser\|11ConsumerKeyHandoverBrowser\|12PeriodicKeyReview)$'` |
+| GA19 舊版相容與退回 | 通過，舊客戶端送件與讀取，PT、PW10、G1 退回與 G2 暫停盤點 | `./integration/run.sh PT` · `./integration/pw10.sh offline` · `./integration/pw10.sh upgrade` · `./integration/pw10.sh governance-rollback` |
+
+GA13 原情境把 Key 建立時間回推 121 天，超過票 12 預設的 90 天複核期限與 14 天寬限。延後檢查 outbox 的診斷重播兩次均得到 `key.idle`、`key.expiring`、`key.suspended`（`idle`）各一筆，以及同譜系複核項目的一筆 `review.overdue`。事件來自複核排程，符合逾期規則。測試延長合成情境的複核期限，並限定計數為該 Project 的三種生命週期事件。 [GA13 整合案例](../../../integration/consumer_key_idle_test.go) · [複核規格](spec.md#需求與驗收)
+
+PW09 在兩次正式工作狀態快照之間，可能遇到背景掃描取消已撤銷 Key 的排隊任務。演練案例延長測試實例的掃描間隔，讓兩次快照能獨立檢查演練流程是否改動正式工作。單次低並行全套中，`TestPostgresPW09WorkbenchRehearsal`、`TestPostgresManagedMCPTool`、`TestPostgresEA5GatewayCostLedger` 均通過。 [PW09 測試](../../../internal/gateway/workbench_rehearsal_postgres_test.go)
+
+### 執行紀錄
+
+| 指令 | 結果 |
+| --- | --- |
+| `go vet ./...` | 通過 |
+| `go test -race -count=1 -p 1 -json ./...` | 單次執行，退出 1。沙箱拒絕 Chromium 啟動，影響整合瀏覽器案例與 Gateway 的 OIDC 瀏覽器案例。其餘失敗計數為受影響的父測試及套件。 |
+| 逐案重跑瀏覽器案例，另以 `cg ./internal/gateway -run '^TestPostgresEnterpriseOIDCBrowser$'` 重跑 OIDC | 在可啟動 Chromium 的本機終端通過，含 14 個治理瀏覽器情境與 OIDC 的兩種路徑。 |
+| `cg ./internal/gateway -run '^TestPostgresEventDeliveryTenMinuteOutage$'` | 通過。時鐘推進 10 分鐘恢復收端，下一次退避到期後送達原事件。 |
+| `./integration/consumer-events.sh all` | 通過，11 個隔離跨元件案例，含 GA10 收端實際驗章及 GA13 雙實例排程。Compose 內略過 3 個瀏覽器子案例，三案另在本機通過。 |
+| `./integration/run.sh PT` | 通過，三產品租戶、舊版送件與讀取、譜系與冪等隔離。 |
+| `./integration/pw10.sh offline` · `./integration/pw10.sh upgrade` | 通過。以 `07b09a9` 重播升級、回填及切回，核對 v1 任務、結果、成本與撤權。成本比較保留舊欄位的斷言，新增 Key 維度由 GA14 驗證。 |
+| `./integration/pw10.sh governance-rollback` | 通過。以 G0 的 `4d3c80d` 切回，恢復 Project 與使用者可見範圍、Project 冪等及送件，補上的期限仍會阻擋已過期的 Key。唯讀清單確認有一支暫停 Key，舊版認證依預期視為可用。 |
+| `npm --prefix ui run build` · `npm --prefix ui test -w @agent-gateway/admin` · `npm --prefix ui run test:e2e` | 通過，管理台測試 26 項。Smoke 使用現行核發必填欄位、重疊期對話框及譜系列。 |
+
+GA19 的 PT、PW10 升級及退回案例在一般 Go 全套依隔離條件略過，結果採 Compose 重播。全套中另有 A2／A4 與非本票的選用瀏覽器情境依各自的環境條件略過。
+
 ## 批次結果
 
 | 批次 | 日期 | 版本 | 通過 | 略過 | 尚待環境驗證 | 備註 |
 | --- | --- | --- | --- | --- | --- | --- |
-| G0 | | | | | | |
-| G1 | | | | | | |
-| G2 | | | | | | |
-| G3 | | | | | | |
+| G0 | 2026-12-09 | `f784508` 整合基準 | HTTP、OpenAPI、事件及 fixture 契約 | — | — | 本機契約測試 |
+| G1 | 2026-12-09 | `f784508` 整合基準 | GA1–GA5、PT、PW10 及 G1 退回 | — | 實際宿主與補期限清單 | 隔離資料驗證舊版讀取、送件、冪等及期限 |
+| G2 | 2026-12-09 | `f784508` 整合基準 | GA6–GA13、簽章收端、G2 退回前唯讀清單 | Compose 的瀏覽器子案例另在本機通過 | 部署環境的暫停清單、排程試跑與 HTTPS 收端 | GA13 額外事件來自複核排程 |
+| G3 | 2026-12-09 | `f784508` 整合基準 | GA14–GA18，包含雙實例 429 與正式管理台建置 | Compose 的瀏覽器子案例另在本機通過 | 部署拓撲下的流量與指標 | 隔離工作量與 390px 鍵盤操作 |
+| 整合驗收 | 2026-12-09 | `f784508` 整合基準加 Ticket 17 | GA1–GA19、PT、PW10、管理台 build／test／smoke | 全套外的選用環境案例 | 依部署環境執行清單、宿主及 webhook 站點驗收 | 單次 Go 全套的 Chromium 啟動失敗已定向重跑通過 |

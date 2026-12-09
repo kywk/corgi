@@ -25,6 +25,36 @@ bash -n integration/run.sh
 
 一般 `go test` 會驗證 PT 合成配置並跳過需隔離環境的案例，`run.sh` 會在 Compose 內啟用它們。
 
+## 消費端治理整合驗收
+
+從儲存庫根目錄執行。`consumer-events.sh all` 使用同一個隔離 Compose project，重播 GA5、GA7–GA17 的跨元件案例。需要共同狀態的案例會啟動兩個 Gateway，透過 PostgreSQL socket 使用同一個測試 schema，並在 loopback 啟動 webhook 收端。每次結束後清除本次的容器與 volumes。
+
+```sh
+./integration/consumer-events.sh all
+./integration/run.sh PT
+./integration/pw10.sh upgrade
+./integration/pw10.sh governance-rollback
+```
+
+逐案指令與結果，以及管理台重跑方式，見[消費端治理驗收紀錄](../docs/requirements/consumer-governance/acceptance.md#ticket-17-整合驗收)。日常操作見[消費端 Key 治理指南](../docs/guides/consumer-key-governance.md)。
+
+### 退回演練與暫停 Key 清單
+
+`governance-rollback` 以 G0 的 `4d3c80d` 啟動舊 Gateway，再讓目前的 Gateway 在同一份合成資料上執行 G1 至 G3 的遷移。用舊版送件格式，核對有無譜系隔離時的讀取與重送，以及不同使用者仍受隔離。切回 G1 上線前的 Gateway 後，驗證補上的期限仍有效。演練也會在切回前，以唯讀交易核對 G2 暫停盤點，再確認舊 Gateway 會把仍有效的暫停 Key 視為可用。
+
+實際退回 G2 前，從部署環境的私人設定載入唯讀連線 `REPORT_DATABASE_URL`。將清單保存於該環境的 `local/` 私人目錄，交由對應的憑證管理者決定是否先撤銷，再依實作計畫切回。
+
+```sh
+report_dir='local/example-environment'
+(
+  umask 077
+  mkdir -p "$report_dir" &&
+    psql -X -q --csv --single-transaction --set=ON_ERROR_STOP=1 \
+      --dbname="$REPORT_DATABASE_URL" -c 'SET TRANSACTION READ ONLY' \
+      -f integration/consumer-governance-suspended-keys.sql > "$report_dir/suspended-keys.csv"
+)
+```
+
 ## 消費端 Key 閒置與到期提醒（GA13）
 
 設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離 PostgreSQL。Gateway 的 GA13 案例以注入時鐘核對不同環境、再次使用、30／7／1 天、多實例去重、交易回滾與遷移 059 重跑。跨元件案例重播唯讀指令、兩個 Gateway 排程與本機收端，使用凍結事件信封與訂閱範例。
