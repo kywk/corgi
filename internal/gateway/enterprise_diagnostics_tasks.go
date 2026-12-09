@@ -158,9 +158,9 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 		if !node.eligible(p, t) {
 			continue
 		}
-		if len(t.externalModels) != 0 {
+		if t.ModelRoute == routeExternal {
 			// Only the pools that accept the task count as capacity.
-			node.AvailableSlots = node.freeWorkerSlots(t.externalModels)
+			node.AvailableSlots = node.freeWorkerSlots(t.externalWorkerModel())
 		}
 		reason, err := v.nodeBlockerWithModel(op, node, t.WorkspaceID, t.ModelID, model, t.resourceSchedulingRequirements())
 		if err != nil {
@@ -357,7 +357,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
             OR a.reclaimed_at IS NOT NULL AND EXISTS (
                 SELECT 1 FROM gateway_model_calls m WHERE m.attempt_id=a.id AND m.status IN ('pending','reserved','unknown')
                 AND NOT EXISTS (SELECT 1 FROM gateway_model_ledger l WHERE l.attempt_id=m.attempt_id AND l.request_id=m.request_id)))
-		,a.worker_pool,a.worker_slot,a.worker_model
+		,a.worker_pool,a.worker_slot,a.worker_provider_id,a.worker_model
 		FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id`+operationsDispatchJoins+`
 		CROSS JOIN LATERAL (SELECT `+attemptConfiguration+` AS snapshot) attempt
 		WHERE a.task_id=$1 ORDER BY a.lease_version DESC`, t.ID)
@@ -371,7 +371,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		err := row.Scan(&a.ID, &a.NodeID, &a.LeaseVersion, &a.ExpiresAt,
 			&a.ClaimedAt, &a.ReclaimedAt, &a.ModelVersion, &a.ModelRoute,
 			&a.AgentID, &a.ProviderID, &a.ModelID, &a.Outcome, &a.ReasonCode, &snapshot, &policy, &a.modelBindingID, &a.PendingReconciliation,
-			&a.WorkerPool, &a.WorkerSlot, &a.WorkerModel)
+			&a.WorkerPool, &a.WorkerSlot, &a.WorkerProviderID, &a.WorkerModel)
 		if err == nil {
 			err = decodeAgentResourcePolicyColumns(policyJSONColumn{snapshot, &a.Snapshot},
 				policyJSONColumn{policy, &a.resourcePolicy})

@@ -19155,7 +19155,7 @@
         ],
         "summary": "領取排隊任務",
         "operationId": "claimTask",
-        "description": "依 Workspace、政策、節點能力、允許的模型路由、Project 模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式，以及 worker_pool、worker_slot。external 節點的群組不存在或編號超出範圍回 400；群組沒有名額或該編號已有未結束的 attempt 回 409 capacity_exhausted。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
+        "description": "依 Workspace、政策、節點能力、允許的模型路由、Project 模型就緒與額度及可用席位判定。request_id 綁定同一節點的 task_id 或省略模式，以及 worker_pool、worker_slot。external 任務的快照 provider_id 與 model_id 必須符合領件群組的宣告。external 節點的群組不存在或編號超出範圍回 400；群組沒有名額或該編號已有未結束的 attempt 回 409 capacity_exhausted。收到 204 後可用原參數輪詢。領取成功後以原參數重試，可在租約有效期間讀回原指派。",
         "security": [
           {}
         ],
@@ -28615,6 +28615,17 @@
             ],
             "description": "僅管理端任務回應；未記錄時為 null。"
           },
+          "worker_provider_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "僅管理端任務回應；未記錄時為 null。"
+          },
           "worker_model": {
             "anyOf": [
               {
@@ -29352,6 +29363,9 @@
             "minimum": 0,
             "maximum": 63
           },
+          "worker_provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "worker_model": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -29507,6 +29521,9 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 63
+          },
+          "worker_provider_id": {
+            "$ref": "#/components/schemas/Identifier"
           },
           "worker_model": {
             "$ref": "#/components/schemas/Identifier"
@@ -35173,6 +35190,16 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 63
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worker_provider_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Identifier"
               },
               {
                 "type": "null"
@@ -41957,6 +41984,9 @@
             "minLength": 1,
             "maxLength": 64
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -41966,11 +41996,15 @@
             "maximum": 64
           }
         },
+        "dependentRequired": {
+          "provider_id": ["model"],
+          "model": ["provider_id"]
+        },
         "required": [
           "pool_id",
           "capacity"
         ],
-        "description": "各群組容量加總不得超過節點容量，群組數上限 16。"
+        "description": "各群組容量加總不得超過節點容量，群組數上限 16。provider_id 與 model 必須成對宣告，Provider 必須是已啟用且授權給節點 Workspace 的 MCP AI Manager Provider。"
       },
       "WorkerPoolStatus": {
         "type": "object",
@@ -41985,6 +42019,9 @@
           "pool_id": {
             "$ref": "#/components/schemas/Identifier"
           },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
           "model": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -41997,6 +42034,10 @@
             "type": "integer",
             "minimum": 0
           }
+        },
+        "dependentRequired": {
+          "provider_id": ["model"],
+          "model": ["provider_id"]
         },
         "required": [
           "pool_id",

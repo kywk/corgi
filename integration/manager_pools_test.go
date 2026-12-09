@@ -21,6 +21,10 @@ func TestManagerPools(t *testing.T) {
 			Provider string `json:"provider_id"`
 			Model    string `json:"model_id"`
 		} `json:"company_agent"`
+		Placement []struct {
+			Name  string               `json:"name"`
+			Pools []runtime.WorkerPool `json:"pools"`
+		} `json:"placement"`
 		Register struct {
 			Request object
 		}
@@ -28,13 +32,25 @@ func TestManagerPools(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil {
 		t.Fatal(err)
 	}
+	var pools []runtime.WorkerPool
+	for _, scenario := range fixture.Placement {
+		if scenario.Name == "same_model_across_providers" {
+			pools = scenario.Pools
+			break
+		}
+	}
+	if len(pools) != 2 {
+		t.Fatal("fixture is missing the same-model scenario")
+	}
 	const nodeID, agent = "notes-team", "pool-notes"
 	scope := project{id: "notes-project", workspace: "notes-ws"}
 	h := newHarness(t, nil, fixtureResourceHost(scope, nodeID, "external"))
 	ref := fixture.CompanyAgent
 	h.createWorkspace(t, scope.workspace)
 	p := h.createProject(t, scope.workspace, scope.id, "default", []string{ref.Model}, nil)
-	h.externalProvider(t, p.workspace, ref.Provider, ref.Model)
+	for _, pool := range pools {
+		h.externalProvider(t, p.workspace, pool.ProviderID, pool.Model)
+	}
 	h.createAgent(t, agent, "external", ref.Provider, ref.Model, nil, nil)
 	h.assignAgent(t, p, agent)
 	revision := h.publish(t, p, agent)
@@ -45,6 +61,7 @@ func TestManagerPools(t *testing.T) {
 	node.actor = ""
 	node.token = readJSON[struct{ Token string }](t, h.admin.want(t, 201, "POST", "/v1/admin/nodes", fixture.AdminNode.Request)).Token
 	path := "/v1/nodes/" + nodeID
+	fixture.Register.Request["worker_pools"] = pools
 	fixture.Register.Request["agent_resource_capabilities"] = fixtureResourceCapabilities()
 	node.want(t, 200, "POST", path+"/register", fixture.Register.Request)
 	id := p.submit(t, "pool-task", agent)
@@ -62,4 +79,5 @@ func TestManagerPools(t *testing.T) {
 	expect(t, "claimed task", result.TaskID, id)
 	expect(t, "claimed pool", result.Pool, "codex")
 	expect(t, "pool model", result.Model, ref.Model)
+	expect(t, "pool Provider", result.WorkerProviderID, ref.Provider)
 }

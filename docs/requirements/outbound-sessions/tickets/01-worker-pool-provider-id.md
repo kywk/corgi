@@ -8,7 +8,7 @@
 
 **Blocked by:** 無（單軌重建已合併回 `develop`）
 
-**Status:** todo
+**Status:** 開發完成，待驗收
 
 ## 決策
 
@@ -19,12 +19,13 @@
 
 ## 驗收條件
 
-- [ ] 契約：`contracts/node-sessions-v1.md`「群組宣告」與管理端投影加入 `provider_id`，`agent-nodes-v1.md`、`http-v1.md`、`openapi-v1.json` 的相關段落同步，版本紀錄新增一列；`TestOpenAPIV1MatchesRoutes` 仍通過。
-- [ ] Gateway：群組驗證、領件比對、空位計算、session 工作提示、企業診斷都改用 `(provider_id, model)` 配對；attempt 寫入 `worker_provider_id`，管理端 attempt 與節點投影帶出 Provider。
-- [ ] `cmd/worker-mcp`、`runtime`：群組設定與報到宣告帶 `provider_id`；stdio 單席群組同步。
-- [ ] PostgreSQL 測例：同一 Project 兩個外部 Provider 宣告同名模型，任務只由快照 Provider 的群組領件，另一群組回 `empty`；缺 `provider_id` 回 400；指向未授權 Provider 回 400；跨 Project 拒絕。
-- [ ] `examples/`（`worker-mcp`、`worker-adapter`、`stem-demo` 等節點設定）、`integration/`（manager-pools、A4 的 fixture）與 `contracts/fixtures/node-sessions/` 同步更新，並執行對應案例。
-- [ ] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./...` 通過；空資料庫 `scripts/flyway.sh migrate` 套用 V1、V2 成功。
+- [x] 契約：`contracts/node-sessions-v1.md`「群組宣告」與管理端投影加入 `provider_id`，`agent-nodes-v1.md`、`http-v1.md`、`openapi-v1.json` 的相關段落同步，版本紀錄新增一列；`TestOpenAPIV1MatchesRoutes` 仍通過。
+- [x] Gateway：群組驗證、領件比對、空位計算、session 工作提示、企業診斷都改用 `(provider_id, model)` 配對；attempt 寫入 `worker_provider_id`，管理端 attempt 與節點投影帶出 Provider。
+- [x] `cmd/worker-mcp`、`runtime`：群組設定與報到宣告帶 `provider_id`；stdio 單席群組同步。
+- [x] PostgreSQL 測例：同一 Project 兩個外部 Provider 宣告同名模型，任務只由快照 Provider 的群組領件，另一群組回 `empty`；缺 `provider_id` 回 400；指向未授權 Provider 回 400；跨 Project 拒絕。
+- [x] `examples/`（`worker-mcp`、`worker-adapter`、`stem-demo` 等節點設定）、`integration/`（manager-pools、A4 的 fixture）與 `contracts/fixtures/node-sessions/` 同步更新，並執行對應案例。
+- [x] `go build ./...`、`go vet ./...` 通過。空資料庫以 `scripts/flyway.sh migrate` 套用 V1、V2 成功。
+- [ ] `go test -count=1 -p 1 ./...` 通過。
 - [ ] 交接文件的已知限制改為已解決。
 
 ## 寫入範圍

@@ -217,7 +217,10 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	})).Token
 	f.want(200, "POST", "/nodes/"+externalNode+"/register", externalToken, "", map[string]any{
 		"kind": "manager", "model_route": routeExternal, "capabilities": []string{"work"},
-		"worker_pools":                []workerPool{{PoolID: "wrong", Model: testModel, Capacity: 1}, {PoolID: "host", Model: externalModel, Capacity: 1}},
+		"worker_pools": []workerPool{
+			{PoolID: "wrong", ProviderID: manager, Model: testModel, Capacity: 1},
+			{PoolID: "host", ProviderID: manager, Model: externalModel, Capacity: 1},
+		},
 		"agent_resource_capabilities": resourceCapabilities(agentresources.MaxResolveBytes),
 	})
 	claimExternal := func(code int, taskID, pool string) assignment {

@@ -67,6 +67,7 @@ type Assignment struct {
 	ModelID            string                         `json:"model_id"`
 	ModelRequests      int64                          `json:"model_requests"`
 	ModelRoute         ModelRoute                     `json:"model_route,omitempty"`
+	WorkerProviderID   string                         `json:"worker_provider_id,omitempty"`
 	Harness            string                         `json:"harness,omitempty"`
 	DomainInstructions string                         `json:"domain_instructions,omitempty"`
 	Skills             []string                       `json:"skills,omitempty"`
@@ -120,6 +121,16 @@ type ProjectKey struct {
 type ProjectReadyModels struct {
 	ProjectKey
 	ModelIDs []string `json:"model_ids"`
+}
+
+// WorkerPool declares the seats of an external node. A model-bound pool
+// declares both ProviderID and Model.
+type WorkerPool struct {
+	PoolID     string `json:"pool_id"`
+	HostType   string `json:"host_type,omitempty"`
+	ProviderID string `json:"provider_id,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Capacity   int    `json:"capacity"`
 }
 
 type nodeReadiness struct {

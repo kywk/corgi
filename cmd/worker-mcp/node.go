@@ -23,7 +23,7 @@ type nodeLink struct {
 	tuning  sessionTuning
 	retry   time.Duration
 	members []*bridge
-	pools   []wirePool
+	pools   []runtime.WorkerPool
 	offer   *agentresources.Capabilities // what every host group can do
 
 	ready atomic.Bool
@@ -50,8 +50,8 @@ func newNodeLink(parent context.Context, cfg config, tuning sessionTuning, retry
 	return n
 }
 
-func (p poolConfig) declaration() wirePool {
-	return wirePool{PoolID: p.PoolID, HostType: p.Host.Type, Model: p.Model, Capacity: p.Capacity}
+func (p poolConfig) declaration() runtime.WorkerPool {
+	return runtime.WorkerPool{PoolID: p.PoolID, HostType: p.Host.Type, ProviderID: p.ProviderID, Model: p.Model, Capacity: p.Capacity}
 }
 
 // commonOffer is what two host groups both support; a group without an offer is text only.

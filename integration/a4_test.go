@@ -54,7 +54,7 @@ func setUpExternal(t *testing.T, name string, disconnectTool bool, tools ...stri
 	local["tool_urls"] = object{readTool: domain.url + "/tools/" + readTool, deleteTool: domain.url + "/tools/" + deleteTool}
 	cfg := h.nodeConfig(nodeID, "external", p.nodeProject(local))
 	cfg["worker_pools"] = []object{{
-		"pool_id": "qa", "capacity": 1, "model": externalModelID,
+		"pool_id": "qa", "capacity": 1, "provider_id": providerID, "model": externalModelID,
 		"host": object{"command": []string{"/bin/true"}, "working_dir": t.TempDir(),
 			"agent_resource_capabilities": fixtureResourceCapabilities()},
 	}}

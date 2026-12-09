@@ -347,10 +347,11 @@ type sessionInfo struct {
 }
 
 type workerPoolStatus struct {
-	PoolID   string `json:"pool_id"`
-	Model    string `json:"model"`
-	Capacity int    `json:"capacity"`
-	Busy     int    `json:"busy"`
+	PoolID     string `json:"pool_id"`
+	ProviderID string `json:"provider_id"`
+	Model      string `json:"model"`
+	Capacity   int    `json:"capacity"`
+	Busy       int    `json:"busy"`
 }
 
 type nodeAgent struct {
@@ -369,24 +370,25 @@ type nodeAgent struct {
 }
 
 type sessionAssignment struct {
-	TaskID          string          `json:"task_id"`
-	AttemptID       string          `json:"attempt_id"`
-	LeaseVersion    int             `json:"lease_version"`
-	ExpiresAt       string          `json:"expires_at"`
-	CancelRequested bool            `json:"cancel_requested"`
-	ReasonCode      string          `json:"reason_code"`
-	ProjectID       string          `json:"project_id"`
-	WorkspaceID     string          `json:"workspace_id"`
-	UserID          string          `json:"user_id"`
-	Capability      string          `json:"capability"`
-	Input           json.RawMessage `json:"input"`
-	Background      *string         `json:"background"`
-	Tools           json.RawMessage `json:"tools"`
-	PolicyVersion   int             `json:"policy_version"`
-	ModelRoute      string          `json:"model_route"`
-	WorkerPool      string          `json:"worker_pool"`
-	WorkerSlot      *int            `json:"worker_slot"`
-	WorkerModel     string          `json:"worker_model"`
+	TaskID           string          `json:"task_id"`
+	AttemptID        string          `json:"attempt_id"`
+	LeaseVersion     int             `json:"lease_version"`
+	ExpiresAt        string          `json:"expires_at"`
+	CancelRequested  bool            `json:"cancel_requested"`
+	ReasonCode       string          `json:"reason_code"`
+	ProjectID        string          `json:"project_id"`
+	WorkspaceID      string          `json:"workspace_id"`
+	UserID           string          `json:"user_id"`
+	Capability       string          `json:"capability"`
+	Input            json.RawMessage `json:"input"`
+	Background       *string         `json:"background"`
+	Tools            json.RawMessage `json:"tools"`
+	PolicyVersion    int             `json:"policy_version"`
+	ModelRoute       string          `json:"model_route"`
+	WorkerPool       string          `json:"worker_pool"`
+	WorkerSlot       *int            `json:"worker_slot"`
+	WorkerProviderID string          `json:"worker_provider_id"`
+	WorkerModel      string          `json:"worker_model"`
 }
 
 func (a sessionAssignment) check(t *testing.T, label string) {
@@ -783,10 +785,11 @@ func TestNodeSessionsSupersededAndExpired(t *testing.T) {
 }
 
 type workerPool struct {
-	PoolID   string `json:"pool_id"`
-	HostType string `json:"host_type"`
-	Model    string `json:"model"`
-	Capacity int    `json:"capacity"`
+	PoolID     string `json:"pool_id"`
+	HostType   string `json:"host_type"`
+	ProviderID string `json:"provider_id"`
+	Model      string `json:"model"`
+	Capacity   int    `json:"capacity"`
 }
 
 // validatePools 是契約「群組宣告」規則的參考實作。
@@ -801,6 +804,10 @@ func validatePools(nodeCapacity int, pools []workerPool) error {
 			return fmt.Errorf("invalid or duplicate pool_id %q", pool.PoolID)
 		}
 		seen[pool.PoolID] = true
+		if (pool.ProviderID == "") != (pool.Model == "") ||
+			pool.Model != "" && (!sessionIdentifier.MatchString(pool.ProviderID) || !sessionIdentifier.MatchString(pool.Model)) {
+			return fmt.Errorf("pool %s requires a valid provider_id and model pair", pool.PoolID)
+		}
 		if pool.Capacity < 1 || pool.Capacity > 64 {
 			return fmt.Errorf("pool %s capacity %d out of range", pool.PoolID, pool.Capacity)
 		}
@@ -887,8 +894,9 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 			Name  string       `json:"name"`
 			Pools []workerPool `json:"pools"`
 			Tasks []struct {
-				TaskID  string `json:"task_id"`
-				ModelID string `json:"model_id"`
+				TaskID     string `json:"task_id"`
+				ProviderID string `json:"provider_id"`
+				ModelID    string `json:"model_id"`
 			} `json:"tasks"`
 			Expected struct {
 				Running int            `json:"running"`
@@ -897,11 +905,12 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 			} `json:"expected"`
 		} `json:"placement"`
 		AttemptTrace struct {
-			AttemptID   string `json:"attempt_id"`
-			NodeID      string `json:"node_id"`
-			WorkerPool  string `json:"worker_pool"`
-			WorkerSlot  int    `json:"worker_slot"`
-			WorkerModel string `json:"worker_model"`
+			AttemptID        string `json:"attempt_id"`
+			NodeID           string `json:"node_id"`
+			WorkerPool       string `json:"worker_pool"`
+			WorkerSlot       int    `json:"worker_slot"`
+			WorkerProviderID string `json:"worker_provider_id"`
+			WorkerModel      string `json:"worker_model"`
 		} `json:"attempt_trace"`
 	}
 	loadSessionFixture(t, "manager-pools", &fixture)
@@ -973,7 +982,8 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 			a := c.Response.Assignment
 			a.check(t, c.Name)
 			pool, ok := byID[a.WorkerPool]
-			if !ok || a.WorkerSlot == nil || *a.WorkerSlot < 0 || *a.WorkerSlot >= pool.Capacity || a.WorkerModel != pool.Model {
+			if !ok || a.WorkerSlot == nil || *a.WorkerSlot < 0 || *a.WorkerSlot >= pool.Capacity ||
+				a.WorkerProviderID != pool.ProviderID || a.WorkerModel != pool.Model {
 				t.Errorf("%s: assignment does not match declared pool %+v", c.Name, pool)
 			}
 			if a.WorkerPool != c.Request.WorkerPool || *a.WorkerSlot != *c.Request.WorkerSlot {
@@ -1007,7 +1017,7 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 		for _, task := range scenario.Tasks {
 			placed := false
 			for _, pool := range scenario.Pools {
-				fits := task.ModelID == pool.Model
+				fits := task.ProviderID == pool.ProviderID && task.ModelID == pool.Model
 				if fits && running[pool.PoolID] < pool.Capacity {
 					running[pool.PoolID]++
 					placed = true
@@ -1034,7 +1044,7 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 	}
 	trace := fixture.AttemptTrace
 	checkSessionID(t, "attempt_trace.attempt_id", trace.AttemptID)
-	if trace.WorkerPool == "" || trace.WorkerModel == "" || trace.WorkerSlot < 0 {
+	if trace.WorkerPool == "" || trace.WorkerProviderID == "" || trace.WorkerModel == "" || trace.WorkerSlot < 0 {
 		t.Errorf("attempt_trace misses worker fields %+v", trace)
 	}
 }

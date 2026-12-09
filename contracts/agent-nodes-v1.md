@@ -13,7 +13,7 @@ Gateway 管理 Project 政策、排程、席位、租約、工具授權與受管
 | `manager` 或 `worker` | `self_managed` | `none` | 沿用既有 `self_managed` 節點行為，領取未指定受管模型的任務。 |
 | `worker` | `self_managed` | `external` | 領取未指定受管模型的任務。互動 Agent 使用自己的模型，Gateway 無法逐次計量。 |
 
-superadmin為公司 Agent 指定 `model_route`。路由有 `gateway`、`node_direct` 與 `external`，三者都必填 `provider_id` 與 `model_id`：`gateway` 和 `node_direct` 另需正整數 `model_requests`；`external` 的 `provider_id` 指向外部 MCP AI Manager Provider、`model_id` 為其宣告的模型，`model_requests` 為 `0`，領件以 `worker_model` 識別。外部 Worker Pool 只宣告模型名稱，同一 Project 兩個外部 Provider 宣告同名模型時，無法依 Provider 區分席位（已知限制）。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由superadmin在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent) · [受管模型備援](http-v1.md#受管模型備援)
+superadmin為公司 Agent 指定 `model_route`。路由有 `gateway`、`node_direct` 與 `external`，三者都必填 `provider_id` 與 `model_id`：`gateway` 和 `node_direct` 另需正整數 `model_requests`；`external` 的 `provider_id` 指向外部 MCP AI Manager Provider、`model_id` 為其宣告的模型，`model_requests` 為 `0`，外部 Worker 群組須以 `provider_id`、`model` 宣告相同組合。Gateway 依任務快照配對派工，以 `worker_provider_id` 和 `worker_model` 記錄實際領件群組。送件與 A2A 透過 Agent ID 取得授權及設定快照。Gateway 依快照中的路由、Project／Workspace 範圍、能力、工具、就緒模型、席位及額度決定派工。受管任務的 attempt 綁定快照中的模型出口及派工時的模型設定版本。備援目標必須由superadmin在同一模型版本、Project 與出口內配置。缺少相符就緒模型時維持排隊，沿用 `model_not_ready`。若範圍、能力或路由無任何相符節點，沿用 `no_eligible_node`。[HTTP 公司 Agent 契約](http-v1.md#公司-agent-目錄與-project-agent) · [受管模型備援](http-v1.md#受管模型備援)
 
 ## Gateway 配置與報到
 
@@ -49,7 +49,7 @@ Rudy Sandbox 專用 Worker 由獨立領件路徑取件。真實測試站模式�
 
 ## 常駐 session 與 Manager 模式
 
-節點只透過主動連出的常駐 session 連線：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`，`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的固定 `provider_id` 與 `model_id` 指定外部 MCP AI Manager Provider 與其宣告的模型。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
+節點只透過主動連出的常駐 session 連線：`POST /v1/nodes/{node_id}/sessions` 開 session，以 WebSocket 為主、長輪詢為備援，心跳與狀態通知走同一個 session，領件、提交與授權仍用既有 HTTP 端點。`register` 與開 session 的回應帶 `model_call_timeout_seconds`。外部 `manager`（`self_managed`、`external`）可設定容量 1–64，於 `register` 與心跳宣告 `worker_pools`。指定模型的群組須同時填入已獲該 Workspace 授權的 MCP AI Manager Provider ID。兩欄同時省略表示不綁定模型。`/claim` 以 `worker_pool` 與 `worker_slot` 指定名額；公司 Agent 的固定 `provider_id` 與 `model_id` 指定外部 MCP AI Manager Provider 與其宣告的模型。外部 `worker` 維持容量 1。Gateway 不支援 session（開 session 回 `404`）時，節點退回既有 `/heartbeat`，行為不變。完整訊息、錯誤碼與範例見 [節點 session v1](node-sessions-v1.md)。
 
 ## 節點設定 v1
 

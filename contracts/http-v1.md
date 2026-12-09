@@ -115,13 +115,15 @@ Content-Type: application/json
 
 | 後綴 | JSON body | 成功回應 |
 | --- | --- | --- |
-| `/register` | 選用 `capabilities`、`ready_model_ids`（string[]，省略時清空）與 `draining`（bool，預設 `false`） | 200 NodeHeartbeat |
+| `/register` | 選用 `capabilities`、`ready_model_ids`（string[]，省略時清空）與 `draining`（bool，預設 `false`）。外部節點可帶 `worker_pools`。 | 200 NodeHeartbeat |
 | `/claim` | `request_id` (穩定的冪等識別碼), optional `task_id` | 200 `{"assignment":Assignment}` 或 204 |
 | `/attempts/{attempt_id}/tool-grants` | `lease_version`, `call_id`, `tool_id`, `arguments` (JSON) | 200 ToolGrant |
 | `/attempts/{attempt_id}/model` | `lease_version`, `request_id`, `request` (OpenAI-compatible Chat Completions JSON；Gateway 決定 model 且只支援非串流) | 200 供應商的 JSON 回應 |
 | `/attempts/{attempt_id}/finish` | `lease_version`, `status` (`succeeded`, `failed`, `waiting_input`, `cancelled`), `reclaimed` (須為 true), optional `result_ref` | 200 Task |
 
 `register` 與 session 心跳的回應 NodeHeartbeat 為 `{"agent":NodeStatus,"assignments":[Assignment],"heartbeat_interval_seconds":10,"lease_ttl_seconds":30}`，間隔以伺服器實際回傳為準。執行中的 Assignment 包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `project_id`, `workspace_id`, `user_id`, `capability`, `input`, `background`, `tools`, `policy_version` 與 `cancel_requested:false`，以及適用時的 `resume_input`, `prior_result_ref`, `model_id`, `model_requests`, `model_route`。公司 Agent 的工作另帶 `agent_id`，以及快照中的非空 `harness`、`domain_instructions` 和 `skills`。
+
+外部節點在報到或 session 心跳宣告 `worker_pools` 時，指定模型的群組須同時提供 `provider_id`、`model`。Provider 必須是已啟用且授權給節點 Workspace 的 MCP AI Manager Provider。只填一欄或 Provider 未獲授權時，HTTP 回 400 `invalid_request`。Gateway 依任務快照的 Provider／Model 配對派工。NodeStatus 的群組帶 `provider_id` 與 `model`，Assignment 帶實際領件群組的 `worker_provider_id` 與 `worker_model`。群組未綁定時省略這些欄位。 [群組宣告與領件](node-sessions-v1.md#群組宣告)
 
 節點以 attempt ID 保存本地執行與回收狀態並對帳。`register` 與 session 心跳會回傳未回收的 assignment。需續租時送回目前正在管理的 leases。取消、授權撤銷或逾時後，該筆 assignment 只包含 `task_id`, `attempt_id`, `lease_version`, `expires_at`, `cancel_requested:true` 與 `reason_code`。節點應停止工作及釋放程序後，以原 attempt/version 回 `cancelled`、`reclaimed:true`。
 
@@ -510,7 +512,7 @@ KeyRequest 含 `id`、`workspace_id`、`project_id`、`name`、固定 `environme
 
 `from`（含）與 `before`（不含）為 RFC 3339 時間，依任務建立時間篩選。`agent_id` 比對送件時的公司 Agent ID，省略涵蓋所有任務，`agent_id=` 只取沒有公司 Agent ID 的任務。`view=statistics` 使用與統計相同的授權範圍，回傳 403 或 404 的條件與統計相同。[公司營運統計](#公司營運統計)
 
-清單與明細皆依角色指派與範圍授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料，值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
+清單與明細皆依角色指派與範圍授權。明細依任務 ID 查單筆，查無或超出範圍回 404 `not_found`。AdminTask 包含任務與 attempt 的中繼資料。attempt 的 `worker_pool`、`worker_slot`、`worker_provider_id` 與 `worker_model` 記錄實際領件群組，未記錄的欄位回 `null`。值班投影省略 `user_id`。原使用者可透過消費端 API 查詢結果參照。
 
 `GET /v1/admin/tasks` 的清單項目包含 `execution_summary`。
 
@@ -545,7 +547,7 @@ WorkflowRun 含 `run_id`、`scope`、宿主的 `workflow_id` 與 `workflow_versi
 
 值班人員與授權管理者可查任務診斷。待派工案件可用 `status=queued&reason_code=model_not_ready` 篩選，`reason_code` 比對最新的排程判定。明細的 `task` 採 AdminTask 中繼資料，`config` 提供送件時的 `policy_version`、可辨識的 `agent_revision` 與 `assignment_revision`，以及可取得的 `model_id`、`model_route`、`model_version`。排隊時另帶判定當下的 `decision_policy_version` 與目前配置的模型版本。已領件時使用對應 attempt 記錄的模型版本。
 
-`queue` 在任務排隊時提供 `waiting_since`、`observed_at`、`duration_ms`、已知的 `reason_code` 及適用時的 `readiness`。Gateway 在送件、補件及週期性的租約掃描中保存觀測到的排隊原因變化。就緒診斷以 `reason_code` 說明所見情況，例如 `model_disabled`、`gateway_credential_missing` 或 `node_model_not_reported`。只有證據指向單一節點時，排隊就緒資訊才附 `node_id`、`node_status` 與 `last_heartbeat_at`。各 attempt 包含 `attempt_id`、`node_id`、`lease_version`、`expires_at`、已知的 `claimed_at`、`reclaimed_at`、`model_version`、`model_route`、適用時的 `readiness` 和 `model_receipts`（每筆 `request_id`、`status`）。工具與政策事件可用 `attempt_id`、`tool_id` 及 `decision_policy_version` 關聯，模型事件透過 `attempt_id`、`request_id` 關聯。
+`queue` 在任務排隊時提供 `waiting_since`、`observed_at`、`duration_ms`、已知的 `reason_code` 及適用時的 `readiness`。Gateway 在送件、補件及週期性的租約掃描中保存觀測到的排隊原因變化。就緒診斷以 `reason_code` 說明所見情況，例如 `model_disabled`、`gateway_credential_missing` 或 `node_model_not_reported`。只有證據指向單一節點時，排隊就緒資訊才附 `node_id`、`node_status` 與 `last_heartbeat_at`。各 attempt 包含 `attempt_id`、`node_id`、`lease_version`、`expires_at`、已知的 `claimed_at`、`reclaimed_at`、`model_version`、`model_route`、實際領件群組的 `worker_pool`、`worker_slot`、`worker_provider_id`、`worker_model`，以及適用時的 `readiness` 和 `model_receipts`（每筆 `request_id`、`status`）。工具與政策事件可用 `attempt_id`、`tool_id` 及 `decision_policy_version` 關聯，模型事件透過 `attempt_id`、`request_id` 關聯。
 
 稽核人員與授權管理者可查新版事件。事件格式依 E0 契約。稽核投影可含內部 `actor`、憑證 ID 和結構化事件欄位。任務時間線採遙測中繼資料投影。兩者均排除輸入、模型回應、工具參數與雜湊、結果參照、憑證密值及自由文字的登入或錯誤理由。[E0 事件契約](enterprise-e0.md#事件與匯出)
 

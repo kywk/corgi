@@ -53,10 +53,11 @@ type config struct {
 // poolConfig is one group of identical worker slots. Worker mode runs a single
 // group with one slot; the Manager mode builds on the same structure.
 type poolConfig struct {
-	PoolID   string     `json:"pool_id"`
-	Model    string     `json:"model"`
-	Capacity int        `json:"capacity"`
-	Host     hostConfig `json:"host"`
+	PoolID     string     `json:"pool_id"`
+	ProviderID string     `json:"provider_id"`
+	Model      string     `json:"model"`
+	Capacity   int        `json:"capacity"`
+	Host       hostConfig `json:"host"`
 }
 
 type hostConfig struct {
@@ -198,7 +199,9 @@ func (cfg *config) preparePools() bool {
 		pool := &cfg.WorkerPools[i]
 		host := &pool.Host
 		if !identifier.MatchString(pool.PoolID) || seen[pool.PoolID] || pool.Capacity < 1 || pool.Capacity > 64 ||
-			pool.Model != "" && !identifier.MatchString(pool.Model) || host.Type != "" && !identifier.MatchString(host.Type) ||
+			(pool.Model == "") != (pool.ProviderID == "") ||
+			pool.Model != "" && (!identifier.MatchString(pool.Model) || !identifier.MatchString(pool.ProviderID)) ||
+			host.Type != "" && !identifier.MatchString(host.Type) ||
 			len(host.Command) == 0 || host.Command[0] == "" || !filepath.IsAbs(host.WorkingDir) {
 			return false
 		}

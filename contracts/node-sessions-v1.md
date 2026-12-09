@@ -1,6 +1,6 @@
 # Corgi 節點 session v1 契約
 
-狀態：**已凍結**（契約版本 `1`，凍結日 2026-12-07）。本契約定義節點與 `outbound` 推論供應服務主動連向 Gateway 的 session、傳輸、通知、Manager 模式群組與推論反向呼叫。需求與決策（D1–D9）見[規格](../docs/requirements/outbound-sessions/spec.md)，設計理由見[介面設計](../docs/requirements/outbound-sessions/interfaces.md)。相關契約：[HTTP v1](http-v1.md)、[節點契約](agent-nodes-v1.md)、[Provider 契約](workbench-providers-v1.md)與 [Worker MCP v1](worker-mcp-v1.md)。節點的存活與租約續期只走本契約的 session，沒有獨立的 HTTP 心跳端點。
+狀態：**已凍結**（契約修訂 `2.0.0`，初版凍結日 2026-12-07）。本契約定義節點與 `outbound` 推論供應服務主動連向 Gateway 的 session、傳輸、通知、Manager 模式群組與推論反向呼叫。需求與決策（D1–D9）見[規格](../docs/requirements/outbound-sessions/spec.md)，設計理由見[介面設計](../docs/requirements/outbound-sessions/interfaces.md)。相關契約：[HTTP v1](http-v1.md)、[節點契約](agent-nodes-v1.md)、[Provider 契約](workbench-providers-v1.md)與 [Worker MCP v1](worker-mcp-v1.md)。節點的存活與租約續期只走本契約的 session，沒有獨立的 HTTP 心跳端點。
 
 範例資料位於 [`fixtures/node-sessions/`](fixtures/node-sessions/README.md)，由 `node_sessions_test.go` 解析並檢查。端點收在 [`openapi-v1.json`](openapi-v1.json) 的 `paths`。
 
@@ -119,8 +119,8 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | 欄位 | 說明 |
 | --- | --- |
 | `type`、`ack` | 僅 WebSocket。 |
-| `agent` | 既有 `NodeStatus`，Manager 模式另含 `worker_pools`（每筆 `pool_id`、`model`、`capacity`、`busy`）。 |
-| `assignments` | 既有 Assignment 陣列，含 `cancel_requested` 的精簡取消格式。Manager 模式的 Assignment 另有 `worker_pool`、`worker_slot`、`worker_model`。 |
+| `agent` | 既有 `NodeStatus`，Manager 模式另含 `worker_pools`（每筆 `pool_id`、`provider_id`、`model`、`capacity`、`busy`）。 |
+| `assignments` | 既有 Assignment 陣列，含 `cancel_requested` 的精簡取消格式。Manager 模式的 Assignment 另有 `worker_pool`、`worker_slot`、`worker_provider_id`、`worker_model`。 |
 | `heartbeat_interval_seconds`、`lease_ttl_seconds` | 以 Gateway 實際值為準。 |
 | `work_available` | 布林。為 `true` 表示可能有可領的任務（提示，領件可能得到 `204`）。 |
 | `session` | `session_id`、`epoch`、`transport`（`websocket`、`long_poll`）、`wake_reason`。 |
@@ -153,7 +153,7 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 
 `POST /v1/admin/nodes` 與 `PUT /v1/admin/nodes/{node_id}` 接受 `kind: "manager"`、`mode: "self_managed"`、`model_route: "external"`，`capacity` 為 1–64，其餘限制與外部 Worker 相同（恰好一筆 `projects`）。外部 `worker` 維持 `capacity: 1`。
 
-公司 Agent 的 `model_route: "external"` 需要固定的 `provider_id` 與 `model_id`。前者指向外部 MCP AI Manager Provider，後者指定該 Provider 宣告的模型或能力。節點群組以 `model` 宣告支援的模型。
+公司 Agent 的 `model_route: "external"` 需要固定的 `provider_id` 與 `model_id`。前者指向外部 MCP AI Manager Provider，後者指定該 Provider 宣告的模型或能力。節點群組以 `provider_id` 與 `model` 宣告支援的 Provider／Model 組合。
 
 ### 群組宣告
 
@@ -163,8 +163,11 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | --- | --- |
 | `pool_id` | 識別碼，同一節點內唯一。 |
 | `host_type` | 選用，顯示用，如 `claude_code`、`codex`。 |
-| `model` | 識別碼。省略代表不限模型的群組。 |
+| `provider_id` | 識別碼。必須指向已啟用且授權給節點所屬 Workspace 的 MCP AI Manager Provider。與 `model` 成對提供。 |
+| `model` | 識別碼。與 `provider_id` 一起省略時，該群組不綁定 Provider 或模型。 |
 | `capacity` | 1–64 的整數。 |
+
+固定 Provider／Model 的任務只由宣告相同配對且位於該 Project 的群組領件。只宣告其中一欄，或指向未授權的 Provider，會在報到或心跳時收到 `400 invalid_request`。WebSocket 以 `4400 invalid_request` 結束連線。
 
 - 各群組 `capacity` 加總不得超過管理端設定的節點容量，超過回 `400 invalid_request`。
 - 群組數上限 16。省略 `worker_pools`：Manager 視為單一不限模型群組（`pool_id: "default"`、容量為節點容量），Worker 模式視為單一容量 1 的不限模型群組。
@@ -183,10 +186,10 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | --- | --- |
 | 群組不存在、`worker_slot` 不在 `0…capacity−1`、只提供其中一欄 | `400 invalid_request` |
 | 群組沒有名額，或該 `worker_slot` 已有未結束的 attempt | `409 capacity_exhausted` |
-| 沒有符合範圍、能力與 Agent 模型的任務 | `204` |
-| 成功 | `200 {"assignment":Assignment}`，Assignment 增加 `worker_pool`、`worker_slot`、`worker_model`（群組未宣告模型時省略）。 |
+| 沒有符合範圍、能力與 Agent 快照 Provider／Model 的任務 | `204` |
+| 成功 | `200 {"assignment":Assignment}`，Assignment 增加 `worker_pool`、`worker_slot`、`worker_provider_id`、`worker_model`（群組未綁定 Provider／Model 時省略後兩欄）。 |
 
-`request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_model`，管理台任務 attempt 以相同欄位顯示。
+`request_id` 的冪等規則不變；重送原 `request_id` 回原 assignment。未帶這兩欄的 `/claim` 只適用於容量 1 的節點與 `default` 群組。Gateway 在 attempt 記錄 `worker_pool`、`worker_slot`、`worker_provider_id`、`worker_model`，管理台任務 attempt 以相同欄位顯示。
 
 ### 管理端節點投影
 
@@ -198,9 +201,9 @@ Gateway 實際等待 `min(wait_seconds, poll_wait_max_seconds, lease_ttl_seconds
 | `transport` | `websocket`、`long_poll` 或 `null`。 |
 | `last_seen_at` | session 最後活動時間（RFC 3339）或 `null`。 |
 | `session_epoch` | 目前 session 的 epoch 或 `null`。 |
-| `worker_pools` | 宣告的群組，每筆 `pool_id`、`host_type`、`model`、`capacity`、`busy`（未結束的 attempt 數）。未宣告時為 Gateway 推定的單一群組。 |
+| `worker_pools` | 宣告的群組，每筆 `pool_id`、`host_type`、`provider_id`、`model`、`capacity`、`busy`（未結束的 attempt 數）。未宣告時為 Gateway 推定的單一群組。 |
 
-任務明細的每個 attempt 帶 `worker_pool`、`worker_slot`、`worker_model`，未記錄時為 `null`。
+任務明細的每個 attempt 帶 `worker_pool`、`worker_slot`、`worker_provider_id`、`worker_model`，未記錄時為 `null`。
 
 ## 推論供應反向呼叫
 
@@ -295,7 +298,7 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 ### 訊息規則
 
 - 客戶端以 session 與 Gateway 保持存活；`POST /sessions` 回 `404` 表示 Gateway 不支援，客戶端不得退回其他心跳端點。
-- 新增的請求欄位皆為選用。接收端對本契約列出的訊息拒絕未知欄位的請求（`400 invalid_request`），對 Gateway 回應與 `state` 則客戶端須忽略未知欄位，以便後續擴充。
+- 群組宣告的 `provider_id` 與 `model` 必須成對提供。接收端對本契約列出的訊息拒絕未知欄位的請求（`400 invalid_request`），對 Gateway 回應與 `state` 則客戶端須忽略未知欄位，以便後續擴充。
 - 本契約新增的錯誤碼在 OpenAPI 以 `SessionErrorCode` 描述。
 
 ### 變更流程
@@ -306,6 +309,7 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 
 | 版本 | 日期 | 內容 |
 | --- | --- | --- |
+| 2.0.0 | 2026-12-10 | 外部 Worker 群組以 `provider_id` 與 `model` 成對宣告及派工。群組投影帶 `provider_id`，領件與 attempt 投影帶 `worker_provider_id`。HTTP 路由及 session 協定版本維持 v1。 |
 | 1.0.3 | 2026-12-07 | 持有租約時重連退避上限 2 秒（OS12 outage_45s 實測：30 秒上限超過租約餘量 5–15 秒）。 |
 | 1.0.2 | 2026-12-07 | 釐清 `available_until` 到期後的行為（OS09 判斷 3）；outbound `result` 本文上限 2 MiB，與 inbound 相同。 |
 | 1.0.1 | 2026-12-07 | 管理端節點投影新增 `connection_state`、`transport`、`last_seen_at`、`session_epoch`、`worker_pools`，attempt 帶 `worker_pool`、`worker_slot`、`worker_model`（純新增）。 |

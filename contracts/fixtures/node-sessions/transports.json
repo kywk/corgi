@@ -23,12 +23,14 @@
             {
               "pool_id": "claude",
               "host_type": "claude_code",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3
             },
             {
               "pool_id": "codex",
               "host_type": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2
             }
@@ -57,12 +59,14 @@
             "worker_pools": [
               {
                 "pool_id": "claude",
+                "provider_id": "fixture-manager",
                 "model": "claude-opus-5-5",
                 "capacity": 3,
                 "busy": 1
               },
               {
                 "pool_id": "codex",
+                "provider_id": "fixture-manager",
                 "model": "gpt-6.2-sol",
                 "capacity": 2,
                 "busy": 0
@@ -129,12 +133,14 @@
         {
           "pool_id": "claude",
           "host_type": "claude_code",
+          "provider_id": "fixture-manager",
           "model": "claude-opus-5-5",
           "capacity": 3
         },
         {
           "pool_id": "codex",
           "host_type": "codex",
+          "provider_id": "fixture-manager",
           "model": "gpt-6.2-sol",
           "capacity": 2
         }
@@ -160,12 +166,14 @@
         "worker_pools": [
           {
             "pool_id": "claude",
+            "provider_id": "fixture-manager",
             "model": "claude-opus-5-5",
             "capacity": 3,
             "busy": 1
           },
           {
             "pool_id": "codex",
+            "provider_id": "fixture-manager",
             "model": "gpt-6.2-sol",
             "capacity": 2,
             "busy": 0
@@ -245,12 +253,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -293,12 +303,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -340,12 +352,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -388,12 +402,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -445,12 +461,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -492,12 +510,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -539,12 +559,14 @@
           "worker_pools": [
             {
               "pool_id": "claude",
+              "provider_id": "fixture-manager",
               "model": "claude-opus-5-5",
               "capacity": 3,
               "busy": 1
             },
             {
               "pool_id": "codex",
+              "provider_id": "fixture-manager",
               "model": "gpt-6.2-sol",
               "capacity": 2,
               "busy": 0
@@ -571,6 +593,7 @@
             "model_route": "external",
             "worker_pool": "claude",
             "worker_slot": 0,
+            "worker_provider_id": "fixture-manager",
             "worker_model": "claude-opus-5-5"
           }
         ],
