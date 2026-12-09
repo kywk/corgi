@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
@@ -18,6 +21,191 @@ import (
 )
 
 const directTestToken = "fixture-provider-secret"
+
+func TestDirectWorkerReportsWorkbenchNonDelivery(t *testing.T) {
+	const connectFailed = modelmeter.ProviderConnectFailed
+	const cooling = modelmeter.RouteCoolingDown
+	for _, tc := range []struct {
+		name        string
+		routes      []string
+		lostSettles int
+		wantNotSent bool
+	}{
+		{"single route", []string{connectFailed}, 0, true},
+		{"primary and backup", []string{connectFailed, connectFailed}, 0, true},
+		{"unknown backup", []string{connectFailed, modelUnknown}, 0, false},
+		{"all cooling", []string{cooling, cooling}, 0, false},
+		{"connection failure and cooling", []string{connectFailed, cooling}, 0, true},
+		{"settled by reconciliation", []string{connectFailed}, 3, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				panic(http.ErrAbortHandler)
+			}))
+			defer upstream.Close()
+			transport := &http.Transport{DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				if addr == upstream.Listener.Addr().String() {
+					return (&net.Dialer{}).DialContext(ctx, network, addr)
+				}
+				return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("fixture connection refused")}
+			}}
+			defer transport.CloseIdleConnections()
+			t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)
+			local := DirectModelConfig{DirectModelBinding: DirectModelBinding{
+				"https://primary.fixture.test/chat", "primary", "DIRECT_PROVIDER_TEST_TOKEN",
+			}}
+			primaryKey := ""
+			if len(tc.routes) > 1 {
+				backup := DirectModelBinding{"https://backup.fixture.test/chat", "backup", "DIRECT_PROVIDER_TEST_TOKEN"}
+				if tc.routes[1] == modelUnknown {
+					backup.Endpoint = upstream.URL
+				}
+				local.Fallbacks = map[string]DirectModelBinding{"backup": backup}
+				primaryKey = modelmeter.PrimaryRoute
+			}
+			models, err := NewConfiguredDirectModels(map[ProjectKey]map[string]DirectModelConfig{
+				{"qa", "notes"}: {"assistant": local},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			models.client.Transport = transport
+			lease := Lease{"attempt-1", 1}
+			deadline := time.Now().Add(time.Minute).UTC()
+			expiry := deadline.Add(time.Minute)
+			reports := make(chan map[string]json.RawMessage, 1)
+			var mu sync.Mutex
+			var claimed, finished bool
+			var settled, lostSettles int
+			node := testNode(t, func(req *http.Request) (*http.Response, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				path := strings.TrimPrefix(req.URL.Path, "/v1/nodes/node-1")
+				switch path {
+				case "/register", "/heartbeat":
+					reply := heartbeat{HeartbeatIntervalSeconds: 30}
+					if claimed && !finished {
+						reply.Assignments = []leaseStatus{{Lease: lease, ExpiresAt: expiry}}
+					}
+					return respond(200, reply)
+				case "/claim":
+					if claimed {
+						return respond(204, nil)
+					}
+					claimed = true
+					return respond(200, map[string]Assignment{"assignment": {
+						Lease: lease, TaskID: "task-1", ExpiresAt: expiry, Input: json.RawMessage(`{"text":"fixture"}`),
+						WorkspaceID: "qa", ProjectID: "notes", ModelID: "assistant", ModelRoute: ModelRouteNodeDirect, ModelRequests: 1,
+					}})
+				case "/attempts/attempt-1/finish":
+					var fields map[string]json.RawMessage
+					if err := json.NewDecoder(req.Body).Decode(&fields); err != nil {
+						t.Error(err)
+					}
+					if settled != len(tc.routes) || lostSettles != tc.lostSettles {
+						t.Errorf("finish preceded settlement: confirmed=%d, unconfirmed=%d", settled, lostSettles)
+					}
+					finished = true
+					reports <- fields
+					return respond(200, nil)
+				}
+				var body struct {
+					ID      string `json:"request_id"`
+					Key     string `json:"route_key"`
+					Attempt int    `json:"route_attempt"`
+					Status  string `json:"status"`
+					Reason  string `json:"route_failure"`
+					Permit  string `json:"dispatch_token"`
+				}
+				if err := json.NewDecoder(req.Body).Decode(&body); err != nil || body.ID != "model-0" || settled >= len(tc.routes) {
+					t.Errorf("unexpected model receipt request %s: %v", path, err)
+					return respond(400, nil)
+				}
+				key, route := primaryKey, tc.routes[settled]
+				if settled == 1 {
+					key = "backup"
+				}
+				reply := map[string]any{"request_id": body.ID, "status": modelReserved, "accounting_version": 1, "route_attempt": settled + 1}
+				if key != "" {
+					reply["route_key"], reply["route_deadline"] = key, deadline
+				}
+				switch path {
+				case "/attempts/attempt-1/model/reserve":
+					reply["dispatch"], reply["ledger_state"] = false, "reserved"
+					if key == modelmeter.PrimaryRoute {
+						reply["next_route_keys"] = []string{"backup"}
+					}
+				case "/attempts/attempt-1/model/start":
+					if route == cooling {
+						reply["dispatch"], reply["ledger_state"], reply["route_failure"] = false, "released", cooling
+						reply["status"] = modelNotSent
+					} else {
+						reply["dispatch"], reply["ledger_state"], reply["dispatch_token"] = true, "started", "fixture-permit"
+						reply["dispatch_before"] = deadline
+					}
+				case "/attempts/attempt-1/model/settle":
+					wantStatus, wantReason, wantPermit := modelNotSent, "", ""
+					switch route {
+					case connectFailed:
+						wantReason, wantPermit = connectFailed, "fixture-permit"
+					case modelUnknown:
+						wantStatus = modelUnknown
+					}
+					if body.Status != wantStatus || body.Reason != wantReason || body.Permit != wantPermit || body.Key != key || body.Attempt != settled+1 {
+						t.Errorf("unexpected settlement for %s: status=%s, reason=%s, route=%s, sequence=%d", route, body.Status, body.Reason, body.Key, body.Attempt)
+					}
+					if lostSettles < tc.lostSettles {
+						lostSettles++
+						return nil, io.ErrUnexpectedEOF
+					}
+					settled++
+					reply["status"] = wantStatus
+				default:
+					t.Errorf("unexpected Gateway endpoint %s", path)
+					return respond(404, nil)
+				}
+				return respond(200, reply)
+			})
+			worker, err := NewDirectChatWorker(node, nil, nil, func(context.Context, Assignment, string) (string, error) {
+				t.Error("stored an output after the model request failed")
+				return "", nil
+			}, nil, models)
+			if err != nil {
+				t.Fatal(err)
+			}
+			manager, err := NewManager(node, func(ctx context.Context, a Assignment) (Outcome, error) {
+				outcome, err := worker(ctx, a)
+				if err == nil || errors.Is(err, errWorkbenchModelNotSent) != tc.wantNotSent {
+					t.Errorf("worker error = %v, want not_sent=%t", err, tc.wantNotSent)
+				}
+				return outcome, err
+			}, ManagerConfig{Capacity: 1, PollInterval: time.Millisecond, ShutdownTimeout: time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- manager.Run(ctx) }()
+			select {
+			case body := <-reports:
+				want := ""
+				if tc.wantNotSent {
+					want = `"not_sent"`
+				}
+				if string(body["status"]) != `"failed"` || string(body["reclaimed"]) != "true" || string(body["dispatch_outcome"]) != want {
+					t.Errorf("unexpected finish: %+v", body)
+				}
+			case <-ctx.Done():
+				t.Error("Gateway did not receive a finish report")
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestDirectModelsReportOnlyUsableProjectBindings(t *testing.T) {
 	t.Setenv("DIRECT_PROVIDER_TEST_TOKEN", directTestToken)

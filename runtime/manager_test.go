@@ -46,6 +46,28 @@ func awaitSignal(t *testing.T, signal <-chan struct{}, message string) {
 	}
 }
 
+func TestExpiredLeaseOmitsWorkbenchNonDelivery(t *testing.T) {
+	var body map[string]json.RawMessage
+	node := testNode(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/v1/nodes/node-1/attempts/attempt-1/finish" {
+			t.Fatalf("unexpected request %s", req.URL.Path)
+		}
+		if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		return respond(200, nil)
+	})
+	session := nodeSession{manager: &Manager{client: node}, attempts: map[Lease]*localAttempt{
+		{AttemptID: "attempt-1", LeaseVersion: 1}: {outcome: Outcome{Status: Failed}, expires: time.Now().Add(-time.Second), dispatchNotSent: true},
+	}}
+	if err := session.finish(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if string(body["status"]) != `"failed"` || body["dispatch_outcome"] != nil {
+		t.Fatalf("expired lease finish = %v", body)
+	}
+}
+
 func TestManagerVerifiesRegisteredRole(t *testing.T) {
 	node := testNode(t, func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path != "/v1/nodes/node-1/register" {

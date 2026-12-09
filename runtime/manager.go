@@ -465,6 +465,7 @@ func (s *nodeSession) finish(ctx context.Context) error {
 		}
 		request := ctx
 		release := func() {}
+		notSent := attempt.dispatchNotSent && attempt.expires.After(time.Now())
 		if attempt.outcome.Output != nil {
 			if !attempt.expires.After(time.Now()) {
 				attempt.cancel()
@@ -473,8 +474,10 @@ func (s *nodeSession) finish(ctx context.Context) error {
 			} else {
 				request, release = context.WithDeadline(ctx, attempt.expires)
 			}
+		} else if notSent {
+			request, release = context.WithDeadline(ctx, attempt.expires)
 		}
-		err := s.manager.client.finish(request, lease, attempt.outcome, attempt.dispatchNotSent)
+		err := s.manager.client.finish(request, lease, attempt.outcome, notSent)
 		release()
 		if err == nil {
 			delete(s.attempts, lease)

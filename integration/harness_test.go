@@ -386,6 +386,11 @@ func (h harness) assignAgent(t *testing.T, p project, id string) {
 
 func (h harness) publish(t *testing.T, p project, ids ...string) int64 {
 	t.Helper()
+	return h.publishTargets(t, p, object{}, ids...)
+}
+
+func (h harness) publishTargets(t *testing.T, p project, groups object, ids ...string) int64 {
+	t.Helper()
 	base := projectPath(p.workspace, p.id) + "/publication"
 	current, err := h.admin.request(context.Background(), "GET", base, nil)
 	if err != nil {
@@ -413,7 +418,7 @@ func (h harness) publish(t *testing.T, p project, ids ...string) int64 {
 	}
 	created := readJSON[draft](t, h.admin.want(t, 201, "POST", base+"/drafts", object{
 		"base_revision": revision, "change_reason_code": "integration_fixture",
-		"settings": object{"direct_agent_ids": ids, "groups": object{}, "agents": pins},
+		"settings": object{"direct_agent_ids": ids, "groups": groups, "agents": pins},
 	}))
 	path := base + "/drafts/" + created.ID
 	input := object{"expected_draft_version": created.Version}

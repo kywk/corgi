@@ -321,6 +321,7 @@ type directModelError struct {
 	nodeID, attemptID, requestID string
 	code                         string
 	providerHTTP                 int
+	notSent                      bool
 }
 
 func (e *directModelError) Error() string {
@@ -332,7 +333,11 @@ func (e *directModelError) Error() string {
 }
 
 func (c *NodeClient) directModelError(lease Lease, requestID, code string, status int) *directModelError {
-	return &directModelError{c.nodeID, lease.AttemptID, requestID, code, status}
+	return &directModelError{nodeID: c.nodeID, attemptID: lease.AttemptID, requestID: requestID, code: code, providerHTTP: status}
+}
+
+func (e *directModelError) Is(target error) bool {
+	return e.notSent && target == errWorkbenchModelNotSent
 }
 
 func modelControlCode(err error) string {
@@ -384,12 +389,14 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 		receipt.profile = modelmeter.FallbackProfile(logical)
 	}
 
+	var providerNotSent bool
+	routeCtx := ctx
 	for {
 		if guard != nil {
 			guard.model = receipt
 		}
 		var reservation modelReservation
-		err = retryModelControl(ctx, func(ctx context.Context) error {
+		err = retryModelControl(routeCtx, func(ctx context.Context) error {
 			var err error
 			reservation, err = receipt.reserve(ctx, client, lease)
 			return err
@@ -408,31 +415,34 @@ func (m *DirectModels) complete(ctx context.Context, client *NodeClient, lease L
 		}
 		if receipt.sequence() == 1 && !receipt.routeDeadline.IsZero() {
 			var cancel context.CancelFunc
-			ctx, cancel = context.WithDeadline(ctx, receipt.routeDeadline)
+			routeCtx, cancel = context.WithDeadline(ctx, receipt.routeDeadline)
 			defer cancel()
 		}
 
-		result, err := m.completeRoute(ctx, client, lease, guard, receipt, reservation, provider, payload, decode)
+		result, err := m.completeRoute(routeCtx, client, lease, guard, receipt, reservation, provider, payload, decode)
 		if err != nil {
 			return chatChoice{}, err
 		}
 		if result.code == "" {
 			return result.choice, nil
 		}
-		if receipt.routeKey == "" || result.status != modelNotSent ||
-			(result.code != modelmeter.ProviderConnectFailed && result.code != modelmeter.RouteCoolingDown) ||
-			receipt.sequence() >= modelmeter.MaxRouteAttempts || !directLeaseActive(ctx, guard) {
-			return chatChoice{}, client.directModelError(lease, requestID, result.code, result.httpStatus)
-		}
+		// Every previous route was settled as not_sent before advancing here.
+		providerNotSent = providerNotSent || receipt.routeFailure == modelmeter.ProviderConnectFailed
 		var nextKey string
-		for _, key := range reservation.NextRouteKeys {
-			if candidate, ok := model.fallbacks[key]; ok && candidate.credential != client.token {
-				provider, nextKey = candidate, key
-				break
+		if receipt.routeKey != "" && receipt.status == modelNotSent &&
+			(receipt.routeFailure == modelmeter.ProviderConnectFailed || result.code == modelmeter.RouteCoolingDown) &&
+			receipt.sequence() < modelmeter.MaxRouteAttempts && directLeaseActive(routeCtx, guard) {
+			for _, key := range reservation.NextRouteKeys {
+				if candidate, ok := model.fallbacks[key]; ok && candidate.credential != client.token {
+					provider, nextKey = candidate, key
+					break
+				}
 			}
 		}
 		if nextKey == "" {
-			return chatChoice{}, client.directModelError(lease, requestID, result.code, result.httpStatus)
+			failure := client.directModelError(lease, requestID, result.code, result.httpStatus)
+			failure.notSent = receipt.status == modelNotSent && providerNotSent && directLeaseActive(ctx, guard)
+			return chatChoice{}, failure
 		}
 		receipt = &modelReceipt{
 			requestID: requestID, sha256: receipt.sha256, profile: receipt.profile,
@@ -461,12 +471,8 @@ func (m *DirectModels) completeRoute(ctx context.Context, client *NodeClient, le
 	}
 	if receipt.routeKey != "" && reservation.LedgerState == "released" &&
 		reservation.RouteFailure == modelmeter.RouteCoolingDown && reservation.Dispatch != nil && !*reservation.Dispatch {
-		if guard != nil {
-			guard.model = nil
-		}
-		return providerResult{status: modelNotSent, code: modelmeter.RouteCoolingDown}, nil
-	}
-	if reservation.Dispatch != nil && *reservation.Dispatch {
+		result = providerResult{status: modelNotSent, code: modelmeter.RouteCoolingDown}
+	} else if reservation.Dispatch != nil && *reservation.Dispatch {
 		result = m.dispatch(ctx, guard, provider, reservation.DispatchBefore, payload, decode)
 	}
 	if result.status == "" {
@@ -481,7 +487,7 @@ func (m *DirectModels) completeRoute(ctx context.Context, client *NodeClient, le
 		}
 	}
 	receipt.status, receipt.usage = result.status, result.usage
-	if receipt.routeKey != "" && result.code == modelmeter.ProviderConnectFailed {
+	if receipt.status == modelNotSent && result.code == modelmeter.ProviderConnectFailed {
 		receipt.routeFailure = result.code
 	}
 	err := retryModelControl(context.WithoutCancel(ctx), func(ctx context.Context) error {

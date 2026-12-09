@@ -23,6 +23,7 @@ const (
 func TestA2(t *testing.T) {
 	binary := fixtureBinary(t, "CORGI_INTEGRATION_NODE")
 	const nodeID, replacementID, pool, agentID = "a2-worker", "a2-replacement", "a2-pool", "a2-notes"
+	const unavailableAgent, unavailableModel, groupID = "a2-unavailable", "a2-unavailable-model", "a2-chain"
 	scope := project{id: "a2-primary", workspace: workspace}
 	h := newHarness(t, nil,
 		fixtureResourceHost(scope, nodeID, "node_direct"), fixtureResourceHost(scope, replacementID, "node_direct"))
@@ -30,7 +31,7 @@ func TestA2(t *testing.T) {
 	api{client: http.DefaultClient, base: provider.url}.want(t, 204, "GET", "/healthz", nil)
 
 	h.createWorkspace(t, workspace)
-	primary := h.createProject(t, workspace, "a2-primary", pool, []string{modelID}, nil)
+	primary := h.createProject(t, workspace, "a2-primary", pool, []string{modelID, unavailableModel}, nil)
 	other := h.createProject(t, workspace, "a2-other", pool, []string{modelID}, nil)
 	h.configureDirectModel(t, workspace)
 	h.createAgent(t, agentID, "node_direct", directProviderID, modelID, nil, nil)
@@ -46,22 +47,23 @@ func TestA2(t *testing.T) {
 	assertDirectOnly(t, h)
 
 	base := "/v1/nodes/" + nodeID
-	launch := func(id, nodeToken string, ready bool) *process {
+	workingModel := modelBinding(provider.url, directModel, "N6_PROVIDER_TOKEN")
+	launch := func(id, nodeToken string, models object) *process {
 		main := primaryDomain.config()
 		foreign := otherDomain.config()
 		foreign["models"] = modelBinding(provider.url, "other-project-assistant", "N6_OTHER_PROVIDER_TOKEN")
-		if ready {
-			main["models"] = modelBinding(provider.url, directModel, "N6_PROVIDER_TOKEN")
+		if models != nil {
+			main["models"] = models
 		}
 		config := h.nodeConfig(id, "node_direct", primary.nodeProject(main), other.nodeProject(foreign))
 		p := start(t, command(t, binary, nodeToken, config, "N6_PROVIDER_TOKEN="+providerToken, "N6_OTHER_PROVIDER_TOKEN=n6-fixture-other-provider"))
 		eventually(t, "node's Project-scoped readiness", func() bool {
-			return nodeReady(t, h, id, primary.id, other.id, ready)
+			return nodeReady(t, h, id, primary.id, other.id, models != nil)
 		})
 		return p
 	}
 
-	worker := launch(nodeID, token, true)
+	worker := launch(nodeID, token, workingModel)
 	success := primary.submit(t, "offline-success", agentID)
 	completed := primary.waitForTask(t, success, "succeeded")
 	worker.stop(t)
@@ -72,7 +74,7 @@ func TestA2(t *testing.T) {
 
 	interrupted := primary.submit(t, "offline-provider-interrupted", agentID)
 	priorClaims := h.proxy.count(base+"/claim", http.StatusNoContent)
-	worker = launch(nodeID, token, false)
+	worker = launch(nodeID, token, nil)
 	eventually(t, "real worker claim returning HTTP 204", func() bool {
 		return h.proxy.count(base+"/claim", http.StatusNoContent) > priorClaims
 	})
@@ -84,7 +86,7 @@ func TestA2(t *testing.T) {
 	t.Logf("A2 claim HTTP 204: task=%s queued=model_not_ready while the other Project reports %s ready", interrupted, modelID)
 
 	provider.setInterrupted(true)
-	worker = launch(nodeID, token, true)
+	worker = launch(nodeID, token, workingModel)
 	failed := primary.waitForTask(t, interrupted, "failed")
 	worker.stop(t)
 	call = provider.verifyCall(t, 2)
@@ -95,7 +97,7 @@ func TestA2(t *testing.T) {
 
 	replacementToken := h.issueNode(t, replacementID, pool, "managed", "node_direct", primary, other)
 	provider.setInterrupted(false)
-	worker = launch(replacementID, replacementToken, true)
+	worker = launch(replacementID, replacementToken, workingModel)
 	expect(t, "original request after node replacement", primary.submit(t, "offline-success", agentID), success)
 	next := primary.submit(t, "offline-replacement", agentID)
 	replaced := primary.waitForTask(t, next, "succeeded")
@@ -103,6 +105,55 @@ func TestA2(t *testing.T) {
 	primaryDomain.verifyOwnerRead(t, primary, replaced, directOutput)
 	expect(t, "replacement assignment node", replaced.Attempt.NodeID, replacementID)
 	assertModelReceipt(t, h, "/v1/nodes/"+replacementID, replaced, provider.verifyCall(t, 3), "succeeded")
+
+	t.Run("group_fallback_after_connection_failure", func(t *testing.T) {
+		h.admin.want(t, 200, "PUT", providersPath+"/"+directProviderID+"/models/"+unavailableModel, object{
+			"enabled": true, "routes": []string{"node_direct"},
+		})
+		h.createAgent(t, unavailableAgent, "node_direct", directProviderID, unavailableModel, nil, nil)
+		h.assignAgent(t, primary, unavailableAgent)
+		h.publishTargets(t, primary, object{
+			groupID: object{"strategy": "ordered", "agent_ids": []string{unavailableAgent, agentID}},
+		}, unavailableAgent, agentID)
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		unavailableEndpoint := "http://" + listener.Addr().String() + completionPath
+		if err := listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+		models := modelBinding(provider.url, directModel, "N6_PROVIDER_TOKEN")
+		models[unavailableModel] = object{"endpoint": unavailableEndpoint, "model": unavailableModel, "credential_env": "N6_PROVIDER_TOKEN"}
+		worker := launch(replacementID, replacementToken, models)
+		defer worker.stop(t)
+		type attempt struct {
+			AgentID string `json:"agent_id"`
+			Outcome string `json:"outcome"`
+			Reason  string `json:"reason_code"`
+		}
+		readAttempts := func(id string) []attempt {
+			view := readJSON[struct {
+				Dispatch struct{ Attempts []attempt }
+			}](t, primary.consumer.want(t, 200, "GET", "/v1/tasks/"+id, nil))
+			return view.Dispatch.Attempts
+		}
+		first := attempt{unavailableAgent, "not_sent", "provider_connect_failed"}
+		fixed := primary.submit(t, "unavailable-fixed-agent", unavailableAgent)
+		primary.waitForTask(t, fixed, "failed")
+		if got := readAttempts(fixed); !slices.Equal(got, []attempt{first}) {
+			t.Fatalf("fixed Agent dispatch: %+v", got)
+		}
+		request := taskRequest("unavailable-group-member", unavailableAgent)
+		request["target"] = object{"type": "group", "id": groupID}
+		grouped := readJSON[task](t, primary.consumer.want(t, 202, "POST", "/v1/tasks", request)).ID
+		completed := primary.waitForTask(t, grouped, "succeeded")
+		if got := readAttempts(grouped); !slices.Equal(got, []attempt{first, {agentID, "succeeded", ""}}) {
+			t.Fatalf("Group dispatch: %+v", got)
+		}
+		primaryDomain.verifyOwnerRead(t, primary, completed, directOutput)
+		provider.verifyCall(t, 4)
+	})
 }
 
 func assertStrictSubmission(t *testing.T, consumer api, agentID string) {

@@ -10,7 +10,7 @@
 
 **Blocked by:** 無
 
-**Status:** todo
+**Status:** 開發完成，待驗收
 
 ## 決策
 
@@ -27,21 +27,21 @@
 
 ## 驗收條件
 
-- [ ] `runtime`：直連路徑全數確定未送出時，`Worker` 回傳 `errWorkbenchModelNotSent`（或等價的明確錯誤型別），`manager` 的 `finish` 帶 `dispatch_outcome: "not_sent"`。判斷依據是已結算的收據狀態，不以錯誤字串比對。
-- [ ] `runtime` 單元測試，涵蓋四種情況：
+- [x] `runtime`：直連路徑全數確定未送出時，`Worker` 回傳 `errWorkbenchModelNotSent`（或等價的明確錯誤型別），`manager` 的 `finish` 帶 `dispatch_outcome: "not_sent"`。判斷依據是已結算的收據狀態，不以錯誤字串比對。
+- [x] `runtime` 單元測試，涵蓋四種情況：
   - 單一路由 `provider_connect_failed` 會回報 `not_sent`。
   - 第一路由連線失敗、備援路由也連線失敗，會回報 `not_sent`。
   - 第一路由連線失敗、備援路由 `unknown`，只回報 `failed`。
   - 全部 `route_cooling_down`，只回報 `failed`。
   
   另外補一個案例：已用工具 grant 後模型未送出時，runtime 仍回報 `not_sent`，Gateway 判定 `unknown`，不換 Agent。
-- [ ] Gateway `/model/settle`：無 `route_key`、帶有效 `dispatch_token` 的 `provider_connect_failed` 結算被接受，帳本 `reason_code=provider_connect_failed`，不觸發冷卻；缺 `dispatch_token` 或 `route_failure` 為其他值回 400。
-- [ ] PostgreSQL 測例：Group 目標的 `node_direct` 路由，第一個 Agent 的直連 Provider 連線失敗後，任務自動交給 Group 下一個 Agent。Agent 型目標維持 `failed`，不換 Agent。
-- [ ] 契約：
+- [x] Gateway `/model/settle`：無 `route_key`、帶有效 `dispatch_token` 的 `provider_connect_failed` 結算被接受，帳本 `reason_code=provider_connect_failed`，不觸發冷卻；缺 `dispatch_token` 或 `route_failure` 為其他值回 400。
+- [x] PostgreSQL 測例：Group 目標的 `node_direct` 路由，第一個 Agent 的直連 Provider 連線失敗後，任務自動交給 Group 下一個 Agent。Agent 型目標維持 `failed`，不換 Agent。
+- [x] 契約：
   - `contracts/workbench-dispatch-v1.md` 刪除第 28 行的已知限制。這一行裡外部同名模型那句已由 01 號票解決，一併移除。
   - 補述直連路由的自動回報條件，版本紀錄新增一列。
   - `TestOpenAPIV1MatchesRoutes` 仍通過。
-- [ ] `examples/`、`integration/`：檢查受影響的直連、Group 案例（例如 A2／A4 的 Group 備援），更新斷言並執行。
+- [x] `examples/`、`integration/`：檢查受影響的直連、Group 案例（例如 A2／A4 的 Group 備援），更新斷言並執行。
 - [ ] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./...` 通過。
 - [ ] 文件同步：
   - 交接文件已知限制「直連未送出自動回報」改為已解決。
