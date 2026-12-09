@@ -109,6 +109,7 @@ type Gateway struct {
 	stop             context.CancelFunc
 	background       sync.WaitGroup
 	metrics          *gatewayMetrics
+	keyRateLimits    *keyRateLimiter
 	sessions         *sessionTransport
 	modelCallTimeout time.Duration
 	runCtx           context.Context
@@ -247,6 +248,7 @@ func open(ctx context.Context, cfg Config, admin AdminConfig, collectMetrics boo
 		workbenchDispatch:                     workbenchDispatchOwners{},
 	}
 	g.sessions = newSessionTransport(cfg.Sessions, cfg.LeaseTTL)
+	g.keyRateLimits = newKeyRateLimiter()
 	if collectMetrics {
 		g.metrics = newGatewayMetrics()
 	}

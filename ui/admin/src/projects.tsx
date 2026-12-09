@@ -231,7 +231,9 @@ function readPolicy(data: FormData, prefix: string): Policy {
   };
 }
 
-function PolicyFields({ title, value, prefix, disabled }: { title: string; value: Policy; prefix: string; disabled?: boolean }) {
+function PolicyFields({ title, value, prefix, disabled, rateLimit }: {
+  title: string; value: Policy; prefix: string; disabled?: boolean; rateLimit?: number;
+}) {
   return <fieldset className="admin-policy-side ag-stack" disabled={disabled}>
     <legend>{title}</legend>
     <p className="ag-hint">每行填一個識別碼，也可用逗號分隔。</p>
@@ -240,6 +242,8 @@ function PolicyFields({ title, value, prefix, disabled }: { title: string; value
     <div className="admin-numeric">
       <TextField label={`${title} · 併行上限`} name={`${prefix}max_concurrency`} type="number" min={0} step={1} required defaultValue={value.max_concurrency} />
       <TextField label={`${title} · 模型請求額度`} name={`${prefix}model_request_budget`} type="number" min={0} step={1} required defaultValue={value.model_request_budget} />
+      {rateLimit === undefined ? null : <TextField label="平台上限 · 每秒請求數" name="limit_rate_limit_rps" type="number"
+        min={0} step={1} max={Number.MAX_SAFE_INTEGER} required defaultValue={rateLimit} hint="0 表示不限。此值限制各 Key 可設定的每秒請求數。" />}
     </div>
   </fieldset>;
 }
@@ -262,6 +266,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
         <dl className="workbench-facts">
           <div><dt>併行上限</dt><dd>{value.max_concurrency}</dd></div>
           <div><dt>模型請求額度</dt><dd>{value.model_request_budget}</dd></div>
+          {title === '平台上限' ? <div><dt>每秒請求數上限</dt><dd>{project.limits.rate_limit_rps || '不限'}</dd></div> : null}
           {policyFields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd><IdentifierList values={value[key] ?? []} /></dd></div>)}
         </dl>
       </section>)}
@@ -273,7 +278,8 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           setSaving(true);
           try {
             const saved = await client.savePolicy(project.id, {
-              expected_version: project.policy_version, limits: platformAdmin ? readPolicy(data, 'limit_') : undefined,
+              expected_version: project.policy_version,
+              limits: platformAdmin ? { ...readPolicy(data, 'limit_'), rate_limit_rps: Number(field(data, 'limit_rate_limit_rps')) } : undefined,
               policy: readPolicy(data, 'policy_'),
             });
             onSaved(saved);
@@ -283,7 +289,7 @@ function ProjectPolicy({ client, project, onSaved, onReload, reloading, platform
           }
         }}>
         <div className="admin-policy-grid">
-          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!platformAdmin} />
+          <PolicyFields title="平台上限" prefix="limit_" value={project.limits} disabled={!platformAdmin} rateLimit={project.limits.rate_limit_rps ?? 0} />
           <PolicyFields title="啟用政策" prefix="policy_" value={project.policy} />
         </div>
       </AdminForm>}

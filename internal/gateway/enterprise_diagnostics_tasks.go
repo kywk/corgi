@@ -131,7 +131,11 @@ func (v *schedulingProject) queueDecision(op *operation, t taskState) (queueDeci
 		}
 		result.modelVersion = v.models[t.ModelID].version
 	}
-	reason, err := v.projectBlocker(op, t.ModelRequests)
+	keyLimit, err := op.taskKeyLimit(t.ID)
+	if err != nil {
+		return result, err
+	}
+	reason, err := v.taskBlocker(op, t.ModelRequests, keyLimit)
 	if err != nil || reason != "" {
 		result.reason = reason
 		return result, err

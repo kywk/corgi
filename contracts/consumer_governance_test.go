@@ -203,7 +203,7 @@ func TestConsumerGovernanceHTTPFixtures(t *testing.T) {
 		}
 	}
 	reason := json.RawMessage(strconv.Quote(fixture.QueueReason))
-	if !slices.ContainsFunc(spec.Changes.Schemas["TaskReason"].Enum, func(value json.RawMessage) bool { return bytes.Equal(reason, value) }) {
+	if !slices.ContainsFunc(spec.Components.Schemas["TaskReason"].Enum, func(value json.RawMessage) bool { return bytes.Equal(reason, value) }) {
 		t.Error("missing OpenAPI queue reason")
 	}
 	settings := spec.Components.Schemas["GovernanceSettings"]

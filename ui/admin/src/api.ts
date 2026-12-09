@@ -22,7 +22,7 @@ export interface Project {
   name: string;
   background: string;
   policy_version: number;
-  limits: Policy;
+  limits: Policy & { rate_limit_rps?: number };
   policy: Policy;
   model_requests_used: number;
   model_requests_reserved: number;
@@ -59,6 +59,8 @@ export interface KeyEntry {
   status?: 'active' | 'suspended' | 'expired' | 'revoked';
   suspended_reason?: string | null;
   handover_state?: 'none' | 'pending' | 'suspended_pending';
+  rate_limit_rps?: number;
+  max_concurrency?: number;
 }
 export type KeyEnvironment = 'prod' | 'non_prod';
 export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };
@@ -473,13 +475,13 @@ export function adminResources(request: AdminRequest) {
       request<WorkspaceAgentAssignment>(assignmentPath(project, workspace, agent), json('PATCH', body), readAgentConfig),
     revokeCompanyAgent: (project: string, workspace: string, agent: string) =>
       request<void>(assignmentPath(project, workspace, agent), { method: 'DELETE' }),
-    savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Policy }) =>
+    savePolicy: (id: string, body: { expected_version: number; policy: Policy; limits?: Project['limits'] }) =>
       request<Project>(`${projectPath(id)}/policy`, json('PUT', body)),
     keys: async (id: string, signal: AbortSignal) =>
       (await request<{ keys: KeyEntry[] }>(`${projectPath(id)}/keys`, { signal })).keys,
     issueKey: (id: string, body: KeyIssue) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(id)}/keys`, json('POST', body)),
-    updateKeyMetadata: (project: string, key: string, body: KeyMetadataEdit) =>
+    updateKeyMetadata: (project: string, key: string, body: Partial<KeyMetadataEdit> & Pick<KeyEntry, 'rate_limit_rps' | 'max_concurrency'>) =>
       request<KeyEntry>(`${projectPath(project)}/keys/${pathPart(key)}`, json('PATCH', body)),
     rotateKey: (project: string, key: string, overlapDays?: number) =>
       request<{ key: KeyEntry; token: string }>(`${projectPath(project)}/keys/${pathPart(key)}/rotate`,

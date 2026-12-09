@@ -17,6 +17,7 @@ type Policy struct {
 	ModelIDs           []string `json:"model_ids"`
 	MaxConcurrency     int      `json:"max_concurrency"`
 	ModelRequestBudget int64    `json:"model_request_budget"`
+	RateLimitRPS       *int64   `json:"rate_limit_rps,omitempty"`
 }
 
 type Project struct {
@@ -89,7 +90,7 @@ func (g *Gateway) projectRoutes() {
 }
 
 func normalizePolicy(p *Policy) error {
-	if p.MaxConcurrency < 0 || p.ModelRequestBudget < 0 {
+	if p.MaxConcurrency < 0 || p.ModelRequestBudget < 0 || projectRateLimit(*p) < 0 {
 		return invalid("Policy quotas must be non-negative")
 	}
 	for _, values := range []*[]string{&p.WorkspaceIDs, &p.Capabilities, &p.Tools, &p.ResourcePools, &p.ModelIDs} {
@@ -200,6 +201,9 @@ func createProject(op *operation) (reply, error) {
 	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
 		return reply{}, invalid("Invalid project id, name or background")
 	}
+	if p.Policy.RateLimitRPS != nil {
+		return reply{}, invalid("rate_limit_rps belongs to Project limits")
+	}
 	if err := normalizePolicy(&p.Limits); err != nil {
 		return reply{}, err
 	}
@@ -308,12 +312,18 @@ func updatePolicy(op *operation) (reply, error) {
 	if body.ExpectedVersion <= 0 || body.Policy == nil {
 		return reply{}, invalid("expected_version and policy are required")
 	}
+	if body.Policy.RateLimitRPS != nil {
+		return reply{}, invalid("rate_limit_rps belongs to Project limits")
+	}
 	if body.ExpectedVersion != p.PolicyVersion {
 		return reply{}, errVersion
 	}
 	if body.Limits != nil {
 		if op.actor.Role != RolePlatformAdmin {
 			return reply{}, errForbidden
+		}
+		if body.Limits.RateLimitRPS == nil {
+			body.Limits.RateLimitRPS = p.Limits.RateLimitRPS
 		}
 		p.Limits = *body.Limits
 	}
@@ -451,13 +461,14 @@ func (op *operation) workspace(id string, cleanup bool) (Project, error) {
 	return p, nil
 }
 
-const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason,handover_state`
+const keyFields = `id,COALESCE(lineage_id,id),project_id,name,role,purpose,workspace_ids,created_at,expires_at,revoked_at,last_used_at,supersedes_key_id,revoke_after` + keyMetadataFields + `,suspended_at,suspended_reason,rate_limit_rps,max_concurrency,handover_state`
 
 func scanKey(row scanner) (ProjectKey, error) {
 	var k ProjectKey
 	err := row.Scan(&k.ID, &k.LineageID, &k.ProjectID, &k.Name, &k.Role, &k.Purpose, pq.Array(&k.WorkspaceIDs),
 		&k.CreatedAt, &k.ExpiresAt, &k.RevokedAt, &k.LastUsedAt, &k.SupersedesKeyID, &k.RevokeAfter,
-		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason, &k.HandoverState)
+		&k.Environment, &k.OwnerActorID, &k.OwningTeam, &k.Description, &k.suspendedAt, &k.SuspendedReason,
+		&k.RateLimitRPS, &k.MaxConcurrency, &k.HandoverState)
 	asUTC(&k.CreatedAt)
 	asUTC(k.ExpiresAt)
 	asUTC(k.RevokedAt)
@@ -590,10 +601,10 @@ func (op *operation) saveKey(p Project, key ProjectKey, expiry *time.Time) (repl
 		return reply{}, err
 	}
 	key, err = op.scanKey(op.row(`INSERT INTO gateway_keys (id,project_id,name,role,workspace_ids,token_hash,created_at,expires_at,lineage_id,supersedes_key_id,token_format,
-		environment,owner_actor_id,owning_team,description)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
+		environment,owner_actor_id,owning_team,description,rate_limit_rps,max_concurrency)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING `+keyFields, id, key.ProjectID, key.Name, key.Role,
 		pq.Array(key.WorkspaceIDs), tokenHash(token), op.now, expiresAt, key.LineageID, key.SupersedesKeyID, projectKeyFormatV2,
-		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description))
+		key.Environment, key.OwnerActorID, key.OwningTeam, key.Description, key.RateLimitRPS, key.MaxConcurrency))
 	if err != nil {
 		return reply{}, err
 	}

@@ -9,7 +9,8 @@ D1–D10 已於 2026-12-08 由使用者決議，內容見[規格的決策表](sp
 | 日期 | 決策 | 受影響任務 |
 | --- | --- | --- |
 | 2026-12-08 | 02、04 先開發；「同 Project 多支有效 Key」報表與受影響 Key 清單改為部署前由使用者在 `local/` 以唯讀指令產出，報表不入 git。 | 02、04 |
-| 2026-12-08 | Project 需要調整的部分可以調整；16 可在 Project 限制新增每秒請求數上限欄位，以附加方式擴充契約。 | 16 |
+| 2026-12-08 | Ticket 16 可在 Project 限制新增 `limits.rate_limit_rps`，由既有 Project 政策更新路由讀寫。預設與明示 `0` 都代表不限，舊請求省略欄位沿用已儲存的上限。 | 16 |
+| 2026-12-09 | 暫停 Key 數指標採 `gateway_keys_suspended{project,reason}`，保留原 `reason` 並附加 `project`。429 指標維持 `gateway_rate_limited_total{project}`，兩者皆省略 Key 與譜系識別標籤。 | 16 |
 | 2026-12-08 | `key.leak.report` 比照 `audit.export`，可由 audit 角色指派的 `permissions` 個別授予；superadmin 預設擁有（依凍結契約既有文字實作）。 | 10 |
 
 | 日期 | 決策 | 變更 | 受影響任務 |
@@ -40,7 +41,7 @@ PM 派工時依合併順序填入，執行 Agent 不得自行取號。
 | 059 | 13 | 閒置與到期通知的持久化去重 | 預計需要，待確認能否沿用 08 的事件儲存 | 已合併（fb99060） |
 | 049 | 14 | 成本帳本與任務費用的 Key、譜系欄位 | 是 | 已合併（81c31b1） |
 | 052 | 15 | 譜系成本警示設定與週期去重 | 是 | 已合併（92c3d91） |
-| 056 | 16 | Key 每秒請求數與並行上限 | 是 | 已分配（派工中） |
+| 056 | 16 | Key 每秒請求數與並行上限 | 是 | 已合併（aabc7cb） |
 
 ## Ticket 01 入口核對
 
@@ -84,6 +85,21 @@ PM 派工時依合併順序填入，執行 Agent 不得自行取號。
 | GA17 觀測 | CG-22 | 新指標輸出正確。 | 指標輸出沒有 `key_id`、`lineage_id` 標籤。 |
 | GA18 管理台 | CG-21 | 鍵盤與 390px 完成核發、申請、核准、領取、暫停、恢復、接手、確認複核、訂閱設定。 | token 與 secret 離開頁面後無法再查看。 |
 | GA19 相容 | 全部 | PT 與 PW10 舊版基線重播通過；舊版客戶端不帶新欄位可完成送件與讀取。 | 退回 G1 版本後舊行為恢復。 |
+
+### Ticket 16 雙實例負載（2026-12-09）
+
+隔離 PostgreSQL 由兩個 Gateway 共用。Key 上限為每秒 1 次，`GATEWAY_INSTANCE_COUNT=2`，各實例的初始容量為 1，補充速度為每秒 0.5 次。兩個實例各收到 24 筆並行的 Agent 清單請求。
+
+| 實例 | HTTP 200 | HTTP 429 | Retry-After |
+| --- | ---: | ---: | --- |
+| Gateway 1 | 1 | 23 | 2 秒 |
+| Gateway 2 | 1 | 23 | 2 秒 |
+
+合入整合基準 `07eb70d` 後，48 筆請求在 151 毫秒內完成。46 筆 429 均回傳 `rate_limited`，各實例的 `gateway_rate_limited_total{project}` 為 23。從另一實例暫停 Key 後，兩端都依 `project`、`reason` 回報共用資料庫中的 1 支暫停 Key。
+
+```sh
+go test -race -count=1 -v ./integration -run '^TestGA16KeyRateLimitsTwoInstances$'
+```
 
 ## 批次結果
 

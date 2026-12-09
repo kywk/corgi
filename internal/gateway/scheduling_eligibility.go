@@ -3,14 +3,31 @@ package gateway
 import "slices"
 
 const reasonAgentResourcesNotReady = "agent_resources_not_ready"
+const reasonKeyConcurrency = "key_concurrency_exhausted"
 
 // schedulingProject keeps live scheduling data within one transaction.
 type schedulingProject struct {
-	project  Project
-	occupied *int
-	nodes    []Node
-	models   map[string]schedulingModel
-	hardCost *bool
+	project         Project
+	occupied        *int
+	lineageOccupied map[string]int64
+	nodes           []Node
+	models          map[string]schedulingModel
+	hardCost        *bool
+}
+
+type schedulingKeyLimit struct {
+	lineageID string
+	limit     int64
+}
+
+const schedulingKeyLimitFields = `COALESCE(t.key_lineage_id,''),COALESCE(k.max_concurrency,0)`
+const schedulingKeyLimitJoin = ` LEFT JOIN gateway_keys k ON k.id=t.key_id AND k.project_id=t.project_id`
+
+func (op *operation) taskKeyLimit(taskID string) (schedulingKeyLimit, error) {
+	var key schedulingKeyLimit
+	err := op.row(`SELECT `+schedulingKeyLimitFields+` FROM gateway_tasks t`+schedulingKeyLimitJoin+` WHERE t.id=$1`, taskID).
+		Scan(&key.lineageID, &key.limit)
+	return key, err
 }
 
 func (v *schedulingProject) loadSchedulingModels(op *operation) error {
@@ -40,6 +57,37 @@ func (v *schedulingProject) projectBlocker(op *operation, requests int64) (strin
 		return reasonModelBudget, nil
 	}
 	return "", nil
+}
+
+func (v *schedulingProject) taskBlocker(op *operation, requests int64, key schedulingKeyLimit) (string, error) {
+	if key.limit > 0 && key.lineageID != "" {
+		occupied, err := v.lineageOccupancy(op, key.lineageID)
+		if err != nil {
+			return "", err
+		}
+		if occupied >= key.limit {
+			return reasonKeyConcurrency, nil
+		}
+	}
+	return v.projectBlocker(op, requests)
+}
+
+func (v *schedulingProject) lineageOccupancy(op *operation, id string) (int64, error) {
+	// Claims hold the same database scheduling lock while checking the
+	// lineage and inserting the attempt, including across instances.
+	if count, ok := v.lineageOccupied[id]; ok {
+		return count, nil
+	}
+	var count int64
+	err := op.row(`SELECT count(*) FROM gateway_tasks t JOIN gateway_attempts a ON a.task_id=t.id
+		WHERE t.project_id=$1 AND t.key_lineage_id=$2 AND a.reclaimed_at IS NULL`, v.project.ID, id).Scan(&count)
+	if err == nil {
+		if v.lineageOccupied == nil {
+			v.lineageOccupied = make(map[string]int64)
+		}
+		v.lineageOccupied[id] = count
+	}
+	return count, err
 }
 
 // Both scans prefilter scope, capability and pool before evaluating the node.
