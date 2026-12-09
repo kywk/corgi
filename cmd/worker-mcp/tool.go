@@ -23,7 +23,7 @@ type boundTools struct {
 }
 
 func discoverTools(ctx context.Context, cfg config, a assignment) (*boundTools, fault) {
-	project := cfg.Projects[a.ProjectID]
+	project, _ := cfg.project(a.WorkspaceID, a.ProjectID)
 	tools := &boundTools{specs: []toolSpec{}, ids: make(map[string]bool)}
 	bindings := make(map[string]runtime.MCPToolBinding)
 	known := make(map[string]toolSpec)
@@ -125,7 +125,7 @@ func (b *bridge) callTool(ctx context.Context, attemptID, callID, toolID string,
 		}
 		return nil, fault(r.Stage)
 	}
-	project := b.cfg.Projects[b.state.Lease.ProjectID]
+	project, _ := b.cfg.project(b.state.Lease.WorkspaceID, b.state.Lease.ProjectID)
 	var mcpName string
 	var headers http.Header
 	if b.tools.mcp != nil {

@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/whippet/corgi/internal/agentresources"
@@ -53,11 +54,17 @@ type bridge struct {
 	softStop   string        // a daemon-side stop (runtime limit) the host must observe as cancelling
 	lostSignal chan struct{} // closed once another process holds the node
 	hint       chan struct{} // the Gateway reported claimable work
-	noSessions bool
 
-	tuning sessionTuning
-	wake   chan struct{} // the journal changed
-	reset  chan struct{} // an HTTP heartbeat failed
+	tuning       sessionTuning
+	wake         chan struct{} // the journal changed
+	reset        chan struct{} // a Gateway call failed: redial
+	readyFlag    atomic.Bool
+	finishedFlag atomic.Bool
+
+	// Standalone stdio mode owns its session; serve/Manager mode shares node.
+	link          *sessionLink
+	sessionCancel context.CancelFunc
+	sessionDone   chan struct{}
 
 	// Manager and serve mode: the seat this bridge works for, and the node
 	// session shared by every seat. Without node the bridge owns its session.
@@ -95,23 +102,51 @@ func (b *bridge) heldLease() (runtime.Lease, bool) {
 	return held.lease, true
 }
 
-// sendHeartbeat is one HTTP heartbeat: the seat's own lease, or every lease of the node.
+// sendHeartbeat sends one synchronous heartbeat over the existing session and waits for its confirmation.
 func (b *bridge) sendHeartbeat(ctx context.Context, offer *agentresources.Capabilities) (nodeBeat, fault) {
 	if b.node != nil {
-		return b.node.heartbeat(ctx, offer)
+		return b.node.syncHeartbeat(ctx, offer)
+	}
+	if b.link == nil {
+		return nodeBeat{}, invalidState
 	}
 	var leases []runtime.Lease
 	if b.active() {
 		leases = []runtime.Lease{b.state.Lease.Lease}
 	}
-	return b.gateway.heartbeat(ctx, leases, !b.ready, offer)
+	state, code := b.link.sync(ctx, sessionBeat{
+		Draining:                  !b.ready,
+		Leases:                    leases,
+		AgentResourceCapabilities: offer,
+	})
+	if code != "" {
+		if code == staleLease && b.state.Lease == nil {
+			code = invalidState
+		}
+		return nodeBeat{}, code
+	}
+	if state.WorkAvailable {
+		poke(b.hint)
+	}
+	return state.nodeBeat, ""
 }
 
 func newBridge(parent context.Context, cfg config, store *journalStore, state journal) *bridge {
 	ctx, cancel := context.WithCancel(parent)
-	return &bridge{ctx: ctx, cancel: cancel, cfg: cfg, gateway: newGatewayClient(cfg), store: store,
+	b := &bridge{ctx: ctx, cancel: cancel, cfg: cfg, gateway: newGatewayClient(cfg), store: store,
 		state: state, activeCalls: make(map[string]bool), wake: make(chan struct{}, 1), reset: make(chan struct{}, 1),
 		lostSignal: make(chan struct{}), hint: make(chan struct{}, 1)}
+	b.refreshFlags()
+	return b
+}
+
+func (b *bridge) setReady(v bool) {
+	b.ready = v
+	b.readyFlag.Store(v)
+}
+
+func (b *bridge) refreshFlags() {
+	b.finishedFlag.Store(b.finished())
 }
 
 // rearm clears everything that belongs to one attempt so the node can claim
@@ -133,6 +168,7 @@ func (b *bridge) rearm() {
 	b.activeCalls = make(map[string]bool)
 	b.resourceReceipt, b.resourceFailure, b.resourceReportAttempts = nil, "", 0
 	b.softStop = ""
+	b.refreshFlags()
 }
 
 func (b *bridge) close() {
@@ -151,69 +187,90 @@ func (b *bridge) save() fault {
 		return reclaimPending
 	}
 	if b.store.write(b.state) {
+		b.refreshFlags()
 		poke(b.wake)
 		return ""
 	}
 	b.stateFailed = true
+	b.refreshFlags()
 	if b.guard != nil {
 		b.guard.stop()
 	}
 	return reclaimPending
 }
 
+func (b *bridge) startSession() {
+	sctx, cancel := context.WithCancel(b.ctx)
+	done := make(chan struct{})
+	link := newSessionLink(b.gateway, b.tuning, b.interval, b.sessionBeat, b.reset)
+	b.link, b.sessionCancel, b.sessionDone = link, cancel, done
+	b.heartbeats.Add(1)
+	go b.keepAlive(sctx, link, b.interval, done)
+}
+
 func (b *bridge) checkIn(ctx context.Context, offer *agentresources.Capabilities) (any, fault) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.stateFailed || b.storing {
+		b.mu.Unlock()
 		return nil, reclaimPending
 	}
 	if b.superseded || b.checkInStarted && !sameResourceOffer(b.resourceOffer, offer) {
+		b.mu.Unlock()
 		return nil, invalidState
 	}
 	if b.ready {
-		return b.readiness(), ""
+		out := b.readiness()
+		b.mu.Unlock()
+		return out, ""
 	}
 	b.checkInStarted, b.resourceOffer = true, offer
+	var regOffer *agentresources.Capabilities
 	if lease := b.state.Lease; lease != nil && lease.PolicySnapshotDigest != "" && b.state.Finish != nil && !b.done() {
-		// Register clears readiness. Reconcile a stopped v2 attempt first
-		// against the prior declaration and the current Gateway lease.
-		beat, code := b.gateway.heartbeat(ctx, nil, true, nil)
-		if code == "" {
-			remote, code := b.checkBeat(beat)
-			if code != "" {
-				return nil, code
-			}
-			if code = b.recover(ctx, remote); code != "" {
-				return nil, code
-			}
-		} else if code != invalidState {
-			return nil, code
-		}
+		// Register clears readiness; preserve v2 capabilities so a stopped v2 attempt can finish reconciling.
+		regOffer = v2RegisterOffer(ctx, b.cfg, offer)
 	}
-	beat, code := b.gateway.register(ctx, b.cfg.Kind, b.cfg.Capabilities, nil)
+	beat, code := b.gateway.register(ctx, b.cfg.Kind, b.cfg.Capabilities, nil, regOffer)
+	if code == invalidRequest && regOffer != nil {
+		beat, code = b.gateway.register(ctx, b.cfg.Kind, b.cfg.Capabilities, nil, nil)
+	}
 	if code == invalidRequest {
+		b.mu.Unlock()
 		return nil, invalidState // A Gateway without the external registration contract.
 	}
 	if code != "" {
+		b.mu.Unlock()
 		return nil, code
 	}
 	remote, code := b.checkBeat(beat)
 	if code != "" {
+		b.mu.Unlock()
 		return nil, code
 	}
 	if code := b.recover(ctx, remote); code != "" {
+		b.mu.Unlock()
 		return nil, code
 	}
-	b.ready = true
+	b.setReady(true)
+	b.startSession()
 	negotiated, code := b.negotiateResources(ctx, offer)
 	if code != "" {
-		b.ready = false
+		b.setReady(false)
+		cancel, done := b.sessionCancel, b.sessionDone
+		b.link, b.sessionCancel, b.sessionDone = nil, nil, nil
+		if b.superseded {
+			code = invalidState
+		}
+		b.mu.Unlock()
+		if cancel != nil {
+			cancel()
+			<-done
+		}
 		return nil, code
 	}
 	b.resourceCapabilities = negotiated
-	b.heartbeats.Add(1)
-	go b.keepAlive(b.interval)
-	return b.readiness(), ""
+	out := b.readiness()
+	b.mu.Unlock()
+	return out, ""
 }
 
 func (b *bridge) readiness() any {
@@ -236,34 +293,35 @@ func (b *bridge) done() bool {
 }
 
 // keepAlive holds the node session, which carries the heartbeats and pushes
-// cancellations. Whenever the session stays quiet, and on Gateways without
-// sessions, timed HTTP heartbeats keep the lease as before.
-func (b *bridge) keepAlive(interval time.Duration) {
+// cancellations. Whenever the session stays quiet, a synchronous session heartbeat checks it.
+func (b *bridge) keepAlive(ctx context.Context, link *sessionLink, interval time.Duration, done chan struct{}) {
+	defer close(done)
 	defer b.heartbeats.Done()
-	ctx, cancel := context.WithCancel(b.ctx)
+	linkCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	link := newSessionLink(b.gateway, b.tuning, interval, b.sessionBeat, b.reset)
 	ended := make(chan sessionEnd, 1)
-	go func() { ended <- link.run(ctx) }()
+	go func() { ended <- link.run(linkCtx) }()
 	stop := func() {
 		cancel()
 		<-ended
+	}
+	var leaseTTL int64
+	resetSilence := func(timer *time.Timer) {
+		d := interval
+		if leaseTTL > 0 && b.resourceFailure == "" {
+			d = max(2*interval, time.Duration(min(leaseTTL, 3600))*time.Second/2)
+		}
+		timer.Reset(d)
 	}
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
 	for {
 		select {
-		case <-b.ctx.Done():
+		case <-ctx.Done():
 			stop()
 			return
 		case how := <-ended:
 			switch how {
-			case sessionUnsupported:
-				fmt.Fprintln(os.Stderr, "sessions_unsupported: using timed heartbeats")
-				b.mu.Lock()
-				b.noSessions = true
-				b.mu.Unlock()
-				b.heartbeatLoop(interval)
 			case sessionSuperseded:
 				b.supersede()
 			case sessionRejected:
@@ -279,12 +337,12 @@ func (b *bridge) keepAlive(interval time.Duration) {
 			}
 			b.applyState(state.nodeBeat)
 			interval = b.interval
+			leaseTTL = state.LeaseTTL
+			timer.Reset(max(2*interval, time.Duration(min(leaseTTL, 3600))*time.Second/2))
 			b.mu.Unlock()
 			if state.WorkAvailable {
 				poke(b.hint)
 			}
-			// The session is alive: step in only if it stays silent for half a lease.
-			timer.Reset(max(2*interval, time.Duration(min(state.LeaseTTL, 3600))*time.Second/2))
 		case <-b.wake:
 			b.mu.Lock()
 			finished := b.finished()
@@ -303,30 +361,9 @@ func (b *bridge) keepAlive(interval time.Duration) {
 			}
 			b.tick()
 			interval = b.interval
+			resetSilence(timer)
 			b.mu.Unlock()
-			timer.Reset(interval)
 		}
-	}
-}
-
-func (b *bridge) heartbeatLoop(interval time.Duration) {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	for {
-		select {
-		case <-b.ctx.Done():
-			return
-		case <-timer.C:
-		}
-		b.mu.Lock()
-		if b.finished() {
-			b.mu.Unlock()
-			return
-		}
-		b.tick()
-		interval = b.interval
-		b.mu.Unlock()
-		timer.Reset(interval)
 	}
 }
 
@@ -337,7 +374,7 @@ func (b *bridge) finished() bool {
 	return b.done() || b.stateFailed || b.ctx.Err() != nil
 }
 
-// tick is one HTTP heartbeat.
+// tick is one synchronous session heartbeat.
 func (b *bridge) tick() {
 	if code := b.pulse(b.ctx); code == "" && b.resourceFailure != "" {
 		_ = b.rejectResources(b.ctx)
@@ -345,21 +382,19 @@ func (b *bridge) tick() {
 }
 
 func (b *bridge) sessionBeat() (sessionBeat, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.finished() {
+	if b.finishedFlag.Load() || b.ctx.Err() != nil {
 		return sessionBeat{}, false
 	}
 	var leases []runtime.Lease
-	if b.active() {
-		leases = []runtime.Lease{b.state.Lease.Lease}
+	if lease, ok := b.heldLease(); ok {
+		leases = []runtime.Lease{lease}
 	}
-	return sessionBeat{Draining: !b.ready, Leases: leases}, true
+	return sessionBeat{Draining: !b.readyFlag.Load(), Leases: leases}, true
 }
 
 // applyState acts on a pushed snapshot. A snapshot can be older than the local
 // journal, so only a renewal or a cancellation of the held lease is taken as is.
-// Any other difference is confirmed by an HTTP heartbeat first. The resource
+// Any other difference is confirmed by a session heartbeat first. The resource
 // protocol headers come only from HTTP replies and are left untouched here.
 func (b *bridge) applyState(beat nodeBeat) {
 	if b.expire() != "" || b.state.Lease == nil {
@@ -416,8 +451,10 @@ func (b *bridge) checkBeat(beat nodeBeat) (*assignment, fault) {
 		return nil, gatewayUnavailable
 	}
 	b.interval = time.Duration(beat.Interval) * time.Second
-	b.resourceProtocol = beat.resourceProtocol
-	b.policyProtocol = beat.policyProtocol
+	if !beat.fromSession {
+		b.resourceProtocol = beat.resourceProtocol
+		b.policyProtocol = beat.policyProtocol
+	}
 	b.gatewayResourceCapabilities = beat.Agent.AgentResourceCapabilities
 	a := b.ownRemote(beat.Assignments)
 	if a == nil {
@@ -607,7 +644,7 @@ func (b *bridge) inactiveFault() fault {
 }
 
 func (b *bridge) validWork(a assignment) bool {
-	_, projectAllowed := b.cfg.Projects[a.ProjectID]
+	_, projectAllowed := b.cfg.project(a.WorkspaceID, a.ProjectID)
 	return validReceiptLease(a) && a.ModelRoute == "external" && !a.CancelRequested && a.ModelID == "" &&
 		a.ModelRequests == 0 && projectAllowed && identifier.MatchString(a.WorkspaceID) && identifier.MatchString(a.UserID) &&
 		slices.Contains(b.cfg.Capabilities, a.Capability) && a.Input != nil

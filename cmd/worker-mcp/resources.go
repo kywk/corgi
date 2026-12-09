@@ -114,7 +114,19 @@ func (b *bridge) protocolResourceOffer(offer *agentresources.Capabilities) *agen
 }
 
 func (b *bridge) resourceCapabilityOffer(ctx context.Context, requested *agentresources.Capabilities) *agentresources.Capabilities {
-	requested = b.protocolResourceOffer(requested)
+	return buildResourceOffer(ctx, b.cfg.PackageInstallations, b.protocolResourceOffer(requested))
+}
+
+func v2RegisterOffer(ctx context.Context, cfg config, requested *agentresources.Capabilities) *agentresources.Capabilities {
+	if requested == nil || !slices.Contains(requested.ManifestVersions, agentresources.PolicyVersion) {
+		return nil
+	}
+	v2 := *requested
+	v2.ManifestVersions = []int{agentresources.PolicyVersion}
+	return buildResourceOffer(ctx, cfg.PackageInstallations, &v2)
+}
+
+func buildResourceOffer(ctx context.Context, packages []packageInstallation, requested *agentresources.Capabilities) *agentresources.Capabilities {
 	if requested == nil {
 		return nil
 	}
@@ -129,7 +141,7 @@ func (b *bridge) resourceCapabilityOffer(ctx context.Context, requested *agentre
 		}
 	}
 	readyHosts := make(map[string]bool, len(requested.PackageHosts))
-	for _, p := range b.cfg.PackageInstallations {
+	for _, p := range packages {
 		if !slices.Contains(requested.PackageHosts, p.HostType) {
 			continue
 		}

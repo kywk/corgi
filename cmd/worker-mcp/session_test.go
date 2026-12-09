@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -23,12 +26,14 @@ type sessionGateway struct {
 	upgradeStatus int  // refuse the WebSocket upgrade with this status
 	expireNext    bool // answer the next long poll with session_expired
 	empty         bool // push snapshots that omit the assignment
+	dropAck       bool // swallow heartbeat acks on WebSocket to test sync timeout
+	hangPoll      bool // hold the next long poll until context cancellation
 	closeCode     int  // close the stream with this application code
 	opens, closes int
 	frames, polls int
-	leased        int  // heartbeats that carried the lease
-	rolledBack    bool // answer every session request with 404, as an older Gateway
-	legacyBeats   int  // timed /heartbeat requests forwarded to the fixture
+	leased        int     // heartbeats that carried the lease
+	seqs          []int64 // seq numbers observed on WebSocket heartbeats
+	pollWaits     []int64 // wait_seconds observed on long polls
 }
 
 func newSessionGateway(t *testing.T, f *fixture) (*sessionGateway, config) {
@@ -65,23 +70,33 @@ func (g *sessionGateway) wait(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-func (g *sessionGateway) state(beat sessionBeat) map[string]any {
+func (g *sessionGateway) state(beat sessionBeat, ack *int64, transport, wake string) map[string]any {
 	g.f.mu.Lock()
 	defer g.f.mu.Unlock()
+	if wake == "heartbeat" {
+		g.f.draining = beat.Draining
+	}
 	if len(beat.Leases) > 0 && g.f.assigned && g.f.cancelReason == "" {
 		g.f.expiry = time.Now().UTC().Add(g.f.leaseTTL())
 	}
 	state := g.f.beat()
-	state["type"] = "state"
+	if transport == "websocket" {
+		state["type"] = "state"
+		if ack == nil {
+			state["ack"] = nil
+		} else {
+			state["ack"] = *ack
+		}
+	}
+	state["session"] = map[string]any{
+		"session_id": "sess-1", "epoch": 1, "transport": transport, "wake_reason": wake,
+	}
 	return state
 }
 
 func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const root = "/corgi/v1/nodes/node-test/sessions"
 	if !strings.HasPrefix(r.URL.Path, root) {
-		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
-			g.change(func() { g.legacyBeats++ })
-		}
 		forward := r.Clone(r.Context())
 		forward.URL.Scheme, forward.URL.Host = "https", "gateway.test"
 		resp, err := g.f.RoundTrip(forward)
@@ -98,22 +113,12 @@ func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer GATEWAY_NODE_TOKEN" {
 		g.f.t.Error("session request without the node credential")
 	}
-	g.mu.Lock()
-	gone := g.rolledBack
-	g.mu.Unlock()
-	if gone {
-		if r.URL.Path == root {
-			g.change(func() { g.opens++ })
-		}
-		writeJSON(w, 404, map[string]any{"error": map[string]string{"code": "not_found"}})
-		return
-	}
 	switch {
 	case r.URL.Path == root:
 		g.change(func() { g.opens++ })
 		writeJSON(w, 200, map[string]any{
 			"session_id": "sess-1", "epoch": 1, "heartbeat_interval_seconds": 1, "lease_ttl_seconds": 10,
-			"poll_wait_max_seconds": 1,
+			"poll_wait_max_seconds": 25,
 			"transports": map[string]string{
 				"websocket": "/v1/nodes/node-test/sessions/sess-1/stream",
 				"long_poll": "/v1/nodes/node-test/sessions/sess-1/poll",
@@ -123,25 +128,44 @@ func (g *sessionGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.change(func() { g.closes++ })
 		w.WriteHeader(204)
 	case strings.HasSuffix(r.URL.Path, "/poll"):
-		var beat sessionBeat
-		g.f.decode(r, &beat)
+		var body struct {
+			sessionBeat
+			WaitSeconds int64 `json:"wait_seconds"`
+		}
+		g.f.decode(r, &body)
 		g.mu.Lock()
 		g.polls++
-		if len(beat.Leases) == 1 {
+		g.pollWaits = append(g.pollWaits, body.WaitSeconds)
+		if len(body.Leases) == 1 {
 			g.leased++
 		}
 		expired := g.expireNext
 		g.expireNext = false
+		hang := g.hangPoll && body.WaitSeconds > 1
 		g.mu.Unlock()
 		if expired {
 			writeJSON(w, 409, map[string]any{"error": map[string]string{"code": "session_expired"}})
 			return
 		}
-		time.Sleep(50 * time.Millisecond)
-		writeJSON(w, 200, g.state(beat))
+		if hang {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(5 * time.Second):
+			}
+		} else {
+			time.Sleep(50 * time.Millisecond)
+		}
+		writeJSON(w, 200, g.state(body.sessionBeat, nil, "long_poll", "heartbeat"))
 	default:
 		g.stream(w, r)
 	}
+}
+
+type wireWSBeat struct {
+	Type string `json:"type"`
+	Seq  int64  `json:"seq"`
+	sessionBeat
 }
 
 func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
@@ -157,14 +181,20 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	beats := make(chan sessionBeat)
+	beats := make(chan wireWSBeat)
 	go func() {
 		defer close(beats)
+		var lastSeq int64
 		for {
-			var beat sessionBeat
+			var beat wireWSBeat
 			if wsjson.Read(r.Context(), conn, &beat) != nil {
 				return
 			}
+			if beat.Type != "heartbeat" || beat.Seq <= lastSeq {
+				_ = conn.Close(4400, "invalid_request")
+				return
+			}
+			lastSeq = beat.Seq
 			beats <- beat
 		}
 	}()
@@ -172,14 +202,20 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 	push := time.NewTicker(20 * time.Millisecond)
 	defer push.Stop()
 	for {
+		var ack *int64
+		wake := "work"
 		select {
 		case beat, ok := <-beats:
 			if !ok {
 				return
 			}
-			last = beat
+			last = beat.sessionBeat
+			seq := beat.Seq
+			ack = &seq
+			wake = "heartbeat"
 			g.change(func() {
 				g.frames++
+				g.seqs = append(g.seqs, seq)
 				if len(beat.Leases) == 1 {
 					g.leased++
 				}
@@ -187,7 +223,7 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 		case <-push.C:
 		}
 		g.mu.Lock()
-		code, empty := g.closeCode, g.empty
+		code, empty, dropAck := g.closeCode, g.empty, g.dropAck
 		g.mu.Unlock()
 		if code != 0 {
 			_ = conn.Close(websocket.StatusCode(code), "")
@@ -195,8 +231,11 @@ func (g *sessionGateway) stream(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		state := g.state(last)
-		if empty {
+		if ack != nil && dropAck {
+			continue
+		}
+		state := g.state(last, ack, "websocket", wake)
+		if ack == nil && empty {
 			state["assignments"] = []any{}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
@@ -266,21 +305,119 @@ func TestSessionFallsBackToLongPollAndReopensExpiredSession(t *testing.T) {
 	})
 }
 
-func TestSessionFallsBackToHeartbeatsAfterGatewayRollback(t *testing.T) {
-	f := &fixture{t: t}
+func TestSyncHeartbeatTimeoutTriggersReconnect(t *testing.T) {
+	f := &fixture{t: t, queued: true}
+	g, cfg := newSessionGateway(t, f)
+	c := newTestSession(t, cfg)
+	c.bridge.tuning = sessionTuning{backoffUnit: time.Millisecond, syncTimeout: 120 * time.Millisecond}
+	c.checkInAndClaim()
+	g.wait(t, "initial stream frames", func() bool { return g.frames > 0 })
+
+	// Drop acks for heartbeat frames so status sync times out and triggers reconnect.
+	g.change(func() { g.dropAck = true })
+	beforeFrames := g.frames
+	c.call(statusName, statusArgs).wantCode(t, gatewayUnavailable)
+	g.change(func() { g.dropAck = false })
+	g.wait(t, "reconnect and new heartbeat seq after timeout", func() bool { return g.frames > beforeFrames })
+	c.call(statusName, statusArgs).wantValue(t, "status", "running")
+}
+
+func TestSyncHeartbeatOverLongPollPreemptsIdlePoll(t *testing.T) {
+	f := &fixture{t: t, queued: true}
 	g, cfg := newSessionGateway(t, f)
 	g.upgradeStatus = http.StatusForbidden
+	g.hangPoll = true
 	c := newTestSession(t, cfg)
-	c.bridge.tuning = sessionTuning{backoffUnit: time.Millisecond}
-	c.call(checkInName, `{}`).wantValue(t, "status", "ready")
-	g.wait(t, "a long poll", func() bool { return g.polls > 0 })
-	g.change(func() { g.rolledBack, g.legacyBeats = true, 0 })
-	g.wait(t, "timed heartbeats after the rollback", func() bool { return g.legacyBeats > 0 })
+	c.bridge.tuning = sessionTuning{backoffUnit: time.Millisecond, minPollGap: time.Millisecond, syncTimeout: 2 * time.Second}
+	c.checkInAndClaim()
+	g.wait(t, "hanging idle poll", func() bool {
+		for _, w := range g.pollWaits {
+			if w > 1 {
+				return true
+			}
+		}
+		return false
+	})
+	c.call(statusName, statusArgs).wantValue(t, "status", "running")
 	g.change(func() {
-		if g.opens != 2 {
-			t.Errorf("opens=%d: the reopen 404 must switch to the legacy protocol at once", g.opens)
+		if g.opens != 1 {
+			t.Fatalf("opens = %d, want 1 (must reuse existing session)", g.opens)
 		}
 	})
+}
+
+func TestConfigRejectsOldProjectsMapAndValidatesPluginExamples(t *testing.T) {
+	f := &fixture{t: t}
+	valid := testConfig(t, f, false)
+	raw, err := json.Marshal(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goodPath := filepath.Join(t.TempDir(), "good.json")
+	if err := os.WriteFile(goodPath, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loadConfig(goodPath, func(k string) string { return k }); !ok {
+		t.Fatal("valid config rejected")
+	}
+
+	// Old map-shaped projects must fail.
+	badMapPath := filepath.Join(t.TempDir(), "old-map.json")
+	var obj map[string]any
+	_ = json.Unmarshal(raw, &obj)
+	obj["projects"] = map[string]any{"project-test": map[string]any{"result_url": "https://domain.test/result"}}
+	badMapBytes, _ := json.Marshal(obj)
+	_ = os.WriteFile(badMapPath, badMapBytes, 0600)
+	if _, ok := loadConfig(badMapPath, func(k string) string { return k }); ok {
+		t.Fatal("legacy map-shaped projects accepted")
+	}
+
+	// Missing workspace_id must fail.
+	missingWSPath := filepath.Join(t.TempDir(), "missing-ws.json")
+	obj["projects"] = []map[string]any{{"project_id": "project-test", "result_url": "https://domain.test/result"}}
+	missingWSBytes, _ := json.Marshal(obj)
+	_ = os.WriteFile(missingWSPath, missingWSBytes, 0600)
+	if _, ok := loadConfig(missingWSPath, func(k string) string { return k }); ok {
+		t.Fatal("projects entry missing workspace_id accepted")
+	}
+
+	// All plugin node/manager example configs must load cleanly.
+	examples := []string{
+		"../../plugins/worker/skills/corgi-worker/assets/node.example.json",
+		"../../plugins/worker/skills/corgi-worker/assets/node.serve.example.json",
+		"../../plugins/manager/skills/corgi-manager-mode/manager-mode.serve.example.json",
+	}
+	for _, example := range examples {
+		if _, ok := loadConfig(example, func(k string) string { return k }); !ok {
+			t.Fatalf("plugin example %s rejected by loadConfig", example)
+		}
+	}
+}
+
+func TestSyncHeartbeatMatchesSeqAndRejectsCrossWorkspace(t *testing.T) {
+	f := &fixture{t: t, queued: true}
+	g, cfg := newSessionGateway(t, f)
+	c := newTestSession(t, cfg)
+	c.checkInAndClaim()
+	c.call(statusName, statusArgs).wantValue(t, "status", "running")
+	g.change(func() {
+		if g.opens != 1 || len(g.seqs) < 2 {
+			t.Fatalf("expected sync heartbeats over single session: opens=%d seqs=%v", g.opens, g.seqs)
+		}
+		for i, s := range g.seqs {
+			if s <= 0 || (i > 0 && s <= g.seqs[i-1]) {
+				t.Fatalf("seqs not strictly increasing positive integers: %v", g.seqs)
+			}
+		}
+	})
+	a := f.work()
+	if !c.bridge.validWork(a) {
+		t.Fatal("matching workspace/project assignment rejected")
+	}
+	a.WorkspaceID = "other-workspace"
+	if c.bridge.validWork(a) {
+		t.Fatal("cross-workspace assignment with same project_id accepted")
+	}
 }
 
 func TestSupersededSessionStopsClaimingWithoutReopening(t *testing.T) {

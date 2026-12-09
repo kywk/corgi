@@ -105,10 +105,10 @@ func (g *liveGateway) managerNode(id string, capacity int, pools []map[string]an
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "manager",
 		"mode": "self_managed", "model_route": "external", "capacity": capacity, "pool_id": "local",
-		"project_ids": []string{"alpha"}, "workspace_ids": []string{"qa"}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa"}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "manager", "model_route": "external",
 		"capacity": capacity, "capabilities": []string{"notes.summarize"}, "worker_pools": pools,
-		"projects": map[string]any{"alpha": map[string]any{"result_url": g.results}}}
+		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa", "result_url": g.results}}}
 }
 
 func (g *liveGateway) agent(id string, models []string) {
@@ -117,7 +117,7 @@ func (g *liveGateway) agent(id string, models []string) {
 		"capability": "notes.summarize", "model_id": "", "model_route": "external", "model_requests": 0, "tools": []string{},
 		"harness": "", "skills": []string{}, "external_models": models,
 		"pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""}})
-	g.api(200, "PUT", "/v1/admin/projects/alpha/workspaces/qa/agents/"+id, g.admin, map[string]any{"allow_project_customization": false})
+	g.api(200, "PUT", "/v1/admin/projects/qa/workspaces/qa/agents/"+id, g.admin, map[string]any{"allow_project_customization": false})
 }
 
 func (g *liveGateway) submitTo(agent, key string) string {

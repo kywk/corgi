@@ -81,6 +81,7 @@ type nodeBeat struct {
 	Interval         int64        `json:"heartbeat_interval_seconds"`
 	resourceProtocol bool
 	policyProtocol   bool
+	fromSession      bool
 }
 
 type gatewayClient struct {
@@ -94,22 +95,15 @@ func newGatewayClient(cfg config) gatewayClient {
 	return gatewayClient{cfg.gatewayHTTP, cfg.GatewayURL + "/v1", "/nodes/" + url.PathEscape(cfg.NodeID), cfg.nodeToken}
 }
 
-func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []wirePool) (nodeBeat, fault) {
+func (g gatewayClient) register(ctx context.Context, kind string, capabilities []string, pools []wirePool, resources *agentresources.Capabilities) (nodeBeat, fault) {
 	return g.beat(ctx, "/register", struct {
-		Kind         string     `json:"kind"`
-		ModelRoute   string     `json:"model_route"`
-		Capabilities []string   `json:"capabilities"`
-		Draining     bool       `json:"draining"`
-		WorkerPools  []wirePool `json:"worker_pools,omitempty"`
-	}{kind, "external", capabilities, true, pools})
-}
-
-func (g gatewayClient) heartbeat(ctx context.Context, leases []runtime.Lease, draining bool, capabilities *agentresources.Capabilities) (nodeBeat, fault) {
-	return g.beat(ctx, "/heartbeat", struct {
+		Kind                      string                       `json:"kind"`
+		ModelRoute                string                       `json:"model_route"`
+		Capabilities              []string                     `json:"capabilities"`
 		Draining                  bool                         `json:"draining"`
-		Leases                    []runtime.Lease              `json:"leases,omitempty"`
+		WorkerPools               []wirePool                   `json:"worker_pools,omitempty"`
 		AgentResourceCapabilities *agentresources.Capabilities `json:"agent_resource_capabilities,omitempty"`
-	}{draining, leases, capabilities})
+	}{kind, "external", capabilities, true, pools, resources})
 }
 
 func (g gatewayClient) beat(ctx context.Context, path string, payload any) (nodeBeat, fault) {
@@ -302,7 +296,7 @@ func (g gatewayClient) post(ctx context.Context, path string, payload, result an
 func (g gatewayClient) request(ctx context.Context, path string, payload, result any) (int, http.Header, fault) {
 	limit := maxHTTPBody
 	switch path {
-	case "/register", "/heartbeat", "/claim":
+	case "/register", "/claim":
 		// Keep the legacy assignment budget plus room for the JSON-encoded
 		// manifest, including escapes and ordered tool identifiers.
 		limit += 3 << 20

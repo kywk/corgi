@@ -28,7 +28,8 @@ type nodeLink struct {
 
 	ready atomic.Bool
 	wake  chan struct{} // a seat's journal changed
-	reset chan struct{} // an HTTP heartbeat failed
+	reset chan struct{} // a Gateway call failed: redial
+	link  *sessionLink
 	wg    sync.WaitGroup
 }
 
@@ -73,9 +74,25 @@ func (n *nodeLink) heldLeases() []runtime.Lease {
 	return leases
 }
 
-// heartbeat is one HTTP heartbeat carrying every seat's lease.
-func (n *nodeLink) heartbeat(ctx context.Context, offer *agentresources.Capabilities) (nodeBeat, fault) {
-	return n.gateway.heartbeat(ctx, n.heldLeases(), !n.ready.Load(), offer)
+// syncHeartbeat sends one synchronous heartbeat over the shared node session.
+func (n *nodeLink) syncHeartbeat(ctx context.Context, offer *agentresources.Capabilities) (nodeBeat, fault) {
+	if n.link == nil {
+		return nodeBeat{}, invalidState
+	}
+	state, code := n.link.sync(ctx, sessionBeat{
+		Draining:                  !n.ready.Load(),
+		Leases:                    n.heldLeases(),
+		AgentResourceCapabilities: offer,
+	})
+	if code != "" {
+		return nodeBeat{}, code
+	}
+	if state.WorkAvailable {
+		for _, b := range n.members {
+			poke(b.hint)
+		}
+	}
+	return state.nodeBeat, ""
 }
 
 func (n *nodeLink) sessionBeat() (sessionBeat, bool) {
@@ -95,7 +112,7 @@ func (n *nodeLink) start(ctx context.Context) fault {
 	var beat nodeBeat
 	for {
 		var code fault
-		beat, code = n.gateway.register(ctx, n.cfg.Kind, n.cfg.Capabilities, n.pools)
+		beat, code = n.gateway.register(ctx, n.cfg.Kind, n.cfg.Capabilities, n.pools, nil)
 		if code == "" {
 			break
 		}
@@ -126,6 +143,13 @@ func (n *nodeLink) start(ctx context.Context) fault {
 		}
 	}
 	first := n.members[0]
+	first.mu.Lock()
+	interval := first.interval
+	first.mu.Unlock()
+	n.link = newSessionLink(n.gateway, n.tuning, interval, n.sessionBeat, n.reset)
+	n.wg.Add(1)
+	go n.keepAlive(interval)
+
 	var negotiated *agentresources.Capabilities
 	for {
 		first.mu.Lock()
@@ -138,6 +162,9 @@ func (n *nodeLink) start(ctx context.Context) fault {
 		first.mu.Unlock()
 		if code == "" {
 			break
+		}
+		if n.link.endedWithSuperseded() {
+			return "session_superseded"
 		}
 		if n.fatal(code) {
 			return code
@@ -153,11 +180,10 @@ func (n *nodeLink) start(ctx context.Context) fault {
 	for _, b := range n.members {
 		b.mu.Lock()
 		b.interval, b.resourceProtocol, b.policyProtocol, b.gatewayResourceCapabilities = interval, resourceProtocol, policyProtocol, gatewayCaps
-		b.resourceOffer, b.resourceCapabilities, b.checkInStarted, b.ready = n.offer, negotiated, true, true
+		b.resourceOffer, b.resourceCapabilities, b.checkInStarted = n.offer, negotiated, true
+		b.setReady(true)
 		b.mu.Unlock()
 	}
-	n.wg.Add(1)
-	go n.keepAlive(interval)
 	return ""
 }
 
@@ -179,12 +205,19 @@ func (n *nodeLink) keepAlive(interval time.Duration) {
 	defer n.wg.Done()
 	ctx, cancel := context.WithCancel(n.ctx)
 	defer cancel()
-	link := newSessionLink(n.gateway, n.tuning, interval, n.sessionBeat, n.reset)
 	ended := make(chan sessionEnd, 1)
-	go func() { ended <- link.run(ctx) }()
+	go func() { ended <- n.link.run(ctx) }()
 	stop := func() {
 		cancel()
 		<-ended
+	}
+	var leaseTTL int64
+	resetSilence := func(timer *time.Timer, ok bool) {
+		d := interval
+		if ok && leaseTTL > 0 {
+			d = max(2*interval, time.Duration(min(leaseTTL, 3600))*time.Second/2)
+		}
+		timer.Reset(d)
 	}
 	timer := time.NewTimer(interval)
 	defer timer.Stop()
@@ -195,14 +228,6 @@ func (n *nodeLink) keepAlive(interval time.Duration) {
 			return
 		case how := <-ended:
 			switch how {
-			case sessionUnsupported:
-				logf("sessions_unsupported: using timed heartbeats")
-				for _, b := range n.members {
-					b.mu.Lock()
-					b.noSessions = true
-					b.mu.Unlock()
-				}
-				n.heartbeatLoop(interval)
 			case sessionSuperseded:
 				for _, b := range n.members {
 					b.supersede()
@@ -211,7 +236,7 @@ func (n *nodeLink) keepAlive(interval time.Duration) {
 				logf("%s", unauthenticated)
 			}
 			return
-		case state := <-link.states:
+		case state := <-n.link.states:
 			for _, b := range n.members {
 				b.mu.Lock()
 				b.applyState(state.nodeBeat)
@@ -220,50 +245,40 @@ func (n *nodeLink) keepAlive(interval time.Duration) {
 			if validHeartbeatInterval(state.Interval) {
 				interval = time.Duration(state.Interval) * time.Second
 			}
+			leaseTTL = state.LeaseTTL
 			if state.WorkAvailable {
 				for _, b := range n.members {
 					poke(b.hint)
 				}
 			}
 			// The session is alive: step in only if it stays silent for half a lease.
-			timer.Reset(max(2*interval, time.Duration(min(state.LeaseTTL, 3600))*time.Second/2))
+			timer.Reset(max(2*interval, time.Duration(min(leaseTTL, 3600))*time.Second/2))
 		case <-n.wake:
-			link.signal()
+			n.link.signal()
 		case <-timer.C:
-			n.pulse()
-			timer.Reset(interval)
+			ok := n.pulse()
+			resetSilence(timer, ok)
 		}
 	}
 }
 
-func (n *nodeLink) heartbeatLoop(interval time.Duration) {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	for {
-		select {
-		case <-n.ctx.Done():
-			return
-		case <-timer.C:
-		}
-		n.pulse()
-		timer.Reset(interval)
-	}
-}
-
-// pulse is one HTTP heartbeat whose reply every seat acts on.
-func (n *nodeLink) pulse() {
-	beat, code := n.heartbeat(n.ctx, nil)
+// pulse is one synchronous session heartbeat whose reply every seat acts on.
+func (n *nodeLink) pulse() bool {
+	beat, code := n.syncHeartbeat(n.ctx, nil)
 	if code == gatewayUnavailable {
 		poke(n.reset)
 	}
 	if code != "" {
-		return
+		return false
 	}
+	hasFailure := false
 	for _, b := range n.members {
 		b.mu.Lock()
 		if b.expire() == "" && b.applyBeat(beat) == "" && b.resourceFailure != "" {
+			hasFailure = true
 			_ = b.rejectResources(b.ctx)
 		}
 		b.mu.Unlock()
 	}
+	return !hasFailure
 }

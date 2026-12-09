@@ -45,6 +45,12 @@ func newLiveGateway(t *testing.T) *liveGateway {
 	app, err := gateway.OpenWithAdmin(context.Background(), gateway.Config{
 		DatabaseURL: dsn, BootstrapToken: g.admin, EncryptionKey: bytes.Repeat([]byte{7}, 32),
 		HeartbeatInterval: time.Second, LeaseTTL: 3 * time.Second,
+		Identity: func(r *http.Request) (gateway.Identity, error) {
+			if r.Header.Get("X-Test-Host-Session") == "verified-project-session" {
+				return gateway.Identity{WorkspaceID: "qa", ProjectID: "qa", UserID: "alice"}, nil
+			}
+			return gateway.Identity{}, nil
+		},
 	}, gateway.AdminConfig{})
 	if err != nil {
 		t.Fatal(err)
@@ -81,14 +87,14 @@ func newLiveGateway(t *testing.T) *liveGateway {
 
 	policy := map[string]any{"workspace_ids": []string{"qa"}, "capabilities": []string{"notes.summarize"},
 		"resource_pools": []string{"local"}, "model_ids": []string{"m"}, "max_concurrency": 10, "model_request_budget": 20}
-	g.api(201, "POST", "/v1/admin/projects", g.admin, map[string]any{"id": "alpha", "name": "alpha", "limits": policy, "policy": policy})
-	g.api(200, "PUT", "/v1/admin/projects/alpha/workspaces/qa", g.admin, map[string]any{"name": "qa", "enabled": true})
+	g.api(201, "POST", "/v1/admin/workspaces", g.admin, map[string]any{"id": "qa", "name": "qa"})
+	g.api(201, "POST", "/v1/admin/workspaces/qa/projects", g.admin, map[string]any{
+		"id": "qa", "name": "qa", "background": "", "limits": policy, "policy": policy,
+	})
 	g.api(201, "POST", "/v1/admin/company-agents", g.admin, map[string]any{"id": "summary", "name": "summary", "enabled": true,
 		"capability": "notes.summarize", "model_id": "", "model_route": "external", "model_requests": 0, "tools": []string{},
 		"harness": "", "skills": []string{}, "pricing": map[string]any{"kind": "free", "amount_minor": 0, "currency": ""}})
-	g.api(200, "PUT", "/v1/admin/projects/alpha/workspaces/qa/agents/summary", g.admin, map[string]any{"allow_project_customization": false})
-	g.key, _ = g.api(201, "POST", "/v1/admin/projects/alpha/keys", g.admin,
-		map[string]any{"name": "live", "workspace_ids": []string{"qa"}})["token"].(string)
+	g.api(200, "PUT", "/v1/admin/projects/qa/workspaces/qa/agents/summary", g.admin, map[string]any{"allow_project_customization": false})
 	return g
 }
 
@@ -96,7 +102,11 @@ func (g *liveGateway) api(want int, method, path, token string, body any) map[st
 	g.t.Helper()
 	data, _ := json.Marshal(body)
 	req, _ := http.NewRequest(method, g.url+path, bytes.NewReader(data))
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	} else {
+		req.Header.Set("X-Test-Host-Session", "verified-project-session")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	if token != g.admin {
 		req.Header.Set("X-Gateway-User-ID", "alice")
@@ -138,10 +148,10 @@ func (g *liveGateway) node(id string) (token string, cfg map[string]any) {
 	g.t.Helper()
 	token, _ = g.api(201, "POST", "/v1/admin/nodes", g.admin, map[string]any{"id": id, "name": id, "kind": "worker",
 		"mode": "self_managed", "model_route": "external", "capacity": 1, "pool_id": "local",
-		"project_ids": []string{"alpha"}, "workspace_ids": []string{"qa"}})["token"].(string)
+		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa"}}})["token"].(string)
 	return token, map[string]any{"gateway_url": g.url, "node_id": id, "kind": "worker", "model_route": "external",
 		"capacity": 1, "capabilities": []string{"notes.summarize"},
-		"projects": map[string]any{"alpha": map[string]any{"result_url": g.results}}}
+		"projects": []map[string]any{{"workspace_id": "qa", "project_id": "qa", "result_url": g.results}}}
 }
 
 type liveWorker struct {
@@ -244,17 +254,17 @@ func eventuallyLive(t *testing.T, what string, ok func() bool) {
 }
 
 // hold keeps the attempt idle for longer than the lease and checks that only
-// the transport under test renewed it.
-func (g *liveGateway) hold(task, renewal string, timed bool) {
+// the session transport under test renewed it without calling /heartbeat.
+func (g *liveGateway) hold(task, renewal string) {
 	g.t.Helper()
 	time.Sleep(time.Second) // let the check-in and claim heartbeats finish
-	before, renewals := g.count("POST heartbeat"), g.count(renewal)
+	renewals := g.count(renewal)
 	time.Sleep(4 * time.Second)
 	if status := g.taskStatus(task); status != "running" {
 		g.t.Fatalf("task is %s after one lease period", status)
 	}
-	if after := g.count("POST heartbeat"); (after != before) != timed {
-		g.t.Fatalf("timed heartbeats during the hold: %d", after-before)
+	if beats := g.count("POST heartbeat"); beats != 0 {
+		g.t.Fatalf("unexpected HTTP /heartbeat calls: %d", beats)
 	}
 	if g.count(renewal) == renewals {
 		g.t.Fatalf("no %s during the hold", renewal)
@@ -279,12 +289,11 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		attempt := w.claim()
 		// A heartbeat frame is not an HTTP request; the stream stays open.
 		time.Sleep(time.Second)
-		heartbeats := g.count("POST heartbeat")
 		time.Sleep(4 * time.Second)
-		if g.taskStatus(task) != "running" || g.count("POST heartbeat") != heartbeats || g.count("GET stream") != 1 ||
+		if g.taskStatus(task) != "running" || g.count("POST heartbeat") != 0 || g.count("GET stream") != 1 ||
 			g.count("POST poll") != 0 {
-			t.Fatalf("session did not hold the lease alone: heartbeats +%d, streams %d, polls %d",
-				g.count("POST heartbeat")-heartbeats, g.count("GET stream"), g.count("POST poll"))
+			t.Fatalf("session did not hold the lease alone: heartbeats %d, streams %d, polls %d",
+				g.count("POST heartbeat"), g.count("GET stream"), g.count("POST poll"))
 		}
 		g.api(200, "POST", "/v1/tasks/"+task+"/cancel", g.key, map[string]any{})
 		started := time.Now()
@@ -304,29 +313,10 @@ func TestLiveGatewayNodeSessions(t *testing.T) {
 		task := g.submit("long-poll")
 		w := g.start(g.node("poll-node"))
 		attempt := w.claim()
-		g.hold(task, "POST poll", false)
+		g.hold(task, "POST poll")
 		succeed(w, task, attempt)
 		g.mu.Lock()
 		delete(g.refuse, "stream")
-		g.mu.Unlock()
-	})
-
-	t.Run("gateway_without_sessions", func(t *testing.T) {
-		g.t = t
-		g.mu.Lock()
-		g.refuse["sessions"] = http.StatusNotFound
-		g.mu.Unlock()
-		task := g.submit("legacy")
-		opens := g.count("POST sessions")
-		w := g.start(g.node("legacy-node"))
-		attempt := w.claim()
-		g.hold(task, "POST heartbeat", true)
-		if g.count("POST sessions") != opens+1 {
-			t.Fatal("retried sessions on a Gateway without them")
-		}
-		succeed(w, task, attempt)
-		g.mu.Lock()
-		delete(g.refuse, "sessions")
 		g.mu.Unlock()
 	})
 

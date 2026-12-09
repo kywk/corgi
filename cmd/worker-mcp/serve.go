@@ -258,13 +258,7 @@ func (s *slot) claimFault(ctx context.Context, b *bridge, code fault) fault {
 
 // idle waits for a Gateway hint or the periodic claim.
 func (s *slot) idle(ctx context.Context, b *bridge) {
-	wait := s.opt.claimEvery
-	b.mu.Lock()
-	if b.noSessions {
-		wait = min(wait, 5*time.Second)
-	}
-	b.mu.Unlock()
-	timer := time.NewTimer(wait)
+	timer := time.NewTimer(s.opt.claimEvery)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
