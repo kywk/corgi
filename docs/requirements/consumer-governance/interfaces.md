@@ -233,7 +233,7 @@ AND (task.key_lineage_id IS NULL OR task.key_lineage_id = actor.key_lineage_id
 
 ## 指標（CG-22）
 
-新增：`gateway_rate_limited_total{project}`、`gateway_keys_suspended{reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。不得使用 `key_id` 或 `lineage_id` 作為標籤。
+新增 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{project,reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。暫停 Key 數按 Project 與暫停原因碼彙總。不得使用 `key_id` 或 `lineage_id` 作為標籤。
 
 ## 相容性
 

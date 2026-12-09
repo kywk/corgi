@@ -645,7 +645,9 @@ G3 起，`GET /v1/admin/costs` 的 `entries` 增加 `key_id`、`key_lineage_id`�
 
 每秒請求數以各 Gateway 實例的權杖桶近似限制，容量為 `ceil(rate_limit_rps / GATEWAY_INSTANCE_COUNT)`，實例數預設 1。超出回 429 `rate_limited`，並帶整數秒的 `Retry-After`。並行嘗試數由共用資料庫按譜系精確計算，達上限時新任務維持排隊並顯示 `key_concurrency_exhausted`。Key 上限高於適用的 Project 上限時回 400 `invalid_request`。內嵌宿主身分不套用 Key 層級限制。
 
-治理指標為 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。指標標籤省略 Key ID 與譜系 ID。
+Project 的 `limits.rate_limit_rps` 是 Key 每秒請求數的設定上限。平台管理者可透過既有 `PUT /v1/admin/projects/{project_id}/policy` 寫入非負整數。新 Project 預設不限，`0` 表示不限。更新時省略此欄位或傳入 `null` 會沿用已儲存的值。Project 上限調低時，已設定的 Key 在認證時採兩者中較低的正值。Key 設為 `0` 時維持不限。
+
+治理指標為 `gateway_rate_limited_total{project}`、`gateway_keys_suspended{project,reason}`、`gateway_event_outbox_pending`、`gateway_event_deliveries_total{result}`。429 次數在各實例累計。暫停 Key 數來自共用資料庫，`reason` 使用暫停原因碼。指標標籤省略 Key ID 與譜系 ID。
 
 ### 公司營運統計
 

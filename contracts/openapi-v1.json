@@ -3689,6 +3689,9 @@
           },
           "413": {
             "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -3742,6 +3745,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -3809,6 +3815,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4099,6 +4108,9 @@
           },
           "413": {
             "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4151,6 +4163,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4191,6 +4206,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4257,6 +4275,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4311,6 +4332,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4367,6 +4391,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -4436,6 +4463,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -5228,6 +5258,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -5280,6 +5313,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -5349,6 +5385,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -5418,6 +5457,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -15333,6 +15375,9 @@
           },
           "500": {
             "$ref": "#/components/responses/AgentResourcePolicyError500"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -20198,6 +20243,9 @@
           },
           "503": {
             "$ref": "#/components/responses/WorkbenchDispatchUnavailable"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -20278,6 +20326,9 @@
           },
           "413": {
             "$ref": "#/components/responses/AgentResourceError413"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -20333,6 +20384,9 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          },
+          "429": {
+            "$ref": "#/components/responses/GovernanceRateLimited"
           }
         }
       }
@@ -29832,7 +29886,8 @@
           "session_superseded",
           "session_expired",
           "manager_revision_conflict",
-          "project_suspended"
+          "project_suspended",
+          "rate_limited"
         ]
       },
       "Error": {
@@ -29893,7 +29948,8 @@
           "agent_resources_not_ready",
           "resource_revoked",
           "resource_policy_host_not_ready",
-          "resource_policy_emergency_disabled"
+          "resource_policy_emergency_disabled",
+          "key_concurrency_exhausted"
         ]
       },
       "AttemptLease": {
@@ -34242,7 +34298,7 @@
             "$ref": "#/components/schemas/PositiveInteger"
           },
           "limits": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/ProjectLimits"
           },
           "policy": {
             "$ref": "#/components/schemas/Policy"
@@ -34331,7 +34387,7 @@
           "limits": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PolicyInput"
+                "$ref": "#/components/schemas/ProjectLimitsInput"
               },
               {
                 "type": "null"
@@ -34396,7 +34452,7 @@
             "description": "只有平台管理者可提供上限物件。省略或為 null 時沿用既有上限。",
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PolicyInput"
+                "$ref": "#/components/schemas/ProjectLimitsInput"
               },
               {
                 "type": "null"
@@ -45389,7 +45445,7 @@
             "$ref": "#/components/schemas/PositiveInteger"
           },
           "limits": {
-            "$ref": "#/components/schemas/Policy"
+            "$ref": "#/components/schemas/ProjectLimits"
           },
           "policy": {
             "$ref": "#/components/schemas/Policy"
@@ -46891,6 +46947,97 @@
             }
           }
         }
+      },
+      "ProjectLimits": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspace_ids",
+          "capabilities",
+          "tools",
+          "resource_pools",
+          "model_ids",
+          "max_concurrency",
+          "model_request_budget"
+        ],
+        "properties": {
+          "workspace_ids": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "resource_pools": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "model_ids": {
+            "$ref": "#/components/schemas/IdentifierList"
+          },
+          "max_concurrency": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "description": "零代表暫停派工。"
+          },
+          "model_request_budget": {
+            "$ref": "#/components/schemas/NonNegativeInteger"
+          },
+          "rate_limit_rps": {
+            "$ref": "#/components/schemas/NonNegativeInteger",
+            "description": "Key 每秒請求數的設定上限。省略或為零時不限。"
+          }
+        }
+      },
+      "ProjectLimitsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "resource_pools": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "model_ids": {
+            "$ref": "#/components/schemas/NullableIdentifierList"
+          },
+          "max_concurrency": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0,
+            "default": 0,
+            "description": "零代表暫停派工。"
+          },
+          "model_request_budget": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0,
+            "default": 0
+          },
+          "rate_limit_rps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0,
+            "description": "Key 每秒請求數的設定上限。零代表不限，更新時省略或為 null 會沿用既有值。"
+          }
+        },
+        "description": "省略或為 null 的清單預設為空陣列，省略或為 null 的配額預設為零。"
       }
     }
   },
@@ -47324,80 +47471,34 @@
           }
         }
       },
-      "/v1/agents": {
-        "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          }
-        }
-      },
       "/v1/tasks": {
         "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "建立任務的冪等範圍為 Project 與 Key 譜系。過渡期內採 Project 範圍。"
         }
       },
       "/v1/tasks/{id}": {
         "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
         }
       },
       "/v1/tasks/{id}/result": {
         "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
         }
       },
       "/v1/tasks/{id}/cancel": {
         "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
         }
       },
       "/v1/tasks/{id}/resume": {
         "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
-        }
-      },
-      "/v1/tool-grants/{id}/consume": {
-        "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          }
         }
       },
       "/v1/resources/leases": {
         "post": {
           "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            },
             "403": {
               "$ref": "#/components/responses/GovernanceProjectSuspended"
             }
@@ -47406,78 +47507,24 @@
       },
       "/v1/resources/leases/{id}": {
         "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
         }
       },
       "/v1/resources/leases/{id}/renew": {
         "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
         }
       },
       "/v1/resources/leases/{id}/release": {
         "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          },
           "description": "讀取或操作既有任務與租約沿用原 Project、原使用者及 Workspace 授權，再核對 Key 譜系或使用過渡設定。"
-        }
-      },
-      "/v1/workbench/targets": {
-        "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          }
-        }
-      },
-      "/v1/workbench/tasks": {
-        "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          }
-        }
-      },
-      "/v1/workbench/tasks/{id}": {
-        "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            }
-          }
         }
       },
       "/v1/workflow-runs": {
         "post": {
           "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            },
             "403": {
               "$ref": "#/components/responses/GovernanceProjectSuspended"
-            }
-          }
-        }
-      },
-      "/v1/workflow-runs/{run_id}": {
-        "get": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
             }
           }
         }
@@ -47485,20 +47532,8 @@
       "/v1/workflow-runs/{run_id}/steps/{step}/dispatch": {
         "post": {
           "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
-            },
             "403": {
               "$ref": "#/components/responses/GovernanceProjectSuspended"
-            }
-          }
-        }
-      },
-      "/v1/workflow-runs/{run_id}/reports": {
-        "post": {
-          "responses": {
-            "429": {
-              "$ref": "#/components/responses/GovernanceRateLimited"
             }
           }
         }
@@ -47510,13 +47545,7 @@
           "credential_suspended",
           "approval_required",
           "self_approval_forbidden",
-          "metadata_required",
-          "rate_limited"
-        ]
-      },
-      "TaskReason": {
-        "enum": [
-          "key_concurrency_exhausted"
+          "metadata_required"
         ]
       },
       "AdminCostEntry": {

@@ -23,6 +23,7 @@ type gatewayMetrics struct {
 	lockLatency     latencyDistribution
 	lockErrors      uint64
 	eventDeliveries map[string]uint64
+	rateLimited     map[string]uint64
 }
 
 type routeMetrics struct {
@@ -43,7 +44,18 @@ func (d *latencyDistribution) observe(seconds float64) {
 }
 
 func newGatewayMetrics() *gatewayMetrics {
-	return &gatewayMetrics{routes: make(map[string]*routeMetrics), eventDeliveries: make(map[string]uint64)}
+	return &gatewayMetrics{
+		routes: make(map[string]*routeMetrics), eventDeliveries: make(map[string]uint64), rateLimited: make(map[string]uint64),
+	}
+}
+
+func (m *gatewayMetrics) observeRateLimit(project string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rateLimited[project]++
 }
 
 func (op *operation) commit() error {
@@ -180,6 +192,7 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(&out, "gateway_event_outbox_pending %d\n", pendingEvents)
 	}
 	g.metrics.writeProcessMetrics(&out)
+	g.writeSuspendedKeyMetrics(ctx, &out)
 	g.sessions.metrics.write(&out)
 	g.writeWorkerPoolMetrics(ctx, &out)
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -187,11 +200,42 @@ func (g *Gateway) serveMetrics(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out.Bytes())
 }
 
+func (g *Gateway) writeSuspendedKeyMetrics(ctx context.Context, out *metricText) {
+	rows, err := g.db.QueryContext(ctx, `SELECT project_id,COALESCE(suspended_reason_code,'unknown'),count(*)
+		FROM gateway_keys WHERE suspended_at IS NOT NULL AND revoked_at IS NULL
+		AND (expires_at IS NULL OR expires_at>statement_timestamp())
+		GROUP BY 1,2 ORDER BY 1,2`)
+	if err != nil {
+		return
+	}
+	type suspendedCount struct {
+		project, reason string
+		count           int64
+	}
+	counts, err := collect(rows, func(row scanner) (suspendedCount, error) {
+		var value suspendedCount
+		err := row.Scan(&value.project, &value.reason, &value.count)
+		return value, err
+	})
+	if err != nil {
+		return
+	}
+	fmt.Fprintln(out, "# HELP gateway_keys_suspended Currently suspended Keys in the shared database.")
+	fmt.Fprintln(out, "# TYPE gateway_keys_suspended gauge")
+	for _, value := range counts {
+		fmt.Fprintf(out, "gateway_keys_suspended{project=%q,reason=%q} %d\n", value.project, value.reason, value.count)
+	}
+}
+
 func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
 	m.mu.Lock()
 	routes := make(map[string]routeMetrics, len(m.routes))
 	for route, values := range m.routes {
 		routes[route] = *values
+	}
+	rateLimited := make(map[string]uint64, len(m.rateLimited))
+	for project, value := range m.rateLimited {
+		rateLimited[project] = value
 	}
 	leases, lock, lockErrors := m.leases, m.lockLatency, m.lockErrors
 	delivered, retry, dead := m.eventDeliveries[eventDelivered], m.eventDeliveries[eventRetry], m.eventDeliveries[eventDead]
@@ -220,6 +264,11 @@ func (m *gatewayMetrics) writeProcessMetrics(out *metricText) {
 	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventDelivered, delivered)
 	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventRetry, retry)
 	fmt.Fprintf(out, "gateway_event_deliveries_total{result=%q} %d\n", eventDead, dead)
+	fmt.Fprintln(out, "# HELP gateway_rate_limited_total Requests rejected by the Key rate limiter in this instance.")
+	fmt.Fprintln(out, "# TYPE gateway_rate_limited_total counter")
+	for project, value := range rateLimited {
+		fmt.Fprintf(out, "gateway_rate_limited_total{project=%q} %d\n", project, value)
+	}
 }
 
 type metricText struct{ bytes.Buffer }

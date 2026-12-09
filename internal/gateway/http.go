@@ -193,6 +193,10 @@ func routeHandler(handle func(*http.Request) (reply, error)) http.HandlerFunc {
 				log.Printf("gateway: %s failed (%T)", r.Pattern, err)
 				fault = errInternal
 			}
+			var limited *keyRateLimitError
+			if errors.As(err, &limited) {
+				w.Header().Set("Retry-After", limited.retryAfter)
+			}
 			var resourceProblem *agentResourceError
 			if errors.As(err, &resourceProblem) {
 				writeReply(w, respond(fault.status, map[string]*agentResourceError{"error": resourceProblem}))

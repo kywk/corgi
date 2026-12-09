@@ -764,6 +764,7 @@ type claimCandidate struct {
 	id, projectID, workspaceID, modelID string
 	modelRequests, queueOrder           int64
 	resources                           resourceSchedulingRequirements
+	keyLimit                            schedulingKeyLimit
 	workbench                           bool
 }
 
@@ -771,7 +772,7 @@ func scanClaimCandidate(row scanner) (claimCandidate, error) {
 	var c claimCandidate
 	var manifest, policy []byte
 	err := row.Scan(&c.id, &c.projectID, &c.workspaceID, &c.modelID, &c.modelRequests, &c.queueOrder, &manifest, &policy,
-		&c.workbench)
+		&c.workbench, &c.keyLimit.lineageID, &c.keyLimit.limit)
 	if err == nil {
 		err = c.resources.scan(manifest, policy)
 	}
@@ -788,10 +789,10 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 	after := claimCandidate{queueOrder: math.MinInt64}
 	for {
 		rows, err := op.rows(`SELECT t.id,t.project_id,t.workspace_id,t.model_id,t.model_requests,t.queue_order,
-			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL
+			gateway_agent_resource_metadata(t.agent_snapshot->'agent_resources'),t.agent_snapshot->'agent_resource_policy',d.task_id IS NOT NULL, `+schedulingKeyLimitFields+`
 			FROM gateway_tasks t
 			JOIN gateway_policy_versions v ON v.project_id=t.project_id AND v.version=t.policy_version
-			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id
+			LEFT JOIN gateway_workbench_dispatches d ON d.task_id=t.id`+schedulingKeyLimitJoin+`
 			WHERE t.status='queued' AND t.project_id=ANY($1) AND ($3='' OR t.id=$3)
 			AND ($8 OR t.workspace_id=ANY($9))
 			AND ((d.task_id IS NOT NULL AND $10='gateway') OR (d.task_id IS NULL AND t.capability=ANY($2)
@@ -839,7 +840,7 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if !slices.Contains(view.project.Policy.ResourcePools, node.PoolID) {
 				continue
 			}
-			reason, err := view.projectBlocker(op, c.modelRequests)
+			reason, err := view.taskBlocker(op, c.modelRequests, c.keyLimit)
 			if err != nil {
 				return "", 0, err
 			}
