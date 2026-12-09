@@ -26071,21 +26071,13 @@
         "required": [
           "manifest_versions",
           "content_formats",
-          "max_resolved_text_bytes"
+          "max_resolved_text_bytes",
+          "runtime_capabilities"
         ],
         "properties": {
           "manifest_versions": {
-            "enum": [
-              [
-                1
-              ],
-              [
-                2
-              ],
-              [
-                1,
-                2
-              ]
+            "const": [
+              2
             ]
           },
           "content_formats": {
@@ -26123,27 +26115,6 @@
             "maxItems": 4,
             "uniqueItems": true
           }
-        },
-        "if": {
-          "properties": {
-            "manifest_versions": {
-              "const": [
-                1
-              ]
-            }
-          }
-        },
-        "then": {
-          "not": {
-            "required": [
-              "runtime_capabilities"
-            ]
-          }
-        },
-        "else": {
-          "required": [
-            "runtime_capabilities"
-          ]
         }
       },
       "AgentResourceReadyPackage": {

@@ -14,11 +14,12 @@
 | [08](08-agents-publication.md) | Agent 分配、發布與評估 | 03、04 | ST-02、ST-03 |
 | [09](09-agent-resource-policy.md) | Agent 資源政策單軌 | 08 | ST-07 |
 | [10](10-nodes-runtime.md) | 節點與 runtime 單軌 | 02 | ST-08 |
+| [10b](10b-worker-mcp-session-heartbeat.md) | worker-mcp 心跳改走 session | 10 | ST-08 |
 | [11](11-rudy.md) | Rudy 改掛新範圍 | 04、08 | ST-02 |
 | [12](12-queries-audit-events.md) | 任務查詢、稽核、事件與成本報表 | 05、06、07 | ST-02、ST-09 |
 | [13](13-admin-console.md) | 管理台收斂 | 01（開工）；05–12（收尾） | ST-11 |
 | [14](14-examples.md) | examples 改寫 | 05、06、07、08、10、11 | ST-13 |
-| [15](15-integration.md) | integration 重整 | 05、06、07、08、09、10、11、12 | ST-12、ST-13 |
+| [15](15-integration.md) | integration 重整 | 05、06、07、08、09、10、10b、11、12 | ST-12、ST-13 |
 | [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15 | ST-12、ST-13 |
 
 ## 派工前沿
@@ -30,6 +31,7 @@
 | 02 完成 | 03、04、10 |
 | 03、04 完成 | 05、06、08；只需 04：07 |
 | 08 完成 | 09、11 |
+| 10 完成 | 10b |
 | 05、06、07 完成 | 12 |
 | 05–12 完成 | 13 收尾、14、15 |
 | 01–15 完成 | 16 |

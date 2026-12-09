@@ -30,7 +30,7 @@ const workspaceAgentSelect = `SELECT s.project_id,s.workspace_id,s.agent_id,s.al
 	s.domain_instructions,s.skills,s.agent_resources,s.agent_resource_delegation,
 	COALESCE((SELECT max(r.revision) FROM gateway_release_revisions r
 		WHERE r.project_id=s.project_id AND r.workspace_id=s.workspace_id AND r.agent_id=s.agent_id),0),` + companyAgentFields + `
-	FROM gateway_workspace_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
+	FROM gateway_project_agents s JOIN gateway_company_agents a ON a.id=s.agent_id
 	WHERE s.project_id=$1 AND s.workspace_id=$2 AND a.deleted_at IS NULL`
 
 func scanWorkspaceAgent(row scanner) (WorkspaceAgentAssignment, error) {
@@ -271,7 +271,7 @@ func (op *operation) saveWorkspaceAgent(s WorkspaceAgentAssignment) error {
 	if err := op.requireLegacyProviderModel(s.ProjectID, s.WorkspaceID, s.Agent.ModelID); err != nil {
 		return err
 	}
-	_, err := op.exec(`INSERT INTO gateway_workspace_agents
+	_, err := op.exec(`INSERT INTO gateway_project_agents
 		(project_id,workspace_id,agent_id,allow_project_customization,domain_instructions,skills,agent_resources,agent_resource_delegation)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (project_id,workspace_id,agent_id) DO UPDATE SET
 		allow_project_customization=excluded.allow_project_customization,domain_instructions=excluded.domain_instructions,
@@ -314,7 +314,7 @@ func revokeWorkspaceAgent(op *operation) (reply, error) {
 }
 
 func (op *operation) removeWorkspaceAgent(target ReleaseTarget) error {
-	_, err := op.exec(`DELETE FROM gateway_workspace_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
+	_, err := op.exec(`DELETE FROM gateway_project_agents WHERE project_id=$1 AND workspace_id=$2 AND agent_id=$3`,
 		target.ProjectID, target.WorkspaceID, target.AgentID)
 	return err
 }

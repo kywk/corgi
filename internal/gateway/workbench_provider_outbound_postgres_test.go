@@ -141,7 +141,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	f.assignAgent("pw01-alpha", "qa", "pw01-backup")
 	alpha := f.key("pw01-alpha", "qa").Token
 	s.node = f.node("provider-worker", "managed", "pw01-alpha")
-	f.want(200, "POST", "/nodes/provider-worker/heartbeat", s.node, "", map[string][]string{"ready_model_ids": {"boreal-assist"}})
+	f.beatWant(200, "/nodes/provider-worker", s.node, map[string][]string{"ready_model_ids": {"boreal-assist"}})
 	input := taskInput("outbound-task")
 	input.AgentID = "pw01-backup"
 	f.submit(alpha, input)

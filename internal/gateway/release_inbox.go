@@ -100,7 +100,7 @@ func (op *operation) pendingReleaseDrafts(scope Scope) (string, []any) {
 			SELECT 1 FROM gateway_workspaces w WHERE w.project_id=d.project_id AND w.id=d.workspace_id
 		)))
 		AND (` + platform + ` OR (NOT d.platform_only AND EXISTS (
-			SELECT 1 FROM gateway_workspace_agents s WHERE s.project_id=d.project_id AND s.workspace_id=d.workspace_id
+			SELECT 1 FROM gateway_project_agents s WHERE s.project_id=d.project_id AND s.workspace_id=d.workspace_id
 				AND s.agent_id=d.agent_id AND s.allow_project_customization
 		)))
 		AND d.published_revision=0
@@ -120,7 +120,7 @@ func (op *operation) readReleaseInbox(scope Scope, countsOnly bool, limit int, p
 	out := releaseInbox{Scope: scope, ObservedAt: op.now, Drafts: []releaseInboxDraft{}}
 	assignmentArgs := []any{scope.ProjectID, scope.WorkspaceID}
 	visible := op.scopeFilter(op.gate, &assignmentArgs, "s.workspace_id", "s.project_id")
-	if err := op.row(`SELECT count(*) FROM gateway_workspace_agents s
+	if err := op.row(`SELECT count(*) FROM gateway_project_agents s
 		JOIN gateway_company_agents a ON a.id=s.agent_id AND a.deleted_at IS NULL
 		WHERE ($1='' OR s.project_id=$1) AND ($2='' OR s.workspace_id=$2) AND `+visible,
 		assignmentArgs...).Scan(&out.AssignmentCount); err != nil {
