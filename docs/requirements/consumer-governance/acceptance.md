@@ -71,7 +71,7 @@ PM 派工時依合併順序填入，執行 Agent 不得自行取號。
 | GA3 輪替重疊期 | CG-03 | 重疊期內新舊 Key 都可送件；到期後舊 Key 撤銷且有稽核。 | `overlap_days` 超過上限回 400；對已有後繼者的 Key 再輪替回 409。 |
 | GA4 補期限 | CG-04 | 遷移後所有有效 Key 都有 `expires_at`；每支有稽核事件。 | 重跑遷移不改變已補的期限。 |
 | GA5 過期與撤銷 | CG-05 | 過期後執行中任務成功提交。 | 撤銷後執行中任務取消，原因 `policy_revoked`；過期 Key 送新任務回 401。 |
-| GA6 中繼資料 | CG-06 | 管理台核發時必填欄位齊全；v1 缺欄位成功並帶 `Deprecation`。 | 強制日期後缺欄位回 400；未指定負責人的 Key 輪替回 409 `metadata_required`。 |
+| GA6 中繼資料與治理設定 | CG-06、CG-23 | 管理台核發時必填欄位齊全；v1 缺欄位成功並帶 `Deprecation`。 | 強制日期後缺欄位回 400；未指定負責人的 Key 輪替回 409 `metadata_required`。 |
 | GA7 暫停與 Project 狀態 | CG-07、CG-08 | 暫停後執行中任務完成；恢復後可送件；Project 暫停時可讀既有任務。 | 暫停 Key 回 401 `credential_suspended`；暫停 Project 送件回 403 `project_suspended`；封存後恢復 Project 回 409。 |
 | GA8 分級核發與審核 | CG-09、CG-10 | `non_prod` 直接核發；`prod` 申請、他人核准、申請人領取一次 token；同範圍輪替免審。 | `prod` 直接核發 403；自己核准 403；非申請人領取 404；重複領取 409；7 天後申請單 `expired`。 |
 | GA9 外洩與格式 | CG-14、CG-15 | 通報命中後 Key 撤銷、任務取消、`key.leaked` 送達；新 token 檢查碼可離線驗證。 | 不符 token 回 `matched:false`；無權限回 403；稽核與日誌查不到原始 token。 |
@@ -129,7 +129,7 @@ done
 | GA3 輪替重疊期 | 通過，期限、拒絕條件與手機鍵盤操作 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyRotation\|GA3KeyRotationBrowser)'` |
 | GA4 補期限 | 通過，唯讀清單、遷移及重跑稽核 | `cg ./cmd/consumer-key-expiry-report -run '^TestPostgresLegacyKeyExpiryGA4$'` |
 | GA5 過期與撤銷 | 通過，舊租約可完工，撤銷走取消及回收 | `cg ./integration -run '^TestGA5ConsumerKey'` |
-| GA6 中繼資料 | 通過，舊請求警示、強制日期、補登與管理台 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyMetadata\|GA6ConsumerKeyAdminBrowser)'` |
+| GA6 中繼資料與治理設定 | 通過，舊請求警示、強制日期、補登、治理設定權限與稽核、管理台 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyMetadata\|PostgresGovernanceSettings\|GA6ConsumerKeyAdminBrowser)'` |
 | GA7 暫停與 Project 狀態 | 通過，暫停、恢復、唯讀與封存拒絕 | `cg ./internal/gateway ./integration -run '^Test(Postgres(KeySuspension\|GA7ProjectStatus\|ProjectStatusMigration054)\|GA7)'` |
 | GA8 分級核發與審核 | 通過，雙人審核、一次領取、兩段期限與跨範圍拒絕 | `cg ./internal/gateway ./integration -run '^Test(PostgresKeyRequest\|GA8KeyRequest)'` |
 | GA9 外洩與格式 | 通過，通報、撤銷、事件與離線檢查碼 | `cg ./internal/gateway ./contracts ./integration -run '^Test(PostgresGA9\|PostgresProjectKeyFormat\|ConsumerKeyFormatFixture\|GA9)'` · `python3 examples/key-scanner/verify.py --fixture contracts/fixtures/consumer-governance/key-format.json` |

@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–16 已合併；17 整合驗收中。
+01–17 全部完成並合併回 `develop`；GA1～GA19 驗收結果見[驗收紀錄](../requirements/consumer-governance/acceptance.md#ticket-17-整合驗收)。剩下的是部署前置與實機驗證（見「部署前待辦」）。
 
 ## 為什麼做
 
@@ -41,12 +41,15 @@
 
 [介面設計](../requirements/consumer-governance/interfaces.md)由 ticket 01 凍結；其他 ticket 只讀自己需要的章節。
 
-## 下一步
+## 部署前待辦
 
-1. 從 `develop` 建立整合分支 `feature/consumer-governance`。
-2. 派 ticket 01（契約凍結與事前重構）。
-3. 01 合併後，並行派 02 與 08。
-4. 之後依[派工前沿](../requirements/consumer-governance/tickets/README.md#派工前沿)推進，每次合併後更新 ticket 的 Status 與本文件的「進度」。
+1. 在 `local/<環境>/` 以 `go run ./cmd/consumer-key-report` 產出「同 Project 多支有效 Key」報表，與宿主確認是否開啟過渡旗標（02）。
+2. 以 `go run ./cmd/consumer-key-expiry-report` 產出將被補期限的 Key 清單，交給 credential custodian（04）。
+3. 依實際 Gateway 實例數設定 `GATEWAY_INSTANCE_COUNT`（16）。
+4. 閒置／到期排程預設關閉；先以 `go run ./cmd/consumer-key-idle-report` dry-run 簽認，再設定 `GATEWAY_KEY_LIFECYCLE_SWEEP=true`（13）。
+5. 啟用事件訂閱前，所有 Gateway 升到能寫 outbox 的版本；正式收端使用 HTTPS（08）。
+6. 退回 G2 前，以 `integration/consumer-governance-suspended-keys.sql` 列出暫停中的 Key，必要時改為撤銷。
+7. 實機驗證：PT／PW10 跨版重播、企業會話、正式 webhook／TLS、實際流量下的 429 與監控查詢。
 
 ## 進度
 
@@ -68,7 +71,7 @@
 | 09 | done | 8dcd7ff、53c9511 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
 | 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
-| 17 | in-progress | feature/consumer-governance-t17 | 整合驗收；需查明 GA13 雙實例 outbox 偶發多一筆事件 |
+| 17 | done | 106ad89 | GA1～GA19、PT／PW10 舊版基線、G1／G2 退回演練、操作指南 `docs/guides/consumer-key-governance.md` |
 
 ## 風險與注意事項
 
@@ -80,8 +83,8 @@
 | 退回 G2 時，舊版不認得暫停狀態，暫停中的 Key 會恢復可用。 | 退回前列出暫停中的 Key，必要時改為撤銷。 |
 | 輪替歷史無法可靠回推譜系。 | 02 確認稽核只有新 Key ID，既有 Key 各自視為獨立譜系。 |
 | EA5 成本帳本、ManagedMCPTool 在高負載（多個全套並行）下偶發逾時／stale_lease；低負載與 develop 基準連跑皆通過。 | 視為既有時序敏感測試；17 整合驗收以單一全套、低並行執行。 |
-| GA13 雙實例案例偶發「outbox 多一筆事件」（11、12 合併後出現，race 模式約 1/3）。 | 17 查明為產品重複發送或測試計數問題；若為產品缺陷，回報後另行修正。 |
-| PW09 演練測試在全套執行時偶發失敗。 | 02 查證為 045 前即存在的時序競態（背景掃描在兩次快照間撤銷任務），非本計畫造成；17 整合驗收時留意。 |
+| GA13 雙實例案例曾偶發「outbox 多一筆事件」。 | 17 查明為 12 的 `review.overdue` 合法事件（測試 Key 超過複核寬限），非重複發送；已縮小測試計數範圍。 |
+| PW09 演練測試在全套執行時偶發失敗。 | 既有時序競態；17 以較長的測試掃描間隔隔離快照，`-p 1` 全套通過。 |
 | 介面文件中的程式入口與現行行為只做過抽查。 | 01 凍結契約時逐項核對，差異記入驗收紀錄。 |
 
 ## 交付紀律
