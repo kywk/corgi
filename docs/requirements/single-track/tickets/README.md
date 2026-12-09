@@ -11,6 +11,7 @@
 | [04](04-workspace-project-scope.md) | Workspace／Project 範圍 | 02 | ST-01、ST-02 |
 | [05](05-project-keys-governance.md) | Project 設定與 Key 治理改掛新範圍 | 03、04 | ST-09、ST-12（治理過渡） |
 | [06](06-consumer-api.md) | 消費端呼叫面 | 03、04 | ST-04 |
+| [06b](06b-dispatch-model-routes.md) | 消費端調度支援全部模型路由 | 06、07、10c | ST-04、ST-06 |
 | [07](07-models-costs.md) | Provider 模型、價格與成本 | 04 | ST-06 |
 | [08](08-agents-publication.md) | Agent 分配、發布與評估 | 03、04 | ST-02、ST-03 |
 | [09](09-agent-resource-policy.md) | Agent 資源政策單軌 | 08 | ST-07 |
@@ -22,7 +23,7 @@
 | [13](13-admin-console.md) | 管理台收斂 | 01（開工）；05–12（收尾） | ST-11 |
 | [14](14-examples.md) | examples 改寫 | 05、06、07、08、10、11 | ST-13 |
 | [15](15-integration.md) | integration 重整 | 05、06、07、08、09、10、10b、11、12 | ST-12、ST-13 |
-| [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15、03b、10b、10c | ST-12、ST-13 |
+| [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15、03b、06b、10b、10c | ST-12、ST-13 |
 
 ## 派工前沿
 
@@ -37,7 +38,8 @@
 | 05、06、07 完成 | 12 |
 | 05–12 完成 | 13 收尾、14、15 |
 | 05–12 完成（已達成） | 03b、10c、13 第二階段、14、15 可並行 |
-| 01–15、03b、10c 完成 | 16 |
+| 13、14 回報調度缺口 | 06b |
+| 01–15、03b、06b、10c 完成 | 16 |
 
 ## 狀態
 
