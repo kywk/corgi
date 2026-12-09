@@ -811,6 +811,8 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			return "", 0, err
 		}
 		for _, c := range candidates {
+			var dispatchedModel schedulingModel
+			var hasDispatchModel bool
 			if c.workbench {
 				t, err := op.task(c.id)
 				if err != nil {
@@ -824,6 +826,17 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 					continue
 				}
 				c.modelID, c.modelRequests, c.resources = t.ModelID, t.ModelRequests, t.resourceSchedulingRequirements()
+				ref, _, err := op.taskProviderModel(t)
+				if err != nil {
+					return "", 0, err
+				}
+				if ref.ModelID != "" {
+					dispatchedModel, err = op.schedulingDispatchModel(t.WorkspaceID, ref.ProviderID, ref.ModelID)
+					if err != nil {
+						return "", 0, err
+					}
+					hasDispatchModel = true
+				}
 			}
 			if !node.acceptsTaskModel(c.modelID) {
 				continue
@@ -847,11 +860,18 @@ func (op *operation) nextClaimableTask(node Node, worker *claimSlot, requestedTa
 			if reason != "" {
 				continue
 			}
-			reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, c.resources)
+			if hasDispatchModel {
+				reason, err = view.nodeBlockerWithModel(op, node, c.workspaceID, c.modelID, dispatchedModel, c.resources)
+			} else {
+				reason, err = view.nodeBlocker(op, node, c.workspaceID, c.modelID, c.resources)
+			}
 			if err != nil {
 				return "", 0, err
 			}
 			if reason == "" {
+				if hasDispatchModel {
+					return c.id, dispatchedModel.version, nil
+				}
 				return c.id, view.models[c.modelID].version, nil
 			}
 		}
@@ -874,7 +894,12 @@ func (op *operation) claimed(t taskState, node Node) (reply, error) {
 }
 
 func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID string, modelVersion int64) (reply, error) {
-	if err := op.requireLegacyProviderModel(t.ProjectID, t.WorkspaceID, t.ModelID); err != nil {
+	if err := op.requireTaskModel(taskState{
+		Task:              Task{ID: t.ID, WorkspaceID: t.WorkspaceID, ProjectID: t.ProjectID},
+		ModelID:           t.ModelID,
+		workbench:         t.workbench,
+		AttemptModelRoute: node.ModelRoute,
+	}, modelVersion); err != nil {
 		return reply{}, err
 	}
 	if err := op.checkTaskResourcePolicy(t); err != nil {
@@ -923,8 +948,8 @@ func (op *operation) assign(t taskState, node Node, worker *claimSlot, claimID s
 			return reply{}, err
 		}
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$2 WHERE id=$1`,
-		t.ProjectID, t.ModelRequests); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved+$3 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, t.ModelRequests); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status='running',reason_code='',attempt_id=$2,updated_at=$3 WHERE id=$1`,
@@ -1181,8 +1206,8 @@ func finishAttempt(op *operation) (reply, error) {
 		a.ID, op.now, hash, data); err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$2,model_used=model_used+$3 WHERE id=$1`,
-		t.ProjectID, a.Reserved, used); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET model_reserved=model_reserved-$3,model_used=model_used+$4 WHERE workspace_id=$1 AND id=$2`,
+		t.WorkspaceID, t.ProjectID, a.Reserved, used); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_tasks SET status=$2,reason_code=$3,result_ref=$4,updated_at=$5 WHERE id=$1`,

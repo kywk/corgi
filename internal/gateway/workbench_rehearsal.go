@@ -232,7 +232,7 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 	for i, id := range order {
 		run.Candidates[i] = workbenchRehearsalCandidate{AgentID: id, Outcome: "not_reached", CostState: "not_incurred"}
 	}
-	hardCost, err := op.hasHardCostBudget(project.ID)
+	hardCost, err := op.hasHardCostBudget(project.WorkspaceID, project.ID)
 	if err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func (op *operation) traceWorkbenchRehearsal(run *workbenchRehearsalRun, project
 		}
 		var price *modelPrice
 		if blocker == "" && (hardCost || run.Fault == "response_timeout") {
-			price, err = op.workbenchRehearsalPrice(project.ID, step.Snapshot, hardCost)
+			price, err = op.workbenchRehearsalPrice(project.WorkspaceID, project.ID, step.Snapshot, hardCost)
 			switch {
 			case errors.Is(err, errCostRoute), errors.Is(err, errCostBudget):
 				blocker = err.Error()
@@ -322,15 +322,15 @@ func rehearsalSnapshot(candidate workbenchCandidate) *workbenchRehearsalSnapshot
 	return view
 }
 
-func (op *operation) workbenchRehearsalPrice(projectID string, s *workbenchRehearsalSnapshot, hard bool) (*modelPrice, error) {
-	price, err := op.modelPrice(projectID, s.ModelAlias, s.Version, routeGateway, primaryModelRoute)
+func (op *operation) workbenchRehearsalPrice(workspaceID, projectID string, s *workbenchRehearsalSnapshot, hard bool) (*modelPrice, error) {
+	price, err := op.modelPrice(s.ProviderID, s.ModelID, s.Version, routeGateway, primaryModelRoute)
 	if err != nil || !hard {
 		return price, err
 	}
-	budget, err := op.costPriceUsable(projectID, s.ModelAlias, s.Version, routeGateway, primaryModelRoute, price, hard)
+	budget, err := op.costPriceUsable(workspaceID, projectID, s.ProviderID, s.ModelID, s.Version, routeGateway, primaryModelRoute, price, hard)
 	if err != nil {
 		return nil, err
 	}
 	// A hard budget evaluates a single model reservation at its full ceiling.
-	return price, op.checkCostCapacity(projectID, price.Currency, budget, op.now, price.cost(price.InputTokens, price.OutputTokens))
+	return price, op.checkCostCapacity(workspaceID, projectID, price.Currency, budget, op.now, price.cost(price.InputTokens, price.OutputTokens))
 }

@@ -42,6 +42,7 @@ func primaryRouteAttempt(requestID string) modelRouteAttempt {
 }
 
 type modelReservationOptions struct {
+	providerID      string
 	requestHash     []byte
 	requestedOutput int64
 	unbounded       bool
@@ -51,23 +52,23 @@ type modelReservationOptions struct {
 }
 
 type modelLedgerEntry struct {
-	State, Outcome, Reason, RouteKey string
-	Price                            *modelPrice
-	ReservedAt                       time.Time
-	Usage                            modelmeter.Usage
-	WireHash, DispatchTokenHash      []byte
-	RouteDeadline                    *time.Time
-	RouteBinding                     string
-	changed                          bool
+	ProviderID, State, Outcome, Reason, RouteKey string
+	Price                                        *modelPrice
+	ReservedAt                                   time.Time
+	Usage                                        modelmeter.Usage
+	WireHash, DispatchTokenHash                  []byte
+	RouteDeadline                                *time.Time
+	RouteBinding                                 string
+	changed                                      bool
 }
 
 func (op *operation) modelLedger(attemptID string, key modelRouteAttempt) (modelLedgerEntry, error) {
 	var entry modelLedgerEntry
 	var price []byte
-	err := op.row(`SELECT state,COALESCE(outcome,''),reason_code,route_key,price_snapshot,reserved_at,input_tokens,output_tokens,
+	err := op.row(`SELECT provider_id,state,COALESCE(outcome,''),reason_code,route_key,price_snapshot,reserved_at,input_tokens,output_tokens,
 		wire_hash,dispatch_token_hash,route_deadline,route_binding_sha256
 		FROM gateway_model_ledger WHERE attempt_id=$1 AND request_id=$2 AND route_attempt=$3`,
-		attemptID, key.RequestID, key.Sequence).Scan(&entry.State, &entry.Outcome, &entry.Reason, &entry.RouteKey,
+		attemptID, key.RequestID, key.Sequence).Scan(&entry.ProviderID, &entry.State, &entry.Outcome, &entry.Reason, &entry.RouteKey,
 		&price, &entry.ReservedAt, &entry.Usage.InputTokens, &entry.Usage.OutputTokens, &entry.WireHash, &entry.DispatchTokenHash,
 		&entry.RouteDeadline, &entry.RouteBinding)
 	if err != nil {
@@ -140,18 +141,26 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 			return modelLedgerEntry{}, false, err
 		}
 	}
-	hard, err := op.hasHardCostBudget(t.ProjectID)
+	providerID := opts.providerID
+	if providerID == "" {
+		ref, _, err := op.taskProviderModel(t)
+		if err != nil {
+			return modelLedgerEntry{}, false, err
+		}
+		providerID = ref.ProviderID
+	}
+	hard, err := op.hasHardCostBudget(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
-	price, err := op.modelPrice(t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey)
+	price, err := op.modelPrice(providerID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
 	if opts.unbounded || a.ModelRoute == routeNodeDirect && (!opts.nodeAccounting || price != nil && opts.bindingDigest != price.BindingDigest) {
 		price = nil
 	}
-	budget, err := op.costPriceUsable(t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, price, hard)
+	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, providerID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, price, hard)
 	if err != nil {
 		return modelLedgerEntry{}, false, err
 	}
@@ -161,7 +170,7 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 			price.OutputTokens = min(price.OutputTokens, opts.requestedOutput)
 		}
 		ceiling := price.cost(price.InputTokens, price.OutputTokens)
-		if err := op.checkCostCapacity(t.ProjectID, price.Currency, budget, op.now, ceiling); err != nil {
+		if err := op.checkCostCapacity(t.WorkspaceID, t.ProjectID, price.Currency, budget, op.now, ceiling); err != nil {
 			return modelLedgerEntry{}, false, err
 		}
 		raw, err := json.Marshal(price)
@@ -184,12 +193,12 @@ func (op *operation) reserveManagedModel(a attemptState, t taskState, key modelR
 		routeBinding = opts.bindingDigest
 	}
 	_, err = op.exec(`INSERT INTO gateway_model_ledger
-		(attempt_id,request_id,route_attempt,route_key,project_id,model_id,model_version,model_route,
+		(attempt_id,request_id,route_attempt,route_key,workspace_id,project_id,provider_id,model_id,model_version,model_route,
 		 reserved_at,period_start,period_end,currency,price_snapshot,reserved_cost_micros,state,reason_code,route_deadline,route_binding_sha256)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'reserved','awaiting_dispatch',$15,$16)`,
-		a.ID, key.RequestID, key.Sequence, key.RouteKey, t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'reserved','awaiting_dispatch',$17,$18)`,
+		a.ID, key.RequestID, key.Sequence, key.RouteKey, t.WorkspaceID, t.ProjectID, providerID, t.ModelID, a.ModelVersion, a.ModelRoute,
 		op.now, start, end, currency, snapshot, cost, opts.routeDeadline, routeBinding)
-	entry := modelLedgerEntry{State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now,
+	entry := modelLedgerEntry{ProviderID: providerID, State: ledgerReserved, Reason: "awaiting_dispatch", Price: price, ReservedAt: op.now,
 		RouteKey: key.RouteKey, RouteDeadline: opts.routeDeadline, RouteBinding: routeBinding}
 	return entry, err == nil, err
 }
@@ -214,17 +223,17 @@ func (op *operation) startManagedModel(a attemptState, t taskState, key modelRou
 	if entry.RouteDeadline != nil && !op.now.Before(*entry.RouteDeadline) {
 		return entry, "", errState
 	}
-	hard, err := op.hasHardCostBudget(t.ProjectID)
+	hard, err := op.hasHardCostBudget(t.WorkspaceID, t.ProjectID)
 	if err != nil {
 		return entry, "", err
 	}
-	budget, err := op.costPriceUsable(t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, entry.Price, hard)
+	budget, err := op.costPriceUsable(t.WorkspaceID, t.ProjectID, entry.ProviderID, t.ModelID, a.ModelVersion, a.ModelRoute, key.RouteKey, entry.Price, hard)
 	if err != nil {
 		return entry, "", err
 	}
 	if entry.Price != nil {
 		// A later dispatch keeps its original hold, even across the UTC boundary.
-		if err := op.checkCostCapacity(t.ProjectID, entry.Price.Currency, budget, entry.ReservedAt, 0); err != nil {
+		if err := op.checkCostCapacity(t.WorkspaceID, t.ProjectID, entry.Price.Currency, budget, entry.ReservedAt, 0); err != nil {
 			return entry, "", err
 		}
 	}

@@ -444,11 +444,16 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, previousSkills []string) e
 	if a.ModelID != "" {
 		var denied bool
 		if err := op.row(`SELECT EXISTS (SELECT 1 FROM gateway_company_agents a
-			JOIN gateway_workspace_agents s ON s.agent_id=a.id
-			JOIN gateway_models m ON m.project_id=s.project_id AND m.id=$2 AND m.provider_id IS NOT NULL
+			JOIN gateway_project_agents s ON s.agent_id=a.id
 			WHERE a.id=$1 AND a.model_id<>$2
-			AND NOT gateway_workbench_provider_allows_legacy(s.project_id,s.workspace_id,m.provider_id,m.provider_model_id,$3))`,
-			a.ID, a.ModelID, op.now).Scan(&denied); err != nil {
+			AND NOT EXISTS (SELECT 1 FROM gateway_workbench_provider_grants g
+				JOIN gateway_workbench_providers p ON p.id=g.provider_id
+				JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+				LEFT JOIN gateway_workbench_provider_availability avail ON avail.provider_id=p.id
+				WHERE g.workspace_id=s.workspace_id AND g.enabled AND p.enabled AND m.model_id=$2
+					AND m.enabled AND m.present AND $3=ANY(m.routes)
+					AND ($3<>'gateway' OR (avail.provider_id IS NOT NULL AND (avail.available_until IS NULL OR avail.available_until>$4)))))`,
+			a.ID, a.ModelID, a.ModelRoute, op.now).Scan(&denied); err != nil {
 			return err
 		}
 		if denied {

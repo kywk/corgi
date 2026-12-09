@@ -314,23 +314,28 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var model string
+		var model, providerID string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT m.endpoint,m.model,m.credential FROM gateway_models m
-			JOIN gateway_projects p ON p.id=m.project_id
-			JOIN gateway_workspaces w ON w.project_id=p.id
-			WHERE m.project_id=$1 AND w.id=$2 AND w.enabled AND p.policy_version=$3 AND m.id=$4 AND m.version=$5
-				AND m.enabled AND 'gateway'=ANY(m.routes) AND m.credential IS NOT NULL`,
-			t.ProjectID, t.WorkspaceID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion).
-			Scan(&dispatch.endpoint, &model, &encrypted)
+		err := op.row(`SELECT p.endpoint||'/chat/completions',m.model_id,p.credential,p.id
+			FROM gateway_workbench_provider_grants g
+			JOIN gateway_workbench_providers p ON p.id=g.provider_id
+			JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+			JOIN gateway_projects pr ON pr.workspace_id=g.workspace_id
+			JOIN gateway_workspaces w ON w.id=g.workspace_id
+			WHERE g.workspace_id=$1 AND pr.id=$2 AND w.status='active' AND pr.policy_version=$3
+				AND m.model_id=$4 AND m.version=$5 AND g.enabled AND p.enabled AND m.enabled AND m.present
+				AND 'gateway'=ANY(m.routes) AND p.credential IS NOT NULL
+			ORDER BY p.id LIMIT 1`,
+			t.WorkspaceID, t.ProjectID, job.run.PolicyVersion, job.binding.ModelID, job.binding.ModelVersion).
+			Scan(&dispatch.endpoint, &model, &encrypted, &providerID)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
 		if err != nil {
 			return err
 		}
-		credential, err := g.openCredential(t.ProjectID, job.binding.ModelID, encrypted)
+		credential, err := g.openCredential(providerCredentialScope, providerID, encrypted)
 		if err != nil {
 			return err
 		}

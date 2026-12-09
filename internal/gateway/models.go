@@ -11,7 +11,6 @@ import (
 	"log"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -28,162 +27,14 @@ const (
 	routeExternal   = "external"
 )
 
-type Model struct {
-	ID                   string             `json:"id"`
-	ProjectID            string             `json:"project_id"`
-	Name                 string             `json:"name"`
-	Endpoint             string             `json:"endpoint"`
-	Model                string             `json:"model"`
-	Enabled              bool               `json:"enabled"`
-	CredentialConfigured bool               `json:"credential_configured"`
-	Version              int64              `json:"version"`
-	Routes               []string           `json:"routes"`
-	Fallback             *modelFallbackInfo `json:"fallback,omitempty"`
-	ProviderModel        *ProviderModelRef  `json:"provider_model,omitempty"`
-}
-
-const modelFields = `id,project_id,name,endpoint,model,enabled,` + modelCredentialConfigured + `,version,routes,` +
-	currentModelFallback + `,provider_id,provider_model_id`
-
-const modelCredentialConfigured = `COALESCE((SELECT p.credential IS NOT NULL OR p.connection_mode='outbound' FROM gateway_workbench_providers p
-	WHERE p.id=gateway_models.provider_id),credential IS NOT NULL)`
-
-func scanModel(row scanner) (Model, error) {
-	var m Model
-	var raw []byte
-	var providerID, providerModelID *string
-	err := row.Scan(&m.ID, &m.ProjectID, &m.Name, &m.Endpoint, &m.Model, &m.Enabled,
-		&m.CredentialConfigured, &m.Version, pq.Array(&m.Routes), &raw, &providerID, &providerModelID)
-	if providerID != nil && providerModelID != nil {
-		m.ProviderModel = &ProviderModelRef{ProviderID: *providerID, ModelID: *providerModelID}
-	}
-	if err == nil && raw != nil {
-		err = json.Unmarshal(raw, &m.Fallback)
-	}
-	return m, missing(err)
-}
-
-func listModels(op *operation) (reply, error) {
-	p, err := op.managedProject()
-	if err != nil {
-		return reply{}, err
-	}
-	rows, err := op.rows("SELECT "+modelFields+" FROM gateway_models WHERE project_id=$1 ORDER BY id", p.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	models, err := collect(rows, scanModel)
-	return respond(200, map[string][]Model{"models": models}), err
-}
-
-func putModel(op *operation) (reply, error) {
-	p, err := op.managedProject()
-	if err != nil {
-		return reply{}, err
-	}
-	id := op.request.PathValue("model_id")
-	var body struct {
-		Name          string            `json:"name"`
-		Endpoint      json.RawMessage   `json:"endpoint"`
-		Model         json.RawMessage   `json:"model"`
-		Enabled       *bool             `json:"enabled"`
-		Credential    json.RawMessage   `json:"credential"`
-		Routes        json.RawMessage   `json:"routes"`
-		Fallback      json.RawMessage   `json:"fallback"`
-		ProviderModel *ProviderModelRef `json:"provider_model"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
-		return reply{}, invalid("Invalid model id, name or enabled state")
-	}
-	if body.ProviderModel != nil {
-		if err := op.authorizeProviderAction(providerSettingsWrite, ""); err != nil {
-			return reply{}, err
-		}
-		if body.Endpoint != nil || body.Model != nil || body.Credential != nil || body.Routes != nil || body.Fallback != nil {
-			return reply{}, invalid("provider_model supplies the gateway endpoint, credential and model")
-		}
-		return op.putProviderBackedModel(p.ID, id, body.Name, *body.Enabled, *body.ProviderModel)
-	}
-	routes, err := op.modelRoutesForPut(p.ID, id, body.Routes)
-	if err != nil {
-		return reply{}, err
-	}
-	gatewayRoute := slices.Contains(routes, routeGateway)
-	var endpoint, providerModel string
-	var credential *string
-	if gatewayRoute {
-		if json.Unmarshal(body.Endpoint, &endpoint) != nil || json.Unmarshal(body.Model, &providerModel) != nil {
-			return reply{}, invalid("Invalid model endpoint or provider model")
-		}
-		u, err := url.Parse(endpoint)
-		if err != nil || !validLabel(providerModel, 256) || len(endpoint) > 2048 ||
-			u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.RawQuery != "" || u.ForceQuery ||
-			(u.Scheme != "https" && u.Scheme != "http") {
-			return reply{}, invalid("Invalid model endpoint or provider model")
-		}
-		if body.Credential != nil && json.Unmarshal(body.Credential, &credential) != nil {
-			return reply{}, invalid("Invalid model credential")
-		}
-	} else {
-		for _, input := range []json.RawMessage{body.Endpoint, body.Model, body.Credential} {
-			if input != nil && !bytes.Equal(input, []byte(`""`)) {
-				return reply{}, invalid("Gateway model settings require the gateway route")
-			}
-		}
-	}
-	var encrypted any
-	replaceCredential := credential != nil || !gatewayRoute
-	if credential != nil && *credential != "" {
-		if len(*credential) > 8192 || strings.ContainsAny(*credential, " \t\r\n\x00") {
-			return reply{}, invalid("Invalid model credential")
-		}
-		encrypted, err = op.gateway.sealCredential(p.ID, id, *credential)
-		if err != nil {
-			return reply{}, err
-		}
-	}
-	fallback, err := op.fallbackForPut(p.ID, id, endpoint, providerModel, routes, replaceCredential, body.Fallback)
-	if err != nil {
-		return reply{}, err
-	}
-	createOnly := op.request.Header.Get("If-None-Match") == "*"
-	m, err := scanModel(op.row(`INSERT INTO gateway_models (id,project_id,name,endpoint,model,enabled,credential,version,routes,fallback,fallback_version)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,1,$10,$11,CASE WHEN $11::jsonb IS NULL THEN 0 ELSE 1 END)
-	ON CONFLICT (project_id,id) DO UPDATE SET
-			name=excluded.name,endpoint=excluded.endpoint,model=excluded.model,enabled=excluded.enabled,
-			credential=CASE WHEN $8 THEN excluded.credential ELSE gateway_models.credential END,
-			version=gateway_models.version+1,routes=excluded.routes,fallback=excluded.fallback,
-			fallback_version=CASE WHEN excluded.fallback IS NULL THEN 0 ELSE gateway_models.version+1 END
-		WHERE NOT $9 AND gateway_models.provider_id IS NULL RETURNING `+modelFields,
-		id, p.ID, body.Name, endpoint, providerModel, *body.Enabled, encrypted, replaceCredential, createOnly, pq.Array(routes), fallback))
-	if createOnly && err == errNotFound {
-		return reply{}, errAlreadyExists
-	}
-	if err == errNotFound {
-		return reply{}, errVersion
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	if _, err := op.exec("DELETE FROM gateway_model_circuits WHERE project_id=$1 AND model_id=$2", p.ID, id); err != nil {
-		return reply{}, err
-	}
-	return respond(200, m), op.expire()
-}
-
-func (op *operation) modelRoutesForPut(projectID, id string, input json.RawMessage) ([]string, error) {
-	var routes []string
+func parseModelRoutes(input json.RawMessage, prior []string) ([]string, error) {
 	if input == nil {
-		err := op.row("SELECT routes FROM gateway_models WHERE project_id=$1 AND id=$2", projectID, id).
-			Scan(pq.Array(&routes))
-		if errors.Is(err, sql.ErrNoRows) {
-			return []string{routeGateway}, nil
+		if len(prior) != 0 {
+			return prior, nil
 		}
-		return routes, err
+		return []string{routeGateway}, nil
 	}
+	var routes []string
 	if err := json.Unmarshal(input, &routes); err != nil || len(routes) == 0 || len(routes) > 2 ||
 		!subset(routes, []string{routeGateway, routeNodeDirect}) || (len(routes) == 2 && routes[0] == routes[1]) {
 		return nil, invalid("Model routes must contain gateway, node_direct or both")
@@ -209,6 +60,7 @@ func (g *Gateway) openCredential(project, id string, encrypted []byte) (string, 
 }
 
 type schedulingModel struct {
+	providerID string
 	version    int64
 	routes     []string
 	enabled    bool
@@ -220,8 +72,16 @@ func (m schedulingModel) readyOn(route string) bool {
 }
 
 func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, error) {
-	rows, err := op.rows(`SELECT id,version,routes,enabled,`+modelCredentialConfigured+` FROM gateway_models
-		WHERE project_id=$1 AND id=ANY($2)`, p.ID, pq.Array(p.Policy.ModelIDs))
+	rows, err := op.rows(`SELECT m.provider_id,m.model_id,m.version,m.routes,
+		(g.enabled AND p.enabled AND m.enabled AND m.present),
+		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$2))
+		FROM gateway_workbench_provider_grants g
+		JOIN gateway_workbench_providers p ON p.id=g.provider_id
+		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
+		WHERE g.workspace_id=$1 AND m.model_id=ANY($3)
+		ORDER BY (g.enabled AND p.enabled AND m.enabled AND m.present) DESC, m.provider_id`,
+		p.WorkspaceID, op.now, pq.Array(p.Policy.ModelIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -230,12 +90,99 @@ func (op *operation) schedulingModels(p Project) (map[string]schedulingModel, er
 	for rows.Next() {
 		var id string
 		var m schedulingModel
-		if err := rows.Scan(&id, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential); err != nil {
+		if err := rows.Scan(&m.providerID, &id, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential); err != nil {
 			return nil, err
 		}
-		models[id] = m
+		if _, exists := models[id]; !exists {
+			models[id] = m
+		}
 	}
 	return models, rows.Err()
+}
+
+func (op *operation) schedulingDispatchModel(workspaceID, providerID, modelID string) (schedulingModel, error) {
+	var m schedulingModel
+	err := op.row(`SELECT m.provider_id,m.version,m.routes,(g.enabled AND p.enabled AND m.enabled AND m.present),
+		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$4))
+		FROM gateway_workbench_provider_models m
+		JOIN gateway_workbench_providers p ON p.id=m.provider_id
+		JOIN gateway_workbench_provider_grants g ON g.provider_id=m.provider_id AND g.workspace_id=$3
+		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
+		WHERE m.provider_id=$1 AND m.model_id=$2`,
+		providerID, modelID, workspaceID, op.now).
+		Scan(&m.providerID, &m.version, pq.Array(&m.routes), &m.enabled, &m.credential)
+	if errors.Is(err, sql.ErrNoRows) {
+		return schedulingModel{}, nil
+	}
+	return m, err
+}
+
+func (op *operation) taskProviderModel(t taskState) (ProviderModelRef, int64, error) {
+	if t.ModelID == "" {
+		return ProviderModelRef{}, 0, nil
+	}
+	if t.workbench {
+		var ref ProviderModelRef
+		var version int64
+		err := op.row(`SELECT provider_id,provider_model_id,model_version FROM gateway_workbench_dispatches WHERE task_id=$1`,
+			t.ID).Scan(&ref.ProviderID, &ref.ModelID, &version)
+		return ref, version, missing(err)
+	}
+	rows, err := op.rows(`SELECT m.provider_id,m.version,m.routes,
+		(a.provider_id IS NOT NULL AND (a.available_until IS NULL OR a.available_until>$3))
+		FROM gateway_workbench_provider_grants g
+		JOIN gateway_workbench_providers p ON p.id=g.provider_id
+		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+		LEFT JOIN gateway_workbench_provider_availability a ON a.provider_id=p.id
+		WHERE g.workspace_id=$1 AND g.enabled AND p.enabled AND m.model_id=$2 AND m.enabled AND m.present
+		ORDER BY m.provider_id`,
+		t.WorkspaceID, t.ModelID, op.now)
+	if err != nil {
+		return ProviderModelRef{}, 0, err
+	}
+	defer rows.Close()
+	type match struct {
+		providerID string
+		version    int64
+	}
+	var matches []match
+	for rows.Next() {
+		var item match
+		var routes []string
+		var available bool
+		if err := rows.Scan(&item.providerID, &item.version, pq.Array(&routes), &available); err != nil {
+			return ProviderModelRef{}, 0, err
+		}
+		if t.AttemptModelRoute != "" {
+			if !slices.Contains(routes, t.AttemptModelRoute) || t.AttemptModelRoute == routeGateway && !available {
+				continue
+			}
+		} else if !slices.Contains(routes, routeNodeDirect) && (!slices.Contains(routes, routeGateway) || !available) {
+			continue
+		}
+		matches = append(matches, item)
+	}
+	if err := rows.Err(); err != nil {
+		return ProviderModelRef{}, 0, err
+	}
+	if len(matches) != 1 {
+		return ProviderModelRef{}, 0, errPolicy
+	}
+	return ProviderModelRef{ProviderID: matches[0].providerID, ModelID: t.ModelID}, matches[0].version, nil
+}
+
+func (op *operation) requireTaskModel(t taskState, modelVersion int64) error {
+	if t.ModelID == "" || t.workbench {
+		return nil
+	}
+	_, currentVersion, err := op.taskProviderModel(t)
+	if err != nil {
+		return err
+	}
+	if modelVersion > 0 && currentVersion != modelVersion {
+		return errPolicy
+	}
+	return nil
 }
 
 var (
@@ -275,8 +222,6 @@ const (
 	modelWaitHeader = "X-Gateway-Model-Wait"
 	// The detached dispatch may outlive the model deadline by this much to settle the receipt.
 	modelSettleSlack = 30 * time.Second
-	// A request without X-Gateway-Model-Wait waits synchronously, at most this long.
-	modelLegacyWait = 60 * time.Second
 )
 
 // modelPollInterval is how often a held retry re-reads the receipt when no notification arrives.
@@ -307,9 +252,9 @@ func (g *Gateway) handleModel(w http.ResponseWriter, r *http.Request) {
 	case err == nil && dispatch != nil && hold:
 		out, err = g.dispatchHeld(r, call, dispatch, actor)
 	case err == nil && dispatch != nil:
-		legacy, cancel := context.WithTimeout(r.Context(), min(g.callTimeout(), modelLegacyWait))
+		callCtx, cancel := context.WithTimeout(r.Context(), g.callTimeout())
 		defer cancel()
-		out, err = g.dispatchManagedModel(r.WithContext(legacy), call, dispatch, actor)
+		out, err = g.dispatchManagedModel(r.WithContext(callCtx), call, dispatch, actor)
 	case hold && errors.Is(err, errModelPending):
 		out, err = g.holdPendingModel(r, call)
 	}
@@ -607,7 +552,11 @@ func (op *operation) prepareModel(call modelCall) (reply, *modelDispatch, error)
 	if !errors.Is(err, sql.ErrNoRows) {
 		return reply{}, nil, err
 	}
-	fallback, err := op.attemptFallback(a, t)
+	ref, _, err := op.taskProviderModel(t)
+	if err != nil {
+		return reply{}, nil, err
+	}
+	fallback, err := op.attemptFallback(ref.ProviderID, a, t)
 	if err != nil {
 		return reply{}, nil, err
 	}
@@ -631,27 +580,29 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	if err := op.checkAttemptPolicy(a, t); err != nil {
 		return nil, err
 	}
-	dispatch := modelDispatch{key: key, fallback: fallback, deadline: deadline, payload: payload, hash: hash, attemptID: a.ID}
-	var model string
+	ref, _, err := op.taskProviderModel(t)
+	if err != nil {
+		return nil, err
+	}
+	dispatch := modelDispatch{key: key, fallback: fallback, deadline: deadline, payload: payload, hash: hash,
+		attemptID: a.ID, providerID: ref.ProviderID}
+	var model, credentialID, credentialScope string
 	var encrypted []byte
-	credentialID := t.ModelID
-	credentialScope := t.ProjectID
 	if key.RouteKey == primaryModelRoute {
 		var providerID, kind, mode string
-		if err := op.row(`SELECT COALESCE(p.endpoint,m.endpoint),m.model,COALESCE(p.credential,m.credential),
-			COALESCE(p.id,''),COALESCE(p.kind,''),COALESCE(p.connection_mode,'') FROM gateway_models m
-			LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
-			WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND m.version=$3`,
-			t.ProjectID, t.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind, &mode); err != nil {
+		if err := op.row(`SELECT p.endpoint,m.model_id,p.credential,p.id,p.kind,p.connection_mode
+			FROM gateway_workbench_provider_models m
+			JOIN gateway_workbench_providers p ON p.id=m.provider_id
+			WHERE m.provider_id=$1 AND m.model_id=$2 AND m.enabled AND m.present AND m.version=$3
+				AND p.enabled AND 'gateway'=ANY(m.routes)`,
+			ref.ProviderID, ref.ModelID, a.ModelVersion).Scan(&dispatch.endpoint, &model, &encrypted, &providerID, &kind, &mode); err != nil {
 			return nil, missing(err)
 		}
-		if providerID != "" {
-			credentialID, credentialScope = providerID, providerCredentialScope
-			dispatch.providerID, dispatch.providerKind = providerID, kind
-			dispatch.providerOutbound = mode == providerOutbound
-			if kind == providerOpenAI {
-				dispatch.endpoint += "/chat/completions"
-			}
+		credentialID, credentialScope = providerID, providerCredentialScope
+		dispatch.providerID, dispatch.providerKind = providerID, kind
+		dispatch.providerOutbound = mode == providerOutbound
+		if kind == providerOpenAI {
+			dispatch.endpoint += "/chat/completions"
 		}
 	} else {
 		target := fallback.target(routeGateway, key.RouteKey)
@@ -659,9 +610,8 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 			return nil, errPolicy
 		}
 		dispatch.endpoint, model, encrypted = target.Endpoint, target.Model, target.EncryptedCredential
-		credentialID = fallbackCredentialID(t.ModelID, key.RouteKey)
+		credentialID, credentialScope = fallbackCredentialID(ref.ModelID, key.RouteKey), ref.ProviderID
 	}
-	var err error
 	if !dispatch.providerOutbound {
 		dispatch.credential, err = op.gateway.openCredential(credentialScope, credentialID, encrypted)
 		if err != nil {
@@ -670,7 +620,7 @@ func (op *operation) prepareGatewayRoute(a attemptState, t taskState, key modelR
 	}
 	maxOutput, bounded := modelmeter.BoundedChat(payload)
 	entry, created, err := op.reserveManagedModel(a, t, dispatch.key, modelReservationOptions{
-		requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded, routeDeadline: deadline,
+		providerID: ref.ProviderID, requestHash: hash, requestedOutput: maxOutput, unbounded: !bounded, routeDeadline: deadline,
 	})
 	if err != nil {
 		return nil, err

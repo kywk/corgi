@@ -59,8 +59,8 @@ func (op *operation) checkModelBudget(a attemptState, workspaceID, projectID str
 	}
 	var activeUsage int64
 	if err := op.row(`SELECT COALESCE(sum(a.model_used),0) FROM gateway_attempts a
-		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.project_id=$1 AND a.reclaimed_at IS NULL`,
-		p.ID).Scan(&activeUsage); err != nil {
+		JOIN gateway_tasks t ON t.id=a.task_id WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL`,
+		p.WorkspaceID, p.ID).Scan(&activeUsage); err != nil {
 		return err
 	}
 	if activeUsage >= p.Policy.ModelRequestBudget-p.ModelRequestsUsed {
@@ -203,7 +203,12 @@ func reserveModelCall(op *operation) (reply, error) {
 
 func (op *operation) directModelReservation(a attemptState, t taskState, key modelRouteAttempt, profile string,
 	explicitRoute bool, opts *modelReservationOptions) (*modelFallback, error) {
-	policy, err := op.attemptFallback(a, t)
+	ref, _, err := op.taskProviderModel(t)
+	if err != nil {
+		return nil, err
+	}
+	opts.providerID = ref.ProviderID
+	policy, err := op.attemptFallback(ref.ProviderID, a, t)
 	if err != nil {
 		return nil, err
 	}

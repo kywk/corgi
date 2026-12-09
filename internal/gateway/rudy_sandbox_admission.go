@@ -58,10 +58,12 @@ type rudySandboxBudget struct {
 func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandboxBinding, string, error) {
 	var b rudySandboxBinding
 	var mode string
-	err := op.row(`SELECT m.version,m.model,COALESCE(p.id,''),COALESCE(p.endpoint,m.endpoint),
-		COALESCE(p.credential,m.credential),COALESCE(p.kind,''),COALESCE(p.connection_mode,''),COALESCE(p.manager_revision,0)
-		FROM gateway_models m LEFT JOIN gateway_workbench_providers p ON p.id=m.provider_id
-		WHERE m.project_id=$1 AND m.id=$2 AND m.enabled AND 'gateway'=ANY(m.routes)`, scope.ProjectID, modelID).
+	err := op.row(`SELECT m.version,m.model_id,p.id,p.endpoint,p.credential,p.kind,p.connection_mode,COALESCE(p.manager_revision,0)
+		FROM gateway_workbench_provider_grants g
+		JOIN gateway_workbench_providers p ON p.id=g.provider_id
+		JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+		WHERE g.workspace_id=$1 AND g.enabled AND p.enabled AND m.model_id=$2 AND m.enabled AND m.present AND 'gateway'=ANY(m.routes)
+		ORDER BY p.id LIMIT 1`, scope.WorkspaceID, modelID).
 		Scan(&b.Version, &b.Name, &b.Provider, &b.endpoint, &b.encrypted, &b.providerKind, &mode, &b.managerRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, "model_unavailable", nil
@@ -69,33 +71,26 @@ func (op *operation) rudySandboxBinding(scope Scope, modelID string) (rudySandbo
 	if err != nil {
 		return b, "", err
 	}
-	allowed, err := op.legacyProviderModelAllowed(scope.ProjectID, scope.WorkspaceID, modelID)
-	if err != nil || !allowed {
-		return b, "model_unavailable", err
-	}
-	b.credentialScope, b.credentialID = scope.ProjectID, modelID
-	if b.Provider != "" {
-		b.credentialScope, b.credentialID = providerCredentialScope, b.Provider
-		switch {
-		case b.providerKind == providerOpenAI && mode == providerInbound:
-			b.endpoint += "/chat/completions"
-		case b.providerKind == providerManager && b.managerRevision > 0:
-			b.providerOutbound = mode == providerOutbound
-		default:
-			return b, "sandbox_model_unsupported", nil
-		}
+	b.credentialScope, b.credentialID = providerCredentialScope, b.Provider
+	switch {
+	case b.providerKind == providerOpenAI && mode == providerInbound:
+		b.endpoint += "/chat/completions"
+	case b.providerKind == providerManager && b.managerRevision > 0:
+		b.providerOutbound = mode == providerOutbound
+	default:
+		return b, "sandbox_model_unsupported", nil
 	}
 	if !b.providerOutbound && (b.endpoint == "" || len(b.encrypted) == 0) {
 		return b, "sandbox_model_unsupported", nil
 	}
-	b.price, err = op.modelPrice(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute)
+	b.price, err = op.modelPrice(b.Provider, modelID, b.Version, routeGateway, primaryModelRoute)
 	if err != nil {
 		return b, "", err
 	}
 	if b.price == nil {
 		return b, "priced_model_required", nil
 	}
-	b.budget, err = op.costPriceUsable(scope.ProjectID, modelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
+	b.budget, err = op.costPriceUsable(scope.WorkspaceID, scope.ProjectID, b.Provider, modelID, b.Version, routeGateway, primaryModelRoute, b.price, true)
 	if err == errCostRoute {
 		return b, "priced_model_required", nil
 	}
@@ -323,7 +318,7 @@ func (op *operation) checkRudySandboxBudget(run rudySandboxRun, budget costBudge
 	if reason, err := v.projectBlocker(op, run.Budget.MaxRequests); reason != "" || err != nil {
 		return reason, err
 	}
-	err := op.checkCostCapacity(run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
+	err := op.checkCostCapacity(run.WorkspaceID, run.ProjectID, run.Budget.Currency, budget, op.now, run.Budget.Ceiling)
 	if err == errCostBudget {
 		return errCostBudget.Code, nil
 	}

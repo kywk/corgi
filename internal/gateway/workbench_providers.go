@@ -2,12 +2,16 @@ package gateway
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 )
 
 const (
@@ -62,8 +66,11 @@ func validProviderModelID(id string) bool {
 
 type workbenchProviderModel struct {
 	ProviderModelRef
-	Enabled bool `json:"enabled"`
-	Present bool `json:"present"`
+	Enabled  bool               `json:"enabled"`
+	Present  bool               `json:"present"`
+	Version  int64              `json:"version"`
+	Routes   []string           `json:"routes"`
+	Fallback *modelFallbackInfo `json:"fallback,omitempty"`
 }
 
 type workbenchProviderGrant struct {
@@ -73,19 +80,18 @@ type workbenchProviderGrant struct {
 }
 
 func (g *Gateway) workbenchProviderRoutes() {
-	g.route("GET /v1/admin/workbench/providers", adminSession, "", listWorkbenchProviders)
-	g.route("PUT /v1/admin/workbench/providers/{provider_id}", adminSession, "provider.settings.write", putWorkbenchProvider)
-	g.route("GET /v1/admin/workbench/providers/{provider_id}/models", adminSession, "", listWorkbenchProviderModels)
-	g.route("PUT /v1/admin/workbench/providers/{provider_id}/models/{model_id}", adminSession, "provider.model.write", putWorkbenchProviderModel)
-	g.mux.HandleFunc("POST /v1/admin/workbench/providers/{provider_id}/sync", routeHandler(g.syncWorkbenchProvider))
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/provider-grants", adminSession, "", listWorkbenchProviderGrants)
-	g.route("PUT /v1/admin/workbench/workspaces/{workspace_id}/provider-grants/{provider_id}", adminSession, "provider.grant.write", putWorkbenchProviderGrant)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/models", adminSession, "", listWorkbenchEligibleModels)
+	g.route("GET /v1/admin/providers", adminSession, "", listWorkbenchProviders)
+	g.route("PUT /v1/admin/providers/{provider_id}", adminSession, "provider.settings.write", putWorkbenchProvider)
+	g.route("GET /v1/admin/providers/{provider_id}/models", adminSession, "", listWorkbenchProviderModels)
+	g.route("PUT /v1/admin/providers/{provider_id}/models/{model_id}", adminSession, "provider.settings.write", putWorkbenchProviderModel)
+	g.mux.HandleFunc("POST /v1/admin/providers/{provider_id}/sync", routeHandler(g.syncWorkbenchProvider))
+	g.route("GET /v1/admin/workspaces/{workspace_id}/provider-grants", adminSession, "", listWorkbenchProviderGrants)
+	g.route("PUT /v1/admin/workspaces/{workspace_id}/provider-grants/{provider_id}", adminSession, "provider.grant.write", putWorkbenchProviderGrant)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/models", adminSession, "", listWorkbenchEligibleModels)
 }
 
 func (op *operation) authorizeProviderAction(action, workspaceID string) error {
-	_, err := op.authorizeWorkbench(action, workbenchScope{WorkspaceID: workspaceID})
-	return err
+	return op.authorizeScope(action, workspaceID, "")
 }
 
 const workbenchProviderFields = `p.id,p.kind,p.name,p.endpoint,p.enabled,
@@ -218,8 +224,11 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if resetCatalog && version != 0 {
-		// Price versions and prepared calls are anchored to the v1 model's version.
-		if _, err := op.exec(`UPDATE gateway_models SET version=version+1 WHERE provider_id=$1`, id); err != nil {
+		// Price versions, fallback approvals and prepared calls follow the model's version.
+		if _, err := op.exec(`UPDATE gateway_workbench_provider_models SET version=version+1 WHERE provider_id=$1`, id); err != nil {
+			return reply{}, err
+		}
+		if _, err := op.exec(`DELETE FROM gateway_model_circuits WHERE provider_id=$1`, id); err != nil {
 			return reply{}, err
 		}
 	}
@@ -237,9 +246,15 @@ func putWorkbenchProvider(op *operation) (reply, error) {
 	return respond(http.StatusOK, p), op.expire()
 }
 
+const workbenchProviderModelFields = `provider_id,model_id,enabled,present,version,routes,` + currentModelFallback
+
 func scanWorkbenchProviderModel(row scanner) (workbenchProviderModel, error) {
 	var m workbenchProviderModel
-	err := row.Scan(&m.ProviderID, &m.ModelID, &m.Enabled, &m.Present)
+	var raw []byte
+	err := row.Scan(&m.ProviderID, &m.ModelID, &m.Enabled, &m.Present, &m.Version, pq.Array(&m.Routes), &raw)
+	if err == nil && raw != nil {
+		err = json.Unmarshal(raw, &m.Fallback)
+	}
 	return m, missing(err)
 }
 
@@ -251,7 +266,7 @@ func listWorkbenchProviderModels(op *operation) (reply, error) {
 	if _, err := op.workbenchProvider(id); err != nil {
 		return reply{}, err
 	}
-	rows, err := op.rows(`SELECT provider_id,model_id,enabled,present FROM gateway_workbench_provider_models
+	rows, err := op.rows(`SELECT `+workbenchProviderModelFields+` FROM gateway_workbench_provider_models
 		WHERE provider_id=$1 ORDER BY model_id`, id)
 	if err != nil {
 		return reply{}, err
@@ -268,13 +283,65 @@ func putWorkbenchProviderModel(op *operation) (reply, error) {
 	if !(ProviderModelRef{ProviderID: id, ModelID: modelID}).valid() {
 		return reply{}, errNotFound
 	}
-	enabled, err := decodeProviderEnabled(op.request)
+	var body struct {
+		Enabled  *bool           `json:"enabled"`
+		Routes   json.RawMessage `json:"routes"`
+		Fallback json.RawMessage `json:"fallback"`
+	}
+	if err := decode(op.request, &body, false); err != nil {
+		return reply{}, err
+	}
+	if body.Enabled == nil {
+		return reply{}, invalid("enabled is required")
+	}
+	var providerKind, providerEndpoint, providerMode string
+	var providerCredential bool
+	err := op.row(`SELECT kind,endpoint,credential IS NOT NULL,connection_mode FROM gateway_workbench_providers WHERE id=$1`, id).
+		Scan(&providerKind, &providerEndpoint, &providerCredential, &providerMode)
+	if err != nil {
+		return reply{}, missing(err)
+	}
+	var priorRoutes []string
+	var priorFallback []byte
+	var priorVersion, priorFallbackVersion int64
+	err = op.row(`SELECT version,routes,fallback,fallback_version FROM gateway_workbench_provider_models
+		WHERE provider_id=$1 AND model_id=$2`, id, modelID).
+		Scan(&priorVersion, pq.Array(&priorRoutes), &priorFallback, &priorFallbackVersion)
+	exists := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return reply{}, err
+	}
+	routes, err := parseModelRoutes(body.Routes, priorRoutes)
 	if err != nil {
 		return reply{}, err
 	}
-	m, err := scanWorkbenchProviderModel(op.row(`UPDATE gateway_workbench_provider_models SET enabled=$3
-		WHERE provider_id=$1 AND model_id=$2 RETURNING provider_id,model_id,enabled,present`, id, modelID, enabled))
+	if !exists && slices.Contains(routes, routeGateway) {
+		return reply{}, errNotFound
+	}
+	fallback, err := op.providerFallbackForPut(id, modelID, providerEndpoint, providerMode == providerOutbound,
+		routes, priorRoutes, priorVersion, priorFallbackVersion, priorFallback, body.Fallback)
 	if err != nil {
+		return reply{}, err
+	}
+	var m workbenchProviderModel
+	if exists {
+		m, err = scanWorkbenchProviderModel(op.row(`UPDATE gateway_workbench_provider_models
+			SET enabled=$3,version=version+1,routes=$4,fallback=$5,
+				fallback_version=CASE WHEN $5::jsonb IS NULL THEN 0 ELSE version+1 END
+			WHERE provider_id=$1 AND model_id=$2 RETURNING `+workbenchProviderModelFields,
+			id, modelID, *body.Enabled, pq.Array(routes), fallback))
+	} else {
+		// Pure node_direct models do not require Gateway catalog discovery.
+		m, err = scanWorkbenchProviderModel(op.row(`INSERT INTO gateway_workbench_provider_models
+			(provider_id,model_id,enabled,present,version,routes,fallback,fallback_version)
+			VALUES ($1,$2,$3,true,1,$4,$5,CASE WHEN $5::jsonb IS NULL THEN 0 ELSE 1 END)
+			RETURNING `+workbenchProviderModelFields,
+			id, modelID, *body.Enabled, pq.Array(routes), fallback))
+	}
+	if err != nil {
+		return reply{}, err
+	}
+	if _, err := op.exec(`DELETE FROM gateway_model_circuits WHERE provider_id=$1 AND model_id=$2`, id, modelID); err != nil {
 		return reply{}, err
 	}
 	op.event.ResourceID = id + "/" + modelID
@@ -363,8 +430,8 @@ func listWorkbenchEligibleModels(op *operation) (reply, error) {
 	return respond(http.StatusOK, map[string][]ProviderModelRef{"models": models}), err
 }
 
-// requireProviderModel is for PW06 binding and dispatch transactions. The
-// caller authenticates the action and supplies the canonical Project scope.
+// requireProviderModel checks whether a Project's Workspace holds an active
+// eligible Provider grant for ref.
 func (op *operation) requireProviderModel(scope Scope, ref ProviderModelRef) error {
 	if !validWorkbenchScope(scope) {
 		return errNotFound
@@ -384,56 +451,4 @@ func (op *operation) requireProviderModel(scope Scope, ref ProviderModelRef) err
 		return errPolicy
 	}
 	return nil
-}
-
-// legacyProviderModelAllowed leaves existing v1 model IDs on their original
-// path. An explicitly linked model needs a confirmed pair and a live grant.
-func (op *operation) legacyProviderModelAllowed(projectID, workspaceID, modelID string) (bool, error) {
-	if modelID == "" {
-		return true, nil
-	}
-	var allowed bool
-	err := op.row(`SELECT NOT EXISTS (SELECT 1 FROM gateway_models m WHERE m.project_id=$1 AND m.id=$3 AND m.provider_id IS NOT NULL
-		AND NOT gateway_workbench_provider_allows_legacy($1,$2,m.provider_id,m.provider_model_id,$4))`,
-		projectID, workspaceID, modelID, op.now).Scan(&allowed)
-	return allowed, err
-}
-
-func (op *operation) requireLegacyProviderModel(projectID, workspaceID, modelID string) error {
-	allowed, err := op.legacyProviderModelAllowed(projectID, workspaceID, modelID)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return errPolicy
-	}
-	return nil
-}
-
-func (op *operation) putProviderBackedModel(projectID, id, name string, enabled bool, ref ProviderModelRef) (reply, error) {
-	if !ref.valid() {
-		return reply{}, invalid("Invalid provider_model")
-	}
-	var modelID string
-	if err := op.row(`SELECT model_id FROM gateway_workbench_provider_models WHERE provider_id=$1 AND model_id=$2`,
-		ref.ProviderID, ref.ModelID).Scan(&modelID); err != nil {
-		return reply{}, missing(err)
-	}
-	createOnly := op.request.Header.Get("If-None-Match") == "*"
-	m, err := scanModel(op.row(`INSERT INTO gateway_models
-		(project_id,id,name,endpoint,model,enabled,version,routes,provider_id,provider_model_id)
-		VALUES ($1,$2,$3,'',$4,$5,1,ARRAY['gateway'],$6,$4)
-		ON CONFLICT (project_id,id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled,version=gateway_models.version+1
-		WHERE NOT $7 AND gateway_models.provider_id=excluded.provider_id AND gateway_models.provider_model_id=excluded.provider_model_id
-		RETURNING `+modelFields, projectID, id, name, ref.ModelID, enabled, ref.ProviderID, createOnly))
-	if err == errNotFound {
-		if createOnly {
-			return reply{}, errAlreadyExists
-		}
-		return reply{}, errVersion
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	return respond(http.StatusOK, m), op.expire()
 }

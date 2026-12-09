@@ -54,7 +54,6 @@ type (
 	Task           = core.Task
 	AttemptLease   = core.AttemptLease
 	ResourceLease  = core.ResourceLease
-	Model          = core.Model
 	ToolGrant      = core.ToolGrant
 )
 

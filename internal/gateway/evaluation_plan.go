@@ -198,16 +198,21 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 		}
 		plan.Execution.ResourceManifests[side] = manifest
 		var version int64
-		var model string
-		err = op.row(`SELECT version,model FROM gateway_models WHERE project_id=$1 AND id=$2 AND enabled
-			AND 'gateway'=ANY(routes) AND credential IS NOT NULL`, project.ID, agent.ModelID).Scan(&version, &model)
+		var providerID, model string
+		err = op.row(`SELECT m.version,m.model_id,p.id
+			FROM gateway_workbench_provider_grants g
+			JOIN gateway_workbench_providers p ON p.id=g.provider_id
+			JOIN gateway_workbench_provider_models m ON m.provider_id=g.provider_id
+			WHERE g.workspace_id=$1 AND m.model_id=$2 AND g.enabled AND p.enabled AND m.enabled AND m.present
+				AND 'gateway'=ANY(m.routes) AND p.credential IS NOT NULL
+			ORDER BY p.id LIMIT 1`, project.WorkspaceID, agent.ModelID).Scan(&version, &model, &providerID)
 		if missing(err) == errNotFound {
 			return plan, errEvaluationRoute
 		}
 		if err != nil {
 			return plan, err
 		}
-		price, err := op.modelPrice(project.ID, agent.ModelID, version, routeGateway, primaryModelRoute)
+		price, err := op.modelPrice(providerID, agent.ModelID, version, routeGateway, primaryModelRoute)
 		if err != nil {
 			return plan, err
 		}
