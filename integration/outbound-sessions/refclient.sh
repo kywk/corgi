@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 參考客戶端：以 cmd/node 驗證 SA5（同一身分兩個程序，舊者收到 session_superseded 停止；
-# 他人 token 開 session 回 404）與既有 /heartbeat 回歸（disable_session 的舊協定）。
+# 他人 token 開 session 回 404）。
 set -euo pipefail
 usage() { echo 'Usage: integration/outbound-sessions/refclient.sh'; }
 while getopts 'h' opt; do

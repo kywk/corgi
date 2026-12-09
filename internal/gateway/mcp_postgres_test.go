@@ -260,7 +260,7 @@ func TestPostgresManagedMCPTool(t *testing.T) {
 			worker, err := runtime.NewMCPChatWorker(node, nil, nil, func(_ context.Context, _ runtime.Assignment, text string) (string, error) {
 				stored = text
 				return "ref:mcp", nil
-			}, map[string]runtime.MCPConfig{"alpha": {
+			}, map[runtime.ProjectKey]runtime.MCPConfig{{WorkspaceID: "alpha", ProjectID: "qa"}: {
 				Endpoint: mcp.URL + path, ProjectKey: tc.key, Token: mcpToken,
 				Tools: map[string]runtime.MCPToolBinding{
 					"records.read": {Name: "records.lookup", FunctionName: "lookup_record"},

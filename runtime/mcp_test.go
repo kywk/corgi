@@ -44,7 +44,7 @@ func TestMCPCallFailsClosed(t *testing.T) {
 			})
 			calls := 0
 			server := &mcpServer{
-				endpoint: "https://mcp.test/tools", token: "mcp-key", projectID: "notes", projectKey: "project-key", gateway: node,
+				endpoint: "https://mcp.test/tools", token: "mcp-key", project: ProjectKey{WorkspaceID: "qa", ProjectID: "notes"}, projectKey: "project-key", gateway: node,
 				tools: map[string]MCPToolBinding{"notes.read": {Name: "read_note"}},
 				client: noRedirectClient(&http.Client{Transport: testTransport(func(req *http.Request) (*http.Response, error) {
 					calls++

@@ -54,7 +54,7 @@ func (op *operation) validateAgentResourcePackageCapabilities(node Node, c *agen
 		seen[key] = true
 	}
 	for _, ready := range c.ReadyPackages {
-		if !slices.Contains(node.ProjectIDs, ready.ProjectID) {
+		if !slices.ContainsFunc(node.Projects, func(p NodeProject) bool { return p.ProjectID == ready.ProjectID }) {
 			return errNotFound
 		}
 	}

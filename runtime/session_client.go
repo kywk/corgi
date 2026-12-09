@@ -16,8 +16,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
-
-	"github.com/whippet/corgi/internal/agentresources"
 )
 
 // Node session client (contracts/node-sessions-v1.md). A sessionLink owns one
@@ -122,7 +120,6 @@ type sessionEvent struct {
 	gen          uint64 // beat generation this state answers
 	registered   bool   // state came from a re-registration
 	err          error  // stop the runtime
-	unsupported  bool   // Gateway has no node sessions: use the legacy protocol
 	beatRejected bool   // Gateway rejected the heartbeat body
 }
 
@@ -141,8 +138,6 @@ type sessionLink struct {
 	failures  int
 	fallbacks int
 	opened    *sessionOpened
-	resource  bool
-	policy    bool
 	interval  atomic.Int64 // seconds, from the latest state
 
 	useSocket  bool
@@ -210,14 +205,11 @@ func (l *sessionLink) run(ctx context.Context) {
 	defer close(l.done)
 	registered := false
 	for ctx.Err() == nil {
-		opened, headers, err := l.open(ctx)
-		openFailed := err != nil
+		opened, _, err := l.open(ctx)
 		if err == nil {
 			registered = false
 			l.mu.Lock()
 			l.opened, l.closedByGW = opened, false
-			l.resource = headers.Get(agentresources.ProtocolHeader) == "1"
-			l.policy = headers.Get(agentresources.PolicyProtocolHeader) == "2"
 			l.mu.Unlock()
 			l.interval.Store(opened.HeartbeatIntervalSeconds)
 			err = l.serve(ctx, opened)
@@ -229,11 +221,6 @@ func (l *sessionLink) run(ctx context.Context) {
 		switch {
 		case errors.Is(err, errSessionReopen):
 			err = nil
-		case openFailed && errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
-			// Opening a session answers 404 only when the Gateway has no node
-			// sessions, including after a rollback to an older release.
-			l.send(ctx, sessionEvent{unsupported: true})
-			return
 		case errors.As(err, &apiErr) && apiErr.Code == "invalid_state" && !registered:
 			// The node lost its registration: register again, then reopen.
 			registered = true
@@ -257,7 +244,7 @@ func (l *sessionLink) run(ctx context.Context) {
 }
 
 func (l *sessionLink) send(ctx context.Context, ev sessionEvent) {
-	if ev.err == nil && ev.state == nil && !ev.unsupported && !ev.beatRejected {
+	if ev.err == nil && ev.state == nil && !ev.beatRejected {
 		return
 	}
 	select {
@@ -389,15 +376,6 @@ func (l *sessionLink) emit(ctx context.Context, st *sessionState, gen uint64, he
 	}
 	l.mu.Lock()
 	l.failures = 0
-	if headers != nil {
-		if v := headers.Get(agentresources.ProtocolHeader); v != "" {
-			l.resource = v == "1"
-		}
-		if v := headers.Get(agentresources.PolicyProtocolHeader); v != "" {
-			l.policy = v == "2"
-		}
-	}
-	st.resourceProtocol, st.policyProtocol = l.resource, l.policy && l.resource
 	l.mu.Unlock()
 	if st.HeartbeatIntervalSeconds > 0 {
 		l.interval.Store(st.HeartbeatIntervalSeconds)
@@ -430,11 +408,6 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 	}
 	conn.SetReadLimit(sessionReadLimit)
 	defer conn.CloseNow()
-	if v := resp.Header.Get(agentresources.ProtocolHeader); v != "" {
-		l.mu.Lock()
-		l.resource = v == "1"
-		l.mu.Unlock()
-	}
 
 	var (
 		sentMu   sync.Mutex

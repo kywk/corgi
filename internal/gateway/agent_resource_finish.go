@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -219,7 +218,7 @@ func (op *operation) checkFinishReplayScope(a attemptState, t taskState, v2 bool
 	if err != nil {
 		return err
 	}
-	if !enabled || !node.Enabled || !slices.Contains(node.ProjectIDs, t.ProjectID) || !node.allowsWorkspace(t.WorkspaceID) {
+	if !enabled || !node.Enabled || !node.allows(t.WorkspaceID, t.ProjectID) {
 		return errStale
 	}
 	if v2 && (node.ModelRoute != a.ModelRoute ||

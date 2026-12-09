@@ -215,7 +215,7 @@ func (v *schedulingProject) loadSchedulingNodes(op *operation) error {
 		return nil
 	}
 	var err error
-	v.nodes, err = op.nodesForProject(v.project.ID)
+	v.nodes, err = op.nodesForProject(v.project.WorkspaceID, v.project.ID)
 	return err
 }
 
@@ -225,7 +225,7 @@ func nodeReadinessView(n Node, reason string) *diagnosticReadiness {
 	}
 }
 
-func attemptReadiness(n Node, projectID string, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
+func attemptReadiness(n Node, workspaceID, projectID string, model schedulingModel, a diagnosticAttempt) *diagnosticReadiness {
 	reason := "ready"
 	var resources *agentresources.Manifest
 	if a.Snapshot != nil {
@@ -240,7 +240,7 @@ func attemptReadiness(n Node, projectID string, model schedulingModel, a diagnos
 		reason = "model_not_configured"
 	case a.modelBindingID != "" && model.version != a.ModelVersion:
 		reason = "model_version_changed"
-	case a.modelBindingID != "" && !n.readyForModel(projectID, a.modelBindingID, model):
+	case a.modelBindingID != "" && !n.readyForModel(workspaceID, projectID, a.modelBindingID, model):
 		reason = reasonModelNotReady
 	case !n.AgentResourceCapabilities.Supports(projectID, resources):
 		reason = reasonAgentResourcesNotReady
@@ -383,7 +383,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 	byID := make(map[string]*diagnosticAttempt, len(attempts))
 	nodes := make(map[string]Node, len(view.nodes))
 	for _, node := range view.nodes {
-		if node.allowsWorkspace(t.WorkspaceID) {
+		if node.allows(t.WorkspaceID, t.ProjectID) {
 			nodes[node.ID] = node
 		}
 	}
@@ -391,7 +391,7 @@ func (op *operation) diagnosticAttempts(t taskState, view *schedulingProject) ([
 		a := &attempts[i]
 		byID[a.ID] = a
 		if node, ok := nodes[a.NodeID]; ok {
-			a.Readiness = attemptReadiness(node, t.ProjectID, view.models[a.modelBindingID], *a)
+			a.Readiness = attemptReadiness(node, t.WorkspaceID, t.ProjectID, view.models[a.modelBindingID], *a)
 		}
 	}
 	rows, err = op.rows(`SELECT m.attempt_id,m.request_id,m.status FROM gateway_attempts a
