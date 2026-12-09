@@ -16,9 +16,9 @@ type AgentCustomization struct {
 }
 
 type WorkspaceAgentAssignment struct {
-	ProjectID                 string                     `json:"project_id"`
-	WorkspaceID               string                     `json:"workspace_id"`
-	AgentID                   string                     `json:"agent_id"`
+	ProjectID   string `json:"project_id"`
+	WorkspaceID string `json:"workspace_id"`
+	AgentID     string `json:"agent_id"`
 	ProviderModelRef
 	Revision                  int64                      `json:"revision"`
 	AllowProjectCustomization bool                       `json:"allow_project_customization"`
@@ -317,36 +317,26 @@ func (a CompanyAgent) allowedBy(policy Policy) bool {
 		slices.Contains(policy.ModelIDs, a.ModelID)
 }
 
-func (a CompanyAgent) modelReady(models map[ProviderModelRef]schedulingModel) bool {
-	return models[a.providerModel()].readyOn(a.ModelRoute)
+func (a CompanyAgent) modelReady(model schedulingModel) bool {
+	if a.ModelRoute == routeExternal {
+		return model.enabled && model.credential
+	}
+	return model.readyOn(a.ModelRoute)
 }
 
 func (op *operation) projectSchedulingModels(p Project) (map[ProviderModelRef]schedulingModel, error) {
-	rows, err := op.rows(`SELECT e.provider_id,e.model_id,wp.version,wp.kind,wp.credential IS NOT NULL
-		FROM gateway_workbench_eligible_models e
-		JOIN gateway_workbench_providers wp ON wp.id=e.provider_id
-		WHERE e.workspace_id=$1 AND e.model_id=ANY($2) AND (e.available_until IS NULL OR e.available_until>$3)`,
-		p.WorkspaceID, pq.Array(p.Policy.ModelIDs), op.now)
+	models := make(map[ProviderModelRef]schedulingModel)
+	if len(p.Policy.ModelIDs) == 0 {
+		return models, nil
+	}
+	available, err := op.selectableProviderModels(p.WorkspaceID, p.Policy.ModelIDs)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	models := make(map[ProviderModelRef]schedulingModel)
-	for rows.Next() {
-		var ref ProviderModelRef
-		var kind string
-		var version int64
-		var credential bool
-		if err := rows.Scan(&ref.ProviderID, &ref.ModelID, &version, &kind, &credential); err != nil {
-			return nil, err
-		}
-		routes := []string{routeGateway, routeNodeDirect}
-		if kind == providerManager {
-			routes = append(routes, routeExternal)
-		}
-		models[ref] = schedulingModel{version: version, routes: routes, enabled: true, credential: credential}
+	for _, model := range available {
+		models[model.ref()] = model
 	}
-	return models, rows.Err()
+	return models, nil
 }
 
 // authorizedCompanyAgent keeps the current scope and Agent policy checks on
@@ -369,11 +359,14 @@ func (op *operation) authorizedCompanyAgent(p Project, workspaceID, agentID stri
 	if !a.allowedBy(p.Policy) {
 		return WorkspaceAgentAssignment{}, errPolicy
 	}
-	models, err := op.projectSchedulingModels(p)
+	model, err := op.schedulingProviderModel(p.WorkspaceID, s.ProviderModelRef)
+	if missing(err) == errNotFound {
+		return WorkspaceAgentAssignment{}, errPolicy
+	}
 	if err != nil {
 		return WorkspaceAgentAssignment{}, err
 	}
-	if !a.modelReady(models) {
+	if !a.modelReady(model) {
 		return WorkspaceAgentAssignment{}, errPolicy
 	}
 	return s, nil
@@ -440,7 +433,7 @@ func (op *operation) listCompanyAgents(p Project, workspaceID string) ([]Company
 	}
 	for _, s := range assignments {
 		a := s.Agent
-		if a.Enabled && a.allowedBy(p.Policy) && a.modelReady(models) {
+		if a.Enabled && a.allowedBy(p.Policy) && a.modelReady(models[s.ProviderModelRef]) {
 			agents = append(agents, CompanyAgentSummary{ID: a.ID, Name: a.Name})
 		}
 	}

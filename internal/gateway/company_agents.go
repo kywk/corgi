@@ -273,12 +273,13 @@ func (a CompanyAgent) values() []any {
 func (op *operation) validateCompanyAgentModel(a CompanyAgent) error {
 	var exists bool
 	err := op.row(`SELECT EXISTS (
-		SELECT 1 FROM gateway_workbench_provider_models m
-		JOIN gateway_workbench_providers p ON p.id=m.provider_id
-		WHERE m.provider_id=$1 AND m.model_id=$2 AND m.present AND ($3<>'external' OR p.kind='mcp_manager')
+		SELECT 1 FROM gateway_provider_models m
+		JOIN gateway_providers p ON p.id=m.provider_id
+		WHERE m.provider_id=$1 AND m.model_id=$2 AND m.present AND
+			CASE WHEN $3='external' THEN p.kind='mcp_manager' ELSE $3=ANY(m.routes) END
 	)`, a.ProviderID, a.ModelID, a.ModelRoute).Scan(&exists)
 	if err == nil && !exists {
-		return invalid("The model must be declared by its Provider, and external agents require an MCP Manager Provider")
+		return invalid("The Provider must declare the model for this route. External agents require an MCP Manager Provider")
 	}
 	return err
 }
@@ -412,7 +413,6 @@ func updateCompanyAgent(op *operation) (reply, error) {
 		companyAgentConfig
 		Pricing   *AgentPricing   `json:"pricing"`
 		Resources json.RawMessage `json:"agent_resources"`
-
 	}{companyAgentConfig: before.companyAgentConfig}
 	body.Tools, body.Skills = slices.Clone(before.Tools), slices.Clone(before.Skills)
 	if err := decode(op.request, &body, false); err != nil {
@@ -448,7 +448,7 @@ func (op *operation) saveCompanyAgent(a CompanyAgent, before *CompanyAgent) erro
 		var denied bool
 		err := op.row(`SELECT EXISTS (
 			SELECT 1 FROM gateway_project_agents s WHERE s.agent_id=$1 AND NOT EXISTS (
-				SELECT 1 FROM gateway_workbench_eligible_models m
+				SELECT 1 FROM gateway_provider_eligible_models m
 				WHERE m.workspace_id=s.workspace_id AND m.provider_id=$2 AND m.model_id=$3
 					AND (m.available_until IS NULL OR m.available_until>$4)
 			)

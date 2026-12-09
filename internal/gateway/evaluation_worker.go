@@ -201,12 +201,12 @@ func evaluationEvent(run evaluationRun, at time.Time, action, outcome string) Au
 }
 
 type evaluationJob struct {
-	run       evaluationRun
-	caseID    string
-	side      string
-	binding   evaluationBinding
-	price     modelPrice
-	execution *evaluationExecution
+	run             evaluationRun
+	caseID          string
+	side            string
+	binding         evaluationBinding
+	price           modelPrice
+	execution       *evaluationExecution
 	providerVersion int64
 }
 
@@ -225,7 +225,8 @@ func (g *Gateway) evaluateCases(ctx context.Context, work queuedEvaluation) erro
 				return err
 			}
 			binding := []evaluationBinding{work.Baseline, work.Candidate}[i]
-			job := evaluationJob{work.evaluationRun, test.ID, side, binding, execution.Prices[i], &execution, execution.ProviderVersions[i]}
+			job := evaluationJob{run: work.evaluationRun, caseID: test.ID, side: side, binding: binding,
+				price: execution.Prices[i], execution: &execution, providerVersion: execution.ProviderVersions[i]}
 			domain := ""
 			if execution.DomainInstructions != nil {
 				domain = execution.DomainInstructions[i]
@@ -315,10 +316,9 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err := op.checkEvaluationFences(job.run, job.execution); err != nil {
 			return err
 		}
-		var model string
 		var encrypted []byte
 		t := job.run.Target
-		err := op.row(`SELECT p.endpoint,e.model_id,p.credential `+evaluationModels+`
+		err := op.row(`SELECT p.endpoint,p.credential `+evaluationModels+`
 			AND m.version=$5 AND p.version=$6 AND EXISTS (
 				SELECT 1 FROM gateway_projects gp JOIN gateway_project_agents a
 					ON a.workspace_id=gp.workspace_id AND a.project_id=gp.id
@@ -327,7 +327,7 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 					AND c.enabled AND c.deleted_at IS NULL)`,
 			t.WorkspaceID, job.binding.ProviderID, job.binding.ModelID, op.now, job.binding.ModelVersion,
 			job.providerVersion, t.ProjectID, job.run.PolicyVersion, t.AgentID).
-			Scan(&dispatch.endpoint, &model, &encrypted)
+			Scan(&dispatch.endpoint, &encrypted)
 		if errors.Is(err, sql.ErrNoRows) {
 			return evaluationCaseError("model_or_policy_changed")
 		}
@@ -339,7 +339,7 @@ func (g *Gateway) evaluationCompletion(ctx context.Context, job evaluationJob, r
 		if err != nil {
 			return err
 		}
-		wire, _, err := evaluationWire(request, model, job.price)
+		wire, _, err := evaluationWire(request, job.binding.ModelID, job.price)
 		if err == errEvaluationInput {
 			return evaluationCaseError("input_limit")
 		}

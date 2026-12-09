@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -63,9 +64,9 @@ func ea6DirectTarget(key, digest string) map[string]any {
 	}
 }
 
-func ea6Price(f fixture, model Model, route, key, binding string, outputLimit int) {
+func ea6Price(f fixture, model workbenchProviderModel, route, key, binding string, outputLimit int) {
 	f.t.Helper()
-	f.want(200, "POST", "/admin/projects/"+model.ProjectID+"/models/"+model.ID+"/prices", testAdmin, "", map[string]any{
+	f.want(200, "PUT", providerAdminPath+"/"+model.ProviderID+"/models/"+model.ModelID+"/prices", testAdmin, "", map[string]any{
 		"model_version": model.Version, "model_route": route, "route_key": key, "version": 1, "effective_at": time.Now().Add(-time.Hour),
 		"currency": "TWD", "input_micros_per_token": "4", "output_micros_per_token": "6",
 		"input_token_limit": 10, "output_token_limit": outputLimit, "output_limit_field": "max_completion_tokens",
@@ -92,11 +93,12 @@ func ea6Attempt(t *testing.T, page costPage, attempt, request string, sequence, 
 	return found
 }
 
-func ea6MakeProbeDue(t *testing.T, f fixture, route string) {
+func ea6MakeProbeDue(t *testing.T, f fixture, providerID, route string) {
 	t.Helper()
 	db := adminTaskFixtureDB(t, f)
 	result, err := db.Exec(`UPDATE gateway_model_circuits SET retry_after=clock_timestamp()
-		WHERE project_id='alpha' AND model_id='assist' AND model_route=$1 AND route_key='primary'`, route)
+		WHERE workspace_id='ws-alpha' AND project_id='alpha' AND provider_id=$1 AND model_id='assist' AND model_route=$2 AND route_key='primary'`,
+		providerID, route)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +108,7 @@ func ea6MakeProbeDue(t *testing.T, f fixture, route string) {
 }
 
 func TestPostgresEA6GatewayFallback(t *testing.T) {
-	f, other := ea5Fixtures(t)
+	f, other, g1, _, db := ea5Fixtures(t)
 	const backupSecret = "synthetic-ea6-gateway-backup"
 	var backupCalls, primaryCalls atomic.Int64
 	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,13 +124,35 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 		_, _ = io.WriteString(w, ea6Completion)
 	}))
 	defer backup.Close()
+
 	primaryURL := ea6UnavailableEndpoint(t)
-	const modelPath = "/admin/projects/alpha/models/assist"
-	target := ea6GatewayTarget("tw-backup", backup.URL, "assistant-tw-backup", backupSecret)
-	modelConfig := map[string]any{
-		"name": "Assist", "enabled": true, "endpoint": primaryURL, "model": "assistant-primary", "credential": "primary-fixture",
-		"fallback": ea6Fallback(1200, target),
+	// First test endpoint change forcing fallback reapproval on Provider model.
+	const pID = "ea6-gw"
+	f.want(200, "PUT", providerAdminPath+"/"+pID, testAdmin, "", map[string]any{
+		"kind": providerOpenAI, "name": "EA6 GW", "endpoint": primaryURL + "/v1", "enabled": true,
+		"credential": "old-secret", "expected_version": 0,
+	})
+	if _, err := db.Exec(`INSERT INTO gateway_provider_models (provider_id,model_id,enabled,present) VALUES ($1,'assist',true,true)`, pID); err != nil {
+		t.Fatal(err)
 	}
+	if _, err := db.Exec(`UPDATE gateway_providers SET catalog_verified=true,sync_status='succeeded' WHERE id=$1`, pID); err != nil {
+		t.Fatal(err)
+	}
+	modelPath := providerAdminPath + "/" + pID + "/models/assist"
+	target := ea6GatewayTarget("tw-backup", backup.URL, "assistant-tw-backup", backupSecret)
+	f.want(200, "PUT", modelPath, testAdmin, "", map[string]any{"enabled": true, "fallback": ea6Fallback(1200, target)})
+	// Change Provider endpoint (bumps model version so previous fallback becomes stale).
+	f.want(200, "PUT", providerAdminPath+"/"+pID, testAdmin, "", map[string]any{
+		"kind": providerOpenAI, "name": "EA6 GW", "endpoint": primaryURL, "enabled": true,
+		"credential": "primary-fixture", "expected_version": 1,
+	})
+	if _, err := db.Exec(`UPDATE gateway_providers SET catalog_verified=true,sync_status='succeeded' WHERE id=$1`, pID); err != nil {
+		t.Fatal(err)
+	}
+	// Omitting fallback after primary binding change must fail cleanly until reapproved or cleared.
+	checkFault(t, f.want(400, "PUT", modelPath, testAdmin, "", map[string]any{"enabled": true}), "invalid_request")
+
+	modelConfig := map[string]any{"enabled": true, "fallback": ea6Fallback(1200, target)}
 	for field, value := range map[string]string{"data_region": "other", "profile": "chat_tools", "model_route": routeExternal} {
 		badTarget := maps.Clone(target)
 		badTarget[field] = value
@@ -136,21 +160,27 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 		badModel["fallback"] = ea6Fallback(1200, badTarget)
 		checkFault(t, f.want(400, "PUT", modelPath, testAdmin, "", badModel), "invalid_request")
 	}
-	projectAdmin := f.workspaceAdmin("alpha")
-	checkFault(t, f.want(403, "PUT", modelPath, projectAdmin, "", modelConfig), "forbidden")
+
+	checkFault(t, f.want(403, "PUT", modelPath, f.workspaceAdmin("ws-alpha"), "", modelConfig), "forbidden")
+
 	modelWire := f.want(200, "PUT", modelPath, testAdmin, "", modelConfig)
-	model := unpack[Model](t, modelWire)
-	if model.Fallback == nil || len(model.Fallback.Targets) != 1 || model.Fallback.Targets[0].Key != "tw-backup" {
-		t.Fatalf("unexpected fallback metadata: %s", modelWire.body)
+	model := unpack[workbenchProviderModel](t, modelWire)
+	if model.Fallback == nil || len(model.Fallback.Targets) != 1 || model.Fallback.Targets[0].Key != "tw-backup" ||
+		model.Version != 4 || !slices.Equal(model.Routes, []string{routeGateway}) {
+		t.Fatalf("unexpected fallback metadata: %s (%+v)", modelWire.body, model)
 	}
+	f.want(200, "PUT", "/admin/workspaces/ws-alpha/provider-grants/"+pID, testAdmin, "", map[string]bool{"enabled": true})
 	ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
 	ea6Price(f, model, routeGateway, "tw-backup", "", 3)
-	ea5Budget(f, "alpha", "TWD", "month", "hard", "1000", "2000")
-	f.addAgent(testAgent, "work", routeGateway, 8)
-	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", "qa").Token
-	node := f.node("ea6-gateway", "managed", "alpha")
-	task := f.submit(token, taskInput("ea6-gateway"))
+	ea5Budget(f, "ws-alpha", "alpha", "TWD", "month", "hard", "1000", "2000")
+
+	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-ea6-gw")
+	node := stNodeWithReady(f, "ea6-gateway", routeGateway, []string{"assist"}, NodeProject{WorkspaceID: "ws-alpha", ProjectID: "alpha"})
+	task, err := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, testAgent, "work", "assist", routeGateway, 8,
+		AgentPricing{Kind: "free"}, "ea6-gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := f.claim(200, "ea6-gateway", node, "ea6-claim")
 	path := "/nodes/ea6-gateway/attempts/" + a.AttemptID + "/model"
 	request := func(id string) modelCall {
@@ -202,7 +232,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	if primaryCalls.Load() != 0 || backupCalls.Load() != 2 {
 		t.Fatal("another Gateway instance did not observe the persisted cooldown")
 	}
-	ea6MakeProbeDue(t, f, routeGateway)
+	ea6MakeProbeDue(t, f, pID, routeGateway)
 	type probeResult struct {
 		wire wireResponse
 		err  error
@@ -228,7 +258,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	if primaryCalls.Load() != 3 || backupCalls.Load() != 3 {
 		t.Fatalf("unexpected provider dispatch: primary=%d backup=%d", primaryCalls.Load(), backupCalls.Load())
 	}
-	page := ea5Costs(t, f, "project_id=alpha&task_id="+task)
+	page := ea5Costs(t, f, "workspace_id=ws-alpha&project_id=alpha&task_id="+task)
 	primary := ea6Attempt(t, page, a.AttemptID, "unreachable", 1, 2)
 	secondary := ea6Attempt(t, page, a.AttemptID, "unreachable", 2, 2)
 	timeout := ea6Attempt(t, page, a.AttemptID, "timeout", 1, 1)
@@ -245,8 +275,8 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 	ea5Value(t, secondary.OutputTokens, "1")
 	ea5Value(t, secondary.EstimatedCost, "14")
 	ea5Value(t, timeout.Hold, "70")
-	for _, wire := range []wireResponse{modelWire, f.want(200, "GET", "/admin/projects/alpha/models", testAdmin, "", nil),
-		f.want(200, "GET", "/admin/costs?task_id="+task, testAdmin, "", nil)} {
+	for _, wire := range []wireResponse{modelWire, f.want(200, "GET", providerAdminPath+"/"+pID+"/models", testAdmin, "", nil),
+		f.want(200, "GET", "/admin/costs?workspace_id=ws-alpha&project_id=alpha&task_id="+task, testAdmin, "", nil)} {
 		if strings.Contains(string(wire.body), backupSecret) || strings.Contains(string(wire.body), backup.URL) {
 			t.Fatal("model or cost response exposed a backup binding")
 		}
@@ -254,7 +284,7 @@ func TestPostgresEA6GatewayFallback(t *testing.T) {
 }
 
 func TestPostgresEA6NodeDirectFallback(t *testing.T) {
-	f, other := ea5Fixtures(t)
+	f, other, g1, _, db := ea5Fixtures(t)
 	const directSecret = "synthetic-ea6-direct-backup"
 	t.Setenv("EA6_DIRECT_PRIMARY", "synthetic-ea6-direct-primary")
 	t.Setenv("EA6_DIRECT_BACKUP", directSecret)
@@ -272,10 +302,15 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		_, _ = io.WriteString(w, ea6Completion)
 	}))
 	defer backup.Close()
-	gatewayProvider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	gatewayProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/models" {
+			_, _ = io.WriteString(w, `{"data":[{"id":"assist"}]}`)
+			return
+		}
 		gatewayCalls.Add(1)
 	}))
 	defer gatewayProvider.Close()
+
 	primaryURL := ea6UnavailableEndpoint(t)
 	primaryBinding := modelmeter.BindingDigest(primaryURL, "assistant-local")
 	backupBinding := modelmeter.BindingDigest(backup.URL, "assistant-local-backup")
@@ -283,28 +318,29 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		ea6DirectTarget("unused-local", strings.Repeat("e", 64)), ea6DirectTarget("local-backup", backupBinding),
 		ea6GatewayTarget("gateway-backup", gatewayProvider.URL+"/backup", "gateway-backup", "gateway-secret"))
 	policy["node_direct_primary_binding_sha256"] = primaryBinding
-	model := unpack[Model](t, f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "enabled": true, "routes": []string{routeGateway, routeNodeDirect}, "fallback": policy,
-		"endpoint": gatewayProvider.URL, "model": "gateway-primary", "credential": "gateway-primary-secret",
-	}))
+
+	const alphaProvider = "ea6-direct-alpha"
+	model := ea5SetupOpenAIModel(t, f, alphaProvider, gatewayProvider.URL, "gateway-primary-secret", "assist",
+		[]string{routeGateway, routeNodeDirect}, policy)
+	f.want(200, "PUT", "/admin/workspaces/ws-alpha/provider-grants/"+alphaProvider, testAdmin, "", map[string]bool{"enabled": true})
+
 	betaBinding := strings.Repeat("b", 64)
 	betaPolicy := ea6Fallback(3000, ea6DirectTarget("beta-backup", betaBinding))
 	betaPolicy["node_direct_primary_binding_sha256"] = strings.Repeat("a", 64)
-	f.want(200, "PUT", "/admin/projects/beta/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "enabled": true, "routes": []string{routeNodeDirect}, "fallback": betaPolicy,
-	})
+	ea5SetupOpenAIModel(t, f, "ea6-direct-beta", "https://beta.invalid/v1", "", "beta-assist", []string{routeNodeDirect}, betaPolicy)
+	f.want(200, "PUT", "/admin/workspaces/ws-beta/provider-grants/ea6-direct-beta", testAdmin, "", map[string]bool{"enabled": true})
+
 	ea6Price(f, model, routeNodeDirect, primaryModelRoute, primaryBinding, 5)
 	ea6Price(f, model, routeNodeDirect, "local-backup", backupBinding, 3)
-	f.addAgent(testAgent, "work", routeNodeDirect, 4)
-	f.assignAgent("alpha", "qa", testAgent)
-	token := f.key("alpha", "qa").Token
+
+	consumer := stSeedKey(t, db, "ws-alpha", "alpha", "k-ea6-direct")
 	const node = "ea6-direct"
 	issued := unpack[struct{ Token string }](t, f.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
 		"id": node, "name": node, "kind": "worker", "mode": "managed", "model_route": routeNodeDirect,
-		"pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
+		"pool_id": "shared", "capacity": 1, "projects": []NodeProject{{WorkspaceID: "ws-alpha", ProjectID: "alpha"}},
 	}))
 	models, err := runtime.NewConfiguredDirectModels(map[runtime.ProjectKey]map[string]runtime.DirectModelConfig{
-		{WorkspaceID: "alpha", ProjectID: "qa"}: {"assist": {
+		{WorkspaceID: "ws-alpha", ProjectID: "alpha"}: {"assist": {
 			DirectModelBinding: runtime.DirectModelBinding{Endpoint: primaryURL, Model: "assistant-local", CredentialEnv: "EA6_DIRECT_PRIMARY"},
 			Fallbacks: map[string]runtime.DirectModelBinding{
 				"local-backup": {Endpoint: backup.URL, Model: "assistant-local-backup", CredentialEnv: "EA6_DIRECT_BACKUP"},
@@ -314,9 +350,13 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.want(200, "POST", "/nodes/"+node+"/register", issued.Token, "", map[string]any{
+	accounting := func(r *http.Request) { r.Header.Set(modelmeter.AccountingHeader, "1") }
+	registered, err := f.exchange("POST", "/nodes/"+node+"/register", issued.Token, "", map[string]any{
 		"kind": "worker", "model_route": routeNodeDirect, "capabilities": []string{"work"}, "ready_models": models.ReadyModels(),
-	})
+	}, accounting)
+	if err != nil || registered.code != 200 {
+		t.Fatalf("register direct node returned %d: %s (%v)", registered.code, registered.body, err)
+	}
 	client, err := runtime.NewNodeClient(other.base, node, issued.Token, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -329,9 +369,16 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	}
 	run := func(id string) (runtime.Assignment, string, error) {
 		t.Helper()
-		task := f.submit(token, taskInput(id))
-		a := unpack[map[string]runtime.Assignment](t, f.want(200, "POST", "/nodes/"+node+"/claim", issued.Token, "",
-			map[string]string{"request_id": id}))["assignment"]
+		task, submitErr := stSubmitTask(t, g1, "ws-alpha", "alpha", consumer, testAgent, "work", "assist", routeNodeDirect, 4,
+			AgentPricing{Kind: "free"}, id)
+		if submitErr != nil {
+			t.Fatal(submitErr)
+		}
+		claim, err := f.exchange("POST", "/nodes/"+node+"/claim", issued.Token, "", map[string]string{"request_id": id}, accounting)
+		if err != nil || claim.code != 200 {
+			t.Fatalf("claim direct task returned %d: %s (%v)", claim.code, claim.body, err)
+		}
+		a := unpack[map[string]runtime.Assignment](t, claim)["assignment"]
 		out, err := worker(context.Background(), a)
 		if err == nil && out.Status != runtime.Succeeded {
 			t.Fatalf("unexpected direct result: %+v", out)
@@ -345,7 +392,7 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 	f.want(200, "POST", "/nodes/"+node+"/attempts/"+a.AttemptID+"/finish", issued.Token, "", map[string]any{
 		"lease_version": a.LeaseVersion, "status": "succeeded", "reclaimed": true, "result_ref": "fixture-ea6",
 	})
-	page := ea5Costs(t, f, "task_id="+task)
+	page := ea5Costs(t, f, "workspace_id=ws-alpha&project_id=alpha&task_id="+task)
 	first := ea6Attempt(t, page, a.AttemptID, "model-0", 1, 2)
 	second := ea6Attempt(t, page, a.AttemptID, "model-0", 2, 2)
 	if first.RouteKey != primaryModelRoute || first.Outcome != modelNotSent || first.ReasonCode != modelmeter.ProviderConnectFailed ||
@@ -363,14 +410,14 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		}
 		_ = conn.Close()
 	})
-	ea6MakeProbeDue(t, f, routeNodeDirect)
+	ea6MakeProbeDue(t, f, alphaProvider, routeNodeDirect)
 	a, task, err = run("direct-disconnected-after-write")
 	if err == nil || !strings.Contains(err.Error(), modelmeter.ProviderTransportError) || strings.Contains(err.Error(), primaryURL) ||
 		strings.Contains(err.Error(), directSecret) || backupCalls.Load() != 1 || disconnects.Load() != 1 || gatewayCalls.Load() != 0 {
 		t.Fatalf("direct disconnect was replayed or not classified: error=%v local=%d disconnected=%d gateway=%d",
 			err, backupCalls.Load(), disconnects.Load(), gatewayCalls.Load())
 	}
-	page = ea5Costs(t, f, "task_id="+task)
+	page = ea5Costs(t, f, "workspace_id=ws-alpha&project_id=alpha&task_id="+task)
 	unknown := ea6Attempt(t, page, a.AttemptID, "model-0", 1, 1)
 	if unknown.Outcome != modelUnknown || unknown.State != ledgerPending || unknown.Hold == nil {
 		t.Fatalf("disconnected direct dispatch was not held for reconciliation: %+v", unknown)
@@ -451,15 +498,6 @@ func TestPostgresEA6NodeDirectFallback(t *testing.T) {
 		t.Fatalf("primary replay returned the later route's outcome: %+v", released)
 	}
 
-	legacy := maps.Clone(logical)
-	legacy["request_id"] = "ea6-v1"
-	v1 := unpack[modelReserveReply](t, f.want(200, "POST", path+"/reserve", issued.Token, "", legacy))
-	if !v1.Dispatch || v1.Accounting != 0 || v1.RouteKey != "" || v1.RouteDeadline != nil {
-		t.Fatalf("v1 node did not receive its original primary-only permit: %+v", v1)
-	}
-	f.want(200, "POST", path+"/settle", issued.Token, "", map[string]any{
-		"lease_version": a.LeaseVersion, "request_id": "ea6-v1", "status": modelUnknown,
-	})
 	if backupCalls.Load() != 1 || disconnects.Load() != 1 || gatewayCalls.Load() != 0 {
 		t.Fatal("control calls caused unexpected provider dispatches")
 	}

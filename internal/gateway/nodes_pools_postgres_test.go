@@ -304,5 +304,4 @@ func TestPostgresExternalWorkerPoolAndAgentModels(t *testing.T) {
 	}
 	f.claim(204, "solo", issued.Token, "full")
 
-
 }

@@ -32,9 +32,7 @@ type toolDefinition struct {
 var definitions = []toolDefinition{
 	{checkInName, "Check in the local worker and reconcile its earlier lease. Offer resource capabilities supported by the host.", inputSchema(map[string]any{
 		"agent_resource_capabilities": inputSchema(map[string]any{
-			"manifest_versions": map[string]any{"enum": [][]int{
-				{agentresources.Version}, {agentresources.PolicyVersion}, {agentresources.Version, agentresources.PolicyVersion},
-			}},
+			"manifest_versions":       map[string]any{"const": []int{agentresources.PolicyVersion}},
 			"content_formats":         map[string]any{"const": []string{agentresources.TextFormat}},
 			"max_resolved_text_bytes": map[string]any{"type": "integer", "minimum": 1, "maximum": agentresources.MaxResolveBytes},
 			"package_hosts":           map[string]any{"type": "array", "items": idSchema(), "maxItems": 32, "uniqueItems": true},
@@ -52,7 +50,7 @@ var definitions = []toolDefinition{
 		"attempt_id": idSchema(), "status": map[string]any{"type": "string", "enum": []string{"succeeded", "failed", "cancelled"}},
 		"output": map[string]string{"type": "string"},
 	}, "attempt_id", "status")},
-	{resourcesLoadedName, "Acknowledge the assigned resource manifest before execution. Include policy_snapshot_digest for v2.", loadedEventSchema()},
+	{resourcesLoadedName, "Acknowledge the assigned resource manifest and its policy snapshot before execution.", loadedEventSchema()},
 }
 
 func loadedEventSchema() map[string]any {
@@ -62,7 +60,7 @@ func loadedEventSchema() map[string]any {
 		"policy_snapshot_digest": map[string]string{"type": "string", "pattern": sha256Digest.String()},
 		"status":                 map[string]any{"type": "string", "enum": []string{"loaded", "failed"}},
 		"error_code":             map[string]any{"type": "string", "enum": loadErrorCodes},
-	}, "attempt_id", "event_id", "manifest_sha256", "status")
+	}, "attempt_id", "event_id", "manifest_sha256", "policy_snapshot_digest", "status")
 	schema["if"] = map[string]any{"properties": map[string]any{"status": map[string]string{"const": "failed"}}}
 	schema["then"] = map[string]any{"required": []string{"error_code"}}
 	schema["else"] = map[string]any{"not": map[string]any{"required": []string{"error_code"}}}

@@ -32,7 +32,7 @@ const (
 	wsBreakLimit        = 3
 	wsBreakWindow       = 5 * time.Minute
 	defaultPollWait     = 25
-	// Room for the assignment and its JSON-encoded manifest, as on /heartbeat.
+	// Room for the assignment and its JSON-encoded manifest in session state.
 	sessionStateLimit = maxHTTPBody + 3<<20
 )
 
@@ -42,6 +42,7 @@ type sessionTuning struct {
 	backoffUnit time.Duration // one second in the 2^n backoff formula
 	wsRetry     time.Duration
 	minPollGap  time.Duration
+	syncTimeout time.Duration
 }
 
 func (t sessionTuning) withDefaults() sessionTuning {
@@ -54,6 +55,9 @@ func (t sessionTuning) withDefaults() sessionTuning {
 	if t.minPollGap == 0 {
 		t.minPollGap = 250 * time.Millisecond
 	}
+	if t.syncTimeout == 0 {
+		t.syncTimeout = 5 * time.Second
+	}
 	return t
 }
 
@@ -64,20 +68,16 @@ type sessionBeat struct {
 
 type sessionState struct {
 	Type string `json:"type"`
+	Ack  *int64 `json:"ack"`
 	nodeBeat
-	LeaseTTL      int64 `json:"lease_ttl_seconds"`
-	WorkAvailable bool  `json:"work_available"`
+	WorkAvailable bool `json:"work_available"`
+	Session       struct {
+		WakeReason string `json:"wake_reason"`
+	} `json:"session"`
+	syncReply bool
 }
 
-// sessionEnd is why a link stopped for good.
-type sessionEnd int
-
-const (
-	sessionStopped     sessionEnd = iota // cancelled, or nothing left to keep alive
-	sessionUnsupported                   // the Gateway has no node sessions
-	sessionSuperseded                    // another process owns this node now
-	sessionRejected                      // the Gateway refused the node credential
-)
+const sessionSuperseded fault = "session_superseded"
 
 type stepKind int
 
@@ -96,15 +96,27 @@ type linkStep struct {
 	after time.Duration // Retry-After
 }
 
+type syncHeartbeatReq struct {
+	ctx   context.Context
+	reply chan syncHeartbeatRes
+}
+
+type syncHeartbeatRes struct {
+	state sessionState
+	code  fault
+}
+
 type sessionLink struct {
 	gateway gatewayClient
 	tuning  sessionTuning
 	beat    func() (sessionBeat, bool) // false: nothing left to keep alive
 	states  chan sessionState          // holds only the latest snapshot
 	kick    chan struct{}              // local lease state may have changed
-	reset   <-chan struct{}            // an HTTP request failed: redial
+	syncReq chan syncHeartbeatReq      // synchronous heartbeat requests on this session
+	done    chan struct{}              // closed when run exits
 
-	// Owned by the goroutine in run.
+	// Owned by the goroutine in run; end is written before done closes.
+	end        fault
 	sessionID  string
 	interval   time.Duration
 	failures   int
@@ -115,14 +127,49 @@ type sessionLink struct {
 }
 
 func newSessionLink(gateway gatewayClient, tuning sessionTuning, interval time.Duration,
-	beat func() (sessionBeat, bool), reset <-chan struct{}) *sessionLink {
+	beat func() (sessionBeat, bool)) *sessionLink {
 	return &sessionLink{
-		gateway: gateway, tuning: tuning.withDefaults(), interval: interval, beat: beat, reset: reset,
+		gateway: gateway, tuning: tuning.withDefaults(), interval: interval, beat: beat,
 		states: make(chan sessionState, 1), kick: make(chan struct{}, 1),
+		syncReq: make(chan syncHeartbeatReq), done: make(chan struct{}),
 	}
 }
 
-func (l *sessionLink) run(ctx context.Context) sessionEnd {
+func (l *sessionLink) sync(ctx context.Context) (sessionState, fault) {
+	reqCtx, cancel := context.WithTimeout(ctx, l.tuning.syncTimeout)
+	defer cancel()
+	req := syncHeartbeatReq{ctx: reqCtx, reply: make(chan syncHeartbeatRes, 1)}
+	select {
+	case l.syncReq <- req:
+	case <-l.done:
+		return sessionState{}, l.endFault()
+	case <-reqCtx.Done():
+		return sessionState{}, gatewayUnavailable
+	}
+	select {
+	case res := <-req.reply:
+		return res.state, res.code
+	case <-l.done:
+		select {
+		case res := <-req.reply:
+			return res.state, res.code
+		default:
+			return sessionState{}, l.endFault()
+		}
+	case <-reqCtx.Done():
+		return sessionState{}, gatewayUnavailable
+	}
+}
+
+func (l *sessionLink) endFault() fault {
+	if l.end != "" {
+		return l.end
+	}
+	return gatewayUnavailable
+}
+
+func (l *sessionLink) run(ctx context.Context) {
+	defer close(l.done)
 	defer l.close()
 	for ctx.Err() == nil {
 		openCtx, cancel := context.WithTimeout(ctx, sessionDialTimeout)
@@ -130,13 +177,13 @@ func (l *sessionLink) run(ctx context.Context) sessionEnd {
 		cancel()
 		switch {
 		case ctx.Err() != nil:
-			return sessionStopped
+			return
 		case status == http.StatusUnauthorized:
-			return sessionRejected
+			l.end = unauthenticated
+			return
 		case status == http.StatusNotFound:
-			// Opening answers 404 only when the Gateway has no node sessions,
-			// including after a rollback to an older release.
-			return sessionUnsupported
+			l.end = invalidState
+			return
 		case code != "" || !l.gateway.validSession(opened):
 			l.backoff(ctx, retryAfter(status, headers, l.tuning.backoffUnit))
 			continue
@@ -149,15 +196,16 @@ func (l *sessionLink) run(ctx context.Context) sessionEnd {
 			l.backoff(ctx, 0)
 		case stepSuperseded:
 			l.sessionID = ""
-			return sessionSuperseded
+			l.end = sessionSuperseded
+			return
 		case stepRejected:
 			l.sessionID = ""
-			return sessionRejected
+			l.end = unauthenticated
+			return
 		default:
-			return sessionStopped
+			return
 		}
 	}
-	return sessionStopped
 }
 
 // close ends the session without touching its leases.
@@ -173,10 +221,6 @@ func (l *sessionLink) close() {
 // serve runs transports for one session until it must be reopened or ends.
 func (l *sessionLink) serve(ctx context.Context, opened sessionOpened) stepKind {
 	for ctx.Err() == nil {
-		select {
-		case <-l.reset: // from before this connection
-		default:
-		}
 		var step linkStep
 		if l.longPoll {
 			step = l.runPoll(ctx, opened)
@@ -273,6 +317,14 @@ func (l *sessionLink) deliver(state sessionState) {
 	}
 }
 
+func (l *sessionLink) confirm(req syncHeartbeatReq, state sessionState) {
+	// The heartbeat renews every reported lease, including the other seats
+	// sharing the session.
+	state.syncReply = true
+	l.deliver(state)
+	req.reply <- syncHeartbeatRes{state: state}
+}
+
 // ---- WebSocket ----
 
 func (l *sessionLink) runSocket(ctx context.Context, opened sessionOpened) linkStep {
@@ -337,41 +389,71 @@ func (l *sessionLink) runSocket(ctx context.Context, opened sessionOpened) linkS
 	}()
 
 	var (
-		seq      int64
-		sent     sessionBeat
-		received bool
+		seq, syncSeq int64
+		sent         sessionBeat
+		received     bool
+		pending      syncHeartbeatReq
+		ackDeadline  <-chan struct{}
 	)
+	failPending := func(code fault) {
+		if ackDeadline != nil {
+			pending.reply <- syncHeartbeatRes{code: code}
+		}
+	}
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
-		periodic := false
+		var syncIn <-chan syncHeartbeatReq
+		if ackDeadline == nil {
+			syncIn = l.syncReq
+		}
+		kicked, syncing := false, false
 		select {
 		case <-ctx.Done():
-			conn.Close(websocket.StatusNormalClosure, "")
+			failPending(gatewayUnavailable)
 			return linkStep{kind: stepStopped}
-		case <-l.reset:
-			return linkStep{kind: stepRetry}
+		case <-ackDeadline:
+			return l.socketClosed(ctx, pending.ctx.Err(), received)
 		case state := <-states:
 			received, l.breaks = true, nil
+			if ackDeadline != nil && state.Ack != nil && *state.Ack == syncSeq {
+				l.confirm(pending, state)
+				ackDeadline = nil
+				continue
+			}
 			l.deliver(state)
 			continue
 		case err := <-readDone:
-			return l.socketClosed(ctx, err, received)
+			step := l.socketClosed(ctx, err, received)
+			failPending(socketCloseFault(err, step))
+			return step
+		case pending = <-syncIn:
+			if pending.ctx.Err() != nil {
+				continue
+			}
+			syncing = true
 		case <-l.kick:
+			kicked = true
 		case <-timer.C:
-			periodic = true
 		}
 		beat, ok := l.beat()
 		if !ok {
-			conn.Close(websocket.StatusNormalClosure, "")
+			failPending(gatewayUnavailable)
 			return linkStep{kind: stepStopped}
 		}
-		if !periodic && seq > 0 && reflect.DeepEqual(beat, sent) {
+		if kicked && seq > 0 && reflect.DeepEqual(beat, sent) {
 			continue
 		}
 		seq++
 		sent = beat
-		writeCtx, stop := context.WithTimeout(connCtx, sessionWriteTimeout)
+		deadline := time.Now().Add(sessionWriteTimeout)
+		if syncing {
+			syncSeq, ackDeadline = seq, pending.ctx.Done()
+			if d, ok := pending.ctx.Deadline(); ok && d.Before(deadline) {
+				deadline = d
+			}
+		}
+		writeCtx, stop := context.WithDeadline(connCtx, deadline)
 		err := wsjson.Write(writeCtx, conn, struct {
 			Type string `json:"type"`
 			Seq  int64  `json:"seq"`
@@ -385,10 +467,27 @@ func (l *sessionLink) runSocket(ctx context.Context, opened sessionOpened) linkS
 				err = readErr
 			case <-time.After(200 * time.Millisecond):
 			}
-			return l.socketClosed(ctx, err, received)
+			step := l.socketClosed(ctx, err, received)
+			failPending(socketCloseFault(err, step))
+			return step
 		}
-		timer.Reset(max(l.interval, time.Second))
+		if !syncing {
+			timer.Reset(max(l.interval, time.Second))
+		}
 	}
+}
+
+func socketCloseFault(err error, step linkStep) fault {
+	switch step.kind {
+	case stepRejected:
+		return unauthenticated
+	case stepSuperseded:
+		return sessionSuperseded
+	}
+	if websocket.CloseStatus(err) == 4400 {
+		return invalidRequest
+	}
+	return gatewayUnavailable
 }
 
 func (l *sessionLink) socketClosed(ctx context.Context, err error, received bool) linkStep {
@@ -444,70 +543,141 @@ func (l *sessionLink) runPoll(ctx context.Context, opened sessionOpened) linkSte
 	client := *l.gateway.client
 	client.Timeout = 0
 	endpoint := l.gateway.rootURL() + opened.Transports.LongPoll
+	var pendingSync *syncHeartbeatReq
+	failSync := func(code fault) {
+		if pendingSync != nil {
+			pendingSync.reply <- syncHeartbeatRes{code: code}
+			pendingSync = nil
+		}
+	}
 	for ctx.Err() == nil {
-		if time.Now().After(l.nextSocket) {
+		if pendingSync != nil && pendingSync.ctx.Err() != nil {
+			pendingSync = nil
+		}
+		if pendingSync == nil {
+			select {
+			case req := <-l.syncReq:
+				pendingSync = &req
+			default:
+			}
+		}
+		if pendingSync == nil && time.Now().After(l.nextSocket) {
 			return linkStep{kind: stepSocket}
 		}
 		beat, ok := l.beat()
 		if !ok {
+			failSync(gatewayUnavailable)
 			return linkStep{kind: stepStopped}
 		}
+		reqWait := wait
+		syncing := pendingSync != nil
+		var syncDeadline <-chan struct{}
+		if syncing {
+			reqWait = 1
+			syncDeadline = pendingSync.ctx.Done()
+		}
 		started := time.Now()
-		pollCtx, cancel := context.WithTimeout(ctx, time.Duration(wait)*time.Second+sessionDialTimeout)
+		pollCtx, cancel := context.WithTimeout(ctx, time.Duration(reqWait)*time.Second+sessionDialTimeout)
 		done := make(chan pollReply, 1)
 		go func() {
 			status, headers, body, ok := postBoundedJSON(pollCtx, &client, endpoint, l.gateway.token, "", struct {
 				sessionBeat
 				WaitSeconds int64 `json:"wait_seconds"`
-			}{beat, wait}, sessionStateLimit)
+			}{beat, reqWait}, sessionStateLimit)
 			done <- pollReply{status, headers, body, ok}
 		}()
 		var reply pollReply
-		restart, reset := false, false
+		preempted := false
 	waiting:
 		for {
+			var syncCh <-chan syncHeartbeatReq
+			if !syncing && !preempted {
+				syncCh = l.syncReq
+			}
 			select {
 			case reply = <-done:
 				break waiting
-			case <-l.reset:
-				reset = true
+			case <-ctx.Done():
+				cancel()
+				failSync(gatewayUnavailable)
+				return linkStep{kind: stepStopped}
+			case <-syncDeadline:
+				cancel()
+				return linkStep{kind: stepRetry}
+			case req := <-syncCh:
+				pendingSync = &req
+				syncDeadline = req.ctx.Done()
+				preempted = true
 				cancel()
 			case <-l.kick:
-				if next, ok := l.beat(); !ok || !reflect.DeepEqual(next, beat) {
-					restart = true
-					cancel()
+				if !syncing {
+					if next, ok := l.beat(); !ok || !reflect.DeepEqual(next, beat) {
+						preempted = true
+						cancel()
+					}
 				}
 			}
 		}
 		cancel()
 		switch {
 		case ctx.Err() != nil:
+			failSync(gatewayUnavailable)
 			return linkStep{kind: stepStopped}
-		case reset:
-			return linkStep{kind: stepRetry}
-		case restart:
+		case preempted && reply.status == 0:
 			continue
 		case reply.status != http.StatusOK:
-			return l.refused(reply.status, reply.headers, reply.body)
+			step := l.refused(reply.status, reply.headers, reply.body)
+			failSync(pollRefusedFault(reply.status, step))
+			return step
 		}
 		var state sessionState
-		if !reply.ok || json.Unmarshal(reply.body, &state) != nil {
+		if !reply.ok || json.Unmarshal(reply.body, &state) != nil || state.Session.WakeReason == "replaced" {
+			failSync(gatewayUnavailable)
 			return linkStep{kind: stepRetry}
 		}
-		l.deliver(state)
-		// A cancellation or lease mismatch makes every poll answer at once, so
-		// pace those at the heartbeat interval instead of spinning.
-		gap := l.tuning.minPollGap
-		if unsettled(beat.Leases, state.Assignments) {
-			gap = max(gap, l.interval)
+		if syncing {
+			l.confirm(*pendingSync, state)
+			pendingSync = nil
+		} else {
+			l.deliver(state)
 		}
-		select {
-		case <-ctx.Done():
-		case <-l.kick: // the next poll reads the heartbeat content afresh
-		case <-time.After(gap - time.Since(started)):
+		if pendingSync == nil {
+			// A cancellation or lease mismatch makes every poll answer at once, so
+			// pace those at the heartbeat interval instead of spinning.
+			gap := l.tuning.minPollGap
+			if !syncing && unsettled(beat.Leases, state.Assignments) {
+				gap = max(gap, l.interval)
+			}
+			if rem := gap - time.Since(started); rem > 0 {
+				timer := time.NewTimer(rem)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+				case <-l.kick: // the next poll reads the heartbeat content afresh
+					timer.Stop()
+				case req := <-l.syncReq:
+					timer.Stop()
+					pendingSync = &req
+				case <-timer.C:
+				}
+			}
 		}
 	}
+	failSync(gatewayUnavailable)
 	return linkStep{kind: stepStopped}
+}
+
+func pollRefusedFault(status int, step linkStep) fault {
+	switch step.kind {
+	case stepRejected:
+		return unauthenticated
+	case stepSuperseded:
+		return sessionSuperseded
+	}
+	if status == http.StatusBadRequest {
+		return invalidRequest
+	}
+	return gatewayUnavailable
 }
 
 func (l *sessionLink) signal() { poke(l.kick) }

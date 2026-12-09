@@ -21,7 +21,7 @@ func (op *operation) checkRudyChatCredentials(settings rudyChatRouting, text str
 	for _, route := range settings.Routes {
 		ids = append(ids, route.ProviderID)
 	}
-	rows, err := op.rows(`SELECT p.id,p.credential FROM gateway_workbench_providers p
+	rows, err := op.rows(`SELECT p.id,p.credential FROM gateway_providers p
 		WHERE p.credential IS NOT NULL AND p.id=ANY($1::text[])
 		UNION ALL SELECT provider_id,credential FROM gateway_rudy_gateway_draft WHERE credential IS NOT NULL`,
 		pq.Array(ids))

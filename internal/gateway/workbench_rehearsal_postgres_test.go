@@ -19,10 +19,10 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	productionScope := Scope{ProjectID: "pw09-production", WorkspaceID: scope.WorkspaceID}
 	const author, reviewer, writer, reader = "rehearsal-author", "rehearsal-reviewer", "rehearsal-writer", "rehearsal-reader"
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
-		author: {{Role: workbenchSuperadmin}},
-		reviewer: {{Role: workbenchSuperadmin}},
-		writer: {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
-		reader: {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
+		author:               {{Role: workbenchSuperadmin}},
+		reviewer:             {{Role: workbenchSuperadmin}},
+		writer:               {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
+		reader:               {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
 		"rehearsal-observer": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
 	})
 	admin.EvaluationScopes = []Scope{scope, otherScope}
@@ -30,18 +30,9 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	const primaryModel, backupModel = "assist", "assist-backup"
 	bindings := map[string]ProviderModelRef{
 		primaryModel: {ProviderID: primary, ModelID: primaryModel},
-		backupModel: {ProviderID: backup, ModelID: backupModel},
+		backupModel:  {ProviderID: backup, ModelID: backupModel},
 	}
-	startGateway := func() fixture {
-		g := openEnterprise(t, base.config, admin)
-		g.workbenchDispatch = rehearsalTestDispatch{bindings: bindings}
-		server := httptest.NewServer(g.Handler())
-		t.Cleanup(server.Close)
-		f := base
-		f.base = server.URL
-		return f
-	}
-	f, peer := startGateway(), startGateway()
+	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelIDs, policy.ModelRequestBudget = []string{primaryModel, backupModel}, 8
 	createReleaseWorkspace(f, scope.WorkspaceID)
@@ -219,7 +210,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	}
 	releaseExec(t, db, `UPDATE gateway_cost_budgets SET mode='shadow' WHERE workspace_id=$1 AND project_id=$2`,
 		scope.WorkspaceID, scope.ProjectID)
-	releaseExec(t, db, `UPDATE gateway_workbench_provider_grants SET enabled=false WHERE workspace_id=$1 AND provider_id=$2`,
+	releaseExec(t, db, `UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id=$1 AND provider_id=$2`,
 		scope.WorkspaceID, primary)
 	preSkipped := start(chain, "first_connect_timeout", "grant-revoked")
 	assertRehearsalOutcomes(t, preSkipped, "failed", "skipped", "not_sent")
@@ -231,22 +222,6 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	if step := unpriced.Candidates[1]; step.PendingCostCeiling != nil || step.CostState != "unknown" {
 		t.Fatalf("missing price was not represented by an unknown amount: %+v", step)
 	}
-}
-
-type rehearsalTestDispatch struct {
-	workbenchDispatchOwners
-	bindings map[string]ProviderModelRef
-}
-
-func (s rehearsalTestDispatch) binding(op *operation, scope Scope, _, modelID string) (workbenchDispatchModel, error) {
-	ref, ok := s.bindings[modelID]
-	if !ok {
-		return workbenchDispatchModel{}, errNotFound
-	}
-	if err := op.requireProviderModel(scope, ref); err != nil {
-		return workbenchDispatchModel{}, err
-	}
-	return workbenchDispatchModel{ProviderID: ref.ProviderID, ModelID: ref.ModelID, Version: 1}, nil
 }
 
 func rehearsalTestPath(scope Scope) string {

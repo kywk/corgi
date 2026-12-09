@@ -85,7 +85,7 @@ func putCostBudgetWithEvents(op *operation) (reply, error) {
 	if err != nil {
 		return out, err
 	}
-	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$3)`,
-		op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
+	_, err = op.exec(`SELECT gateway_observe_cost_budget($1,$2,$3,$4,$4)`,
+		op.request.PathValue("workspace_id"), op.request.PathValue("project_id"), op.request.PathValue("currency"), op.now)
 	return out, err
 }

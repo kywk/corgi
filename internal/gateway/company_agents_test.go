@@ -201,11 +201,11 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		}
 	}
 	resolve("ops", errNotFound)
-	releaseExec(t, db, "UPDATE gateway_workbench_provider_grants SET enabled=false WHERE workspace_id='alpha' AND provider_id=$1",
+	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id='alpha' AND provider_id=$1",
 		a.ProviderID)
 	resolve("qa", errPolicy)
 	discover(nil)
-	releaseExec(t, db, "UPDATE gateway_workbench_provider_grants SET enabled=true WHERE workspace_id='alpha' AND provider_id=$1",
+	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=true WHERE workspace_id='alpha' AND provider_id=$1",
 		a.ProviderID)
 	discover([]CompanyAgentSummary{{ID: a.ID, Name: a.Name}})
 	defaultSnapshot := resolve("qa", nil)
@@ -225,9 +225,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		t.Fatalf("skills reset affected other settings: %+v", inherited)
 	}
 
-	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway})
-	resolve("qa", errPolicy)
-	discover(nil)
+	checkFault(t, f.want(400, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway}), "invalid_request")
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"model_route": routeNodeDirect, "enabled": false})
 	resolve("qa", errNotFound)
 	discover(nil)

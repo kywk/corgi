@@ -28,8 +28,8 @@ func pw07Publish(t *testing.T, f fixture, d ReleaseDraft, path, author, reviewer
 
 func TestPostgresPW07ResourceFences(t *testing.T) {
 	f := newPostgresFixture(t).withReleaseAdmin(releaseTestAdmin(map[string][]RoleAssignment{
-		policyTestAuthor: {{Role: workbenchSuperadmin}},
-		policyTestReviewer: {{Role: workbenchSuperadmin}},
+		policyTestAuthor:     {{Role: workbenchSuperadmin}},
+		policyTestReviewer:   {{Role: workbenchSuperadmin}},
 		"publication-reader": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "team-notes"}}},
 	}))
 	ctx := context.Background()
@@ -198,7 +198,7 @@ func TestPostgresPW07Evaluation(t *testing.T) {
 	f.releaseWant(200, "PUT", evaluationPath+"/suite", author, cases)
 	request := evaluationRequest{
 		SuiteRevision: 1, Baseline: evaluationVersion{Revision: 1},
-		Candidate: evaluationVersion{DraftID: draft.DraftID, DraftVersion: 1},
+		Candidate:       evaluationVersion{DraftID: draft.DraftID, DraftVersion: 1},
 		WorkbenchTarget: WorkbenchTarget{Type: "group", ID: "eval-group"},
 	}
 	type quote struct {

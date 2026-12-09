@@ -78,8 +78,6 @@ func (g *Gateway) projectRoutes() {
 	g.keyReviewRoutes()
 	g.keyRequestRoutes()
 	g.keyLeakRoutes()
-	g.route("GET /v1/admin/projects/{project_id}/models", workbenchProviderRead+" or "+workbenchSettingsRead, "", listModels)
-	g.route("PUT /v1/admin/projects/{project_id}/models/{model_id}", workbenchProviderSettingsWrite, "model.put", putModel)
 	g.route("GET /v1/admin/audit", workbenchAuditRead, "", listAudit)
 	g.governanceSettingsRoutes()
 }

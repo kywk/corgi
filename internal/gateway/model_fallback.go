@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/modelmeter"
 )
 
@@ -116,25 +115,16 @@ func fallbackCredentialID(model, routeKey string) string {
 
 const currentModelFallback = "CASE WHEN fallback_version=version THEN fallback END"
 
-func (op *operation) fallbackForPut(project, model, endpoint, providerModel string, routes []string,
-	replaceCredential bool, input json.RawMessage) (any, error) {
+func (op *operation) providerFallbackForPut(providerID, modelID, endpoint string, outbound bool,
+	routes, priorRoutes []string, priorVersion, priorFallbackVersion int64, priorFallback []byte, input json.RawMessage) (any, error) {
 	if input == nil {
-		var existing []byte
-		var priorEndpoint, priorModel string
-		var priorRoutes []string
-		err := op.row(`SELECT `+currentModelFallback+`,endpoint,model,routes FROM gateway_models
-			WHERE project_id=$1 AND id=$2`, project, model).Scan(&existing, &priorEndpoint, &priorModel, pq.Array(&priorRoutes))
-		if errors.Is(err, sql.ErrNoRows) {
+		if priorFallback == nil {
 			return nil, nil
 		}
-		if err != nil || existing == nil {
-			return nil, err
-		}
-		if endpoint != priorEndpoint || providerModel != priorModel || len(routes) != len(priorRoutes) ||
-			!subset(routes, priorRoutes) || replaceCredential && slices.Contains(routes, routeGateway) {
+		if priorFallbackVersion != priorVersion || len(routes) != len(priorRoutes) || !subset(routes, priorRoutes) {
 			return nil, invalid("Reapprove or clear fallback when changing the primary binding or managed routes")
 		}
-		return string(existing), nil
+		return string(priorFallback), nil
 	}
 	if bytes.Equal(bytes.TrimSpace(input), []byte("null")) {
 		return nil, nil
@@ -159,7 +149,10 @@ func (op *operation) fallbackForPut(project, model, endpoint, providerModel stri
 	policy := modelFallback{fallbackSettings: body.fallbackSettings, DirectPrimaryBinding: body.DirectPrimaryBinding}
 	counts := make(map[string]int)
 	seenKeys := map[string]bool{primaryModelRoute: true}
-	seenEndpoints := map[string]bool{endpoint: true}
+	seenEndpoints := make(map[string]bool)
+	if endpoint != "" {
+		seenEndpoints[endpoint] = true
+	}
 	seenBindings := map[string]bool{body.DirectPrimaryBinding: true}
 	for _, input := range body.Targets {
 		counts[input.Route]++
@@ -171,13 +164,13 @@ func (op *operation) fallbackForPut(project, model, endpoint, providerModel stri
 		target := fallbackTarget{fallbackTargetInfo: input.fallbackTargetInfo, fallbackBinding: input.fallbackBinding}
 		switch input.Route {
 		case routeGateway:
-			if !fallbackEndpoint(endpoint) || !fallbackEndpoint(input.Endpoint) || seenEndpoints[input.Endpoint] ||
+			if (!outbound && !fallbackEndpoint(endpoint)) || !fallbackEndpoint(input.Endpoint) || seenEndpoints[input.Endpoint] ||
 				!validLabel(input.Model, 256) || input.BindingDigest != "" || input.Credential == "" ||
 				len(input.Credential) > 8192 || strings.ContainsAny(input.Credential, " \t\r\n\x00") {
 				return nil, invalid("Invalid Gateway fallback binding")
 			}
 			var err error
-			target.EncryptedCredential, err = op.gateway.sealCredential(project, fallbackCredentialID(model, input.Key), input.Credential)
+			target.EncryptedCredential, err = op.gateway.sealCredential(providerID, fallbackCredentialID(modelID, input.Key), input.Credential)
 			if err != nil {
 				return nil, err
 			}
@@ -199,11 +192,11 @@ func (op *operation) fallbackForPut(project, model, endpoint, providerModel stri
 	return string(raw), err
 }
 
-func (op *operation) attemptFallback(a attemptState, t taskState) (*modelFallback, error) {
+func (op *operation) attemptFallback(ref ProviderModelRef, a attemptState) (*modelFallback, error) {
 	var raw []byte
-	err := op.row(`SELECT `+currentModelFallback+` FROM gateway_models
-		WHERE project_id=$1 AND id=$2 AND version=$3 AND enabled AND $4=ANY(routes)`,
-		t.ProjectID, t.ModelID, a.ModelVersion, a.ModelRoute).Scan(&raw)
+	err := op.row(`SELECT `+currentModelFallback+` FROM gateway_provider_models
+		WHERE provider_id=$1 AND model_id=$2 AND version=$3 AND enabled AND $4=ANY(routes)`,
+		ref.ProviderID, ref.ModelID, a.ModelVersion, a.ModelRoute).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && raw == nil {
 		return nil, nil
 	}

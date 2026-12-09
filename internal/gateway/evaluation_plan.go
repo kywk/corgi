@@ -38,10 +38,10 @@ func (v evaluationVersion) valid() bool {
 }
 
 type evaluationRequest struct {
-	SuiteRevision int64             `json:"suite_revision"`
-	Baseline      evaluationVersion `json:"baseline"`
-	Candidate     evaluationVersion `json:"candidate"`
-	WorkbenchTarget WorkbenchTarget `json:"workbench_target"`
+	SuiteRevision   int64             `json:"suite_revision"`
+	Baseline        evaluationVersion `json:"baseline"`
+	Candidate       evaluationVersion `json:"candidate"`
+	WorkbenchTarget WorkbenchTarget   `json:"workbench_target"`
 }
 
 type evaluationBinding struct {
@@ -93,11 +93,11 @@ type evaluationPlan struct {
 func (p evaluationPlan) fingerprint() []byte { return jsonHash(p) }
 
 type evaluationTicket struct {
-	Target          ReleaseTarget
-	Actor           string
-	ExpiresAt       time.Time
-	Request         evaluationRequest
-	Fingerprint     []byte
+	Target      ReleaseTarget
+	Actor       string
+	ExpiresAt   time.Time
+	Request     evaluationRequest
+	Fingerprint []byte
 }
 
 func evaluationSuiteKey(id string, revision int64) string {
@@ -204,9 +204,9 @@ func (op *operation) planEvaluation(target ReleaseTarget, request evaluationRequ
 }
 
 // Evaluation runs only against the Agent's pinned Chat Completions binding.
-const evaluationModels = `FROM gateway_workbench_eligible_models e
-	JOIN gateway_workbench_providers p ON p.id=e.provider_id
-	JOIN gateway_workbench_provider_models m ON m.provider_id=e.provider_id AND m.model_id=e.model_id
+const evaluationModels = `FROM gateway_provider_eligible_models e
+	JOIN gateway_providers p ON p.id=e.provider_id
+	JOIN gateway_provider_models m ON m.provider_id=e.provider_id AND m.model_id=e.model_id
 	WHERE e.workspace_id=$1 AND e.provider_id=$2 AND e.model_id=$3 AND (e.available_until IS NULL OR e.available_until>$4)
 		AND p.kind='openai_compatible' AND p.credential IS NOT NULL AND 'gateway'=ANY(m.routes)`
 

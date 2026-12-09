@@ -26,11 +26,11 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	scope := Scope{WorkspaceID: "alpha", ProjectID: "evaluation"}
 	sibling := Scope{WorkspaceID: "alpha", ProjectID: "sibling"}
 	grants := map[string][]RoleAssignment{
-		"evaluation-writer": {{Role: workbenchSuperadmin}},
-		"evaluation-peer": {{Role: workbenchSuperadmin}},
-		"evaluation-reader": {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"evaluation-writer":  {{Role: workbenchSuperadmin}},
+		"evaluation-peer":    {{Role: workbenchSuperadmin}},
+		"evaluation-reader":  {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}},
 		"evaluation-revoked": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}},
-		"evaluation-other": {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "beta"}}},
+		"evaluation-other":   {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "beta"}}},
 	}
 	admin := releaseTestAdmin(grants)
 	admin.EvaluationScopes = []Scope{scope, sibling}
@@ -121,10 +121,10 @@ func evaluationFixture(t *testing.T) (fixture, *Gateway, *atomic.Int64, ReleaseD
 	const author, peer = "evaluation-writer", "evaluation-peer"
 	settings := workbenchPublicationSettings{
 		DirectAgentIDs: []string{evaluationAgentID},
-		Agents: map[string]workbenchAgentPin{evaluationAgentID: {CompanyRevision: 1, AssignmentRevision: 1}},
+		Agents:         map[string]workbenchAgentPin{evaluationAgentID: {CompanyRevision: 1, AssignmentRevision: 1}},
 		Groups: map[string]workbenchGroup{"eval-group": {
 			WorkbenchGroupRoute: WorkbenchGroupRoute{Strategy: "ordered", AgentIDs: []string{evaluationAgentID}},
-			Resources: workbenchResourceMounts{Skills: []workbenchResourceMount{pw07Private("test-skill")}},
+			Resources:           workbenchResourceMounts{Skills: []workbenchResourceMount{pw07Private("test-skill")}},
 		}},
 	}
 	baseline := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", evaluationPublicationPath+"/drafts", author,
@@ -169,7 +169,7 @@ func TestPostgresEvaluation(t *testing.T) {
 	writer, reader := "evaluation-writer", "evaluation-reader"
 	request := evaluationRequest{
 		SuiteRevision: 1, Baseline: evaluationVersion{Revision: 1},
-		Candidate: evaluationVersion{DraftID: draft.DraftID, DraftVersion: draft.DraftVersion},
+		Candidate:       evaluationVersion{DraftID: draft.DraftID, DraftVersion: draft.DraftVersion},
 		WorkbenchTarget: WorkbenchTarget{Type: "agent", ID: evaluationAgentID},
 	}
 	save := func(revision int, tests ...evaluationCase) map[string]any {

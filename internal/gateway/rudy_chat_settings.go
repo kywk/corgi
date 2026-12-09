@@ -58,8 +58,8 @@ func (op *operation) rudyChatConnection(ref ProviderModelRef) (rudyChatConnectio
 	dispatch := &conn.dispatch
 	err := op.row(`SELECT p.endpoint,p.credential,p.version,sha256(convert_to(p.endpoint,'UTF8') || sha256(p.credential)),
 		p.kind,p.connection_mode,COALESCE(p.manager_revision,0)
-		FROM gateway_workbench_providers p JOIN gateway_workbench_provider_models m ON p.id=m.provider_id
-		JOIN gateway_workbench_provider_availability a ON p.id=a.provider_id
+		FROM gateway_providers p JOIN gateway_provider_models m ON p.id=m.provider_id
+		JOIN gateway_provider_availability a ON p.id=a.provider_id
 		WHERE p.id=$1 AND m.model_id=$2 AND m.enabled AND m.present
 		AND (a.available_until IS NULL OR a.available_until>$3)`, ref.ProviderID, ref.ModelID, op.now).
 		Scan(&dispatch.endpoint, &secret, &conn.version, &conn.digest, &dispatch.providerKind, &mode, &dispatch.managerRevision)
@@ -109,7 +109,7 @@ func (op *operation) checkedRudyChatConnection(route rudyChatRoute, workspace st
 	var verified, allowed bool
 	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_rudy_chat_model_checks
 		WHERE id=$1 AND provider_id=$2 AND model_id=$3 AND connection_digest=$4 AND status='succeeded'),
-		($5='' OR EXISTS (SELECT 1 FROM gateway_workbench_eligible_models WHERE provider_id=$2 AND model_id=$3
+		($5='' OR EXISTS (SELECT 1 FROM gateway_provider_eligible_models WHERE provider_id=$2 AND model_id=$3
 		  AND workspace_id=$5 AND (available_until IS NULL OR available_until>$6)))`,
 		route.VerificationWorkID, route.ProviderID, route.ModelID, conn.digest, workspace, op.now).Scan(&verified, &allowed)
 	if err != nil {
@@ -192,7 +192,7 @@ func (op *operation) seedRudyChatRoute(work rudyVerification) error {
 		(id,actor_id,provider_id,model_id,provider_version,connection_digest,status,usage_status,input_tokens,output_tokens,
 		accounted_tokens,started_at,deadline,finished_at)
 		SELECT $1,$2,id,$3,version,sha256(convert_to(endpoint,'UTF8') || sha256(credential)),
-		'succeeded','measured',$4,$5,0,$6,$7,$7 FROM gateway_workbench_providers WHERE id=$8`,
+		'succeeded','measured',$4,$5,0,$6,$7,$7 FROM gateway_providers WHERE id=$8`,
 		work.ID, op.actor.Actor.ID, work.ModelID, work.InputTokens, work.OutputTokens, work.StartedAt, work.FinishedAt, work.ProviderID)
 	if err != nil {
 		return err

@@ -107,7 +107,6 @@ func decodeReleaseCandidate(target ReleaseTarget, raw json.RawMessage, inherited
 			Enabled   *bool           `json:"enabled"`
 			Lifecycle json.RawMessage `json:"lifecycle"`
 			Resources json.RawMessage `json:"agent_resources"`
-
 		}
 		if decoder.Decode(&body) != nil || body.Enabled == nil {
 			return settings, invalid("Invalid company agent settings or missing enabled")
@@ -496,7 +495,7 @@ func releaseWorkspaceAvailability(w releaseWorkspaceDependency, p Project, agent
 		out.ReasonCode = "workspace_disabled"
 	case !agent.allowedBy(p.Policy):
 		out.ReasonCode = "policy_denied"
-	case !model.readyOn(agent.ModelRoute):
+	case !agent.modelReady(model):
 		out.ReasonCode = "model_not_ready"
 	}
 	return out

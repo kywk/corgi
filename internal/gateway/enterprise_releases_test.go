@@ -88,14 +88,18 @@ func seedReleaseProvider(t *testing.T, db *sql.DB, ref ProviderModelRef, kind, e
 	if kind == providerManager {
 		mode = "outbound"
 	}
-	releaseExec(t, db, `INSERT INTO gateway_workbench_providers
+	releaseExec(t, db, `INSERT INTO gateway_providers
 		(id,kind,name,endpoint,enabled,credential,connection_mode,catalog_verified,sync_status,available_until)
 		VALUES ($1,$2,$1,$3,true,$4,$5,true,'succeeded',clock_timestamp()+interval '1 day')
 		ON CONFLICT (id) DO NOTHING`, ref.ProviderID, kind, endpoint, credential, mode)
-	releaseExec(t, db, `INSERT INTO gateway_workbench_provider_models (provider_id,model_id) VALUES ($1,$2)`,
-		ref.ProviderID, ref.ModelID)
+	route := routeGateway
+	if kind == providerManager {
+		route = routeNodeDirect
+	}
+	releaseExec(t, db, `INSERT INTO gateway_provider_models (provider_id,model_id,routes) VALUES ($1,$2,ARRAY[$3]::text[])`,
+		ref.ProviderID, ref.ModelID, route)
 	for _, workspace := range workspaces {
-		releaseExec(t, db, `INSERT INTO gateway_workbench_provider_grants (workspace_id,provider_id,enabled)
+		releaseExec(t, db, `INSERT INTO gateway_provider_grants (workspace_id,provider_id,enabled)
 			VALUES ($1,$2,true) ON CONFLICT DO NOTHING`, workspace, ref.ProviderID)
 	}
 }
