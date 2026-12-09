@@ -4,6 +4,7 @@ import { Button, Field } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField } from '../components';
 import type { ResourceOption } from '../agent-resource-reads';
 import type { ProjectOption } from '../enterprise/model';
+import { policyProject, policyProjectKey, policyProjectLabels } from './api';
 import { hostCapabilityLabels } from './api';
 import type { HostCapability, PolicyRule, PolicyRules, PolicyState, RequiredStep } from './api';
 import { PolicyStateBadge, stateLabels } from './presentation';
@@ -72,14 +73,16 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
   const formId = useId();
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [baseline, setBaseline] = useState(() => readRule(settings.baseline));
-  const [overrides, setOverrides] = useState(() => settings.project_overrides.map(({ project_id, rule }) => ({ project_id, rule: readRule(rule) })));
+  const [overrides, setOverrides] = useState(() => settings.project_overrides.map(({ rule, ...scope }) => ({ ...scope, rule: readRule(rule) })));
   const [choice, setChoice] = useState('');
   const [editing, setEditing] = useState('');
   const [clears, setClears] = useState(() => settings.clear_emergency_disable_ids.join(', '));
   const [error, setError] = useState<string>();
-  const candidates = projects.filter(project => !overrides.some(override => override.project_id === project.id));
-  const current = overrides.find(override => override.project_id === editing);
-  const projectName = (id: string) => projects.find(project => project.id === id)?.name ?? id;
+  const candidates = projects.map(policyProject).filter(project =>
+    !overrides.some(override => policyProjectKey(override) === policyProjectKey(project)));
+  const current = overrides.find(override => policyProjectKey(override) === editing);
+  const names = policyProjectLabels(projects);
+  const projectName = (id: string) => names.get(id) ?? id;
 
   function validate(rule: RuleFields, project?: string) {
     try {
@@ -105,7 +108,7 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
     }
     try {
       const base = validate(baseline);
-      const rules = overrides.map(({ project_id, rule }) => ({ project_id, rule: validate(rule, project_id) }));
+      const rules = overrides.map(({ rule, ...scope }) => ({ ...scope, rule: validate(rule, policyProjectKey(scope)) }));
       setError(undefined);
       onSave({ baseline: base, project_overrides: rules, clear_emergency_disable_ids }, reason);
     } catch {
@@ -119,25 +122,34 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
       <fieldset className="policy-rule-editor">
         <legend>Project 例外</legend>
         <p className="ag-hint">個別 Project 採用整條例外規則，其餘及新建 Project 沿用平台基準。</p>
-        {overrides.length ? <ul className="policy-overrides">{overrides.map(({ project_id, rule }) => <li key={project_id}>
-          <span><strong>{projectName(project_id)}</strong><PolicyStateBadge state={rule.state} />{rule.revision && rule.state !== 'blocked' ? `資源 v${rule.revision}` : null}</span>
+        {overrides.length ? <ul className="policy-overrides">{overrides.map(override => {
+          const id = policyProjectKey(override);
+          const { rule } = override;
+          return <li key={id}>
+          <span><strong>{projectName(id)}</strong><PolicyStateBadge state={rule.state} />{rule.revision && rule.state !== 'blocked' ? `資源 v${rule.revision}` : null}</span>
           <div className="ag-actions">
-            <Button compact disabled={editing === project_id} onClick={() => setEditing(project_id)} aria-label={`編輯 ${projectName(project_id)} 例外`}>編輯</Button>
-            <Button compact variant="quiet" aria-label={`移除 ${projectName(project_id)} 例外`} onClick={() => {
-              setOverrides(list => list.filter(item => item.project_id !== project_id));
-              if (editing === project_id) setEditing('');
+            <Button compact disabled={editing === id} onClick={() => setEditing(id)} aria-label={`編輯 ${projectName(id)} 例外`}>編輯</Button>
+            <Button compact variant="quiet" aria-label={`移除 ${projectName(id)} 例外`} onClick={() => {
+              setOverrides(list => list.filter(item => policyProjectKey(item) !== id));
+              if (editing === id) setEditing('');
             }}>移除</Button>
           </div>
-        </li>)}</ul> : null}
-        {current ? <RuleFieldsEditor key={current.project_id} label={`${projectName(current.project_id)} 的規則`} value={current.rule} versions={versions}
-          onChange={rule => setOverrides(list => list.map(item => item.project_id === current.project_id ? { ...item, rule } : item))} /> : null}
+        </li>;
+        })}</ul> : null}
+        {current ? <RuleFieldsEditor key={editing} label={`${projectName(editing)} 的規則`} value={current.rule} versions={versions}
+          onChange={rule => setOverrides(list => list.map(item => policyProjectKey(item) === editing ? { ...item, rule } : item))} /> : null}
         {candidates.length && overrides.length < 256 ? <div className="policy-add-project">
           <Field label="選擇 Project">{control => <select {...control} name="new_project" value={choice} onChange={e => setChoice(e.currentTarget.value)}>
             <option value="">選擇要加入例外的 Project</option>
-            {candidates.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+            {candidates.map(project => {
+              const id = policyProjectKey(project);
+              return <option key={id} value={id}>{projectName(id)}</option>;
+            })}
           </select>}</Field>
           <Button disabled={!choice} onClick={() => {
-            setOverrides(list => [...list, { project_id: choice, rule: readRule({ state: 'blocked' }) }]);
+            const scope = candidates.find(project => policyProjectKey(project) === choice);
+            if (!scope) return;
+            setOverrides(list => [...list, { ...scope, rule: readRule({ state: 'blocked' }) }]);
             setEditing(choice);
             setChoice('');
           }}>新增例外</Button>

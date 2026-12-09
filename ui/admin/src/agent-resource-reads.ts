@@ -1,7 +1,6 @@
 import { json } from './api';
 import type { AdminRequest, AdminScope, WorkspaceAssignmentSettings } from './api';
 import type { AgentResourceRef } from './agent-resource-config';
-import { policyPreviewHeaders } from './agent-resource-policy/api';
 import type { PolicyProblem, PolicySnapshot } from './agent-resource-policy/api';
 
 export type ResourceKind = 'harness' | 'skill';
@@ -20,33 +19,12 @@ export interface ResourceOption {
   status: 'published' | 'archived' | 'revoked';
 }
 
-type ResourceSource = 'platform_resource' | 'project_resource' | 'catalog_harness' | 'assignment_domain_instructions'
-  | 'assignment_harness' | 'catalog_manual_skill' | 'assignment_manual_skill';
-
-interface ResolutionEntry {
-  kind: ResourceKind;
-  source: ResourceSource;
-  trust: 'platform' | 'project';
-  required: boolean;
-  ref?: AgentResourceRef;
-  manual_id?: string;
-  name?: string;
-  text_body?: string;
-  text_size_bytes: number;
-  required_tools: string[];
-}
-
 export interface ResourcePreviewResult {
   platform_options: Record<'allowed_harness_refs' | 'required_skill_refs' | 'allowed_skill_refs' | 'default_skill_refs', ResourceOption[]>;
   platform_skill_selection: 'inherit' | 'explicit';
   blockers: (PolicyProblem & { limit_bytes?: number; actual_bytes?: number })[];
   policy_resolution?: PolicySnapshot;
-  resolution?: {
-    agent_revision: number;
-    assignment_revision: number;
-    resolved_text_size_bytes: number;
-    entries: ResolutionEntry[];
-  };
+
 }
 
 export type ResourcePreviewTarget = { project: string; workspace: string; agent: string };
@@ -98,6 +76,6 @@ export function requestResourcePreview(request: AdminRequest, { project, workspa
   input: ResourcePreviewInput, signal: AbortSignal) {
   const [w, p, a] = [workspace, project, agent].map(encodeURIComponent);
   return request<ResourcePreviewResult>(`/workspaces/${w}/projects/${p}/agents/${a}/agent-resources/preview`, {
-    ...json('POST', input, policyPreviewHeaders), signal,
+    ...json('POST', input), signal,
   });
 }

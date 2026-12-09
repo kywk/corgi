@@ -13,6 +13,8 @@ test('訂閱表單提供凍結目錄的所有事件類型與投遞深連結', ()
   const listed = Array.from(html.matchAll(/name="event_types" value="([^"]+)"/g), match => match[1]);
   assert.deepEqual(listed.sort(), fixture.events.map((event: { type: string }) => event.type).sort());
   assert.match(html, /href="#event-subscriptions\/receiver%3Areports\/deliveries"/);
+  assert.match(html, /name="workspace_id"/);
+  assert.match(html, /name="project_id"/);
   assert.doesNotMatch(html, /admin-token-value/);
 });
 

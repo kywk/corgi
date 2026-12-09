@@ -4,10 +4,10 @@ import { AdminForm, DateTime, field, OneTimeToken, Panel, TextField } from './co
 import { connectionLabels, readAttemptTrace, readConnection, readPools, transportLabels } from './outbound-sessions';
 import type { AttemptTrace, ConnectionFields, IssuedCredential, WorkerPool } from './outbound-sessions';
 
-/** 節點／Provider 共用的連線摘要。舊 Gateway 無欄位時顯示「未提供」。 */
+/** 節點／Provider 共用的連線摘要。 */
 export function ConnectionSummary({ source }: { source: ConnectionFields }) {
   const view = readConnection(source);
-  if (!view.supported) return <span className="ag-hint" data-testid="connection-unsupported">連線資訊未提供</span>;
+  if (!view.supported) return null;
   return <div className="admin-connection">
     {view.state ? <StatusBadge tone={view.state === 'connected' ? 'success' : 'neutral'}>{connectionLabels[view.state]}</StatusBadge> : null}
     <dl className="admin-connection-facts">

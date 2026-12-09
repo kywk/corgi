@@ -10,7 +10,7 @@ from uuid import uuid4
 from playwright.sync_api import expect, sync_playwright
 
 from enterprise_ea8 import (
-    CAPABILITY, MODEL, TOOL, button, call, create_projects, link, preflight, press, publish, save_draft, sign_in, textbox,
+    CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, preflight, press, publish, publish_target, save_draft, sign_in, textbox,
 )
 from enterprise_oidc_fixture import local_gateway
 from workbench_acceptance import capture, heading
@@ -62,7 +62,8 @@ def first_company_draft(platform, reviewer, base, agent, evidence):
     for field, value in (("Agent ID", agent), ("名稱", NAME), ("能力", CAPABILITY), ("變更原因代碼", "wb02_initial"),
                          ("工具白名單", TOOL), ("平台 Harness", HARNESS), ("核准 Skill", "\n".join(SKILLS))):
         textbox(platform, field).fill(value)
-    platform.get_by_role("combobox", name="模型路由").select_option("node_direct")
+    platform.get_by_role("combobox", name="模型路由").select_option("gateway")
+    textbox(platform, "Provider ID").fill(PROVIDER)
     textbox(platform, "模型 ID").fill(MODEL)
     textbox(platform, "每件任務模型請求上限").fill("2")
     platform.get_by_role("combobox", name="計價方式").select_option("fixed")
@@ -175,11 +176,12 @@ def change_price(platform, reviewer, base, agent, evidence):
 
 
 def submit(page, base, project, workspace, agent):
-    key = call(page.context, base, "POST", f"/admin/projects/{project}/keys", {
-        "name": "WB-02 synthetic client", "role": "project", "workspace_ids": [workspace],
+    key = call(page.context, base, "POST", f"/admin/workspaces/{workspace}/projects/{project}/keys", {
+        "name": "WB-02 synthetic client", "environment": "non_prod", "owner_actor_id": "fixture-owner",
+        "owning_team": "fixture", "description": "驗證配置快照",
     }, status=201)["token"]
     return call(page.context, base, "POST", "/tasks", {
-        "workspace_id": workspace, "agent_id": agent, "input": "WB-02 SYNTHETIC TASK INPUT",
+        "target": {"type": "agent", "id": agent}, "input": "WB-02 SYNTHETIC TASK INPUT",
         "idempotency_key": f"wb02-{workspace}",
     }, token=key, status=202)["task_id"]
 
@@ -211,7 +213,7 @@ def run(browser, base, project, evidence):
     other, agent = f"{project}-other", f"{project}-archive-notes-with-review-and-permission-setting"
     scope_query = f"project_id={project}&workspace_id=qa"
     href = f"#projects/{project}/agents?workspace_id=qa&agent_id={agent}"
-    assignment_path = f"/admin/projects/{project}/workspaces/qa/agents/{agent}"
+    assignment_path = f"/admin/workspaces/qa/projects/{project}/agents/{agent}"
     contexts = []
     errors = []
 
@@ -227,13 +229,14 @@ def run(browser, base, project, evidence):
     try:
         platform, reviewer, scoped = page(1440), page(1440), page(390)
         sign_in(platform, base, "platform", "#projects?all=1")
-        create_projects(platform, base, project, other)
+        create_projects(platform, base, project, other, managed_route="gateway")
         original_company = first_company_draft(platform, reviewer, base, agent, evidence)
 
         assignment_settings = {"allow_project_customization": True, "customization": {"skills": None, "domain_instructions": ""}}
-        for current, workspace in ((project, "qa"), (project, "demo"), (other, "qa")):
-            target = f"/admin/projects/{current}/workspaces/{workspace}/agents/{agent}"
+        for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
+            target = f"/admin/workspaces/{workspace}/projects/{current}/agents/{agent}"
             publish_settings(platform, reviewer, base, target, assignment_settings)
+            publish_target(platform, reviewer, base, workspace, current, agent)
         actor = sign_in(scoped, base, "project", href)
         expect(source_cell(scoped, "Skill", "Workspace 覆寫")).to_have_text("沿用平台 Skill")
         expect(source_cell(scoped, "Skill", "目前生效")).to_contain_text(SKILLS[1])
@@ -248,7 +251,7 @@ def run(browser, base, project, evidence):
         expect(source_cell(scoped, "領域指示", "目前生效")).to_have_text(DOMAIN)
         task = submit(platform, base, project, "qa", agent)
         same_project_task = submit(platform, base, project, "demo", agent)
-        other_task = submit(platform, base, other, "qa", agent)
+        other_task = submit(platform, base, other, "records", agent)
         current_assignment = close_delegation(platform, reviewer, base, assignment_path, href)
         current_company = change_price(platform, reviewer, base, agent, evidence)
         scoped.reload(wait_until="networkidle")
@@ -307,7 +310,7 @@ def run(browser, base, project, evidence):
             expect(read_only).to_have_url(base + "#scope")
 
         call(platform.context, base, "PUT", f"/admin/actors/{actor}/grant-revocations", {
-            "role": "project_admin", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True,
+            "permission": "settings.read", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True, "reason": "browser-fixture",
         }, status=204)
         expect(recorded).to_have_url(base + "#scope", timeout=12000)
         expect(table).to_have_count(0)
@@ -339,6 +342,6 @@ if __name__ == "__main__":
         parser.error("Set GATEWAY_DATABASE_URL to a fresh isolated PostgreSQL database or schema")
     args.evidence.mkdir(parents=True, exist_ok=True)
     project = "wb02-" + uuid4().hex[:10]
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             run(browser, base, project, args.evidence)

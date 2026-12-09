@@ -3,12 +3,15 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { agentResourceOperationsAPI } from './agent-resource-operations-api';
-import { projectResourcePolicyAPI, readPolicyProjects } from './agent-resource-policy/api';
+import { projectResourcePolicyAPI, readPolicyProjects, resourcePolicyAPI } from './agent-resource-policy/api';
+import { changedPolicyScope } from './agent-resource-policy/scope';
+import type { PolicyRules } from './agent-resource-policy/api';
 import { readResourceInventory, requestResourcePreview } from './agent-resource-reads';
 import { agentResourcesAPI } from './agent-resources-api';
 import { LoginForm } from './admin-login';
 import { adminResources, createAdminClient } from './api';
 import type { AdminConnection, AdminRequest, AdminSession } from './api';
+import { evaluationAPI } from './enterprise/evaluation-api';
 import { gatewayEnterprise } from './enterprise/scoped-client';
 import { ProjectNodeAvailability } from './nodes';
 import { ProjectPage, ProjectsPage } from './projects';
@@ -194,6 +197,43 @@ test('single-track API clients send unified /workspaces/... paths and single-tra
   assert.ok(paths.includes('/rudy/gateway'));
   assert.ok(paths.includes('/workspaces/ws-notes/rudy/conversations'));
   assert.ok(paths.includes('/workspaces/ws-notes/projects/pr-notes/agent-resources/harness-1/sandbox/runs'));
+});
+
+test('政策覆寫與緊急停用保留同名 Project 各自的 Workspace', async () => {
+  const notes = { workspace_id: 'ws-notes', project_id: 'shared' };
+  const records = { workspace_id: 'ws-records', project_id: 'shared' };
+  const baseline: PolicyRules = { baseline: { state: 'blocked' }, project_overrides: [], clear_emergency_disable_ids: [] };
+  const draft: PolicyRules = {
+    ...baseline, project_overrides: [
+      { ...notes, rule: { state: 'default_on', resource_revision: 1 } },
+      { ...records, rule: { state: 'required', resource_revision: 2 } },
+    ],
+  };
+  const changes = changedPolicyScope(baseline, draft);
+  assert.deepEqual([...changes.candidate.values()], draft.project_overrides);
+  assert.equal(changes.ids.length, 2);
+
+  const request: AdminRequest = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    assert.equal(path, '/agent-resources/harness-1/policy/emergency-disable');
+    assert.deepEqual(JSON.parse(String(init?.body)).scope, { kind: 'projects', projects: [notes, records] });
+    return {} as T;
+  };
+  await resourcePolicyAPI(request, 'harness-1').emergency({ kind: 'projects', projects: [notes, records] }, 'contain', 'unique');
+});
+
+test('公司 Agent 試跑以 Project 發布版本及目標取得預估', async () => {
+  const request: AdminRequest = async <T,>(path: string, init?: RequestInit): Promise<T> => {
+    assert.equal(path, '/workspaces/ws-notes/projects/pr-notes/publication/agents/summary/evaluation/quotes');
+    assert.deepEqual(JSON.parse(String(init?.body)), {
+      suite_revision: 1, baseline: { revision: 2 }, candidate: { draft_id: 'draft', draft_version: 1 },
+      workbench_target: { type: 'agent', id: 'summary' },
+    });
+    return {} as T;
+  };
+  const api = evaluationAPI(request).forScope('summary', {
+    workspace_id: 'ws-notes', project_id: 'pr-notes', workspace_name: 'Notes', project_name: 'Summary', can_run: true,
+  });
+  await api.quote(1, { revision: 2 }, { draft_id: 'draft', draft_version: 1 });
 });
 
 test('single-track UI components render without legacy role selectors or /workbench routes', () => {

@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from enterprise_ea8 import CAPABILITY, MODEL, TOOL, button, call, create_projects, link, press, save_draft, sign_in, textbox
+from enterprise_ea8 import CAPABILITY, MODEL, PROVIDER, TOOL, button, call, create_projects, link, press, save_draft, sign_in, textbox
 from enterprise_oidc_fixture import local_gateway
 
 
@@ -79,6 +79,7 @@ def create_catalog(author, reviewer, base, agent, actors, directory):
     textbox(author, "能力").fill(CAPABILITY)
     textbox(author, "變更原因代碼").fill("wb_catalog_initial")
     author.get_by_role("combobox", name="模型路由").select_option("node_direct")
+    textbox(author, "Provider ID").fill(PROVIDER)
     textbox(author, "模型 ID").fill(MODEL)
     textbox(author, "工具白名單").fill(TOOL)
     save_draft(author)
@@ -118,7 +119,7 @@ def create_catalog(author, reviewer, base, agent, actors, directory):
 
 
 def assignment_path(project, agent):
-    return f"/admin/projects/{project}/workspaces/qa/agents/{agent}"
+    return f"/admin/workspaces/qa/projects/{project}/agents/{agent}"
 
 
 def create_assignment(author, reviewer, base, project, agent, actors, directory):
@@ -289,16 +290,16 @@ def verify_incomplete_impact(author, base, catalog, path):
     expect(lifecycle(author)).to_contain_text("2 個受影響的 Workspace")
 
 
-def allow_candidate(author, base, project):
+def allow_candidate(author, base, project, workspace="qa"):
     context = author.context
-    path = f"/admin/projects/{project}"
+    path = f"/admin/workspaces/{workspace}/projects/{project}"
     current = read(author, base, path)
     settings = {key: {**current[key], "model_ids": [MODEL, CANDIDATE_MODEL]} for key in ("limits", "policy")}
     call(context, base, "PUT", path + "/policy", {**settings, "expected_version": current["policy_version"]})
 
 
 def verify_blockers(author, reviewer, base, catalog, project, other, actors, directory):
-    allow_candidate(author, base, other)
+    allow_candidate(author, base, other, "records")
     new_catalog_draft(author, base, catalog, "wb_candidate_model")
     textbox(author, "模型 ID").fill(CANDIDATE_MODEL)
     save_draft(author)
@@ -329,9 +330,8 @@ def verify_blockers(author, reviewer, base, catalog, project, other, actors, dir
     expect(heading(author, "模型與憑證")).to_be_visible()
 
     allow_candidate(author, base, project)
-    for current in (project, other):
-        call(author.context, base, "PUT", f"/admin/projects/{current}/models/{CANDIDATE_MODEL}",
-             {"name": "治理候選模型", "enabled": True, "routes": ["node_direct"]})
+    call(author.context, base, "PUT", f"/admin/providers/{PROVIDER}/models/{CANDIDATE_MODEL}",
+         {"enabled": True, "routes": ["node_direct"]})
     author.goto(url, wait_until="networkidle")
     proof = preflight(author, base, path)
     assert not proof["blocked"] and proof["approval_required"] and proof["draft_version"] == 2
@@ -339,7 +339,7 @@ def verify_blockers(author, reviewer, base, catalog, project, other, actors, dir
     assert approved["draft_version"] == 2
 
     revoke = f"/admin/actors/{actors['reviewer']}/grant-revocations"
-    grant = {"role": "platform_admin", "scope": {}}
+    grant = {"permission": "release.publish", "scope": {}, "reason": "browser-fixture"}
     call(author.context, base, "PUT", revoke, {**grant, "revoked": True}, status=204)
     error = write(author, base, path + "/publish", "發布草稿", status=409)
     assert error["error"]["code"] == "invalid_state"
@@ -484,6 +484,6 @@ if __name__ == "__main__":
         parser.error("GATEWAY_DATABASE_URL must use a dedicated PostgreSQL schema on 127.0.0.1")
     args.evidence_dir.mkdir(parents=True, exist_ok=True)
     project = "wb-governance-" + uuid4().hex[:8]
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             run(browser, base, project, args.evidence_dir)

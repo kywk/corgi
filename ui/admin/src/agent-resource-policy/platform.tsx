@@ -7,7 +7,7 @@ import type { AdminActor, AdminRequest } from '../api';
 import { field, idHint, identifier, isIdentifier, Panel, TextField, useAdminAction, useAdminRead } from '../components';
 import type { ProjectOption } from '../enterprise/model';
 import { useResourceOperationKey } from '../agent-resource-editor';
-import { policyNeedsReload, policyUnavailable, readPolicyProjects, resourcePolicyAPI } from './api';
+import { policyNeedsReload, policyProjectLabels, readPolicyProjects, resourcePolicyAPI } from './api';
 import type { EmergencyDisable, PolicyDraft, PolicyRules, PublishedPolicy, ResourcePolicyAPI } from './api';
 import { PolicyFailure, PolicyReadFeedback, RuleSummary } from './presentation';
 import { PolicyDraftForm } from './rule-editor';
@@ -73,7 +73,6 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
     window.location.hash = agentResourcesHref(undefined, { ...Object.fromEntries(query), resource_id: id, policy: '1', disable_id: disableId });
   }
 
-  if (policyUnavailable(published.failure)) return <p className="ag-hint">目前的 Gateway 尚未提供資源適用政策。</p>;
   return <div className="policy-workspace">
     <PolicyReadFeedback read={published} label="目前政策" />
     {policy && original && !published.failure ? <>
@@ -209,7 +208,7 @@ function ReviewForm({ disabled, onReview }: {
 }
 
 function DraftDiff({ before, after, projects }: { before: PolicyRules; after: PolicyRules; projects: ProjectOption[] }) {
-  const names = new Map(projects.map(project => [project.id, project.name]));
+  const names = policyProjectLabels(projects);
   const { earlier, candidate, ids: changed, baseline: baseChanged } = changedPolicyScope(before, after);
   const clears = after.clear_emergency_disable_ids.filter(id => !before.clear_emergency_disable_ids.includes(id));
   return <section className="ag-stack" aria-label="草稿差異">
@@ -220,8 +219,8 @@ function DraftDiff({ before, after, projects }: { before: PolicyRules; after: Po
       </div> : null}
       {changed.map(id => <div className="policy-diff-row" key={id}>
         <strong>{names.get(id) ?? id} <span className="admin-subline">{!earlier.has(id) ? '新增例外' : !candidate.has(id) ? '移除例外' : '調整例外'}</span></strong>
-        <PolicyDiffValue title="目前" rule={earlier.get(id) ?? before.baseline} />
-        <PolicyDiffValue title="草稿" rule={candidate.get(id) ?? after.baseline} />
+        <PolicyDiffValue title="目前" rule={earlier.get(id)?.rule ?? before.baseline} />
+        <PolicyDiffValue title="草稿" rule={candidate.get(id)?.rule ?? after.baseline} />
       </div>)}
     </div>
     {clears.length ? <p>將解除 {clears.length} 筆緊急封鎖。</p> : null}

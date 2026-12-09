@@ -29,6 +29,8 @@ def run(page, base):
     page.get_by_role("textbox", name="Agent ID", exact=True).fill("fixture-ea8-agent")
     page.get_by_label("名稱").fill("驗測摘要 Agent")
     page.get_by_label("能力").fill("summarize")
+    page.get_by_label("Provider ID").fill("atlas")
+    page.get_by_label("模型 ID").fill("summary-v1")
     page.get_by_label("變更原因代碼").fill("initial_release")
     activate(page, "button", "儲存草稿")
     activate(page, "button", "預檢差異")

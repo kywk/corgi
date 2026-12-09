@@ -261,9 +261,12 @@ function useWorkbenchRecovery(onAccessLost?: () => void) {
   }, [onAccessLost]);
 }
 
+export function canReadAgentLifecycle(session: AdminSession) {
+  return workbenchAction(session, 'agent.write') || workbenchAction(session, 'audit.read');
+}
+
 function canEditLifecycle(session: AdminSession) {
-  return session.actor.kind === 'human' && (workbenchAction(session, 'agent.lifecycle.edit') || workbenchAction(session, 'roles.assign')) &&
-    (workbenchAction(session, 'agent.lifecycle.read') || workbenchAction(session, 'roles.assign'));
+  return session.actor.kind === 'human' && workbenchAction(session, 'agent.write');
 }
 
 function companyReleaseSettings(settings?: ReleaseConfig | null) {
@@ -300,7 +303,7 @@ export function GovernedCatalog({ catalog, detail, governance, route, session, l
       : agentDetail.failure instanceof AdminError && agentDetail.failure.status === 403 ? { state: 'denied' }
       : agentDetail.error ? { state: 'failed', retry: agentDetail.reload }
       : !detailData?.lifecycle_supported ? { state: 'unavailable' }
-      : !(workbenchAction(session, 'agent.lifecycle.read') || workbenchAction(session, 'roles.assign')) ? { state: 'denied' }
+      : !canReadAgentLifecycle(session) ? { state: 'denied' }
       : { state: 'ready', data: detailData.lifecycle ?? {}, revision: detailData.revision },
   };
   const createAction = named && !create ? <a className={`button ${selectedId ? 'secondary' : 'primary'}`}
@@ -958,7 +961,7 @@ function PublishedResult({ revision, version, draft, target, session }: {
 }
 
 const diffLabels: Record<string, string> = {
-  name: '名稱', enabled: '啟用', capability: '能力', model_id: '模型 ID', model_route: '模型路由', model_requests: '模型請求上限',
+  name: '名稱', enabled: '啟用', capability: '能力', provider_id: 'Provider ID', model_id: '模型 ID', model_route: '模型路由', model_requests: '模型請求上限',
   tools: '工具白名單', skills: '核准 Skill', pricing: '計價設定', 'pricing.kind': '計價方式',
   'pricing.amount_minor': '費率金額（最小貨幣單位）', 'pricing.currency': '幣別', allow_project_customization: '允許 Project 自訂',
   'customization.skills': 'Workspace Skill', deleted: '移除設定',
@@ -1006,9 +1009,9 @@ function configFields(settings?: ReleaseConfig | null): Record<string, unknown> 
     ...resourceDiffFields('agent_resource_delegation', settings.agent_resource_delegation),
     ...resourceDiffFields('customization.agent_resources', settings.customization.agent_resources),
   };
-  const { name, enabled, capability, model_id, model_route, model_requests, tools, harness, skills, pricing, lifecycle } = settings;
+  const { name, enabled, capability, provider_id, model_id, model_route, model_requests, tools, harness, skills, pricing, lifecycle } = settings;
   return {
-    name, enabled, capability, model_id, model_route, model_requests: String(model_requests),
+    name, enabled, capability, provider_id, model_id, model_route, model_requests: String(model_requests),
     tools: [...new Set(tools)].sort(), harness, skills: [...new Set(skills)].sort(),
     'pricing.kind': pricing.kind, 'pricing.amount_minor': String(pricing.amount_minor), 'pricing.currency': pricing.currency,
     'lifecycle.owner_actor_id': lifecycle?.owner_actor_id ?? null,
@@ -1109,8 +1112,8 @@ function ReleaseComparison({ changes, caption, comparisonId, beforeLabel = '目�
 }
 
 const blockingFields: Record<string, string[]> = {
-  policy_denied: ['capability', 'tools', 'model_id', 'model_route'],
-  model_not_ready: ['model_id', 'model_route'],
+  policy_denied: ['capability', 'tools', 'provider_id', 'model_id', 'model_route'],
+  model_not_ready: ['provider_id', 'model_id', 'model_route'],
   skill_not_allowed: ['customization.skills', 'skills'],
 };
 
@@ -1139,7 +1142,7 @@ function WorkspaceCheck({ check, target, session, changes, comparisonId, histori
     <dl className="release-check-values">
       {([['目前', check.before], ['草稿', check.after]] as const).map(([label, value]) => <div key={label}>
         <dt>{label}</dt><dd>{value?.reason_code ? releaseReadinessLabel(value.reason_code) : '未回報檢查結果'}</dd>
-        {value?.model_id ? <dd>模型 <code>{value.model_id}</code>
+        {value?.model_id ? <dd>Provider／Model <code>{value.provider_id}／{value.model_id}</code>
           {value.model_route ? <> · <code>{value.model_route}</code></> : null}
           {value.model_version != null ? <> · 版本 {value.model_version}</> : null}</dd> : null}
         {value?.tools?.length ? <dd>工具 <code>{value.tools.join('、')}</code></dd> : null}

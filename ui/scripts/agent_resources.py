@@ -12,18 +12,16 @@ def run(browser, url, token):
     body = "先讀問題，再提供三行摘要。"
     context = browser.new_context(viewport={"width": 1440, "height": 900})
     page = context.new_page()
-    policy = {"workspace_ids": ["qa"], "max_concurrency": 1}
-    response = page.request.post(
-        url + "/v1/admin/projects",
-        headers={"Authorization": "Bearer " + token},
-        data={"id": project_id, "name": "資源驗收專案", "limits": policy, "policy": policy},
-    )
-    assert response.status == 201, response.text()
+    workspace = project_id
+    scope = f"/v1/admin/workspaces/{workspace}"
+    login = context.request.post(url + "/v1/admin/session", data={"admin_token": token})
+    assert login.status == 200
+    response = context.request.post(url + "/v1/admin/workspaces", data={"id": workspace, "name": "資源驗收 Workspace"})
+    assert response.status == 201
+    response = context.request.post(url + scope + "/projects", data={"id": project_id, "name": "資源驗收專案"})
+    assert response.status == 201
 
-    page.goto(url)
-    page.locator("input[name=admin_token]").fill(token)
-    page.get_by_role("button", name="登入管理台").click()
-    page.get_by_role("link", name="Harness 與 Skill", exact=True).click()
+    page.goto(url + "/#agent-resources")
     page.get_by_role("button", name="新增資源").press("Enter")
     page.locator("input[name=name]").fill(name)
     page.locator("input[name=slug]").fill("browser-qa-harness")
@@ -44,7 +42,7 @@ def run(browser, url, token):
         assert page.locator("html").evaluate("(element) => element.scrollWidth") <= width
 
     page.set_viewport_size({"width": 390, "height": 844})
-    page.goto(f"{url}/#projects/{project_id}/agent-resources")
+    page.goto(f"{url}/#projects/{project_id}/agent-resources?workspace_id={workspace}&library=own")
     expect(page.get_by_role("heading", name="資源清單")).to_be_visible()
     expect(page.get_by_text("尚未建立資源", exact=True)).to_be_visible()
     expect(page.get_by_role("link", name=name, exact=True)).to_have_count(0)

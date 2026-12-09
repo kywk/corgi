@@ -8,26 +8,28 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from enterprise_ea8 import button, call, link, press, sign_in
+from enterprise_ea8 import assign_group, button, call, create_workspace, link, press, seed_model, sign_in
 from enterprise_oidc_fixture import local_gateway
 
 
 def seed(context, base, project):
-    path = f"/admin/projects/{project}"
-    call(context, base, "POST", "/admin/projects", {"id": project, "name": "待審驗收 Project"}, status=201)
+    create_workspace(context, base, "qa", [(project, "待審驗收 Project")])
+    create_workspace(context, base, "demo", [(project, "待審驗收 Project")])
+    assign_group(context, base, "project", "workspace admin", "qa")
+    provider, model = "inbox", "summary"
+    seed_model(context, base, provider, model, ("qa", "demo"))
+    policy = {"capabilities": ["work"], "tools": [], "resource_pools": [], "model_ids": [model],
+              "max_concurrency": 2, "model_request_budget": 10}
     for workspace in ("qa", "demo"):
-        call(context, base, "PUT", f"{path}/workspaces/{workspace}", {"name": f"驗收 {workspace}", "enabled": True})
-    policy = {"workspace_ids": ["qa", "demo"], "capabilities": ["work"], "tools": [],
-              "resource_pools": [], "model_ids": [], "max_concurrency": 2}
-    call(context, base, "PUT", f"{path}/policy", {"expected_version": 1, "policy": policy, "limits": policy})
-
+        call(context, base, "PUT", f"/admin/workspaces/{workspace}/projects/{project}/policy",
+             {"expected_version": 1, "policy": policy, "limits": policy})
     agent = {"name": "會議紀錄摘要與待辦事項品質檢查", "enabled": True, "capability": "work",
-             "model_route": "none", "model_id": "", "model_requests": 0, "harness": "",
+             "model_route": "node_direct", "provider_id": provider, "model_id": model, "model_requests": 2, "harness": "",
              "tools": [], "skills": ["format", "review"], "pricing": {"kind": "free", "amount_minor": 0, "currency": ""}}
     for agent_id in ("qa-summary", "catalog-review"):
         call(context, base, "POST", "/admin/company-agents", {"id": agent_id, **agent}, status=201)
-    qa = f"{path}/workspaces/qa/agents/qa-summary"
-    demo = f"{path}/workspaces/demo/agents/catalog-review"
+    qa = f"/admin/workspaces/qa/projects/{project}/agents/qa-summary"
+    demo = f"/admin/workspaces/demo/projects/{project}/agents/catalog-review"
     catalog = "/admin/company-agents/catalog-review"
     call(context, base, "PUT", qa, {"allow_project_customization": True})
     call(context, base, "PATCH", qa, {"skills": ["format"]})
@@ -121,11 +123,11 @@ def verify(browser, base, project, screenshots):
     expect(summary.locator("dd")).to_have_text(["1", "52"])
 
     call(platform.context, base, "PUT", f"/admin/actors/{scoped_actor}/grant-revocations",
-         {"role": "project_admin", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True}, status=204)
+         {"permission": "release.publish", "scope": {"project_id": project, "workspace_id": "qa"}, "revoked": True, "reason": "browser-fixture"}, status=204)
     call(scoped.context, base, "GET", f"/admin/release-inbox?project_id={project}&workspace_id=qa", status=403)
     if button(scoped, "重新整理").count():
         button(scoped, "重新整理").click()
-    expect(scoped.get_by_role("heading", name="登入 Corgi")).to_be_visible()
+    expect(scoped.get_by_role("heading", name="登入管理台")).to_be_visible()
     expect(inbox_rows(scoped)).to_have_count(0)
     expect(link(scoped, "待審收件匣")).to_have_count(0)
     assert not errors, errors
@@ -149,6 +151,6 @@ if __name__ == "__main__":
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     project = "inbox-" + uuid4().hex[:10]
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             verify(browser, base, project, args.screenshots)

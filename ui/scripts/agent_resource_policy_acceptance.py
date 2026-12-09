@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
-from enterprise_ea8 import button, call, link, press, sign_in, textbox
+from enterprise_ea8 import assign_group, button, call, create_workspace, link, press, sign_in, textbox
 from enterprise_oidc_fixture import local_gateway
 
 
@@ -113,8 +113,8 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
     if advanced:
         press(button(scope, "進階設定"))
         form = author.get_by_role("form", name="編輯政策草稿", exact=True)
-        for project_id, project_name, state, pin in overrides:
-            form.get_by_label("選擇 Project", exact=True).select_option(project_id)
+        for workspace, project_id, project_name, state, pin in overrides:
+            form.get_by_label("選擇 Project", exact=True).select_option(f"{workspace}/{project_id}")
             press(button(form, "新增例外"))
             rule = form.get_by_role("group", name=f"{project_name} 的規則", exact=True)
             rule.get_by_role("radio", name=re.compile(r"^" + RULE_LABELS[state])).check()
@@ -123,12 +123,12 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
         form = scope.get_by_role("form", name="儲存 Project 開放範圍", exact=True)
         default.select_option("default_on")
         expect(form).to_be_visible()
-        inherited = resource_row(scope.get_by_role("table", name="可見 Project 設定範圍"), overrides[0][1])
+        inherited = resource_row(scope.get_by_role("table", name="可見 Project 設定範圍"), overrides[0][2])
         expect(inherited.get_by_role("cell", name="v2", exact=True)).to_be_visible()
         press(button(form, "取消變更"))
         expect(default).to_have_value("blocked")
         expect(form).to_have_count(0)
-        for _, project_name, state, pin in overrides:
+        for _, _, project_name, state, pin in overrides:
             choice = scope.get_by_role("combobox", name=f"開放方式 · {project_name}", exact=True)
             expect(choice).to_have_value("inherit")
             choice.select_option(state)
@@ -142,9 +142,9 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
     assert draft["author"]["id"] == actors[0]
     assert draft["settings"]["baseline"]["state"] == "blocked"
     assert {
-        override["project_id"]: (override["rule"]["state"], override["rule"]["resource_revision"])
+        (override["workspace_id"], override["project_id"]): (override["rule"]["state"], override["rule"]["resource_revision"])
         for override in draft["settings"]["project_overrides"]
-    } == {project_id: (state, pin) for project_id, _, state, pin in overrides}
+    } == {(workspace, project_id): (state, pin) for workspace, project_id, _, state, pin in overrides}
 
     preflight = submit(author, base, "POST", path + "/draft/preflight", button(author, "執行預檢"))
     expect(author.get_by_text("預檢通過", exact=True)).to_be_visible()
@@ -154,7 +154,7 @@ def publish_policy(author, reviewer, base, resource_id, name, overrides, *, acto
     reviewer.goto(author.url, wait_until="networkidle")
     expect(reviewer.get_by_text("預檢通過", exact=True)).to_be_visible()
     impacts = reviewer.get_by_role("table", name="預檢影響明細", exact=True)
-    for _, project_name, state, pin in overrides:
+    for _, _, project_name, state, pin in overrides:
         impact = impacts.get_by_role("row").filter(has_text=project_name).filter(
             has=reviewer.get_by_role("cell", name="強制" if state == "required" else "新增", exact=True),
         )
@@ -210,7 +210,7 @@ def verify_platform_scope(author, project_name, other_name, harness_name, other_
     table = effective_table(author)
     expect(resource_row(table, harness_name)).to_contain_text("資源 v2 · 政策 v1")
     expect(link(table, other_resource)).to_be_visible()
-    author.get_by_label("目前範圍", exact=True).select_option("")
+    author.get_by_label("目前 Project", exact=True).select_option("")
 
 
 def set_selection(page, base, path, name, selection):
@@ -226,12 +226,10 @@ def set_selection(page, base, path, name, selection):
 def verify_project(page, base, project, other, other_name, harness, skill, own_resource, other_resource, evidence):
     harness_id, harness_name = harness
     skill_id, skill_name = skill
-    effective = f"/admin/projects/{project}/effective-agent-resources"
-    tabs = page.get_by_role("navigation", name="Project 設定分頁", exact=True)
+    effective = f"/admin/workspaces/qa/projects/{project}/effective-agent-resources"
+    tabs = page.get_by_role("navigation", name="Project 功能分頁", exact=True)
     projection = submit(page, base, "GET", effective, link(tabs, "Harness 與 Skill"))
-    assert (projection["project_id"], projection["mode"]) == (project, "enforced"), (
-        "New fixture Project is not under the deployed policy"
-    )
+    assert (projection["workspace_id"], projection["project_id"]) == ("qa", project)
     assert other not in json.dumps(projection), "The effective resource projection exposed Project B"
     required = next(row for row in projection["resources"] if row["resource_id"] == harness_id)
 
@@ -248,7 +246,7 @@ def verify_project(page, base, project, other, other_name, harness, skill, own_r
     expect(optional).to_contain_text("繼承")
     expect(resource_row(table, own_resource)).to_contain_text("Project 自有")
     expect(table).not_to_contain_text(other_resource)
-    picker = page.get_by_label("目前範圍", exact=True)
+    picker = page.get_by_label("目前 Project", exact=True)
     expect(picker).to_have_value(project)
     expect(picker).not_to_contain_text(other_name)
 
@@ -284,11 +282,11 @@ def verify_project(page, base, project, other, other_name, harness, skill, own_r
     press(link(page, "返回生效資源"))
     expect(optional).to_be_visible()
 
-    page.goto(base + f"#projects/{other}/agent-resources")
+    page.goto(base + f"#projects/{other}/agent-resources?workspace_id=records")
     expect(page).to_have_url(base + "#scope")
     expect(page.get_by_role("heading", name="選擇授權範圍", exact=True)).to_be_visible()
     expect(page.get_by_text(other_resource, exact=True)).to_have_count(0)
-    denied = call(page.context, base, "GET", f"/admin/projects/{other}/effective-agent-resources", status=404)
+    denied = call(page.context, base, "GET", f"/admin/workspaces/records/projects/{other}/effective-agent-resources", status=404)
     assert denied["error"]["code"] == "not_found"
 
 
@@ -306,18 +304,19 @@ def run(browser, base, run_id, project, evidence):
             author_id = sign_in(author, base, "platform", PROJECTS_ENTRY)
             reviewer_id = sign_in(reviewer, base, "reviewer", PROJECTS_ENTRY)
             if width == WIDTHS[0]:
-                for project_id, name, local_name, slug in (
-                    (project, project_name, own_resource, "p5-own-a"),
-                    (other, other_name, other_resource, "p5-own-b"),
+                for workspace, project_id, name, local_name, slug in (
+                    ("qa", project, project_name, own_resource, "p5-own-a"),
+                    ("records", other, other_name, other_resource, "p5-own-b"),
                 ):
-                    call(author.context, base, "POST", "/admin/projects", {"id": project_id, "name": name}, status=201)
-                    seed_resource(author.context, base, f"/admin/projects/{project_id}/agent-resources",
+                    create_workspace(author.context, base, workspace, [(project_id, name)])
+                    seed_resource(author.context, base, f"/admin/workspaces/{workspace}/projects/{project_id}/agent-resources",
                                   run_id=run_id, slug=slug, name=local_name, kind="skill")
-            manager_id = sign_in(manager, base, "project", f"#projects/{project}")
+                assign_group(author.context, base, "project", "workspace admin", "qa")
+            manager_id = sign_in(manager, base, "project", f"#projects/{project}?workspace_id=qa")
             assert len({author_id, reviewer_id, manager_id}) == 3, "The OIDC roles must be separate human actors"
             session = call(manager.context, base, "GET", "/admin/session")
-            assert [(grant["role"], grant["scope"]) for grant in session["grants"]] == [
-                ("project_admin", {"project_id": project}),
+            assert [(grant["role"], grant["scope"]) for grant in session["assignments"]] == [
+                ("workspace admin", {"workspace_id": "qa"}),
             ]
 
             harness_name = f"P5 摘要 Harness {width} {run_id}"
@@ -328,11 +327,11 @@ def run(browser, base, run_id, project, evidence):
                                      slug=f"p5-optional-{width}", name=skill_name, kind="skill")
             actors = (author_id, reviewer_id)
             publish_policy(author, reviewer, base, harness_id, harness_name, [
-                (project, project_name, "required", 1), (other, other_name, "optional", 2),
+                ("qa", project, f"qa／{project_name}", "required", 1), ("records", other, f"records／{other_name}", "optional", 2),
             ], actors=actors, evidence=evidence)
-            verify_platform_scope(author, project_name, other_name, harness_name, other_resource, evidence)
+            verify_platform_scope(author, f"qa／{project_name}", f"records／{other_name}", harness_name, other_resource, evidence)
             publish_policy(author, reviewer, base, skill_id, skill_name, [
-                (project, project_name, "optional", 1),
+                ("qa", project, f"qa／{project_name}", "optional", 1),
             ], actors=actors, advanced=True)
             verify_project(manager, base, project, other, other_name, (harness_id, harness_name), (skill_id, skill_name),
                            own_resource, other_resource, evidence)
@@ -364,8 +363,7 @@ def main():
     expect.set_options(timeout=10000)
     run_id = f"p5-{uuid4().hex[:10]}"
     project = f"{run_id}-a"
-    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url, project,
-                       extra_admin={"agent_resource_policy_enforcement_enabled": True}, project_wide=True) as (base, _):
+    with local_gateway(args.gateway_bin.resolve(), args.admin_dir.resolve(), database_url) as (base, _):
         with sync_playwright() as playwright, playwright.chromium.launch(channel=args.browser_channel, headless=True) as browser:
             run(browser, base, run_id, project, args.evidence_dir)
             print(f"P5 real Gateway browser acceptance passed (/corgi/, Chromium {browser.version}, {run_id}).")
