@@ -105,7 +105,10 @@ func scanTask(row scanner) (taskState, error) {
 func (t *taskState) setAgentSnapshot(snapshot *CompanyAgentSnapshot) {
 	t.AgentSnapshot = snapshot
 	t.ModelRoute, t.agentResources, t.resourcePolicy = snapshot.ModelRoute, snapshot.Resources, snapshot.ResourcePolicy
-	t.externalModels = snapshot.ExternalModels
+	t.externalModels = nil
+	if snapshot.ModelRoute == routeExternal {
+		t.externalModels = []string{snapshot.ModelID}
+	}
 }
 
 func (g *Gateway) taskRoutes() {
@@ -215,7 +218,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		if err := op.checkTaskResourcePolicyByID(existingID); err != nil && !errors.Is(err, errResourceRevoked) {
 			return "", err
 		}
-		if err := op.workbenchLegacyResourceFence(p, body.WorkspaceID, body.AgentID, true); err != nil {
+		if err := op.directAgentResourceFence(p, body.WorkspaceID, body.AgentID, true); err != nil {
 			return "", err
 		}
 		return existingID, nil
@@ -223,7 +226,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	if err := op.workbenchLegacyResourceFence(p, body.WorkspaceID, body.AgentID, false); err != nil {
+	if err := op.directAgentResourceFence(p, body.WorkspaceID, body.AgentID, false); err != nil {
 		return "", err
 	}
 	snapshot, err := op.snapshotCompanyAgent(p, assignment)

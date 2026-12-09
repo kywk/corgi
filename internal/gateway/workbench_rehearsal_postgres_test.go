@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"database/sql"
-	"encoding/json"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -14,54 +13,45 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	base := newPostgresFixture(t)
 	// Keep background maintenance out of the production-state snapshot comparison.
 	base.config.HeartbeatInterval, base.config.LeaseTTL = time.Hour, 3*time.Hour
-	legacy := Scope{ProjectID: "pw09-legacy", WorkspaceID: "lab"}
-	otherLegacy := Scope{ProjectID: "pw09-legacy", WorkspaceID: "other-lab"}
-	production := Scope{ProjectID: "pw09-legacy", WorkspaceID: "production"}
 	scope := Scope{ProjectID: "pw09-project", WorkspaceID: "pw09-team"}
-	otherScope := Scope{ProjectID: "pw09-other", WorkspaceID: "pw09-other-team"}
-	productionScope := Scope{ProjectID: "pw09-production", WorkspaceID: "pw09-team"}
+	otherScope := Scope{ProjectID: "pw09-other", WorkspaceID: scope.WorkspaceID}
+	productionScope := Scope{ProjectID: "pw09-production", WorkspaceID: scope.WorkspaceID}
 	const author, reviewer, writer, reader = "rehearsal-author", "rehearsal-reviewer", "rehearsal-writer", "rehearsal-reader"
-	read := []string{workbenchEvaluate}
-	run := []string{workbenchEvaluate, workbenchEvaluate}
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
-		author:   {{Role: workbenchSuperadmin, Permissions: run}},
-		reviewer: {{Role: workbenchSuperadmin}},
-		writer:   {{Role: workbenchSuperadmin, Scope: legacy, Permissions: run}, {Role: workbenchSuperadmin, Scope: otherLegacy, Permissions: read}},
-		reader:   {{Role: workbenchSuperadmin, Scope: legacy, Permissions: read}},
+		author:               {{Role: workbenchSuperadmin}},
+		reviewer:             {{Role: workbenchSuperadmin}},
+		writer:               {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
+		reader:               {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
+		"rehearsal-observer": {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: scope.WorkspaceID}}},
 	})
-	admin.EvaluationScopes = []Scope{{WorkspaceID: otherLegacy.WorkspaceID, ProjectID: legacy.ProjectID}}
-	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
+	admin.EvaluationScopes = []Scope{scope, otherScope}
 	const primary, backup = "pw09-primary", "pw09-backup"
-	const primaryAlias, backupAlias = "assist", "assist-backup"
+	const primaryModel, backupModel = "assist", "assist-backup"
+	bindings := map[string]ProviderModelRef{
+		primaryModel: {ProviderID: primary, ModelID: primaryModel},
+		backupModel:  {ProviderID: backup, ModelID: backupModel},
+	}
+	f, peer := base.withReleaseAdmin(admin), base.withReleaseAdmin(admin)
 	policy := basicPolicy()
-	policy.ModelIDs, policy.ModelRequestBudget = []string{primaryAlias, backupAlias}, 8
-	f.project(legacy.ProjectID, policy, policy, legacy.WorkspaceID, otherLegacy.WorkspaceID, production.WorkspaceID)
-	pw07Map(t, f, legacy, scope)
-	pw07Map(t, f, otherLegacy, otherScope)
-	pw07Map(t, f, production, productionScope)
-	grantPath := "/admin/workspaces/" + scope.WorkspaceID + "/provider-grants/"
+	policy.ModelIDs, policy.ModelRequestBudget = []string{primaryModel, backupModel}, 8
+	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, otherScope.ProjectID, productionScope.ProjectID)
 	upstream := &providerTestSource{}
 	provider := httptest.NewServer(upstream)
 	t.Cleanup(provider.Close)
-	for _, member := range []struct{ id, alias string }{{primary, primaryAlias}, {backup, backupAlias}} {
-		path := providerAdminPath + "/" + member.id
-		f.want(200, "PUT", path, testAdmin, "", map[string]any{
-			"kind": providerOpenAI, "name": member.id, "endpoint": provider.URL + "/v1", "enabled": true,
-			"expected_version": 0, "credential": providerTestCredential,
-		})
-		f.want(200, "POST", path+"/sync", testAdmin, "", nil)
-		f.releaseWant(200, "PUT", grantPath+member.id, author, map[string]bool{"enabled": true})
-		model := unpack[workbenchProviderModel](t, f.want(200, "PUT", path+"/models/summary-v1", testAdmin, "", map[string]bool{"enabled": true}))
-		if member.id == primary {
-			ea6Price(f, model, routeGateway, primaryModelRoute, "", 5)
-		}
-		f.want(201, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-			"id": member.id, "name": member.id, "enabled": true, "capability": "work", "model_route": routeGateway,
-			"model_id": member.alias, "model_requests": 1, "tools": []string{"records.read"},
-			"pricing": AgentPricing{Kind: "fixed", AmountMinor: 150, Currency: "TWD"},
-		})
-		f.assignAgent(legacy.ProjectID, legacy.WorkspaceID, member.id)
+	db := f.releaseDB()
+	for _, ref := range bindings {
+		seedReleaseProvider(t, db, ref, providerOpenAI, provider.URL, []byte{1}, scope.WorkspaceID)
+		agent := releaseFixtureAgent(ref.ProviderID)
+		agent.ProviderID, agent.ModelID, agent.ModelRoute = ref.ProviderID, ref.ModelID, routeGateway
+		f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", agent)
+		f.want(200, "PUT", releaseProjectPath(scope)+"/agents/"+agent.ID, testAdmin, "",
+			map[string]bool{"allow_project_customization": false})
 	}
+	releaseExec(t, db, `INSERT INTO gateway_model_prices
+		(provider_id,model_id,model_version,model_route,route_key,version,effective_at,currency,
+		 input_micros_per_token,output_micros_per_token,input_token_limit,output_token_limit,output_limit_field,binding_sha256)
+		VALUES ($1,$2,1,'gateway',$3,1,clock_timestamp()-interval '1 hour','TWD',5,10,10,2,'max_completion_tokens','')`,
+		primary, primaryModel, primaryModelRoute)
 	const ordered, balanced = "pw09-ordered", "pw09-balanced"
 	skill := pw07Private("pw09-group-skill")
 	skill.Private.TextBody = "isolated-test-private-resource-content"
@@ -84,33 +74,28 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	}
 	revision := publish(0)
 
-	// Leave a queued production task whose revoked key would trigger ordinary request maintenance.
-	f.addAgent("production-agent", "work", routeNone, 0)
-	f.assignAgent(production.ProjectID, production.WorkspaceID, "production-agent")
-	key := f.key(production.ProjectID, production.WorkspaceID)
-	productionTask := f.submit(key.Token, submitTask{WorkspaceID: production.WorkspaceID, AgentID: "production-agent",
-		Input: json.RawMessage(`{}`), IdempotencyKey: "existing-production-task"})
-	db := f.releaseDB()
-	releaseExec(t, db, `UPDATE gateway_keys SET revoked_at=clock_timestamp() WHERE id=$1`, key.Key.ID)
+	// A queued production task would be cancelled by ordinary request maintenance.
+	const productionTask = "existing-production-task"
+	seedReleaseTask(t, db, productionScope, productionTask, nil)
+	releaseExec(t, db, "UPDATE gateway_tasks SET capability='denied' WHERE id=$1", productionTask)
 	releaseExec(t, db, `INSERT INTO gateway_workbench_round_robin (workspace_id,project_id,group_id,publication_revision,next_index)
 		VALUES ($1,$2,$3,$4,1)`, scope.WorkspaceID, scope.ProjectID, balanced, revision)
 	before := rehearsalBusinessState(t, db)
 
 	path := rehearsalTestPath(scope)
-	f.releaseWant(200, "GET", path+"/targets", writer, nil)
 	readCatalog := unpack[struct {
 		CanRun bool `json:"can_run"`
-	}](t, f.releaseWant(200, "GET", path+"/targets", reader, nil))
-	if readCatalog.CanRun {
-		t.Fatal("read grant made the rehearsal executable")
+	}](t, f.releaseWant(200, "GET", path+"/targets", writer, nil))
+	if !readCatalog.CanRun {
+		t.Fatal("configured evaluation scope did not allow a named evaluator")
 	}
 	body := workbenchRehearsalRequest{Target: WorkbenchTarget{Type: "group", ID: ordered}, PublicationRevision: revision,
 		Fault: "first_connect_timeout", IdempotencyKey: "fallback"}
 	checkFault(t, f.want(403, "POST", path+"/runs", testAdmin, "", body), "forbidden")
-	checkFault(t, f.releaseWant(403, "POST", path+"/runs", reader, body), "forbidden")
+	checkFault(t, f.releaseWant(403, "POST", path+"/runs", "rehearsal-observer", body), "forbidden")
 	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(otherScope)+"/runs", writer, body), "not_found")
 	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(productionScope)+"/runs", author, body), "not_found")
-	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(Scope{ProjectID: scope.ProjectID, WorkspaceID: otherScope.WorkspaceID})+"/runs", author, body), "not_found")
+	checkFault(t, f.releaseWant(404, "POST", rehearsalTestPath(Scope{ProjectID: scope.ProjectID, WorkspaceID: "another-workspace"})+"/runs", author, body), "not_found")
 	checkFault(t, f.releaseWant(400, "POST", path+"/runs", writer, map[string]any{
 		"target": body.Target, "publication_revision": revision, "fault": body.Fault, "idempotency_key": "inject-tool",
 		"tool_fixtures": []string{"records.read"},
@@ -125,7 +110,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	if first.Kind != "rehearsal" || first.Scope != scope || first.RequestedBy != writer || first.PublicationRevision != revision ||
 		first.Candidates[0].CostState != "released" || first.Candidates[0].InjectedFault != "connect_timeout" ||
 		first.Candidates[1].Snapshot == nil || first.Candidates[1].Snapshot.ProviderID != backup ||
-		first.Candidates[1].Snapshot.ModelID != "summary-v1" || first.Candidates[1].Snapshot.CompanyRevision != 1 ||
+		first.Candidates[1].Snapshot.ModelID != backupModel || first.Candidates[1].Snapshot.CompanyRevision != 1 ||
 		first.Candidates[1].Snapshot.Resources == nil || len(first.Candidates[1].Snapshot.Resources.Entries) != 1 ||
 		first.Candidates[1].Snapshot.Resources.Entries[0].Source != "workbench_group_private" ||
 		bytes.Contains(accepted.body, []byte(skill.Private.TextBody)) {
@@ -187,7 +172,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	var auditActor, auditResult, auditReason string
 	if err := db.QueryRow(`SELECT actor_id,outcome,reason_code FROM gateway_audit WHERE action='evaluation.rehearsal.run'
 		AND request_id=$1 AND project_id=$2 AND workspace_id=$3 AND revision=$4 AND resource_id=$5 AND change_reason_code='response_timeout'`,
-		unknown.ID, legacy.ProjectID, legacy.WorkspaceID, revision, ordered).Scan(&auditActor, &auditResult, &auditReason); err != nil ||
+		unknown.ID, scope.ProjectID, scope.WorkspaceID, revision, ordered).Scan(&auditActor, &auditResult, &auditReason); err != nil ||
 		auditActor != writer || auditResult != "unknown" || auditReason != "outcome_unknown" {
 		t.Fatalf("rehearsal audit did not capture the decision: %q %q %q (%v)", auditActor, auditResult, auditReason, err)
 	}
@@ -212,14 +197,17 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 	if stored := f.releaseWant(200, "GET", readPath, reader, nil); !pw06EqualReply(t, accepted.body, stored.body) {
 		t.Fatal("new publication changed history")
 	}
-	ea5Budget(f, scope.WorkspaceID, scope.ProjectID, "TWD", "month", "hard", "0", "69")
+	releaseExec(t, db, `INSERT INTO gateway_cost_budgets (workspace_id,project_id,currency,period,mode,warning_micros,limit_micros)
+		VALUES ($1,$2,'TWD','month','hard',0,69)`, scope.WorkspaceID, scope.ProjectID)
 	blocked := start(chain, "first_connect_timeout", "hard-cost")
 	assertRehearsalOutcomes(t, blocked, "blocked", "blocked", "not_reached")
 	if blocked.ReasonCode != errCostBudget.Code || blocked.Candidates[0].InjectedFault != "" {
 		t.Fatalf("fault was applied to a budget-blocked candidate: %+v", blocked)
 	}
-	ea5Budget(f, scope.WorkspaceID, scope.ProjectID, "TWD", "month", "shadow", "0", "69")
-	f.releaseWant(200, "PUT", grantPath+primary, author, map[string]bool{"enabled": false})
+	releaseExec(t, db, `UPDATE gateway_cost_budgets SET mode='shadow' WHERE workspace_id=$1 AND project_id=$2`,
+		scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, db, `UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id=$1 AND provider_id=$2`,
+		scope.WorkspaceID, primary)
 	preSkipped := start(chain, "first_connect_timeout", "grant-revoked")
 	assertRehearsalOutcomes(t, preSkipped, "failed", "skipped", "not_sent")
 	if preSkipped.Candidates[0].ReasonCode != "policy_denied" || preSkipped.Candidates[1].InjectedFault != "connect_timeout" {
@@ -233,7 +221,7 @@ func TestPostgresPW09WorkbenchRehearsal(t *testing.T) {
 }
 
 func rehearsalTestPath(scope Scope) string {
-	return "/admin/workbench/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID + "/rehearsals"
+	return releaseProjectPath(scope) + "/rehearsals"
 }
 
 func assertRehearsalOutcomes(t *testing.T, run workbenchRehearsalRun, status string, outcomes ...string) {

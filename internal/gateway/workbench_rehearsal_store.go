@@ -25,7 +25,7 @@ func scanWorkbenchRehearsal(row scanner) (workbenchRehearsalRun, error) {
 }
 
 func getWorkbenchRehearsal(op *operation) (reply, error) {
-	scope, _, err := op.workbenchRehearsalScope(false)
+	scope, err := op.evaluationScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -36,13 +36,13 @@ func getWorkbenchRehearsal(op *operation) (reply, error) {
 	if !validID(id) {
 		return reply{}, invalid("Invalid rehearsal run ID")
 	}
-	run, err := scanWorkbenchRehearsal(op.row(`SELECT `+workbenchRehearsalFields+`,candidates FROM gateway_workbench_rehearsal_runs
+	run, err := scanWorkbenchRehearsal(op.row(`SELECT `+workbenchRehearsalFields+`,candidates FROM gateway_rehearsal_runs
 		WHERE workspace_id=$1 AND project_id=$2 AND id=$3`, scope.WorkspaceID, scope.ProjectID, id))
 	return respond(http.StatusOK, run), err
 }
 
 func listWorkbenchRehearsals(op *operation) (reply, error) {
-	scope, _, err := op.workbenchRehearsalScope(false)
+	scope, err := op.evaluationScope()
 	if err != nil {
 		return reply{}, err
 	}
@@ -58,9 +58,9 @@ func listWorkbenchRehearsals(op *operation) (reply, error) {
 	if query.Has("before_run_id") && !validID(cursor) {
 		return reply{}, invalid("Invalid rehearsal run cursor")
 	}
-	rows, err := op.rows(`SELECT `+workbenchRehearsalFields+` FROM gateway_workbench_rehearsal_runs
+	rows, err := op.rows(`SELECT `+workbenchRehearsalFields+` FROM gateway_rehearsal_runs
 		WHERE workspace_id=$1 AND project_id=$2 AND ($3='' OR (created_at,id)<(
-			SELECT created_at,id FROM gateway_workbench_rehearsal_runs WHERE workspace_id=$1 AND project_id=$2 AND id=$3))
+			SELECT created_at,id FROM gateway_rehearsal_runs WHERE workspace_id=$1 AND project_id=$2 AND id=$3))
 		ORDER BY created_at DESC,id DESC LIMIT $4`, scope.WorkspaceID, scope.ProjectID, cursor, limit+1)
 	if err != nil {
 		return reply{}, err

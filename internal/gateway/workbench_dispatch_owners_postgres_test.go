@@ -29,7 +29,7 @@ func TestPostgresPW10WorkbenchDispatchOwners(t *testing.T) {
 	policy.ModelIDs = []string{primaryAlias, backupAlias}
 	policy.ModelRequestBudget = 4
 	f.project(legacy.ProjectID, policy, policy, legacy.WorkspaceID)
-	pw07Map(t, f, legacy, scope)
+	seedScope(t, f.releaseDB(), scope.WorkspaceID, scope.ProjectID)
 	grant := func(g fixture, provider string, enabled bool) {
 		t.Helper()
 		g.releaseWant(200, "PUT", grantPath+provider, policyTestAuthor, map[string]bool{"enabled": enabled})

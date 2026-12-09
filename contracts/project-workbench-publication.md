@@ -35,7 +35,7 @@ Project 發布版本獨立保存。發布清冊、公司版本與分配版本各
 }
 ```
 
-`settings` 是清冊完整內容。每筆直接 Agent 與 Group 成員都須有 `agents` 的固定版本，且版本須可由同一 Project 的 Agent 配置讀取。Group 成員次序原樣保留。同名 `agent` 和 `group` 依 `target.type` 識別。空清冊使用 `{"direct_agent_ids":[],"groups":{},"agents":{}}` 發布。
+`settings` 是清冊完整內容。每筆直接 Agent 與 Group 成員都須有 `agents` 的固定版本，且版本須可由同一 Project 的 Agent 配置讀取。固定的公司版本與分配版本須使用同一組 `provider_id` 及 `model_id`，兩者一併寫入執行快照。Group 成員次序原樣保留。同名 `agent` 和 `group` 依 `target.type` 識別。空清冊使用 `{"direct_agent_ids":[],"groups":{},"agents":{}}` 發布。
 
 `settings.groups[group_id].disabled` 是該 Group 的調用狀態。省略欄位時視為啟用。停用保留 Group ID、策略、成員與掛載，恢復時設為 `false` 或省略欄位。兩種操作均透過草稿、預檢、雙人覆核與發布才生效，成員和掛載仍依現有預檢規則驗證。歷史發布版與已保存的任務快照可以讀取各自原值。此欄位保存在發布 JSON。
 
@@ -61,7 +61,7 @@ Project 發布版本獨立保存。發布清冊、公司版本與分配版本各
 
 ## 隔離試跑
 
-`P/agents/{agent_id}/evaluation` 沿用 `suite`、`quotes`、`runs` 與 `runs/{run_id}`。Agent 是用來比較的實際成員。報價附 `target:{type,id}`，`baseline`、`candidate` 各用 `{revision}` 或 `{draft_id,draft_version}` 指向 Project 清冊，兩側都須包含該路徑與成員。案例與報價沿用具名授權、合成或已核准去識別資料、工具替身、費率及成本上限。已封鎖資源會阻擋報價或後續試跑。既有內建試跑支援文字層，套件及需要進階執行環境的政策回傳執行環境不可用的原因。 [Agent 版本試跑](http-v1.md#agent-版本試跑)
+`P/agents/{agent_id}/evaluation` 提供 `suite`、`quotes`、`runs` 與 `runs/{run_id}`。Agent 是用來比較的實際成員。報價附 `workbench_target:{type,id}`，`baseline`、`candidate` 各用 `{revision}` 或 `{draft_id,draft_version}` 指向 Project 清冊，兩側都須包含該路徑與成員。報價及結果分別記錄基準與候選的 `provider_id`、`model_id`、模型版本與價格版本。案例與報價沿用具名授權、合成或已核准去識別資料、工具替身、費率及成本上限。已封鎖資源會阻擋報價或後續試跑。既有內建試跑支援文字層，套件及需要進階執行環境的政策回傳執行環境不可用的原因。 [Agent 版本試跑](http-v1.md#agent-版本試跑)
 
 `AdminConfig.EvaluationScopes` 使用 `{workspace_id,project_id}`，並各自配置隔離模型帳號。Project 與公司版試跑使用同範圍及 Agent 的案例集，Project 執行紀錄以 `target` 識別，歷史由對應入口讀取。報價綁操作者、版本與執行定義。更新候選草稿須重新報價。試跑記錄 `execution_kind: "evaluation"`，費用寫入隔離試跑紀錄。
 

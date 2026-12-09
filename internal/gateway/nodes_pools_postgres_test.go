@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -305,36 +304,4 @@ func TestPostgresExternalWorkerPoolAndAgentModels(t *testing.T) {
 	}
 	f.claim(204, "solo", issued.Token, "full")
 
-	// external_models: validation, update semantics, and the release record.
-	path := "/admin/company-agents/claude-only"
-	checkFault(t, f.want(400, "POST", "/admin/company-agents", testAdmin, "", map[string]any{
-		"id": "bad", "name": "bad", "enabled": true, "capability": "notes.summarize", "model_route": routeNone,
-		"pricing": map[string]any{"kind": "free"}, "external_models": []string{"m"},
-	}), "invalid_request")
-	many := make([]string, 17)
-	for i := range many {
-		many[i] = fmt.Sprint("m", i)
-	}
-	checkFault(t, f.want(400, "PATCH", path, testAdmin, "", map[string]any{"external_models": many}), "invalid_request")
-	kept := unpack[CompanyAgent](t, f.want(200, "PATCH", path, testAdmin, "", map[string]any{"name": "renamed"}))
-	if !slices.Equal(kept.ExternalModels, []string{"claude-opus-5-5"}) {
-		t.Fatalf("PATCH without the field: %v", kept.ExternalModels)
-	}
-	db, err := sql.Open("postgres", f.config.DatabaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	var recorded string
-	if err := db.QueryRow(`SELECT settings->>'external_models' FROM gateway_release_revisions
-		WHERE project_id='' AND agent_id='claude-only' ORDER BY revision DESC LIMIT 1`).Scan(&recorded); err != nil ||
-		recorded != `["claude-opus-5-5"]` {
-		t.Fatalf("release revision: %q %v", recorded, err)
-	}
-	cleared := unpack[CompanyAgent](t, f.want(200, "PATCH", path, testAdmin, "", map[string]any{"external_models": []string{}}))
-	if cleared.ExternalModels != nil {
-		t.Fatalf("clear: %v", cleared.ExternalModels)
-	}
-	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"external_models": []string{"x"}})
-	f.want(200, "PATCH", path, testAdmin, "", map[string]any{"model_route": routeNone})
 }

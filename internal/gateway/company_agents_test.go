@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"net/http/httptest"
 	"slices"
 	"testing"
 )
@@ -11,7 +10,7 @@ const companyAgentCatalogPath = "/admin/company-agents"
 
 func testCompanyAgent() CompanyAgent {
 	return CompanyAgent{ID: "reviewer", companyAgentConfig: companyAgentConfig{
-		Name: "Reviewer", Enabled: true, Capability: "work", ModelID: "assist", ModelRoute: routeNodeDirect,
+		Name: "Reviewer", Enabled: true, Capability: "work", ProviderID: releaseFixtureProvider, ModelID: "assist", ModelRoute: routeNodeDirect,
 		ModelRequests: 2, Tools: []string{"records.read"}, Harness: "Use the platform workflow.",
 		Skills: []string{"review", "summarize"}, Pricing: AgentPricing{Kind: "fixed", AmountMinor: 125, Currency: "TWD"},
 	}}
@@ -23,6 +22,8 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 		change func(*CompanyAgent)
 	}{
 		{"unknown route", func(a *CompanyAgent) { a.ModelRoute = "other" }},
+		{"no-model route", func(a *CompanyAgent) { a.ModelRoute = routeNone }},
+		{"missing provider", func(a *CompanyAgent) { a.ProviderID = "" }},
 		{"missing managed model", func(a *CompanyAgent) { a.ModelID = "" }},
 		{"missing managed model allowance", func(a *CompanyAgent) { a.ModelRequests = 0 }},
 		{"external with managed model", func(a *CompanyAgent) { a.ModelRoute = routeExternal }},
@@ -39,12 +40,12 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 			}
 		})
 	}
-	for _, route := range []string{routeGateway, routeNodeDirect, routeNone, routeExternal} {
+	for _, route := range []string{routeGateway, routeNodeDirect, routeExternal} {
 		t.Run(route, func(t *testing.T) {
 			a := testCompanyAgent()
 			a.ModelRoute = route
-			if route == routeNone || route == routeExternal {
-				a.ModelID, a.ModelRequests = "", 0
+			if route == routeExternal {
+				a.ModelRequests = 0
 				a.Pricing = AgentPricing{Kind: "free"}
 			}
 			if err := a.normalize(); err != nil {
@@ -57,14 +58,21 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa")
+	f.project("alpha", policy, policy, "qa", "ops")
 	f.project("beta", policy, policy, "qa")
+	db := f.releaseDB()
+	seedReleaseFixtureModel(t, db, "alpha")
 	projectAdmin := f.workspaceAdmin("alpha")
 	otherAdmin := f.workspaceAdmin("beta")
-	consumer := f.key("alpha", "qa").Token
 	a := testCompanyAgent()
+	external := releaseFixtureAgent("external-fixture")
+	external.ModelRoute, external.ModelRequests = routeExternal, 0
+	external.ModelID = "missing-model"
+	checkFault(t, f.want(400, "POST", companyAgentCatalogPath, testAdmin, "", external), "invalid_request")
+	external.ModelID = a.ModelID
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", external)
 	agentPath := companyAgentCatalogPath + "/" + a.ID
-	const collection = "/admin/projects/alpha/workspaces/qa/agents"
+	const collection = "/admin/workspaces/alpha/projects/qa/agents"
 	assignmentPath := collection + "/" + a.ID
 	delegate := map[string]bool{"allow_project_customization": true}
 	customize := map[string]any{"domain_instructions": "Use the project vocabulary.", "skills": []string{"review"}}
@@ -79,13 +87,12 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 		{"DELETE", agentPath, nil},
 		{"PUT", assignmentPath, delegate},
 		{"DELETE", assignmentPath, nil},
-		{"GET", "/admin/projects/alpha/models", nil},
-		{"PUT", "/admin/projects/alpha/models/assist", map[string]any{"name": "Override", "enabled": true}},
 	} {
 		checkFault(t, f.want(403, attempt.method, attempt.path, projectAdmin, "", attempt.body), "forbidden")
 	}
-	checkFault(t, f.want(403, "GET", collection, consumer, "alice", nil), "forbidden")
 	checkFault(t, f.want(404, "GET", collection, otherAdmin, "", nil), "not_found")
+	observer := testAdminPrefix + workbenchBusinessManager + "|alpha"
+	checkFault(t, f.want(403, "GET", collection, observer, "", nil), "forbidden")
 	created := unpack[CompanyAgent](t, f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a))
 	if created.ID != a.ID || !created.Enabled || created.Pricing != a.Pricing || !slices.Equal(created.Skills, a.Skills) {
 		t.Fatalf("unexpected catalog entry: %+v", created)
@@ -96,7 +103,7 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": false})
 	checkFault(t, f.want(403, "PATCH", assignmentPath, projectAdmin, "", customize), "forbidden")
 	f.want(200, "PUT", assignmentPath, testAdmin, "", delegate)
-	checkFault(t, f.want(403, "PATCH", assignmentPath, consumer, "alice", customize), "forbidden")
+	checkFault(t, f.want(404, "GET", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID, projectAdmin, "", nil), "not_found")
 	checkFault(t, f.want(404, "PATCH", assignmentPath, otherAdmin, "", customize), "not_found")
 	for _, field := range []string{"allow_project_customization", "harness", "tools", "model_id", "model_route", "pricing", "node_id", "credential"} {
 		checkFault(t, f.want(400, "PATCH", assignmentPath, projectAdmin, "", map[string]any{field: nil}), "invalid_request")
@@ -105,9 +112,14 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	updated := unpack[WorkspaceAgentAssignment](t, f.want(200, "PATCH", assignmentPath, projectAdmin, "", customize))
 	if updated.Customization.DomainInstructions != customize["domain_instructions"] ||
 		!slices.Equal(updated.Customization.Skills, []string{"review"}) || updated.Agent.Harness != a.Harness ||
-		updated.Agent.Pricing != a.Pricing || updated.Agent.ModelID != a.ModelID {
+		updated.Agent.Pricing != a.Pricing || updated.ProviderModelRef != a.providerModel() ||
+		updated.Agent.providerModel() != a.providerModel() {
 		t.Fatalf("unexpected delegated configuration: %+v", updated)
 	}
+	preview := map[string]int64{"agent_revision": updated.Agent.Revision, "assignment_revision": updated.Revision}
+	f.want(200, "POST", assignmentPath+"/agent-resources/preview", projectAdmin, "", preview)
+	checkFault(t, f.want(404, "POST", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID+"/agent-resources/preview",
+		projectAdmin, "", preview), "not_found")
 
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"skills": []string{"summarize"}})
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"skills": a.Skills})
@@ -140,40 +152,39 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
 	f.project("alpha", policy, policy, "qa", "ops")
-	key := f.key("alpha", "qa").Token
 	admin := f.workspaceAdmin("alpha")
 	a := testCompanyAgent()
-	const collection = "/admin/projects/alpha/workspaces/qa/agents"
+	db := f.releaseDB()
+	seedReleaseFixtureModel(t, db, "alpha")
+	secondary := ProviderModelRef{ProviderID: "other-manager", ModelID: a.ModelID}
+	seedReleaseProvider(t, db, secondary, providerManager, "", nil, "alpha")
+	const collection = "/admin/workspaces/alpha/projects/qa/agents"
 	assignmentPath := collection + "/" + a.ID
 	agentPath := companyAgentCatalogPath + "/" + a.ID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": true})
 
-	g, err := Open(context.Background(), f.config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { g.Close() })
-	call := func(workspace string, handle func(*operation, Project) (reply, error)) (reply, error) {
-		r := httptest.NewRequest("GET", "/", nil)
-		r.Header.Set("Authorization", "Bearer "+key)
-		r.Header.Set("X-Gateway-User-ID", "alice")
-		return g.execute(r, gateConsumer, "", func(op *operation) (reply, error) {
-			p, err := op.workspace(workspace, false)
+	g := &Gateway{db: db}
+	call := func(projectID string, handle func(*operation, Project) (reply, error)) (reply, error) {
+		var out reply
+		err := g.evaluationTx(context.Background(), func(op *operation) error {
+			p, err := op.project("alpha", projectID)
 			if err != nil {
-				return reply{}, err
+				return err
 			}
-			return handle(op, p)
+			out, err = handle(op, p)
+			return err
 		})
+		return out, err
 	}
-	resolve := func(workspace string, want error) CompanyAgentSnapshot {
+	resolve := func(projectID string, want error) CompanyAgentSnapshot {
 		t.Helper()
-		out, err := call(workspace, func(op *operation, p Project) (reply, error) {
-			snapshot, err := op.resolveCompanyAgent(p, workspace, a.ID)
+		out, err := call(projectID, func(op *operation, p Project) (reply, error) {
+			snapshot, err := op.resolveCompanyAgent(p, p.WorkspaceID, a.ID)
 			return respond(200, snapshot), err
 		})
 		if err != want {
-			t.Fatalf("resolve in %s: got %v, want %v", workspace, err, want)
+			t.Fatalf("resolve in %s: got %v, want %v", projectID, err, want)
 		}
 		if err != nil {
 			return CompanyAgentSnapshot{}
@@ -183,7 +194,7 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	discover := func(want []CompanyAgentSummary) {
 		t.Helper()
 		out, err := call("qa", func(op *operation, p Project) (reply, error) {
-			agents, err := op.listCompanyAgents(p, "qa")
+			agents, err := op.listCompanyAgents(p, p.WorkspaceID)
 			return respond(200, agents), err
 		})
 		if err != nil || !slices.Equal(out.body.([]CompanyAgentSummary), want) {
@@ -191,14 +202,16 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		}
 	}
 	resolve("ops", errNotFound)
+	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=false WHERE workspace_id='alpha' AND provider_id=$1",
+		a.ProviderID)
 	resolve("qa", errPolicy)
 	discover(nil)
-	f.want(200, "PUT", "/admin/projects/alpha/models/assist", testAdmin, "", map[string]any{
-		"name": "Assist", "enabled": true, "routes": []string{routeNodeDirect},
-	})
+	releaseExec(t, db, "UPDATE gateway_provider_grants SET enabled=true WHERE workspace_id='alpha' AND provider_id=$1",
+		a.ProviderID)
 	discover([]CompanyAgentSummary{{ID: a.ID, Name: a.Name}})
 	defaultSnapshot := resolve("qa", nil)
-	if defaultSnapshot.AgentID != a.ID || defaultSnapshot.Harness != a.Harness || !slices.Equal(defaultSnapshot.Skills, a.Skills) {
+	if defaultSnapshot.AgentID != a.ID || defaultSnapshot.ProviderID != a.ProviderID || defaultSnapshot.Harness != a.Harness ||
+		!slices.Equal(defaultSnapshot.Skills, a.Skills) {
 		t.Fatalf("wrong platform defaults: %+v", defaultSnapshot)
 	}
 	f.want(200, "PATCH", assignmentPath, admin, "", map[string]any{"domain_instructions": "Project terms", "skills": []string{}})
@@ -213,15 +226,18 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 		t.Fatalf("skills reset affected other settings: %+v", inherited)
 	}
 
-	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway})
-	resolve("qa", errPolicy)
-	discover(nil)
+	checkFault(t, f.want(400, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway}), "invalid_request")
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]any{"model_route": routeNodeDirect, "enabled": false})
 	resolve("qa", errNotFound)
 	discover(nil)
 	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PATCH", agentPath, testAdmin, "", map[string]string{"provider_id": secondary.ProviderID})
+	updated := resolve("qa", nil)
+	if updated.ProviderID != secondary.ProviderID || updated.AssignmentRevision <= snapshot.AssignmentRevision {
+		t.Fatalf("changing provider did not version the assignment or update the next snapshot: %+v", updated)
+	}
 	policy.Tools = nil
-	f.want(200, "PUT", "/admin/projects/alpha/policy", admin, "", map[string]any{"expected_version": 1, "policy": policy})
+	f.want(200, "PUT", "/admin/workspaces/alpha/projects/qa/policy", admin, "", map[string]any{"expected_version": 1, "policy": policy})
 	resolve("qa", errPolicy)
 	f.want(204, "DELETE", assignmentPath, testAdmin, "", nil)
 	resolve("qa", errNotFound)

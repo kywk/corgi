@@ -1,52 +1,107 @@
 package gateway
 
 import (
-	"net/http"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/url"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 )
+
+func releaseTaskSnapshot(t *testing.T, db *sql.DB, scope Scope, agentID string) CompanyAgentSnapshot {
+	t.Helper()
+	var snapshot CompanyAgentSnapshot
+	err := (&Gateway{db: db}).evaluationTx(context.Background(), func(op *operation) error {
+		p, err := op.project(scope.WorkspaceID, scope.ProjectID)
+		if err != nil {
+			return err
+		}
+		snapshot, err = op.resolveCompanyAgent(p, scope.WorkspaceID, agentID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snapshot
+}
+
+// Seed the task stored by dispatch so this test exercises the Agent comparison
+// independently of the Project Key, node session and dispatch routes.
+func seedReleaseTask(t *testing.T, db *sql.DB, scope Scope, id string, snapshot *CompanyAgentSnapshot) {
+	t.Helper()
+	var raw any
+	agent := CompanyAgentSnapshot{Capability: "work", Tools: []string{}}
+	if snapshot != nil {
+		agent = *snapshot
+		encoded, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw = string(encoded)
+	}
+	releaseExec(t, db, `INSERT INTO gateway_tasks
+		(id,workspace_id,project_id,user_id,capability,tools,model_id,model_requests,input,background,
+		 policy_version,status,idempotency_key,request_hash,created_at,updated_at,agent_id,agent_snapshot)
+		SELECT $1,p.workspace_id,p.id,'alice',$4,COALESCE($5::text[],'{}'),$6,$7,'{}',p.background,
+		 p.policy_version,'queued',$1,$8,statement_timestamp(),statement_timestamp(),$9,$10
+		FROM gateway_projects p WHERE p.workspace_id=$2 AND p.id=$3`,
+		id, scope.WorkspaceID, scope.ProjectID, agent.Capability, pq.Array(agent.Tools),
+		agent.ModelID, agent.ModelRequests, tokenHash(id), agent.AgentID, raw)
+}
 
 func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	f := postgresFixture(t)
 	policy := basicPolicy()
-	f.project("alpha", policy, policy, "qa", "ops")
-	f.project("beta", policy, policy, "qa", "ops")
-	key := f.key("alpha", "qa").Token
-	bKey := f.key("beta", "qa").Token
+	qa := Scope{WorkspaceID: "alpha", ProjectID: "qa"}
+	ops := Scope{WorkspaceID: "alpha", ProjectID: "ops"}
+	beta := Scope{WorkspaceID: "beta", ProjectID: "qa"}
+	f.project(qa.WorkspaceID, policy, policy, qa.ProjectID, ops.ProjectID)
+	f.project(beta.WorkspaceID, policy, policy, beta.ProjectID)
 	admin := f.workspaceAdmin("alpha")
-	db := adminTaskFixtureDB(t, f)
-	qa := Scope{WorkspaceID: "qa", ProjectID: "alpha"}
+	db := f.releaseDB()
+	seedReleaseFixtureModel(t, db, qa.WorkspaceID)
 	const catalog = "/admin/company-agents/" + testAgent
-	const assignment = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent
+	assignment := releaseProjectPath(qa) + "/agents/" + testAgent
 	const domain = "WB02-SYNTH-DOMAIN"
 	oldPrice := AgentPricing{Kind: "fixed", AmountMinor: 9007199254740993, Currency: "USD"}
 	newPrice := AgentPricing{Kind: "fixed", AmountMinor: 2468, Currency: "JPY"}
-	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
+	a := releaseFixtureAgent(testAgent)
+	a.Tools = []string{"records.read"}
+	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{
 		"pricing": oldPrice, "harness": ea3Instruction, "skills": []string{"records.review"},
 	})
 	f.want(200, "PUT", assignment, testAdmin, "", map[string]bool{"allow_project_customization": true})
 	f.want(200, "PATCH", assignment, admin, "", map[string]any{"domain_instructions": domain, "skills": []string{}})
-	f.assignAgent("alpha", "ops", testAgent)
-	f.assignAgent("beta", "qa", testAgent)
-	input := taskInput("wb02-old")
-	id := f.submit(key, input)
-	meta := unpack[Task](t, f.want(200, "GET", "/admin/tasks/"+id, testAdmin, "", nil))
+	const id = "frozen-agent-configuration"
+	snapshot := releaseTaskSnapshot(t, db, qa, testAgent)
+	seedReleaseTask(t, db, qa, id, &snapshot)
+	var submitted time.Time
+	if err := db.QueryRow("SELECT created_at FROM gateway_tasks WHERE id=$1", id).Scan(&submitted); err != nil {
+		t.Fatal(err)
+	}
 	path := "/admin/tasks/" + id + "/agent-configuration"
+	scopeQuery := func(scope Scope) string {
+		return "?" + url.Values{"workspace_id": {scope.WorkspaceID}, "project_id": {scope.ProjectID}}.Encode()
+	}
 	read := func() taskAgentConfiguration {
-		res := f.want(200, "GET", path+"?project_id=alpha&workspace_id=qa", admin, "", nil)
+		res := f.want(200, "GET", path+scopeQuery(qa), admin, "", nil)
 		ea3NoSensitive(t, res, domain, "synthetic-task", "alice")
 		out := unpack[taskAgentConfiguration](t, res)
-		if out.Scope != qa || out.TaskID != id || out.AgentID != testAgent || !out.SubmittedAt.Equal(meta.CreatedAt) ||
-			out.ObservedAt.Before(out.SubmittedAt) || out.SubmittedPolicyVersion != meta.PolicyVersion || out.Snapshot == nil {
+		if out.Scope != qa || out.TaskID != id || out.AgentID != testAgent || !out.SubmittedAt.Equal(submitted) ||
+			out.ObservedAt.Before(out.SubmittedAt) || out.SubmittedPolicyVersion != snapshot.PolicyVersion || out.Snapshot == nil {
 			t.Fatalf("unexpected comparison response: %s", res.body)
 		}
 		return out
 	}
 	before := read()
 	if before.Current == nil || !reflect.DeepEqual(&before.Current.taskAgentSettings, before.Snapshot) ||
+		before.Snapshot.ProviderID != a.ProviderID || before.Snapshot.ModelID != a.ModelID ||
 		before.Snapshot.Pricing == nil || *before.Snapshot.Pricing != oldPrice || before.Snapshot.Skills == nil || len(before.Snapshot.Skills) != 0 ||
 		before.Snapshot.HarnessConfigured == nil || !*before.Snapshot.HarnessConfigured ||
 		before.Snapshot.DomainInstructionsConfigured == nil || !*before.Snapshot.DomainInstructionsConfigured {
@@ -64,40 +119,19 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 		after.Current.DomainInstructionsConfigured == nil || *after.Current.DomainInstructionsConfigured {
 		t.Fatalf("current configuration or frozen snapshot is incorrect: %+v", after.Current)
 	}
-	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{"enabled": true})
-	input.WorkspaceID, input.IdempotencyKey = "ops", "wb02-other-workspace"
-	opsID := f.submit(key, input)
-	input.WorkspaceID, input.IdempotencyKey = "qa", "wb02-other-project"
-	bID := f.submit(bKey, input)
-	input.IdempotencyKey = "wb02-legacy"
-	legacy := f.submit(key, input)
-	ea3Exec(t, db, `UPDATE gateway_tasks SET agent_id='',agent_snapshot=NULL WHERE id=$1`, legacy)
-	legacyResult := unpack[taskAgentConfiguration](t, f.want(200, "GET", "/admin/tasks/"+legacy+"/agent-configuration", admin, "", nil))
-	if legacyResult.Snapshot != nil || legacyResult.Current != nil || legacyResult.SubmittedAt.IsZero() {
+	const noAgent = "without-agent"
+	seedReleaseTask(t, db, qa, noAgent, nil)
+	withoutAgent := unpack[taskAgentConfiguration](t, f.want(200, "GET", "/admin/tasks/"+noAgent+"/agent-configuration", admin, "", nil))
+	if withoutAgent.Snapshot != nil || withoutAgent.Current != nil || withoutAgent.SubmittedAt.IsZero() {
 		t.Fatal("a task with no recorded Agent should preserve its time and have no comparison settings")
 	}
 
-	grants := map[string][]RoleAssignment{
-		"workspace-admin": {{Role: workbenchWorkspaceAdmin, Scope: qa}},
-		"operator":        {{Role: workbenchWorkspaceManager, Scope: qa}},
-		"auditor":         {{Role: workbenchAudit, Scope: qa}},
-		"mixed":           {{Role: workbenchWorkspaceAdmin, Scope: qa}, {Role: workbenchWorkspaceManager}},
-	}
-	scoped, _ := ea3OpenScoped(t, f, func(r *http.Request) (AdminIdentity, error) {
-		id := r.Header.Get("X-EA3-Actor")
-		return AdminIdentity{Actor: Actor{Kind: "human", ID: id}, Assignments: grants[id]}, nil
-	})
-	for _, actor := range []string{"workspace-admin", "mixed"} {
-		ea3Scoped(t, scoped, 200, "GET", path, actor, nil)
-		for _, deniedID := range []string{opsID, bID, "no-such-task"} {
-			checkFault(t, ea3Scoped(t, scoped, 404, "GET", "/admin/tasks/"+deniedID+"/agent-configuration", actor, nil), "not_found")
-		}
-	}
-	for _, actor := range []string{"operator", "auditor"} {
-		checkFault(t, ea3Scoped(t, scoped, 403, "GET", path, actor, nil), "forbidden")
-	}
-	checkFault(t, f.want(404, "GET", path+"?project_id=alpha&workspace_id=ops", testAdmin, "", nil), "not_found")
-	checkFault(t, f.want(400, "GET", path+"?workspace_id=qa", testAdmin, "", nil), "invalid_request")
+	checkFault(t, f.want(404, "GET", path, f.workspaceAdmin(beta.WorkspaceID), "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", path+scopeQuery(ops), admin, "", nil), "not_found")
+	checkFault(t, f.want(404, "GET", path+scopeQuery(beta), testAdmin, "", nil), "not_found")
+	checkFault(t, f.want(400, "GET", path+"?project_id=qa", testAdmin, "", nil), "invalid_request")
+	manager := testAdminPrefix + workbenchWorkspaceManager + "|" + qa.WorkspaceID
+	checkFault(t, f.want(403, "GET", path, manager, "", nil), "forbidden")
 
 	f.want(204, "DELETE", assignment, testAdmin, "", nil)
 	removed := read()
@@ -105,7 +139,7 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 		t.Fatal("removing the assignment changed the task snapshot or exposed unrelated company settings")
 	}
 	old := time.Now().UTC().Add(-48 * time.Hour)
-	ea3Exec(t, db, `UPDATE gateway_tasks SET status='cancelled',updated_at=$1 WHERE id=$2`, old, id)
+	releaseExec(t, db, `UPDATE gateway_tasks SET status='cancelled',updated_at=$1 WHERE id=$2`, old, id)
 	f.want(200, "POST", "/admin/retention/purge", testAdmin, "", map[string]any{
 		"scope": qa, "task_payload_before": old.Add(time.Hour), "task_replay_before": old.Add(time.Hour),
 	})
