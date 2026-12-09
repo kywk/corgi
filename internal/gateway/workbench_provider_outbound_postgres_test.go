@@ -125,11 +125,7 @@ func newOutboundScenario(t *testing.T) *outboundScenario {
 	policy.ModelRequestBudget = 100
 	policy.ModelIDs = append(policy.ModelIDs, "boreal-assist")
 	f.project("pw01-alpha", policy, policy)
-	if _, err := BackfillWorkbenchScopes(ctx, db, []WorkbenchScopeMapping{{
-		LegacyScope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "qa"}, Scope: Scope{ProjectID: "pw01-alpha", WorkspaceID: "pw01-team-a"},
-		Source: "os09", ConfirmedBy: "fixture"}}, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	seedScope(t, db, "pw01-team-a", "pw01-alpha")
 	f.want(200, "PUT", providerAdminPath+"/boreal", testAdmin, "", map[string]any{"kind": providerManager, "name": "Boreal",
 		"connection_mode": "outbound", "enabled": true, "expected_version": 0})
 	issued := unpack[ProviderCredential](t, f.want(201, "POST", providerAdminPath+"/boreal/credentials", testAdmin, "", nil))

@@ -276,13 +276,7 @@ func TestPostgresGA12KeyReviewScope(t *testing.T) {
 	qa := f.key("alpha", RoleProject, "qa").Key.ID
 	multi := f.key("alpha", RoleProject, "qa", "ops").Key.ID
 	other := f.key("beta", RoleProject, "qa").Key.ID
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('review-team');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('review-qa','review-team');
-		INSERT INTO gateway_workbench_scope_mappings
-		(legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by)
-		VALUES ('alpha','qa','review-qa','review-team','fixture','validation')`); err != nil {
-		t.Fatal("seed review Workspace mapping")
-	}
+	seedScope(t, app.db, "review-team", "review-qa")
 	sweepReviewsTogether(t, app)
 	reviews := make(map[string]keyReview)
 	for _, review := range readKeyReviews(f, "") {

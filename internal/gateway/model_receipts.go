@@ -48,12 +48,12 @@ func (op *operation) modelAttempt(version int64, requestID, route string) (attem
 	return a, t, err
 }
 
-func (op *operation) checkModelBudget(a attemptState, projectID string) error {
+func (op *operation) checkModelBudget(a attemptState, workspaceID, projectID string) error {
 	if a.Used >= a.Reserved {
 		return errBudget
 	}
 	// The current policy can lower the budget while attempts hold reservations.
-	p, err := op.project(projectID)
+	p, err := op.project(workspaceID, projectID)
 	if err != nil {
 		return err
 	}

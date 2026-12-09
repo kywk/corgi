@@ -321,13 +321,8 @@ func TestPostgresKeyRequestWorkbenchApprovals(t *testing.T) {
 	f.base = origin
 	policy := basicPolicy("qa", "ops")
 	f.project("alpha", policy, policy)
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ga8-qa'),('ga8-ops');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES ('ga8-qa-project','ga8-qa'),('ga8-ops-project','ga8-ops');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by) VALUES
-			('alpha','qa','ga8-qa-project','ga8-qa','fixture','validation'),
-			('alpha','ops','ga8-ops-project','ga8-ops','fixture','validation');`); err != nil {
-		t.Fatal("prepare GA8 scope mappings")
-	}
+	seedScope(t, app.db, "ga8-qa", "ga8-qa-project")
+	seedScope(t, app.db, "ga8-ops", "ga8-ops-project")
 	assign := func(workspace string) {
 		t.Helper()
 		f.want(201, http.MethodPut, "/admin/workbench/role-assignments/"+workspace, testAdmin, "", map[string]any{

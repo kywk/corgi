@@ -187,7 +187,7 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 		SELECT t.id,t.project_id,t.workspace_id,t.agent_id,t.model_id,t.agent_snapshot,t.created_at,t.attempt_id,t.status FROM gateway_tasks t
 		WHERE ($1='' OR t.project_id=$1) AND ($2='' OR t.workspace_id=$2) AND ($4='' OR t.id=$4)
 		AND ` + allowed + costEntries + `, attributed AS (
-		SELECT e.*,m.project_id AS workbench_project_id,m.workspace_id AS workbench_workspace_id,
+		SELECT e.*,t.project_id AS workbench_project_id,t.workspace_id AS workbench_workspace_id,
 			` + taskTargetType + ` AS target_type,` + taskTargetID + ` AS target_id,
 			` + taskExecutionKind + ` AS execution_kind,` + taskEffectiveAgent + ` AS effective_agent_id,
             ` + taskOriginalAgent + ` AS submitted_agent_id,
@@ -198,7 +198,6 @@ func (op *operation) costQuery(filters costQuery) (string, []any) {
 			(da.agent_snapshot->>'assignment_revision')::bigint AS effective_assignment_revision
 		FROM entries e JOIN scoped_tasks t ON t.id=e.task_id
 		LEFT JOIN gateway_attempts a ON a.task_id=t.id AND a.id=e.attempt_id
-		LEFT JOIN gateway_workbench_scope_mappings m ON m.legacy_project_id=t.project_id AND m.legacy_workspace_id=t.workspace_id
 		` + operationsDispatchJoins + `
 		WHERE ($3='' OR e.currency=$3 OR ($3='unknown' AND e.currency IS NULL))
 			AND e.at >= $5 AND e.at < $6 AND ($7::text IS NULL OR ` + taskOriginalAgent + `=$7)

@@ -3,7 +3,6 @@ package gateway
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -21,6 +20,7 @@ type Policy struct {
 }
 
 type Project struct {
+	WorkspaceID           string     `json:"workspace_id"`
 	ID                    string     `json:"id"`
 	Name                  string     `json:"name"`
 	Background            string     `json:"background"`
@@ -29,7 +29,8 @@ type Project struct {
 	Policy                Policy     `json:"policy"`
 	ModelRequestsUsed     int64      `json:"model_requests_used"`
 	ModelRequestsReserved int64      `json:"model_requests_reserved"`
-	LegacyVisibilityUntil *time.Time `json:"legacy_visibility_until"`
+	LegacyVisibilityUntil *time.Time `json:"-"` // never loaded; removed by ticket 05
+	CreatedAt             time.Time  `json:"created_at"`
 	projectStatusFields
 }
 
@@ -65,15 +66,10 @@ type ProjectKey struct {
 }
 
 func (g *Gateway) projectRoutes() {
-	g.route("GET /v1/admin/projects", adminScopeRead, "", listProjects, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("POST /v1/admin/projects", RolePlatformAdmin, "project.create", createProject)
-	g.route("GET /v1/admin/projects/{project_id}", RoleProjectAdmin, "", getProject, workbenchProjectRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("PATCH /v1/admin/projects/{project_id}", RoleProjectAdmin, "project.update", updateProject, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
-	g.route("PUT /v1/admin/projects/{project_id}/status", RolePlatformAdmin, "project.status.update", setProjectStatus)
-	g.route("PUT /v1/admin/projects/{project_id}/legacy-visibility", RolePlatformAdmin, "project.legacy_visibility", setLegacyVisibility)
-	g.route("PUT /v1/admin/projects/{project_id}/policy", RoleProjectAdmin, "policy.update", updatePolicy, workbenchProjectRoute(workbenchProjectWrite, RoleProjectAdmin))
-	g.route("GET /v1/admin/projects/{project_id}/workspaces", adminScopeRead, "", listWorkspaces, workbenchWorkspaceRoute(workbenchSettingsRead, RoleProjectAdmin))
-	g.route("PUT /v1/admin/projects/{project_id}/workspaces/{workspace_id}", RoleProjectAdmin, "workspace.put", putWorkspace, workbenchWorkspaceRoute(workbenchProjectWrite, RoleProjectAdmin))
+	g.scopeRoutes()
+	const project = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
+	g.route("PUT "+project+"/status", adminSession, "project.status.update", setProjectStatus)
+	g.route("PUT "+project+"/policy", adminSession, "policy.update", updatePolicy)
 	keyAccess := workbenchWorkspaceRoute(workbenchKeyIssue, RoleProjectAdmin)
 	g.route("GET /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "", listKeys, keyAccess)
 	g.route("POST /v1/admin/projects/{project_id}/keys", RoleProjectAdmin, "key.issue", issueKey, keyAccess)
@@ -111,194 +107,8 @@ func (p Policy) within(ceiling Policy) bool {
 		p.ModelRequestBudget <= ceiling.ModelRequestBudget
 }
 
-const projectFields = `id,name,background,policy_version,limits,policy,model_used,model_reserved,legacy_visibility_until,status,status_reason,status_changed_at`
-
-func scanProject(row scanner) (Project, error) {
-	var p Project
-	var limits, policy []byte
-	if err := row.Scan(&p.ID, &p.Name, &p.Background, &p.PolicyVersion, &limits, &policy,
-		&p.ModelRequestsUsed, &p.ModelRequestsReserved, &p.LegacyVisibilityUntil, &p.Status, &p.StatusReason, &p.StatusChangedAt); err != nil {
-		return p, missing(err)
-	}
-	asUTC(p.LegacyVisibilityUntil)
-	asUTC(p.StatusChangedAt)
-	if err := json.Unmarshal(limits, &p.Limits); err != nil {
-		return p, err
-	}
-	return p, json.Unmarshal(policy, &p.Policy)
-}
-
-func (op *operation) project(id string) (Project, error) {
-	return scanProject(op.row("SELECT "+projectFields+" FROM gateway_projects WHERE id=$1", id))
-}
-
-func (op *operation) managedProject() (Project, error) {
-	id := op.request.PathValue("project_id")
-	p, err := op.project(id)
-	if err == nil {
-		op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
-		err = op.checkProjectManagement(p)
-	}
-	return p, err
-}
-
-type projectMenu struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-func (op *operation) menuOnly() bool {
-	return op.request.URL.Query().Get("view") == "menu" ||
-		len(op.adminGrants("", RolePlatformAdmin, RoleProjectAdmin)) == 0
-}
-
-func listProjects(op *operation) (reply, error) {
-	id, err := op.projectFilter()
-	if err != nil {
-		return reply{}, err
-	}
-	args := []any{id}
-	allowed := op.scopeFilter("p.id", "", &args)
-	filter := " FROM gateway_projects p WHERE ($1='' OR p.id=$1) AND " + allowed + " ORDER BY p.id"
-	if op.menuOnly() {
-		rows, err := op.rows("SELECT id,name"+filter, args...)
-		if err != nil {
-			return reply{}, err
-		}
-		items, err := collect(rows, func(row scanner) (projectMenu, error) {
-			var p projectMenu
-			err := row.Scan(&p.ID, &p.Name)
-			return p, err
-		})
-		return respond(200, map[string][]projectMenu{"projects": items}), err
-	}
-	rows, err := op.rows("SELECT "+projectFields+filter, args...)
-	if err != nil {
-		return reply{}, err
-	}
-	projects, err := collect(rows, func(row scanner) (any, error) {
-		project, err := scanProject(row)
-		if err != nil || op.authorize(Scope{ProjectID: project.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
-			return project, err
-		}
-		return projectMenu{project.ID, project.Name}, nil
-	})
-	return respond(200, map[string][]any{"projects": projects}), err
-}
-
-func createProject(op *operation) (reply, error) {
-	var body struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		Background string `json:"background"`
-		Limits     Policy `json:"limits"`
-		Policy     Policy `json:"policy"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	p := Project{ID: body.ID, Name: body.Name, Background: body.Background,
-		Limits: body.Limits, Policy: body.Policy, PolicyVersion: 1, projectStatusFields: projectStatusFields{Status: projectActive}}
-	if !validID(p.ID) || !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
-		return reply{}, invalid("Invalid project id, name or background")
-	}
-	if p.Policy.RateLimitRPS != nil {
-		return reply{}, invalid("rate_limit_rps belongs to Project limits")
-	}
-	if err := normalizePolicy(&p.Limits); err != nil {
-		return reply{}, err
-	}
-	if err := normalizePolicy(&p.Policy); err != nil {
-		return reply{}, err
-	}
-	if !p.Policy.within(p.Limits) {
-		return reply{}, errPolicy
-	}
-	limits, _ := json.Marshal(p.Limits)
-	policy, _ := json.Marshal(p.Policy)
-	result, err := op.exec(`INSERT INTO gateway_projects (id,name,background,policy_version,limits,policy)
-		VALUES ($1,$2,$3,1,$4,$5) ON CONFLICT (id) DO NOTHING`, p.ID, p.Name, p.Background, limits, policy)
-	if err != nil {
-		return reply{}, err
-	}
-	if count, _ := result.RowsAffected(); count == 0 {
-		return reply{}, errState
-	}
-	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
-	if err := op.initializeProjectResourcePolicy(p.ID); err != nil {
-		return reply{}, err
-	}
-	return respond(201, p), op.recordPolicy(p)
-}
-
-func getProject(op *operation) (reply, error) {
-	p, err := op.managedProject()
-	return respond(200, p), err
-}
-
-const maxLegacyVisibility = 180 * 24 * time.Hour
-
-func setLegacyVisibility(op *operation) (reply, error) {
-	if _, err := op.managedProject(); err != nil {
-		return reply{}, err
-	}
-	var body struct {
-		Until json.RawMessage `json:"until"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	var until *time.Time
-	if len(body.Until) == 0 || json.Unmarshal(body.Until, &until) != nil {
-		return reply{}, invalid("until must be an RFC 3339 timestamp or null")
-	}
-	if until != nil {
-		value := until.UTC().Truncate(time.Microsecond)
-		if !value.After(op.now) || until.After(op.now.Add(maxLegacyVisibility)) {
-			return reply{}, invalid("until must be in the next 180 days")
-		}
-		until = &value
-	}
-	p, err := scanProject(op.row(`UPDATE gateway_projects SET legacy_visibility_until=$2 WHERE id=$1
-		RETURNING `+projectFields, op.request.PathValue("project_id"), until))
-	if err != nil {
-		return reply{}, err
-	}
-	op.event.ProjectID, op.event.PolicyVersion = p.ID, p.PolicyVersion
-	op.event.ReasonCode = "legacy_visibility_disabled"
-	if until != nil {
-		op.event.ReasonCode = "legacy_visibility_enabled"
-	}
-	return respond(200, p), nil
-}
-
-func updateProject(op *operation) (reply, error) {
-	p, err := op.managedProject()
-	if err != nil {
-		return reply{}, err
-	}
-	var body struct {
-		Name       *string `json:"name"`
-		Background *string `json:"background"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	if body.Name != nil {
-		p.Name = *body.Name
-	}
-	if body.Background != nil {
-		p.Background = *body.Background
-	}
-	if !validLabel(p.Name, 256) || len(p.Background) > 32768 || strings.ContainsRune(p.Background, 0) {
-		return reply{}, invalid("Invalid project name or background")
-	}
-	_, err = op.exec(`UPDATE gateway_projects SET name=$2,background=$3 WHERE id=$1`, p.ID, p.Name, p.Background)
-	return respond(200, p), err
-}
-
 func updatePolicy(op *operation) (reply, error) {
-	p, err := op.managedProject()
+	p, err := op.pathProject(workbenchProjectWrite)
 	if err != nil {
 		return reply{}, err
 	}
@@ -341,8 +151,8 @@ func updatePolicy(op *operation) (reply, error) {
 	p.PolicyVersion++
 	limits, _ := json.Marshal(p.Limits)
 	policy, _ := json.Marshal(p.Policy)
-	if _, err := op.exec(`UPDATE gateway_projects SET policy_version=$2,limits=$3,policy=$4 WHERE id=$1`,
-		p.ID, p.PolicyVersion, limits, policy); err != nil {
+	if _, err := op.exec(`UPDATE gateway_projects SET policy_version=$3,limits=$4,policy=$5 WHERE workspace_id=$1 AND id=$2`,
+		p.WorkspaceID, p.ID, p.PolicyVersion, limits, policy); err != nil {
 		return reply{}, err
 	}
 	op.event.PolicyVersion = p.PolicyVersion
@@ -352,113 +162,19 @@ func updatePolicy(op *operation) (reply, error) {
 	return respond(200, p), op.expire()
 }
 
-func (op *operation) recordPolicy(p Project) error {
-	limits, _ := json.Marshal(p.Limits)
-	policy, _ := json.Marshal(p.Policy)
-	_, err := op.exec(`INSERT INTO gateway_policy_versions (project_id,version,limits,policy)
-		VALUES ($1,$2,$3,$4)`, p.ID, p.PolicyVersion, limits, policy)
-	return err
-}
-
-func scanWorkspace(row scanner) (Workspace, error) {
-	var w Workspace
-	err := row.Scan(&w.ID, &w.ProjectID, &w.Name, &w.Enabled)
-	return w, missing(err)
-}
-
-type workspaceMenu struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
-	Name      string `json:"name"`
-}
-
-func listWorkspaces(op *operation) (reply, error) {
-	projectID := op.request.PathValue("project_id")
-	if !op.projectVisible(projectID) {
-		return reply{}, errNotFound
-	}
-	var found string
-	if err := op.row("SELECT id FROM gateway_projects WHERE id=$1", projectID).Scan(&found); err != nil {
-		return reply{}, missing(err)
-	}
-	args := []any{projectID}
-	allowed := op.scopeFilter("w.project_id", "w.id", &args)
-	filter := " FROM gateway_workspaces w WHERE w.project_id=$1 AND " + allowed + " ORDER BY w.id"
-	if op.menuOnly() {
-		rows, err := op.rows("SELECT id,project_id,name"+filter, args...)
-		if err != nil {
-			return reply{}, err
-		}
-		items, err := collect(rows, func(row scanner) (workspaceMenu, error) {
-			var w workspaceMenu
-			err := row.Scan(&w.ID, &w.ProjectID, &w.Name)
-			return w, err
-		})
-		return respond(200, map[string][]workspaceMenu{"workspaces": items}), err
-	}
-	rows, err := op.rows("SELECT id,project_id,name,enabled"+filter, args...)
-	if err != nil {
-		return reply{}, err
-	}
-	workspaces, err := collect(rows, func(row scanner) (any, error) {
-		w, err := scanWorkspace(row)
-		if err != nil || op.authorize(Scope{w.ProjectID, w.ID}, RolePlatformAdmin, RoleProjectAdmin) == nil {
-			return w, err
-		}
-		return workspaceMenu{w.ID, w.ProjectID, w.Name}, nil
-	})
-	return respond(200, map[string][]any{"workspaces": workspaces}), err
-}
-
-func putWorkspace(op *operation) (reply, error) {
-	p, err := op.managedProject()
-	if err != nil {
-		return reply{}, err
-	}
-	id := op.request.PathValue("workspace_id")
-	var body struct {
-		Name    string `json:"name"`
-		Enabled *bool  `json:"enabled"`
-	}
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	if !validID(id) || !validLabel(body.Name, 256) || body.Enabled == nil {
-		return reply{}, invalid("Invalid workspace id, name or enabled state")
-	}
-	if op.actor.Role != RolePlatformAdmin && !slices.Contains(p.Limits.WorkspaceIDs, id) {
-		return reply{}, errNotFound
-	}
-	op.event.WorkspaceID = id
-	createOnly := op.request.Header.Get("If-None-Match") == "*"
-	w, err := scanWorkspace(op.row(`INSERT INTO gateway_workspaces (id,project_id,name,enabled) VALUES ($1,$2,$3,$4)
-		ON CONFLICT (project_id,id) DO UPDATE SET name=excluded.name,enabled=excluded.enabled
-		WHERE NOT $5 RETURNING id,project_id,name,enabled`, id, p.ID, body.Name, *body.Enabled, createOnly))
-	if createOnly && err == errNotFound {
-		return reply{}, errAlreadyExists
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	return respond(200, w), op.expire()
-}
-
-func (op *operation) workspace(id string, cleanup bool) (Project, error) {
+// workspace resolves the Project that a consumer identity addresses by its
+// project ID. The identity's scope fields still use their pre-rebuild names:
+// ProjectID holds the Workspace and WorkspaceIDs the allowed Projects.
+// Tickets 05 and 06 replace this with the Key's (workspace_id, project_id).
+func (op *operation) workspace(id string, _ bool) (Project, error) {
 	if !slices.Contains(op.actor.WorkspaceIDs, id) {
 		return Project{}, errNotFound
 	}
-	p, err := op.project(op.actor.ProjectID)
+	p, err := op.project(op.actor.ProjectID, id)
 	if err != nil {
 		return p, err
 	}
-	var enabled bool
-	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, p.ID, id).Scan(&enabled); err != nil {
-		return p, missing(err)
-	}
-	if !cleanup && (!enabled || !slices.Contains(p.Policy.WorkspaceIDs, id)) {
-		return p, errNotFound
-	}
-	op.event.WorkspaceID, op.event.PolicyVersion = id, p.PolicyVersion
+	op.event.WorkspaceID, op.event.PolicyVersion = p.WorkspaceID, p.PolicyVersion
 	return p, nil
 }
 

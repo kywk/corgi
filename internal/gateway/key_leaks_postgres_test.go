@@ -219,14 +219,8 @@ func TestPostgresGA9KeyLeakAssignments(t *testing.T) {
 	f.project(legacyScope.ProjectID, p, p)
 	p = basicPolicy("qa")
 	f.project("ga9-other-project", p, p)
-	if _, err := app.db.Exec(`INSERT INTO gateway_workbench_workspaces (id) VALUES ('ga9-workspace'),('ga9-other-workspace');
-		INSERT INTO gateway_workbench_projects (id,workspace_id) VALUES
-			('ga9-canonical-project','ga9-workspace'),('ga9-canonical-other','ga9-other-workspace');
-		INSERT INTO gateway_workbench_scope_mappings (legacy_project_id,legacy_workspace_id,project_id,workspace_id,source,confirmed_by) VALUES
-			('ga9-project','qa','ga9-canonical-project','ga9-workspace','fixture','validation'),
-			('ga9-other-project','qa','ga9-canonical-other','ga9-other-workspace','fixture','validation');`); err != nil {
-		t.Fatal("prepare GA9 scope mappings")
-	}
+	seedScope(t, app.db, "ga9-workspace", "ga9-canonical-project")
+	seedScope(t, app.db, "ga9-other-workspace", "ga9-canonical-other")
 
 	login := func(subject string, groups []string) (*http.Client, adminSessionView) {
 		t.Helper()
