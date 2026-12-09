@@ -6,7 +6,7 @@
 
 **Blocked by:** 無（06、07、10c 已合併）
 
-**Status:** done
+**Status:** done（caf1e98）
 
 - [x] 調度依 Agent 快照的 `model_route` 選路：`gateway` 與 `node_direct` 使用 Provider 模型設定的出口及備援，`external` 交由宿主持有模型（MCP AI Manager Provider）。
 - [x] 發布預檢與送件使用同一套可用性判定：預檢通過的目標可以送件；不可送件的目標在預檢就被拒絕。

@@ -33,8 +33,8 @@
 | 10c 節點 session 回歸 | done（`c5da566`） |
 | 14 examples | done（`63f2e16`） |
 | 15 integration | done（`22cac91`） |
-| 06b 消費端調度支援全部模型路由 | in-progress（`feature/single-track-t06b`） |
-| 16 文件與完整驗收 | todo（待 06b） |
+| 06b 消費端調度支援全部模型路由 | done（`caf1e98`） |
+| 16 文件與完整驗收 | in-progress（`feature/single-track-t16`） |
 
 ## 下一步（恢復派工後）
 

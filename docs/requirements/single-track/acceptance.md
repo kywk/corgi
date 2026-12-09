@@ -36,6 +36,7 @@
 
 | 波次 | 失敗數 | 備註 |
 | --- | --- | --- |
+| W7（06b 合併後，`6c9718a`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。`/v1/tasks` 支援 `gateway`、`node_direct`、`external` 與 Provider 模型備援；A2、A4、manager-pools 改走 `/v1/targets`、`/v1/tasks`。 |
 | W6（13 第二階段、14、15 合併後，`b03aed9`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。15 刪除舊基線／升級重播／退回演練，`integration/run.sh all` 通過；13 管理台 build、30 測試、smoke（390px／鍵盤）通過。調度只接受 `gateway` 路由的缺口另開 06b；A2、A4、manager-pools 暫以 A2A 驗收。瀏覽器、Compose 全流程、故障注入為尚待環境驗證。 |
 | W5（03b、10c 合併後，`2a2b7ca`） | 0 | 全 repo `go test -count=1 -p 1 ./...`：13 套件全部通過。10c 修正三項節點 session 回歸；03b 共用範圍過濾套用 Project 層撤銷並新增集合查詢撤銷測例。略過項目為瀏覽器與部署環境案例（尚待環境驗證），`TestOpenAPIV1MatchesRoutes` 仍由 16 恢復。 |
 | W4（01–12、10b、W3-fix 合併後，`600288d`＋契約修正 `164ada4`） | 3 | 全 repo `go test -count=1 -p 1 ./...`：`internal/gateway`、`cmd/worker-mcp` 失敗，其餘 11 套件通過（含 `contracts`、`integration`、`runtime`、`examples/*`）。剩 `TestPostgresEA6NodeDirectFallback`、`TestPostgresManagedMCPTool`、`TestLiveGatewayNodeSessions`，歸 10c。W3-fix 回報三個核心套件 272 通過／3 失敗／28 略過（略過為瀏覽器與部署環境案例）。 |
@@ -106,6 +107,14 @@
 | `http-v1.md` 企業診斷段落的範圍識別敘述（t12 回報） | 契約對齊：Workspace 可單獨查詢，Project 需同時提供 Workspace | 16 |
 | 共用 `scopeFilter` 只處理全域與 Workspace 層撤銷，Project 層撤銷只在 12 的查詢套用（t12 回報） | **授權風險**：在共用入口統一套用 Project 層撤銷並補跨範圍測試 | 03b |
 | `integration/outbound-sessions` 退回演練 | `rollback.sh`、`rollback_driver.py` 刪除 | 10 |
+| 消費端調度只接受無備援的 `gateway` 路由，`node_direct`／`external` 發布後送件 403（t13、t14、t15 回報） | 實作未跟上已凍結契約：調度與發布預檢共用可用性判定，支援三種路由與備援；A2、A4、manager-pools 改走 `/v1/targets`、`/v1/tasks` | 06b |
+| 工作流建立在 `http-v1.md`／OpenAPI 列必填 `workspace_id`，實作依 Project Key 決定範圍並拒絕該欄位；單任務讀取回應為 `{task, dispatch?}`（t14 回報） | 契約對齊 | 16 |
+| `docs/guides/rudy-assistant.md` 建立 Workspace 動作列為 `project.write`（t14 回報） | 改為 `workspace.write` | 16 |
+| `agent-nodes-v1.md` 開頭仍寫外部公司 Agent 採空模型 ID；`workbench-dispatch-v1.md` 的 `SubmitTask`→`SubmitWorkbenchTask`、`model_not_sent`→`workbench_model_not_sent`（t06b 回報） | 契約對齊：一律 `provider_id`＋`model_id`，外部路由 `model_requests` 為 0、領件用 `worker_model` | 16 |
+| `integration/` 外部文件引用已刪除或搬移的案例與路徑：根 README、容量基線與產品租戶指南、E4 部署說明、治理及工作台交接、需求紀錄與追蹤文件（t15 回報） | 同步文件與命令 | 16 |
+| GA12、GA13 以 SQL 調整 API 核發 Key 的建立時間，Gateway 無跨元件時間注入入口（t15 回報） | 記為測試限制，不新增產品時間注入 | 16（記錄） |
+| 外部 Worker Pool 只宣告模型名稱，同一 Project 兩個外部 Provider 宣告同名模型時無法依 Provider 區分席位（t06b 回報） | 使用者裁決：記為已知限制，於契約與驗收紀錄註明；合併後另開票讓宣告帶 `provider_id` | 16（記錄） |
+| 內建直連 runtime 在直連路徑全數確定未送出時不會自動回報 `dispatch_outcome: "not_sent"`，Group 換 Agent 需執行端回報（t06b 回報） | 記為已知限制 | 16（記錄） |
 
 ## 殘留檢查
 
