@@ -19,10 +19,10 @@
   - 有任一路由結果是 `unknown`、`failed` 或 `succeeded`。
   - 結算失敗或改由對帳（reconcile）處理。
   - 租約已失效。
-  - 已使用過工具 grant。
   
-  這些情況維持一般 `failed`。Gateway 端仍是最終裁決，runtime 回報後由 `workbenchCompletion` 核對 ledger 與工具證據。
-- **改動範圍：** Gateway 的 `finish` 驗證、`workbenchCompletion` 與 ledger 規則不改；只改 runtime。若實作發現 Gateway 證據不足以涵蓋直連，先停下回報，不自行放寬。
+  這些情況維持一般 `failed`。runtime 不追蹤工具 grant：只要模型收據全數確定未送出就回報 `not_sent`，是否已用過工具 grant 由 Gateway 的 `workbenchCompletion` 判定為 `unknown`。Gateway 端仍是最終裁決。
+- **單一路由的連線失敗證據（2026-12-10 追加）：** 未設模型備援的直連路由，收據沒有 `route_key`。`/model/settle` 原本只在有 `route_key` 時接受 `route_failure`，帳本原因只會記成 `not_sent`，Group 換 Agent 的證據永遠不成立。修改為：沒有 `route_key` 但帶有效 `dispatch_token` 時，也接受 `route_failure: "provider_connect_failed"`，只寫入帳本 `reason_code`，不觸發路由冷卻或熔斷。有 `route_key` 的既有規則不變。
+- **改動範圍：** Gateway 只改上述 `/model/settle` 驗證與帳本原因寫入；`finish` 驗證、`workbenchCompletion` 與 Group 判定規則不改。其他 Gateway 證據不足的情況先停下回報，不自行放寬。
 - **不做相容處理：** 開發階段不保留舊行為，也不做相容開關。
 
 ## 驗收條件
@@ -34,7 +34,8 @@
   - 第一路由連線失敗、備援路由 `unknown`，只回報 `failed`。
   - 全部 `route_cooling_down`，只回報 `failed`。
   
-  另外補一個案例：已用工具 grant 後模型未送出時，Gateway 判定 `unknown`，不換 Agent。
+  另外補一個案例：已用工具 grant 後模型未送出時，runtime 仍回報 `not_sent`，Gateway 判定 `unknown`，不換 Agent。
+- [ ] Gateway `/model/settle`：無 `route_key`、帶有效 `dispatch_token` 的 `provider_connect_failed` 結算被接受，帳本 `reason_code=provider_connect_failed`，不觸發冷卻；缺 `dispatch_token` 或 `route_failure` 為其他值回 400。
 - [ ] PostgreSQL 測例：Group 目標的 `node_direct` 路由，第一個 Agent 的直連 Provider 連線失敗後，任務自動交給 Group 下一個 Agent。Agent 型目標維持 `failed`，不換 Agent。
 - [ ] 契約：
   - `contracts/workbench-dispatch-v1.md` 刪除第 28 行的已知限制。這一行裡外部同名模型那句已由 01 號票解決，一併移除。
@@ -49,7 +50,7 @@
 ## 寫入範圍
 
 - `runtime/`：`worker.go`、`model_direct.go`、`manager.go`、`client.go` 及其測試。
-- `internal/gateway`：只新增 PostgreSQL 測例，不改正式程式。
+- `internal/gateway`：`model_receipts.go`（`/model/settle` 驗證）、必要時 `model_ledger.go` 的原因寫入，以及 PostgreSQL 測例。
 - `contracts/workbench-dispatch-v1.md`。
 - `examples/`、`integration/` 受影響的案例。
 - `docs/handoff/single-track.md`、`docs/requirements/single-track/acceptance.md`。
