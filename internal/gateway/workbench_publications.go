@@ -362,7 +362,7 @@ func (op *operation) workbenchReleaseProject(legacy Scope) (Project, int64, erro
 	if err != nil {
 		return p, 0, missing(err)
 	}
-	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, legacy.WorkspaceID) {
+	if !enabled || p.WorkspaceID != legacy.WorkspaceID {
 		return p, version, errPolicy
 	}
 	return p, version, nil

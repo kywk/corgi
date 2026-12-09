@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"net/http"
-	"slices"
 
 	"github.com/lib/pq"
 )
@@ -62,7 +61,7 @@ func rudySandboxOptions(op *operation, projectID string) (reply, error) {
 	out := make([]sandboxWorkspaceOption, 0, len(workspaces))
 	for _, w := range workspaces {
 		scope := Scope{WorkspaceID: w.ID, ProjectID: projectID}
-		if !slices.Contains(p.Policy.WorkspaceIDs, w.ID) || op.authorize(workbenchAgentWrite, scope) != nil {
+		if p.WorkspaceID != w.ID || op.authorize(workbenchAgentWrite, scope) != nil {
 			continue
 		}
 		w.TestSites = op.gateway.sandboxTestSiteOptions(scope)

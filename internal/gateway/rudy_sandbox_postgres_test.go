@@ -64,10 +64,10 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	t.Cleanup(server.Close)
 	f.base = server.URL
 	s := &sandboxFixture{fixture: f, g: g, providerStarted: make(chan struct{}, 1), releaseProvider: make(chan struct{})}
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	provider := httptest.NewServer(http.HandlerFunc(s.respondModel))
 	t.Cleanup(provider.Close)
 	t.Cleanup(func() { close(s.releaseProvider) })
@@ -375,7 +375,7 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 	}
 	s.register(sandboxB, s.b)
 
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
 	policy.ModelIDs = []string{"a-disabled", "a-expensive", "assist"}
 	s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{

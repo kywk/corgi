@@ -195,7 +195,7 @@ func (op *operation) enqueueWorkbenchTask(identity WorkbenchConsumerIdentity, bo
 		return "", err
 	}
 	hash := workbenchSubmissionHash(identity.UserID, legacy.WorkspaceID, body)
-	existing, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
+	existing, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, body.IdempotencyKey)
 	if err == nil {
 		if _, _, err := op.selectWorkbenchCandidate(identity.Scope, p.ID, body.Target, 0, time.Time{}, route.Agents, 0); err != nil {
 			return "", err

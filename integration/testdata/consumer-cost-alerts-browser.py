@@ -17,7 +17,7 @@ def tab_to(page, target):
 
 
 base, project, key, name, period, warning = sys.argv[1:]
-path = f"/v1/admin/projects/{project}/keys/{key}/cost-alerts/USD"
+path = f"/v1/admin/workspaces/reports/projects/{project}/keys/{key}/cost-alerts/USD"
 step = "launch"
 try:
     with sync_playwright() as playwright:
@@ -26,7 +26,7 @@ try:
             for width in (1440, 390):
                 step = f"{width}px open Key details"
                 page = browser.new_page(viewport={"width": width, "height": 844})
-                page.goto(f"{base}/#projects/{project}/keys")
+                page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports")
                 page.wait_for_load_state("networkidle")
                 row = page.get_by_role("row").filter(has=page.locator("th > code").filter(has_text=key))
                 trigger = row.get_by_role("button", name=f"設定 {name} 的成本警示", exact=True)

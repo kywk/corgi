@@ -47,7 +47,6 @@
 | 403 | `self_approval_forbidden` | 申請人審核自己的申請 |
 | 404 | `not_found` | 物件不存在、超出作用域，或申請單由非申請人領取 |
 | 409 | `invalid_state` | 物件狀態不允許操作，如重複領取、重複輪替或恢復已封存的 Project |
-| 409 | `metadata_required` | Key 中繼資料未齊全即要求輪替 |
 | 429 | `rate_limited` | 超過 Key 每秒請求數上限。回傳整數秒的 `Retry-After` |
 
 客戶端遇到未知錯誤碼時，依 HTTP 狀態處理。
@@ -324,13 +323,12 @@ Key 清單與單筆操作回應在[基本欄位](#機器憑證期限與輪替)�
 | --- | --- |
 | `lineage_id`、`supersedes_key_id` | 譜系 ID、被取代的 Key ID。首把 Key 的譜系 ID 為自己的 ID，沒有前任時 `supersedes_key_id` 為 `null` |
 | `revoke_after` | 輪替排定的撤銷時間，未排定為 `null` |
-| `environment`、`owner_actor_id`、`owning_team`、`description` | 環境為 `prod` 或 `non_prod`，其他為字串。未指定的欄位為 `null` |
-| `metadata_complete` | 布林值，負責人、所屬團隊與環境都有值時為 `true` |
+| `environment`、`owner_actor_id`、`owning_team`、`description` | 環境為 `prod` 或 `non_prod`，其他為字串。未指定 `description` 時為 `null` |
 | `status`、`suspended_reason` | 狀態依 `revoked`、`expired`、`suspended`、`active` 順序判定。沒有暫停原因時為 `null` |
 | `handover_state` | `none`、`pending`、`suspended_pending` |
 | `rate_limit_rps`、`max_concurrency` | 非負整數，`0` 表示未設定 Key 上限 |
 
-`POST P/keys/{key_id}/rotate` 接受選用的 `overlap_days`。省略時採治理預設，初值 14 天，上限初值 90 天。新 Key 繼承舊 Key 的譜系、作用域及已設定的中繼資料和流量上限，並以 `supersedes_key_id` 指向舊 Key。舊 Key 設定 `revoke_after`，到期自動撤銷並稽核 `rotation_completed`，事件出口啟用後發出 `key.rotation_completed`。對已有後繼者的 Key 再輪替回 409 `invalid_state`。G2 起，`metadata_complete:false` 的 Key 回 409 `metadata_required`。
+`POST P/keys/{key_id}/rotate` 接受選用的 `overlap_days`。省略時採治理預設，初值 14 天，上限初值 90 天。新 Key 繼承舊 Key 的譜系、作用域及已設定的中繼資料和流量上限，並以 `supersedes_key_id` 指向舊 Key。舊 Key 設定 `revoke_after`，到期自動撤銷並稽核 `rotation_completed`，事件出口啟用後發出 `key.rotation_completed`。對已有後繼者的 Key 再輪替回 409 `invalid_state`。
 
 在 Key 撤銷時啟動取消流程，原因碼 `policy_revoked`，在途任務依既有取消及租約回收流程結束。
 
@@ -340,7 +338,7 @@ Key 清單與單筆操作回應在[基本欄位](#機器憑證期限與輪替)�
 
 `PATCH P/keys/{key_id}` 不接受 `environment`。Key 的環境於核發時決定，需要變更時依申請單流程開立新譜系。
 
-核發 Key 時必填 `name`、`environment`、`owner_actor_id`、`owning_team`，選用 `description`。`environment:non_prod` 省略期限時採 `non_prod_max_days`，且不能超過該設定，預設 30 天。明確要求 `prod` 時回 403 `approval_required`。舊請求缺少中繼資料時，在強制日期前仍可核發，並帶 `Deprecation: true` 與 `Warning: 299 - "metadata_required"`，日期生效後回 400 `invalid_request`。`project_admin` Key 同樣適用中繼資料規則。
+核發 Key 時必填 `name`、`environment`、`owner_actor_id`、`owning_team`，選用 `description`。缺少任一必填中繼資料回 400 `invalid_request`。`environment:non_prod` 省略期限時採 `non_prod_max_days`，且不能超過該設定，預設 30 天。明確要求 `prod` 時回 403 `approval_required`。
 
 | 方法與後綴 | Body／參數 | 成功回應 | 權限 |
 | --- | --- | --- | --- |
@@ -356,7 +354,7 @@ KeyRequest 含 `id`、`workspace_id`、`project_id`、`name`、固定 `environme
 
 申請人須以原送件的具名管理身分領取。其他身分（含同一 Project 的其他管理者）領取回 404 `not_found`。
 
-同範圍輪替沿用原譜系且免審。擴大 Workspace 範圍或由測試環境改為正式環境時，建立帶 `replaces_lineage_id` 的新申請，核發的新 Key 屬於新譜系，原譜系使用到管理者撤銷。
+同範圍輪替沿用原譜系且免審。由測試環境改為正式環境時，建立帶 `replaces_lineage_id` 的新申請，核發的新 Key 屬於新譜系，原譜系使用到管理者撤銷。
 
 #### 暫停、Project 狀態、交接與複核
 
@@ -364,7 +362,7 @@ KeyRequest 含 `id`、`workspace_id`、`project_id`、`name`、固定 `environme
 
 離職依序撤銷會話、撤銷角色指派，再將該負責人的有效 Key 置為 `pending` 並發出 `key.handover_pending`。重送取得相同結果。接手時將負責人改為呼叫者。待交接逾期先暫停，原因 `handover_overdue`，狀態改為 `suspended_pending`，再於撤銷寬限期結束時以 `handover_abandoned` 撤銷。
 
-每個有效譜系有一筆待複核項目，`KeyReview` 包含 `id`、`project_id`、`lineage_id`、`due_at`、`status`（`due`、`overdue`、`done`）、`attested_by`、`attested_at`、`outcome`、`note`。確認前，確認資訊為 `null`。未指定環境的譜系按 `prod` 週期處理。到期前 14 天發出 `review.due`，寬限期滿仍未確認則以 `review_overdue` 暫停並發出 `review.overdue`。確認 `keep` 重算下次到期，確認 `revoke` 以 `review_revoked` 撤銷該譜系所有有效 Key。稽核匯出增加 `key_review` 類別。
+每個有效譜系有一筆待複核項目，`KeyReview` 包含 `id`、`workspace_id`、`project_id`、`lineage_id`、`due_at`、`status`（`due`、`overdue`、`done`）、`attested_by`、`attested_at`、`outcome`、`note`。確認前，確認資訊為 `null`。到期前 14 天發出 `review.due`，寬限期滿仍未確認則以 `review_overdue` 暫停並發出 `review.overdue`。確認 `keep` 重算下次到期，確認 `revoke` 以 `review_revoked` 撤銷該譜系所有有效 Key。稽核匯出增加 `key_review` 類別。
 
 閒置按 `last_used_at` 計算，從未使用時採 `created_at`。達通知門檻發出 `key.idle`，達暫停門檻時以 `idle` 暫停。每支 Key 的各門檻在再次使用後重置。期限前 30、7、1 天各發出一次 `key.expiring`。試跑只列出將受影響的 Key。
 
@@ -374,7 +372,7 @@ KeyRequest 含 `id`、`workspace_id`、`project_id`、`name`、固定 `environme
 
 #### 治理設定
 
-治理設定變更寫入稽核。天數為正整數，強制日期用 UTC RFC 3339。完整設定的預設值如下。
+治理設定變更寫入稽核。天數為正整數。完整設定的預設值如下。
 
 | 欄位 | 預設值 |
 | --- | --- |

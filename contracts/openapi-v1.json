@@ -15586,69 +15586,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "description": "資源目前的狀態不允許此操作。輪替前須補齊中繼資料。",
-            "headers": {
-              "Cache-Control": {
-                "$ref": "#/components/headers/CacheControl"
-              },
-              "X-Content-Type-Options": {
-                "$ref": "#/components/headers/NoSniff"
-              }
-            },
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/Error"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "const": "invalid_state"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    },
-                    {
-                      "allOf": [
-                        {
-                          "$ref": "#/components/schemas/ConsumerGovernanceError"
-                        },
-                        {
-                          "properties": {
-                            "error": {
-                              "properties": {
-                                "code": {
-                                  "const": "metadata_required"
-                                }
-                              }
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  ]
-                },
-                "examples": {
-                  "metadata_required": {
-                    "value": {
-                      "error": {
-                        "code": "metadata_required",
-                        "message": "Credential metadata is required"
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/responses/InvalidState"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -25014,49 +24952,6 @@
           }
         }
       },
-      "GovernanceMetadataRequired": {
-        "description": "輪替前須補齊中繼資料。",
-        "headers": {
-          "Cache-Control": {
-            "$ref": "#/components/headers/CacheControl"
-          },
-          "X-Content-Type-Options": {
-            "$ref": "#/components/headers/NoSniff"
-          }
-        },
-        "content": {
-          "application/json": {
-            "schema": {
-              "allOf": [
-                {
-                  "$ref": "#/components/schemas/ConsumerGovernanceError"
-                },
-                {
-                  "properties": {
-                    "error": {
-                      "properties": {
-                        "code": {
-                          "const": "metadata_required"
-                        }
-                      }
-                    }
-                  }
-                }
-              ]
-            },
-            "examples": {
-              "metadata_required": {
-                "value": {
-                  "error": {
-                    "code": "metadata_required",
-                    "message": "Credential metadata is required"
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
       "GovernanceRateLimited": {
         "description": "超過 Key 每秒請求上限。",
         "headers": {
@@ -29293,8 +29188,7 @@
           "rate_limited",
           "credential_suspended",
           "approval_required",
-          "self_approval_forbidden",
-          "metadata_required"
+          "self_approval_forbidden"
         ]
       },
       "Error": {
@@ -33398,7 +33292,6 @@
           "owner_actor_id",
           "owning_team",
           "description",
-          "metadata_complete",
           "status",
           "suspended_reason",
           "handover_state",
@@ -33447,38 +33340,17 @@
             "$ref": "#/components/schemas/NullableTimestamp"
           },
           "environment": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "prod",
-                  "non_prod"
-                ]
-              },
-              {
-                "type": "null"
-              }
+            "type": "string",
+            "enum": [
+              "prod",
+              "non_prod"
             ]
           },
           "owner_actor_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/Identifier"
           },
           "owning_team": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Identifier"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/Identifier"
           },
           "description": {
             "anyOf": [
@@ -33489,9 +33361,6 @@
                 "type": "null"
               }
             ]
-          },
-          "metadata_complete": {
-            "type": "boolean"
           },
           "status": {
             "type": "string",
@@ -43770,14 +43639,6 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "environment": {
-            "type": "string",
-            "enum": [
-              "prod",
-              "non_prod"
-            ],
-            "description": "僅可為環境尚未指定的 Key 補登一次。已有環境再帶本欄位回 409 invalid_state。補登 prod 沿用 key.issue，補登 non_prod 另需涵蓋該 Key 範圍的 key.approve。"
-          },
           "owner_actor_id": {
             "$ref": "#/components/schemas/Identifier"
           },
@@ -44034,6 +43895,7 @@
         "additionalProperties": false,
         "required": [
           "id",
+          "workspace_id",
           "project_id",
           "lineage_id",
           "due_at",
@@ -44045,6 +43907,9 @@
         ],
         "properties": {
           "id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "workspace_id": {
             "$ref": "#/components/schemas/Identifier"
           },
           "project_id": {
@@ -44835,7 +44700,6 @@
           "project_suspended",
           "approval_required",
           "self_approval_forbidden",
-          "metadata_required",
           "rate_limited"
         ]
       },

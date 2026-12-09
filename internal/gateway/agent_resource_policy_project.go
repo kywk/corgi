@@ -12,7 +12,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/lib/pq"
 	"github.com/whippet/corgi/internal/agentresources"
 )
 
@@ -179,29 +178,21 @@ func (op *operation) projectResourcePolicyRules(projectID, kind, resourceID stri
 }
 
 func (op *operation) projectResourcePolicyAssignments(p Project) ([]WorkspaceAgentAssignment, error) {
-	rows, err := op.rows(`SELECT id FROM gateway_workspaces
-		WHERE project_id=$1 AND enabled AND id=ANY($2::text[]) ORDER BY id COLLATE "C"`, p.ID, pq.Array(p.Policy.WorkspaceIDs))
-	if err != nil {
-		return nil, err
-	}
-	workspaces, err := collect(rows, func(row scanner) (string, error) {
-		var id string
-		err := row.Scan(&id)
-		return id, err
-	})
+	workspace, err := op.workspaceRecord(p.WorkspaceID)
 	if err != nil {
 		return nil, err
 	}
 	assignments := []WorkspaceAgentAssignment{}
-	for _, workspace := range workspaces {
-		current, err := op.workspaceAgents(p.ID, workspace)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range current {
-			if a.Agent.Enabled && a.Agent.allowedBy(p.Policy) {
-				assignments = append(assignments, a)
-			}
+	if workspace.Status != workspaceActive {
+		return assignments, nil
+	}
+	current, err := op.workspaceAgents(p.ID, p.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range current {
+		if a.Agent.Enabled && a.Agent.allowedBy(p.Policy) {
+			assignments = append(assignments, a)
 		}
 	}
 	return assignments, nil

@@ -229,7 +229,7 @@ func TestPostgresRudySandboxManagerTransport(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			s := newSandboxFixture(t, "skill")
 			manager := registerRudyManager(s.fixture, mode, "fixture-model", http.HandlerFunc(s.respondModel))
-			policy := basicPolicy("qa")
+			policy := basicPolicy()
 			policy.MaxConcurrency, policy.ModelRequestBudget, policy.ModelIDs = 4, 40, []string{"manager-assist"}
 			s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
 				"expected_version": 1, "policy": policy, "limits": policy,

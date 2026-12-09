@@ -86,7 +86,7 @@ func startWorkflowRun(op *operation) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		if err := op.authorizeWorkflowLineage(project, run); err != nil {
+		if err := op.authorizeConsumerLineage(run.keyLineageID); err != nil {
 			return reply{}, err
 		}
 		if !bytes.Equal(hash, existingHash) {

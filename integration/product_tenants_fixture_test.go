@@ -135,8 +135,7 @@ func (p *ptTenant) issueKey(t *testing.T, admin api, f ptFixture) {
 		wantLineage = ""
 	}
 	if issued.Token == "" || issued.Key.ID == "" || issued.Key.LineageID != wantLineage ||
-		issued.Key.ProjectID != p.Project || issued.Key.Purpose != "consumer" ||
-		!slices.Equal(issued.Key.WorkspaceIDs, []string{f.Workspace}) {
+		issued.Key.ProjectID != p.Project || issued.Key.WorkspaceID != f.Workspace {
 		t.Fatal("issued consumer key has the wrong Project or Workspace scope")
 	}
 	p.consumer, p.keyID = api{client: admin.client, base: admin.base, token: issued.Token, user: f.User}, issued.Key.ID
@@ -164,13 +163,13 @@ func (f ptFixture) provision(t *testing.T, h harness, config ptTenantConfig, pri
 	t.Helper()
 	p := ptTenant{ptTenantConfig: config}
 	policy := gateway.Policy{
-		WorkspaceIDs: []string{f.Workspace, f.Ungranted}, Capabilities: []string{p.Capability}, Tools: []string{f.Tool},
+		Capabilities: []string{p.Capability}, Tools: []string{f.Tool},
 		ResourcePools: []string{p.Pool}, ModelIDs: []string{p.Model}, MaxConcurrency: 1, ModelRequestBudget: p.ModelBudget,
 	}
 	h.admin.want(t, 201, "POST", "/v1/admin/projects", object{
 		"id": p.Project, "name": p.Product + " (synthetic)", "policy": policy, "limits": policy,
 	})
-	for _, ws := range policy.WorkspaceIDs {
+	for _, ws := range []string{f.Workspace, f.Ungranted} {
 		h.admin.want(t, 200, "PUT", p.projectPath()+"/workspaces/"+ws, object{"name": ws, "enabled": true})
 	}
 	h.admin.want(t, 200, "PUT", "/v1/admin/resource-pools/"+p.Pool, object{"capacity": 1})

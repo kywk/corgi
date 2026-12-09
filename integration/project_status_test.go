@@ -16,7 +16,7 @@ func TestGA7ProjectStatusBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga7-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := issueConsumerEventKey(t, ctx, base).Key.ID
+	key := setupGovernanceKey(t, ctx, base).Key.ID
 	command := exec.CommandContext(ctx, python, "testdata/project-status-browser.py", base, ga10Project, key,
 		"../examples/embedded/project-status.json")
 	output, err := command.CombinedOutput()

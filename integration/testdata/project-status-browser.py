@@ -26,7 +26,7 @@ def check_width(page, controls):
 
 
 base, project, key, example = sys.argv[1:]
-project_path = f"/v1/admin/projects/{project}"
+project_path = f"/v1/admin/workspaces/reports/projects/{project}"
 step = "read the Project status examples"
 try:
     requests = json.loads(Path(example).read_text(encoding="utf-8"))

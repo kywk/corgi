@@ -7,19 +7,18 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"slices"
 	"testing"
 	"time"
 )
 
 type keyTransitionEvent struct {
-	ID           string
-	Type         string
-	Version      int
-	OccurredAt   time.Time `json:"occurred_at"`
-	ProjectID    string    `json:"project_id"`
-	WorkspaceIDs []string  `json:"workspace_ids"`
-	Subject      struct {
+	ID          string
+	Type        string
+	Version     int
+	OccurredAt  time.Time `json:"occurred_at"`
+	ProjectID   string    `json:"project_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Subject     struct {
 		Kind, ID  string
 		LineageID string `json:"lineage_id"`
 	}
@@ -32,7 +31,7 @@ func TestGA7ConsumerKeySuspensionEvents(t *testing.T) {
 	peer := governanceTestGateway(t, cfg, "", "ga7-peer")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	key := issueConsumerEventKey(t, ctx, base).Key
+	key := setupGovernanceKey(t, ctx, base).Key
 
 	var frozen struct{ Events []keyTransitionEvent }
 	raw, err := os.ReadFile("../contracts/fixtures/consumer-governance/events.json")
@@ -67,10 +66,10 @@ func TestGA7ConsumerKeySuspensionEvents(t *testing.T) {
 	subscription := "/v1/admin/event-subscriptions/ga7-receiver"
 	ga10API(t, ctx, base, http.MethodPut, subscription, object{
 		"url": receiver.URL, "event_types": []string{"key.suspended", "key.resumed"},
-		"project_id": ga10Project, "enabled": true,
+		"enabled": true,
 	}, 200, nil)
 
-	path := "/v1/admin/projects/" + ga10Project + "/keys/" + key.ID
+	path := governanceProjectPath + "/keys/" + key.ID
 	ga10API(t, ctx, base, http.MethodPost, path+"/suspend", object{"reason": "Suspend fixture Key"}, 200, nil)
 	ga10API(t, ctx, peer, http.MethodPost, path+"/suspend", object{"reason": "Duplicate fixture request"}, 409, nil)
 	ga10API(t, ctx, peer, http.MethodPost, path+"/resume", object{"reason": "Resume fixture Key"}, 200, nil)
@@ -79,7 +78,7 @@ func TestGA7ConsumerKeySuspensionEvents(t *testing.T) {
 		case got := <-events:
 			example, ok := want[got.Type]
 			if !ok || got.ID == "" || got.OccurredAt.IsZero() || got.Version != example.Version ||
-				got.ProjectID != ga10Project || !slices.Equal(got.WorkspaceIDs, example.WorkspaceIDs) ||
+				got.ProjectID != ga10Project || got.WorkspaceID != governanceWorkspace ||
 				got.Subject.Kind != example.Subject.Kind || got.Subject.ID != key.ID || got.Subject.LineageID != key.LineageID {
 				t.Fatal("unexpected Key transition event envelope")
 			}
@@ -110,7 +109,7 @@ func TestGA7ConsumerKeySuspensionBrowser(t *testing.T) {
 	base := governanceTestGateway(t, governanceTestConfig(t), adminDir, "ga7-operator")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	key := issueConsumerEventKey(t, ctx, base).Key
+	key := setupGovernanceKey(t, ctx, base).Key
 	command := exec.CommandContext(ctx, python, "testdata/consumer-key-suspend-browser.py", base, ga10Project, key.ID)
 	output, err := command.CombinedOutput()
 	if err != nil {

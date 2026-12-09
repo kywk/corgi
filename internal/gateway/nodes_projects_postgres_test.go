@@ -21,7 +21,7 @@ func nodeAdminBody(id, route string, projects []NodeProject) map[string]any {
 func TestPostgresNodeProjectsAndReadiness(t *testing.T) {
 	f := postgresFixture(t)
 	f.base = f.start()
-	f.project("ws1", basicPolicy("p1", "p2"), basicPolicy("p1", "p2"))
+	f.project("ws1", basicPolicy(), basicPolicy(), "p1", "p2")
 	p1, p2 := NodeProject{"ws1", "p1"}, NodeProject{"ws1", "p2"}
 
 	// Projects are workspace-qualified and must exist; duplicates are rejected.

@@ -149,26 +149,16 @@ func taskSubmissionHash(userID string, body submitTask, a2aContext *string) []by
 	}{userID, body, a2aContext})
 }
 
-func (op *operation) taskSubmission(projectID, key string) (string, []byte, error) {
-	var id, lineageID string
+func (op *operation) taskSubmission(workspaceID, projectID, key string) (string, []byte, error) {
+	var id string
 	var hash []byte
-	p := Project{ID: projectID}
-	// Keep a prior receipt from this lineage when enabling the transition after
-	// two lineages have already used the same key. Historical receipts are next.
-	err := op.row(`SELECT t.id,t.request_hash,COALESCE(t.key_lineage_id,''),p.legacy_visibility_until
-		FROM gateway_tasks t JOIN gateway_projects p ON p.id=t.project_id
-		WHERE t.project_id=$1 AND t.idempotency_key=$2
-			AND (t.key_lineage_id IS NULL OR t.key_lineage_id=$3 OR $3='' OR p.legacy_visibility_until>$4)
-		ORDER BY CASE WHEN t.key_lineage_id=$3 THEN 0 WHEN t.key_lineage_id IS NULL THEN 1 ELSE 2 END,
-			t.created_at,t.id LIMIT 1`, projectID, key, op.actor.keyLineageID, op.now).
-		Scan(&id, &hash, &lineageID, &p.LegacyVisibilityUntil)
-	if err != nil {
-		return "", nil, err
-	}
-	event := op.event
-	event.Action, event.ProjectID, event.TaskID = "task.read", projectID, id
-	// The caller checks the request hash and policy before committing this read.
-	return id, hash, op.authorizeConsumerLineage(p, lineageID, event)
+	err := op.row(`SELECT t.id,t.request_hash
+		FROM gateway_tasks t
+		WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.idempotency_key=$3
+			AND (t.key_lineage_id=$4 OR $4='')
+		ORDER BY t.created_at,t.id LIMIT 1`, workspaceID, projectID, key, op.actor.keyLineageID).
+		Scan(&id, &hash)
+	return id, hash, err
 }
 
 func createTask(op *operation) (reply, error) {
@@ -211,7 +201,7 @@ func (op *operation) enqueueTask(body submitTask, a2aContext *string) (string, e
 		return "", err
 	}
 	hash := taskSubmissionHash(op.actor.UserID, body, a2aContext)
-	existingID, existingHash, err := op.taskSubmission(p.ID, body.IdempotencyKey)
+	existingID, existingHash, err := op.taskSubmission(p.WorkspaceID, p.ID, body.IdempotencyKey)
 	if err == nil {
 		if !bytes.Equal(hash, existingHash) {
 			return "", errConflict
@@ -278,7 +268,7 @@ func (op *operation) insertTask(id string, p Project, body submitTask, snapshot 
 		model_requests,input,background,policy_version,status,idempotency_key,request_hash,created_at,updated_at,
 		a2a_context_id,agent_id,agent_snapshot,key_lineage_id)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',$13,$14,$15,$15,$16,$17,$18,
-			(SELECT COALESCE(lineage_id,id) FROM gateway_keys WHERE id=$5))`,
+			(SELECT lineage_id FROM gateway_keys WHERE id=$5))`,
 		id, p.ID, body.WorkspaceID, op.actor.UserID, nilID(keyID), snapshot.Capability, pq.Array(snapshot.Tools),
 		snapshot.ModelID, snapshot.ModelRequests, []byte(body.Input), p.Background, p.PolicyVersion,
 		body.IdempotencyKey, hash, op.now, a2aContext, snapshot.AgentID, storedSnapshot)
@@ -311,19 +301,12 @@ func (op *operation) ownedTask() (taskState, Project, error) {
 	}
 	p, err := op.workspace(t.WorkspaceID, false)
 	if err == nil {
-		err = op.authorizeTaskLineage(t, p)
+		err = op.authorizeConsumerLineage(t.keyLineageID)
 	}
 	if err == nil {
 		op.setTaskScope(t)
 	}
 	return t, p, err
-}
-
-func (op *operation) authorizeTaskLineage(t taskState, p Project) error {
-	event := op.event
-	event.Action, event.TaskID, event.AgentID = "task.read", t.ID, t.AgentID
-	event.ProjectID, event.WorkspaceID, event.PolicyVersion = t.ProjectID, t.WorkspaceID, t.PolicyVersion
-	return op.authorizeConsumerLineage(p, t.keyLineageID, event)
 }
 
 func (op *operation) setTaskScope(t taskState) {
@@ -346,7 +329,7 @@ func getTask(op *operation) (reply, error) {
 }
 
 func (op *operation) consumerTaskView(t taskState, p Project) (Task, error) {
-	if err := op.authorizeTaskLineage(t, p); err != nil {
+	if err := op.authorizeConsumerLineage(t.keyLineageID); err != nil {
 		return Task{}, err
 	}
 	return op.taskWithResult(t, p)
@@ -513,14 +496,14 @@ func budgetFits(p Project, requests int64) bool {
 	return left >= p.ModelRequestsReserved && requests <= left-p.ModelRequestsReserved
 }
 
-func (op *operation) projectOccupied(id string) (int, error) {
+func (op *operation) projectOccupied(scope Scope) (int, error) {
 	var occupied int
 	err := op.row(`SELECT
 		(SELECT count(*) FROM gateway_attempts a JOIN gateway_tasks t ON t.id=a.task_id
-			WHERE t.project_id=$1 AND a.reclaimed_at IS NULL)
-		+ (SELECT count(*) FROM gateway_resource_leases WHERE project_id=$1 AND status IN ('active','cancelling'))
-		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE project_id=$1 AND status IN ('queued','running'))`,
-		id).Scan(&occupied)
+			WHERE t.workspace_id=$1 AND t.project_id=$2 AND a.reclaimed_at IS NULL)
+		+ (SELECT count(*) FROM gateway_resource_leases WHERE workspace_id=$1 AND project_id=$2 AND status IN ('active','cancelling'))
+		+ (SELECT count(*) FROM gateway_rudy_sandbox_runs WHERE workspace_id=$1 AND project_id=$2 AND status IN ('queued','running'))`,
+		scope.WorkspaceID, scope.ProjectID).Scan(&occupied)
 	return occupied, err
 }
 

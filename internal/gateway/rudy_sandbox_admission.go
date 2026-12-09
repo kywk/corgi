@@ -154,7 +154,7 @@ func (op *operation) rudySandboxProject(scope Scope) (Project, string, error) {
 	if err := op.row(`SELECT enabled FROM gateway_workspaces WHERE project_id=$1 AND id=$2`, scope.ProjectID, scope.WorkspaceID).Scan(&enabled); err != nil {
 		return p, "", err
 	}
-	if !enabled || !slices.Contains(p.Policy.WorkspaceIDs, scope.WorkspaceID) {
+	if !enabled || p.WorkspaceID != scope.WorkspaceID {
 		return p, "workspace_unavailable", nil
 	}
 	return p, "", nil

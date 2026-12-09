@@ -136,7 +136,7 @@ func (a *api) seed(ctx context.Context, workers int) (map[string]string, []node,
 			capacity = workers + 1
 		}
 		policy := gateway.Policy{
-			WorkspaceIDs: []string{workspace}, Capabilities: []string{agent},
+			Capabilities:  []string{agent},
 			ResourcePools: []string{pool}, MaxConcurrency: capacity,
 		}
 		key, err := a.createProject(ctx, project, agent, policy)

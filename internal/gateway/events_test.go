@@ -82,7 +82,7 @@ func eventAPI(t *testing.T, app *Gateway, method, path, scope string, body any, 
 func seedEventProject(t *testing.T, app *Gateway, id string) {
 	t.Helper()
 	eventAPI(t, app, http.MethodPost, "/v1/admin/projects", "", map[string]any{
-		"id": id, "name": id, "limits": Policy{WorkspaceIDs: []string{"reports"}},
+		"id": id, "name": id, "limits": Policy{},
 	}, http.StatusCreated, nil)
 	eventAPI(t, app, http.MethodPut, "/v1/admin/projects/"+id+"/workspaces/reports", "",
 		map[string]any{"name": "Reports", "enabled": true}, 200, nil)
@@ -112,7 +112,7 @@ func testEmitEvent(t *testing.T, app *Gateway) {
 	}
 	defer tx.Rollback()
 	op := operation{ctx: ctx, tx: tx, now: now, gateway: app}
-	if err := op.emit(governanceEvent{Type: "key.revoked", ProjectID: "alpha",
+	if err := op.emit(governanceEvent{Type: "key.revoked", Scope: Scope{WorkspaceID: "reports", ProjectID: "alpha"},
 		Subject: eventSubject{Kind: "key", ID: "key-fixture"}, Data: map[string]string{"reason_code": "revoked"}}); err != nil {
 		t.Fatal("emit fixture event failed")
 	}

@@ -56,9 +56,9 @@ func TestCompanyAgentConfigValidation(t *testing.T) {
 
 func TestPostgresCompanyAgentManagement(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa")
+	f.project("beta", policy, policy, "qa")
 	projectAdmin := f.workspaceAdmin("alpha")
 	otherAdmin := f.workspaceAdmin("beta")
 	consumer := f.key("alpha", "qa").Token
@@ -137,10 +137,10 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 
 func TestPostgresCompanyAgentResolution(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy)
-	key := f.key("alpha", "qa", "ops").Token
+	f.project("alpha", policy, policy, "qa", "ops")
+	key := f.key("alpha", "qa").Token
 	admin := f.workspaceAdmin("alpha")
 	a := testCompanyAgent()
 	const collection = "/admin/projects/alpha/workspaces/qa/agents"

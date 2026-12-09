@@ -24,7 +24,7 @@ try:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             page = browser.new_page(viewport={"width": 390, "height": 844})
-            page.goto(f"{base}/#projects/{project}/keys")
+            page.goto(f"{base}/#projects/{project}/keys?workspace_id=qa")
             page.wait_for_load_state("networkidle")
             step = "read expiry and status"
             table = page.get_by_role("region", name="已核發的 API Keys", exact=True)

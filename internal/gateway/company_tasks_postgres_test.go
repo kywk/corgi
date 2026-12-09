@@ -12,10 +12,10 @@ func TestPostgresCompanyTaskSnapshotAndCharges(t *testing.T) {
 	f := postgresFixture(t)
 	other := f
 	other.base = other.start()
-	policy := basicPolicy("qa", "ops")
+	policy := basicPolicy()
 	policy.ModelRequestBudget = 10
-	f.project("alpha", policy, policy)
-	key := f.key("alpha", "qa", "ops").Token
+	f.project("alpha", policy, policy, "qa", "ops")
+	key := f.key("alpha", "qa").Token
 	admin := f.workspaceAdmin("alpha")
 	const catalog = "/admin/company-agents/" + testAgent
 	const assignmentPath = "/admin/projects/alpha/workspaces/qa/agents/" + testAgent

@@ -29,9 +29,9 @@ func TestAgentResourcePolicyVerifiedDeliveryPostgres(t *testing.T) {
 	f := newPostgresFixture(t)
 	f.config.HeartbeatInterval, f.config.LeaseTTL = time.Minute, 3*time.Minute
 	f = f.withReleaseAdmin(admin)
-	p := basicPolicy("qa")
+	p := basicPolicy()
 	for _, id := range []string{project, "project-b"} {
-		f.project(id, p, p)
+		f.project(id, p, p, "qa")
 	}
 	f.addAgent(testAgent, "work", routeNone, 0, "records.read")
 	f.assignAgent(project, "qa", testAgent)

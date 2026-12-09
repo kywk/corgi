@@ -35,9 +35,9 @@ func TestPostgresAdminStatistics(t *testing.T) {
 	server := httptest.NewServer(g.Handler())
 	t.Cleanup(server.Close)
 	f.base = server.URL
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	f.node("statistics-node", "self_managed", "alpha", "beta")
 	projectAdmin := f.workspaceAdmin("alpha")
 	consumer := f.key("alpha", "qa").Token
@@ -246,9 +246,9 @@ func seedStatisticsAttempt(t *testing.T, db *sql.DB, taskID string, version int,
 
 func TestPostgresAdminStatisticsPlan(t *testing.T) {
 	f := postgresFixture(t)
-	policy := basicPolicy("qa", "ops")
-	f.project("alpha", policy, policy)
-	f.project("beta", policy, policy)
+	policy := basicPolicy()
+	f.project("alpha", policy, policy, "qa", "ops")
+	f.project("beta", policy, policy, "qa", "ops")
 	f.node("statistics-node", "self_managed", "alpha", "beta")
 	db := adminTaskFixtureDB(t, f)
 	end := time.Date(2025, 7, 1, 0, 0, 0, 0, time.UTC)

@@ -112,10 +112,10 @@ func pw06Setup(f fixture, primaryEndpoint, backupEndpoint string, concurrency in
 	f.config.LeaseTTL = 30 * time.Second
 	s := &pw06TestPublications{fixture: readPW06Fixture(t)}
 	f, second := pw06Start(f, s), pw06Start(f, s)
-	policy := basicPolicy("qa")
+	policy := basicPolicy()
 	policy.ModelIDs = append(policy.ModelIDs, pw06BackupModel)
 	policy.MaxConcurrency, policy.ModelRequestBudget = concurrency, requestBudget
-	f.project(pw06LegacyProject, policy, policy)
+	f.project(pw06LegacyProject, policy, policy, "qa")
 	db := f.releaseDB()
 	pw06Mapping(t, db, pw06LegacyProject, pw06Scope)
 	for i, endpoint := range []string{primaryEndpoint, backupEndpoint} {
@@ -208,7 +208,7 @@ func TestPostgresPW06ParallelDispatch(t *testing.T) {
 			changed.Target.Type = "group"
 			checkFault(t, b.want(409, "POST", "/workbench/tasks", key.Token, "alice", changed), "idempotency_conflict")
 			b.want(404, "GET", "/workbench/tasks/"+directID, key.Token, "other-user", nil)
-			policy := basicPolicy("qa")
+			policy := basicPolicy()
 			a.project("beta", policy, policy)
 			pw06Mapping(t, db, "beta", Scope{WorkspaceID: pw06Scope.WorkspaceID, ProjectID: "beta-qa"})
 			b.want(404, "GET", "/workbench/tasks/"+directID, a.key("beta", "qa").Token, "alice", nil)
