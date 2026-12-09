@@ -1,6 +1,6 @@
 # Rudy Harness 與 Skill 隔離試跑 v1
 
-在 Project 自有資源的「隔離試跑」分頁，具名管理者可用合成案例試跑已儲存的單一純文字草稿。第一次試跑即可使用草稿第 1 版。每次試跑指定一個 Workspace，Worker 與模型可各自指定或交由 Gateway 選擇。 [需求與 RUDY-03 驗收](../docs/requirements/rudy-assistant/spec.md) · [OpenAPI](openapi-v1.json) · [部署範例](../examples/rudy-sandbox/README.md)
+在 Project 自有資源的「隔離試跑」分頁，具名管理者可用合成案例試跑已儲存的單一純文字草稿。第一次試跑即可使用草稿第 1 版。每次試跑的 Workspace 與 Project 由資源路徑決定。Worker 與 Provider／Model 可各自指定或交由 Gateway 選擇。 [需求與 RUDY-03 驗收](../docs/requirements/rudy-assistant/spec.md) · [OpenAPI](openapi-v1.json) · [部署範例](../examples/rudy-sandbox/README.md)
 
 ## 管理端
 
@@ -8,7 +8,7 @@
 
 | 方法與子路徑 | 輸入 | 回應 |
 | --- | --- | --- |
-| `GET /options` | | `200`。啟用的 Workspace、該範圍已核准的 Worker、可用計價模型及選填的 `test_sites`。Worker 選項可附即時阻擋原因。 |
+| `GET /options` | | `200`。路徑所屬 Workspace、該 Project 已核准的 Worker、可用且已計價的 `provider_id`／`model_id` 配對及選填的 `test_sites`。Worker 選項可附即時阻擋原因。 |
 | `POST /runs` | 草稿版本、選填的目標、費用上限與案例 | `201`。先預檢並建立紀錄。`prepared` 表示可確認費用，`not_verified` 帶阻擋原因。 |
 | `POST /runs/{run_id}/start` | 替身模式用空本文。首次啟動真實測試站須送 `{"confirm_external_write":true}`。 | `202`。重新核對當時條件並據以預留，回傳同一筆試跑。外部操作缺少確認時回 `409 sandbox_external_confirmation_required`。 |
 | `GET /runs` | | `200`。最近 30 筆試跑摘要，依建立時間由新到舊排列。 |
@@ -18,15 +18,15 @@
 
 預檢輸入採 `input_kind: synthetic`。每筆試跑包含 1–10 個案例，每案可用 1–4 次模型請求。案例可設定 1–16 個斷言與最多 16 個工具替身。每個替身宣告 `id`、函式 `name`、`parameters`、選填 `description` 與固定 JSON `response`。草稿要求的工具須逐案在預檢中設定。案例輸入為 JSON 物件。`output_equals` 與 `output_contains` 比對模型輸出文字，`fixture_called` 依工具 ID 核對替身呼叫。替身模式的 `external_result` 維持 `not_verified`。 [替身預檢本文](../examples/rudy-sandbox/case.json)
 
-選用真實測試站時，`test_site_id` 須屬於路徑 Project 與本文 Workspace，`idempotency_key` 必填，且 `model_requests_per_case` 至少為 2。至少一個案例須明示 `create_test_ticket: true`，並含 `{"kind":"external_result","expected":"tickets.create"}`。同案的 `tickets.create` 由測試站工具提供，其他資料維持案例聲明的工具替身。預檢回應揭露目的地和逐案的外部寫入計畫。相同 Project、資源、具名操作者與鍵重送相同內容會取得原試跑，內容不同回 `409 idempotency_conflict`。 [測試站預檢本文](../examples/rudy-sandbox/ticket-case.json)
+選用真實測試站時，`test_site_id` 須屬於路徑的 Workspace 與 Project，`idempotency_key` 必填，且 `model_requests_per_case` 至少為 2。至少一個案例須明示 `create_test_ticket: true`，並含 `{"kind":"external_result","expected":"tickets.create"}`。同案的 `tickets.create` 由測試站工具提供，其他資料維持案例聲明的工具替身。預檢回應揭露目的地和逐案的外部寫入計畫。相同 Workspace、Project、資源、具名操作者與鍵重送相同內容會取得原試跑，內容不同回 `409 idempotency_conflict`。 [測試站預檢本文](../examples/rudy-sandbox/ticket-case.json)
 
 發布必要案例方案須指定 Worker 和模型，可針對目前發布版或草稿選擇性重驗。方案試跑回傳 `evidence_plan_version`，試跑發布版時附 `baseline_revision`，此時 `draft` 與 `mounted_draft` 記錄該發布版由哪份草稿產生。選案含真實工單時，沿用目的地預覽、確認寫入、對帳與清理。方案變更後，舊費用預檢在確認時回報 `evidence_plan_changed`。 [必要案例及發布門檻](rudy-apply-v1.md#harnessskill-必要案例)
 
 ### 指定與自動選路
 
-`POST /runs` 可省略 `worker_id`、`model_id` 的任一欄或兩欄，空字串同樣代表自動。Gateway 在預檢依識別碼順序選擇當下符合條件的目標。Worker 須在 Project 允許的資源池內，並符合該 Workspace 的隔離核准、線上容量、專用能力與測試站需求。模型須符合 Project 政策、Workspace 的 Provider 授權、試跑支援的路由、有效費率、輸入上限與當期預算。`cost_cap_micros` 以所選模型的費率幣別核對，回傳於 `budget.currency`。 [自動選路本文](../examples/rudy-sandbox/auto-case.json)
+`POST /runs` 可獨立指定 `worker_id` 與 `provider_id`／`model_id` 配對。兩個模型欄位須成對提供。省略 Worker 或模型配對時，Gateway 依識別碼順序選擇當下符合條件的目標。Worker 須在 Project 允許的資源池內，並符合該 Workspace 的隔離核准、線上容量、專用能力與測試站需求。模型須符合 Project 政策、Workspace 的 Provider 授權、試跑支援的路由、有效費率、輸入上限與當期預算。`cost_cap_micros` 以所選模型的費率幣別核對，回傳於 `budget.currency`。 [自動選路本文](../examples/rudy-sandbox/auto-case.json)
 
-預檢保存並回傳 `target_worker_id`、`target_model_id` 和模型繫結 `model`，自動欄位另以 `auto_worker: true`、`auto_model: true` 標示。`actual_worker_id` 於 Worker 領件後出現，並可用 `run_id` 關聯逐輪用量與派送稽核。若未選出目標，對應的 `target_*_id` 為空字串。找不到合格 Worker 或模型時，狀態為 `not_verified`，分別回 `no_eligible_node` 或 `no_eligible_model`。有相容模型但輸入或費用超限時，沿用 `model_input_limit`、`run_cost_cap_exceeded`、`model_cost_budget_exhausted` 等既有原因。
+預檢保存並回傳 `target_worker_id`、`target_provider_id`、`target_model_id` 和附版號的模型繫結 `model`，自動欄位另以 `auto_worker: true`、`auto_model: true` 標示。`actual_worker_id` 於 Worker 領件後出現，並可用 `run_id` 關聯逐輪用量與派送稽核。若未選出目標，對應的 `target_*_id` 為空字串。找不到合格 Worker 或模型時，狀態為 `not_verified`，分別回 `no_eligible_node` 或 `no_eligible_model`。有相容模型但輸入或費用超限時，沿用 `model_input_limit`、`run_cost_cap_exceeded`、`model_cost_budget_exhausted` 等既有原因。
 
 預檢有效五分鐘。重新送出 `/start` 可依同一 `run_id` 取得原工作和目前狀態。初次確認會核對草稿版本、Workspace 與模型授權、節點可用性、Project 並行額度、模型請求數及費用預算。若條件已變，回應保留同一工作與目標並標為 `not_verified`。`worker_offline`、`worker_busy`、`worker_draining`、`worker_capability_missing` 與 `worker_isolation_unapproved` 指向該次預檢目標。只有 B 可用時，指定 A 的案例維持 `not_verified`。改測其他目標須建立新預檢。試跑期限為三分鐘與當期預算截止時間兩者較早者。目標遲未領件時以 `worker_did_not_claim` 回收。
 
@@ -47,7 +47,7 @@
 
 ## 模型上游
 
-Sandbox 可使用 Project 的直接 HTTP 模型綁定，或使用指向 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的 Provider 模型。使用別名時，Gateway 逐次核對 Project 模型政策、Workspace 的 Provider 授權。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型別名](workbench-providers-v1.md)
+Sandbox 使用 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的模型。Gateway 依完整 Workspace／Project 範圍核對 Provider／Model 的授權與 Project 模型政策。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型](workbench-providers-v1.md)
 
 Gateway 使用既有 `corgi/models/chat` 或 outbound session 送出每輪請求。每輪最多 20 秒，並受試跑剩餘期限與 Gateway 模型呼叫期限限制。outbound 請求將該輪的截止時間交給供應服務。確認未送達的回合釋放該輪費用，接受後逾時或失聯且結果不明的回合保留該輪預留。外部 Worker／Manager 節點申報的 `worker_pools` 僅供任務派工，現有節點契約沒有供 Sandbox 直接調用的模型推論入口。 [節點 session 契約](node-sessions-v1.md#推論供應反向呼叫)
 

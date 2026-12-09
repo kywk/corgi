@@ -59,9 +59,7 @@ func (g *Gateway) runRudyChatTurn(r *http.Request, work *storedRudyChatTurn, set
 		var changed bool
 		_, err := g.execute(r, gateSession, "rudy.chat.route", func(op *operation) (reply, error) {
 			op.event.RequestID, op.event.ResourceID, op.event.Revision = work.WorkID, route.ProviderID+"/"+route.ModelID, settings.Version
-			if err := op.setRudyChatAuditScope(&op.event, work.Scope); err != nil {
-				return reply{}, err
-			}
+			op.event.WorkspaceID, op.event.ProjectID = work.Scope.WorkspaceID, work.Scope.ProjectID
 			return reply{}, op.prepareRudyChatDispatch(work, &attempt, route, &dispatch, &changed)
 		})
 		if err != nil {
@@ -121,7 +119,7 @@ func (op *operation) prepareRudyChatDispatch(work *storedRudyChatTurn, attempt *
 		op.event.ReasonCode = "routing_changed"
 		return nil
 	}
-	conn, reason, err := op.checkedRudyChatConnection(route, work.Scope.WorkspaceID)
+	conn, reason, err := op.checkedRudyChatConnection(route, work.Scope)
 	if err != nil {
 		return err
 	}
@@ -273,10 +271,8 @@ func (g *Gateway) finishRudyChatTurn(r *http.Request, work *storedRudyChatTurn) 
 			return err
 		}
 		event := AuditEvent{At: now, Action: "rudy.chat.finish", Outcome: work.Status, ReasonCode: work.reason,
+			WorkspaceID: work.Scope.WorkspaceID, ProjectID: work.Scope.ProjectID,
 			Actor: &work.auditActor, RequestID: work.WorkID, ResourceID: resource, Revision: work.SettingsVersion}
-		if err := op.setRudyChatAuditScope(&event, work.Scope); err != nil {
-			return err
-		}
 		if err := op.audit(event); err != nil {
 			return err
 		}
@@ -304,12 +300,12 @@ func (op *operation) finishRudyChatContent(work *storedRudyChatTurn) error {
 			return err
 		}
 		saved := false
-		if history, ok := any(op).(rudyChatHistory); ok && err == nil && op.actor.Actor.ID == work.actor {
+		if err == nil && op.actor.Actor.ID == work.actor {
 			answer := work.private.Answer
 			if answer == "" {
 				answer = op.chatGuidance(work.reason).Message
 			}
-			saved, err = history.appendRudyExchange(work.Scope.WorkspaceID, id, work.WorkID, work.private.Request.Question, answer)
+			saved, err = op.appendRudyExchange(work.Scope, id, work.WorkID, work.private.Request.Question, answer)
 			if err != nil {
 				return err
 			}

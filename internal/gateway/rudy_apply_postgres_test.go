@@ -16,7 +16,7 @@ import (
 	"github.com/whippet/corgi/internal/rudysandbox"
 )
 
-const rudyWorkspacePath = "/admin/workbench/rudy/workspaces/preflights"
+const rudyWorkspacePath = "/admin/rudy/workspaces/preflights"
 
 func TestPostgresRudyApplyWorkspace(t *testing.T) {
 	f, _, upstream, endpoint := rudyFixture(t)
@@ -26,6 +26,7 @@ func TestPostgresRudyApplyWorkspace(t *testing.T) {
 	confirmed := map[string]bool{"confirmed": true}
 	rudyWant(f, 403, "POST", rudyWorkspacePath, "rudy-reader", "", create("qa", 0))
 	rudyWant(f, 403, "POST", rudyWorkspacePath, "bootstrap", "", create("qa", 0))
+	rudyWant(f, 403, "POST", rudyWorkspacePath, "rudy-project", "", create("qa", 0))
 	p := unpack[rudyWorkspacePreflight](t, rudyWant(f, 201, "POST", rudyWorkspacePath, "rudy-owner", "", create("qa", 128)))
 	if p.AppliedAt != nil || !p.Checks.ScopeAvailable || !p.Checks.BudgetReady || p.Checks.Quota.RemainingTokens != 1024 {
 		t.Fatalf("unexpected preflight: %+v", p)
@@ -40,14 +41,16 @@ func TestPostgresRudyApplyWorkspace(t *testing.T) {
 	if applied.AppliedAt == nil || !applied.AppliedAt.Equal(*replayed.AppliedAt) || upstream.calls.Load() != 0 {
 		t.Fatalf("unexpected workspace receipt: %+v, %+v", applied, replayed)
 	}
-	rudyWant(f, 409, "POST", rudyWorkspacePath+"/"+duplicate.ID+"/apply", "rudy-peer", "", confirmed)
+	checkFault(t, rudyWant(f, 409, "POST", rudyWorkspacePath+"/"+duplicate.ID+"/apply", "rudy-peer", "", confirmed), errState.Code)
+	checkFault(t, rudyWant(f, 409, "POST", "/admin/workspaces", "rudy-owner", "", map[string]string{"id": "qa", "name": "QA"}), errState.Code)
 	session := rudyWant(f, 200, "GET", "/admin/session", "rudy-owner", "", nil)
-	if !strings.Contains(string(session.body), `"id":"qa","project_ids":[],"legacy_scopes":[]`) {
+	if !strings.Contains(string(session.body), `"id":"qa","project_ids":[]`) {
 		t.Fatalf("created workspace must appear without projects: %s", session.body)
 	}
 	db := f.releaseDB()
 	var count int
-	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE action='rudy.workspace.apply' AND outcome='ok'`).Scan(&count); err != nil || count != 1 {
+	if err := db.QueryRow(`SELECT count(*) FROM gateway_audit WHERE action='workspace.create' AND outcome='ok'
+		AND workspace_id='qa' AND request_id=$1`, p.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("successful workspace changes should be audited once: %d, %v", count, err)
 	}
 	budget := unpack[rudyWorkspacePreflight](t, rudyWant(f, 201, "POST", rudyWorkspacePath, "rudy-owner", "", create("budget-check", 1024)))
@@ -122,13 +125,13 @@ func TestPostgresRudyApplyResourceEvidence(t *testing.T) {
 	s := newSandboxFixture(t, "skill")
 	s.register(sandboxA, s.a)
 	s.runner(sandboxA, s.a, nil)
-	required := unpack[createdAgentResource](t, s.releaseWant(201, "POST", "/admin/projects/alpha/agent-resources", sandboxWriter,
+	required := unpack[createdAgentResource](t, s.releaseWant(201, "POST", sandboxProjectPath+"/agent-resources", sandboxWriter,
 		map[string]any{"kind": "harness", "settings": s.settings, "change_reason_code": "evidence_required",
 			"idempotency_key": "new-gated-resource", "rudy_evidence_required": true}))
 	if !required.Draft.RudyEvidenceRequired || !required.Draft.ReviewRequired {
 		t.Fatalf("new resource must publish with evidence and review: %+v", required.Draft)
 	}
-	newPath := "/admin/projects/alpha/agent-resources/" + required.Resource.ResourceID
+	newPath := sandboxProjectPath + "/agent-resources/" + required.Resource.ResourceID
 	missingPlan := unpack[AgentResourcePreflight](t, s.releaseWant(200, "POST", newPath+"/draft/preflight", sandboxWriter,
 		map[string]int64{"expected_draft_version": 1}))
 	if len(missingPlan.Blockers) != 1 || missingPlan.Blockers[0].Code != "rudy_plan_required" {
@@ -142,21 +145,13 @@ func TestPostgresRudyApplyResourceEvidence(t *testing.T) {
 	get := func() rudyResourceComparison {
 		return unpack[rudyResourceComparison](t, s.releaseWant(200, "GET", evidencePath, sandboxWriter, nil))
 	}
-	raw, err := os.ReadFile("../../examples/rudy-apply/required-cases.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var example struct {
-		Expected int                `json:"expected_plan_version"`
-		Settings rudySandboxRequest `json:"settings"`
-	}
-	if err := json.Unmarshal(raw, &example); err != nil || example.Settings.Version != draft.DraftVersion || len(example.Settings.Cases) != 2 {
-		t.Fatalf("invalid sample plan: %v", err)
-	}
-	req := example.Settings
+	req := sandboxRequest(sandboxA, 200000)
 	req.Version = draft.DraftVersion
-	second := req.Cases[1]
-	req.Cases[1].Assertions = []rudysandbox.Assertion{{Kind: "external_result", Expected: "fixture-work-id"}}
+	second := req.Cases[0]
+	second.ID, second.Title = "second-case", "Another synthetic record"
+	second.Input = json.RawMessage(`{"record":"second synthetic record"}`)
+	second.Assertions = []rudysandbox.Assertion{{Kind: "external_result", Expected: "fixture-work-id"}}
+	req.Cases = append(req.Cases, second)
 	save := func(version int64) rudyResourceComparison {
 		return unpack[rudyResourceComparison](t, s.releaseWant(200, "PUT", evidencePath, sandboxWriter,
 			map[string]any{"expected_plan_version": version, "settings": req}))
@@ -224,24 +219,13 @@ func TestPostgresRudyApplyResourceEvidence(t *testing.T) {
 	s.releaseWant(403, "POST", path+"/draft/approve", sandboxWriter, review)
 	approved := unpack[AgentResourceReview](t, s.releaseWant(200, "POST", path+"/draft/approve", "sandbox-peer", review))
 
-	var endpoint string
-	db := s.releaseDB()
-	if err := db.QueryRow(`SELECT endpoint FROM gateway_models WHERE project_id='alpha' AND id='assist'`).Scan(&endpoint); err != nil {
-		t.Fatal(err)
-	}
-	s.want(200, "PUT", sandboxModel, testAdmin, "", map[string]any{
-		"name": "Sandbox Model", "endpoint": endpoint, "model": "fixture-model", "enabled": true, "credential": "rotated-fixture",
-	})
+	s.configureProvider(1, "rotated-fixture")
 	checkFault(t, publish(409, "stale-binding", p), errReleaseDependencies.Code)
 	if after := get(); slices.ContainsFunc(after.Cases, func(c rudyRequiredCase) bool { return c.Candidate.Status == "passed" }) {
 		t.Fatalf("old model receipts remained eligible after rotation: %+v", after)
 	}
 
-	s.want(200, "POST", sandboxModel+"/prices", testAdmin, "", map[string]any{
-		"model_version": 2, "model_route": routeGateway, "version": 2, "effective_at": time.Now().Add(-time.Hour).UTC(),
-		"currency": "TWD", "input_micros_per_token": "20", "output_micros_per_token": "30",
-		"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
-	})
+	s.setModelPrice(sandboxProviderID, sandboxModelID, 2, "20")
 	newFirst := run(2, p.DraftVersion, 0, firstID, "rotated-first")
 	newSecond := run(2, p.DraftVersion, 0, second.ID, "rotated-second")
 	p = check(p.DraftVersion)

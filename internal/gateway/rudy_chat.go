@@ -27,12 +27,12 @@ var (
 )
 
 func (g *Gateway) rudyChatRoutes() {
-	g.route("GET /v1/admin/workbench/rudy/chat", gateSession, "", getRudyChatState)
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/chat/turns", routeHandler(g.postRudyChatTurn))
-	g.route("GET /v1/admin/workbench/rudy/chat/turns/{work_id}", gateSession, "", getRudyChatTurn)
-	g.route("GET /v1/admin/workbench/rudy/chat/settings", gateSession, "", getRudyChatSettings)
-	g.route("PUT /v1/admin/workbench/rudy/chat/settings", gateSession, "rudy.chat.settings.save", saveRudyChatSettings)
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/chat/settings/verifications", routeHandler(g.verifyRudyChatModel))
+	g.route("GET /v1/admin/rudy/chat", gateSession, "", getRudyChatState)
+	g.mux.HandleFunc("POST /v1/admin/rudy/chat/turns", routeHandler(g.postRudyChatTurn))
+	g.route("GET /v1/admin/rudy/chat/turns/{work_id}", gateSession, "", getRudyChatTurn)
+	g.route("GET /v1/admin/rudy/chat/settings", gateSession, "", getRudyChatSettings)
+	g.route("PUT /v1/admin/rudy/chat/settings", gateSession, "rudy.chat.settings.save", saveRudyChatSettings)
+	g.mux.HandleFunc("POST /v1/admin/rudy/chat/settings/verifications", routeHandler(g.verifyRudyChatModel))
 }
 
 type rudyChatRequest struct {
@@ -89,8 +89,7 @@ func (op *operation) authorizeRudyChat(scope Scope) (Scope, error) {
 	if !scope.valid() || scope.ProjectID != "" && scope.WorkspaceID == "" {
 		return scope, invalid("Provide a Workspace and optional Project")
 	}
-	decision, err := op.decide(rudyDiagnoseModel, scope)
-	return decision.Scope, err
+	return scope, op.authorizeScope(rudyDiagnoseModel, scope.WorkspaceID, scope.ProjectID)
 }
 
 func (op *operation) rudyChatPlan(settings rudyChatRouting, scope Scope) (rudyVerificationPlan, string, error) {
@@ -98,7 +97,7 @@ func (op *operation) rudyChatPlan(settings rudyChatRouting, scope Scope) (rudyVe
 		return rudyVerificationPlan{}, "no_support_model", nil
 	}
 	for _, route := range settings.Routes {
-		_, reason, err := op.checkedRudyChatConnection(route, scope.WorkspaceID)
+		_, reason, err := op.checkedRudyChatConnection(route, scope)
 		if err != nil {
 			return rudyVerificationPlan{}, "", err
 		}
@@ -233,7 +232,7 @@ func (op *operation) prepareRudyChatTurn(work *storedRudyChatTurn, routing *rudy
 	if err := op.expireRudyChatTurns(); err != nil {
 		return reply{}, err
 	}
-	prior, err := op.rudyChatIdempotencyTurn(scope.WorkspaceID, key)
+	prior, err := op.rudyChatIdempotencyTurn(scope, key)
 	if err == nil {
 		if !prior.private.Request.sameIntent(body) || *prior.private.Request.HardLimitTokens != *body.HardLimitTokens ||
 			prior.private.Request.AcceptUnknownUsage != body.AcceptUnknownUsage {
@@ -292,9 +291,7 @@ func (op *operation) prepareRudyChatTurn(work *storedRudyChatTurn, routing *rudy
 	}
 	*routing = settings
 	op.event.RequestID, op.event.Revision = work.WorkID, settings.Version
-	if err := op.setRudyChatAuditScope(&op.event, scope); err != nil {
-		return reply{}, err
-	}
+	op.event.WorkspaceID, op.event.ProjectID = scope.WorkspaceID, scope.ProjectID
 	return reply{}, nil
 }
 

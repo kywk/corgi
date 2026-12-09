@@ -13,6 +13,7 @@ import (
 )
 
 type rudyResourcePlan struct {
+	Scope
 	Version int64              `json:"version"`
 	Request rudySandboxRequest `json:"settings"`
 }
@@ -49,19 +50,19 @@ type rudyResourceComparison struct {
 
 // The release retains this summary even after the draft or test plan changes.
 type rudyResourceReleaseEvidence struct {
+	Scope
+	ProviderModelRef
 	PlanVersion int64              `json:"plan_version"`
-	WorkspaceID string             `json:"workspace_id"`
 	WorkerID    string             `json:"worker_id"`
-	ModelID     string             `json:"model_id"`
 	TestSiteID  string             `json:"test_site_id,omitempty"`
 	PreflightID string             `json:"preflight_id,omitempty"`
 	Cases       []rudyRequiredCase `json:"cases"`
 }
 
 func (g *Gateway) rudyResourceEvidenceRoutes() {
-	g.agentResourceRoute("GET /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "", getRudyResourceEvidence)
-	g.agentResourceRoute("PUT /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "rudy.resource.plan.save", putRudyResourcePlan)
-	g.agentResourceRoute("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs", agentResourceManagerGate, "sandbox.preflight", prepareRudyResourceEvidence)
+	g.agentResourceRoute("GET /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "", getRudyResourceEvidence)
+	g.agentResourceRoute("PUT /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence", agentResourceManagerGate, "rudy.resource.plan.save", putRudyResourcePlan)
+	g.agentResourceRoute("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/evidence/runs", agentResourceManagerGate, "sandbox.preflight", prepareRudyResourceEvidence)
 }
 
 func (op *operation) rudyResourcePlan(r storedAgentResource) (*rudyResourcePlan, error) {
@@ -72,14 +73,15 @@ func (op *operation) rudyResourcePlan(r storedAgentResource) (*rudyResourcePlan,
 	if err != nil || plan == nil {
 		return plan, err
 	}
-	return plan, op.authorize(workbenchAgentWrite, Scope{WorkspaceID: plan.Request.WorkspaceID, ProjectID: r.ProjectID})
+	return plan, op.authorizeScope(workbenchAgentWrite, plan.WorkspaceID, plan.ProjectID)
 }
 
 func (op *operation) loadRudyResourcePlan(resourceID string) (*rudyResourcePlan, error) {
 	var plan rudyResourcePlan
 	var packed []byte
-	err := op.row(`SELECT version,cases_ciphertext FROM gateway_rudy_resource_plans WHERE resource_id=$1`, resourceID).
-		Scan(&plan.Version, &packed)
+	err := op.row(`SELECT p.version,p.cases_ciphertext,r.workspace_id,r.project_id FROM gateway_rudy_resource_plans p
+		JOIN gateway_agent_resources r ON r.id=p.resource_id WHERE p.resource_id=$1`, resourceID).
+		Scan(&plan.Version, &packed, &plan.WorkspaceID, &plan.ProjectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -93,7 +95,8 @@ func (op *operation) loadRudyResourcePlan(resourceID string) (*rudyResourcePlan,
 }
 
 func getRudyResourceEvidence(op *operation, projectID string) (reply, error) {
-	r, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	r, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -118,20 +121,17 @@ func putRudyResourcePlan(op *operation, projectID string) (reply, error) {
 	if err := validateRudySandboxSettings(body.Settings); err != nil {
 		return reply{}, err
 	}
-	if body.Settings.WorkerID == "" || body.Settings.ModelID == "" {
+	if body.Settings.WorkerID == "" || !body.Settings.ProviderModelRef.valid() {
 		return reply{}, invalid("A release evidence plan requires a Worker and model")
 	}
-	scope := Scope{WorkspaceID: body.Settings.WorkspaceID, ProjectID: projectID}
-	if err := op.authorize(workbenchAgentWrite, scope); err != nil {
-		return reply{}, err
-	}
-	if err := op.requireExistingScope(scope); err != nil {
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	if err := op.authorizeScope(workbenchAgentWrite, scope.WorkspaceID, scope.ProjectID); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.requestedSandboxTestSite(scope, body.Settings.TestSiteID); err != nil {
 		return reply{}, err
 	}
-	r, err := op.requestedAgentResource(projectID, true)
+	r, err := op.requestedRudyResource(scope, true)
 	if err != nil {
 		return reply{}, err
 	}
@@ -209,7 +209,8 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		body.DraftVersion < 1 || body.PlanVersion < 1 || body.BaselineRevision < 0 {
 		return reply{}, invalid("Expected the plan, draft and selected cases")
 	}
-	r, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	r, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -255,12 +256,12 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		}
 		var site *sandboxTestSite
 		if slices.ContainsFunc(req.Cases, func(c rudysandbox.Case) bool { return c.CreateTicket }) {
-			site, err = op.requestedSandboxTestSite(Scope{WorkspaceID: req.WorkspaceID, ProjectID: projectID}, req.TestSiteID)
+			site, err = op.requestedSandboxTestSite(scope, req.TestSiteID)
 			if err != nil {
 				return reply{}, err
 			}
 		}
-		return op.prepareRudySandboxRun(r, draft, req, rudySandboxDefinition{
+		return op.prepareRudySandboxRun(scope, r, draft, req, rudySandboxDefinition{
 			BaselineRevision: body.BaselineRevision, EvidencePlanVersion: plan.Version, CaseDigests: digests,
 		}, site, nil)
 	})
@@ -323,19 +324,20 @@ func (op *operation) rudyResourceComparison(r storedAgentResource) (rudyResource
 }
 
 type rudyCaseReceipt struct {
-	CaseID, RunID, WorkerID, ModelID, Status, RunReason string
-	CaseDigest, DraftDigest, BindingDigest, ToolMode    string
-	TestSiteID, TestSiteBinding, TicketState, TicketID  string
-	BaselineRevision, PriceVersion                      int64
-	Claimed, Loaded                                     bool
-	Result                                              rudysandbox.Result
+	ProviderModelRef
+	CaseID, RunID, WorkerID, Status, RunReason         string
+	CaseDigest, DraftDigest, BindingDigest, ToolMode   string
+	TestSiteID, TestSiteBinding, TicketState, TicketID string
+	BaselineRevision, PriceVersion                     int64
+	Claimed, Loaded                                    bool
+	Result                                             rudysandbox.Result
 }
 
 func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline storedAgentResourceDraft, plan rudyResourcePlan,
 	compare bool) ([]rudyRequiredCase, error) {
 	req := plan.Request
-	target := rudySandboxRun{Scope: Scope{WorkspaceID: req.WorkspaceID, ProjectID: r.ProjectID}, WorkerID: req.WorkerID, ModelID: req.ModelID}
-	binding, reason, err := op.rudySandboxBinding(target.Scope, req.ModelID)
+	target := rudySandboxRun{Scope: plan.Scope, WorkerID: req.WorkerID, ProviderID: req.ProviderID, ModelID: req.ModelID}
+	binding, reason, err := op.rudySandboxBinding(target.Scope, req.ProviderModelRef)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +362,7 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 		revision = r.LatestRevision
 	}
 	rows, err := op.rows(`SELECT DISTINCT ON (c->>'case_id', side.revision)
-		c->>'case_id',side.revision,r.id,r.worker_id,r.model_id,r.status,r.reason_code,
+		c->>'case_id',side.revision,r.id,r.worker_id,r.provider_id,r.model_id,r.status,r.reason_code,
 		c,r.definition->'case_digests'->>(c->>'case_id'),
 		r.definition->>'draft_digest',COALESCE(r.definition->>'model_binding_digest',''),
 		COALESCE((r.definition->'budget'->>'price_version')::bigint,0),r.definition->>'tool_mode',r.claimed_at IS NOT NULL,r.loaded,
@@ -372,14 +374,14 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 		WHERE r.project_id=$1 AND r.resource_id=$2 AND r.workspace_id=$3 AND r.definition ? 'case_digests'
 		AND c->>'case_id'=ANY($4::text[]) AND side.revision IN (0,$5)
 		ORDER BY c->>'case_id',side.revision,r.reserved_at DESC NULLS LAST,r.created_at DESC,r.id DESC`,
-		r.ProjectID, r.ResourceID, req.WorkspaceID, pq.Array(caseIDs), revision)
+		plan.ProjectID, r.ResourceID, plan.WorkspaceID, pq.Array(caseIDs), revision)
 	if err != nil {
 		return nil, err
 	}
 	receipts, err := collect(rows, func(row scanner) (rudyCaseReceipt, error) {
 		var e rudyCaseReceipt
 		var result []byte
-		if err := row.Scan(&e.CaseID, &e.BaselineRevision, &e.RunID, &e.WorkerID, &e.ModelID, &e.Status, &e.RunReason,
+		if err := row.Scan(&e.CaseID, &e.BaselineRevision, &e.RunID, &e.WorkerID, &e.ProviderID, &e.ModelID, &e.Status, &e.RunReason,
 			&result, &e.CaseDigest, &e.DraftDigest, &e.BindingDigest, &e.PriceVersion, &e.ToolMode, &e.Claimed, &e.Loaded,
 			&e.TestSiteID, &e.TestSiteBinding, &e.TicketState, &e.TicketID); err != nil {
 			return e, err
@@ -434,7 +436,7 @@ func (e rudyCaseReceipt) check(r storedAgentResource, d storedAgentResourceDraft
 		out.Reason = targetReason
 	case e.RunID == "":
 		out.Reason = "evidence_missing"
-	case e.WorkerID != req.WorkerID || e.ModelID != req.ModelID:
+	case e.WorkerID != req.WorkerID || e.ProviderModelRef != req.ProviderModelRef:
 		out.Reason = "target_changed"
 	case e.CaseDigest != rudyCaseDigest(c, req.Rounds):
 		out.Reason = "case_changed"
@@ -477,8 +479,8 @@ func (op *operation) rudyReleaseEvidence(r storedAgentResource, d storedAgentRes
 	if err != nil {
 		return nil, nil, err
 	}
-	e := &rudyResourceReleaseEvidence{PlanVersion: plan.Version, WorkspaceID: plan.Request.WorkspaceID,
-		WorkerID: plan.Request.WorkerID, ModelID: plan.Request.ModelID, TestSiteID: plan.Request.TestSiteID, Cases: cases}
+	e := &rudyResourceReleaseEvidence{Scope: plan.Scope, ProviderModelRef: plan.Request.ProviderModelRef, PlanVersion: plan.Version,
+		WorkerID: plan.Request.WorkerID, TestSiteID: plan.Request.TestSiteID, Cases: cases}
 	var blockers []AgentResourceProblem
 	for _, c := range cases {
 		if c.Candidate.Status != "passed" {
@@ -498,7 +500,7 @@ func (op *operation) rudySandboxCasesCurrent(run rudySandboxRun) (bool, error) {
 		return false, err
 	}
 	req := plan.Request
-	if req.WorkspaceID != run.WorkspaceID || req.WorkerID != run.WorkerID || req.ModelID != run.ModelID {
+	if plan.Scope != run.Scope || req.WorkerID != run.WorkerID || req.ProviderModelRef != run.targetModel() {
 		return false, nil
 	}
 	matched := 0

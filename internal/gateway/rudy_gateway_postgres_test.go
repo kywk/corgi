@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	rudyAdminPath = "/admin/workbench/rudy/gateway"
+	rudyAdminPath = "/admin/rudy/gateway"
 	rudyTestKey   = "fixture-only-rudy-upstream-key"
 	rudyRotated   = "fixture-only-rudy-rotated-key"
 	rudyModelA    = "fixture/model-a"
@@ -388,7 +388,7 @@ func TestPostgresRudyGatewayBrowser(t *testing.T) {
 	}
 	plainBase := f.base
 	f.base += "/corgi"
-	f.want(201, "PUT", "/admin/workbench/role-assignments/rudy-browser-platform", testAdmin, "", map[string]any{
+	f.want(201, "PUT", "/admin/role-assignments/rudy-browser-platform", testAdmin, "", map[string]any{
 		"group_id": "rudy-browser-admin", "role": "superadmin", "scope": Scope{}, "reason": "Rudy fixture",
 	})
 	idp.workbenchIdentity("rudy-browser-operator", []string{"rudy-browser-admin"})

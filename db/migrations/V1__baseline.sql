@@ -2349,6 +2349,7 @@ CREATE TABLE gateway_rudy_sandbox_runs (
     workspace_id text NOT NULL,
     resource_id text NOT NULL,
     worker_id text NOT NULL,
+    provider_id text NOT NULL,
     model_id text NOT NULL,
     model_version bigint DEFAULT 0 NOT NULL,
     requested_by text NOT NULL,
@@ -2373,6 +2374,7 @@ CREATE TABLE gateway_rudy_sandbox_runs (
     preflight_key text,
     preflight_digest bytea,
     CONSTRAINT gateway_rudy_sandbox_runs_check CHECK (((known_micros >= 0) AND (known_micros <= exposure_micros))),
+    CONSTRAINT gateway_rudy_sandbox_runs_model_pair_check CHECK ((provider_id = '') = (model_id = '')),
     CONSTRAINT gateway_rudy_sandbox_runs_exposure_micros_check CHECK ((exposure_micros >= 0)),
     CONSTRAINT gateway_rudy_sandbox_runs_status_check CHECK ((status = ANY (ARRAY['prepared'::text, 'not_verified'::text, 'queued'::text, 'running'::text, 'completed'::text, 'expired'::text])))
 );
@@ -2419,8 +2421,8 @@ CREATE TABLE gateway_rudy_chat_settings (
 CREATE TABLE gateway_rudy_chat_turns (
     id text NOT NULL,
     actor_id text NOT NULL,
-    workspace_id text NOT NULL,
-    project_id text NOT NULL,
+    workspace_id text,
+    project_id text,
     idempotency_key text NOT NULL,
     settings_version bigint NOT NULL,
     status text NOT NULL,
@@ -2431,6 +2433,7 @@ CREATE TABLE gateway_rudy_chat_turns (
     started_at timestamp with time zone NOT NULL,
     deadline timestamp with time zone NOT NULL,
     finished_at timestamp with time zone,
+    CONSTRAINT gateway_rudy_chat_turns_scope_check CHECK (project_id IS NULL OR workspace_id IS NOT NULL),
     CONSTRAINT gateway_rudy_chat_turns_attempts_check CHECK ((jsonb_typeof(attempts) = 'array'::text)),
     CONSTRAINT gateway_rudy_chat_turns_check CHECK (((accounted_tokens >= 0) AND (accounted_tokens <= hard_limit_tokens))),
     CONSTRAINT gateway_rudy_chat_turns_hard_limit_tokens_check CHECK ((hard_limit_tokens >= 0)),
@@ -2441,6 +2444,7 @@ CREATE TABLE gateway_rudy_conversations (
     ordinal bigint NOT NULL,
     id text NOT NULL,
     workspace_id text NOT NULL,
+    project_id text,
     owner_id text NOT NULL,
     evidence jsonb,
     created_at timestamp with time zone NOT NULL,
@@ -2538,6 +2542,7 @@ ALTER TABLE gateway_rudy_gateway_verifications ALTER COLUMN ordinal ADD GENERATE
 CREATE TABLE gateway_rudy_handoffs (
     id text NOT NULL,
     workspace_id text NOT NULL,
+    project_id text,
     evidence jsonb NOT NULL,
     created_at timestamp with time zone NOT NULL
 );
@@ -2606,7 +2611,7 @@ ALTER TABLE ONLY gateway_rudy_chat_settings
     ADD CONSTRAINT gateway_rudy_chat_settings_pkey PRIMARY KEY (version);
 
 ALTER TABLE ONLY gateway_rudy_chat_turns
-    ADD CONSTRAINT gateway_rudy_chat_turns_actor_id_workspace_id_idempotency_k_key UNIQUE (actor_id, workspace_id, idempotency_key);
+    ADD CONSTRAINT gateway_rudy_chat_turns_scope_idempotency_key UNIQUE NULLS NOT DISTINCT (actor_id, workspace_id, project_id, idempotency_key);
 
 ALTER TABLE ONLY gateway_rudy_chat_turns
     ADD CONSTRAINT gateway_rudy_chat_turns_pkey PRIMARY KEY (id);
@@ -2667,23 +2672,23 @@ CREATE INDEX gateway_rudy_chat_turns_owner ON gateway_rudy_chat_turns USING btre
 
 CREATE INDEX gateway_rudy_chat_turns_quota ON gateway_rudy_chat_turns USING btree (started_at);
 
-CREATE INDEX gateway_rudy_conversation_owner ON gateway_rudy_conversations USING btree (workspace_id, owner_id, ordinal DESC);
+CREATE INDEX gateway_rudy_conversation_owner ON gateway_rudy_conversations USING btree (workspace_id, project_id, owner_id, ordinal DESC);
 
 CREATE INDEX gateway_rudy_exchange_history ON gateway_rudy_exchanges USING btree (conversation_id, ordinal);
 
 CREATE UNIQUE INDEX gateway_rudy_sandbox_active_worker ON gateway_rudy_sandbox_runs USING btree (worker_id) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]));
 
-CREATE INDEX gateway_rudy_sandbox_budget ON gateway_rudy_sandbox_runs USING btree (project_id, currency, reserved_at) WHERE (reserved_at IS NOT NULL);
+CREATE INDEX gateway_rudy_sandbox_budget ON gateway_rudy_sandbox_runs USING btree (workspace_id, project_id, currency, reserved_at) WHERE (reserved_at IS NOT NULL);
 
 CREATE UNIQUE INDEX gateway_rudy_sandbox_claim ON gateway_rudy_sandbox_runs USING btree (worker_id, claim_id) WHERE (claim_id IS NOT NULL);
 
 CREATE INDEX gateway_rudy_sandbox_deadline ON gateway_rudy_sandbox_runs USING btree (deadline) WHERE (status = ANY (ARRAY['prepared'::text, 'queued'::text, 'running'::text]));
 
-CREATE INDEX gateway_rudy_sandbox_evidence ON gateway_rudy_sandbox_runs USING btree (project_id, resource_id, created_at DESC, id DESC) WHERE (definition ? 'case_digests'::text);
+CREATE INDEX gateway_rudy_sandbox_evidence ON gateway_rudy_sandbox_runs USING btree (workspace_id, project_id, resource_id, created_at DESC, id DESC) WHERE (definition ? 'case_digests'::text);
 
-CREATE INDEX gateway_rudy_sandbox_history ON gateway_rudy_sandbox_runs USING btree (project_id, resource_id, created_at DESC, id DESC);
+CREATE INDEX gateway_rudy_sandbox_history ON gateway_rudy_sandbox_runs USING btree (workspace_id, project_id, resource_id, created_at DESC, id DESC);
 
-CREATE UNIQUE INDEX gateway_rudy_sandbox_preflight_key ON gateway_rudy_sandbox_runs USING btree (project_id, resource_id, requested_by, preflight_key) WHERE (preflight_key IS NOT NULL);
+CREATE UNIQUE INDEX gateway_rudy_sandbox_preflight_key ON gateway_rudy_sandbox_runs USING btree (workspace_id, project_id, resource_id, requested_by, preflight_key) WHERE (preflight_key IS NOT NULL);
 
 CREATE INDEX gateway_rudy_verifications_deadline ON gateway_rudy_gateway_verifications USING btree (deadline) WHERE (status = 'running'::text);
 
@@ -3380,8 +3385,17 @@ CREATE VIEW gateway_pool_occupancy AS
 ALTER TABLE ONLY gateway_rudy_chat_content
     ADD CONSTRAINT gateway_rudy_chat_content_work_id_fkey FOREIGN KEY (work_id) REFERENCES gateway_rudy_chat_turns(id);
 
+ALTER TABLE ONLY gateway_rudy_chat_turns
+    ADD CONSTRAINT gateway_rudy_chat_turns_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
+
+ALTER TABLE ONLY gateway_rudy_chat_turns
+    ADD CONSTRAINT gateway_rudy_chat_turns_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
+
 ALTER TABLE ONLY gateway_rudy_conversations
     ADD CONSTRAINT gateway_rudy_conversations_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
+
+ALTER TABLE ONLY gateway_rudy_conversations
+    ADD CONSTRAINT gateway_rudy_conversations_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
 ALTER TABLE ONLY gateway_rudy_exchanges
     ADD CONSTRAINT gateway_rudy_exchanges_conversation_id_fkey FOREIGN KEY (conversation_id) REFERENCES gateway_rudy_conversations(id) ON DELETE CASCADE;
@@ -3391,6 +3405,9 @@ ALTER TABLE ONLY gateway_rudy_gateway_draft
 
 ALTER TABLE ONLY gateway_rudy_handoffs
     ADD CONSTRAINT gateway_rudy_handoffs_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES gateway_workspaces(id);
+
+ALTER TABLE ONLY gateway_rudy_handoffs
+    ADD CONSTRAINT gateway_rudy_handoffs_project_fkey FOREIGN KEY (workspace_id, project_id) REFERENCES gateway_projects(workspace_id, id);
 
 ALTER TABLE ONLY gateway_rudy_resource_plans
     ADD CONSTRAINT gateway_rudy_resource_plans_resource_id_fkey FOREIGN KEY (resource_id) REFERENCES gateway_agent_resources(id);

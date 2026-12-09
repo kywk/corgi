@@ -45,11 +45,13 @@ type projectMenu struct {
 	Name        string `json:"name"`
 }
 
+const workspaceCreateAction = "workspace.create"
+
 func (g *Gateway) scopeRoutes() {
 	const w = "/v1/admin/workspaces/{workspace_id}"
 	const p = w + "/projects/{project_id}"
 	g.route("GET /v1/admin/workspaces", gateSession, "", listWorkspaces)
-	g.route("POST /v1/admin/workspaces", gateSession, "workspace.create", createWorkspace)
+	g.route("POST /v1/admin/workspaces", gateSession, workspaceCreateAction, createWorkspace)
 	g.route("GET "+w, gateSession, "", getWorkspace)
 	g.route("PATCH "+w, gateSession, "workspace.update", updateWorkspace)
 	g.route("PUT "+w+"/status", gateSession, "workspace.status.update", setWorkspaceStatus)
@@ -141,16 +143,23 @@ func createWorkspace(op *operation) (reply, error) {
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
-	if !validID(body.ID) || !validLabel(body.Name, 256) {
-		return reply{}, invalid("Invalid workspace id or name")
-	}
-	op.event.WorkspaceID = body.ID
-	w, err := scanWorkspace(op.row(`INSERT INTO gateway_workspaces (id,name) VALUES ($1,$2)
-		ON CONFLICT (id) DO NOTHING RETURNING `+workspaceFields, body.ID, body.Name))
-	if err == errNotFound {
-		return reply{}, errState
-	}
+	w, err := op.createWorkspaceRecord(body.ID, body.Name)
 	return respond(http.StatusCreated, w), err
+}
+
+// createWorkspaceRecord is shared by the Workspace API and Rudy confirmation.
+// Both entry points require workspace.write at platform scope before calling it.
+func (op *operation) createWorkspaceRecord(id, name string) (WorkspaceRecord, error) {
+	if !validID(id) || !validLabel(name, 256) {
+		return WorkspaceRecord{}, invalid("Invalid workspace id or name")
+	}
+	op.event.WorkspaceID = id
+	w, err := scanWorkspace(op.row(`INSERT INTO gateway_workspaces (id,name) VALUES ($1,$2)
+		ON CONFLICT (id) DO NOTHING RETURNING `+workspaceFields, id, name))
+	if err == errNotFound {
+		return WorkspaceRecord{}, errState
+	}
+	return w, err
 }
 
 func (op *operation) pathWorkspace(action string) (WorkspaceRecord, error) {

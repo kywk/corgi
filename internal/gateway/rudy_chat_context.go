@@ -114,10 +114,6 @@ func (op *operation) rudyChatReferences(scope Scope, source rudyChatContext) (ru
 			return refs, errNotFound
 		}
 		result, err := op.readRudyModelDiagnosis(scope, source.ProviderModelRef, source.TaskID, source.AttemptID)
-		if errors.Is(err, errNotFound) && result.Task != nil {
-			// The historical task is still authoritative when the current catalog lacks the model.
-			result.Status, result.Blockers, err = "unverified", []string{"model_not_in_catalog"}, nil
-		}
 		if err != nil {
 			return refs, err
 		}
@@ -165,13 +161,16 @@ func (op *operation) rudyChatDraftEvidence(scope Scope, source rudyChatContext) 
 		}
 	} else {
 		draft.ResourceID = source.ResourceID
-		project, err := op.rudyChatResourceDraftProject(scope)
-		if err != nil {
+		if scope.WorkspaceID != "" && scope.ProjectID == "" {
+			return nil, errNotFound
+		}
+		if err := op.authorizeScope(string(agentResourceManagerGate), scope.WorkspaceID, scope.ProjectID); err != nil {
 			return nil, err
 		}
 		if err := op.row(`SELECT r.kind,CASE WHEN r.archive IS NULL AND d.resource_id IS NOT NULL THEN r.draft_version ELSE 0 END
 			FROM gateway_agent_resources r LEFT JOIN gateway_agent_resource_drafts d ON d.resource_id=r.id
-			WHERE r.id=$1 AND COALESCE(r.project_id,'')=$2`, draft.ResourceID, project).
+			WHERE r.id=$1 AND r.workspace_id IS NOT DISTINCT FROM NULLIF($2,'') AND r.project_id IS NOT DISTINCT FROM NULLIF($3,'')`,
+			draft.ResourceID, scope.WorkspaceID, scope.ProjectID).
 			Scan(&draft.Kind, &draft.DraftVersion); err != nil {
 			return nil, missing(err)
 		}
@@ -180,13 +179,6 @@ func (op *operation) rudyChatDraftEvidence(scope Scope, source rudyChatContext) 
 		return nil, errRudyChatDraftChanged
 	}
 	return &draft, nil
-}
-
-func (op *operation) rudyChatResourceDraftProject(scope Scope) (string, error) {
-	if scope.WorkspaceID != "" && scope.ProjectID == "" {
-		return "", errNotFound
-	}
-	return scope.ProjectID, op.authorize(agentResourceManagerGate, scope)
 }
 
 func (op *operation) rudyChatProviderEvidence(ref ProviderModelRef) (*rudyChatProviderEvidence, error) {
@@ -233,7 +225,7 @@ func (op *operation) rudyChatSandboxEvidence(scope Scope, id string) (*rudyChatT
 		return nil, err
 	}
 	target := rudyChatTargetEvidence{Kind: "sandbox", WorkID: id, Status: run.Status, ReasonCode: rudyChatReasonCode(run.Reason),
-		WorkerID: run.WorkerID, ActualWorkerID: run.ActualWorkerID, ModelID: run.ModelID,
+		WorkerID: run.WorkerID, ActualWorkerID: run.ActualWorkerID, ProviderID: run.ProviderID, ModelID: run.ModelID,
 		ResourceID: run.Draft.ID, DraftVersion: run.Draft.Version, Evidence: run.Evidence}
 	return &target, nil
 }
