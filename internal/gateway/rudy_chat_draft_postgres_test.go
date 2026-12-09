@@ -27,11 +27,11 @@ func saveChatGatewayDraft(f fixture, admin *http.Client, version int64) rudyGate
 	return *unpack[rudyGatewayState](f.t, chatWant(f, admin, 200, "PUT", rudyAdminPath, "", input)).Draft
 }
 
-func createChatResourceDraft(f fixture, admin *http.Client, project, kind string) createdAgentResource {
+func createChatResourceDraft(f fixture, admin *http.Client, scope Scope, kind string) createdAgentResource {
 	f.t.Helper()
 	path := "/admin/agent-resources"
-	if project != "" {
-		path = "/admin/projects/" + project + "/agent-resources"
+	if scope.ProjectID != "" {
+		path = "/admin/workspaces/" + scope.WorkspaceID + "/projects/" + scope.ProjectID + "/agent-resources"
 	}
 	return unpack[createdAgentResource](f.t, chatWant(f, admin, 201, "POST", path, "", map[string]any{
 		"kind": kind, "settings": AgentResourceSettings{Slug: "draft-" + kind, Name: "Draft " + kind,
@@ -45,8 +45,9 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 	admin := rudyChatFixtureAdmin(f)
 	reader := f.login(t, "rudy-reader")
 	gateway := saveChatGatewayDraft(f.fixture, admin, 0)
-	skill := createChatResourceDraft(f.fixture, admin, "notes", "skill")
-	harness := createChatResourceDraft(f.fixture, admin, "", "harness")
+	project := Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}
+	skill := createChatResourceDraft(f.fixture, admin, project, "skill")
+	harness := createChatResourceDraft(f.fixture, admin, Scope{}, "harness")
 
 	const settings = rudyChatAdminPath + "/settings"
 	const turns = rudyChatAdminPath + "/turns"
@@ -58,21 +59,21 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 	chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "confirmed": true,
 		"routes": []rudyChatRoute{{ProviderModelRef: check.ProviderModelRef, VerificationWorkID: check.ID, DataPolicy: rudyChatWorkspace}},
 	})
-	f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/draft-support", testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PUT", "/admin/workspaces/ws-notes/provider-grants/draft-support", testAdmin, "", map[string]bool{"enabled": true})
 
 	limit := int64(rudyChatCallLimit)
 	question := rudyChatRequest{Question: "如何驗證這份草稿？", HardLimitTokens: &limit}
 	gatewayQuestion := question
 	gatewayQuestion.Context = rudyChatContext{Page: "rudy", GatewayDraftID: gateway.ID, DraftVersion: gateway.Version}
 	projectQuestion := question
-	projectQuestion.Scope = Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}
+	projectQuestion.Scope = project
 	projectQuestion.Context = rudyChatContext{Page: "agent-resources", ResourceID: skill.Resource.ResourceID, DraftVersion: skill.Draft.DraftVersion}
 	companyQuestion := question
 	companyQuestion.Context = rudyChatContext{Page: "agent-resources", ResourceID: harness.Resource.ResourceID, DraftVersion: harness.Draft.DraftVersion}
 
 	chatWant(f.fixture, reader, 403, "POST", turns, "read-only-draft", projectQuestion)
 	wrongScope := projectQuestion
-	wrongScope.Scope = Scope{WorkspaceID: "ws-records", ProjectID: "pr-records"}
+	wrongScope.Scope = Scope{WorkspaceID: "ws-records", ProjectID: project.ProjectID}
 	chatWant(f.fixture, admin, 404, "POST", turns, "other-project-draft", wrongScope)
 	wrongScope = gatewayQuestion
 	wrongScope.Scope = projectQuestion.Scope
@@ -81,7 +82,7 @@ func TestPostgresRudyChatDraftContexts(t *testing.T) {
 	mixed.Context.ResourceID = skill.Resource.ResourceID
 	chatWant(f.fixture, admin, 400, "POST", turns, "mixed-drafts", mixed)
 
-	assignment := "/admin/workbench/role-assignments/q10-draft-manager"
+	assignment := "/admin/role-assignments/q10-draft-manager"
 	f.want(201, "PUT", assignment, testAdmin, "", map[string]any{"subject": "rudy-reader", "role": workbenchWorkspaceManager,
 		"scope": Scope{WorkspaceID: "ws-notes"}, "reason": "Draft context fixture"})
 	answer := func(actor *http.Client, key string, q rudyChatRequest, expected rudyChatDraftEvidence) rudyChatTurn {
@@ -134,8 +135,8 @@ func TestPostgresRudyChatDraftBrowser(t *testing.T) {
 	f := newRudyFixture(t, http.FileServer(http.Dir(adminDir)))
 	admin := rudyChatFixtureAdmin(f)
 	gateway := saveChatGatewayDraft(f.fixture, admin, 0)
-	skill := createChatResourceDraft(f.fixture, admin, "notes", "skill")
-	harness := createChatResourceDraft(f.fixture, admin, "", "harness")
+	skill := createChatResourceDraft(f.fixture, admin, Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, "skill")
+	harness := createChatResourceDraft(f.fixture, admin, Scope{}, "harness")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, python, "-B", "testdata/rudy_chat_draft_browser.py", f.base, gateway.ID, skill.Resource.ResourceID, harness.Resource.ResourceID)

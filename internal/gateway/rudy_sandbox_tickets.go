@@ -155,9 +155,9 @@ type sandboxTicketWork struct {
 
 func (g *Gateway) rudySandboxTicketRoutes() {
 	g.mux.HandleFunc("POST /v1/nodes/{node_id}/rudy-sandbox/runs/{run_id}/ticket", routeHandler(g.handleSandboxTicketCreate))
-	g.mux.HandleFunc("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/reconcile",
+	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/reconcile",
 		routeHandler(g.handleSandboxTicketAdmin("reconcile")))
-	g.mux.HandleFunc("POST /v1/admin/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/cleanup",
+	g.mux.HandleFunc("POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/agent-resources/{resource_id}/sandbox/runs/{run_id}/tickets/{case_id}/cleanup",
 		routeHandler(g.handleSandboxTicketAdmin("cleanup")))
 }
 
@@ -262,7 +262,8 @@ func (op *operation) beginSandboxTicketAdmin(projectID, action string) (reply, *
 	if !op.namedReleaseActor() {
 		return reply{}, nil, errForbidden
 	}
-	resource, err := op.requestedAgentResource(projectID, false)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
+	resource, err := op.requestedRudyResource(scope, false)
 	if err != nil {
 		return reply{}, nil, err
 	}

@@ -57,12 +57,12 @@ type rudyGatewayState struct {
 }
 
 func (g *Gateway) rudyGatewayRoutes() {
-	g.route("GET /v1/admin/workbench/rudy/gateway", gateSession, "", getRudyGateway)
-	g.route("PUT /v1/admin/workbench/rudy/gateway", gateSession, "rudy.gateway.draft.save", putRudyGateway)
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/discover", routeHandler(g.discoverRudyGateway))
-	g.mux.HandleFunc("POST /v1/admin/workbench/rudy/gateway/verifications", routeHandler(g.verifyRudyGateway))
-	g.route("GET /v1/admin/workbench/rudy/gateway/verifications/{work_id}", gateSession, "", getRudyVerification)
-	g.route("POST /v1/admin/workbench/rudy/gateway/activate", gateSession, "rudy.gateway.activate", activateRudyGateway)
+	g.route("GET /v1/admin/rudy/gateway", gateSession, "", getRudyGateway)
+	g.route("PUT /v1/admin/rudy/gateway", gateSession, "rudy.gateway.draft.save", putRudyGateway)
+	g.mux.HandleFunc("POST /v1/admin/rudy/gateway/discover", routeHandler(g.discoverRudyGateway))
+	g.mux.HandleFunc("POST /v1/admin/rudy/gateway/verifications", routeHandler(g.verifyRudyGateway))
+	g.route("GET /v1/admin/rudy/gateway/verifications/{work_id}", gateSession, "", getRudyVerification)
+	g.route("POST /v1/admin/rudy/gateway/activate", gateSession, "rudy.gateway.activate", activateRudyGateway)
 }
 
 func (op *operation) authorizeRudyGateway() error {

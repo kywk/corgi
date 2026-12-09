@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -15,8 +16,8 @@ const (
 )
 
 type rudyConversation struct {
+	Scope
 	ID          string    `json:"conversation_id"`
-	WorkspaceID string    `json:"workspace_id"`
 	HasEvidence bool      `json:"has_evidence"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -29,50 +30,59 @@ type rudyConversationExchange struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-const rudyConversationFields = `id,workspace_id,evidence IS NOT NULL,created_at,updated_at`
+const rudyConversationFields = `id,workspace_id,COALESCE(project_id,''),evidence IS NOT NULL,created_at,updated_at`
 
 func (g *Gateway) rudyHistoryRoutes() {
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", gateSession, "", listRudyConversations)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations", gateSession, "", createRudyConversation)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", getRudyConversation)
-	g.route("DELETE /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", deleteRudyConversation)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/evidence", gateSession, "", getRudyConversationEvidence)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoff-preview", gateSession, "", previewRudyHandoff)
-	g.route("POST /v1/admin/workbench/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoffs", gateSession, "", confirmRudyHandoff)
-	g.route("GET /v1/admin/workbench/workspaces/{workspace_id}/rudy/handoffs/{handoff_id}", gateSession, "", getRudyHandoff)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/rudy/conversations", gateSession, "", listRudyConversations)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/rudy/conversations", gateSession, "", createRudyConversation)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", getRudyConversation)
+	g.route("DELETE /v1/admin/workspaces/{workspace_id}/rudy/conversations/{conversation_id}", gateSession, "", deleteRudyConversation)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/evidence", gateSession, "", getRudyConversationEvidence)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoff-preview", gateSession, "", previewRudyHandoff)
+	g.route("POST /v1/admin/workspaces/{workspace_id}/rudy/conversations/{conversation_id}/handoffs", gateSession, "", confirmRudyHandoff)
+	g.route("GET /v1/admin/workspaces/{workspace_id}/rudy/handoffs/{handoff_id}", gateSession, "", getRudyHandoff)
 }
 
-func (op *operation) authorizeRudyHistory(workspaceID string) error {
+func (op *operation) rudyHistoryScope(extraParams ...string) (Scope, url.Values, error) {
+	q, err := eventQueryValues(op.request.URL.RawQuery, append([]string{"project_id"}, extraParams...)...)
+	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: q.Get("project_id")}
+	if err == nil && q.Has("project_id") && !validID(scope.ProjectID) {
+		err = invalid("Invalid project_id")
+	}
+	return scope, q, err
+}
+
+func (op *operation) authorizeRudyHistory(scope Scope) error {
 	if !op.namedReleaseActor() {
 		return errForbidden
 	}
-	if !validID(workspaceID) {
+	if !validID(scope.WorkspaceID) {
 		return errNotFound
 	}
-	_, err := op.decide(rudyDiagnoseModel, Scope{WorkspaceID: workspaceID})
-	return err
+	return op.authorizeScope(rudyDiagnoseModel, scope.WorkspaceID, scope.ProjectID)
 }
 
-func (op *operation) rudyConversationOwner(workspaceID, conversationID string) ([]any, error) {
-	if err := op.authorizeRudyHistory(workspaceID); err != nil {
+func (op *operation) rudyConversationOwner(scope Scope, conversationID string) ([]any, error) {
+	if err := op.authorizeRudyHistory(scope); err != nil {
 		return nil, err
 	}
 	if !validID(conversationID) {
 		return nil, errNotFound
 	}
-	return []any{workspaceID, op.actor.Actor.ID, conversationID}, nil
+	return []any{scope.WorkspaceID, scope.ProjectID, op.actor.Actor.ID, conversationID}, nil
 }
 
-const rudyConversationOwnerFilter = `workspace_id=$1 AND owner_id=$2 AND id=$3`
+const rudyConversationScopeFilter = `workspace_id=$1 AND project_id IS NOT DISTINCT FROM NULLIF($2,'') AND owner_id=$3`
+const rudyConversationOwnerFilter = rudyConversationScopeFilter + ` AND id=$4`
 
 // requireRudyConversation checks ownership before a chat request reserves quota
 // or dispatches a model call.
-func (op *operation) requireRudyConversation(workspaceID, conversationID string) error {
-	return op.checkRudyConversation(workspaceID, conversationID, false)
+func (op *operation) requireRudyConversation(scope Scope, conversationID string) error {
+	return op.checkRudyConversation(scope, conversationID, false)
 }
 
-func (op *operation) checkRudyConversation(workspaceID, conversationID string, lock bool) error {
-	args, err := op.rudyConversationOwner(workspaceID, conversationID)
+func (op *operation) checkRudyConversation(scope Scope, conversationID string, lock bool) error {
+	args, err := op.rudyConversationOwner(scope, conversationID)
 	if err != nil {
 		return err
 	}
@@ -86,19 +96,18 @@ func (op *operation) checkRudyConversation(workspaceID, conversationID string, l
 
 func scanRudyConversation(row scanner) (rudyConversation, error) {
 	var c rudyConversation
-	err := row.Scan(&c.ID, &c.WorkspaceID, &c.HasEvidence, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.WorkspaceID, &c.ProjectID, &c.HasEvidence, &c.CreatedAt, &c.UpdatedAt)
 	asUTC(&c.CreatedAt)
 	asUTC(&c.UpdatedAt)
 	return c, missing(err)
 }
 
 func listRudyConversations(op *operation) (reply, error) {
-	workspace := op.request.PathValue("workspace_id")
-	if err := op.authorizeRudyHistory(workspace); err != nil {
+	scope, q, err := op.rudyHistoryScope("before")
+	if err != nil {
 		return reply{}, err
 	}
-	q, err := eventQueryValues(op.request.URL.RawQuery, "before")
-	if err != nil {
+	if err := op.authorizeRudyHistory(scope); err != nil {
 		return reply{}, err
 	}
 	before := q.Get("before")
@@ -106,10 +115,10 @@ func listRudyConversations(op *operation) (reply, error) {
 		return reply{}, invalid("Invalid conversation cursor")
 	}
 	rows, err := op.rows(`SELECT `+rudyConversationFields+` FROM gateway_rudy_conversations
-		WHERE workspace_id=$1 AND owner_id=$2 AND ($3='' OR ordinal<(
+		WHERE `+rudyConversationScopeFilter+` AND ($4='' OR ordinal<(
 			SELECT ordinal FROM gateway_rudy_conversations WHERE `+rudyConversationOwnerFilter+`
-		)) ORDER BY ordinal DESC LIMIT $4`,
-		workspace, op.actor.Actor.ID, before, rudyHistoryPageSize+1)
+		)) ORDER BY ordinal DESC LIMIT $5`,
+		scope.WorkspaceID, scope.ProjectID, op.actor.Actor.ID, before, rudyHistoryPageSize+1)
 	if err != nil {
 		return reply{}, err
 	}
@@ -129,8 +138,11 @@ func listRudyConversations(op *operation) (reply, error) {
 }
 
 func createRudyConversation(op *operation) (reply, error) {
-	workspace := op.request.PathValue("workspace_id")
-	if err := op.authorizeRudyHistory(workspace); err != nil {
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	if err := op.authorizeRudyHistory(scope); err != nil {
 		return reply{}, err
 	}
 	var body struct {
@@ -144,7 +156,7 @@ func createRudyConversation(op *operation) (reply, error) {
 		if !body.Evidence.valid() {
 			return reply{}, invalid("Invalid Rudy evidence reference")
 		}
-		summary, err := op.readRudyEvidence(workspace, *body.Evidence)
+		summary, err := op.readRudyEvidence(scope, *body.Evidence)
 		if err != nil {
 			return reply{}, err
 		}
@@ -158,14 +170,19 @@ func createRudyConversation(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	c, err := scanRudyConversation(op.row(`INSERT INTO gateway_rudy_conversations
-		(id,workspace_id,owner_id,evidence,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5) RETURNING `+rudyConversationFields,
-		id, workspace, op.actor.Actor.ID, nullableReleaseJSON(reference), op.now))
+		(id,workspace_id,project_id,owner_id,evidence,created_at,updated_at)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5,$6,$6) RETURNING `+rudyConversationFields,
+		id, scope.WorkspaceID, scope.ProjectID, op.actor.Actor.ID, nullableReleaseJSON(reference), op.now))
 	return respond(http.StatusCreated, c), err
 }
 
 func getRudyConversation(op *operation) (reply, error) {
-	workspace, id := op.request.PathValue("workspace_id"), op.request.PathValue("conversation_id")
-	args, err := op.rudyConversationOwner(workspace, id)
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	id := op.request.PathValue("conversation_id")
+	args, err := op.rudyConversationOwner(scope, id)
 	if err != nil {
 		return reply{}, err
 	}
@@ -185,29 +202,30 @@ func getRudyConversation(op *operation) (reply, error) {
 }
 
 func deleteRudyConversation(op *operation) (reply, error) {
-	workspace, id := op.request.PathValue("workspace_id"), op.request.PathValue("conversation_id")
-	if err := op.checkRudyConversation(workspace, id, true); err != nil {
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
 		return reply{}, err
 	}
-	// The chat service can remove any private replay payload in this same
-	// transaction. Its work receipts and formal audit remain independent.
-	if chat, ok := any(op).(interface{ deleteRudyChatContent(string, string) error }); ok {
-		if err := chat.deleteRudyChatContent(workspace, id); err != nil {
-			return reply{}, err
-		}
+	id := op.request.PathValue("conversation_id")
+	if err := op.checkRudyConversation(scope, id, true); err != nil {
+		return reply{}, err
 	}
-	_, err := op.exec(`DELETE FROM gateway_rudy_conversations WHERE `+rudyConversationOwnerFilter, workspace, op.actor.Actor.ID, id)
+	if err := op.deleteRudyChatContent(scope, id); err != nil {
+		return reply{}, err
+	}
+	_, err = op.exec(`DELETE FROM gateway_rudy_conversations WHERE `+rudyConversationOwnerFilter,
+		scope.WorkspaceID, scope.ProjectID, op.actor.Actor.ID, id)
 	return respond(http.StatusNoContent, nil), err
 }
 
 // appendRudyExchange is called in the chat settlement transaction with the
 // current actor. A conversation deleted during a call cannot be recreated by
 // its late result. Settlement can still commit the official receipt and audit.
-func (op *operation) appendRudyExchange(workspaceID, conversationID, workID, question, answer string) (bool, error) {
+func (op *operation) appendRudyExchange(scope Scope, conversationID, workID, question, answer string) (bool, error) {
 	if conversationID == "" {
 		return false, nil
 	}
-	if err := op.checkRudyConversation(workspaceID, conversationID, true); err != nil {
+	if err := op.checkRudyConversation(scope, conversationID, true); err != nil {
 		if errors.Is(err, errForbidden) || errors.Is(err, errNotFound) {
 			return false, nil
 		}
@@ -232,8 +250,8 @@ func (op *operation) appendRudyExchange(workspaceID, conversationID, workID, que
 	return err == nil, err
 }
 
-func (op *operation) readRudyExchange(workspaceID, conversationID, workID string) (question, answer string, err error) {
-	if err := op.requireRudyConversation(workspaceID, conversationID); err != nil {
+func (op *operation) readRudyExchange(scope Scope, conversationID, workID string) (question, answer string, err error) {
+	if err := op.requireRudyConversation(scope, conversationID); err != nil {
 		return "", "", err
 	}
 	exchange, err := op.scanRudyExchange(conversationID, op.row(`SELECT work_id,ciphertext,created_at FROM gateway_rudy_exchanges

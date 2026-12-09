@@ -103,7 +103,7 @@ func newSandboxTicketSiteFixture(t *testing.T, allowCleanup bool) (*sandboxFixtu
 	}))
 	t.Cleanup(site.server.Close)
 	t.Setenv("CORGI_SANDBOX_SITE_FIXTURE", sandboxFixtureCredential)
-	s := newSandboxFixture(t, "skill", RudySandboxTestSite{Scope: Scope{WorkspaceID: "alpha"}, ID: "ticket-test", Name: "工單測試站",
+	s := newSandboxFixture(t, "skill", RudySandboxTestSite{Scope: Scope{WorkspaceID: sandboxWorkspace, ProjectID: sandboxProject}, ID: "ticket-test", Name: "工單測試站",
 		Endpoint: site.server.URL + "/tickets", CredentialEnv: "CORGI_SANDBOX_SITE_FIXTURE", AllowCleanup: allowCleanup})
 	s.g.sandboxTicketHTTP.Transport = site.server.Client().Transport // Trust this fixture's certificate only.
 	return s, site
@@ -127,17 +127,13 @@ func (s *sandboxFixture) respondTicketModel(w http.ResponseWriter, input string,
 	io.WriteString(w, `{"model":"fixture-model","choices":[{"message":{"role":"assistant","content":"verified synthetic result"},"finish_reason":"stop"}],"usage":{"prompt_tokens":19,"completion_tokens":2}}`)
 }
 
-func sandboxTicketRequest(t *testing.T) rudySandboxRequest {
-	t.Helper()
-	file, err := os.Open("../../examples/rudy-sandbox/ticket-case.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	var req rudySandboxRequest
-	if err := json.NewDecoder(file).Decode(&req); err != nil {
-		t.Fatal(err)
-	}
+func sandboxTicketRequest() rudySandboxRequest {
+	req := sandboxRequest(sandboxA, 200000)
+	req.TestSiteID, req.PreflightKey = "ticket-test", "sample-test-ticket-1"
+	req.Cases = []rudysandbox.Case{{
+		ID: "ticket-case", Title: "合成資料工單", Input: json.RawMessage(`{"sample":"synthetic"}`), CreateTicket: true,
+		Assertions: []rudysandbox.Assertion{{Kind: "output_contains", Expected: "verified"}, {Kind: "external_result", Expected: rudysandbox.TicketToolID}},
+	}}
 	return req
 }
 
@@ -155,13 +151,11 @@ func TestPostgresRudySandboxTestSite(t *testing.T) {
 		strings.Contains(string(options.body), "CORGI_SANDBOX_SITE_FIXTURE") {
 		t.Fatalf("options did not expose only the scoped destination: %s", options.body)
 	}
-	req := sandboxTicketRequest(t)
+	req := sandboxTicketRequest()
 	req.TestSiteID = "unconfigured"
 	s.releaseWant(404, "POST", s.path+"/runs", sandboxWriter, req)
 	req.TestSiteID = "ticket-test"
-	req.WorkspaceID = "private"
-	s.releaseWant(404, "POST", s.path+"/runs", sandboxWriter, req)
-	req.WorkspaceID = "qa"
+	s.releaseWant(404, "POST", strings.Replace(s.path, "/workspaces/alpha/", "/workspaces/beta/", 1)+"/runs", sandboxWriter, req)
 	req.Cases[0].CreateTicket = false
 	s.releaseWant(400, "POST", s.path+"/runs", sandboxWriter, req)
 	req.Cases[0].CreateTicket = true
@@ -289,7 +283,7 @@ func TestPostgresRudySandboxTestSiteToolPolicy(t *testing.T) {
 	s.runner(sandboxA, s.a, nil)
 	s.register(sandboxA, s.a, rudysandbox.TicketCapability)
 	for _, scenario := range []string{"skip-ticket", "unexpected-arguments"} {
-		req := sandboxTicketRequest(t)
+		req := sandboxTicketRequest()
 		req.PreflightKey = scenario
 		req.Cases[0].Input = json.RawMessage(`{"scenario":"` + scenario + `"}`)
 		run := s.prepare(req)
@@ -300,7 +294,7 @@ func TestPostgresRudySandboxTestSiteToolPolicy(t *testing.T) {
 		}
 	}
 	site.notVisible.Store(false)
-	req := sandboxTicketRequest(t)
+	req := sandboxTicketRequest()
 	run := s.prepare(req)
 	path := s.startTicketRun(run.ID)
 	result := s.complete(run.ID)

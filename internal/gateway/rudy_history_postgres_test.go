@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,8 +19,8 @@ import (
 )
 
 const (
-	rudyNotesHistory   = "/admin/workbench/workspaces/ws-notes/rudy"
-	rudyRecordsHistory = "/admin/workbench/workspaces/ws-records/rudy"
+	rudyNotesHistory   = "/admin/workspaces/ws-notes/rudy"
+	rudyRecordsHistory = "/admin/workspaces/ws-records/rudy"
 	rudyHistoryPeer    = "rudy-history-peer"
 	rudyHistoryAdmin   = "rudy-history-platform"
 	rudyPrivatePrompt  = "私人提問 fixture private prompt"
@@ -41,7 +42,7 @@ func newRudyHistoryFixture(t *testing.T, ui http.Handler) rudyDiagnosisFixture {
 		{rudyHistoryPeer, workbenchWorkspaceAdmin, "ws-notes"},
 		{rudyHistoryAdmin, workbenchSuperadmin, ""},
 	} {
-		f.want(201, "PUT", "/admin/workbench/role-assignments/"+assignment.subject, testAdmin, "", map[string]any{
+		f.want(201, "PUT", "/admin/role-assignments/"+assignment.subject, testAdmin, "", map[string]any{
 			"subject": assignment.subject, "role": assignment.role, "scope": Scope{WorkspaceID: assignment.workspace},
 			"reason": "History fixture",
 		})
@@ -51,7 +52,11 @@ func newRudyHistoryFixture(t *testing.T, ui http.Handler) rudyDiagnosisFixture {
 
 func historyConversation(t *testing.T, f rudyDiagnosisFixture, client *http.Client, root string, ref *rudyEvidenceRef) rudyConversation {
 	t.Helper()
-	return unpack[rudyConversation](t, historyRequest(t, f.fixture, client, 201, "POST", root+"/conversations", map[string]any{"evidence": ref}))
+	path := root + "/conversations"
+	if ref != nil && ref.ProjectID != "" {
+		path += "?project_id=" + url.QueryEscape(ref.ProjectID)
+	}
+	return unpack[rudyConversation](t, historyRequest(t, f.fixture, client, 201, "POST", path, map[string]any{"evidence": ref}))
 }
 
 func historyOperation(t *testing.T, f rudyDiagnosisFixture, client *http.Client, action string, fn func(*operation) error) {
@@ -67,10 +72,10 @@ func historyOperation(t *testing.T, f rudyDiagnosisFixture, client *http.Client,
 	}
 }
 
-func historyAppend(t *testing.T, f rudyDiagnosisFixture, client *http.Client, id, answer string, wantSaved bool) {
+func historyAppend(t *testing.T, f rudyDiagnosisFixture, client *http.Client, c rudyConversation, answer string, wantSaved bool) {
 	t.Helper()
 	historyOperation(t, f, client, "", func(op *operation) error {
-		saved, err := op.appendRudyExchange("ws-notes", id, "rudy-answer-1", rudyPrivatePrompt, answer)
+		saved, err := op.appendRudyExchange(c.Scope, c.ID, "rudy-answer-1", rudyPrivatePrompt, answer)
 		if saved != wantSaved {
 			t.Errorf("append saved = %t, want %t", saved, wantSaved)
 		}
@@ -89,10 +94,16 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	auditor := f.login(t, "rudy-auditor")
 	read := func(client *http.Client, status int, method, path string, body any) wireResponse {
 		t.Helper()
+		if strings.HasPrefix(path, rudyNotesHistory+"/") && !strings.Contains(path, "?") {
+			path += "?project_id=pr-notes"
+		}
 		return historyRequest(t, f.fixture, client, status, method, path, body)
 	}
-	ref := &rudyEvidenceRef{Kind: "task", WorkID: "rudy-task", AttemptID: f.attempt}
+	ref := &rudyEvidenceRef{Kind: "task", ProjectID: "pr-notes", WorkID: "rudy-task", AttemptID: f.attempt}
 	c := historyConversation(t, f, owner, rudyNotesHistory, ref)
+	if c.Scope != (Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}) {
+		t.Fatalf("conversation did not retain the Project scope: %+v", c)
+	}
 	other := historyConversation(t, f, owner, rudyRecordsHistory, nil)
 	path := rudyNotesHistory + "/conversations/" + c.ID
 	otherPath := rudyRecordsHistory + "/conversations/" + other.ID
@@ -102,6 +113,8 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 		checkFault(t, read(peer, 404, access.method, access.path, nil), errNotFound.Code)
 	}
 	read(owner, 404, "GET", rudyRecordsHistory+"/conversations/"+c.ID, nil)
+	read(owner, 404, "GET", path+"?project_id=pr-other", nil)
+	historyRequest(t, f.fixture, owner, 404, "GET", path, nil)
 	read(owner, 404, "GET", rudyNotesHistory+"/conversations/"+other.ID, nil)
 	read(owner, 404, "POST", rudyRecordsHistory+"/conversations", map[string]any{"evidence": ref})
 	read(owner, 400, "POST", rudyNotesHistory+"/conversations", map[string]any{"owner_id": "someone-else"})
@@ -121,11 +134,11 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 			t.Fatalf("unexpected conversation list %v, want %v", ids, test.ids)
 		}
 	}
-	historyAppend(t, f, peer, c.ID, "untrusted peer", false)
-	historyAppend(t, f, owner, c.ID, rudyPrivateAnswer, true)
-	historyAppend(t, f, owner, c.ID, "a replay must preserve the first answer", true)
+	historyAppend(t, f, peer, c, "untrusted peer", false)
+	historyAppend(t, f, owner, c, rudyPrivateAnswer, true)
+	historyAppend(t, f, owner, c, "a replay must preserve the first answer", true)
 	historyOperation(t, f, owner, "", func(op *operation) error {
-		question, answer, err := op.readRudyExchange("ws-notes", c.ID, "rudy-answer-1")
+		question, answer, err := op.readRudyExchange(c.Scope, c.ID, "rudy-answer-1")
 		if question != rudyPrivatePrompt || answer != rudyPrivateAnswer {
 			t.Error("the chat replay bridge did not read the original exchange")
 		}
@@ -175,6 +188,7 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	read(limited, 404, "GET", handoffPath, nil)
 	read(auditor, 404, "GET", handoffPath, nil)
 	read(owner, 404, "GET", rudyRecordsHistory+"/handoffs/"+handoff.ID, nil)
+	read(owner, 404, "GET", handoffPath+"?project_id=pr-other", nil)
 	read(enterpriseBrowserClient(t), 401, "GET", handoffPath, nil)
 	if shared := unpack[rudyHandoff](t, clean(read(peer, 200, "GET", handoffPath, nil))); !slices.Contains(shared.Summary.Results, rudyEvidenceFact{"reason_code", "provider_timeout"}) {
 		t.Fatalf("recipient received the old preview: %+v", shared)
@@ -190,9 +204,9 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 	read(owner, 404, "GET", path, nil)
 	read(owner, 404, "POST", path+"/handoff-preview", nil)
 	read(owner, 200, "GET", otherPath, nil)
-	historyAppend(t, f, owner, c.ID, "late answer", false)
+	historyAppend(t, f, owner, c, "late answer", false)
 	historyOperation(t, f, owner, "", func(op *operation) error {
-		_, _, err := op.readRudyExchange("ws-notes", c.ID, "rudy-answer-1")
+		_, _, err := op.readRudyExchange(c.Scope, c.ID, "rudy-answer-1")
 		if err != errNotFound {
 			t.Errorf("deleted exchange is replayable: %v", err)
 		}
@@ -203,11 +217,11 @@ func TestPostgresRudyHistoryHandoff(t *testing.T) {
 		t.Fatal("deleting a conversation retained a private exchange", err)
 	}
 	clean(read(peer, 200, "GET", handoffPath, nil))
-	audit := unpack[auditEventPage](t, clean(read(auditor, 200, "GET", "/admin/audit/events?workbench_workspace_id=ws-notes&action=rudy.handoff.share", nil)))
+	audit := unpack[auditEventPage](t, clean(read(auditor, 200, "GET", "/admin/audit/events?workspace_id=ws-notes&project_id=pr-notes&action=rudy.handoff.share", nil)))
 	if len(audit.Events) != 1 || audit.Events[0].RequestID != handoff.ID || audit.Events[0].Actor == nil || audit.Events[0].Actor.Kind != "human" {
 		t.Fatalf("handoff audit was removed or duplicated: %+v", audit.Events)
 	}
-	f.want(204, "POST", "/admin/workbench/role-assignments/"+rudyHistoryPeer+"/revoke", testAdmin, "", map[string]string{"reason": "History fixture"})
+	f.want(204, "POST", "/admin/role-assignments/"+rudyHistoryPeer+"/revoke", testAdmin, "", map[string]string{"reason": "History fixture"})
 	// An admin session with no remaining authorization may be rejected by the session gate.
 	historyRequest(t, f.fixture, peer, 403, "GET", handoffPath, nil)
 }
@@ -254,7 +268,7 @@ func TestPostgresRudyHistoryGatewayAudit(t *testing.T) {
 		t.Fatal("fixture did not produce a named confirmation")
 	}
 	c := historyConversation(t, f, owner, rudyNotesHistory, &rudyEvidenceRef{Kind: "gateway", WorkID: work.ID})
-	historyAppend(t, f, owner, c.ID, rudyPrivateAnswer, true)
+	historyAppend(t, f, owner, c, rudyPrivateAnswer, true)
 	path := rudyNotesHistory + "/conversations/" + c.ID
 	preview := unpack[historyPreview](t, read(owner, 200, "POST", path+"/handoff-preview", nil))
 	handoff := unpack[rudyHandoff](t, read(owner, 201, "POST", path+"/handoffs", map[string]string{"preview_token": preview.Token}))
@@ -272,9 +286,8 @@ func TestPostgresRudyHistoryGatewayAudit(t *testing.T) {
 
 func TestPostgresRudyHistorySandbox(t *testing.T) {
 	s := newSandboxFixture(t, "skill")
-	seedScope(t, s.g.db, "sandbox-workspace", "sandbox-project")
 	s.register(sandboxA, s.a)
-	run := s.prepare(sandboxRequest(t, sandboxA, 200000))
+	run := s.prepare(sandboxRequest(sandboxA, 200000))
 	s.releaseWant(202, "POST", s.path+"/runs/"+run.ID+"/start", sandboxWriter, nil)
 	claim := rudysandbox.Claim{ClaimID: "history-sandbox-claim"}
 	node := sandboxNodePath(sandboxA)
@@ -287,22 +300,23 @@ func TestPostgresRudyHistorySandbox(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	root := "/admin/workbench/workspaces/sandbox-workspace/rudy"
-	c := unpack[rudyConversation](t, s.releaseWant(201, "POST", root+"/conversations", sandboxWriter, map[string]any{"evidence": rudyEvidenceRef{
-		Kind: "sandbox", ProjectID: "sandbox-project", WorkID: run.ID,
+	root := "/admin/workspaces/" + sandboxWorkspace + "/rudy"
+	const projectQuery = "?project_id=" + sandboxProject
+	c := unpack[rudyConversation](t, s.releaseWant(201, "POST", root+"/conversations"+projectQuery, sandboxWriter, map[string]any{"evidence": rudyEvidenceRef{
+		Kind: "sandbox", WorkID: run.ID,
 	}}))
 	path := root + "/conversations/" + c.ID
-	preview := unpack[historyPreview](t, s.releaseWant(200, "POST", path+"/handoff-preview", sandboxWriter, nil))
+	preview := unpack[historyPreview](t, s.releaseWant(200, "POST", path+"/handoff-preview"+projectQuery, sandboxWriter, nil))
 	if !slices.Contains(preview.Summary.Results, rudyEvidenceFact{"status", "expired"}) ||
 		!slices.Contains(preview.Summary.Results, rudyEvidenceFact{"worker_cleanup", "unconfirmed"}) ||
-		preview.Summary.SandboxSource == nil || preview.Summary.SandboxSource.ResourceID != s.resource {
+		preview.Summary.SandboxSource == nil || preview.Summary.SandboxSource.ResourceID != s.resource || preview.Summary.SandboxSource.Scope != run.Scope {
 		t.Fatalf("handoff lost timeout or cleanup evidence: %+v", preview.Summary)
 	}
-	handoff := unpack[rudyHandoff](t, s.releaseWant(201, "POST", path+"/handoffs", sandboxWriter, map[string]string{"preview_token": preview.Token}))
-	sharePath := root + "/handoffs/" + handoff.ID
+	handoff := unpack[rudyHandoff](t, s.releaseWant(201, "POST", path+"/handoffs"+projectQuery, sandboxWriter, map[string]string{"preview_token": preview.Token}))
+	sharePath := root + "/handoffs/" + handoff.ID + projectQuery
 	s.releaseWant(404, "GET", sharePath, "sandbox-other", nil)
 	s.releaseWant(200, "GET", sharePath, "sandbox-peer", nil)
-	s.releaseWant(204, "DELETE", path, sandboxWriter, nil)
+	s.releaseWant(204, "DELETE", path+projectQuery, sandboxWriter, nil)
 	s.want(200, "POST", node+"/runs/"+run.ID+"/finish", s.a, "", rudysandbox.Finish{Claim: claim, DraftSHA256: assignment.Draft.SHA256})
 	shared := unpack[rudyHandoff](t, s.releaseWant(200, "GET", sharePath, "sandbox-peer", nil))
 	if !slices.Contains(shared.Summary.Results, rudyEvidenceFact{"worker_cleanup", "released"}) ||
@@ -331,7 +345,7 @@ func TestPostgresRudyChatHistoryBrowser(t *testing.T) {
 	chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "confirmed": true,
 		"routes": []rudyChatRoute{{ProviderModelRef: check.ProviderModelRef, VerificationWorkID: check.ID, DataPolicy: rudyChatWorkspace}},
 	})
-	f.want(200, "PUT", "/admin/workbench/workspaces/ws-notes/provider-grants/"+provider, testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PUT", "/admin/workspaces/ws-notes/provider-grants/"+provider, testAdmin, "", map[string]bool{"enabled": true})
 	peer, low := f.login(t, rudyHistoryPeer), f.login(t, "rudy-ai")
 	endpoint, err := url.Parse(f.base + "/v1/admin/session")
 	if err != nil {

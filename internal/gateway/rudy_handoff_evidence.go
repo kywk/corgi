@@ -34,7 +34,7 @@ func (ref rudyEvidenceRef) valid() bool {
 	case "task":
 		return ref.AttemptID == "" || validID(ref.AttemptID)
 	case "sandbox":
-		return ref.ProjectID != "" && ref.AttemptID == ""
+		return ref.AttemptID == ""
 	case "gateway":
 		return ref.ProjectID == "" && ref.AttemptID == ""
 	}
@@ -47,8 +47,8 @@ type rudyEvidenceFact struct {
 }
 
 type rudySandboxSource struct {
-	LegacyProjectID string `json:"legacy_project_id"`
-	ResourceID      string `json:"resource_id"`
+	Scope
+	ResourceID string `json:"resource_id"`
 }
 
 type rudyEvidenceSummary struct {
@@ -60,14 +60,20 @@ type rudyEvidenceSummary struct {
 }
 
 func getRudyConversationEvidence(op *operation) (reply, error) {
-	workspace := op.request.PathValue("workspace_id")
-	summary, err := op.rudyConversationSummary(workspace, op.request.PathValue("conversation_id"))
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	summary, err := op.rudyConversationSummary(scope, op.request.PathValue("conversation_id"))
 	return respond(http.StatusOK, summary), err
 }
 
-func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (rudyEvidenceSummary, error) {
+func (op *operation) readRudyEvidence(scope Scope, ref rudyEvidenceRef) (rudyEvidenceSummary, error) {
 	result := rudyEvidenceSummary{Evidence: ref, Checked: []rudyEvidenceFact{}, Results: []rudyEvidenceFact{}, Pending: []string{}}
-	scope := Scope{WorkspaceID: workspace, ProjectID: ref.ProjectID}
+	if ref.ProjectID != "" && ref.ProjectID != scope.ProjectID {
+		return result, errNotFound
+	}
+	result.Evidence.ProjectID = scope.ProjectID
 	switch ref.Kind {
 	case "model":
 		diagnosis, err := op.readRudyModelDiagnosis(scope, ref.model(), "", "")
@@ -83,8 +89,8 @@ func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (ru
 		result.Results = append(result.Results, rudyEvidenceFact{"status", diagnosis.Status})
 		result.Pending = append(result.Pending, diagnosis.Blockers...)
 	case "task":
-		if _, err := op.decide(workbenchSettingsRead, scope); err != nil {
-			return result, err
+		if scope.ProjectID == "" {
+			return result, errNotFound
 		}
 		task, _, err := op.rudyTaskDiagnosis(&scope, ref.WorkID, ref.AttemptID)
 		if err != nil {
@@ -103,11 +109,14 @@ func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (ru
 			result.Pending = append(result.Pending, "trace_task_reason")
 		}
 	case "sandbox":
+		if scope.ProjectID == "" {
+			return result, errNotFound
+		}
 		run, err := op.readRudySandboxEvidence(scope, ref.WorkID)
 		if err != nil {
 			return result, err
 		}
-		result.SandboxSource = &rudySandboxSource{LegacyProjectID: run.ProjectID, ResourceID: run.Draft.ID}
+		result.SandboxSource = &rudySandboxSource{Scope: run.Scope, ResourceID: run.Draft.ID}
 		result.Checked = append(result.Checked, rudyEvidenceFact{"draft_version", strconv.FormatInt(run.Draft.Version, 10)},
 			rudyEvidenceFact{"target_worker", run.WorkerID}, rudyEvidenceFact{"tool_mode", run.ToolMode})
 		result.addStatus(run.Status, run.Reason)
@@ -120,6 +129,9 @@ func (op *operation) readRudyEvidence(workspace string, ref rudyEvidenceRef) (ru
 			result.Pending = append(result.Pending, "check_worker_cleanup")
 		}
 	case "gateway":
+		if scope.ProjectID != "" {
+			return result, errNotFound
+		}
 		if err := op.authorizeRudyGateway(); err != nil {
 			return result, err
 		}

@@ -18,7 +18,7 @@ import (
 const rudyPair = "provider_id=atlas&model_id=summary-v1"
 
 func rudyPath(workspace, query string) string {
-	return "/admin/workbench/workspaces/" + workspace + "/rudy/model-diagnosis?" + query
+	return "/admin/workspaces/" + workspace + "/rudy/model-diagnosis?" + query
 }
 
 type rudyDiagnosisFixture struct {
@@ -48,16 +48,18 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	f.base = origin
 	for _, name := range []string{"notes", "records", "private"} {
 		policy := basicPolicy()
-		f.project(name, policy, policy, "qa")
-		seedScope(t, app.db, "ws-"+name, "pr-"+name)
+		policy.ModelIDs = []string{"summary-v1"}
+		f.project("ws-"+name, policy, policy, "pr-"+name)
 	}
+	seedScope(t, app.db, "ws-notes", "pr-other")
+	seedScope(t, app.db, "ws-records", "pr-notes")
 	for _, assignment := range []struct{ id, subject, role, workspace string }{
 		{"rudy-notes", "rudy-reader", workbenchBusinessManager, "ws-notes"},
 		{"rudy-records", "rudy-reader", workbenchBusinessManager, "ws-records"},
 		{"rudy-ai", "rudy-ai", workbenchAIManager, "ws-notes"},
 		{"rudy-audit", "rudy-auditor", workbenchAudit, "ws-notes"},
 	} {
-		f.want(201, "PUT", "/admin/workbench/role-assignments/"+assignment.id, testAdmin, "", map[string]any{
+		f.want(201, "PUT", "/admin/role-assignments/"+assignment.id, testAdmin, "", map[string]any{
 			"subject": assignment.subject, "role": assignment.role, "scope": Scope{WorkspaceID: assignment.workspace}, "reason": "Rudy fixture",
 		})
 	}
@@ -71,37 +73,39 @@ func newRudyFixture(t *testing.T, adminUI http.Handler) rudyDiagnosisFixture {
 	if synced := unpack[workbenchProvider](t, f.want(200, "POST", providerAdminPath+"/atlas/sync", testAdmin, "", nil)); !synced.Available {
 		t.Fatalf("fixture Provider unavailable: %+v", synced)
 	}
-	f.want(200, "PUT", "/admin/workbench/workspaces/ws-records/provider-grants/atlas", testAdmin, "", map[string]bool{"enabled": true})
-	for _, project := range []string{"notes", "records"} {
-		f.want(200, "PUT", "/admin/projects/"+project+"/models/assist", testAdmin, "", map[string]any{
-			"name": "Assist", "enabled": true, "provider_model": ProviderModelRef{ProviderID: "atlas", ModelID: "summary-v1"},
-		})
-	}
-	f.want(200, "PUT", "/admin/projects/notes/models/preview", testAdmin, "", map[string]any{
-		"name": "Preview", "enabled": false, "provider_model": ProviderModelRef{ProviderID: "atlas", ModelID: "summary-preview"},
-	})
+	f.want(200, "PUT", "/admin/workspaces/ws-records/provider-grants/atlas", testAdmin, "", map[string]bool{"enabled": true})
+	f.want(200, "PUT", providerAdminPath+"/atlas/models/summary-preview", testAdmin, "", map[string]bool{"enabled": false})
 	return rudyDiagnosisFixture{fixture: f, app: app, idp: idp, upstream: upstream, attempt: seedRudyTask(t, f, app)}
 }
 
 func seedRudyTask(t *testing.T, f fixture, app *Gateway) string {
 	t.Helper()
-	f.node("statistics-node", "managed", "notes")
+	f.node("statistics-node", "managed", "ws-notes")
 	at := time.Now().UTC().Add(-time.Hour)
-	seedAdminTask(t, app.db, Task{ID: "rudy-task", ProjectID: "notes", Status: "failed", ReasonCode: "policy_revoked",
-		CreatedAt: at, ResultRef: "private-result"}, "assist", 1)
-	seedAdminTask(t, app.db, Task{ID: "older-task", ProjectID: "notes", Status: "failed", CreatedAt: at}, "assist", 1)
+	key := seedConsumerKey(t, app.db, Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}, "")
+	for _, task := range []struct {
+		id, modelID, reason string
+		requests            int
+	}{{"rudy-task", "summary-v1", "policy_revoked", 1}, {"unmodeled-task", "", "", 0}} {
+		ea3Exec(t, app.db, `INSERT INTO gateway_tasks
+			(id,workspace_id,project_id,user_id,key_id,key_lineage_id,capability,tools,model_id,model_requests,
+			 input,background,policy_version,status,reason_code,result_ref,idempotency_key,request_hash,created_at,updated_at)
+			VALUES ($1,'ws-notes','pr-notes','fixture-user',$2,$3,'work','{}',$4,$5,'private-input','private-context',1,
+			 'failed',$6,'private-result',$1,'fixture-hash',$7,$7)`,
+			task.id, key.Key.ID, key.Key.LineageID, task.modelID, task.requests, task.reason, at)
+	}
 	attempt := seedStatisticsAttempt(t, app.db, "rudy-task", 1, at.Add(time.Second), routeGateway)
 	ea3Exec(t, app.db, `UPDATE gateway_tasks SET agent_id='backup',
-		agent_snapshot='{"agent_id":"backup","model_id":"assist","policy_version":1}' WHERE id='rudy-task';
+		agent_snapshot='{"agent_id":"backup","provider_id":"atlas","model_id":"summary-v1","policy_version":1}' WHERE id='rudy-task';
 		INSERT INTO gateway_dispatches
 		(task_id,workspace_id,project_id,target_type,target_id,publication_revision,strategy,candidate_ids,candidate_index,
 		 provider_id,provider_model_id,model_version,initial_snapshot)
 		VALUES ('rudy-task','ws-notes','pr-notes','group','summarizers',3,'ordered',ARRAY['primary','backup'],1,
-		 'atlas','summary-v1',1,'{"agent_snapshot":{"agent_id":"primary","model_id":"preview","policy_version":1}}')`)
+		 'atlas','summary-v1',1,'{"agent_snapshot":{"agent_id":"primary","provider_id":"atlas","model_id":"summary-preview","policy_version":1}}')`)
 	ea3Exec(t, app.db, `INSERT INTO gateway_dispatch_attempts
 		(attempt_id,task_id,candidate_index,provider_id,provider_model_id,model_version,agent_snapshot,outcome,reason_code)
 		VALUES ($1,'rudy-task',0,'atlas','summary-preview',2,
-		 '{"agent_id":"primary","model_id":"preview","policy_version":1,"harness":"private-snapshot"}',
+		 '{"agent_id":"primary","provider_id":"atlas","model_id":"summary-preview","policy_version":1,"harness":"private-snapshot"}',
 		 'not_sent','provider_connect_failed')`, attempt)
 	return attempt
 }
@@ -137,7 +141,7 @@ func TestPostgresRudyModelDiagnosis(t *testing.T) {
 	notes := rudyPath("ws-notes", "project_id=pr-notes&"+rudyPair)
 	if got := read(reader, notes); got.Status != "blocked" || !slices.Equal(got.Blockers, []string{"workspace_grant_missing"}) ||
 		len(got.Actions) != 0 || got.Model == nil || !got.Model.ProviderAvailable || got.Model.ProviderVersion != 1 ||
-		got.Model.LastSyncSuccessAt == nil || got.Project == nil || got.Project.PolicyVersion != 1 || got.Project.ModelAlias != "assist" {
+		got.Model.LastSyncSuccessAt == nil || got.Project == nil || got.Project.PolicyVersion != 1 || !got.Project.ModelAllowed {
 		t.Fatalf("readonly diagnosis: %+v", got)
 	}
 	if got := read(ai, notes); !slices.Equal(got.Actions, []string{"workspace_provider_grants"}) {
@@ -153,18 +157,19 @@ func TestPostgresRudyModelDiagnosis(t *testing.T) {
 	}
 	if got := read(reader, rudyPath("ws-notes", task+"&attempt_id="+url.QueryEscape(f.attempt))); got.Task == nil || got.Task.AttemptID != f.attempt ||
 		got.Task.ReasonCode != "provider_connect_failed" || got.Task.ModelVersion != 2 || got.Model == nil || got.Model.ModelID != "summary-preview" ||
-		!slices.Contains(got.Blockers, "project_model_alias_disabled") || !slices.Contains(got.Blockers, "project_model_policy_denied") {
+		!slices.Contains(got.Blockers, "model_disabled") || !slices.Contains(got.Blockers, "project_model_policy_denied") {
 		t.Fatalf("attempt diagnosis after fallback: %+v", got)
 	}
-	if got := read(reader, rudyPath("ws-notes", "task_id=older-task")); got.Status != "unverified" || got.Model != nil || got.Task == nil {
-		t.Fatalf("legacy task diagnosis: %+v", got)
+	if got := read(reader, rudyPath("ws-notes", "task_id=unmodeled-task")); got.Status != "unverified" || got.Model != nil || got.Task == nil {
+		t.Fatalf("unmodeled task diagnosis: %+v", got)
 	}
 	checkFault(t, request(enterpriseBrowserClient(t), 401, "GET", notes, nil), "unauthenticated")
 	checkFault(t, request(auditor, 403, "GET", notes, nil), "forbidden")
 	checkFault(t, request(ai, 403, "GET", rudyPath("ws-notes", task), nil), "forbidden")
 	for _, foreign := range []string{
 		rudyPath("ws-private", rudyPair), rudyPath("ws-notes", "project_id=pr-records&"+rudyPair),
-		rudyPath("ws-records", task), rudyPath("ws-notes", "task_id=older-task&attempt_id="+url.QueryEscape(f.attempt)),
+		rudyPath("ws-records", task), rudyPath("ws-notes", "task_id=unmodeled-task&attempt_id="+url.QueryEscape(f.attempt)),
+		rudyPath("ws-notes", "project_id=pr-other&"+task),
 		rudyPath("ws-notes", "provider_id=atlas&model_id=unknown"),
 	} {
 		checkFault(t, request(reader, 404, "GET", foreign, nil), "not_found")
@@ -173,7 +178,7 @@ func TestPostgresRudyModelDiagnosis(t *testing.T) {
 		rudyPair + "&project_id=", rudyPair + "&task_id=rudy-task", "attempt_id=attempt"} {
 		checkFault(t, request(reader, 400, "GET", rudyPath("ws-notes", invalidQuery), nil), "invalid_request")
 	}
-	grantPath := "/admin/workbench/workspaces/ws-notes/provider-grants/atlas"
+	grantPath := "/admin/workspaces/ws-notes/provider-grants/atlas"
 	checkFault(t, request(reader, 403, "PUT", grantPath, map[string]bool{"enabled": true}), "forbidden")
 	checkFault(t, request(reader, 403, "PUT", providerAdminPath+"/atlas/models/summary-v1", map[string]bool{"enabled": false}), "forbidden")
 	checkFault(t, request(reader, 404, "POST", notes, nil), "not_found")
@@ -192,7 +197,7 @@ func TestPostgresRudyModelDiagnosis(t *testing.T) {
 	if calls := f.upstream.modelCalls.Load(); calls != 0 {
 		t.Fatalf("diagnosis made %d model calls", calls)
 	}
-	f.want(204, "POST", "/admin/workbench/role-assignments/rudy-notes/revoke", testAdmin, "", map[string]string{"reason": "Rudy fixture"})
+	f.want(204, "POST", "/admin/role-assignments/rudy-notes/revoke", testAdmin, "", map[string]string{"reason": "Rudy fixture"})
 	checkFault(t, request(reader, 404, "GET", notes, nil), "not_found")
 	checkFault(t, request(reader, 404, "GET", rudyPath("ws-notes", task), nil), "not_found")
 	request(reader, 200, "GET", rudyPath("ws-records", rudyPair), nil)

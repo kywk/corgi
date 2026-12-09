@@ -184,11 +184,11 @@ func TestPostgresRudyChatManagerTransport(t *testing.T) {
 			}
 			routes := []rudyChatRoute{{ProviderModelRef: check.ProviderModelRef, VerificationWorkID: check.ID, DataPolicy: rudyChatWorkspace}}
 			chatWant(f.fixture, admin, 200, "PUT", settings, "", map[string]any{"expected_version": 0, "confirmed": true, "routes": routes})
-			grant := "/admin/workbench/workspaces/ws-notes/provider-grants/" + rudyManagerID
+			grant := "/admin/workspaces/ws-notes/provider-grants/" + rudyManagerID
 			f.want(200, "PUT", grant, testAdmin, "", map[string]bool{"enabled": true})
 			limit := int64(rudyChatCallLimit)
 			question := rudyChatRequest{Question: "如何確認模型連線？", HardLimitTokens: &limit,
-				Scope: Scope{WorkspaceID: "pr-notes"}}
+				Scope: Scope{WorkspaceID: "ws-notes", ProjectID: "pr-notes"}}
 			turn := unpack[rudyChatTurn](t, post(turns, "manager-turn", question))
 			again := unpack[rudyChatTurn](t, chatWant(f.fixture, admin, 200, "POST", turns, "manager-turn", question))
 			if turn.Status != "answered" || turn.Answer != chatFixtureAnswer || len(turn.Attempts) != 1 ||
@@ -228,37 +228,24 @@ func TestPostgresRudySandboxManagerTransport(t *testing.T) {
 	for _, mode := range []string{providerInbound, providerOutbound} {
 		t.Run(mode, func(t *testing.T) {
 			s := newSandboxFixture(t, "skill")
-			manager := registerRudyManager(s.fixture, mode, "fixture-model", http.HandlerFunc(s.respondModel))
-			policy := basicPolicy()
-			policy.MaxConcurrency, policy.ModelRequestBudget, policy.ModelIDs = 4, 40, []string{"manager-assist"}
-			s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
-				"expected_version": 1, "policy": policy, "limits": policy,
-			})
-			seedScope(t, s.g.db, "ws-sandbox", "sandbox")
-			const alias = "/admin/projects/alpha/models/manager-assist"
-			s.want(200, "PUT", alias, testAdmin, "", map[string]any{"name": "Fixture Manager alias", "enabled": true,
-				"provider_model": ProviderModelRef{ProviderID: rudyManagerID, ModelID: "fixture-model"}})
-			s.want(200, "POST", alias+"/prices", testAdmin, "", map[string]any{
-				"model_version": 1, "model_route": routeGateway, "version": 1, "effective_at": time.Now().Add(-time.Hour).UTC(),
-				"currency": "TWD", "input_micros_per_token": "20", "output_micros_per_token": "30",
-				"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
-			})
+			manager := registerRudyManager(s.fixture, mode, sandboxModelID, http.HandlerFunc(s.respondModel))
+			s.setModelPrice(rudyManagerID, sandboxModelID, 1, "20")
 			s.register(sandboxA, s.a)
-			req := sandboxRequest(t, sandboxA, 200000)
-			req.ModelID = "manager-assist"
+			req := sandboxRequest(sandboxA, 200000)
+			req.ProviderID = rudyManagerID
 			if run := s.prepare(req); run.Status != "not_verified" || run.Reason != "model_unavailable" {
-				t.Fatal("Sandbox selected a Manager alias without its Workspace grant")
+				t.Fatal("Sandbox selected a Manager model without its Workspace grant")
 			}
-			grant := "/admin/workbench/workspaces/ws-sandbox/provider-grants/" + rudyManagerID
+			grant := "/admin/workspaces/" + sandboxWorkspace + "/provider-grants/" + rudyManagerID
 			s.want(200, "PUT", grant, testAdmin, "", map[string]bool{"enabled": true})
 			options := unpack[struct{ Workspaces []sandboxWorkspaceOption }](t, s.releaseWant(200, "GET", s.path+"/options", sandboxWriter, nil))
-			if len(options.Workspaces) != 1 || !slices.ContainsFunc(options.Workspaces[0].Models, func(model sandboxOption) bool {
-				return model.ID == req.ModelID && model.Currency == "TWD"
+			if len(options.Workspaces) != 1 || !slices.ContainsFunc(options.Workspaces[0].Models, func(model sandboxModelOption) bool {
+				return model.ProviderModelRef == req.ProviderModelRef && model.Currency == "TWD"
 			}) {
-				t.Fatal("granted and priced Manager alias is missing from Sandbox options")
+				t.Fatal("granted and priced Manager model is missing from Sandbox options")
 			}
 			quote := s.prepare(req)
-			if quote.Status != "prepared" || quote.Model.Provider != rudyManagerID || quote.Budget.Ceiling != 168640 {
+			if quote.Status != "prepared" || quote.Model.ProviderID != rudyManagerID || quote.Budget.Ceiling != 168640 {
 				t.Fatalf("incorrect Sandbox quote: %s/%s", quote.Status, quote.Reason)
 			}
 			s.releaseWant(202, "POST", s.path+"/runs/"+quote.ID+"/start", sandboxWriter, nil)

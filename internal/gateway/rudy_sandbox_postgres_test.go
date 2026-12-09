@@ -16,23 +16,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/whippet/corgi/internal/agentchat"
 	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/rudysandbox"
 	"github.com/whippet/corgi/runtime"
 )
 
 const (
-	sandboxWriter = "sandbox-author"
-	sandboxA      = "sandbox-a"
-	sandboxB      = "sandbox-b"
-	sandboxModel  = "/admin/projects/alpha/models/assist"
-	sandboxBudget = "/admin/projects/alpha/cost-budgets/TWD"
+	sandboxWriter      = "sandbox-author"
+	sandboxA           = "sandbox-a"
+	sandboxB           = "sandbox-b"
+	sandboxWorkspace   = "alpha"
+	sandboxProject     = "qa"
+	sandboxProjectPath = "/admin/workspaces/" + sandboxWorkspace + "/projects/" + sandboxProject
+	sandboxProviderID  = "sandbox-provider"
+	sandboxModelID     = "fixture-model"
 )
 
 type sandboxFixture struct {
 	fixture
 	g                    *Gateway
 	a, b, path, resource string
+	providerEndpoint     string
 	settings             AgentResourceSettings
 	providerCalls        atomic.Int64
 	providerStarted      chan struct{}
@@ -46,13 +51,13 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
 		sandboxWriter:   {{Role: workbenchSuperadmin}},
 		"sandbox-peer":  {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
-		"sandbox-view":  {{Role: workbenchWorkspaceManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"sandbox-view":  {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}},
 		"sandbox-other": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
 	})
 	admin.RudySandboxTestSites = sites
 	for _, id := range []string{sandboxA, sandboxB} {
 		admin.AgentResourcePolicyHostApprovals = append(admin.AgentResourcePolicyHostApprovals, AgentResourcePolicyHostApproval{
-			NodeID: id, ProjectID: "alpha", WorkspaceID: "qa", ModelRoute: routeGateway,
+			NodeID: id, ProjectID: sandboxProject, WorkspaceID: sandboxWorkspace, ModelRoute: routeGateway,
 			RuntimeCapabilities: []string{agentresources.LayeredLoad, agentresources.GatewayToolsOnly, "egress_isolation"},
 		})
 	}
@@ -66,36 +71,57 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	s := &sandboxFixture{fixture: f, g: g, providerStarted: make(chan struct{}, 1), releaseProvider: make(chan struct{})}
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
-	f.project("alpha", policy, policy, "qa")
-	f.project("beta", policy, policy, "qa")
+	policy.ModelIDs = []string{sandboxModelID}
+	f.project(sandboxWorkspace, policy, policy, sandboxProject)
+	f.project("beta", policy, policy, sandboxProject)
 	provider := httptest.NewServer(http.HandlerFunc(s.respondModel))
 	t.Cleanup(provider.Close)
 	t.Cleanup(func() { close(s.releaseProvider) })
-	f.want(200, "PUT", sandboxModel, testAdmin, "", map[string]any{
-		"name": "Sandbox Model", "endpoint": provider.URL, "model": "fixture-model", "enabled": true, "credential": "synthetic-provider-secret",
-	})
-	f.want(200, "POST", sandboxModel+"/prices", testAdmin, "", map[string]any{
-		"model_version": 1, "model_route": routeGateway, "version": 1, "effective_at": time.Now().Add(-time.Hour).UTC(),
-		"currency": "TWD", "input_micros_per_token": "20", "output_micros_per_token": "30",
-		"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
-	})
-	f.want(200, "PUT", sandboxBudget, testAdmin, "", map[string]string{
-		"period": "day", "mode": "hard", "warning_micros": "125000", "limit_micros": "250000",
-	})
+	s.providerEndpoint = provider.URL + "/v1"
+	s.configureProvider(0, "synthetic-provider-secret")
+	s.setModelPrice(sandboxProviderID, sandboxModelID, 1, "20")
+	ea5Budget(f, sandboxWorkspace, sandboxProject, "TWD", "day", "hard", "125000", "250000")
 	s.settings = AgentResourceSettings{Slug: "first-draft", Name: "首版隔離試跑", ContentFormat: "text/plain",
 		TextBody: "Apply the sandbox draft instruction.", RequiredTools: []string{"records.read"}}
 	if len(sites) != 0 {
 		s.settings.RequiredTools = []string{rudysandbox.TicketToolID}
 	}
-	created := unpack[createdAgentResource](t, f.releaseWant(201, "POST", "/admin/projects/alpha/agent-resources", sandboxWriter,
+	created := unpack[createdAgentResource](t, f.releaseWant(201, "POST", sandboxProjectPath+"/agent-resources", sandboxWriter,
 		map[string]any{"kind": kind, "settings": s.settings, "change_reason_code": "sandbox_fixture", "idempotency_key": "sandbox-resource"}))
 	s.resource = created.Resource.ResourceID
-	s.path = "/admin/projects/alpha/agent-resources/" + s.resource + "/sandbox"
+	s.path = sandboxProjectPath + "/agent-resources/" + s.resource + "/sandbox"
 	s.a, s.b = s.provision(sandboxA), s.provision(sandboxB)
 	return s
 }
 
+func (s *sandboxFixture) configureProvider(version int64, credential string) {
+	s.t.Helper()
+	path := providerAdminPath + "/" + sandboxProviderID
+	s.want(200, "PUT", path, testAdmin, "", map[string]any{
+		"kind": providerOpenAI, "name": "Sandbox Model", "endpoint": s.providerEndpoint,
+		"enabled": true, "credential": credential, "expected_version": version,
+	})
+	s.want(200, "POST", path+"/sync", testAdmin, "", nil)
+	if version == 0 {
+		s.want(200, "PUT", "/admin/workspaces/"+sandboxWorkspace+"/provider-grants/"+sandboxProviderID,
+			testAdmin, "", map[string]bool{"enabled": true})
+	}
+}
+
+func (s *sandboxFixture) setModelPrice(provider, model string, version int64, inputRate string) {
+	s.t.Helper()
+	s.want(200, "PUT", providerAdminPath+"/"+provider+"/models/"+model+"/prices", testAdmin, "", map[string]any{
+		"model_version": 1, "model_route": routeGateway, "version": version, "effective_at": time.Now().Add(-time.Hour).UTC(),
+		"currency": "TWD", "input_micros_per_token": inputRate, "output_micros_per_token": "30",
+		"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
+	})
+}
+
 func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/v1/models" {
+		io.WriteString(w, `{"data":[{"id":"fixture-model"},{"id":"a-disabled"},{"id":"a-expensive"}]}`)
+		return
+	}
 	s.providerCalls.Add(1)
 	var body struct {
 		Model    string            `json:"model"`
@@ -142,7 +168,8 @@ func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
 func (s *sandboxFixture) provision(id string) string {
 	s.t.Helper()
 	created := s.want(201, "POST", "/admin/nodes", testAdmin, "", map[string]any{
-		"id": id, "name": id, "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1, "project_ids": []string{"alpha"},
+		"id": id, "name": id, "kind": "worker", "mode": "managed", "pool_id": "shared", "capacity": 1,
+		"projects": []NodeProject{{WorkspaceID: sandboxWorkspace, ProjectID: sandboxProject}},
 	})
 	return unpack[struct{ Token string }](s.t, created).Token
 }
@@ -177,24 +204,19 @@ func (s *sandboxFixture) runner(id, token string, transport http.RoundTripper) {
 	})
 }
 
-func sandboxRequest(t *testing.T, worker string, cap int64) rudySandboxRequest {
-	t.Helper()
-	req := readSandboxExample(t, "case.json")
-	req.WorkerID, req.Cap = worker, &cap
-	return req
-}
-
-func readSandboxExample(t *testing.T, file string) rudySandboxRequest {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("../../examples/rudy-sandbox", file))
-	if err != nil {
-		t.Fatal(err)
+func sandboxRequest(worker string, cap int64) rudySandboxRequest {
+	return rudySandboxRequest{
+		ProviderModelRef: ProviderModelRef{ProviderID: sandboxProviderID, ModelID: sandboxModelID},
+		WorkerID:         worker, Version: 1, Cap: &cap, Rounds: 2, InputKind: "synthetic",
+		Cases: []rudysandbox.Case{{
+			ID: "first-case", Title: "Synthetic record", Input: json.RawMessage(`{"record":"synthetic"}`),
+			Fixtures: []rudysandbox.Fixture{{
+				ToolDefinition: agentchat.ToolDefinition{ID: "records.read", Name: "read_record", Parameters: json.RawMessage(`{"type":"object"}`)},
+				Response:       json.RawMessage(`{"value":"fixture-only"}`),
+			}},
+			Assertions: []rudysandbox.Assertion{{Kind: "output_equals", Expected: "verified synthetic result"}, {Kind: "fixture_called", Expected: "records.read"}},
+		}},
 	}
-	var req rudySandboxRequest
-	if err := json.Unmarshal(raw, &req); err != nil {
-		t.Fatal(err)
-	}
-	return req
 }
 
 func (s *sandboxFixture) prepare(req rudySandboxRequest) rudySandboxRun {
@@ -246,13 +268,13 @@ func (l *loseSandboxReply) RoundTrip(req *http.Request) (*http.Response, error) 
 func TestPostgresRudySandbox(t *testing.T) {
 	s := newSandboxFixture(t, "skill")
 	s.register(sandboxB, s.b)
-	req := sandboxRequest(t, sandboxA, 200000)
+	req := sandboxRequest(sandboxA, 200000)
 	offline := s.prepare(req)
 	if offline.Status != "not_verified" || offline.Reason != "worker_offline" || offline.ActualWorkerID != "" || s.providerCalls.Load() != 0 {
 		t.Fatalf("offline target produced evidence: %+v", offline)
 	}
 	s.register(sandboxA, s.a)
-	if low := s.prepare(sandboxRequest(t, sandboxA, 1)); low.Reason != "run_cost_cap_exceeded" || low.Budget.Ceiling != 168640 {
+	if low := s.prepare(sandboxRequest(sandboxA, 1)); low.Reason != "run_cost_cap_exceeded" || low.Budget.Ceiling != 168640 {
 		t.Fatalf("preflight did not enforce the run cap: %+v", low)
 	}
 	quote := s.prepare(req)
@@ -263,6 +285,9 @@ func TestPostgresRudySandbox(t *testing.T) {
 	s.releaseWant(403, "POST", path+"/start", "sandbox-peer", nil)
 	s.releaseWant(403, "POST", s.path+"/runs", "sandbox-view", req)
 	s.releaseWant(404, "GET", path, "sandbox-other", nil)
+	foreignPath := strings.Replace(path, "/workspaces/alpha/", "/workspaces/beta/", 1)
+	s.releaseWant(404, "GET", foreignPath, sandboxWriter, nil)
+	s.releaseWant(404, "POST", foreignPath+"/start", sandboxWriter, nil)
 	s.want(403, "POST", s.path+"/runs", testAdmin, "", req)
 	var starts sync.WaitGroup
 	for range 2 {
@@ -286,14 +311,21 @@ func TestPostgresRudySandbox(t *testing.T) {
 	if busy := s.prepare(req); busy.Reason != "worker_busy" {
 		t.Fatalf("second run could reserve Worker A: %+v", busy)
 	}
-	if blocked := s.prepare(sandboxRequest(t, sandboxB, 200000)); blocked.Reason != errCostBudget.Code {
+	if blocked := s.prepare(sandboxRequest(sandboxB, 200000)); blocked.Reason != errCostBudget.Code {
 		t.Fatalf("second Worker could exceed Project budget: %+v", blocked)
 	}
 	// Production model reservations share the Project monetary exposure.
-	s.addAgent(testAgent, "work", routeGateway, 1)
-	s.assignAgent("alpha", "qa", testAgent)
-	production := s.node("production-node", "managed", "alpha")
-	s.submit(s.key("alpha", "qa").Token, taskInput("normal-job"))
+	scope := Scope{WorkspaceID: sandboxWorkspace, ProjectID: sandboxProject}
+	snapshot := consumerFixtureSnapshot(testAgent, "work", 1)
+	snapshot.ProviderID, snapshot.ModelID = sandboxProviderID, sandboxModelID
+	s.addConsumerAgent(snapshot)
+	seedConsumerAgent(t, s.g.db, scope, snapshot.AgentID)
+	s.g.workbenchDispatch = consumerFixturePublication{scope: {snapshot}}
+	production := s.provision("production-node")
+	s.want(200, "POST", "/nodes/production-node/register", production, "", map[string]any{"capabilities": []string{"work"}})
+	s.submit(s.key(scope.WorkspaceID, scope.ProjectID).Token, WorkbenchTaskSubmission{
+		Target: WorkbenchTaskTarget{Type: "agent", ID: snapshot.AgentID}, Input: json.RawMessage(`{}`), IdempotencyKey: "normal-job",
+	})
 	s.claim(204, sandboxA, s.a, "normal-claim-forbidden")
 	a := s.claim(200, "production-node", production, "normal-claim")
 	checkFault(t, s.want(409, "POST", "/nodes/production-node/attempts/"+a.AttemptID+"/model", production, "",
@@ -341,7 +373,7 @@ func TestPostgresRudySandbox(t *testing.T) {
 		t.Fatalf("fixture evidence qualified as a real site result: %+v", realSite)
 	}
 	stale := s.prepare(req)
-	draftPath := "/admin/projects/alpha/agent-resources/" + s.resource + "/draft"
+	draftPath := strings.TrimSuffix(s.path, "/sandbox") + "/draft"
 	updated := s.settings
 	updated.Name = "Updated display name"
 	s.releaseWant(200, "PUT", draftPath, sandboxWriter, map[string]any{
@@ -364,7 +396,9 @@ func TestPostgresRudySandbox(t *testing.T) {
 
 func TestPostgresRudySandboxRouting(t *testing.T) {
 	s := newSandboxFixture(t, "skill")
-	req := readSandboxExample(t, "auto-case.json")
+	req := sandboxRequest("", 200000)
+	req.ProviderModelRef = ProviderModelRef{}
+	req.PreflightKey = "sandbox-auto-first-case"
 	// A live Worker outside the isolation approvals must never be selected.
 	unapproved := s.provision("sandbox-0")
 	s.register("sandbox-0", unapproved)
@@ -377,21 +411,12 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 
 	policy := basicPolicy()
 	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
-	policy.ModelIDs = []string{"a-disabled", "a-expensive", "assist"}
-	s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{
+	policy.ModelIDs = []string{"a-disabled", "a-expensive", sandboxModelID}
+	s.want(200, "PUT", sandboxProjectPath+"/policy", testAdmin, "", map[string]any{
 		"expected_version": 1, "policy": policy, "limits": policy,
 	})
-	for _, model := range []struct{ id, inputRate string }{{"a-disabled", "20"}, {"a-expensive", "30"}} {
-		path := "/admin/projects/alpha/models/" + model.id
-		s.want(200, "PUT", path, testAdmin, "", map[string]any{
-			"name": model.id, "endpoint": s.base, "model": model.id, "enabled": model.id != "a-disabled", "credential": "synthetic-model-secret",
-		})
-		s.want(200, "POST", path+"/prices", testAdmin, "", map[string]any{
-			"model_version": 1, "model_route": routeGateway, "version": 1, "effective_at": time.Now().Add(-time.Hour).UTC(),
-			"currency": "TWD", "input_micros_per_token": model.inputRate, "output_micros_per_token": "30",
-			"input_token_limit": 4096, "output_token_limit": 80, "output_limit_field": "max_completion_tokens",
-		})
-	}
+	s.want(200, "PUT", providerAdminPath+"/"+sandboxProviderID+"/models/a-disabled", testAdmin, "", map[string]bool{"enabled": false})
+	s.setModelPrice(sandboxProviderID, "a-expensive", 1, "30")
 
 	pinned := req
 	pinned.PreflightKey, pinned.WorkerID = "pinned-worker", sandboxA
@@ -399,13 +424,14 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 		t.Fatalf("automatic model selection replaced the pinned Worker: %+v", blocked)
 	}
 	pinned = req
-	pinned.PreflightKey, pinned.ModelID = "pinned-model", "a-expensive"
+	pinned.PreflightKey = "pinned-model"
+	pinned.ProviderModelRef = ProviderModelRef{ProviderID: sandboxProviderID, ModelID: "a-expensive"}
 	if blocked := s.prepare(pinned); blocked.Reason != "run_cost_cap_exceeded" || blocked.ModelID != pinned.ModelID || blocked.AutoModel || !blocked.AutoWorker {
 		t.Fatalf("automatic Worker selection replaced the pinned model: %+v", blocked)
 	}
 
 	quote := s.prepare(req)
-	if quote.Status != "prepared" || quote.WorkerID != sandboxB || quote.ModelID != "assist" || !quote.AutoWorker || !quote.AutoModel ||
+	if quote.Status != "prepared" || quote.WorkerID != sandboxB || quote.ModelID != sandboxModelID || quote.ProviderID != sandboxProviderID || !quote.AutoWorker || !quote.AutoModel ||
 		quote.ActualWorkerID != "" || quote.Budget.Ceiling != 168640 || s.providerCalls.Load() != 0 {
 		t.Fatalf("unexpected automatic quote: %+v", quote)
 	}
@@ -428,12 +454,12 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 	s.runner(sandboxB, s.b, nil)
 	s.releaseWant(202, "POST", s.path+"/runs/"+quote.ID+"/start", sandboxWriter, nil)
 	result := s.complete(quote.ID)
-	if result.ActualWorkerID != sandboxB || result.ModelID != "assist" || result.Model.Name != "fixture-model" || result.Evidence != "passed" ||
+	if result.ActualWorkerID != sandboxB || result.ModelID != sandboxModelID || result.Model.ProviderModelRef != quote.targetModel() || result.Evidence != "passed" ||
 		!result.EvidenceCurrent || result.Usage.Requests != 2 || result.Usage.Known != 750 || s.providerCalls.Load() != 2 {
 		t.Fatalf("unexpected automatic run result: %+v", result)
 	}
 	policy.ModelIDs = []string{"a-disabled"}
-	s.want(200, "PUT", "/admin/projects/alpha/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
+	s.want(200, "PUT", sandboxProjectPath+"/policy", testAdmin, "", map[string]any{"expected_version": 2, "policy": policy})
 	req.PreflightKey = "no-eligible-model"
 	if blocked := s.prepare(req); blocked.Status != "not_verified" || blocked.Reason != "no_eligible_model" || blocked.ModelID != "" {
 		t.Fatalf("preflight selected a disabled or disallowed model: %+v", blocked)
@@ -443,7 +469,7 @@ func TestPostgresRudySandboxRouting(t *testing.T) {
 func TestPostgresRudySandboxTimeout(t *testing.T) {
 	s := newSandboxFixture(t, "harness")
 	s.register(sandboxA, s.a)
-	req := sandboxRequest(t, sandboxA, 200000)
+	req := sandboxRequest(sandboxA, 200000)
 	req.Cases[0].Input = json.RawMessage(`{"case":"hold-provider"}`)
 	run := s.prepare(req)
 	s.releaseWant(202, "POST", s.path+"/runs/"+run.ID+"/start", sandboxWriter, nil)

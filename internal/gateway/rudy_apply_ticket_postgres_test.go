@@ -13,9 +13,9 @@ func TestPostgresRudyApplyTicketEvidence(t *testing.T) {
 	s.runner(sandboxA, s.a, nil)
 	releasePath, draft := s.baseAndCandidate()
 	planPath := s.path + "/evidence"
-	req := sandboxTicketRequest(t)
+	req := sandboxTicketRequest()
 	req.Version, req.PreflightKey = draft.DraftVersion, ""
-	stub := sandboxRequest(t, sandboxA, 200000).Cases[0]
+	stub := sandboxRequest(sandboxA, 200000).Cases[0]
 	stub.Fixtures[0].ID, stub.Assertions[1].Expected = rudysandbox.TicketToolID, rudysandbox.TicketToolID
 	req.Cases = append(req.Cases, stub)
 	ticketCase := req.Cases[0].ID

@@ -24,9 +24,9 @@ type rudyWorkspacePreflight struct {
 }
 
 func (g *Gateway) rudyWorkspaceRoutes() {
-	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights", gateSession, "rudy.workspace.preflight", preflightRudyWorkspace)
-	g.route("GET /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}", gateSession, "", getRudyWorkspacePreflight)
-	g.route("POST /v1/admin/workbench/rudy/workspaces/preflights/{preflight_id}/apply", gateSession, "rudy.workspace.apply", applyRudyWorkspace)
+	g.route("POST /v1/admin/rudy/workspaces/preflights", gateSession, "rudy.workspace.preflight", preflightRudyWorkspace)
+	g.route("GET /v1/admin/rudy/workspaces/preflights/{preflight_id}", gateSession, "", getRudyWorkspacePreflight)
+	g.route("POST /v1/admin/rudy/workspaces/preflights/{preflight_id}/apply", gateSession, workspaceCreateAction, applyRudyWorkspace)
 }
 
 // A new Workspace has no parent scope from which a scoped grant can inherit.
@@ -34,8 +34,7 @@ func (op *operation) authorizeRudyWorkspace() error {
 	if !op.namedReleaseActor() {
 		return errForbidden
 	}
-	_, err := op.decide(workbenchProjectWrite, Scope{})
-	return err
+	return op.authorizeScope(workbenchWorkspaceWrite, "", "")
 }
 
 func (op *operation) rudyWorkspaceChecks(id string, ceiling int64) (rudyWorkspaceChecks, error) {
@@ -147,16 +146,8 @@ func applyRudyWorkspace(op *operation) (reply, error) {
 	if quota.RemainingTokens < p.Checks.TokenCeiling {
 		return reply{}, errRudyQuota
 	}
-	result, err := op.exec(`INSERT INTO gateway_workspaces (id,name) VALUES ($1,$1) ON CONFLICT DO NOTHING`, p.WorkspaceID)
-	if err != nil {
+	if _, err := op.createWorkspaceRecord(p.WorkspaceID, p.WorkspaceID); err != nil {
 		return reply{}, err
-	}
-	count, err := result.RowsAffected()
-	if err != nil {
-		return reply{}, err
-	}
-	if count != 1 {
-		return reply{}, errVersion
 	}
 	_, err = op.exec(`UPDATE gateway_rudy_workspace_preflights SET applied_at=$2 WHERE id=$1`, p.ID, op.now)
 	p.AppliedAt = &op.now

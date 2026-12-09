@@ -92,8 +92,8 @@ func (op *operation) rudyChatConnection(ref ProviderModelRef) (rudyChatConnectio
 	return conn, nil
 }
 
-func (op *operation) checkedRudyChatConnection(route rudyChatRoute, workspace string) (rudyChatConnection, string, error) {
-	if workspace != "" && route.DataPolicy != rudyChatWorkspace {
+func (op *operation) checkedRudyChatConnection(route rudyChatRoute, scope Scope) (rudyChatConnection, string, error) {
+	if scope.WorkspaceID != "" && route.DataPolicy != rudyChatWorkspace {
 		return rudyChatConnection{}, "data_policy_denied", nil
 	}
 	conn, err := op.rudyChatConnection(route.ProviderModelRef)
@@ -105,6 +105,16 @@ func (op *operation) checkedRudyChatConnection(route rudyChatRoute, workspace st
 	}
 	if err != nil {
 		return conn, "", err
+	}
+	workspace := scope.WorkspaceID
+	if scope.ProjectID != "" {
+		if err := op.requireProviderModel(scope, route.ProviderModelRef); err != nil {
+			if errors.Is(err, errPolicy) {
+				return conn, "data_policy_denied", nil
+			}
+			return conn, "", err
+		}
+		workspace = "" // The full scope was checked by requireProviderModel.
 	}
 	var verified, allowed bool
 	err = op.row(`SELECT EXISTS (SELECT 1 FROM gateway_rudy_chat_model_checks
@@ -156,7 +166,7 @@ func saveRudyChatSettings(op *operation) (reply, error) {
 			return reply{}, invalid("Each route needs a distinct Provider/model, evidence, and data policy")
 		}
 		seen[route.ProviderModelRef] = true
-		_, reason, err := op.checkedRudyChatConnection(route, "")
+		_, reason, err := op.checkedRudyChatConnection(route, Scope{})
 		if err != nil {
 			return reply{}, err
 		}

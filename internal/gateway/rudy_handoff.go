@@ -35,8 +35,8 @@ func rudyEvidenceAccess(err error) error {
 	return err
 }
 
-func (op *operation) rudyConversationSummary(workspace, id string) (rudyEvidenceSummary, error) {
-	args, err := op.rudyConversationOwner(workspace, id)
+func (op *operation) rudyConversationSummary(scope Scope, id string) (rudyEvidenceSummary, error) {
+	args, err := op.rudyConversationOwner(scope, id)
 	if err != nil {
 		return rudyEvidenceSummary{}, err
 	}
@@ -44,15 +44,15 @@ func (op *operation) rudyConversationSummary(workspace, id string) (rudyEvidence
 	if err := op.row(`SELECT evidence FROM gateway_rudy_conversations WHERE `+rudyConversationOwnerFilter+` AND evidence IS NOT NULL`, args...).Scan(&raw); err != nil {
 		return rudyEvidenceSummary{}, missing(err)
 	}
-	return op.rudyStoredEvidence(workspace, raw)
+	return op.rudyStoredEvidence(scope, raw)
 }
 
-func (op *operation) rudyStoredEvidence(workspace string, raw []byte) (rudyEvidenceSummary, error) {
+func (op *operation) rudyStoredEvidence(scope Scope, raw []byte) (rudyEvidenceSummary, error) {
 	var ref rudyEvidenceRef
 	if err := json.Unmarshal(raw, &ref); err != nil {
 		return rudyEvidenceSummary{}, err
 	}
-	summary, err := op.readRudyEvidence(workspace, ref)
+	summary, err := op.readRudyEvidence(scope, ref)
 	return summary, rudyEvidenceAccess(err)
 }
 
@@ -60,13 +60,17 @@ func rudyHandoffDigest(summary rudyEvidenceSummary) string {
 	return base64.RawURLEncoding.EncodeToString(jsonHash(summary))
 }
 
-func (op *operation) rudyHandoffProofKey(workspace, id string) string {
-	return op.actor.Actor.ID + "\x00" + workspace + "\x00" + id
+func (op *operation) rudyHandoffProofKey(scope Scope, id string) string {
+	return op.actor.Actor.ID + "\x00" + scope.WorkspaceID + "\x00" + scope.ProjectID + "\x00" + id
 }
 
 func previewRudyHandoff(op *operation) (reply, error) {
-	workspace, id := op.request.PathValue("workspace_id"), op.request.PathValue("conversation_id")
-	summary, err := op.rudyConversationSummary(workspace, id)
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	id := op.request.PathValue("conversation_id")
+	summary, err := op.rudyConversationSummary(scope, id)
 	if err != nil {
 		return reply{}, err
 	}
@@ -79,7 +83,7 @@ func previewRudyHandoff(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	sealed, err := op.gateway.sealCredential(rudyHandoffPreviewSeal, op.rudyHandoffProofKey(workspace, id), string(data))
+	sealed, err := op.gateway.sealCredential(rudyHandoffPreviewSeal, op.rudyHandoffProofKey(scope, id), string(data))
 	if err != nil {
 		return reply{}, err
 	}
@@ -91,8 +95,12 @@ func previewRudyHandoff(op *operation) (reply, error) {
 }
 
 func confirmRudyHandoff(op *operation) (reply, error) {
-	workspace, id := op.request.PathValue("workspace_id"), op.request.PathValue("conversation_id")
-	summary, err := op.rudyConversationSummary(workspace, id)
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	id := op.request.PathValue("conversation_id")
+	summary, err := op.rudyConversationSummary(scope, id)
 	if err != nil {
 		return reply{}, err
 	}
@@ -109,14 +117,16 @@ func confirmRudyHandoff(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, errRudyHandoffPreview
 	}
-	plain, err := op.gateway.openCredential(rudyHandoffPreviewSeal, op.rudyHandoffProofKey(workspace, id), sealed)
+	plain, err := op.gateway.openCredential(rudyHandoffPreviewSeal, op.rudyHandoffProofKey(scope, id), sealed)
 	var proof rudyHandoffPreviewProof
 	if err != nil || json.Unmarshal([]byte(plain), &proof) != nil || !validID(proof.ID) {
 		return reply{}, errRudyHandoffPreview
 	}
 	// Retry a confirmed preview without issuing another link or audit event.
 	var created time.Time
-	err = op.row(`SELECT created_at FROM gateway_rudy_handoffs WHERE id=$1 AND workspace_id=$2`, proof.ID, workspace).Scan(&created)
+	err = op.row(`SELECT created_at FROM gateway_rudy_handoffs
+		WHERE id=$1 AND workspace_id=$2 AND project_id IS NOT DISTINCT FROM NULLIF($3,'')`,
+		proof.ID, scope.WorkspaceID, scope.ProjectID).Scan(&created)
 	if err == nil {
 		return respond(http.StatusOK, rudyHandoff{proof.ID, created.UTC(), summary}), nil
 	}
@@ -130,12 +140,12 @@ func confirmRudyHandoff(op *operation) (reply, error) {
 	if err != nil {
 		return reply{}, err
 	}
-	if _, err := op.exec(`INSERT INTO gateway_rudy_handoffs (id,workspace_id,evidence,created_at) VALUES ($1,$2,$3,$4)`,
-		proof.ID, workspace, string(ref), op.now); err != nil {
+	if _, err := op.exec(`INSERT INTO gateway_rudy_handoffs (id,workspace_id,project_id,evidence,created_at)
+		VALUES ($1,$2,NULLIF($3,''),$4,$5)`, proof.ID, scope.WorkspaceID, scope.ProjectID, string(ref), op.now); err != nil {
 		return reply{}, err
 	}
 	event := op.event
-	event.Action, event.WorkspaceID, event.RequestID = "rudy.handoff.share", workspace, proof.ID
+	event.Action, event.WorkspaceID, event.ProjectID, event.RequestID = "rudy.handoff.share", scope.WorkspaceID, scope.ProjectID, proof.ID
 	if err := op.audit(event); err != nil {
 		return reply{}, err
 	}
@@ -143,15 +153,24 @@ func confirmRudyHandoff(op *operation) (reply, error) {
 }
 
 func getRudyHandoff(op *operation) (reply, error) {
-	workspace, id := op.request.PathValue("workspace_id"), op.request.PathValue("handoff_id")
-	if !op.namedReleaseActor() || !validID(workspace) || !validID(id) {
+	scope, _, err := op.rudyHistoryScope()
+	if err != nil {
+		return reply{}, err
+	}
+	id := op.request.PathValue("handoff_id")
+	if !op.namedReleaseActor() || !validID(scope.WorkspaceID) || !validID(id) {
 		return reply{}, errNotFound
+	}
+	if err := op.authorizeScope(string(gateSession), scope.WorkspaceID, scope.ProjectID); err != nil {
+		return reply{}, rudyEvidenceAccess(err)
 	}
 	var created time.Time
 	var raw []byte
-	if err := op.row(`SELECT created_at,evidence FROM gateway_rudy_handoffs WHERE id=$1 AND workspace_id=$2`, id, workspace).Scan(&created, &raw); err != nil {
+	if err := op.row(`SELECT created_at,evidence FROM gateway_rudy_handoffs
+		WHERE id=$1 AND workspace_id=$2 AND project_id IS NOT DISTINCT FROM NULLIF($3,'')`,
+		id, scope.WorkspaceID, scope.ProjectID).Scan(&created, &raw); err != nil {
 		return reply{}, missing(err)
 	}
-	summary, err := op.rudyStoredEvidence(workspace, raw)
+	summary, err := op.rudyStoredEvidence(scope, raw)
 	return respond(http.StatusOK, rudyHandoff{id, created.UTC(), summary}), err
 }

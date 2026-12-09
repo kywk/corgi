@@ -1,6 +1,6 @@
 # Rudy 首個 Gateway 接入 v1
 
-superadmin從登入後管理台的「Rudy」進入固定引導。接入草稿位於全平台範圍，以 `provider.settings.write` 驗讀寫權限。啟用另要求目前的管理身分為具名人員，來自已驗證的管理會話或可信宿主的具名管理身分。Bootstrap 可準備草稿、探索及實測。
+具全平台 `provider.settings.write` 的管理者可從管理台的「Rudy」進入接入引導。草稿與實測收據由平台範圍管理。啟用另要求目前的管理身分為具名人員，來自已驗證的管理會話或可信宿主的具名管理身分。Bootstrap 可準備草稿、探索及實測。
 
 ## 管理 API
 
