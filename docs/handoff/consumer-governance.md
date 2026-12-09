@@ -4,7 +4,7 @@
 
 ## 一句話現況
 
-整合分支 `feature/consumer-governance` 已建立；01–05、08、10、14、15 已合併；06、07、09 開發中。
+整合分支 `feature/consumer-governance` 已建立；01–08、10、14、15 已合併；09、11、12、13、16 開發中。
 
 ## 為什麼做
 
@@ -59,12 +59,16 @@
 | 10 | done | d0be6d7 | 遷移 050；v2 檢查碼格式；audit 角色指派可個別帶 key.leak.report，superadmin 預設擁有 |
 | 14 | done | 81c31b1 | 遷移 049；成本依譜系篩選與分組 |
 | 05 | done | a728c7e | 遷移 051；舊 Key 可 PATCH 一次補登環境（使用者核准）；直接核發 prod 回 403，待 09 申請單流程 |
-| 06 | in-progress | feature/consumer-governance-t06 | 遷移 053 |
-| 07 | in-progress | feature/consumer-governance-t07 | 遷移 054 |
-| 09 | in-progress | feature/consumer-governance-t09 | 遷移 055 |
+| 06 | done | 4ac295f | 遷移 053；credential_suspended，共用暫停函式供 11–13 |
+| 07 | done | 4acc49b、b1d0d4e | 遷移 054；project_suspended、封存撤銷全部 Key |
+| 11 | in-progress | feature/consumer-governance-t11 | 遷移 057 |
+| 12 | in-progress | feature/consumer-governance-t12 | 遷移 058 |
+| 13 | in-progress | feature/consumer-governance-t13 | 遷移 059 |
+| 16 | in-progress | feature/consumer-governance-t16 | 遷移 056 |
+| 09 | in-progress | feature/consumer-governance-t09 | 遷移 055；送件的 Project 管理憑證可自行領取（使用者 2026-12-09 核准） |
 | 15 | done | 92c3d91 | 遷移 052；key.cost_warning、budget.warning、budget.exhausted |
 | 08 | done | bb4887d | 遷移 046；op.emit、key.revoked、訂閱與投遞頁、收端範例 |
-| 11–13、16、17 | ready-for-agent | — | 尚未開工 |
+| 17 | ready-for-agent | — | 待 02–16 完成 |
 
 ## 風險與注意事項
 
