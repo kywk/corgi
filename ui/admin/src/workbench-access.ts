@@ -3,6 +3,7 @@ import type { AdminRole, AdminScope, AdminSession, LoginRole } from './api';
 import { auditRoles, canList, hasGrant, managementRoles, platformRoles, roleLabels, taskRoles } from './enterprise/model';
 import type { ScopedSession } from './enterprise/model';
 import { canReadGovernanceSettings } from './governance-settings';
+import { canOpenKeyRequests, keyRequestsHref } from './key-requests-api';
 import { adminHref, agentResourcesHref, projectHref, scopeQuery } from './routes';
 import type { AdminPage } from './routes';
 import { anyWorkbenchAction } from './workbench-auth';
@@ -42,6 +43,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
     case 'scope': return true;
     case 'event-subscriptions': return connected && canManageEventSubscriptions(session);
     case 'key-leak-report': return connected && canReportKeyLeak(session);
+    case 'key-requests': return connected && canOpenKeyRequests(session);
     case 'governance-settings': return connected && canReadGovernanceSettings(session);
     case 'overview':
     case 'release-inbox':
@@ -59,6 +61,7 @@ export function v1PageAllowed(page: AdminPage, session: ScopedSession, scope: Ad
 }
 
 export function v1EntryHref(page: AdminPage, scope: AdminScope, session: ScopedSession, connected: boolean) {
+  if (page === 'key-requests') return keyRequestsHref(scope);
   if (page === 'company-agents' || page === 'agent-resources' || page === 'nodes' || page === 'event-subscriptions' ||
     page === 'key-leak-report' || page === 'governance-settings') return adminHref(page);
   if (page === 'projects' && scope.project_id) {

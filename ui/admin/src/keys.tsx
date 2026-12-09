@@ -4,6 +4,7 @@ import type { AdminClient, AdminSession, KeyEntry, KeyEnvironment, KeyIssue, Key
 import { AdminForm, DateTime, field, identifier, IdentifierList, OneTimeToken, Panel, ReadFeedback,
   TextAreaField, TextField, useAdminAction, useAdminRead } from './components';
 import { KeyCostAlertDialog } from './key-cost-alerts';
+import { keyRequestsHref } from './key-requests-api';
 import { canSuspendProjectKey, KeySuspensionDialog } from './key-suspension';
 
 const roles = { project: '消費端服務', project_admin: 'Project 管理者' } as const;
@@ -49,8 +50,12 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
     else heading.current?.focus();
   }, [locked]);
 
-  return <Panel title="API Keys" headingRef={heading} flush actions={<Button compact variant="primary" disabled={locked}
-    onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>}>
+  const requestScope = { project_id: projectId, workspace_id: workspaceId };
+  return <Panel title="API Keys" headingRef={heading} flush actions={<div className="ag-actions">
+    <a className="button compact" href={keyRequestsHref(requestScope, 'new')}>申請正式環境 Key</a>
+    <Button compact variant="primary" disabled={locked}
+      onClick={event => { returnFocus.current = event.currentTarget; setIssuing(true); setMessage(''); }}>核發 Key</Button>
+  </div>}>
     <div className="ag-panel-body ag-stack">
       <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
@@ -177,6 +182,8 @@ export function ProjectKeys({ client, project, platformAdmin, workspaceId, sessi
               setRotationTarget(key);
               setMessage('');
             }}>輪替</Button> : null}
+            {canManage && key.role === 'project' ? <a className="button compact" href={keyRequestsHref(requestScope, 'new', key.lineage_id ?? key.id)}
+              aria-label={`為 ${key.name} 申請新譜系`}>申請新譜系</a> : null}
             {canManage ? <Button compact variant="danger-outline" disabled={locked} aria-label={`撤銷 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               reset();
@@ -285,7 +292,7 @@ function IssueKeyForm({ workspaces, platformAdmin, singleWorkspace, onCancel, on
   </AdminForm>;
 }
 
-function KeyMetadataFields({ entry }: { entry?: KeyEntry }) {
+export function KeyMetadataFields({ entry }: { entry?: KeyEntry }) {
   return <>
     <TextField label="負責人 ID" name="owner_actor_id" {...identifier} defaultValue={entry?.owner_actor_id ?? ''} required />
     <TextField label="所屬團隊" name="owning_team" {...identifier} defaultValue={entry?.owning_team ?? ''} required />
@@ -294,7 +301,7 @@ function KeyMetadataFields({ entry }: { entry?: KeyEntry }) {
   </>;
 }
 
-function readMetadata(data: FormData, form: HTMLFormElement) {
+export function readMetadata(data: FormData, form: HTMLFormElement) {
   const description = field(data, 'description').trim();
   if (!description) {
     const control = form.elements.namedItem('description') as HTMLTextAreaElement;

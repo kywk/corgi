@@ -381,6 +381,9 @@ func (g *Gateway) sweep(ctx context.Context) {
 				op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
 				err = op.expireWithKeyRotations()
 				if err == nil {
+					err = op.expireKeyRequests()
+				}
+				if err == nil {
 					err = op.expireRudySandbox()
 				}
 				if err == nil {

@@ -368,6 +368,8 @@ KeyRequest 含 `id`、`project_id`、`workspace_ids`、`name`、固定 `environm
 
 申請建立為 `pending`，核准後為 `approved`，駁回為 `rejected`。等待審核與核准後等待領取各有 `request_ttl_days` 的時限，預設 7 天，逾時轉為 `expired`。領取成功轉為 `issued`。自行核准或駁回回 403 `self_approval_forbidden`，非申請人領取回 404，重複領取回 409 `invalid_state`。
 
+申請人可用原管理會話身分或平台管理憑證領取。以 Project 管理憑證送件時，申請人可用同一支仍有效的憑證領取，Gateway 比對原送件的 Key ID。同 Project 的其他管理憑證領取也回 404 `not_found`。
+
 同範圍輪替沿用原譜系且免審。擴大 Workspace 範圍或由測試環境改為正式環境時，建立帶 `replaces_lineage_id` 的新申請，核發的新 Key 屬於新譜系，原譜系使用到管理者撤銷。
 
 #### 暫停、Project 狀態、交接與複核

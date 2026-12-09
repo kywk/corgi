@@ -43,6 +43,14 @@ go run ./examples/embedded -state "$demo_state" -demo run first-note
 
 從儲存庫根目錄執行 `go test ./examples/embedded -run TestHostSuspendedSubmission` 可重播拒絕送件、停止重試及恢復後重送。
 
+## 申請正式環境的 Project Key
+
+1. 以具核發權限的管理會話、平台管理憑證或 Project 管理憑證，將[申請範例](prod-key-request.json)送到 `POST /v1/admin/projects/{project_id}/key-requests`。記下 `201` 回應的申請單 ID。擴大 Workspace 範圍或改為正式環境時，在申請本文帶入既有的 `replaces_lineage_id`。
+2. 由另一位涵蓋申請範圍且具 `key.approve` 的管理者，透過 `GET /v1/admin/key-requests?project_id={project_id}&status=pending` 找到申請單。對 `POST /v1/admin/projects/{project_id}/key-requests/{request_id}/approve` 送出選填的 `note`，或對 `/reject` 送出 `reason`。
+3. 核准後，申請人以原身分呼叫 `POST /v1/admin/projects/{project_id}/key-requests/{request_id}/issue`。以 Project 管理憑證送件時，請使用同一支仍有效的憑證領取。從 `201` 回應取得一次性憑證，直接存入宿主的機密設定。管理台也可從「Key 申請單」開啟申請並領取。
+
+送件後七天內須完成審核，核准後重新起算七天領取期限。平台可透過 `request_ttl_days` 調整兩段期限。領取會建立新譜系，原譜系可用到管理者撤銷或原有效期限屆滿。同範圍輪替沿用上方的輪替操作。
+
 ## 透過 MCP 讀取筆記
 
 加上 `-mcp` 後，宿主會在 loopback 啟動 `2026-07-28` 的無狀態 Streamable HTTP MCP 伺服器，以專用 Bearer 保護端點，並把既有的 `notes.read` 綁到伺服器的 `read_note`。Worker 先送出 `server/discover` 及 `tools/list` 探索 `inputSchema`，再以宿主的 Project key 消費單次 grant，最後呼叫 `tools/call`。伺服器驗證每次請求的協定標頭、使用者範圍與 `note_id` 後回傳筆記。
