@@ -56,7 +56,6 @@ export interface KeyEntry {
   owner_actor_id?: string | null;
   owning_team?: string | null;
   description?: string | null;
-  metadata_complete?: boolean;
   status?: 'active' | 'suspended' | 'expired' | 'revoked';
   suspended_reason?: string | null;
   handover_state?: 'none' | 'pending' | 'suspended_pending';
@@ -64,7 +63,7 @@ export interface KeyEntry {
   max_concurrency?: number;
 }
 export type KeyEnvironment = 'prod' | 'non_prod';
-export type KeyMetadataEdit = { environment?: KeyEnvironment; owner_actor_id: string; owning_team: string; description: string };
+export type KeyMetadataEdit = { owner_actor_id: string; owning_team: string; description: string };
 export type KeyIssue = Pick<KeyEntry, 'name'> & KeyMetadataEdit & { environment: KeyEnvironment };
 
 export interface AdminScope {

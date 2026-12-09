@@ -28,7 +28,6 @@ export function ProjectKeys({ client, project, session }: {
   const [issuing, setIssuing] = useState(false);
   const [editTarget, setEditTarget] = useState<KeyEntry>();
   const [limitTarget, setLimitTarget] = useState<KeyEntry>();
-  const [metadataFilter, setMetadataFilter] = useState('');
   const [lifecycleFilter, setLifecycleFilter] = useState<KeyLifecycleFilter>('');
   const [handoverOnly, setHandoverOnly] = useState(false);
   const [handoverTarget, setHandoverTarget] = useState<KeyEntry>();
@@ -42,7 +41,6 @@ export function ProjectKeys({ client, project, session }: {
   const locked = Boolean(issued || revokeTarget || alertTarget || issuing || editTarget ||
     limitTarget || handoverTarget || resource.loading || resource.error);
   const canIssue = workbenchAction(session, 'key.issue', scope);
-  const canApprove = workbenchAction(session, 'key.approve', scope);
   const canWriteBudget = workbenchAction(session, 'budget.write', scope);
   const canReadIdlePolicy = canReadGovernanceSettings(session);
   const settings = useAdminRead(client.governanceSettings, undefined, lifecycleFilter === 'idle' && canReadIdlePolicy);
@@ -50,7 +48,6 @@ export function ProjectKeys({ client, project, session }: {
   const now = Date.now();
   const keys = resource.data;
   const filtered = keys?.filter(key => (!handoverOnly || isPendingKeyHandover(key)) &&
-    (!metadataFilter || Boolean(key.metadata_complete) === (metadataFilter === 'complete')) &&
     matchesKeyLifecycle(key, lifecycleFilter, now, settings.data));
   const heading = useRef<HTMLHeadingElement>(null);
   const lifecycleSelect = useRef<HTMLSelectElement>(null);
@@ -79,12 +76,6 @@ export function ProjectKeys({ client, project, session }: {
       <p className="ag-hint">消費端服務需在宿主後端配置 Project Key。輪替會沿用譜系，舊 Key 會在重疊期結束後自動撤銷。Key 到期後，新的請求會被拒絕，執行中的任務可完成。</p>
       <ReadFeedback resource={resource} label="API Keys" />
       {keys?.length ? <search className="admin-pool-lookup admin-key-filters">
-        <Field label="中繼資料">{control => <select {...control} name="metadata"
-          value={metadataFilter} onChange={event => setMetadataFilter(event.currentTarget.value)}>
-          <option value="">全部</option>
-          <option value="incomplete">未指定</option>
-          <option value="complete">已補齊</option>
-        </select>}</Field>
         <Field label="生命週期">{control => <select {...control} name="lifecycle" ref={lifecycleSelect}
           value={lifecycleFilter} onChange={event => setLifecycleFilter(event.currentTarget.value as KeyLifecycleFilter)}>
           <option value="">全部</option>
@@ -99,7 +90,7 @@ export function ProjectKeys({ client, project, session }: {
       </search> : null}
       {lifecycleFilter === 'idle' && !canReadIdlePolicy ? <p className="ag-hint">目前可篩選因閒置而暫停的 Key。</p> : null}
       <ReadFeedback resource={settings} label="閒置門檻" />
-      <span role="status" className="ag-sr-only">{(metadataFilter || lifecycleFilter || handoverOnly) && !loadingIdlePolicy && filtered
+      <span role="status" className="ag-sr-only">{(lifecycleFilter || handoverOnly) && !loadingIdlePolicy && filtered
         ? `符合篩選條件的 Key 共 ${filtered.length} 支` : ''}</span>
       {issued ? <OneTimeToken key={issued.key.id} title="已核發 API Key" token={issued.token} onDismiss={() => setIssued(undefined)} /> : null}
       {message ? <p className="admin-success" role="status">{message}</p> : null}
@@ -108,7 +99,7 @@ export function ProjectKeys({ client, project, session }: {
         setIssuing(false);
         resource.reload();
       }} /> : null}
-      {editTarget ? <EditKeyMetadataForm key={editTarget.id} entry={editTarget} canBackfillNonProd={canApprove}
+      {editTarget ? <EditKeyMetadataForm key={editTarget.id} entry={editTarget}
         onCancel={() => setEditTarget(undefined)} onSave={async values => {
           await client.updateKeyMetadata(workspaceId, projectId, editTarget.id, values);
           setMessage(`已更新「${editTarget.name}」的中繼資料。`);
@@ -188,7 +179,6 @@ export function ProjectKeys({ client, project, session }: {
             {key.supersedes_key_id ? <span className="admin-subline">前任 Key <code>{key.supersedes_key_id}</code></span> : null}
           </th>
           <td role="cell">
-            {!key.metadata_complete ? <StatusBadge tone="danger" dot={false}>中繼資料未指定</StatusBadge> : null}
             <dl className="admin-key-dates admin-key-metadata">
               <div><dt>環境</dt><dd>{key.environment ? environments[key.environment] : '未指定'}</dd></div>
               <div><dt>負責人</dt><dd>{key.owner_actor_id ?? '未指定'}</dd></div>
@@ -240,7 +230,7 @@ export function ProjectKeys({ client, project, session }: {
                 setLimitTarget(key);
                 setMessage('');
               }}>流量限制</Button> : null}
-            {canManage && !key.revoke_after && key.metadata_complete ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
+            {canManage && !key.revoke_after ? <Button compact disabled={locked} aria-label={`輪替 ${key.name}`} onClick={event => {
               returnFocus.current = event.currentTarget;
               setRotationTarget(key);
               setMessage('');
@@ -257,9 +247,8 @@ export function ProjectKeys({ client, project, session }: {
         </tr>;
       })}</tbody>
     </DataTable> : loadingIdlePolicy ? null : keys?.length ? <div className="ag-panel-body">
-      <EmptyState title={handoverOnly && !metadataFilter && !lifecycleFilter ? '目前沒有待交接的 API Keys' : '沒有符合篩選條件的 API Keys'} heading="h3" />
+      <EmptyState title={handoverOnly && !lifecycleFilter ? '目前沒有待交接的 API Keys' : '沒有符合篩選條件的 API Keys'} heading="h3" />
       <Button compact onClick={() => {
-        setMetadataFilter('');
         setLifecycleFilter('');
         setHandoverOnly(false);
         lifecycleSelect.current?.focus();
@@ -360,23 +349,16 @@ export function readMetadata(data: FormData, form: HTMLFormElement) {
   return { owner_actor_id: field(data, 'owner_actor_id'), owning_team: field(data, 'owning_team'), description };
 }
 
-function EditKeyMetadataForm({ entry, canBackfillNonProd, onSave, onCancel }: {
-  entry: KeyEntry; canBackfillNonProd: boolean; onSave: (data: KeyMetadataEdit) => Promise<void>; onCancel: () => void;
+function EditKeyMetadataForm({ entry, onSave, onCancel }: {
+  entry: KeyEntry; onSave: (data: KeyMetadataEdit) => Promise<void>; onCancel: () => void;
 }) {
   return <AdminForm title="編輯 Key 中繼資料" submit="儲存中繼資料" focusOnMount onCancel={onCancel} onSave={async (data, form) => {
     const metadata = readMetadata(data, form);
     if (!metadata) return;
-    const environment = field(data, 'environment');
-    await onSave({ ...metadata, environment: environment === 'prod' || environment === 'non_prod' ? environment : undefined });
+    await onSave(metadata);
   }}>
     <p><strong>{entry.name}</strong> <code>{entry.id}</code></p>
-    {entry.environment ? <p>環境 {environments[entry.environment]}</p> :
-      <Field label="補登環境" hint="環境只能補登一次。已指定的環境如需變更，請走申請單。">{control =>
-        <select {...control} name="environment" defaultValue="">
-          <option value="">稍後補登</option>
-          <option value="prod">{environments.prod}</option>
-          {canBackfillNonProd ? <option value="non_prod">{environments.non_prod}</option> : null}
-        </select>}</Field>}
+    {entry.environment ? <p>環境 {environments[entry.environment]}（核發後不可變更，需要時請走申請單）</p> : null}
     <KeyMetadataFields entry={entry} />
   </AdminForm>;
 }

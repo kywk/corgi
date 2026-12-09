@@ -134,7 +134,6 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | `a2a_postgres_test.go`（`/workbench/targets` 回 404）、`single-track.test.tsx`、`enterprise_costs_postgres_test.go`（`legacy_model` 被拒）、`contracts/openapi_test.go`（禁用字首與 `x-corgi-planned` 斷言） | 斷言舊形式不存在的測試 |
 | `docs/requirements/{admin-workbench,agent-resource-policy,outbound-sessions}` 的驗收與證據紀錄、`docs/tracking/` | 歷史紀錄，不描述現行行為 |
 | `examples/stem-demo/site/vendor/markdown-it.min.js` | 第三方壓縮檔 |
-| `ui/admin/src/keys.tsx` 的 `canBackfillNonProd` | 命名殘留：實際是「有權核准者可選 non_prod」，不含回填行為。已列入 pm-report，建議改名為 `canChooseNonProd` |
 
 ### 檢查結果（16，2026-12-10）
 
