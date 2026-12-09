@@ -159,7 +159,7 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | ST-A6 | 消費端治理整合案例以新範圍通過（事件、雙實例流量、暫停、申請單、外洩） | ST-09 | 通過（T16：`run.sh all` 的 GA5／GA8／GA9／GA10／GA11／GA12／GA13／GA14／GA15／GA16 事件與非瀏覽器部分全過；14 瀏覽器子案例略過，缺管理台目錄與瀏覽器環境變數） |
 | ST-A7 | 節點回報 v1 清單被拒；WebSocket 被拒時長輪詢可運作 | ST-07、ST-08 | 通過（T16：`TestPostgresNodeSessionOpenAndRejections`、`TestPostgresNodeSessionTransportReplaced`、`TestPostgresEA6NodeDirectFallback` 聚焦通過） |
 | ST-A8 | 管理台建置、單元測試、smoke、390px、鍵盤 | ST-11 | 尚待環境驗證（T16：建置通過、單元 30／30 通過、隔離 Gateway 可正常提供管理台；`smoke.py` 因缺 playwright 模組、`ui/.venv` 與 Chromium／Chrome 而無法啟動瀏覽器。靜態確認：Key 清單無「中繼資料未指定」、輪替按鈕僅依鎖定停用、中繼資料編輯環境為唯讀） |
-| ST-A9 | `go test -race -p 1 ./...` 全部通過 | 全部 | 未通過（T16：14 個含測試套件中 13 通過；唯一失敗為 `integration/TestManagerPools`，`manager_pools_test.go:63` 第二次領件回傳空池而非 `codex`，全量與 `run.sh` 兩次皆重現；未修正，交 PM 判定） |
+| ST-A9 | `go test -race -p 1 ./...` 全部通過 | 全部 | 通過（PM 於 `08545da` 重跑 `go test -race -count=1 -p 1 ./...` 13 套件全過；`integration` 整包含 `-race` 另重跑 4 次皆過。T16 測試 worker 曾兩次觀察到 `integration/TestManagerPools` 第二次領件回空池（`manager_pools_test.go:63`），無法重現，列為偶發失敗另行追蹤） |
 | ST-A10 | 殘留檢查只剩允許命中 | ST-12 | 通過（T16：重跑驗收指令，98 命中皆屬允許類別，活文件無命中） |
 
 ## 批次結果
@@ -172,3 +172,4 @@ ls db/migrations   # 只應有 V1__baseline.sql
 | W3 | 05、06、07、08、10b | 各自合併後 `go build`／`go vet` 通過；完整測試 114 失敗（W1 為 174），派 W3-fix | Gemini 額度用盡，改由 Codex 接手 |
 | W4 | 09、11、12 | 各自合併後 `go build`／`go vet` 通過；Rudy 9 項資源測試因測試節點仍送 v1 能力宣告而失敗，併入 W3-fix | 使用者指示：進行中的 sub-agent 完成後暫停派工 |
 | T16 完整驗收 | `382caa1`（文件與契約對齊；本輪未改程式） | `go test -race -count=1 -p 1 ./...`：14 個含測試套件中 13 通過，唯一失敗 `integration/TestManagerPools`（兩次重現）；`integration/run.sh all`：14 通過、1 失敗（同案）、14 瀏覽器子案例略過；管理台建置通過、單元 30／30 通過，smoke 瀏覽器尚待環境驗證 | ST-A9 未通過（失敗交 PM 判定）；ST-A8 瀏覽器部分尚待環境驗證；其餘依上表 |
+| T16 PM 重跑 | `08545da` | `go test -race -count=1 -p 1 ./...` 13 套件全部通過；`TestManagerPools` 單獨、整包、含／不含 `-race` 共 6 次皆通過 | ST-A9 改判通過；偶發失敗另行追蹤 |
