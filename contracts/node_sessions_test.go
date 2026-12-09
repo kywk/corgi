@@ -828,8 +828,8 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 			Invalid []adminCase     `json:"invalid"`
 		} `json:"admin_node"`
 		CompanyAgent struct {
-			ExternalModels []string `json:"external_models"`
-			EmptyMeans     string   `json:"empty_means"`
+			ProviderID string `json:"provider_id"`
+			ModelID    string `json:"model_id"`
 		} `json:"company_agent"`
 		NodeCapacity int `json:"node_capacity"`
 		Register     struct {
@@ -887,8 +887,8 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 			Name  string       `json:"name"`
 			Pools []workerPool `json:"pools"`
 			Tasks []struct {
-				TaskID         string   `json:"task_id"`
-				ExternalModels []string `json:"external_models"`
+				TaskID  string `json:"task_id"`
+				ModelID string `json:"model_id"`
 			} `json:"tasks"`
 			Expected struct {
 				Running int            `json:"running"`
@@ -933,8 +933,8 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 		}
 		checkErrorCase(t, c.Name, c.Status, c.Code)
 	}
-	if len(fixture.CompanyAgent.ExternalModels) == 0 || fixture.CompanyAgent.EmptyMeans != "any_model" {
-		t.Error("company agent external_models example is required")
+	if fixture.CompanyAgent.ProviderID == "" || fixture.CompanyAgent.ModelID == "" {
+		t.Error("company agent provider_id and model_id are required")
 	}
 
 	pools := fixture.Register.Request.WorkerPools
@@ -1007,7 +1007,7 @@ func TestNodeSessionsManagerPools(t *testing.T) {
 		for _, task := range scenario.Tasks {
 			placed := false
 			for _, pool := range scenario.Pools {
-				fits := len(task.ExternalModels) == 0 || slices.Contains(task.ExternalModels, pool.Model)
+				fits := task.ModelID == pool.Model
 				if fits && running[pool.PoolID] < pool.Capacity {
 					running[pool.PoolID]++
 					placed = true
