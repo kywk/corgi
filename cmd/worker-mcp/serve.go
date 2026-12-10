@@ -112,6 +112,22 @@ func runServe(ctx context.Context, cfg config, opt serveOptions) fault {
 	if ctx.Err() != nil {
 		return ""
 	}
+	if cfg.ModelProvider != nil {
+		provider, err := newServeProvider(cfg, slots)
+		if err != nil {
+			return "state_unavailable"
+		}
+		providerCtx, stopProvider := context.WithCancel(ctx)
+		providerDone := make(chan struct{})
+		go func() {
+			defer close(providerDone)
+			runServeProvider(providerCtx, provider)
+		}()
+		defer func() {
+			stopProvider()
+			<-providerDone
+		}()
+	}
 	if code := node.start(ctx); code != "" {
 		return code
 	}

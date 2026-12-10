@@ -42,6 +42,7 @@
 | --- | --- |
 | 啟動 | `worker-mcp serve -config node.json`（唯一旗標 `-config`，預設 `node.json`）。宿主端 MCP 改用 `worker-mcp attach`（不持有憑證）。單件 stdio 模式為不帶子命令的 `worker-mcp -config node.json`。 |
 | 設定 | `worker_pools[]`：`pool_id`、`capacity`、`host`（`type`、`command` argv、`working_dir` 絕對路徑、`env_allowlist`、`max_runtime_seconds`、`stop_grace_seconds`）。範例：[`node.serve.example.json`](../../plugins/worker/skills/corgi-worker/assets/node.serve.example.json)。Worker 模式一組一個名額。`env_allowlist` 不得列入節點 token 或 callback 憑證名稱。 |
+| `model_provider` | 外部 Manager 可設定 `provider_id` 與 `token_env` 兼任 `outbound` Provider。至少一組 `worker_pools[]` 須以同一 `provider_id` 與 `model` 宣告模型。Provider 憑證由管理端獨立核發，環境變數名稱不得列入 `env_allowlist`。保留 `state_dir` 供重啟沿用清冊 revision。[Manager 設定範本](../../plugins/worker/skills/corgi-worker/assets/node.manager.example.json) |
 | 憑證 | `node.env`（權限 `0600`）放 `GATEWAY_NODE_TOKEN` 等；由範本 `run-serve.sh` 載入，不進設定檔、日誌或程序參數。 |
 | launchd | [`plugins/worker/templates/com.corgi.worker.plist`](../../plugins/worker/templates/com.corgi.worker.plist)：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.corgi.worker.plist`；停止 `launchctl bootout gui/$(id -u)/com.corgi.worker`。 |
 | systemd（使用者層級） | [`plugins/worker/templates/corgi-worker.service`](../../plugins/worker/templates/corgi-worker.service)：`systemctl --user enable --now corgi-worker`；`KillMode=process`，宿主程序群組由 serve 自行回收。 |

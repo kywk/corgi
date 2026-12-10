@@ -11,6 +11,22 @@ import (
 // notification may have been lost (contracts/node-sessions-v1.md).
 const claimSafetyInterval = 25 * time.Second
 
+type sessionBeat struct {
+	nodeReadiness
+	Draining bool    `json:"draining"`
+	Leases   []Lease `json:"leases"`
+}
+
+func newSessionLink(client *NodeClient, tuning sessionTuning, register func(context.Context) (heartbeat, error)) *sessionLink {
+	endpoint := sessionEndpoint{root: client.rootURL, path: "/v1" + client.nodePath, token: client.token,
+		client: client.client, accounting: true}
+	link := newOutboundLink(endpoint, tuning, func(fallbacks int) any {
+		return sessionOpenFields{1, "corgi-node", "1", fallbacks}
+	})
+	link.register = register
+	return link
+}
+
 // notify wakes the session loop after a worker finishes. It never blocks.
 func (s *nodeSession) notify() {
 	select {

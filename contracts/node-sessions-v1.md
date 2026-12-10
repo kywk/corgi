@@ -234,6 +234,8 @@ Provider 回應新增：`connection_mode`、`connection_state`（`connected`、`
 
 心跳內容：`{"revision":2,"max_workers":4,"busy_workers":1,"free_slots":3}`。`revision` 與 session 的清冊不同回 `409 manager_revision_conflict`。
 
+外部 Manager 可在 `worker-mcp serve` 設定 `model_provider`，以獨立的 Provider 憑證開 outbound session。清冊取自綁定該 Provider 的 Worker 群組，心跳回報這些群組的席位占用量。Provider 與節點分別維持連線及重試。Provider 憑證遭拒（HTTP `401` 或 WebSocket `4001`）時，常駐服務記錄錯誤並停止該 Provider session，節點照常運作。停止常駐服務時關閉兩條 session。[Worker MCP 設定](worker-mcp-v1.md#外部-manager-的-provider-session)
+
 Provider 的 `state`：
 
 | 欄位 | 說明 |
@@ -258,6 +260,7 @@ Provider 的 `state`：
 - `params` 與現行 `corgi/models/chat` 相同（`manager_id`、`revision`、`request`），`result` 與現行結果物件相同（`manager_id`、`revision`、`response`）。
 - 名額共同管理（D3）：Gateway 每次最多提供 `min(free_slots, max_workers − Gateway 記錄的進行中數)` 筆。服務仍可用 `not_sent` 拒絕。
 - 結果重送：同內容回原狀態；內容不同或呼叫已終結回 `409 idempotency_conflict`。`session_id` 須為接受該呼叫的 session，否則 `409 invalid_state`。
+- `worker-mcp serve` 兼任 Provider 時，逐筆 `accept`，再以同一 `session_id` 提交 `error.code: "not_sent"`，全程不聯絡上游。`external` 任務由宿主在席位內自行推論。
 
 `error.code` 與收據對應：
 
@@ -309,6 +312,7 @@ Go 端 WebSocket 使用 `github.com/coder/websocket` **v1.8.13**（ISC 授權，
 
 | 版本 | 日期 | 內容 |
 | --- | --- | --- |
+| 2.1.0 | 2026-12-10 | 外部 Manager 可用 `model_provider` 維持獨立的 outbound Provider session，並以 `not_sent` 回報已接受的反向呼叫。 |
 | 2.0.0 | 2026-12-10 | 外部 Worker 群組以 `provider_id` 與 `model` 成對宣告及派工。群組投影帶 `provider_id`，領件與 attempt 投影帶 `worker_provider_id`。HTTP 路由及 session 協定版本維持 v1。 |
 | 1.0.3 | 2026-12-07 | 持有租約時重連退避上限 2 秒（OS12 outage_45s 實測：30 秒上限超過租約餘量 5–15 秒）。 |
 | 1.0.2 | 2026-12-07 | 釐清 `available_until` 到期後的行為（OS09 判斷 3）；outbound `result` 本文上限 2 MiB，與 inbound 相同。 |

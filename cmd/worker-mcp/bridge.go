@@ -58,11 +58,12 @@ type bridge struct {
 
 	// Manager and serve mode: the seat this bridge works for, and the node
 	// session shared by every seat. Without node the bridge owns its session.
-	node   *nodeLink
-	pool   string
-	slot   int
-	heldMu sync.Mutex
-	held   *heldLease
+	node         *nodeLink
+	pool         string
+	slot         int
+	heldMu       sync.Mutex
+	held         *heldLease
+	providerWake chan<- struct{}
 }
 
 // heldLease is what the node session reports for one seat. It is readable
@@ -75,10 +76,15 @@ type heldLease struct {
 // publishHeld refreshes the seat's lease view. The caller holds b.mu.
 func (b *bridge) publishHeld() {
 	b.heldMu.Lock()
-	defer b.heldMu.Unlock()
+	wasBusy := b.held != nil
 	b.held = nil
 	if b.guard != nil && b.state.Lease != nil {
 		b.held = &heldLease{lease: b.state.Lease.Lease, guard: b.guard}
+	}
+	changed := wasBusy != (b.held != nil)
+	b.heldMu.Unlock()
+	if changed {
+		poke(b.providerWake)
 	}
 }
 

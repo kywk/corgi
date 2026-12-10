@@ -10,7 +10,7 @@
 
 **Blocked by:** 無
 
-**Status:** 待開發
+**Status:** 開發完成，待驗收
 
 ## 決策
 
@@ -34,31 +34,32 @@
 
 ## 驗收條件
 
-- [ ] `cmd/worker-mcp` 設定測試：
+- [x] `cmd/worker-mcp` 設定測試：
   - `model_provider` 只接受外部 Manager。
   - `token_env` 缺值或出現在 `env_allowlist` 時拒絕。
   - 群組綁定其他 Provider 時拒絕。
   - 清冊、`max_workers` 由群組推導，結果正確。
-- [ ] `runtime` 單元測試：
+- [x] `runtime` 單元測試：
   - 開 session 時帶出正確清冊；`revision` 只在清冊改變時遞增，重啟後沿用。
   - 心跳帶 `busy_workers`、`free_slots`。
   - 收到 `offers` 會先 `accept`，再回 `not_sent`。
   - 憑證撤銷後停止重試，節點 session 不受影響。
   - WebSocket 被拒時改用長輪詢。
-- [ ] PostgreSQL 測例（Gateway 加真實 `worker-mcp serve` 程序，或等價的 runtime 整合測試）：
+- [x] PostgreSQL 測例（Gateway 加真實 `worker-mcp serve` 程序，或等價的 runtime 整合測試）：
   - 外部 Manager 帶 `model_provider` 啟動後，Provider 的 `connection_state` 變成 `connected`。
   - 綁定該 Provider 與模型的 `external` 公司 Agent 收到任務後，由對應群組領件並完成。
   - 停掉 Provider session 超過 60 秒後，新任務不派出；恢復連線後可以派出。
-- [ ] 契約與文件：
+- [x] 契約與文件：
   - `contracts/worker-mcp-v1.md`、`contracts/node-sessions-v1.md` 補述 `model_provider` 與 offer 的處理方式，並新增版本紀錄。
   - `docs/guides/outbound-sessions-deploy.md` 的 serve 參數表新增 `model_provider`。
   - `TestOpenAPIV1MatchesRoutes` 仍通過。
-- [ ] `examples/`：
+- [x] `examples/`：
   - `examples/stem-demo/README.md`「使用 OpenCode 宿主」補上建立 `outbound` Provider、核發 Provider 憑證、Workspace 授權與 `model_provider` 設定的步驟。
   - `plugins/worker/skills/corgi-worker/assets/` 補上 Manager 範例設定。
   - 執行對應的範例或契約測試。
-- [ ] `integration/`：檢查外部 Manager 相關案例，例如 `manager_pools_test.go`，更新斷言並執行。
-- [ ] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./...` 都通過。
+- [x] `integration/`：檢查外部 Manager 相關案例，例如 `manager_pools_test.go`，更新斷言並執行。
+- [x] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./cmd/... ./runtime/... ./internal/gateway/ ./integration/` 都通過。
+- [ ] `go test -count=1 -p 1 ./...` 全 repo 驗收通過。
 - [ ] 文件同步：交接文件記錄此限制已解決。
 
 ## 寫入範圍

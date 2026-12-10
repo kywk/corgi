@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -43,11 +44,20 @@ type config struct {
 	Projects             []projectConfig          `json:"projects"`
 	PackageInstallations []packageInstallation    `json:"package_installations"`
 	WorkerPools          []poolConfig             `json:"worker_pools"`
+	ModelProvider        *modelProviderConfig     `json:"model_provider,omitempty"`
 
 	nodeToken   string
 	gatewayHTTP *http.Client
 	domainHTTP  *http.Client
 	staticTools map[string]toolSpec
+}
+
+type modelProviderConfig struct {
+	ProviderID string `json:"provider_id"`
+	TokenEnv   string `json:"token_env"`
+	credential string
+	models     []string
+	capacity   int
 }
 
 // poolConfig is one group of identical worker slots. Worker mode runs a single
@@ -148,7 +158,7 @@ func (cfg *config) prepare(getenv func(string) string) bool {
 		cfg.gatewayHTTP.Transport = transport
 	}
 	cfg.domainHTTP = httpClient(30 * time.Second)
-	return cfg.preparePools()
+	return cfg.preparePools() && cfg.prepareModelProvider(getenv)
 }
 
 // validShape: a Worker node is one seat, a Manager node up to 64 seats in host groups.
@@ -188,6 +198,9 @@ func (cfg *config) preparePools() bool {
 		return false
 	}
 	secret := map[string]bool{"GATEWAY_NODE_TOKEN": true, attachEnv: true}
+	if cfg.ModelProvider != nil {
+		secret[cfg.ModelProvider.TokenEnv] = true
+	}
 	for _, project := range cfg.Projects {
 		secret[project.TokenEnv] = true
 		if project.MCP != nil {
@@ -234,6 +247,41 @@ func (cfg *config) preparePools() bool {
 		}
 	}
 	return true
+}
+
+func (cfg config) prepareModelProvider(getenv func(string) string) bool {
+	provider := cfg.ModelProvider
+	if provider == nil {
+		return true
+	}
+	if cfg.Kind != "manager" || cfg.ModelRoute != "external" || !identifier.MatchString(provider.ProviderID) ||
+		!envName.MatchString(provider.TokenEnv) || provider.TokenEnv == "GATEWAY_NODE_TOKEN" || provider.TokenEnv == attachEnv {
+		return false
+	}
+	project := cfg.Projects[0]
+	if provider.TokenEnv == project.TokenEnv || project.MCP != nil &&
+		(provider.TokenEnv == project.MCP.TokenEnv || provider.TokenEnv == project.MCP.ProjectKeyEnv) {
+		return false
+	}
+	credential := getenv(provider.TokenEnv)
+	if !validToken(credential) || credential == cfg.nodeToken {
+		return false
+	}
+	var models []string
+	var capacity int
+	for _, pool := range cfg.WorkerPools {
+		switch pool.ProviderID {
+		case "":
+		case provider.ProviderID:
+			models = append(models, pool.Model)
+			capacity += pool.Capacity
+		default:
+			return false
+		}
+	}
+	slices.Sort(models)
+	provider.models, provider.capacity, provider.credential = slices.Compact(models), capacity, credential
+	return capacity > 0
 }
 
 func (p projectConfig) prepareTools(static map[string]toolSpec, getenv func(string) string) bool {
