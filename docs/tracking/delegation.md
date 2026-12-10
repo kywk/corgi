@@ -58,3 +58,14 @@ E0 契約提供 E1、E3 事件模型、E4 基線及 U1 原型的共用依據。�
 ## Harness 與 Skill 管理
 
 [各角色任務、寫入範圍與交接條件](../requirements/agent-resources/delegation.md)
+
+## 終端客戶智能客服消費端
+
+[需求](../requirements/customer-assistant-consumer/spec.md) · [計畫](implementation.md#終端客戶智能客服消費端)
+
+| 任務／主責 | 前置與交付 | 驗收 |
+| --- | --- | --- |
+| CA-0 整合／架構 | 寫 `interfaces.md`，更新 HTTP v1 契約與 OpenAPI | 核心與宿主對契約無異議 |
+| CA-1、CA-2 Gateway 核心 | 依 CA-0 實作串流與掛點；schema 變更依 Flyway 規則 | 契約測試與 `integration/` 合成宿主案例通過 |
+| CA-3 Agent 整合 | 建議設定、範例與政策拒絕工具綁定的驗證 | 合成宿主可呼叫；工具綁定被拒；不合 schema 不外流 |
+| CA-4、CA-5 QA | 補契約測試鎖欄位與竄改拒絕；三組合成客服 Project 互查 404 | 回填 CA-4、CA-5 結果 |
