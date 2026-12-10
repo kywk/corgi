@@ -1,6 +1,19 @@
 import { createContext, useContext, useLayoutEffect } from 'react';
 import { Button } from '@agent-gateway/ui';
-import type { AdminScope } from './api';
+import type { AdminScope, AdminSession } from './api';
+import { workbenchAction } from './workbench-auth';
+
+export const rudyDiagnosisAction = 'rudy.model.diagnose';
+
+export function rudyScopeAllowed(session: AdminSession, scope: AdminScope) {
+  const workspace = session.workspaces.find(item => item.id === scope.workspace_id);
+  return workbenchAction(session, rudyDiagnosisAction, scope) &&
+    (!scope.workspace_id || Boolean(workspace && (!scope.project_id || workspace.project_ids.includes(scope.project_id))));
+}
+
+export function rudyDialogAllowed(available: boolean, scope: AdminScope | undefined, canDiagnose: (scope: AdminScope) => boolean) {
+  return available && (!scope || canDiagnose(scope));
+}
 
 export interface RudyPageContext {
   scope?: AdminScope;

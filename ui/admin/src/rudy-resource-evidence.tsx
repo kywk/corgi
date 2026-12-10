@@ -31,8 +31,8 @@ function EvidenceCell({ result, label, href }: { result?: EvidenceResult; label:
   </div>;
 }
 
-export function RudyResourceComparison({ comparison, prepare, href, edit, releaseHref }: {
-  comparison: ResourceComparison; prepare: (body: EvidencePreparation, key: string) => Promise<SandboxRun>;
+export function RudyResourceComparison({ comparison, workspace, prepare, href, edit, releaseHref }: {
+  comparison: ResourceComparison; workspace: string; prepare: (body: EvidencePreparation, key: string) => Promise<SandboxRun>;
   href: (id: string) => string; edit: () => void; releaseHref: string;
 }) {
   const plan = comparison.plan!;
@@ -69,7 +69,7 @@ export function RudyResourceComparison({ comparison, prepare, href, edit, releas
         window.location.hash = href(quote.run_id);
       });
     }}>
-      <p><strong>{plan.settings.workspace_id}</strong> ／ Worker <code>{plan.settings.worker_id}</code> ／ 模型 <code>{plan.settings.model_id}</code></p>
+      <p><strong>{workspace}</strong> ／ Worker <code>{plan.settings.worker_id}</code> ／ 模型 <code>{plan.settings.provider_id} · {plan.settings.model_id}</code></p>
       {plan.settings.test_site_id ? <p>測試站 <code>{plan.settings.test_site_id}</code></p> : null}
       <Field label="重驗對象">{control => <select {...control} value={selectedSide} disabled={action.busy}
         onChange={event => {
@@ -106,7 +106,7 @@ export function RudyResourceComparison({ comparison, prepare, href, edit, releas
 export function RudyReleaseEvidence({ evidence, href }: { evidence: ResourceEvidence; href?: (id: string) => string }) {
   return <div className="ag-stack rudy-evidence">
     <h4>發布必要案例 · 方案 v{evidence.plan_version}</h4>
-    <p>Workspace <code>{evidence.workspace_id}</code> ／ Worker <code>{evidence.worker_id}</code> ／ 模型 <code>{evidence.model_id}</code></p>
+    <p>Workspace <code>{evidence.workspace_id}</code> ／ Worker <code>{evidence.worker_id}</code> ／ 模型 <code>{evidence.provider_id} · {evidence.model_id}</code></p>
     {evidence.test_site_id ? <p>測試站 <code>{evidence.test_site_id}</code></p> : null}
     {evidence.preflight_id ? <p>預檢編號 <code>{evidence.preflight_id}</code></p> : null}
     <DataTable caption="發布必要案例" className="rudy-evidence-table">

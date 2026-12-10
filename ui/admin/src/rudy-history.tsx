@@ -10,10 +10,10 @@ import './rudy-history.css';
 
 type HistoryAPI = ReturnType<typeof rudyHistoryAPI>;
 
-export function RudyHistory({ request, workspace, conversationID, onConversationChange }: {
-  request: AdminRequest; workspace: string; conversationID?: string; onConversationChange: (id?: string) => void;
+export function RudyHistory({ request, workspace, project, conversationID, onConversationChange }: {
+  request: AdminRequest; workspace: string; project?: string; conversationID?: string; onConversationChange: (id?: string) => void;
 }) {
-  const api = useMemo(() => rudyHistoryAPI(request, workspace), [request, workspace]);
+  const api = useMemo(() => rudyHistoryAPI(request, workspace, project), [request, workspace, project]);
   const heading = useRef<HTMLHeadingElement>(null);
   const title = useId();
   const [message, setMessage] = useState('');
@@ -22,13 +22,13 @@ export function RudyHistory({ request, workspace, conversationID, onConversation
   return <section className="rudy-session-history" aria-labelledby={title}>
     <h3 id={title} tabIndex={-1} ref={heading}>私人歷程</h3>
     <p className="rudy-announcement" role="status">{message}</p>
-    {conversationID ? <ConversationDetail key={conversationID} api={api} workspace={workspace} id={conversationID}
+    {conversationID ? <ConversationDetail key={conversationID} api={api} workspace={workspace} project={project} id={conversationID}
       onBack={() => onConversationChange()} onDelete={() => { setMessage('已刪除私人對話。'); onConversationChange(); }} /> :
-      <ConversationList api={api} select={id => { setMessage(''); onConversationChange(id); }} />}
+      <ConversationList api={api} project={project} select={id => { setMessage(''); onConversationChange(id); }} />}
   </section>;
 }
 
-function ConversationList({ api, select }: { api: HistoryAPI; select: (id: string) => void }) {
+function ConversationList({ api, project, select }: { api: HistoryAPI; project?: string; select: (id: string) => void }) {
   const [pages, setPages] = useState<string[]>([]);
   const read = useCallback((signal: AbortSignal) => api.list(pages.at(-1), signal), [api, pages]);
   const list = useAdminRead(read);
@@ -46,7 +46,7 @@ function ConversationList({ api, select }: { api: HistoryAPI; select: (id: strin
           <span>更新於 <DateTime value={item.updated_at} /></span>
         </Button>
       </li>)}
-    </ul> : list.data ? <p className="ag-hint">這個 Workspace 目前沒有私人對話。</p> : null}
+    </ul> : list.data ? <p className="ag-hint">這個 {project ? 'Project' : 'Workspace'} 目前沒有私人對話。</p> : null}
     {pages.length || list.data?.next_before ? <div className="ag-actions">
       {pages.length ? <Button disabled={list.loading} onClick={() => setPages(value => value.slice(0, -1))}>上一頁</Button> : null}
       {list.data?.next_before ? <Button disabled={list.loading} onClick={() => {
@@ -57,8 +57,8 @@ function ConversationList({ api, select }: { api: HistoryAPI; select: (id: strin
   </>;
 }
 
-function ConversationDetail({ api, workspace, id, onBack, onDelete }: {
-  api: HistoryAPI; workspace: string; id: string; onBack: () => void; onDelete: () => void;
+function ConversationDetail({ api, workspace, project, id, onBack, onDelete }: {
+  api: HistoryAPI; workspace: string; project?: string; id: string; onBack: () => void; onDelete: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const read = useCallback((signal: AbortSignal) => api.get(id, signal), [api, id]);
@@ -80,13 +80,13 @@ function ConversationDetail({ api, workspace, id, onBack, onDelete }: {
           <small><DateTime value={exchange.created_at} /> · <code>{exchange.work_id}</code></small>
         </li>)}
       </ol> : <p className="ag-hint">這筆對話目前沒有問答。</p>}
-      {detail.data.has_evidence ? <ConversationEvidence api={api} workspace={workspace} id={id} /> : null}
+      {detail.data.has_evidence ? <ConversationEvidence api={api} workspace={workspace} project={project} id={id} /> : null}
       <DeleteRudyConversation remove={() => api.remove(id)} onDelete={onDelete} />
     </> : null}
   </>;
 }
 
-function ConversationEvidence({ api, workspace, id }: { api: HistoryAPI; workspace: string; id: string }) {
+function ConversationEvidence({ api, workspace, project, id }: { api: HistoryAPI; workspace: string; project?: string; id: string }) {
   const read = useCallback((signal: AbortSignal) => api.evidence(id, signal), [api, id]);
   const evidence = useAdminRead(read, 5000);
   const denied = evidence.failure instanceof AdminError && [403, 404].includes(evidence.failure.status);
@@ -98,7 +98,7 @@ function ConversationEvidence({ api, workspace, id }: { api: HistoryAPI; workspa
         <summary>工作證據</summary>
         <RudyEvidenceView summary={evidence.data} workspace={workspace} showLink />
       </details>
-      <RudyHandoffShare api={api} workspace={workspace} conversationID={id} />
+      <RudyHandoffShare api={api} workspace={workspace} project={project} conversationID={id} />
     </> : null}
   </>;
 }
@@ -127,14 +127,14 @@ function DeleteRudyConversation({ remove, onDelete }: { remove: () => Promise<vo
   </>;
 }
 
-export function SaveRudyEvidence({ request, workspace, evidence, onSaved }: {
-  request: AdminRequest; workspace: string; evidence: RudyEvidenceRef; onSaved: (conversationID: string) => void;
+export function SaveRudyEvidence({ request, workspace, project, evidence, onSaved }: {
+  request: AdminRequest; workspace: string; project?: string; evidence: RudyEvidenceRef; onSaved: (conversationID: string) => void;
 }) {
   const saving = useAdminAction();
   return <>
     <div className="ag-actions"><Button disabled={saving.busy} onClick={() => {
       void saving.run(async () => {
-        const conversation = await rudyHistoryAPI(request, workspace).create(evidence);
+        const conversation = await rudyHistoryAPI(request, workspace, project).create(evidence);
         onSaved(conversation.conversation_id);
       });
     }}>{saving.busy ? '儲存中…' : '儲存到私人歷程'}</Button></div>

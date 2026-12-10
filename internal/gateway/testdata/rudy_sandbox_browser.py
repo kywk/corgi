@@ -14,16 +14,20 @@ def capture(page, name):
         page.screenshot(path=str(Path(directory) / f"{name}.png"), full_page=True)
 
 
+MODEL = ("sandbox-provider", "fixture-model")
+
+
 def prepare(page, worker, model):
     form = page.locator(".rudy-sandbox form")
     expect(form).to_be_visible()
-    form.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
-    for label, target in (("試跑 Worker", worker), ("測試模型", model)):
-        control = form.get_by_role("combobox", name=label, exact=True)
-        if target is None:
-            control.select_option(label="自動選擇")
-        else:
-            control.select_option(target)
+    form.get_by_role("combobox", name="Workspace", exact=True).select_option("alpha")
+    worker_control = form.get_by_role("combobox", name="試跑 Worker", exact=True)
+    model_control = form.get_by_role("combobox", name="測試模型", exact=True)
+    if worker is None:
+        worker_control.select_option(label="自動選擇")
+    else:
+        worker_control.select_option(worker)
+    model_control.select_option(label=f"{model[0]} · {model[1]} · TWD" if model else "自動選擇")
     page.get_by_label("本次費用上限").fill("0.20")
     page.get_by_label("案例名稱").fill("首版 Skill 合成案例")
     page.get_by_label("案例輸入（JSON）").fill('{"record":"browser synthetic"}')
@@ -42,7 +46,9 @@ def prepare(page, worker, model):
     response = sent.value
     assert response.status == 201, response.text()
     body = response.request.post_data_json
-    for key, target in (("worker_id", worker), ("model_id", model)):
+    assert body["input_kind"] == "synthetic" and "workspace_id" not in body, body
+    provider_id, model_id = model or (None, None)
+    for key, target in (("worker_id", worker), ("provider_id", provider_id), ("model_id", model_id)):
         if target is None:
             assert key not in body, body
         else:
@@ -63,7 +69,7 @@ def main():
         page.set_default_timeout(7000)
         errors = []
         page.on("pageerror", lambda error: errors.append(error))
-        page.goto(f"{base}/#projects/alpha/agent-resources?resource_id={resource}")
+        page.goto(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}")
         page.wait_for_load_state("networkidle")
         expect(page.get_by_text("尚未發布", exact=True).first).to_be_visible()
         page.get_by_role("link", name="隔離試跑").press("Enter")
@@ -71,13 +77,13 @@ def main():
         expect(page.locator(".rudy-sandbox form")).to_be_visible()
         capture(page, "rudy-sandbox-form")
 
-        offline = prepare(page, "sandbox-b", "assist")
+        offline = prepare(page, "sandbox-b", MODEL)
         assert offline["target_worker_id"] == "sandbox-b" and offline["reason_code"] == "worker_offline", offline
         expect(page.get_by_text("Worker 目前離線。", exact=False)).to_be_visible()
         expect(page.get_by_role("button", name="確認費用並開始試跑")).to_have_count(0)
         page.get_by_role("link", name="返回試跑與歷程").click()
 
-        prepare(page, "sandbox-a", "assist")
+        prepare(page, "sandbox-a", MODEL)
         expect(page.get_by_text("Project 費用硬上限", exact=True)).to_be_visible()
         expect(page.get_by_text("TWD 0.25", exact=True)).to_be_visible()
         expect(page.get_by_text("TWD 0.16864", exact=True)).to_be_visible()
@@ -105,11 +111,11 @@ def main():
         page.get_by_role("link", name="返回試跑與歷程").click()
         automatic = prepare(page, None, None)
         assert automatic["auto_worker"] and automatic["auto_model"], automatic
-        assert automatic["target_worker_id"] == "sandbox-a" and automatic["target_model_id"] == "assist", automatic
+        assert automatic["target_worker_id"] == "sandbox-a" and (automatic["target_provider_id"], automatic["target_model_id"]) == MODEL, automatic
         assert "actual_worker_id" not in automatic, automatic
         expect(page.get_by_text("自動選擇的 Worker", exact=True)).to_be_visible()
         expect(page.get_by_text("自動選擇的模型", exact=True)).to_be_visible()
-        expect(page.get_by_text("assist · fixture-model", exact=True)).to_be_visible()
+        expect(page.get_by_text("sandbox-provider · fixture-model", exact=True)).to_be_visible()
         expect(page.get_by_text("TWD 0.16864", exact=True)).to_be_visible()
         page.get_by_role("button", name="確認費用並開始試跑").press("Enter")
         expect(page.get_by_text("試跑完成", exact=True)).to_be_visible(timeout=12000)

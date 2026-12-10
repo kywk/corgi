@@ -28,8 +28,8 @@ def workspace(page):
     capture(page, "workspace-applied")
     receipt_url = page.url
     panel.get_by_role("link", name="前往 Workspace").click()
-    expect(page).to_have_url(re.compile(r"workbench_workspace_id=empty-workspace"))
-    expect(page.get_by_role("heading", name="此範圍尚無已授權的 Project")).to_be_visible()
+    expect(page).to_have_url(re.compile(r"workspace_id=empty-workspace"))
+    expect(page.get_by_role("heading", name="此 Workspace 尚無 Project")).to_be_visible()
     page.goto(receipt_url)
 
 
@@ -87,17 +87,21 @@ def run_case(page, comparison):
 
 
 def evidence(page, base, resource, draft):
-    page.goto(f"{base}/#projects/alpha/agent-resources?resource_id={resource}")
+    page.goto(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}")
     page.get_by_role("link", name="隔離試跑").press("Enter")
     form = page.get_by_role("region", name=f"試跑草稿第 {draft} 版")
-    form.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
+    form.get_by_role("combobox", name="Workspace", exact=True).select_option("alpha")
     form.get_by_role("combobox", name="試跑 Worker").select_option("sandbox-a")
-    form.get_by_role("combobox", name="測試模型").select_option("assist")
+    form.get_by_role("combobox", name="測試模型").select_option(label="sandbox-provider · fixture-model · TWD")
     form.get_by_label("本次費用上限（TWD）").fill("0.20")
     fill_case(form.get_by_role("group", name="案例 1"), "先跑的合成案例")
     form.get_by_role("button", name="新增案例").click()
     fill_case(form.get_by_role("group", name="案例 2"), "後跑的合成案例")
-    form.get_by_role("button", name="儲存發布必要案例").click()
+    with page.expect_response(lambda reply: reply.request.method == "PUT" and reply.url.endswith("/sandbox/evidence")) as saved:
+        form.get_by_role("button", name="儲存發布必要案例").click()
+    assert saved.value.ok, saved.value.text()
+    settings = saved.value.request.post_data_json["settings"]
+    assert (settings["provider_id"], settings["model_id"], settings["input_kind"]) == ("sandbox-provider", "fixture-model", "synthetic"), settings
     comparison = page.get_by_role("region", name="必要案例與版本比較")
     expect(comparison.get_by_text("草稿已通過 0／2 項必要案例。")).to_be_visible()
 
@@ -151,12 +155,18 @@ def main():
         peer = reviewer.new_page()
         peer.set_default_timeout(8000)
         peer.on("pageerror", lambda error: errors.append(error))
-        peer.goto(page.url)
+        resource_path = f"/v1/admin/workspaces/alpha/projects/qa/agent-resources/{resource}"
+        with peer.expect_response(lambda reply: reply.request.method == "GET" and reply.url.endswith(f"{resource_path}/draft")) as review:
+            peer.goto(page.url)
+        assert review.value.ok, review.value.status
         expect(peer.get_by_role("heading", name="發布必要案例 · 方案 v1")).to_be_visible()
         peer.get_by_role("button", name="核准草稿", exact=True).press("Enter")
         expect(peer.get_by_role("button", name="確認發布 v2")).to_be_visible()
         capture(peer, "named-approval")
-        peer.get_by_role("button", name="確認發布 v2").press("Enter")
+        with peer.expect_response(lambda reply: reply.request.method == "GET" and reply.url.endswith(f"{resource_path}/versions/2")) as version:
+            peer.get_by_role("button", name="確認發布 v2").press("Enter")
+        assert version.value.ok, version.value.status
+        expect(peer).to_have_url(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}&revision=2")
         expect(peer.get_by_text("預檢編號", exact=False)).to_be_visible()
         expect(peer.get_by_role("table", name="發布必要案例").get_by_text("通過", exact=True)).to_have_count(2)
         assert not errors, errors

@@ -3,7 +3,7 @@ import { Button, Field, Notice } from '@agent-gateway/ui';
 import { AdminError } from './api';
 import type { AdminRequest } from './api';
 import { DateTime, ReadFeedback, useAdminAction, useAdminRead } from './components';
-import { adminHref, agentResourcesHref, scopedHref } from './routes';
+import { adminHref, agentResourcesHref, scopedHref, scopeQuery } from './routes';
 import { rudyHistoryAPI } from './rudy-history-api';
 import type { RudyEvidenceFact, RudyEvidenceSummary, RudyHandoffPreview } from './rudy-history-api';
 
@@ -78,8 +78,8 @@ function EvidenceFacts({ title, facts }: { title: string; facts: RudyEvidenceFac
   </div>;
 }
 
-export function RudyHandoffShare({ api, workspace, conversationID }: {
-  api: ReturnType<typeof rudyHistoryAPI>; workspace: string; conversationID: string;
+export function RudyHandoffShare({ api, workspace, project, conversationID }: {
+  api: ReturnType<typeof rudyHistoryAPI>; workspace: string; project?: string; conversationID: string;
 }) {
   const [preview, setPreview] = useState<RudyHandoffPreview>();
   const [link, setLink] = useState('');
@@ -106,7 +106,9 @@ export function RudyHandoffShare({ api, workspace, conversationID }: {
     void action.run(async () => {
       const handoff = await api.share(conversationID, preview.preview_token);
       const url = new URL(window.location.href);
-      url.hash = adminHref('scope', { query: { workspace_id: workspace, rudy_handoff: handoff.handoff_id } });
+      url.hash = adminHref('scope', { query: {
+        ...scopeQuery({ workspace_id: workspace, project_id: project }), rudy_handoff: handoff.handoff_id,
+      } });
       setLink(url.href);
       setPreview(undefined);
     });
@@ -136,22 +138,31 @@ export function RudyHandoffShare({ api, workspace, conversationID }: {
   </div>;
 }
 
-export function RudyHandoffRoute({ request, query }: { request: AdminRequest; query: URLSearchParams }) {
+export function RudyHandoffRoute({ request, query, onAccessLost }: { request: AdminRequest; query: URLSearchParams; onAccessLost: () => void }) {
   const workspace = query.get('workspace_id');
+  const project = query.get('project_id') ?? undefined;
   const id = query.get('rudy_handoff');
-  return workspace && id ? <RudyHandoffDialog key={JSON.stringify([workspace, id])}
-    request={request} workspace={workspace} id={id} /> : null;
+  return workspace && id ? <RudyHandoffDialog key={JSON.stringify([workspace, project, id])}
+    request={request} workspace={workspace} project={project} id={id} onAccessLost={onAccessLost} /> : null;
 }
 
-function RudyHandoffDialog({ request, workspace, id }: { request: AdminRequest; workspace: string; id: string }) {
+function RudyHandoffDialog({ request, workspace, project, id, onAccessLost }: {
+  request: AdminRequest; workspace: string; project?: string; id: string; onAccessLost: () => void;
+}) {
   const title = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  const read = useCallback((signal: AbortSignal) => rudyHistoryAPI(request, workspace).handoff(id, signal), [request, workspace, id]);
+  const hasRead = useRef(false);
+  const read = useCallback(async (signal: AbortSignal) => {
+    const evidence = await rudyHistoryAPI(request, workspace, project).handoff(id, signal);
+    if (!signal.aborted) hasRead.current = true;
+    return evidence;
+  }, [request, workspace, project, id]);
   const handoff = useAdminRead(read, 5000);
   const denied = handoff.failure instanceof AdminError && [403, 404].includes(handoff.failure.status);
   useLayoutEffect(() => { if (!dialog.current?.open) dialog.current?.showModal(); }, []);
+  useLayoutEffect(() => { if (denied && hasRead.current) onAccessLost(); }, [denied, onAccessLost]);
   return <dialog className="ag-ui rudy-panel rudy-shared-handoff" aria-labelledby={title} ref={dialog}
-    onClose={() => { window.location.hash = scopedHref('scope', { workspace_id: workspace }); }}>
+    onClose={() => { window.location.hash = scopedHref('scope', { workspace_id: workspace, project_id: project }); }}>
     <header>
       <h1 id={title}>Rudy 診斷交接</h1>
       <Button compact onClick={() => dialog.current?.close()}>關閉交接</Button>

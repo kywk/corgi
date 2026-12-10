@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 
-TASK_PAGE = "#tasks/rudy-task?workbench_workspace_id=ws-notes&workbench_project_id=pr-notes"
+TASK_PAGE = "#tasks/rudy-task?workspace_id=ws-notes&project_id=pr-notes"
 PRIVATE_QUESTION = "私人提問 fixture private prompt"
 FOLLOW_UP = "請核對接下來的操作。"
 
@@ -70,6 +70,7 @@ def main():
     tokens = json.load(sys.stdin)
     answer = tokens["answer"]
     history = f"{base}/v1/admin/workspaces/ws-notes/rudy/conversations"
+    project = "project_id=pr-notes"
     turns = f"{base}/v1/admin/rudy/chat/turns"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True)
@@ -84,9 +85,10 @@ def main():
 
             panel = open_rudy(owner)
             ask(panel, PRIVATE_QUESTION, answer)
-            conversations = owner.request.get(history).json()["conversations"]
+            conversations = owner.request.get(f"{history}?{project}").json()["conversations"]
             assert len(conversations) == 1 and conversations[0]["has_evidence"], conversations
-            path = f"{history}/{conversations[0]['conversation_id']}"
+            assert owner.request.get(history).json()["conversations"] == []
+            path = f"{history}/{conversations[0]['conversation_id']}?{project}"
             first = owner.request.get(path).json()["exchanges"]
             assert len(first) == 1 and first[0]["question"] == PRIVATE_QUESTION and first[0]["answer"] == answer
 
@@ -102,7 +104,7 @@ def main():
             ask(panel, FOLLOW_UP, answer)
             exchanges = owner.request.get(path).json()["exchanges"]
             assert [row["question"] for row in exchanges] == [PRIVATE_QUESTION, FOLLOW_UP], exchanges
-            assert len(owner.request.get(history).json()["conversations"]) == 1
+            assert len(owner.request.get(f"{history}?{project}").json()["conversations"]) == 1
 
             panel.get_by_role("button", name="開啟私人歷程").press("Enter")
             panel.get_by_role("button", name="預覽交接摘要").press("Enter")
@@ -126,6 +128,7 @@ def main():
             field = panel.get_by_role("textbox", name="交接連結")
             expect(field).to_be_focused()
             link = field.input_value()
+            assert f"workspace_id=ws-notes&{project}" in urlsplit(link).fragment
             owner.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
             panel.get_by_role("button", name="複製交接連結").click()
             expect(panel.get_by_role("status").filter(has_text="已複製交接連結。")).to_be_visible()
@@ -143,7 +146,7 @@ def main():
             denied.close()
 
             delete_conversation(panel)
-            expect(panel.get_by_text("這個 Workspace 目前沒有私人對話。", exact=True)).to_be_visible()
+            expect(panel.get_by_text("這個 Project 目前沒有私人對話。", exact=True)).to_be_visible()
             assert owner.request.get(path).status == 404
             for exchange in exchanges:
                 assert owner.request.get(f"{turns}/{exchange['work_id']}").status == 404
@@ -154,7 +157,7 @@ def main():
             expect(peer.get_by_role("heading", name="任務明細", exact=True)).to_be_visible()
 
             panel.get_by_role("button", name="關閉 Rudy").click()
-            owner.goto(base + "/#scope?workbench_workspace_id=ws-records")
+            owner.goto(base + "/#scope?workspace_id=ws-records")
             panel = open_rudy(owner)
             expect(panel.get_by_text("ws-records", exact=True)).to_be_visible()
             panel.get_by_role("button", name="開啟私人歷程").press("Enter")

@@ -1,18 +1,27 @@
 import { json } from './api';
 import type { AdminRequest, AdminScope } from './api';
+import type { ProviderModelRef } from './workbench-api';
 
 export interface SandboxOption {
   id: string;
   name: string;
   reason_code?: string;
-  currency?: string;
+}
+
+export interface SandboxModelOption extends ProviderModelRef {
+  name: string;
+  currency: string;
+}
+
+export function sandboxModelValue(model: ProviderModelRef) {
+  return JSON.stringify([model.provider_id, model.model_id]);
 }
 
 export interface SandboxWorkspace {
   id: string;
   name: string;
   workers: SandboxOption[];
-  models: SandboxOption[];
+  models: SandboxModelOption[];
   test_sites?: SandboxTestSite[];
 }
 
@@ -51,6 +60,7 @@ export interface SandboxRun {
   requested_by: string;
   target_worker_id: string;
   actual_worker_id?: string;
+  target_provider_id: string;
   target_model_id: string;
   auto_worker?: boolean;
   auto_model?: boolean;
@@ -98,10 +108,8 @@ export interface SandboxRun {
   }[];
 }
 
-export interface SandboxPreparation {
-  workspace_id: string;
+interface SandboxSettings {
   worker_id?: string;
-  model_id?: string;
   draft_version: number;
   cost_cap_micros: string;
   model_requests_per_case: number;
@@ -109,7 +117,8 @@ export interface SandboxPreparation {
   test_site_id?: string;
 }
 
-export type SandboxPlanSettings = SandboxPreparation & { worker_id: string; model_id: string };
+export type SandboxPreparation = SandboxSettings & (ProviderModelRef | { provider_id?: never; model_id?: never });
+export type SandboxPlanSettings = SandboxSettings & ProviderModelRef & { worker_id: string };
 
 export interface EvidenceResult {
   status: Verdict | 'pending';
@@ -125,11 +134,10 @@ export interface EvidenceCase {
   baseline?: EvidenceResult;
 }
 
-export interface ResourceEvidence {
+export interface ResourceEvidence extends ProviderModelRef {
   plan_version: number;
   workspace_id: string;
   worker_id: string;
-  model_id: string;
   test_site_id?: string;
   preflight_id?: string;
   cases: EvidenceCase[];
