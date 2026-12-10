@@ -51,6 +51,11 @@ const (
 
 func newLiveGateway(t *testing.T) *liveGateway {
 	t.Helper()
+	return newLiveGatewayWithProviderSession(t, true)
+}
+
+func newLiveGatewayWithProviderSession(t *testing.T, seedProviderSession bool) *liveGateway {
+	t.Helper()
 	dsn := testdb.New(t)
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -117,11 +122,13 @@ func newLiveGateway(t *testing.T) *liveGateway {
 	g.api(200, "PUT", provider, g.admin, map[string]any{
 		"kind": "mcp_manager", "name": liveProvider, "connection_mode": "outbound", "enabled": true, "expected_version": 0,
 	})
-	credential := g.api(201, "POST", provider+"/credentials", g.admin, map[string]any{})["token"].(string)
-	g.api(200, "POST", "/v1/model-providers/"+liveProvider+"/sessions", credential, map[string]any{
-		"protocol_version": 1, "client_name": "test", "client_version": "1",
-		"manager_id": liveProvider, "revision": 1, "models": []string{liveClaude, liveCodex}, "max_workers": 5, "busy_workers": 0,
-	})
+	if seedProviderSession {
+		credential := g.api(201, "POST", provider+"/credentials", g.admin, map[string]any{})["token"].(string)
+		g.api(200, "POST", "/v1/model-providers/"+liveProvider+"/sessions", credential, map[string]any{
+			"protocol_version": 1, "client_name": "test", "client_version": "1",
+			"manager_id": liveProvider, "revision": 1, "models": []string{liveClaude, liveCodex}, "max_workers": 5, "busy_workers": 0,
+		})
+	}
 	g.api(200, "PUT", "/v1/admin/workspaces/"+liveWorkspace+"/provider-grants/"+liveProvider, g.admin, map[string]bool{"enabled": true})
 	return g
 }

@@ -1,0 +1,37 @@
+{
+  "gateway_url": "https://gateway.example.invalid/corgi",
+  "node_id": "example-notes-manager",
+  "kind": "manager",
+  "model_route": "external",
+  "capacity": 2,
+  "capabilities": ["notes.summarize"],
+  "state_dir": "/absolute/path/to/manager-state",
+  "model_provider": {
+    "provider_id": "example-notes-provider",
+    "token_env": "CORGI_PROVIDER_TOKEN"
+  },
+  "worker_pools": [
+    {
+      "pool_id": "notes",
+      "provider_id": "example-notes-provider",
+      "model": "notes-summarizer",
+      "capacity": 2,
+      "host": {
+        "type": "claude_code",
+        "command": ["claude", "-p", "--model", "sonnet", "--plugin-dir", "/absolute/path/to/corgi/plugins/worker", "使用 corgi-worker Skill 處理一件 Corgi 任務"],
+        "working_dir": "/absolute/path/to/manager-work",
+        "env_allowlist": ["PATH", "HOME", "ANTHROPIC_API_KEY"],
+        "max_runtime_seconds": 3600,
+        "stop_grace_seconds": 30
+      }
+    }
+  ],
+  "projects": [
+    {
+      "workspace_id": "example-workspace",
+      "project_id": "example-notes",
+      "result_url": "https://notes.example.invalid/results",
+      "token_env": "NOTES_CALLBACK_TOKEN"
+    }
+  ]
+}

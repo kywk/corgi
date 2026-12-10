@@ -19,10 +19,10 @@ import (
 	"github.com/whippet/corgi/internal/modelmeter"
 )
 
-// Node session client (contracts/node-sessions-v1.md). A sessionLink owns one
+// Session client (contracts/node-sessions-v1.md). A sessionLink owns one
 // outbound connection to the Gateway: it opens the session, prefers WebSocket,
-// falls back to long polling, and delivers full "state" snapshots to the
-// Manager loop. State-changing calls (claim, finish, ...) stay on HTTP.
+// falls back to long polling, and delivers full "state" snapshots. State-changing
+// calls (claim, finish, accept, result) stay on HTTP.
 
 const (
 	sessionSubprotocol  = "corgi.session.v1"
@@ -30,6 +30,7 @@ const (
 	sessionWriteTimeout = 10 * time.Second
 	sessionReadLimit    = 1 << 20
 	sessionOpenTimeout  = 10 * time.Second
+	sessionPostTimeout  = 5 * time.Second
 	wsBreakLimit        = 3
 	wsBreakWindow       = 5 * time.Minute
 	wsRetryInterval     = 30 * time.Minute
@@ -38,9 +39,9 @@ const (
 
 var (
 	errSessionSuperseded = &APIError{Status: http.StatusConflict, Code: "session_superseded"}
-	errSessionReopen     = errors.New("reopen node session")
-	errSwitchToPoll      = errors.New("switch node session to long poll")
-	errSwitchToSocket    = errors.New("switch node session to websocket")
+	errSessionReopen     = errors.New("reopen session")
+	errSwitchToPoll      = errors.New("switch session to long poll")
+	errSwitchToSocket    = errors.New("switch session to websocket")
 )
 
 // retryAfterError asks the link to wait at least this long before retrying.
@@ -94,11 +95,16 @@ type sessionOpened struct {
 	ModelCallTimeoutSeconds  int64 `json:"model_call_timeout_seconds"`
 }
 
-// sessionBeat is the heartbeat content: the same fields as /heartbeat.
-type sessionBeat struct {
-	nodeReadiness
-	Draining bool    `json:"draining"`
-	Leases   []Lease `json:"leases"`
+type sessionOpenFields struct {
+	ProtocolVersion    int    `json:"protocol_version"`
+	ClientName         string `json:"client_name"`
+	ClientVersion      string `json:"client_version"`
+	TransportFallbacks int    `json:"transport_fallbacks"`
+}
+
+type sessionPayload struct {
+	*sessionBeat
+	*providerBeat
 }
 
 // sessionState is one Gateway snapshot. It is always the complete latest state.
@@ -106,8 +112,9 @@ type sessionState struct {
 	Type string `json:"type"`
 	Ack  *int64 `json:"ack"`
 	heartbeat
-	LeaseTTLSeconds int64 `json:"lease_ttl_seconds"`
-	WorkAvailable   bool  `json:"work_available"`
+	LeaseTTLSeconds int64           `json:"lease_ttl_seconds"`
+	WorkAvailable   bool            `json:"work_available"`
+	Offers          []providerOffer `json:"offers"`
 	Session         struct {
 		SessionID  string `json:"session_id"`
 		Epoch      int64  `json:"epoch"`
@@ -124,14 +131,29 @@ type sessionEvent struct {
 	beatRejected bool   // Gateway rejected the heartbeat body
 }
 
+type sessionEndpoint struct {
+	root, path, token string
+	client            http.Client
+	accounting        bool
+}
+
+func (e sessionEndpoint) addHeaders(headers http.Header) {
+	if e.accounting {
+		headers.Set(modelmeter.AccountingHeader, "1")
+	}
+}
+
 type sessionLink struct {
-	client   *NodeClient
-	tuning   sessionTuning
-	register func(context.Context) (heartbeat, error)
-	events   chan sessionEvent
-	kick     chan struct{}
-	done     chan struct{}
-	cancel   context.CancelFunc
+	endpoint     sessionEndpoint
+	tuning       sessionTuning
+	openBody     func(int) any
+	register     func(context.Context) (heartbeat, error)
+	providerBeat func() providerBeat
+	accepted     atomic.Bool // Provider has an accepted call awaiting a result receipt.
+	events       chan sessionEvent
+	kick         chan struct{}
+	done         chan struct{}
+	cancel       context.CancelFunc
 
 	mu        sync.Mutex
 	beat      sessionBeat
@@ -147,9 +169,9 @@ type sessionLink struct {
 	closedByGW bool
 }
 
-func newSessionLink(client *NodeClient, tuning sessionTuning, register func(context.Context) (heartbeat, error)) *sessionLink {
+func newOutboundLink(endpoint sessionEndpoint, tuning sessionTuning, openBody func(int) any) *sessionLink {
 	return &sessionLink{
-		client: client, tuning: tuning.withDefaults(), register: register,
+		endpoint: endpoint, tuning: tuning.withDefaults(), openBody: openBody,
 		events: make(chan sessionEvent, 16), kick: make(chan struct{}, 1), done: make(chan struct{}),
 		useSocket: true,
 	}
@@ -171,7 +193,7 @@ func (l *sessionLink) stop() {
 	if opened != nil && !gone {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		l.client.closeSession(ctx, opened.SessionID)
+		l.endpoint.closeSession(ctx, opened.SessionID)
 	}
 }
 
@@ -189,17 +211,26 @@ func (l *sessionLink) publish(beat sessionBeat, force bool) uint64 {
 	l.gen++
 	gen := l.gen
 	l.mu.Unlock()
+	l.signal()
+	return gen
+}
+
+func (l *sessionLink) signal() {
 	select {
 	case l.kick <- struct{}{}:
 	default:
 	}
-	return gen
 }
 
-func (l *sessionLink) snapshot() (sessionBeat, uint64) {
+func (l *sessionLink) snapshot() (sessionPayload, uint64) {
+	if l.providerBeat != nil {
+		beat := l.providerBeat()
+		return sessionPayload{providerBeat: &beat}, 0
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.beat, l.gen
+	beat := l.beat
+	return sessionPayload{sessionBeat: &beat}, l.gen
 }
 
 func (l *sessionLink) run(ctx context.Context) {
@@ -222,7 +253,7 @@ func (l *sessionLink) run(ctx context.Context) {
 		switch {
 		case errors.Is(err, errSessionReopen):
 			err = nil
-		case errors.As(err, &apiErr) && apiErr.Code == "invalid_state" && !registered:
+		case l.register != nil && errors.As(err, &apiErr) && apiErr.Code == "invalid_state" && !registered:
 			// The node lost its registration: register again, then reopen.
 			registered = true
 			h, regErr := l.register(ctx)
@@ -236,12 +267,17 @@ func (l *sessionLink) run(ctx context.Context) {
 			}
 			l.send(ctx, sessionEvent{state: &sessionState{heartbeat: h}, registered: true})
 			continue
-		case nodeRejected(err) || errors.Is(err, errSessionSuperseded) || errors.Is(err, errNodeIdentity):
+		case l.rejected(err):
 			l.send(ctx, sessionEvent{err: err})
 			return
 		}
 		l.sleepBackoff(ctx, err)
 	}
+}
+
+func (l *sessionLink) rejected(err error) bool {
+	return nodeRejected(err) || errors.Is(err, errSessionSuperseded) || l.providerBeat != nil &&
+		(hasCode(err, "invalid_state") || hasCode(err, "manager_revision_conflict"))
 }
 
 func (l *sessionLink) send(ctx context.Context, ev sessionEvent) {
@@ -262,9 +298,8 @@ func (l *sessionLink) sleepBackoff(ctx context.Context, err error) {
 	if l.failures < 8 {
 		l.failures++
 	}
-	// Holding unfinished attempts: cap the pause at 2 seconds so the lease survives
-	// a 45-second outage (contract 1.0.3).
-	holding := len(l.beat.Leases) > 0
+	// Keep unfinished attempts and accepted calls within the contract's 2s cap.
+	holding := len(l.beat.Leases) > 0 || l.accepted.Load()
 	l.mu.Unlock()
 	ceiling := 30.0
 	if holding {
@@ -288,22 +323,22 @@ func (l *sessionLink) open(ctx context.Context) (*sessionOpened, http.Header, er
 	l.fallbacks = 0
 	l.mu.Unlock()
 	var opened sessionOpened
-	ctx, cancel := context.WithTimeout(ctx, sessionOpenTimeout)
+	ctx, cancel := context.WithTimeout(ctx, sessionPostTimeout)
 	defer cancel()
-	_, headers, err := l.client.post(ctx, "/sessions", struct {
-		ProtocolVersion    int    `json:"protocol_version"`
-		ClientName         string `json:"client_name"`
-		ClientVersion      string `json:"client_version"`
-		TransportFallbacks int    `json:"transport_fallbacks"`
-	}{1, "corgi-node", "1", fallbacks}, &opened)
+	_, headers, err := postGateway(ctx, &l.endpoint.client, l.endpoint.root+l.endpoint.path+"/sessions",
+		l.endpoint.token, "", l.openBody(fallbacks), &opened, func(req *http.Request) { l.endpoint.addHeaders(req.Header) })
 	if err != nil {
-		return nil, nil, err
+		return nil, headers, l.retryAfter(err, headers)
 	}
-	root := "/v1/nodes/" + url.PathEscape(l.client.nodeID) + "/sessions/" + url.PathEscape(opened.SessionID)
+	root := l.endpoint.path + "/sessions/" + url.PathEscape(opened.SessionID)
 	if !identifier.MatchString(opened.SessionID) || opened.Transports.WebSocket != root+"/stream" ||
 		opened.Transports.LongPoll != root+"/poll" || opened.HeartbeatIntervalSeconds <= 0 ||
 		opened.HeartbeatIntervalSeconds > 3600 {
 		return nil, nil, errors.New("invalid Gateway session response")
+	}
+	if l.providerBeat != nil {
+		// Provider availability has its own fixed 60s window.
+		opened.HeartbeatIntervalSeconds = min(opened.HeartbeatIntervalSeconds, 30)
 	}
 	return &opened, headers, nil
 }
@@ -329,7 +364,7 @@ func (l *sessionLink) serve(ctx context.Context, opened *sessionOpened) error {
 			l.mu.Unlock()
 		case errors.Is(err, errSwitchToSocket):
 			l.useSocket = true
-		case errors.Is(err, errSessionReopen), errors.Is(err, errSessionSuperseded), errors.Is(err, errNodeIdentity), nodeRejected(err):
+		case errors.Is(err, errSessionReopen), l.rejected(err):
 			return err
 		default:
 			l.sleepBackoff(ctx, err) // transient: retry on the same session
@@ -351,13 +386,22 @@ func (l *sessionLink) classify(ctx context.Context, err error, headers http.Head
 	case apiErr.Code == "session_expired":
 		l.markClosed()
 		return errSessionReopen
+	case apiErr.Status == http.StatusUnauthorized && l.providerBeat != nil:
+		l.markClosed()
+		return err
 	case apiErr.Status == http.StatusNotFound:
 		l.markClosed()
 		return errSessionReopen
 	case apiErr.Status == http.StatusBadRequest && apiErr.Code == "invalid_request":
 		l.send(ctx, sessionEvent{beatRejected: true})
 		return errSessionReopen
-	case apiErr.Status == http.StatusTooManyRequests || apiErr.Status == http.StatusServiceUnavailable:
+	}
+	return l.retryAfter(err, headers)
+}
+
+func (l *sessionLink) retryAfter(err error, headers http.Header) error {
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusTooManyRequests || apiErr.Status == http.StatusServiceUnavailable) {
 		if secs, convErr := strconv.Atoi(headers.Get("Retry-After")); convErr == nil && secs > 0 {
 			return &retryAfterError{err: err, after: time.Duration(secs) * l.tuning.backoffUnit}
 		}
@@ -371,8 +415,14 @@ func (l *sessionLink) markClosed() {
 	l.mu.Unlock()
 }
 
-func (l *sessionLink) emit(ctx context.Context, st *sessionState, gen uint64, headers http.Header) {
-	if st.Session.SessionID != "" && l.opened != nil && st.Session.SessionID != l.opened.SessionID {
+func (l *sessionLink) currentSession(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.opened != nil && l.opened.SessionID == id && !l.closedByGW
+}
+
+func (l *sessionLink) emit(ctx context.Context, opened *sessionOpened, st *sessionState, gen uint64) {
+	if st.Session.SessionID != "" && st.Session.SessionID != opened.SessionID {
 		return
 	}
 	l.mu.Lock()
@@ -383,21 +433,24 @@ func (l *sessionLink) emit(ctx context.Context, st *sessionState, gen uint64, he
 	} else {
 		st.HeartbeatIntervalSeconds = l.interval.Load()
 	}
+	if l.providerBeat != nil && len(st.Offers) == 0 {
+		return
+	}
+	st.Session.SessionID = opened.SessionID
 	l.send(ctx, sessionEvent{state: st, gen: gen})
 }
 
 // ---- WebSocket ----
 
 func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) error {
-	httpClient := l.client.client
+	httpClient := l.endpoint.client
 	httpClient.Timeout = 0 // the dial honors ctx; a client timeout would cut the stream
 	dialCtx, cancelDial := context.WithTimeout(ctx, sessionOpenTimeout)
-	conn, resp, err := websocket.Dial(dialCtx, l.client.rootURL+opened.Transports.WebSocket, &websocket.DialOptions{
-		HTTPClient: &httpClient,
-		HTTPHeader: http.Header{
-			"Authorization":             {"Bearer " + l.client.token},
-			modelmeter.AccountingHeader: {"1"},
-		},
+	headers := http.Header{"Authorization": {"Bearer " + l.endpoint.token}}
+	l.endpoint.addHeaders(headers)
+	conn, resp, err := websocket.Dial(dialCtx, l.endpoint.root+opened.Transports.WebSocket, &websocket.DialOptions{
+		HTTPClient:   &httpClient,
+		HTTPHeader:   headers,
 		Subprotocols: []string{sessionSubprotocol},
 	})
 	cancelDial()
@@ -411,7 +464,6 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 		return l.upgradeRejected(ctx, resp)
 	}
 	conn.SetReadLimit(sessionReadLimit)
-	defer conn.CloseNow()
 
 	var (
 		sentMu   sync.Mutex
@@ -419,9 +471,15 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 		gotState atomic.Bool
 	)
 	connCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	readErr := make(chan error, 1)
+	readerDone := make(chan struct{})
+	defer func() {
+		cancel()
+		conn.CloseNow()
+		<-readerDone
+	}()
 	go func() {
+		defer close(readerDone)
 		for {
 			readCtx, stop := context.WithTimeout(connCtx, l.tuning.readIdle)
 			var st sessionState
@@ -446,7 +504,7 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 				l.mu.Unlock()
 			}
 			st.Session.Transport = "websocket"
-			l.emit(connCtx, &st, gen, nil)
+			l.emit(connCtx, opened, &st, gen)
 		}
 	}()
 
@@ -463,7 +521,7 @@ func (l *sessionLink) runSocket(ctx context.Context, opened *sessionOpened) erro
 		return wsjson.Write(writeCtx, conn, struct {
 			Type string `json:"type"`
 			Seq  int64  `json:"seq"`
-			sessionBeat
+			sessionPayload
 		}{"heartbeat", seq, beat})
 	}
 	timer := time.NewTimer(0)
@@ -505,7 +563,7 @@ func (l *sessionLink) upgradeRejected(ctx context.Context, resp *http.Response) 
 	}
 	switch resp.StatusCode {
 	case http.StatusUnauthorized:
-		return apiErr
+		return l.classify(ctx, apiErr, resp.Header)
 	case http.StatusConflict, http.StatusNotFound, http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		return l.classify(ctx, apiErr, resp.Header)
 	}
@@ -527,6 +585,7 @@ func (l *sessionLink) socketClosed(ctx context.Context, err error, gotState bool
 	case 4011:
 		return errSwitchToPoll
 	case 4001:
+		l.markClosed()
 		return &APIError{Status: http.StatusUnauthorized, Code: "unauthenticated"}
 	case 4400:
 		l.send(ctx, sessionEvent{beatRejected: true})
@@ -568,6 +627,9 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 		wait = defaultPollWait
 	}
 	wait = min(wait, 60)
+	if l.providerBeat != nil {
+		wait = min(wait, defaultPollWait)
+	}
 	for ctx.Err() == nil {
 		if time.Now().After(l.nextSocket) {
 			l.mu.Lock()
@@ -592,13 +654,13 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 			}
 		}()
 		var st sessionState
-		httpClient := l.client.client
+		httpClient := l.endpoint.client
 		httpClient.Timeout = 0
-		_, headers, err := postGateway(pollCtx, &httpClient, l.client.rootURL+opened.Transports.LongPoll, l.client.token, "", struct {
-			sessionBeat
+		_, headers, err := postGateway(pollCtx, &httpClient, l.endpoint.root+opened.Transports.LongPoll, l.endpoint.token, "", struct {
+			sessionPayload
 			WaitSeconds int64 `json:"wait_seconds"`
 		}{beat, wait}, &st, func(req *http.Request) {
-			req.Header.Set(modelmeter.AccountingHeader, "1")
+			l.endpoint.addHeaders(req.Header)
 		})
 		cancel()
 		if err != nil {
@@ -608,7 +670,7 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 			return l.classify(ctx, err, headers)
 		}
 		st.Session.Transport = "long_poll"
-		l.emit(ctx, &st, gen, headers)
+		l.emit(ctx, opened, &st, gen)
 		if gap := l.tuning.minPollGap - time.Since(started); gap > 0 {
 			pause(ctx, gap)
 		}
@@ -616,16 +678,14 @@ func (l *sessionLink) runPoll(ctx context.Context, opened *sessionOpened) error 
 	return ctx.Err()
 }
 
-// ---- HTTP helpers on NodeClient ----
-
-func (c *NodeClient) closeSession(ctx context.Context, sessionID string) {
+func (e sessionEndpoint) closeSession(ctx context.Context, sessionID string) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete,
-		c.baseURL+c.nodePath+"/sessions/"+url.PathEscape(sessionID), nil)
+		e.root+e.path+"/sessions/"+url.PathEscape(sessionID), nil)
 	if err != nil {
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	if resp, err := c.client.Do(req); err == nil {
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	if resp, err := e.client.Do(req); err == nil {
 		resp.Body.Close()
 	}
 }

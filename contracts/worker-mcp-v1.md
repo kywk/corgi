@@ -126,6 +126,14 @@ Agent 資源能力由 `corgi_worker_check_in` 宣告。領件的 `agent_resource
 
 `worker-mcp serve` 常駐持有節點 session 與 journal，替每個空名額領件並啟動 Agent 宿主；`worker-mcp attach` 以環境變數 `CORGI_WORKER_ATTACH` 指向的本機 socket 轉送 stdio，不持有憑證。工具名稱、參數與輸出與本契約相同：`check_in` 立即回 `ready`，`claim` 回常駐服務已領到、綁定此 socket 的 assignment（重複呼叫回原 assignment），其餘工具由常駐服務以同一租約處理。子程序結束但沒有 `finish` 時由常駐服務依證據提交 `failed` 或保留 `tool_outcome_unknown` 收據；取消時由常駐服務終止整個程序群組，確認結束後才以 `cancelled`、`reclaimed: true` 回覆，符合上節回收條件。舊的無子命令單件模式保留。session 與傳輸見 [節點 session v1](node-sessions-v1.md)。
 
+### 外部 Manager 的 Provider session
+
+`kind: "manager"` 且 `model_route: "external"` 的 `node.json` 可加上 `"model_provider": {"provider_id":"example-manager","token_env":"CORGI_PROVIDER_TOKEN"}`。Provider 須為 `outbound` 的 `mcp_manager`。`token_env` 指定獨立核發的 Provider 憑證環境變數，禁止列入任何宿主群組的 `env_allowlist`。保留原有的節點憑證設定。
+
+至少有一個 `worker_pools[]` 群組須綁定相同的 `provider_id`，所有已綁定 Provider 的群組須用同一個 ID。該 ID 作為 `manager_id`。符合的群組提供去重且排序的 `models`、容量加總 `max_workers`、目前占用量 `busy_workers` 與剩餘 `free_slots`。依 Gateway 與 Provider 身分在 `state_dir` 保存模型集合和正整數 `revision`，重啟時沿用，模型集合變更才遞增。容量變更沿用原 revision。
+
+節點與 Provider 各自連線、心跳及退避。兩者優先使用 WebSocket，可改用長輪詢。Provider 憑證撤銷時只停止 Provider session，`SIGTERM` 關閉兩條 session。Provider 收到 Gateway 的反向呼叫時，依序 `accept` 並回報 `not_sent`，不聯絡上游。[推論供應反向呼叫](node-sessions-v1.md#推論供應反向呼叫)
+
 ## 資源政策 manifest v2
 
 stdio 使用 `contract_version:1`。宿主用 `corgi_worker_check_in` 宣告 v2 Agent 資源能力，接受的 `manifest_versions` 為 `[2]`。
@@ -154,3 +162,9 @@ stdio 使用 `contract_version:1`。宿主用 `corgi_worker_check_in` 宣告 v2 
 轉接器與宿主依 manifest 順序安裝分層指令，使用租約限定的固定資產並核對摘要。以 `loaded` 回報前停止工具呼叫及成功提交。`gateway_verified` 的候選輸出只傳 Gateway，不送宿主結果 callback。斷線時保留可對帳的請求紀錄與 lease，沿用原回收規則。
 
 `resource_policy_load_required` 為 `retryable:true`，可於有效載入回執後重送同一操作。`resource_policy_emergency_disabled`、`resource_policy_step_failed`、`resource_policy_result_mismatch` 為 `retryable:false`。錯誤形狀沿用 `isError`、`code` 及 `retryable`，省略正文、附件、輸出與憑證。
+
+## 版本紀錄
+
+| 版本 | 日期 | 內容 |
+| --- | --- | --- |
+| 1.1.0 | 2026-12-10 | `worker-mcp serve` 新增外部 Manager 的 `model_provider`，工具介面的 `contract_version` 維持 `1`。 |

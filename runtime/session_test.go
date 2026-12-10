@@ -591,7 +591,7 @@ func TestSessionRejectsRedirectedTransportPaths(t *testing.T) {
 }
 
 func TestSessionBackoffStaysWithinContractBounds(t *testing.T) {
-	l := newSessionLink(nil, sessionTuning{backoffUnit: time.Millisecond}, nil)
+	l := newOutboundLink(sessionEndpoint{}, sessionTuning{backoffUnit: time.Millisecond}, nil)
 	for i := 0; i < 20; i++ {
 		start := time.Now()
 		l.sleepBackoff(context.Background(), nil)
@@ -607,7 +607,7 @@ func TestSessionBackoffStaysWithinContractBounds(t *testing.T) {
 }
 
 func TestSessionBackoffCapsAtTwoUnitsWhileHoldingLeases(t *testing.T) {
-	l := newSessionLink(nil, sessionTuning{backoffUnit: 50 * time.Millisecond}, nil)
+	l := newOutboundLink(sessionEndpoint{}, sessionTuning{backoffUnit: 50 * time.Millisecond}, nil)
 	l.beat.Leases = []Lease{{AttemptID: "attempt-1", LeaseVersion: 1}}
 	for i := 0; i < 12; i++ {
 		start := time.Now()
