@@ -26,7 +26,7 @@
 
 **Blocked by:** 無
 
-**Status:** 開發完成，待驗收
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -45,8 +45,8 @@
 - [x] 改寫的測試在設定瀏覽器環境變數後通過；同一測試連跑兩次都通過。
 - [x] 刪除的測試在 repo 中沒有殘留引用（本票無刪除項目）。
 - [x] 設定全部瀏覽器環境變數後，`go test -count=1 -p 1 ./internal/gateway/ ./integration/` 除 18 號票的 6 項 Rudy 案例外沒有失敗；仍略過的測試逐項列出原因。
-- [ ] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過（瀏覽器案例略過）。
-- [ ] `npm --prefix ui run test:e2e` 仍通過。
+- [x] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過（OpenCode 以 `-race` 驗證；`integration/run.sh all` 28 通過、14 瀏覽器略過）。
+- [x] `npm --prefix ui run test:e2e` 仍通過。
 - [x] `go build ./...`、`go vet ./...` 通過。
 - [x] 文件同步：`integration/README.md` 案例表與實際測試一致。
 - [ ] 文件同步：交接文件「尚待環境驗證」的瀏覽器子案例一項更新（由 PM 處理）。
