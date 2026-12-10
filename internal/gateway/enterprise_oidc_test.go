@@ -445,6 +445,7 @@ func TestPostgresEnterpriseOIDCScope(t *testing.T) {
 }
 
 func TestPostgresEnterpriseOIDCBrowser(t *testing.T) {
+	const deepLink = "#tasks/task-notes-b?workspace_id=notes-project&project_id=qa"
 	python := os.Getenv("GATEWAY_TEST_BROWSER_PYTHON")
 	if python == "" {
 		t.Skip("set GATEWAY_TEST_BROWSER_PYTHON to a Python interpreter with Playwright")
@@ -458,7 +459,7 @@ func TestPostgresEnterpriseOIDCBrowser(t *testing.T) {
 			f = enterpriseOIDCGateway(t, f, prefix).fixture
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, python, "testdata/enterprise_oidc_browser.py", f.base, testDeepLink)
+			cmd := exec.CommandContext(ctx, python, "testdata/enterprise_oidc_browser.py", f.base, deepLink)
 			cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "PYTHONDONTWRITEBYTECODE=1", "TMPDIR=" + t.TempDir()}
 			if browsers := os.Getenv("PLAYWRIGHT_BROWSERS_PATH"); browsers != "" {
 				cmd.Env = append(cmd.Env, "PLAYWRIGHT_BROWSERS_PATH="+browsers)

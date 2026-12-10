@@ -20,8 +20,8 @@ with sync_playwright() as playwright:
         status, session = page.evaluate(expect_session, admin)
         assert status == 200 and session["actor"]["kind"] == "human", (status, session)
         status, menu = page.evaluate(expect_session, "./v1/admin/workspaces?view=menu")
-        assert status == 200 and {"id": "qa", "name": "qa"} in menu["workspaces"], (status, menu)
-        denied = page.evaluate(expect_session, "./v1/admin/workspaces/records-workspace")
+        assert status == 200 and menu["workspaces"] == [{"id": "notes-project", "name": "notes-project"}], (status, menu)
+        denied = page.evaluate(expect_session, "./v1/admin/workspaces/records-project")
         missing = page.evaluate(expect_session, "./v1/admin/workspaces/missing")
         assert denied[0] == 404 and denied == missing
         assert any(cookie["name"] == "gateway_admin_session" and cookie["httpOnly"]
@@ -29,6 +29,6 @@ with sync_playwright() as playwright:
         assert not any(cookie["name"] == "gateway_oidc_browser" for cookie in page.context.cookies())
         assert page.evaluate("async path => (await fetch(path, {method: 'DELETE'})).status", admin) == 204
         assert page.evaluate(expect_session, admin)[0] == 401
-        print(f"Chromium verified cross-site callback, deep link, scoped menu and logout at {page.url.split('#')[0]}")
+        print("Chromium verified cross-site callback, scoped deep link, Workspace menu and logout.")
     finally:
         browser.close()

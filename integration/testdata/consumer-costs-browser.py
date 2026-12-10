@@ -19,7 +19,8 @@ def tab_to(page, control):
 def cost_response(response, filters):
     url = urlsplit(response.url)
     query = parse_qs(url.query)
-    return url.path == "/v1/admin/costs" and all(query.get(k) == [v] for k, v in filters.items())
+    expected = {"workspace_id": "reports", "project_id": project, **filters}
+    return url.path == "/v1/admin/costs" and all(query.get(k) == [v] for k, v in expected.items())
 
 
 base, project, first, second = sys.argv[1:]
@@ -31,7 +32,7 @@ try:
             for width in (1440, 390):
                 step = f"{width}px open costs"
                 page = browser.new_page(viewport={"width": width, "height": 900})
-                page.goto(f"{base}/#costs?project_id={project}")
+                page.goto(f"{base}/#costs?workspace_id=reports&project_id={project}")
                 expect(page.get_by_role("heading", name="成本與預算", exact=True)).to_be_visible()
                 summary = page.get_by_role("table", name="期間成本與用量彙總")
                 expect(summary.get_by_role("columnheader", name="幣別", exact=True)).to_be_visible()
@@ -42,7 +43,7 @@ try:
                 step = f"{width}px choose grouping with keyboard"
                 tab_to(page, group)
                 page.keyboard.press("Space")
-                page.keyboard.press("End")
+                page.keyboard.press("ArrowDown")
                 page.keyboard.press("Enter")
                 expect(group).to_have_value("key_lineage")
                 step = f"{width}px submit grouped cost query"
