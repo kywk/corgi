@@ -24,7 +24,7 @@ ST-A8 已於 2026-12-10 以 Playwright 1.65.2／Chromium 驗收通過。
 
 ## 尚待環境驗證
 
-- **瀏覽器子案例**：安裝 Playwright 後，Gateway 與 integration 的瀏覽器子案例有 13 項穩定失敗（皆可重現）。腳本仍依重建前的管理台操作，例如 hash 參數 `workbench_workspace_id`、Rudy 對話框、「尚未發布」標記與舊 Workspace 清單斷言。待辦：[17 號票](../requirements/single-track/tickets/17-browser-subcases.md)，逐項更新或刪除：EA7、企業 OIDC、Rudy 六項、GA7 Project 狀態、GA8、GA10、GA13、GA14。
+- **瀏覽器子案例**：已解決。[17 號票](../requirements/single-track/tickets/17-browser-subcases.md)改寫 7 項過時腳本，[18 號票](../requirements/single-track/tickets/18-rudy-console-regressions.md)修正 3 個 Rudy 管理台回歸並對齊 6 項案例。2026-12-10 於 `develop` 設定全部瀏覽器變數後，`internal/gateway` 239 項、`integration` 24 項通過，僅 `TestA2`、`TestA4` 因需 `integration/run.sh` 建置子程序 fixture 而略過。
 - Compose 啟動獨立服務的全流程、網路故障注入、長時間負載。
 - 企業身分登入、正式節點、事件接收服務、真實模型與外部 Worker 的部署環境流程。
 
