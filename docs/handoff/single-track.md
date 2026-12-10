@@ -18,12 +18,13 @@
 | `integration/run.sh all` | 端到端與消費端治理案例通過，瀏覽器子案例略過 |
 | 殘留檢查 | 只剩允許命中 |
 
+ST-A8 已於 2026-12-10 以 Playwright 1.65.2／Chromium 驗收通過。
+
 失敗數變化：W1 174 → W3 114 → W4 3 → W5–W7 0。ST-A1～ST-A10 的逐項結果見[驗收紀錄](../requirements/single-track/acceptance.md)。
 
 ## 尚待環境驗證
 
-- **ST-A8 管理台瀏覽器**：`ui/scripts/smoke.py`、390px 與鍵盤檢查需要 Playwright 與 Chromium。13 第二階段已在具瀏覽器的環境通過，之後 Key 頁移除 `metadata_complete`（`382caa1`），這部分尚未以瀏覽器重驗。
-- integration、Gateway、Rudy 的瀏覽器子案例。
+- **瀏覽器子案例**：安裝 Playwright 後，Gateway 與 integration 的瀏覽器子案例有 13 項穩定失敗（皆可重現）。腳本仍依重建前的管理台操作，例如 hash 參數 `workbench_workspace_id`、Rudy 對話框、「尚未發布」標記與舊 Workspace 清單斷言。待辦：[17 號票](../requirements/single-track/tickets/17-browser-subcases.md)，逐項更新或刪除：EA7、企業 OIDC、Rudy 六項、GA7 Project 狀態、GA8、GA10、GA13、GA14。
 - Compose 啟動獨立服務的全流程、網路故障注入、長時間負載。
 - 企業身分登入、正式節點、事件接收服務、真實模型與外部 Worker 的部署環境流程。
 

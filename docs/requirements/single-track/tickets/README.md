@@ -24,6 +24,7 @@
 | [14](14-examples.md) | examples 改寫 | 05、06、07、08、10、11 | ST-13 |
 | [15](15-integration.md) | integration 重整 | 05、06、07、08、09、10、10b、11、12 | ST-12、ST-13 |
 | [16](16-docs-acceptance.md) | 文件、規則與完整驗收 | 01–15、03b、06b、10b、10c | ST-12、ST-13 |
+| [17](17-browser-subcases.md) | 瀏覽器子案例對齊單軌管理台 | 16（ST-A8 驗收後發現） | ST-11、ST-12 |
 
 ## 派工前沿
 
