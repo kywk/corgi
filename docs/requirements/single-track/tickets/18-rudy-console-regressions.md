@@ -14,7 +14,7 @@
 
 **Blocked by:** 無（與 17 號票並行，寫入範圍不重疊）
 
-**Status:** 開發完成，待驗收
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -32,7 +32,7 @@
 - [x] 回歸三：隔離試跑以 `(provider_id, model_id)` 選模型，提交帶 `input_kind: "synthetic"`，預檢與必要案例方案儲存成功；管理台單元測試涵蓋。
 - [x] 6 項 Rudy 瀏覽器案例在設定瀏覽器環境變數後通過，各連跑兩次都通過。
 - [x] `npm --prefix ui run build`、管理台單元測試、`npm --prefix ui run test:e2e` 通過。
-- [ ] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過。
+- [x] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過（OpenCode 以 `-race` 驗證，`integration/run.sh all` 通過）。
 - [x] `go build ./...`、`go vet ./...` 通過。
 - [x] 契約若有修正，`contracts/` 與 `TestOpenAPIV1MatchesRoutes` 同步（本票無契約變更）。
 
