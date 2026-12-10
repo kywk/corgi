@@ -18,11 +18,12 @@ with sync_playwright() as playwright:
         page.goto(f"{base}/#rudy", wait_until="networkidle")
         page.get_by_role("link", name="使用企業帳號登入").click()
         drafts = (
-            ("rudy", {"gateway_draft_id": gateway}, gateway, "gateway"),
-            (f"projects/notes/agent-resources?resource_id={skill}", {"resource_id": skill}, skill, "skill"),
-            (f"agent-resources?resource_id={harness}", {"resource_id": harness}, harness, "harness"),
+            ("rudy", {}, {"gateway_draft_id": gateway}, gateway, "gateway"),
+            (f"projects/pr-notes/agent-resources?workspace_id=ws-notes&resource_id={skill}",
+             {"workspace_id": "ws-notes", "project_id": "pr-notes"}, {"resource_id": skill}, skill, "skill"),
+            (f"agent-resources?resource_id={harness}", {}, {"resource_id": harness}, harness, "harness"),
         )
-        for route, reference, resource, kind in drafts:
+        for route, scope, reference, resource, kind in drafts:
             page.goto(f"{base}/#{route}")
             page.get_by_role("button", name="用 Rudy 詢問草稿").click()
             panel = page.get_by_role("dialog", name="Rudy 模型排錯")
@@ -31,7 +32,11 @@ with sync_playwright() as playwright:
                 panel.get_by_role("button", name="取得固定導引").press("Enter")
             response = sent.value
             assert response.status == 201, response.text()
-            context = response.request.post_data_json["context"]
+            submitted = response.request.post_data_json
+            assert submitted["scope"] == scope, submitted["scope"]
+            if scope:
+                assert response.json()["conversation_id"] == submitted["conversation_id"]
+            context = submitted["context"]
             assert context == {**reference, "draft_version": 1, "page": "rudy" if kind == "gateway" else "agent-resources"}, context
             assert response.json()["references"]["draft"] == {"kind": kind, "resource_id": resource, "draft_version": 1}
             receipt = panel.get_by_role("article", name="客服工作")

@@ -94,7 +94,7 @@ export function RudyChatPanel({ request, scope, page, source, canReadTasks, conv
       try {
         const workspaceID = intent.body.scope.workspace_id;
         if (saveHistory && workspaceID && !intent.body.conversation_id) {
-          const history = rudyHistoryAPI(request, workspaceID);
+          const history = rudyHistoryAPI(request, workspaceID, intent.body.scope.project_id);
           const evidence = historyEvidence(intent.body.context, intent.body.scope.project_id);
           const created = await history.create(evidence, controller.signal);
           if (controller.signal.aborted) return;

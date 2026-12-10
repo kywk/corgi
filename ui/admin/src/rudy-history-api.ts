@@ -10,6 +10,7 @@ export type RudyEvidenceRef =
 export interface RudyConversation {
   conversation_id: string;
   workspace_id: string;
+  project_id?: string;
   has_evidence: boolean;
   created_at: string;
   updated_at: string;
@@ -46,20 +47,26 @@ export interface RudyHandoff {
   summary: RudyEvidenceSummary;
 }
 
-export function rudyHistoryAPI(request: AdminRequest, workspace: string) {
+export function rudyHistoryAPI(request: AdminRequest, workspace: string, project?: string) {
   const root = `/workspaces/${encodeURIComponent(workspace)}/rudy`;
   const conversations = `${root}/conversations`;
   const conversation = (id: string) => `${conversations}/${encodeURIComponent(id)}`;
+  const scoped = (path: string, before?: string) => {
+    const query = new URLSearchParams();
+    if (project) query.set('project_id', project);
+    if (before) query.set('before', before);
+    return query.size ? `${path}?${query}` : path;
+  };
   return {
     list: (before?: string, signal?: AbortSignal) => request<{ conversations: RudyConversation[]; next_before?: string }>(
-      `${conversations}${before ? `?before=${encodeURIComponent(before)}` : ''}`, { signal }),
-    create: (evidence?: RudyEvidenceRef, signal?: AbortSignal) => request<RudyConversation>(conversations,
+      scoped(conversations, before), { signal }),
+    create: (evidence?: RudyEvidenceRef, signal?: AbortSignal) => request<RudyConversation>(scoped(conversations),
       { ...json('POST', { evidence }), signal }),
-    get: (id: string, signal?: AbortSignal) => request<RudyConversationDetail>(conversation(id), { signal }),
-    remove: (id: string) => request<void>(conversation(id), { method: 'DELETE' }),
-    evidence: (id: string, signal?: AbortSignal) => request<RudyEvidenceSummary>(`${conversation(id)}/evidence`, { signal }),
-    preview: (id: string) => request<RudyHandoffPreview>(`${conversation(id)}/handoff-preview`, { method: 'POST' }),
-    share: (id: string, token: string) => request<RudyHandoff>(`${conversation(id)}/handoffs`, json('POST', { preview_token: token })),
-    handoff: (id: string, signal?: AbortSignal) => request<RudyHandoff>(`${root}/handoffs/${encodeURIComponent(id)}`, { signal }),
+    get: (id: string, signal?: AbortSignal) => request<RudyConversationDetail>(scoped(conversation(id)), { signal }),
+    remove: (id: string) => request<void>(scoped(conversation(id)), { method: 'DELETE' }),
+    evidence: (id: string, signal?: AbortSignal) => request<RudyEvidenceSummary>(scoped(`${conversation(id)}/evidence`), { signal }),
+    preview: (id: string) => request<RudyHandoffPreview>(scoped(`${conversation(id)}/handoff-preview`), { method: 'POST' }),
+    share: (id: string, token: string) => request<RudyHandoff>(scoped(`${conversation(id)}/handoffs`), json('POST', { preview_token: token })),
+    handoff: (id: string, signal?: AbortSignal) => request<RudyHandoff>(scoped(`${root}/handoffs/${encodeURIComponent(id)}`), { signal }),
   };
 }

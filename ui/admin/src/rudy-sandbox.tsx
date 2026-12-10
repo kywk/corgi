@@ -5,7 +5,7 @@ import type { AdminRequest, AdminScope } from './api';
 import type { ResourceDraft } from './agent-resources-api';
 import { DateTime, Panel, ReadFeedback, field, useAdminAction, useAdminRead } from './components';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
-import { rudySandboxAPI } from './rudy-sandbox-api';
+import { rudySandboxAPI, sandboxModelValue } from './rudy-sandbox-api';
 import type { SandboxCase, SandboxPlanSettings, SandboxPreparation, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
 import { useResourceOperationKey } from './agent-resource-editor';
 import { RudyResourceComparison } from './rudy-resource-evidence';
@@ -129,14 +129,14 @@ export function RudySandbox({ request, scope, resource, draft, actorId, runId, h
     </Panel> : <>
       <ReadFeedback resource={compare} label="發布必要案例" />
       {compare.data && plan && !compare.failure && !editing ? <RudyResourceComparison
-        key={`${plan.version}/${compare.data.draft_version}`} comparison={compare.data} prepare={api.prepareEvidence}
+        key={`${plan.version}/${compare.data.draft_version}`} comparison={compare.data} workspace={scope.workspace_id} prepare={api.prepareEvidence}
         href={href} edit={() => setEditing(true)} releaseHref={releaseHref} /> : null}
       {showForm && draft ? <Panel heading="h3" title={editing ? '編輯發布必要案例' : `試跑草稿第 ${draft.draft_version} 版`} actions={
         <Button disabled={options.loading} onClick={options.reload}>重新整理選項</Button>
       }>
         <ReadFeedback resource={options} label="試跑選項" />
         {options.data && !options.failure ? <SandboxForm key={`${draft.draft_version}/${plan?.version ?? 0}`}
-          scopes={options.data.workspaces} draft={draft} initial={plan?.settings} cancel={editing ? () => setEditing(false) : undefined}
+          scopes={options.data.workspaces} workspaceId={scope.workspace_id} draft={draft} initial={plan?.settings} cancel={editing ? () => setEditing(false) : undefined}
           savePlan={compare.data && !compare.failure ? async settings => {
             compare.replace(await api.savePlan(plan?.version ?? 0, settings));
             setEditing(false);
@@ -162,17 +162,18 @@ export function RudySandbox({ request, scope, resource, draft, actorId, runId, h
   </div>;
 }
 
-function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
+function SandboxForm({ scopes, workspaceId, draft, initial, prepare, savePlan, cancel }: {
   scopes: SandboxWorkspace[];
+  workspaceId: string;
   draft: ResourceDraft;
   initial?: SandboxPlanSettings;
   prepare?: (body: SandboxPreparation, key: string) => Promise<void>;
   savePlan?: (body: SandboxPlanSettings) => Promise<void>;
   cancel?: () => void;
 }) {
-  const [workspace, setWorkspace] = useState(initial?.workspace_id ?? '');
+  const [workspace, setWorkspace] = useState(initial ? workspaceId : '');
   const [worker, setWorker] = useState(initial?.worker_id ?? '');
-  const [model, setModel] = useState(initial?.model_id ?? '');
+  const [model, setModel] = useState(initial ? sandboxModelValue(initial) : '');
   const [siteId, setSiteId] = useState(initial?.test_site_id ?? '');
   const [caseIDs, setCaseIDs] = useState(() => initial?.cases.map(c => c.case_id) ?? ['case-1']);
   const nextID = useRef(2);
@@ -181,7 +182,7 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
   const scope = scopes.find(option => option.id === workspace);
   const site = scope?.test_sites?.find(option => option.id === siteId);
   const selectedWorker = scope?.workers.find(option => option.id === worker);
-  const selectedModel = scope?.models.find(option => option.id === model);
+  const selectedModel = scope?.models.find(option => sandboxModelValue(option) === model);
   const currency = selectedModel?.currency;
   const validScope = Boolean(scope && (!siteId || site));
   const canPrepare = validScope && Boolean(selectedWorker || worker === autoTarget) && Boolean(selectedModel || model === autoTarget);
@@ -221,13 +222,17 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
       first.setCustomValidity('');
       return;
     }
-    const body = { workspace_id: workspace, worker_id: worker === autoTarget ? undefined : worker,
-      model_id: model === autoTarget ? undefined : model,
+    const target = selectedModel ? { provider_id: selectedModel.provider_id, model_id: selectedModel.model_id } : undefined;
+    const body = { worker_id: worker === autoTarget ? undefined : worker,
       draft_version: draft.draft_version, cost_cap_micros: costCap(field(data, 'cap')),
       model_requests_per_case: Number(field(data, 'rounds')), cases, test_site_id: site?.id,
     };
-    if (isPlan && savePlan) void run(() => savePlan({ ...body, worker_id: worker, model_id: model }));
-    else if (prepare) void run(() => prepare(body, operationKey(body)));
+    if (isPlan && savePlan && target) {
+      void run(() => savePlan({ ...body, ...target, worker_id: worker }));
+    } else if (prepare) {
+      const settings = target ? { ...body, ...target } : body;
+      void run(() => prepare(settings, operationKey(settings)));
+    }
   }}>
     <p className="ag-hint">請使用合成資料。工具預設使用案例內的固定回覆，費用由目前 Project 支付。</p>
     <fieldset className="admin-fields ag-stack" disabled={busy}>
@@ -256,7 +261,10 @@ function SandboxForm({ scopes, draft, initial, prepare, savePlan, cancel }: {
           <option value="">選擇已設定費率的模型</option>
           {prepare ? <option value={autoTarget}>自動選擇</option> : null}
           {model && model !== autoTarget && !selectedModel ? <option value={model} disabled>{model} · 目前不可用</option> : null}
-          {scope?.models.map(option => <option key={option.id} value={option.id}>{option.name} · {option.id} · {option.currency}</option>)}
+          {scope?.models.map(option => {
+            const value = sandboxModelValue(option);
+            return <option key={value} value={value}>{option.provider_id} · {option.model_id} · {option.currency}</option>;
+          })}
         </select>}</Field>
         <Field label={`本次費用上限${currency ? `（${currency}）` : ''}`} required
           hint={model === autoTarget ? '預檢會以選中模型的幣別核對上限。' : undefined}>{control => <input {...control} name="cap"
@@ -341,7 +349,7 @@ function SandboxRunDetail({ run, external, confirmation }: { run: SandboxRun; ex
   const { budget, usage } = run;
   const currency = budget.currency;
   const cost = (micros: string) => money(currency!, micros);
-  const provider = [run.model.provider_id, run.model.provider_model_id].filter(Boolean).join(' / ');
+  const targetModel = [run.target_provider_id, run.target_model_id].filter(Boolean).join(' · ');
   return <>
     <dl className="resource-facts">
       <div><dt>Project ／ Workspace</dt><dd>{run.project_id} ／ {run.workspace_id}</dd></div>
@@ -349,7 +357,7 @@ function SandboxRunDetail({ run, external, confirmation }: { run: SandboxRun; ex
       <div><dt>工具模式</dt><dd>{run.tool_mode === 'test_site' ? '真實測試站' : '工具替身'}</dd></div>
       <div><dt>{run.auto_worker ? '自動選擇的 Worker' : '指定 Worker'}</dt><dd>{run.target_worker_id || '未選出 Worker'}</dd></div>
       <div><dt>實際 Worker</dt><dd>{run.actual_worker_id ?? '尚未領件'}</dd></div>
-      <div><dt>{run.auto_model ? '自動選擇的模型' : '測試模型'}</dt><dd>{run.target_model_id || '未選出模型'}{provider ? ` · ${provider}` : ''}</dd></div>
+      <div><dt>{run.auto_model ? '自動選擇的模型' : '測試模型'}</dt><dd>{targetModel || '未選出模型'}</dd></div>
       <div><dt>送出者</dt><dd>{run.requested_by}</dd></div>
       {run.status === 'prepared' ? <div><dt>預檢有效期限</dt><dd><DateTime value={run.deadline} /></dd></div> : null}
       <div className="resource-digest"><dt>試跑編號</dt><dd><code>{run.run_id}</code></dd></div>

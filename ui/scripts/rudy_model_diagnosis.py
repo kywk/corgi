@@ -132,6 +132,8 @@ def main():
             assert reader.request.get(base + diagnosis_path("ws-notes")).status == 404
             expect(dialog).to_have_count(0, timeout=12_000)
             expect(reader.get_by_role("heading", name="目前無法存取這個頁面")).to_be_visible()
+            expect(reader.get_by_role("heading", name="任務明細", exact=True)).to_have_count(0)
+            expect(reader.locator("dialog.rudy-panel")).to_have_count(0)
             assert reader.request.get(base + diagnosis_path("ws-records")).ok
             assert not errors, errors
         finally:

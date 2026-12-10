@@ -26,7 +26,7 @@ import { ProjectPage, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
 import { adminHref, projectHref, scopeQuery, useRoute } from './routes';
 import type { AdminPage, AdminRoute } from './routes';
-import { RudyEntry } from './rudy-context';
+import { RudyEntry, rudyDiagnosisAction, rudyScopeAllowed } from './rudy-context';
 import { RudyGatewayPage } from './rudy-gateway';
 import { RudyHandoffRoute } from './rudy-handoff';
 import { RudyAssistant } from './rudy-model-diagnosis';
@@ -48,6 +48,11 @@ type Props = {
 
 export function WorkbenchConsole({ connection, session, onLogout, resources, mode, fixtureControls }: Props) {
   const route = useRoute();
+  const address = window.location.hash;
+  const [failed, setFailed] = useState<string>();
+  const onAccessLost = useCallback(() => setFailed(address), [address]);
+  if (failed !== undefined && failed !== address) setFailed(undefined);
+  const accessLost = failed === address;
   const scope = route.scope;
   const selected = session.workspaces.find(workspace => workspace.id === scope.workspace_id);
   const globalAdministrator = isSuperadmin(session) || workbenchAction(session, 'roles.assign');
@@ -59,7 +64,8 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
     pageAllowed(page, session, target, current ? route.id : '', current ? route.detail : '', current);
 
   const entry = homeHref(session, validScope ? scope : {});
-  const canOpen = !route.notFound && validScope && allowed(route.page, scope, true);
+  const pageAuthorized = !route.notFound && validScope && allowed(route.page, scope, true);
+  const canOpen = pageAuthorized && !accessLost;
   const roles = [...new Set(session.assignments.map(assignment => workbenchRoles[assignment.role] ?? assignment.role))];
   const scopeKey = JSON.stringify([route.page, scope.workspace_id, scope.project_id]);
   const visibleWorkspaces = session.workspaces;
@@ -101,26 +107,29 @@ export function WorkbenchConsole({ connection, session, onLogout, resources, mod
     deployment={mode} controls={fixtureControls}
     scopePicker={scopePicker} roles={roles.join('、') || '無有效授權'} actor={session.actor?.id} onLogout={onLogout}
     topbarAction={<RudyEntry global />}>
-    {route.isEntry ? <EntryRedirect target={entry} /> : !canOpen ? <>
+    {route.isEntry ? <EntryRedirect target={entry} /> : accessLost && pageAuthorized ? <Notice message="此範圍或資料目前無法存取。"
+      retry={() => setFailed(undefined)} retryLabel="重新檢查存取權" /> : !canOpen ? <>
       <PageHeader title="目前無法存取這個頁面" />
       <Notice message="請從目前已授權的 Workspace 或 Project 重新選擇。" />
       <p><a href={entry}>返回授權首頁</a></p>
     </> : route.page === 'scope' ? <ScopeHome workspaces={session.workspaces} href={target => homeHref(session, target)} /> :
-      <WorkbenchContent key={scopeKey} connection={connection} session={session} route={route} scope={scope}
-        injectedResources={resources} globalAdministrator={globalAdministrator}
+      <ScopedWorkbenchContent key={scopeKey} connection={connection} session={session} route={route} scope={scope}
+        injectedResources={resources} globalAdministrator={globalAdministrator} onAccessLost={onAccessLost}
         canReadTasks={allowed('tasks', scope)} canReadCosts={allowed('costs', scope)} />}
-    <RudyHandoffRoute request={connection.request} query={route.query} />
+    {canOpen && route.page === 'scope' ? <RudyHandoffRoute request={connection.request} query={route.query} onAccessLost={onAccessLost} /> : null}
   </WorkbenchShell>;
 
-  const diagnose = 'rudy.model.diagnose';
-  if (!isSuperadmin(session) && !anyWorkbenchAction(session, diagnose)) return shell;
-  const diagnosisWorkspaces = visibleWorkspaces.filter(item => isSuperadmin(session) || workbenchAction(session, diagnose, { workspace_id: item.id }));
+  if (!anyWorkbenchAction(session, rudyDiagnosisAction)) return shell;
+  const canDiagnose = (target: AdminScope) => rudyScopeAllowed(session, target);
+  const diagnosisWorkspaces = visibleWorkspaces.map(item => ({
+    ...item, project_ids: item.project_ids.filter(id => canDiagnose({ workspace_id: item.id, project_id: id })),
+  })).filter(item => item.project_ids.length || canDiagnose({ workspace_id: item.id }));
   const source = canOpen && route.id ? route.page === 'providers' ? { providerId: route.id }
     : route.page === 'tasks' ? { taskId: route.id } : undefined : undefined;
   const pageName = location ?? (canOpen ? adminNavigation.flatMap(group => group.pages).find(([page]) => page === route.page)?.[1] : undefined);
   return <RudyAssistant request={connection.request} workspaces={diagnosisWorkspaces} scope={canOpen ? scope : {}}
-    address={window.location.hash} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
-    allowGlobalChat={isSuperadmin(session) || workbenchAction(session, diagnose)}
+    address={address} available={canOpen} canDiagnose={canDiagnose} page={pageName ?? '授權範圍'} pageId={canOpen ? route.page : 'scope'} source={source}
+    allowGlobalChat={canDiagnose({})}
     canUseHistory={session.actor?.kind === 'human'}
     canReadTasks={target => isSuperadmin(session) || workbenchAction(session, 'settings.read', target)}>{shell}</RudyAssistant>;
 }
@@ -163,19 +172,6 @@ function ScopeHome({ workspaces, href }: { workspaces: readonly WorkbenchWorkspa
   </>;
 }
 
-function WorkbenchContent({ connection, ...props }: {
-  connection: AdminConnection; session: AdminSession; route: AdminRoute; scope: AdminScope;
-  injectedResources?: EnterpriseResources; globalAdministrator: boolean; canReadTasks: boolean; canReadCosts: boolean;
-}) {
-  const [failed, setFailed] = useState('');
-  const [retry, setRetry] = useState(0);
-  const address = window.location.hash;
-  const onAccessLost = useCallback(() => setFailed(address), [address]);
-  return failed === address ? <Notice message="此範圍或資料目前無法存取。"
-    retry={() => { setFailed(''); setRetry(value => value + 1); }} retryLabel="重新檢查存取權" />
-    : <ScopedWorkbenchContent key={retry} {...props} connection={connection} onAccessLost={onAccessLost} />;
-}
-
 function ScopedWorkbenchContent({ connection, session, route, scope, injectedResources, globalAdministrator,
   onAccessLost, canReadTasks, canReadCosts }: {
   connection: AdminConnection; session: AdminSession; route: AdminRoute; scope: AdminScope;
@@ -185,6 +181,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
   const { client, request } = useScopedClient(connection);
   const resources = useMemo(() => injectedResources ?? gatewayEnterprise(client, request), [injectedResources, client, request]);
   const canCompare = globalAdministrator || workbenchAction(session, 'settings.read', scope);
+  const { workspace_id: workspaceID, project_id: projectID } = scope;
+  const projectScope = useMemo(() => workspaceID && projectID
+    ? { workspace_id: workspaceID, project_id: projectID } : undefined, [workspaceID, projectID]);
 
   switch (route.page) {
     case 'key-leak-report': return <KeyLeakReportPage client={client} />;
@@ -196,9 +195,9 @@ function ScopedWorkbenchContent({ connection, session, route, scope, injectedRes
         : <EventSubscriptionsPage key={route.id} client={client} initialID={route.id} />;
     case 'projects':
       if (route.id) {
-        if (!scope.workspace_id || !scope.project_id) return <Notice message="Project 頁面必須同時指定 Workspace 與 Project。" />;
+        if (!projectScope) return <Notice message="Project 頁面必須同時指定 Workspace 與 Project。" />;
         return <ProjectPage client={client} resources={resources} route={route}
-          scope={{ workspace_id: scope.workspace_id, project_id: scope.project_id }} session={session} onAccessLost={onAccessLost} />;
+          scope={projectScope} session={session} onAccessLost={onAccessLost} />;
       }
       return <ProjectsPage client={client} session={session} scope={scope} />;
     case 'company-agents':

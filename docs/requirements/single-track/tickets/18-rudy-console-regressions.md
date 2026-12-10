@@ -14,7 +14,7 @@
 
 **Blocked by:** 無（與 17 號票並行，寫入範圍不重疊）
 
-**Status:** todo
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -27,14 +27,14 @@
 
 ## 驗收條件
 
-- [ ] 回歸一：撤權後已開啟的 Rudy 對話框關閉，底層頁面顯示無法存取；管理台單元測試涵蓋。
-- [ ] 回歸二：Project 情境的私人對話建立、讀取、追問、交接都帶 Project 範圍；管理台單元測試與 Gateway PostgreSQL 測例（如需）涵蓋。
-- [ ] 回歸三：隔離試跑以 `(provider_id, model_id)` 選模型，提交帶 `input_kind: "synthetic"`，預檢與必要案例方案儲存成功；管理台單元測試涵蓋。
-- [ ] 6 項 Rudy 瀏覽器案例在設定瀏覽器環境變數後通過，各連跑兩次都通過。
-- [ ] `npm --prefix ui run build`、管理台單元測試、`npm --prefix ui run test:e2e` 通過。
-- [ ] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過。
-- [ ] `go build ./...`、`go vet ./...` 通過。
-- [ ] 契約若有修正，`contracts/` 與 `TestOpenAPIV1MatchesRoutes` 同步。
+- [x] 回歸一：撤權後已開啟的 Rudy 對話框關閉，底層頁面顯示無法存取；管理台單元測試涵蓋。
+- [x] 回歸二：Project 情境的私人對話建立、讀取、追問、交接都帶 Project 範圍；管理台單元測試與 Gateway PostgreSQL 測例（如需）涵蓋。
+- [x] 回歸三：隔離試跑以 `(provider_id, model_id)` 選模型，提交帶 `input_kind: "synthetic"`，預檢與必要案例方案儲存成功；管理台單元測試涵蓋。
+- [x] 6 項 Rudy 瀏覽器案例在設定瀏覽器環境變數後通過，各連跑兩次都通過。
+- [x] `npm --prefix ui run build`、管理台單元測試、`npm --prefix ui run test:e2e` 通過。
+- [x] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過（OpenCode 以 `-race` 驗證，`integration/run.sh all` 通過）。
+- [x] `go build ./...`、`go vet ./...` 通過。
+- [x] 契約若有修正，`contracts/` 與 `TestOpenAPIV1MatchesRoutes` 同步（本票無契約變更）。
 
 ## 寫入範圍
 

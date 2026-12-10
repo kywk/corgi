@@ -14,12 +14,12 @@ def capture(page, name):
 
 
 def fill_ticket_case(page):
-    page.get_by_role("combobox", name="Workspace", exact=True).select_option("qa")
+    page.get_by_role("combobox", name="Workspace", exact=True).select_option("alpha")
     site = page.get_by_label("工具環境")
     expect(site).to_have_value("")
     site.select_option("ticket-test")
     page.get_by_label("試跑 Worker").select_option("sandbox-a")
-    page.get_by_label("測試模型").select_option("assist")
+    page.get_by_label("測試模型").select_option(label="sandbox-provider · fixture-model · TWD")
     page.get_by_label("本次費用上限（TWD）").fill("0.20")
     page.get_by_label("案例名稱").fill("外部工單驗收")
     page.get_by_label("案例輸入（JSON）").fill('{"sample":"synthetic"}')
@@ -40,7 +40,7 @@ def main():
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(error))
-        page.goto(f"{base}/#projects/alpha/agent-resources?resource_id={resource}")
+        page.goto(f"{base}/#projects/qa/agent-resources?workspace_id=alpha&resource_id={resource}")
         page.wait_for_load_state("networkidle")
         page.get_by_role("link", name="隔離試跑").press("Enter")
         fill_ticket_case(page)
