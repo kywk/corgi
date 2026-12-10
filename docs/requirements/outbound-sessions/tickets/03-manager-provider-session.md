@@ -10,7 +10,7 @@
 
 **Blocked by:** 無
 
-**Status:** 開發完成，待驗收
+**Status:** done（合併回 `develop`）
 
 ## 決策
 
@@ -59,8 +59,8 @@
   - 執行對應的範例或契約測試。
 - [x] `integration/`：檢查外部 Manager 相關案例，例如 `manager_pools_test.go`，更新斷言並執行。
 - [x] `go build ./...`、`go vet ./...`、`go test -count=1 -p 1 ./cmd/... ./runtime/... ./internal/gateway/ ./integration/` 都通過。
-- [ ] `go test -count=1 -p 1 ./...` 全 repo 驗收通過。
-- [ ] 文件同步：交接文件記錄此限制已解決。
+- [x] `go test -count=1 -p 1 ./...` 全 repo 驗收通過（OpenCode 以 Go 1.27.5 跑 `-race` 全 repo 與 `integration/run.sh all` 通過，瀏覽器案例略過）。
+- [x] 文件同步：交接文件記錄此限制已解決。
 
 ## 寫入範圍
 
