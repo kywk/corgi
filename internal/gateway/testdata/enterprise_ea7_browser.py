@@ -16,7 +16,7 @@ def screenshot(page, name):
 
 def main():
     base, run_id, outside_id = sys.argv[1:]
-    scope = "?project_id=alpha&workspace_id=qa"
+    scope = "?workspace_id=alpha&project_id=qa"
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=os.environ.get("GATEWAY_TEST_BROWSER_EXECUTABLE"), headless=True
@@ -31,6 +31,7 @@ def main():
         entry = page.get_by_role("navigation").get_by_role("link", name="工作流程")
         entry.focus()
         entry.press("Enter")
+        page.wait_for_url(f"{base}#workflows{scope}")
         expect(page.get_by_role("heading", name="工作流程", exact=True)).to_be_visible()
         table = page.get_by_role("table", name="工作流程執行清單")
         expect(table.get_by_role("rowheader")).to_have_count(1)
@@ -52,8 +53,10 @@ def main():
         expect(page.locator("dd time").first).to_have_attribute("datetime", re.compile(r".+Z$"))
         screenshot(page, "ea7-detail")
 
-        page.goto(f"{base}#workflows/{outside_id}{scope}")
-        expect(page.get_by_role("heading", name="選擇授權範圍")).to_be_visible()
+        with page.expect_response(lambda response: response.url.endswith(f"/workflow-runs/{outside_id}{scope}")) as denied:
+            page.goto(f"{base}#workflows/{outside_id}{scope}")
+        assert denied.value.status == 404
+        expect(page.get_by_text("此範圍或資料目前無法存取。", exact=True)).to_be_visible()
         expect(page.get_by_text(outside_id)).to_have_count(0)
 
         mobile = browser.new_page(
@@ -72,7 +75,7 @@ def main():
 
         auditor = browser.new_page(extra_http_headers={"X-EA7-Actor": "auditor"})
         auditor.goto(f"{base}#workflows/{run_id}{scope}")
-        expect(auditor.get_by_role("heading", name="選擇授權範圍")).to_be_visible()
+        expect(auditor.get_by_role("heading", name="目前無法存取這個頁面")).to_be_visible()
         expect(auditor.get_by_role("navigation").get_by_role("link", name="工作流程")).to_have_count(0)
         browser.close()
     print("EA7 Playwright passed: scoped list/detail, keyboard, mobile scrolling, reload and access denial.")

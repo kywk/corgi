@@ -57,17 +57,20 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 | 案例 | 管理台目錄變數 |
 | --- | --- |
+| 企業 OIDC（`TestPostgresEnterpriseOIDCBrowser`） | 由測試提供登入回呼頁面，使用 `GATEWAY_TEST_BROWSER_PYTHON` |
+| EA7 工作流程（`TestPostgresEA7WorkflowBrowser`） | `GATEWAY_TEST_EA7_ADMIN_DIR` |
 | GA3 輪替 | `GATEWAY_TEST_ROTATION_ADMIN_DIR` |
 | GA5 到期 | `GATEWAY_TEST_EXPIRY_ADMIN_DIR` |
 | GA6 Key 中繼資料 | `GATEWAY_TEST_KEY_METADATA_ADMIN_DIR` |
-| GA7 Key 暫停／Project 狀態 | `GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR`、`GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR` |
-| GA8 核發申請 | `GATEWAY_TEST_KEY_REQUEST_ADMIN_DIR` |
+| GA7 Key 暫停 | `GATEWAY_TEST_KEY_SUSPEND_ADMIN_DIR` |
+| GA7 Project 狀態（`TestGA7ProjectStatusBrowser`） | `GATEWAY_TEST_PROJECT_STATUS_ADMIN_DIR` |
+| GA8 正式環境 Key 申請、覆核與領取（`TestGA8KeyRequestBrowser`） | `GATEWAY_TEST_KEY_REQUEST_ADMIN_DIR` |
 | GA9 外洩通報 | `GATEWAY_TEST_LEAK_ADMIN_DIR` |
-| GA10 事件投遞 | `GATEWAY_TEST_EVENT_ADMIN_DIR` |
+| GA10 Project 事件訂閱、投遞與重送（`TestGA10EventOutletBrowser`） | `GATEWAY_TEST_EVENT_ADMIN_DIR` |
 | GA11 交接 | `GATEWAY_TEST_KEY_HANDOVER_ADMIN_DIR` |
 | GA12 複核 | `GATEWAY_TEST_KEY_REVIEW_ADMIN_DIR` |
-| GA13 閒置與即將到期 | `GATEWAY_TEST_KEY_LIFECYCLE_ADMIN_DIR` |
-| GA14 費用譜系／GA15 成本警示 | `GATEWAY_TEST_COST_ADMIN_DIR` |
+| GA13 閒置、即將到期與清除篩選（`TestGA13KeyLifecycleBrowser`） | `GATEWAY_TEST_KEY_LIFECYCLE_ADMIN_DIR` |
+| GA14 Key 費用譜系（`TestGA14CostLineage/browser`）／GA15 成本警示 | `GATEWAY_TEST_COST_ADMIN_DIR` |
 | GA16 流量限制 | `GATEWAY_TEST_RATE_LIMIT_ADMIN_DIR` |
 
 用 `./integration/rudy.sh` 重跑 Rudy 的 API 與管理台驗收。常駐連線、多實例通知、網路中斷、負載與推論供應服務的入口另見[對外常駐連線驗收工具](outbound-sessions/README.md)。

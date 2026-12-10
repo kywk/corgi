@@ -184,14 +184,16 @@ func TestGA13KeyLifecycleBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	ga13Project(t, ctx, base)
-	idle := ga13Key(t, ctx, base, "閒置報表資料查詢整合")
-	expiring := ga13Key(t, ctx, base, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
-	active := ga13Key(t, ctx, base, "近期有使用的通知服務")
 	const settingsPath = "/v1/admin/governance-settings"
 	var settings gateway.GovernanceSettings
 	ga10API(t, ctx, base, http.MethodGet, settingsPath, nil, 200, &settings)
 	settings.IdleNonProdNotifyDays = 5
+	// Keep the default expiry outside the 30-day browser filter.
+	settings.NonProdMaxDays = 60
 	ga10API(t, ctx, base, http.MethodPut, settingsPath, settings, 200, nil)
+	idle := ga13Key(t, ctx, base, "閒置報表資料查詢整合")
+	expiring := ga13Key(t, ctx, base, "即將到期的排程服務", time.Now().Add(6*24*time.Hour))
+	active := ga13Key(t, ctx, base, "近期有使用的通知服務")
 	if _, err := db.ExecContext(ctx, `UPDATE gateway_keys SET created_at=clock_timestamp()-INTERVAL '144 hours' WHERE id=$1`, idle.ID); err != nil {
 		t.Fatal("prepare idle browser fixture")
 	}

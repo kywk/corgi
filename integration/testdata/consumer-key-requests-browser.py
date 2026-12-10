@@ -36,17 +36,23 @@ def post_to(path):
 requester_base, reviewer_base, project, example_path = sys.argv[1:]
 example = json.loads(Path(example_path).read_text())
 requests_path = f"/v1/admin/workspaces/reports/projects/{project}/key-requests"
-step = "open the applicant form"
+step = "require a Project scope for the applicant form"
 try:
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.getenv("GATEWAY_TEST_BROWSER_EXECUTABLE"))
         try:
             requester = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+            requester.goto(f"{requester_base}/#key-requests/new?workspace_id=reports")
+            expect(requester.get_by_text("請從具核發權限的 Project（含 Workspace）開啟申請。", exact=True)).to_be_visible()
+            form = requester.get_by_role("form", name="申請資料", exact=True)
+            expect(form).to_have_count(0)
+
+            step = "open the applicant form from the Project API Keys"
             requester.goto(f"{requester_base}/#projects/{project}/keys?workspace_id=reports")
             requester.wait_for_load_state("networkidle")
-            tab_to(requester, requester.get_by_role("link", name="申請正式環境 Key", exact=True))
+            keys = requester.get_by_role("region", name="API Keys", exact=True)
+            tab_to(requester, keys.get_by_role("link", name="申請正式環境 Key", exact=True))
             requester.keyboard.press("Enter")
-            form = requester.get_by_role("form", name="申請資料", exact=True)
             expect(form.get_by_role("heading")).to_be_focused()
             submit = form.get_by_role("button", name="送出申請", exact=True)
             assert_mobile(requester, submit)
@@ -56,20 +62,13 @@ try:
                                 ("owning_team", "所屬團隊"), ("description", "用途說明")):
                 target = form.get_by_role("textbox", name=label, exact=True)
                 type_value(requester, target, example[name])
-            workspace = form.get_by_role("checkbox", name="Reports reports")
-            tab_to(requester, workspace)
-            requester.keyboard.press("Space")
-            tab_to(requester, submit)
-            requester.keyboard.press("Enter")
-            expect(form.get_by_role("alert")).to_have_text("請選擇至少一個 Workspace。")
-            expect(workspace).to_be_focused()
-            requester.keyboard.press("Space")
             tab_to(requester, submit)
             with requester.expect_response(post_to(requests_path)) as saved:
                 requester.keyboard.press("Enter")
             assert saved.value.status == 201 and saved.value.request.post_data_json == example
             pending = saved.value.json()
             assert pending["status"] == "pending" and "token" not in pending
+            assert pending["workspace_id"] == "reports" and pending["project_id"] == project
             expect(requester.get_by_role("heading", name="申請內容", exact=True)).to_be_focused()
             expect(requester.get_by_role("button", name="核准申請", exact=True)).to_have_count(0)
             expect(requester.get_by_role("button", name="駁回申請", exact=True)).to_have_count(0)

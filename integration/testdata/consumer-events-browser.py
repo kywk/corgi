@@ -40,7 +40,12 @@ try:
             expect(page.get_by_role("heading", name="事件訂閱", exact=True)).to_be_visible()
             assert_width(page, 390)
             step = "create via labeled form controls"
-            for label, value in [("訂閱 ID", "ga10-browser"), ("Webhook URL", receiver_url), ("Project ID", "sample-project")]:
+            for label, value in [
+                ("訂閱 ID", "ga10-browser"),
+                ("Webhook URL", receiver_url),
+                ("Workspace ID", "reports"),
+                ("Project ID", "sample-project"),
+            ]:
                 tab_to(page, page.get_by_role("textbox", name=label, exact=True))
                 page.keyboard.type(value)
             checked = page.get_by_role("checkbox", name="key.revoked", exact=True)
@@ -60,7 +65,7 @@ try:
             with page.expect_response(lambda res: res.request.method == "PUT" and res.url.endswith("/ga10-browser")) as update:
                 activate(page, save)
             assert update.value.ok
-            expect(page.get_by_text("已儲存訂閱。", exact=True)).to_be_visible()
+            expect(page.get_by_role("status").filter(has_text="已儲存訂閱（reports／sample-project）。")).to_be_visible()
             expect(one_time).to_have_count(0)
             activate(page, page.get_by_role("button", name="輪替簽章金鑰", exact=True))
             expect(one_time).to_be_focused()

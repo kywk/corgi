@@ -2,6 +2,7 @@
 
 import os
 import sys
+from traceback import extract_tb
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -37,11 +38,11 @@ try:
                 page = browser.new_page(viewport={"width": width, "height": 844})
                 page.goto(f"{base}/#projects/{project}/keys?workspace_id=reports", wait_until="networkidle")
                 control = page.get_by_role("combobox", name="生命週期", exact=True)
-                metadata = page.get_by_role("combobox", name="中繼資料", exact=True)
+                handover = page.get_by_role("combobox", name="交接狀態", exact=True)
                 rows_match(page, [idle, expiring, active])
                 if width == 390:
                     assert control.bounding_box()["height"] >= 44
-                    assert abs(control.bounding_box()["x"] - metadata.bounding_box()["x"]) < 2
+                    assert abs(control.bounding_box()["x"] - handover.bounding_box()["x"]) < 2
 
                 step = f"{width}px filter idle by keyboard"
                 tab_to(page, control)
@@ -54,30 +55,32 @@ try:
 
                 step = f"{width}px filter expiring by keyboard"
                 page.keyboard.press("Space")
-                page.keyboard.press("End")
+                page.keyboard.press("ArrowDown")
                 page.keyboard.press("Enter")
                 expect(control).to_have_value("expiring")
                 expect(control).to_be_focused()
                 rows_match(page, [expiring])
 
                 step = f"{width}px clear both filters and restore focus"
-                tab_to(page, metadata)
+                tab_to(page, handover)
                 page.keyboard.press("Space")
-                page.keyboard.press("End")
+                page.keyboard.press("ArrowDown")
                 page.keyboard.press("Enter")
-                expect(metadata).to_have_value("complete")
+                expect(handover).to_have_value("pending")
                 clear = page.get_by_role("button", name="清除篩選", exact=True)
                 tab_to(page, clear)
                 page.keyboard.press("Enter")
                 expect(control).to_be_focused()
                 expect(control).to_have_value("")
-                expect(metadata).to_have_value("")
+                expect(handover).to_have_value("")
                 rows_match(page, [idle, expiring, active])
                 page.close()
         finally:
             browser.close()
 except Exception as error:
-    print(f"FAIL {step} ({type(error).__name__})", file=sys.stderr)
+    trace = extract_tb(error.__traceback__)
+    line = next(frame.lineno for frame in reversed(trace) if frame.filename == __file__)
+    print(f"FAIL {step} ({type(error).__name__}, line {line})", file=sys.stderr)
     sys.exit(1)
 
 print("PASS Key lifecycle filters by keyboard at 1440px and 390px")
