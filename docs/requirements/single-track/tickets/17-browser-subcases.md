@@ -22,6 +22,8 @@
 
 初步判斷是腳本過時：它們仍依重建前的管理台路由、hash 參數、按鈕與對話框操作。管理台本身的 ST-A8 smoke、390px 與鍵盤檢查都已通過。
 
+**2026-12-10 拆票：** 首輪判定為 7 項改寫、6 項 Rudy 產品回歸。本票只做 7 項改寫：OIDC、EA7、GA7 Project 狀態、GA8、GA10、GA13、GA14。6 項 Rudy 案例與其背後 3 個管理台回歸移到 [18 號票](18-rudy-console-regressions.md)。
+
 **Blocked by:** 無
 
 **Status:** todo
@@ -33,15 +35,16 @@
   2. **只服務已刪除的舊行為**：依 AGENTS.md 直接刪除該測試、它專用的腳本與 fixture，並移除文件中的引用（例如 `integration/README.md` 的案例表）。
   3. **產品回歸**：功能應存在，但管理台確實壞了。這一類不自行修改產品程式，在 `pm-report.md` 列出重現步驟後停下回報。
 - **不放寬斷言**：不刪除斷言、不加長逾時、不加 `t.Skip` 來讓測試通過。只能把斷言改成驗證同一個行為在新管理台上的對應操作。
-- **Rudy 六項**：先確認 Rudy 的入口在單軌管理台是否仍然存在、位置在哪裡，再決定這六項整批改寫還是刪除。判定依據寫進回報。
+- **Rudy 六項**：不在本票範圍，不修改 `rudy_*` 測試檔，由 18 號票處理。
 - **瀏覽器環境**：沿用 `ui/.venv`（Playwright 1.65.2、`PLAYWRIGHT_BROWSERS_PATH=ui/.venv/browsers`）與 `ui/admin/dist`。環境變數清單見 `integration/README.md` 的瀏覽器案例章節，Gateway 套件另需 `GATEWAY_TEST_EA7_ADMIN_DIR`、`GATEWAY_TEST_RUDY_ADMIN_DIR`、`RUDY_BROWSER_PYTHON`、`GATEWAY_RUDY_HISTORY_PLAYWRIGHT`、`GATEWAY_RUDY_SANDBOX_PLAYWRIGHT`。
 
 ## 驗收條件
 
-- [ ] 13 項各自有判定（改寫、刪除或產品回歸），判定與依據列在 `pm-report.md`。
+- [x] 13 項各自有判定（改寫、刪除或產品回歸），判定與依據列在 `pm-report.md`（首輪：7 改寫、6 Rudy 回歸移至 18 號票）。
+- [ ] 7 項改寫完成。
 - [ ] 改寫的測試在設定瀏覽器環境變數後通過；同一測試連跑兩次都通過。
 - [ ] 刪除的測試在 repo 中沒有殘留引用（`rg` 測試名稱與腳本檔名為零命中，歷史紀錄除外）。
-- [ ] 設定全部瀏覽器環境變數後，`go test -count=1 -p 1 ./internal/gateway/ ./integration/` 沒有失敗；仍略過的測試逐項列出原因。
+- [ ] 設定全部瀏覽器環境變數後，`go test -count=1 -p 1 ./internal/gateway/ ./integration/` 除 18 號票的 6 項 Rudy 案例外沒有失敗；仍略過的測試逐項列出原因。
 - [ ] 未設定瀏覽器環境變數時，`go test -count=1 -p 1 ./...` 照常通過（瀏覽器案例略過）。
 - [ ] `npm --prefix ui run test:e2e` 仍通過。
 - [ ] `go build ./...`、`go vet ./...` 通過。
@@ -49,7 +52,8 @@
 
 ## 寫入範圍
 
-- `internal/gateway` 上列測試檔中的瀏覽器測試函式，以及它們內嵌或引用的 Playwright 腳本。
+- `internal/gateway` 的 `enterprise_oidc_test.go`、`workflows_postgres_test.go` 中的瀏覽器測試函式，以及它們內嵌或引用的 Playwright 腳本。
 - `integration/` 上列測試檔與其瀏覽器腳本、`integration/README.md`。
 - 刪除時一併刪除只供該測試使用的 fixture 與 helper。
-- 不改 `ui/admin`、`ui/scripts/smoke.py` 與 Gateway 正式程式。
+- 不改 `ui/admin`、`ui/scripts/smoke.py`、Gateway 正式程式與 `rudy_*` 測試檔。
+- 交接文件由 PM 更新。
