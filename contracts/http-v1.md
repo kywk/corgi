@@ -53,7 +53,7 @@
 
 ## 消費端
 
-具型別的發布目標、送件與調度軌跡見 [消費端調度 v1](workbench-dispatch-v1.md)。Key 固定 Workspace 與 Project，請求不帶範圍欄位。
+具型別的發布目標、送件與調度軌跡見 [消費端調度 v1](workbench-dispatch-v1.md)。串接步驟與各狀態的處理方式見[消費端串接指南](../docs/guides/consumer-integration.md)。Key 固定 Workspace 與 Project，請求不帶範圍欄位。
 
 | 方法與路徑 | Body／參數 | 成功回應 |
 | --- | --- | --- |
@@ -69,7 +69,7 @@
 
 送件僅接受表列的三個 JSON 欄位。額外欄位（含 `workspace_id`、`project_id`、`agent_id`）與查詢參數回 400 `invalid_request`。Gateway 解析所選目標的能力、路由、Provider 與模型、額度、工具、Harness、Skill 與費率，並保存生效快照。`input` 依宿主與 Agent 的業務契約處理。排程依 Project 政策、節點就緒、額度與席位判斷。
 
-Task 包含 `task_id`, `project_id`, `workspace_id`, `user_id`, `capability`, `status`, `policy_version`, `created_at`, `updated_at`，以及適用時的 `agent_id`、`reason_code`、`result_ref`、`attempt`。Attempt 包含 `attempt_id`, `node_id`, `lease_version`, `expires_at`。結果參照為宿主定義的識別碼。狀態為 `queued`, `running`, `waiting_input`, `cancelling`, `succeeded`, `failed`, `cancelled`。固定排隊原因包含 `no_eligible_node`, `capacity_exhausted`, `project_concurrency_exhausted`, `model_not_ready`, `model_budget_exhausted`。固定終止／等待原因包含 `cancelled`, `policy_revoked`, `lease_expired`, `execution_failed`, `input_required`。
+Task 包含 `task_id`, `project_id`, `workspace_id`, `user_id`, `capability`, `status`, `policy_version`, `created_at`, `updated_at`，以及適用時的 `agent_id`、`reason_code`、`result_ref`、`attempt`。Attempt 包含 `attempt_id`, `node_id`, `lease_version`, `expires_at`。結果參照為宿主定義的識別碼。狀態為 `queued`, `running`, `waiting_input`, `cancelling`, `succeeded`, `failed`, `cancelled`。固定排隊原因包含 `no_eligible_node`, `capacity_exhausted`, `project_concurrency_exhausted`, `key_concurrency_exhausted`, `model_not_ready`, `model_budget_exhausted`, `model_cost_route_unavailable`, `resource_policy_host_not_ready`。固定終止／等待原因包含 `cancelled`, `policy_revoked`, `lease_expired`, `execution_failed`, `input_required`。
 
 Task 建立冪等範圍為 Workspace、Project、使用者與 Key 譜系，續行為 Task。授權有效時，以相同目標、鍵及 JSON 內容重送會回原 `task_id`，Group 的目標類型與 ID 參與比對。JSON 物件鍵順序無關。等待輸入時已回收原席位，續行會安排新 attempt 並沿用原任務的快照。每次實際執行以 `attempt_id` 與 `lease_version` 辨識。只有原任務使用者可讀結果參照。
 

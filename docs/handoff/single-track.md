@@ -4,8 +4,10 @@
 
 - 單軌重建已完成並合併回 `develop`，整合分支與 ticket 分支都已刪除，沒有 push。
 - 平台只剩 Workspace ⊃ Project 一種範圍模型。legacy 模式、舊版基線、升級重播、退回演練與轉移工具都已刪除。
-- Schema 只有 `db/migrations/V1__baseline.sql`，由 Flyway 管理。**合併回 `develop` 後 V1 凍結**，之後的 schema 變更只新增 `V2__…` 起的版本檔（見 `AGENTS.md`）。
-- 已完成的 ticket：01–16、03b、06b、10b、10c，狀態以各 ticket 檔案為準。
+- Schema 由 Flyway 管理，目前為 `V1__baseline.sql` 與 `V2__worker_pool_provider.sql`。已合併的版本檔凍結，新的 schema 變更從 `V3__…` 起新增（見 `AGENTS.md`）。
+- 已完成的 ticket：單軌 01–18、03b、06b、10b、10c；對外常駐連線 01–03。狀態以各 ticket 檔案為準。
+- 測試環境已依 `develop` 重建並常駐試行一個外部 Manager：Provider 在線、四個 Agent 發布、OIDC 具名覆核、消費端送件到回寫皆通過。上線時踩到的設定缺漏整理在[部署指南的外部 Manager 上線檢查](../guides/outbound-sessions-deploy.md#外部-manager-上線檢查)；環境實際資料只存於 Git 忽略的 `local/`。
+- 消費端串接說明見[消費端串接指南](../guides/consumer-integration.md)。
 
 ## 驗證結果
 
@@ -26,7 +28,7 @@ ST-A8 已於 2026-12-10 以 Playwright 1.65.2／Chromium 驗收通過。
 
 - **瀏覽器子案例**：已解決。[17 號票](../requirements/single-track/tickets/17-browser-subcases.md)改寫 7 項過時腳本，[18 號票](../requirements/single-track/tickets/18-rudy-console-regressions.md)修正 3 個 Rudy 管理台回歸並對齊 6 項案例。2026-12-10 於 `develop` 設定全部瀏覽器變數後，`internal/gateway` 239 項、`integration` 24 項通過，僅 `TestA2`、`TestA4` 因需 `integration/run.sh` 建置子程序 fixture 而略過。
 - Compose 啟動獨立服務的全流程、網路故障注入、長時間負載。
-- 企業身分登入、正式節點、事件接收服務、真實模型與外部 Worker 的部署環境流程。
+- 事件接收服務、正式環境節點的部署流程。企業身分登入（OIDC 具名覆核）、真實模型與外部 Manager 已於測試環境通過；連續 72 小時運作仍在觀察。
 
 ## 已知限制與後續票
 

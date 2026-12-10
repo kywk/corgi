@@ -1,5 +1,7 @@
 # 消費端 Key 治理操作
 
+應用端如何用 Key 送件與處理錯誤，見[消費端串接指南](consumer-integration.md)。
+
 以下以 `reports` Workspace 的 `sample-project`，以及 `sample-receiver` 訂閱示範。先在工作台選取目標 Workspace 與 Project，確認操作者的權限涵蓋該 Project。新憑證與簽章金鑰請在顯示時存入核准的私密資料存放區；驗收與稽核使用 Key ID、譜系 ID 或事件 ID。
 
 ## 輪替 Key

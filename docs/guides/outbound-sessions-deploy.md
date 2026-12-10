@@ -1,6 +1,6 @@
 # 對外常駐連線部署指南
 
-狀態：S5 負載演練已依本機隔離環境校對（結果見第五節）；站點試行待驗。契約見 [node-sessions v1](../../contracts/node-sessions-v1.md)，部署順序見[實作計畫](../requirements/outbound-sessions/implementation.md)。
+狀態：S5 負載演練已依本機隔離環境校對（結果見第五節）；測試環境試行中（見文末）。契約見 [node-sessions v1](../../contracts/node-sessions-v1.md)，部署順序見[實作計畫](../requirements/outbound-sessions/implementation.md)。
 
 ## 結論
 
@@ -33,6 +33,21 @@
 | 4 | 以新的 `manager` 節點身分建立 Manager 模式，只分配到測試 Workspace。 | 群組派工正確後再擴大範圍。 |
 | 5 | 建立 `outbound` Provider、核發 token、啟動連出模式；推論成功後把 Workspace grant 移到新 Provider，再停舊的 `inbound` 服務。 | `connection_state` 為 `connected`，收據與用量正確。 |
 | 6 | 先維持 `GATEWAY_MODEL_CALL_TIMEOUT` 預設值；長推論需求確認後再調整。 | — |
+
+### 外部 Manager 上線檢查
+
+測試環境實機部署時，以下設定缺一項任務就會停在排隊或預檢失敗。依序核對：
+
+| 項目 | 設定 | 缺少時的現象 |
+| --- | --- | --- |
+| Gateway 啟動 | 設定 `GATEWAY_BOOTSTRAP_TOKEN`；`GATEWAY_ADMIN_CONFIG` 只能有已定義欄位 | 未設 bootstrap 憑證或有未知欄位時拒絕啟動，健康檢查失敗。 |
+| OIDC 自簽憑證 | IdP 使用內部 CA 時，以 `SSL_CERT_DIR` 指向含該 CA 的目錄（未設 `SSL_CERT_FILE` 時，系統預設 CA 檔仍會載入） | OIDC 登入在取得 IdP 設定時 TLS 驗證失敗。 |
+| Project 限制 | 建立 Project 時 `policy` 不得超出 `limits` | `403 policy_denied`。 |
+| Project 政策模型 | Project 政策的 `model_ids` 列入每個 Agent 綁定的模型 | 發布預檢回 `policy_denied`。 |
+| Provider 在線 | `external` 路由需要在線的 `mcp_manager` Provider；Manager 設定 `model_provider`，且每組 `worker_pools[]` 宣告 `provider_id` 與 `model` | 該 Agent 的外部路由無法派工；發布或送件前先在管理台確認 Provider 為 `connected`。 |
+| 資源能力 | Agent 帶資源政策時，`worker_pools[].host.agent_resource_capabilities` 申報能力，並在 `GATEWAY_ADMIN_CONFIG.agent_resource_policy_host_approvals` 核准該節點與範圍 | 任務停在 `queued`，原因 `resource_policy_host_not_ready`。 |
+| 狀態目錄 | 資料庫清空重建後，節點改用新的 `state_dir`（舊目錄的 attempt 紀錄指向已不存在的租約） | `worker-mcp serve` 以 `state_unavailable` 結束。 |
+| 宿主環境 | 以 launchd／systemd 常駐時，宿主命令需要的程式路徑要寫進服務定義的 `PATH` | 子程序找不到 CLI，attempt 立即失敗。 |
 
 ## 三、常駐服務（Worker 模式／Manager 模式）
 
@@ -87,4 +102,4 @@
 
 ## 待驗項目
 
-- 測試環境的試行（72 小時）：待環境，標示「待驗」。
+- 測試環境的試行（72 小時）：2026-12-10 起以一個外部 Manager（三組模型、WebSocket）常駐試行，已完成端到端送件與回寫，Gateway 重新部署後 Manager 自動重連；72 小時連續運作尚待觀察。
