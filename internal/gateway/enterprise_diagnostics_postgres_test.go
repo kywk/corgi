@@ -639,7 +639,10 @@ func TestPostgresEA3PublishedReleaseProjection(t *testing.T) {
 	target := releaseProjectPath(scope) + "/agents/" + testAgent
 	for _, workspace := range []string{"alpha", "beta"} {
 		path := releaseProjectPath(Scope{WorkspaceID: workspace, ProjectID: "qa"}) + "/agents/" + testAgent
-		f.want(200, "PUT", path, testAdmin, "", map[string]bool{"allow_project_customization": true})
+		f.want(200, "PUT", path, testAdmin, "", map[string]any{
+			"allow_project_customization": true,
+			"agent_resource_delegation":   agentresources.Delegation{WriteDomainInstructions: workspace == scope.WorkspaceID},
+		})
 	}
 	token := f.key("alpha", "qa").Token
 	const sensitive = "EA3-SYNTH-RELEASE-INSTRUCTIONS"

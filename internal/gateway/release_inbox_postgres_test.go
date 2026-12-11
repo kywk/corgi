@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 func TestPostgresReleaseInbox(t *testing.T) {
@@ -41,8 +43,12 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	const alphaAgent = "/admin/workspaces/alpha/projects/qa/agents/agent-a"
 	const opsAgent = "/admin/workspaces/alpha/projects/ops/agents/agent-a"
 	const betaAgent = "/admin/workspaces/beta/projects/qa/agents/agent-a"
+	delegation := agentresources.Delegation{WriteDomainInstructions: true}
 	for _, path := range []string{alphaAgent, opsAgent, betaAgent} {
-		f.want(200, "PUT", path, testAdmin, "", map[string]bool{"allow_project_customization": true})
+		f.want(200, "PUT", path, testAdmin, "", map[string]any{
+			"allow_project_customization": true,
+			"agent_resource_delegation":   delegation,
+		})
 		f.want(200, "PATCH", path, testAdmin, "", map[string][]string{"skills": {"format"}})
 	}
 
@@ -64,9 +70,13 @@ func TestPostgresReleaseInbox(t *testing.T) {
 	}
 	config.Pricing = AgentPricing{Kind: "fixed", Currency: "TWD", AmountMinor: 100}
 	catalogDraft := pending(catalog, 1, "catalog-price", config)
-	delegated := releaseAssignmentSettings{AllowProjectCustomization: true, Customization: AgentCustomization{
-		DomainInstructions: "synthetic-inbox-private-instructions", Skills: []string{"format", "review"},
-	}}
+	delegated := releaseAssignmentSettings{
+		AllowProjectCustomization: true,
+		ResourceDelegation:        &delegation,
+		Customization: AgentCustomization{
+			DomainInstructions: "synthetic-inbox-private-instructions", Skills: []string{"format", "review"},
+		},
+	}
 	qaDraft := pending(alphaAgent, 2, "alpha-qa", delegated)
 	opsDraft := pending(opsAgent, 2, "alpha-ops", delegated)
 	betaDraft := pending(betaAgent, 2, "beta-qa", delegated)
@@ -204,7 +214,10 @@ func TestPostgresReleaseInbox(t *testing.T) {
 		f.want(200, "PATCH", catalog, testAdmin, "", map[string]string{"name": "New active baseline"})
 		check(read(author, "?view=counts"), 5, 3)
 		before := read("workspace", "?view=counts")
-		f.want(200, "PUT", alphaAgent, testAdmin, "", map[string]bool{"allow_project_customization": false})
+		f.want(200, "PUT", alphaAgent, testAdmin, "", map[string]any{
+			"allow_project_customization": false,
+			"agent_resource_delegation":   agentresources.Delegation{},
+		})
 		check(before, before.AssignmentCount, 1)
 		check(read("workspace", "?view=counts"), before.AssignmentCount, 0)
 	})
