@@ -32,7 +32,7 @@ func TestAgentResourceUpgradesPostgres(t *testing.T) {
 	selection := agentresources.Customization{
 		HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{oldRef}, ManualSkills: []agentresources.ManualSkill{},
 	}
-	delegation := agentresources.Delegation{UseProjectSkills: true}
+	delegation := agentresources.Delegation{UseProjectSkills: true, WriteDomainInstructions: true}
 	assignmentPath := func(agentID string) string { return releaseProjectPath(scope) + "/agents/" + agentID }
 	var targets []agentResourceUpgradeTarget
 	for _, agentID := range []string{"upgrade-first", "upgrade-stale", "upgrade-last"} {
