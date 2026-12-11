@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Field } from '@agent-gateway/ui';
 import { emptyCatalogResources, refKey } from './agent-resource-config';
 import type { AgentResourceDelegation, AgentResourceRef, AssignmentAgentResources, CatalogAgentResources } from './agent-resource-config';
@@ -58,7 +59,9 @@ export function WorkspaceResourceFields({ request, scope, catalog = emptyCatalog
   request: AdminRequest; scope: ResourcePreviewScope; catalog?: CatalogAgentResources; delegation: AgentResourceDelegation;
   value: AssignmentAgentResources; onChange: (value: AssignmentAgentResources) => void;
 }) {
-  const projectScope: Required<AdminScope> = { workspace_id: scope.workspace, project_id: scope.project };
+  // Keep the scope stable: a new object each render changes the inventory read and refetches forever.
+  const projectScope = useMemo<Required<AdminScope>>(
+    () => ({ workspace_id: scope.workspace, project_id: scope.project }), [scope.workspace, scope.project]);
   const resource = useWorkspaceResourceOptions(request, scope, true);
   const options = resource.error ? undefined : resource.data?.platform_options;
   const { harness_supplement: harness, select_approved_skills: platformSkills, use_project_skills: projectSkills, write_manual_skills: manual } = delegation;
