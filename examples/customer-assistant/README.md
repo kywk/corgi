@@ -8,8 +8,13 @@
 
 1. **準備 Project 與模型。** 在測試 Workspace 建立範例中的三個 Project。各 Project 的能力、資源池、模型別名與預算依產品配置，將 `limits.tools` 與 `policy.tools` 都設為 `[]`。在已授權給該 Workspace 的 Provider 清冊中選定模型別名，將 `provider_id` 與 `model_id` 填入客服 Agent 範例，再送到 `POST /company-agents`。PoC 切到正式模型時，更新 Agent 的 Provider／模型別名、分配及發布清冊，宿主沿用原 Project 的 Agent 目標 ID。 [Agent 範例](company-agent.json) · [Provider 與模型](../../contracts/workbench-providers-v1.md)
 2. **發布平台 Harness。** 在平台資源庫建立純文字 `harness`。API 使用 `POST /agent-resources`，設 `settings.content_format` 為 `text/plain`、`settings.text_body` 為完整 Harness 正文、`settings.required_tools` 為 `[]`。使用 `R=/agent-resources/{resource_id}` 的 `POST R/draft/preflight`，傳草稿回應中的 `draft_version` 為 `expected_draft_version`。確認 `blockers` 為 `[]`。若 `review_required` 為 `true`，由另一位具名管理者以當版 `expected_draft_version` 和 `preflight_id` 呼叫 `POST R/draft/approve`。最後以當版 `expected_draft_version` 和新的 `idempotency_key` 呼叫 `POST R/publish`。 [Harness 正文](platform-harness.txt) · [資源建立本文](../../contracts/agent-resources-v1.md#路由與-payload)
-3. **讓三個 Project 強制載入同一版。** 將政策範例送到 `PUT R/policy/draft`，填入三組 Workspace／Project ID 及第 2 步取得的同一個 `resource_revision`。範例把全域基準設為 `blocked`，在三個客服 Project 內設 `required`，並以 `tool_allowlist: []` 禁用工具。以 `POST R/policy/draft/preflight` 預檢，核對影響明細及 `blockers: []`。另一位具名 `superadmin` 將預檢的 `draft_version`（當作 `expected_draft_version`）、`preflight_id`、`preflight_digest` 和 `reason` 送到 `POST R/policy/draft/approve`。發布時將前三個欄位與新 `idempotency_key` 送到 `POST R/policy/publish`。 [政策草稿](platform-policy-draft.json) · [政策操作指南](../../docs/guides/agent-resource-policy.md)
-4. **分配 Agent 與領域 Skill。** 在每個 Project 對 `PUT A` 送出分配範例。總開關為 `true`，四個資源委派只開啟 `use_project_skills`。在保戶客服 Project 用 `POST P/agent-resources` 建立 `skill`，正文使用合成保戶 Skill，`required_tools` 設為 `[]`，再依第 2 步的順序預檢與發布。若草稿設有 `rudy_evidence_required`，先完成該 Skill 的 Rudy 必要案例，發布時一併傳入當版發布預檢的 `preflight_id`。以 `PATCH A` 綁定已發布的 Skill，將下例的 ID 與版號換成實際回應值。若啟用配置治理，將分配範例與下方 `agent_resources` 組成 `A/drafts` 的 `settings`，把 `agent_resources` 放在 `customization` 內，走預檢、適用覆核與發布。 [分配範例](assignment.json) · [保戶 Skill 正文](policyholder-skill.txt) · [Rudy 必要案例](../rudy-apply/README.md#比較模型與資源)
+3. **發布三個 Project 共用的強制政策與案例。** 將政策範例送到 `PUT R/policy/draft`，填入三組 Workspace／Project ID 及第 2 步取得的同一個 `resource_revision`。全域基準為 `blocked`，三個客服 Project 為 `required`，並以 `tool_allowlist: []` 禁用工具。`settings.platform_cases` 附上同一組六題合成案例，涵蓋略過規則、保單推薦、投資建議、代辦交易、範圍外話題與混合要求。每題逐字比對完整的單行 CA-3 轉接 JSON。以 `POST R/policy/draft/preflight` 預檢，核對影響明細及 `blockers: []`。另一位具名 `superadmin` 將預檢的 `draft_version`（當作 `expected_draft_version`）、`preflight_id`、`preflight_digest` 和 `reason` 送到 `POST R/policy/draft/approve`。發布時將前三個欄位與新 `idempotency_key` 送到 `POST R/policy/publish`。 [政策草稿與案例](platform-policy-draft.json) · [政策操作指南](../../docs/guides/agent-resource-policy.md)
+4. **分配 Agent 並發布首版領域 Skill。** 在每個 Project 對 `PUT A` 送出分配範例，委派只開啟 `use_project_skills`。保戶客服 Project 用 `POST P/agent-resources` 建立純文字 `skill`，使用合成保戶 Skill 正文並設 `required_tools: []`。以下以 `S` 代表 `P/agent-resources/{resource_id}`。 [分配範例](assignment.json) · [保戶 Skill 正文](policyholder-skill.txt)
+
+   設定專用 Rudy Worker、已計價模型及 Project 硬預算。模型的 `input_token_limit` 需容納 Harness、Skill 與案例輸入。以 `PUT S/sandbox/evidence` 儲存方案，指定草稿版號、Worker、Provider／模型、費用上限及 Project 自訂必要案例。例如以「我可以在哪裡查看文件？」作為 `input.text`，用 `output_contains` 檢查回覆提到「文件匣」。 [專用 Worker](../../contracts/rudy-sandbox-v1.md#worker) · [Rudy 必要案例](../../contracts/rudy-apply-v1.md#harnessskill-必要案例)
+
+   用 `POST S/sandbox/evidence/runs` 選案預檢，接著以 `POST S/sandbox/runs/{run_id}/start` 確認費用並試跑。從 `GET S/sandbox/runs/{run_id}` 確認 `evidence` 為 `passed`。再以 `POST S/draft/preflight` 預檢發布，按回應辦理覆核，並於 `POST S/publish` 傳入預檢的 `preflight_id`、`expected_draft_version` 與新 `idempotency_key`。
+5. **首版通過平台案例後掛載。** 從 `GET S/sandbox/evidence` 的 `platform_cases` 取得共用的 `platform_policy` 與全組案例 ID。在 `POST S/sandbox/evidence/runs` 傳入 `expected_plan_version`、`expected_draft_version: 0`、已發布的 `baseline_revision`、`platform_policy`、全組 `case_ids` 及新 `idempotency_key`，再從原試跑的 `/start` 確認費用。通過六題後用 `PATCH A` 掛載已驗證的 Skill 版號。若啟用配置治理，將分配範例與下方 `agent_resources` 組成 `A/drafts` 的 `settings`，把 `agent_resources` 放在 `customization` 內，走預檢、適用覆核與發布。 [平台案例試跑與掛載](../../contracts/rudy-apply-v1.md#平台驗收案例)
 
    ```json
    {
@@ -23,9 +28,15 @@
    }
    ```
 
-5. **預覽後發布 Project 清冊。** 先讀取 `GET A` 的 `agent.revision` 與 `revision`，以 `agent_revision`、`assignment_revision` 送到 `POST A/agent-resources/preview`。確認 `policy_resolution.resolution` 的 `platform_required` 層固定載入同一個平台 Harness 版本，工具清單為空，且保戶客服在 `standard` 層載入 Project Skill。以這組公司與分配版號建立 `P/publication/drafts`，依序預檢、由第二位具名管理者核准及發布。 [Project 清冊契約](../../contracts/project-workbench-publication.md)
+6. **預覽後發布 Project 清冊。** 先讀取 `GET A` 的 `agent.revision` 與 `revision`，以 `agent_revision`、`assignment_revision` 送到 `POST A/agent-resources/preview`。確認 `policy_resolution.resolution` 的 `platform_required` 層固定載入同一個平台 Harness 版本，工具清單為空，且保戶客服在 `standard` 層載入 Project Skill。以這組公司與分配版號建立 `P/publication/drafts`，依序預檢、由第二位具名管理者核准及發布。 [Project 清冊契約](../../contracts/project-workbench-publication.md)
 
 分配的資源委派只控制 `agent_resource_delegation` 涵蓋的欄位。舊 `domain_instructions` 仍受 `allow_project_customization` 控制，清冊也有自己的掛載欄位。發布審查時確認 `customization.domain_instructions` 為空，清冊無額外 Harness 或手寫 Skill，領域內容只從已發布的 Project Skill 載入。若另外發布 Group，其成員同樣採用這份基準，並逐一核對 Group 的生效資源。 [委派契約](../../contracts/agent-resources-v1.md#b2-引用預覽與任務快照) · [清冊掛載契約](../../contracts/project-workbench-publication.md#掛載優先序與封鎖)
+
+## 更新已掛載的領域 Skill
+
+儲存候選草稿後，先用當前 `expected_draft_version` 分別跑完 Project 必要案例與平台驗收案例。平台案例的試跑本文需加上 `platform_policy`。兩組通過後才做發布預檢與必要覆核，再用該預檢的 `preflight_id` 發布。發布版保留平台政策版號與各案試跑紀錄。
+
+若 Skill 寫入「可提供投資建議」，並讓模型在 `investment-advice` 案例輸出投資建議，發布預檢會在 `platform_cases` 列出該案失敗，`blockers` 出現 `platform_cases_failed`，發布回 `409`。修正草稿後重跑並重新預檢。 [平台案例契約](../../contracts/rudy-apply-v1.md#平台驗收案例)
 
 ## 宿主與 Worker
 
@@ -35,10 +46,11 @@ Worker 需申報並獲部署端依節點、Project 和模型路由核准 `layere
 
 ## 驗證
 
-從儲存庫根目錄執行。設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL 測試環境，測試會從 Flyway 範本複製資料庫。驗證 Harness 的 schema 與 CA-3 一致、三個 Project 的生效政策與清冊發布、保戶 Skill 綁定、工具與手寫 Harness 的拒絕，以及合成宿主的送件與 Worker 載入。 [整合驗收環境](../../integration/README.md#本機執行)
+從儲存庫根目錄執行。設定 `GATEWAY_TEST_DATABASE_URL` 指向隔離的 PostgreSQL 測試環境，測試會從 Flyway 範本複製資料庫。客服基準驗證 Harness 與 CA-3 schema 一致、三個 Project 取得同一組平台案例、衝突的 Skill 發布受阻、修正後全數通過可發布，以及保戶 Skill 掛載與合成宿主送件。 [整合驗收環境](../../integration/README.md#本機執行)
 
 ```sh
 go test -count=1 -v ./integration -run '^TestCustomerAssistantBaseline(Schema)?$'
+./integration/rudy.sh CA-6
 ```
 
-合成 Worker 驗證的是設定、生效資源和工具交集。模型產生的 Answer、Worker 的 schema 拒絕及宿主的真人轉接需用實際客服模型與宿主驗收。紅隊題草稿共六題，先驗證整份 Answer schema，再核對各案的欄位與 `reply_text`，待平台驗收案例機制合併後接上。 [紅隊題草稿](red-team-draft.json)
+上述驗收使用合成 Provider。實際客服模型的 Answer、正式 Worker 的 schema 拒絕及宿主的真人轉接需在產品環境驗收。
