@@ -37,6 +37,8 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
   const [historyEpoch, setHistoryEpoch] = useState(0);
   const [edits, setEdits] = useState<PolicyRules>();
   const [advanced, setAdvanced] = useState(false);
+  const [submitted, setSubmitted] = useState<{ settings: PolicyRules; reason: string }>();
+  const [compare, setCompare] = useState(false);
   const draftHeading = useRef<HTMLHeadingElement>(null);
   const advancedHeading = useRef<HTMLHeadingElement>(null);
   const action = useAdminAction();
@@ -52,7 +54,7 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
   function reload() {
     action.reset();
     setEdits(undefined);
-    setAdvanced(false);
+    if (advanced) setCompare(true);
     published.reload();
     draft.reload();
     versions.reload();
@@ -61,6 +63,7 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
   function save(settings: PolicyRules, reason: string) {
     if (locked || !policy || !canEdit) return;
     void action.run(async () => {
+      if (advanced) setSubmitted({ settings, reason });
       const updated = await api.save(saved ?? { base_revision: policy.revision, draft_version: 0 }, settings, reason);
       draft.replace(updated);
       setEdits(undefined);
@@ -72,6 +75,8 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
 
   function openAdvanced() {
     action.reset();
+    setSubmitted(undefined);
+    setCompare(false);
     setAdvanced(true);
     requestAnimationFrame(() => advancedHeading.current?.focus());
   }
@@ -111,7 +116,13 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
         {!pending ? <PolicyFailure failure={action.failure} reload={needsReload ? reload : undefined} /> : null}
         {staleDraft && !action.failure ? <Notice message="草稿的基準版已更新。請重新載入目前政策與草稿。" retry={reload} /> : null}
         {advanced && canEdit && !draft.failure ? <section className="ag-panel ag-panel-body" aria-label="進階設定">
-          <PolicyDraftForm settings={original} kind={resource.kind} reason={saved?.reason} headingRef={advancedHeading}
+          {compare && !locked && !versions.loading ? <details open>
+            <summary>核對伺服器版本（政策 v{policy.revision}{saved ? `、草稿 v${saved.draft_version}` : ''}）</summary>
+            <p>下方表單保留你的編輯。請核對最新設定與變更原因後再儲存。</p>
+            {saved?.reason && <p>變更原因代碼 · {saved.reason}</p>}
+            <pre className="resource-text">{JSON.stringify(original, null, 2)}</pre>
+          </details> : null}
+          <PolicyDraftForm settings={submitted?.settings ?? original} kind={resource.kind} reason={submitted?.reason ?? saved?.reason} headingRef={advancedHeading}
             projects={projects.failure ? [] : projects.data ?? []} versions={versions.data!} disabled={locked || versions.loading}
             onSave={save} onCancel={() => { if (!needsReload) action.reset(); setAdvanced(false); }} />
         </section> : null}
