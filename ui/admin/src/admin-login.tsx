@@ -3,14 +3,21 @@ import { Button, Field } from '@agent-gateway/ui';
 import type { AdminConnection, AdminSession } from './api';
 import { describeAdminError } from './api';
 import { CorgiMark } from './brand';
-import { Panel, TextField, useAdminAction } from './components';
+import { TextField, useAdminAction } from './components';
 import { useRoute } from './routes';
 
 export function LoginScreen({ children }: { children: ReactNode }) {
-  return <main className="admin-login">
-    <div className="admin-login-box">
-      <CorgiMark />
-      <Panel title="登入管理台">{children}</Panel>
+  return <main className="ag-ui ag-entry admin-entry">
+    <figure className="admin-splash">
+      <img src={`${import.meta.env.BASE_URL}login-splash.png`} width={1672} height={941}
+        alt="Corgi Agent Gateway 將服務請求調度至不同 AI Agent 的示意圖" />
+    </figure>
+    <div className="admin-login">
+      <div className="admin-login-content ag-stack">
+        <div className="login-mast"><CorgiMark /><span>Corgi</span></div>
+        <h1>登入管理台</h1>
+        {children}
+      </div>
     </div>
   </main>;
 }
