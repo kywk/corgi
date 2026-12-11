@@ -107,7 +107,11 @@ function WorkspaceAssignments({ client, scope, platformAdmin, showTaskHistory, o
         agent={editor.assignment.agent} assignmentRevision={editor.assignment.revision} initial={editor.assignment}
         onCancel={() => setEditor(undefined)} onSave={async settings => {
           if (editor.kind === 'delegation') return assign(editor.assignment.agent_id, settings);
-          const saved = await client.customizeCompanyAgent(workspaceId, projectId, editor.assignment.agent_id, settings.customization);
+          const { domain_instructions, ...customization } = settings.customization;
+          const saved = await client.customizeCompanyAgent(workspaceId, projectId, editor.assignment.agent_id, {
+            ...customization,
+            ...(settings.agent_resource_delegation?.write_domain_instructions ? { domain_instructions } : {}),
+          });
           finish(`已儲存「${saved.agent.name}」的專案自訂。`);
         }} /> : null}
       {editor.kind === 'revoke' ? <div className="admin-confirm">

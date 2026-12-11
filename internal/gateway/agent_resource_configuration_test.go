@@ -19,7 +19,7 @@ func testResourceCatalog() *agentresources.Catalog {
 func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 	target := ReleaseTarget{Scope: Scope{WorkspaceID: "alpha", ProjectID: "qa"}, AgentID: "resource-agent"}
 	const delegated = `{"allow_project_customization":true,
-		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":true,"use_project_skills":false,"write_manual_skills":false},
+		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":true,"use_project_skills":false,"write_domain_instructions":true,"write_manual_skills":false},
 		"customization":{"domain_instructions":"project context","skills":[],"agent_resources":{
 			"harness_refs":[],"manual_harness":"保留換行\n","platform_skill_refs":[],"project_skill_refs":[],"manual_skills":[]}}}`
 	active, err := decodeReleaseSettings(target, json.RawMessage(delegated))
@@ -34,8 +34,10 @@ func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 		t.Fatalf("partial draft lost resource settings: %+v, %v", partial.assignment, err)
 	}
 	revoked, err := decodeReleaseCandidate(target, json.RawMessage(`{"allow_project_customization":true,
-		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":false,"use_project_skills":false,"write_manual_skills":false}}`), active)
+		"agent_resource_delegation":{"harness_supplement":true,"select_approved_skills":false,"use_project_skills":false,"write_domain_instructions":false,"write_manual_skills":false},
+		"customization":{"domain_instructions":"project context"}}`), active)
 	if err != nil || revoked.assignment == nil || revoked.assignment.Customization.Resources == nil ||
+		revoked.assignment.Customization.DomainInstructions != "" ||
 		revoked.assignment.Customization.Resources.PlatformSkillRefs != nil ||
 		revoked.assignment.Customization.Resources.ManualHarness != "保留換行\n" || active.assignment.Customization.Resources.PlatformSkillRefs == nil {
 		t.Fatalf("partial revocation changed the wrong settings: %+v, %v", revoked.assignment, err)
@@ -48,6 +50,7 @@ func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 	}
 	for _, raw := range []string{
 		`{"allow_project_customization":true,"agent_resource_delegation":null}`,
+		`{"allow_project_customization":true,"agent_resource_delegation":{"harness_supplement":false,"select_approved_skills":false,"use_project_skills":true,"write_manual_skills":false}}`,
 		`{"allow_project_customization":true,"customization":{"agent_resources":null}}`,
 		`{"allow_project_customization":true,"customization":{"agent_resources":{"harness_refs":[],"manual_harness":"\uD800","platform_skill_refs":null,"project_skill_refs":[],"manual_skills":[]}}}`,
 		`{"allow_project_customization":true,"customization":{"agent_resources":{"harness_refs":[],"manual_harness":"","project_skill_refs":[],"manual_skills":[]}}}`,
@@ -57,6 +60,25 @@ func TestAgentResourceReleaseCandidatePresence(t *testing.T) {
 		if !errors.As(err, &fault) || fault.Code != "invalid_request" {
 			t.Fatalf("expected invalid_request for %s, got %v", raw, err)
 		}
+	}
+}
+
+func TestAgentResourceDomainInstructionsResolution(t *testing.T) {
+	const instructions = "Project vocabulary."
+	assignment := WorkspaceAgentAssignment{
+		AllowProjectCustomization: true,
+		Customization:             AgentCustomization{DomainInstructions: instructions},
+	}
+	op := &operation{}
+	resolved, err := op.resourceManifest(Project{}, assignment, nil, nil)
+	if err != nil || len(resolved.manifest.Entries) != 0 || assignment.snapshot(1).DomainInstructions != "" {
+		t.Fatalf("undelegated instructions resolved: %+v, %v", resolved.manifest, err)
+	}
+	assignment.ResourceDelegation = &agentresources.Delegation{WriteDomainInstructions: true}
+	resolved, err = op.resourceManifest(Project{}, assignment, nil, nil)
+	if err != nil || len(resolved.manifest.Entries) != 1 || resolved.manifest.Entries[0].TextBody != instructions ||
+		assignment.snapshot(1).DomainInstructions != instructions {
+		t.Fatalf("delegated instructions did not resolve: %+v, %v", resolved.manifest, err)
 	}
 }
 
@@ -80,7 +102,7 @@ func TestPostgresAgentResourcePersistence(t *testing.T) {
 		t.Fatalf("catalog release lost its manually configured skill: %s", version.Settings)
 	}
 
-	delegation := agentresources.Delegation{HarnessSupplement: true, SelectApprovedSkills: true}
+	delegation := agentresources.Delegation{HarnessSupplement: true, SelectApprovedSkills: true, WriteDomainInstructions: true}
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
 		"allow_project_customization": true, "agent_resource_delegation": delegation,
 	})
@@ -97,15 +119,19 @@ func TestPostgresAgentResourcePersistence(t *testing.T) {
 	}
 	checkFault(t, f.want(409, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": false}), "version_conflict")
 	delegation.SelectApprovedSkills = false
+	delegation.WriteDomainInstructions = false
 	got = unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{
 		"allow_project_customization": true, "agent_resource_delegation": delegation,
 	}))
-	if got.Customization.Resources == nil || got.Customization.Resources.PlatformSkillRefs != nil || got.Customization.Resources.ManualHarness != custom.ManualHarness {
+	if got.Customization.DomainInstructions != "" || got.Customization.Skills == nil || got.Customization.Resources == nil ||
+		got.Customization.Resources.PlatformSkillRefs != nil || got.Customization.Resources.ManualHarness != custom.ManualHarness {
 		t.Fatalf("partial revocation did not restore inheritance: %+v", got.Customization.Resources)
 	}
+	checkFault(t, f.want(403, "PATCH", assignmentPath, projectAdmin, "", map[string]string{"domain_instructions": "New context"}), "policy_denied")
 	version = unpack[ReleaseRevision](t, f.want(200, "GET", assignmentPath+"/revisions/4", testAdmin, "", nil))
 	projection := unpack[releaseAssignmentSettings](t, wireResponse{body: version.Settings})
-	if projection.ResourceDelegation == nil || *projection.ResourceDelegation != delegation || projection.Customization.Resources == nil ||
+	if projection.ResourceDelegation == nil || *projection.ResourceDelegation != delegation || projection.Customization.DomainInstructions != "" ||
+		projection.Customization.Resources == nil ||
 		projection.Customization.Resources.PlatformSkillRefs != nil {
 		t.Fatalf("assignment release lost revocation: %s", version.Settings)
 	}
@@ -170,13 +196,16 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 	f.releaseWant(200, "POST", draft+"/publish", author, releaseExpected(1))
 
 	assignSettings := releaseAssignmentSettings{AllowProjectCustomization: true,
-		ResourceDelegation: &agentresources.Delegation{HarnessSupplement: true}}
+		ResourceDelegation: &agentresources.Delegation{WriteDomainInstructions: true}}
 	checkFault(t, f.releaseWant(403, "POST", assignmentPath+"/drafts", projectAdmin, releaseBody(1, "add-harness", json.RawMessage(`
 		{"allow_project_customization":true,"customization":{"agent_resources":{
 			"harness_refs":[],"manual_harness":"Not delegated.","platform_skill_refs":null,"project_skill_refs":[],"manual_skills":[]}}}`))), "policy_denied")
 	checkFault(t, f.releaseWant(403, "POST", assignmentPath+"/drafts", projectAdmin,
-		releaseBody(1, "delegate-harness", assignSettings)), "forbidden")
-	d = unpack[ReleaseDraft](t, f.releaseWant(201, "POST", assignmentPath+"/drafts", author, releaseBody(1, "delegate-harness", assignSettings)))
+		releaseBody(1, "add-domain", releaseAssignmentSettings{AllowProjectCustomization: true,
+			Customization: AgentCustomization{DomainInstructions: "Project vocabulary."}})), "policy_denied")
+	checkFault(t, f.releaseWant(403, "POST", assignmentPath+"/drafts", projectAdmin,
+		releaseBody(1, "delegate-domain", assignSettings)), "forbidden")
+	d = unpack[ReleaseDraft](t, f.releaseWant(201, "POST", assignmentPath+"/drafts", author, releaseBody(1, "delegate-domain", assignSettings)))
 	draft = assignmentPath + "/drafts/" + d.DraftID
 	preflight = unpack[ReleasePreflight](t, f.releaseWant(200, "POST", draft+"/preflight", author, releaseExpected(1)))
 	if !preflight.ApprovalRequired || preflight.Blocked {
@@ -185,7 +214,7 @@ func TestPostgresAgentResourceGovernedRelease(t *testing.T) {
 	f.releaseWant(200, "POST", draft+"/approve", reviewer, releaseExpected(1))
 	f.releaseWant(200, "POST", draft+"/publish", author, releaseExpected(1))
 	got := unpack[WorkspaceAgentAssignment](t, f.releaseWant(200, "GET", assignmentPath, author, nil))
-	if got.ResourceDelegation == nil || !got.ResourceDelegation.HarnessSupplement || got.Agent.Resources == nil ||
+	if got.ResourceDelegation == nil || !got.ResourceDelegation.WriteDomainInstructions || got.Agent.Resources == nil ||
 		!slices.Equal(got.Agent.Resources.RequiredSkillRefs, []agentresources.Ref{ref}) {
 		t.Fatalf("published company and assignment settings were not applied: %+v", got)
 	}

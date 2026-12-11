@@ -4,6 +4,7 @@
     "harness_supplement": false,
     "select_approved_skills": false,
     "use_project_skills": true,
+    "write_domain_instructions": false,
     "write_manual_skills": false
   }
 }

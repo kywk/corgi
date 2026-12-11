@@ -79,5 +79,5 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 兩個入口使用 Flyway 測試資料庫、Rudy Worker 與合成 Provider。
 
-- `go test -count=1 -v ./integration -run '^TestCustomerAssistantBaseline(Schema)?$'` 驗證三個客服 Project 取得同一平台政策版號與六題 CA-3 轉接案例。保戶領域 Skill 通過首版掛載驗證後，新增「可提供投資建議」的候選草稿會被預檢與發布阻擋，修正後全數通過並可發布。 [客服 Agent 設定基準](../examples/customer-assistant/README.md)
+- `go test -count=1 -v ./integration -run '^TestCustomerAssistantBaseline(Schema)?$'` 驗證三個客服 Project 取得同一平台政策版號與六題 CA-3 轉接案例，且三個 Project 都拒絕寫入領域指示。保戶領域 Skill 通過首版掛載驗證後，新增「可提供投資建議」的候選草稿會被預檢與發布阻擋，修正後全數通過並可發布。 [客服 Agent 設定基準](../examples/customer-assistant/README.md)
 - `./integration/rudy.sh CA-6` 驗證平台政策的雙人覆核、案例失敗的發布阻擋、通過後發布、政策改版重驗及跨 Project 拒絕讀取原試跑。此入口執行 API 與 Worker 流程。 [Rudy 合成政策範例](../examples/rudy-apply/platform-policy-cases.json)

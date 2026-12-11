@@ -88,17 +88,18 @@ function SettingSources({ label, company, override, effective }: {
 export function AssignmentSources({ assignment, request }: { assignment: WorkspaceAgentAssignment; request?: AdminRequest }) {
   const { agent, allow_project_customization: delegated, customization } = assignment;
   const override = delegated ? customization.skills : null;
-  const domain = delegated ? customization.domain_instructions : '';
   const delegation = assignment.agent_resource_delegation;
+  const domainDelegated = delegated && delegation?.write_domain_instructions;
+  const domain = domainDelegated ? customization.domain_instructions : '';
   const enabled = delegationKeys.filter(key => delegated && delegation?.[key]);
   const platformSkills = delegated && delegation?.select_approved_skills ? customization.agent_resources?.platform_skill_refs : null;
   return <div className="agent-assignment-sources">
-    <p className="ag-hint">{delegated ? 'Project 可自訂領域指示與公司核准的 Skill。' : '委派已關閉，目前沿用公司設定。'}</p>
+    <p className="ag-hint">{delegated ? 'Project 可選用核准的 Skill，並編輯獲分項委派的資源。' : '委派已關閉，目前沿用公司設定。'}</p>
     <SettingSources label="Skill" company={<AgentSkillList skills={agent.skills} />}
       override={!delegated ? '委派已關閉' : override === null ? '沿用平台 Skill' : override.length ? <AgentSkillList skills={override} /> : '明確選用零個 Skill'}
       effective={<AgentSkillList skills={override ?? agent.skills} />} />
     <SettingSources label="領域指示" company="Workspace 專屬欄位"
-      override={domain ? <p className="agent-inspector-instructions">{domain}</p> : delegated ? '未設定' : '委派已關閉'}
+      override={domain ? <p className="agent-inspector-instructions">{domain}</p> : domainDelegated ? '未設定' : '委派已關閉'}
       effective={domain ? <p className="agent-inspector-instructions">{domain}</p> : '無領域指示'} />
     {delegation || customization.agent_resources ? <ResourceDisclosure label="資源委派與選擇">
       <dl className="enterprise-values">

@@ -116,7 +116,7 @@ func decodeAssignmentResources(raw json.RawMessage, inherited *agentresources.Cu
 
 func decodeResourceDelegation(raw json.RawMessage, inherited *agentresources.Delegation, field string) (*agentresources.Delegation, error) {
 	return decodeResourceConfig(raw, inherited, field, "", "harness_supplement", "select_approved_skills",
-		"use_project_skills", "write_manual_skills")
+		"use_project_skills", "write_domain_instructions", "write_manual_skills")
 }
 
 func resourceDelegationValue(delegation *agentresources.Delegation) agentresources.Delegation {
@@ -124,6 +124,10 @@ func resourceDelegationValue(delegation *agentresources.Delegation) agentresourc
 		return agentresources.Delegation{}
 	}
 	return *delegation
+}
+
+func (s *WorkspaceAgentAssignment) allowsDomainInstructions() bool {
+	return s.AllowProjectCustomization && resourceDelegationValue(s.ResourceDelegation).WriteDomainInstructions
 }
 
 func (s *WorkspaceAgentAssignment) clearRevokedCustomization(previous *agentresources.Delegation) {
@@ -134,10 +138,16 @@ func (s *WorkspaceAgentAssignment) clearRevokedCustomization(previous *agentreso
 		}
 		return
 	}
-	if previous == nil || s.Customization.Resources == nil {
+	if previous == nil {
 		return
 	}
 	next := resourceDelegationValue(s.ResourceDelegation)
+	if previous.WriteDomainInstructions && !next.WriteDomainInstructions {
+		s.Customization.DomainInstructions = ""
+	}
+	if s.Customization.Resources == nil {
+		return
+	}
 	resources := *s.Customization.Resources
 	if previous.HarnessSupplement && !next.HarnessSupplement {
 		resources.HarnessRefs = []agentresources.Ref{}
@@ -228,6 +238,9 @@ func customizeWorkspaceAgent(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if body.DomainInstructions != nil {
+		if !s.allowsDomainInstructions() {
+			return reply{}, referenceProblem(errPolicy, "/domain_instructions")
+		}
 		s.Customization.DomainInstructions = *body.DomainInstructions
 	}
 	if body.Skills != nil {
@@ -400,11 +413,11 @@ func (s WorkspaceAgentAssignment) snapshot(policyVersion int64) CompanyAgentSnap
 		AgentRevision: a.Revision, AssignmentRevision: s.Revision, PolicyVersion: policyVersion,
 		ModelRequests: a.ModelRequests, Tools: a.Tools, Harness: a.Harness, Skills: a.Skills, Pricing: a.Pricing,
 	}
-	if s.AllowProjectCustomization {
+	if s.allowsDomainInstructions() {
 		snapshot.DomainInstructions = s.Customization.DomainInstructions
-		if s.Customization.Skills != nil {
-			snapshot.Skills = s.Customization.Skills
-		}
+	}
+	if s.AllowProjectCustomization && s.Customization.Skills != nil {
+		snapshot.Skills = s.Customization.Skills
 	}
 	return snapshot
 }

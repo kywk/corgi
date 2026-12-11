@@ -52,10 +52,11 @@ type Customization struct {
 }
 
 type Delegation struct {
-	HarnessSupplement    bool `json:"harness_supplement"`
-	SelectApprovedSkills bool `json:"select_approved_skills"`
-	UseProjectSkills     bool `json:"use_project_skills"`
-	WriteManualSkills    bool `json:"write_manual_skills"`
+	HarnessSupplement       bool `json:"harness_supplement"`
+	SelectApprovedSkills    bool `json:"select_approved_skills"`
+	UseProjectSkills        bool `json:"use_project_skills"`
+	WriteDomainInstructions bool `json:"write_domain_instructions"`
+	WriteManualSkills       bool `json:"write_manual_skills"`
 }
 
 type Attachment struct {

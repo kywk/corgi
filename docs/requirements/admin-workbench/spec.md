@@ -23,7 +23,7 @@
 | --- | --- | --- |
 | 基本資料 | ID、名稱、啟用、能力、目錄 revision | ID 建立後固定。停用保留分配；移除前查看影響 |
 | 模型與額度 | model_route、model_id、model_requests | gateway／node_direct 需模型與正整數上限；none／external 送空模型與零上限 |
-| 工具與指示 | tools、harness、skills、Workspace domain_instructions | 工具與 Harness 由平台管理；委派開啟後，Project 可修改領域指示及核准 Skill 子集 |
+| 工具與指示 | tools、harness、skills、Workspace domain_instructions | 工具與 Harness 由平台管理。Project 可在總開關開啟時選用核准 Skill 子集，寫入領域指示須另獲 `write_domain_instructions` 委派。 |
 | 費率 | 免費或固定費率、amount_minor、currency | 顯示可讀金額，依幣別轉換保存單位；草稿先預檢。既有任務使用送件快照 |
 | 分配與來源 | Project、Workspace、公司 revision、分配 revision、委派旗標與 customization | 分欄顯示公司值、覆寫與目前有效值。skills 為 null 表示繼承、空陣列表示零項；關閉委派要預告清除自訂內容 |
 

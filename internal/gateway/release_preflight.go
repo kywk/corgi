@@ -326,7 +326,8 @@ func assignmentResourceApprovalRequired(before, after *WorkspaceAgentAssignment)
 	old := resourceDelegationValue(before.ResourceDelegation)
 	next := resourceDelegationValue(after.ResourceDelegation)
 	if !old.HarnessSupplement && next.HarnessSupplement || !old.SelectApprovedSkills && next.SelectApprovedSkills ||
-		!old.UseProjectSkills && next.UseProjectSkills || !old.WriteManualSkills && next.WriteManualSkills {
+		!old.UseProjectSkills && next.UseProjectSkills || !old.WriteDomainInstructions && next.WriteDomainInstructions ||
+		!old.WriteManualSkills && next.WriteManualSkills {
 		return true
 	}
 	var oldCustomization, newCustomization agentresources.Customization

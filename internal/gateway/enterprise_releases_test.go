@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 func releaseTestAdmin(grants map[string][]RoleAssignment) AdminConfig {
@@ -148,7 +150,8 @@ func TestPostgresEA2WorkspaceReleaseAuthorization(t *testing.T) {
 	governance := releaseProjectPath(qa) + "/release-governance"
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
 	for _, p := range []string{alpha, beta} {
-		f.want(200, "PUT", p, testAdmin, "", map[string]bool{"allow_project_customization": true})
+		f.want(200, "PUT", p, testAdmin, "", map[string]any{"allow_project_customization": true,
+			"agent_resource_delegation": agentresources.Delegation{WriteDomainInstructions: true}})
 	}
 	f.want(200, "PATCH", alpha, testAdmin, "", map[string]any{"skills": []string{"review"}})
 	checkFault(t, f.want(403, "PUT", governance, testAdmin, "", map[string]bool{"enabled": true}), "forbidden")

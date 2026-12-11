@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 func releaseTaskSnapshot(t *testing.T, db *sql.DB, scope Scope, agentID string) CompanyAgentSnapshot {
@@ -76,7 +77,8 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{
 		"pricing": oldPrice, "harness": ea3Instruction, "skills": []string{"records.review"},
 	})
-	f.want(200, "PUT", assignment, testAdmin, "", map[string]bool{"allow_project_customization": true})
+	f.want(200, "PUT", assignment, testAdmin, "", map[string]any{"allow_project_customization": true,
+		"agent_resource_delegation": agentresources.Delegation{WriteDomainInstructions: true}})
 	f.want(200, "PATCH", assignment, admin, "", map[string]any{"domain_instructions": domain, "skills": []string{}})
 	const id = "frozen-agent-configuration"
 	snapshot := releaseTaskSnapshot(t, db, qa, testAgent)
@@ -108,7 +110,8 @@ func TestPostgresTaskAgentConfiguration(t *testing.T) {
 		t.Fatalf("initial configuration did not match the stored task: %+v", before.Snapshot)
 	}
 	f.want(200, "PATCH", catalog, testAdmin, "", map[string]any{"pricing": newPrice, "enabled": false})
-	f.want(200, "PUT", assignment, testAdmin, "", map[string]bool{"allow_project_customization": false})
+	f.want(200, "PUT", assignment, testAdmin, "", map[string]any{"allow_project_customization": false,
+		"agent_resource_delegation": agentresources.Delegation{}})
 	after := read()
 	if !reflect.DeepEqual(after.Snapshot, before.Snapshot) || after.Current == nil || after.Current.AgentEnabled ||
 		after.Current.AgentRevision <= before.Snapshot.AgentRevision || after.Current.AssignmentRevision <= before.Snapshot.AssignmentRevision ||
