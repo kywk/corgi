@@ -159,3 +159,17 @@ GATEWAY_DATABASE_URL='postgres://corgi:corgi@127.0.0.1:55432/corgi?sslmode=disab
 ```
 
 通過時輸出 `EA8 live Gateway passed (/corgi/).` 與各角色操作耗時。預覽與 EA8 為獨立驗收，EA8 使用實際登入、授權、發布、任務及稽核回應。預設驗平台、Project 與值班，`--auditor` 另外檢查稽核角色。
+
+### 客服 Project Skill 首次掛載驗收
+
+先依本頁安裝 Playwright、建置前台，並將 `GATEWAY_DATABASE_URL` 指向已透過 Flyway 遷移的專用測試資料庫。在儲存庫根目錄執行：
+
+```sh
+fixture_bin=$(mktemp -d)
+go build -o "$fixture_bin/gateway" ./cmd/gateway
+go build -o "$fixture_bin/worker" ./cmd/rudy-sandbox-worker
+npm --prefix ui run test:e2e:customer-assistant-mount -- \
+  --gateway-bin "$fixture_bin/gateway" --worker-bin "$fixture_bin/worker"
+```
+
+使用本機 Chrome 可加上 `--browser-channel chrome`。腳本會以合成 OIDC 平台管理者與覆核者建立客服範例資料，透過本機 Provider 和隔離 Worker 完成發布 Skill 所需的 Project 案例。接著以合成 Project 管理者在瀏覽器掛載該版本，驗證 409 的平台政策與六題清單，點進試跑證據，預檢並執行六題，確認全部通過後重新儲存，再從 Gateway 回讀固定版本。每次執行會在測試資料庫建立獨立的 Workspace、Project 與資源。

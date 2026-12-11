@@ -21,7 +21,7 @@ export function ProjectAgents({ client, scope, enterprise, session, onAccessLost
   const directRelease = Boolean(route.agentId && (route.query.has('draft_id') ||
     route.query.has('revision') || route.query.get('view') === 'release'));
   const inspect = useCallback((signal: AbortSignal) => enterprise!.releaseEnabled!(scope, signal), [enterprise, scope.workspace_id, scope.project_id]);
-  const canReadSettings = workbenchAction(session, 'settings.read', scope) || workbenchAction(session, 'project.write', scope);
+  const canReadSettings = workbenchAction(session, 'platform.policy.write', scope);
   const projectModeAvailable = Boolean(!directRelease && enterprise?.releaseEnabled && canReadSettings);
   const mode = useAdminRead(inspect, undefined, projectModeAvailable);
   const platform = workbenchAction(session, 'roles.assign', scope);
