@@ -53,6 +53,12 @@ type platformCasePolicyRef struct {
 	Revision   int64  `json:"revision"`
 }
 
+type PlatformCaseMountLocation struct {
+	PlatformPolicy platformCasePolicyRef `json:"platform_policy"`
+	Resource       agentresources.Ref    `json:"resource"`
+	CaseIDs        []string              `json:"case_ids"`
+}
+
 type platformCasePolicy struct {
 	Ref      platformCasePolicyRef
 	Rule     agentresources.PlatformPolicyRule
@@ -289,7 +295,7 @@ type platformCaseMounts struct {
 }
 
 func (op *operation) validateNewPlatformCaseMounts(scope Scope, before, after platformCaseMounts,
-	policies []platformCasePolicy, field string) error {
+	policies []platformCasePolicy, referenceField func(agentresources.Ref) string) error {
 	for _, policy := range policies {
 		if !policy.Rule.Matches(after.agentID, after.capability) {
 			continue
@@ -310,44 +316,49 @@ func (op *operation) validateNewPlatformCaseMounts(scope Scope, before, after pl
 			}) {
 				continue // This immutable version passed at its resource release.
 			}
-			status, err := op.platformCaseMountEvidence(scope, v, policy)
+			cases, err := op.platformCaseMountEvidence(scope, v, policy)
 			if err != nil {
 				return err
 			}
-			if status != "passed" {
-				return platformCaseError(AgentResourceProblem{Code: platformCaseReason(status), Field: field})
+			var caseIDs []string
+			code := platformCasesRequired
+			for _, c := range cases {
+				if c.Baseline != nil && c.Baseline.Status == "passed" {
+					continue
+				}
+				caseIDs = append(caseIDs, c.ID)
+				if c.Baseline != nil && c.Baseline.Status == "failed" {
+					code = platformCasesFailed
+				}
+			}
+			if len(caseIDs) != 0 {
+				return platformCaseError(AgentResourceProblem{Code: code, Field: referenceField(ref),
+					PlatformCase: &PlatformCaseMountLocation{PlatformPolicy: policy.Ref, Resource: ref, CaseIDs: caseIDs}})
 			}
 		}
 	}
 	return nil
 }
 
-func (op *operation) platformCaseMountEvidence(scope Scope, v AgentResourceVersionLookup, policy platformCasePolicy) (string, error) {
+func (op *operation) platformCaseMountEvidence(scope Scope, v AgentResourceVersionLookup, policy platformCasePolicy) ([]rudyRequiredCase, error) {
 	r, err := scanAgentResource(op.row(`SELECT `+agentResourceFields+agentResourceData+`
 		WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.id=$3`, scope.WorkspaceID, scope.ProjectID, v.ResourceID))
-	if err != nil || r.LatestRevision != v.Revision {
-		return "not_verified", err
-	}
-	plan, err := op.loadRudyResourcePlan(r.ResourceID)
-	if err != nil || plan == nil {
-		return "not_verified", err
-	}
-	baseline, err := op.rudySandboxVersion(r, v.Revision)
 	if err != nil {
-		return "not_verified", err
+		return nil, err
 	}
-	cases, err := op.rudyPlatformCaseEvidence(r, storedAgentResourceDraft{}, baseline, plan, policy, true)
-	if err != nil {
-		return "not_verified", err
-	}
-	status := "passed"
-	for _, c := range cases {
-		switch {
-		case c.Baseline != nil && c.Baseline.Status == "failed":
-			return "failed", nil
-		case c.Baseline == nil || c.Baseline.Status != "passed":
-			status = "not_verified"
+	var plan *rudyResourcePlan
+	var baseline storedAgentResourceDraft
+	if r.LatestRevision == v.Revision {
+		plan, err = op.loadRudyResourcePlan(r.ResourceID)
+		if err != nil {
+			return nil, err
+		}
+		if plan != nil {
+			baseline, err = op.rudySandboxVersion(r, v.Revision)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	return status, nil
+	return op.rudyPlatformCaseEvidence(r, storedAgentResourceDraft{}, baseline, plan, policy, true)
 }

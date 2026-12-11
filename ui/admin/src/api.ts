@@ -250,6 +250,7 @@ interface AdminErrorDetails {
   field?: string;
   limit_bytes?: number;
   actual_bytes?: number;
+  platform_case?: import('./platform-case-problems').PlatformCaseMountLocation;
 }
 
 export class AdminError extends Error {

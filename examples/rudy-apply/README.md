@@ -37,6 +37,8 @@ Content-Type: application/json
 2. 以 Project 管理身分儲存原 Rudy 方案，讀取 `/sandbox/evidence` 的 `platform_cases`。把其中的 `platform_policy` 與要測的 `case_ids` 傳給 `/sandbox/evidence/runs`，再從原 `/sandbox/runs/{run_id}/start` 確認 Project 費用。`case_ids` 可逐批選擇，發布預檢會檢查整組案例。
 3. Project Skill 若允許投資建議，範例預期投資案例失敗，發布預檢會列出 `platform_cases_failed`。修正 Skill 後以同一方案重跑，專案和平台案例全數通過再發布。發布版保留採用的政策版及試跑編號。
 
+先發布資源再新增掛載時，分配錯誤與工作台預檢會在 `platform_case` 指出該資源版、政策版與需試跑的 `case_ids`。對最新的發布版送出試跑時，帶入 `baseline_revision`、`expected_draft_version:0`、`platform_policy` 和列出的 `case_ids`。
+
 ```json
 {
   "expected_plan_version": 1,

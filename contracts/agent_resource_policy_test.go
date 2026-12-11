@@ -219,6 +219,65 @@ func TestAgentResourcePolicyPlatformAcceptanceContract(t *testing.T) {
 			t.Errorf("missing platform gate code %s", code)
 		}
 	}
+	targetCheck := item(schemas["ReleasePreflight"].Properties["target_checks"])
+	for name, schema := range map[string]policyWireSchema{
+		"AgentResourceProblem": schemas["AgentResourceProblem"],
+		"AgentResourceError":   schemas["AgentResourceError"].Properties["error"],
+		"target_checks":        targetCheck,
+	} {
+		if schema.Properties["platform_case"].Ref != "#/components/schemas/PlatformCaseMountLocation" {
+			t.Errorf("%s must use the shared mount location", name)
+		}
+	}
+	location := schemas["PlatformCaseMountLocation"]
+	for _, property := range []string{"platform_policy", "resource", "case_ids"} {
+		if !slices.Contains(location.Required, property) {
+			t.Errorf("platform_case must require %s", property)
+		}
+	}
+	if location.Properties["platform_policy"].Ref != "#/components/schemas/PlatformCasePolicyReference" ||
+		location.Properties["resource"].Ref != "#/components/schemas/AgentResourceReference" ||
+		item(location.Properties["case_ids"]).Ref != "#/components/schemas/Identifier" {
+		t.Error("platform_case must carry the fixed policy, resource and affected case IDs")
+	}
+}
+
+func testPlatformCaseMountResponses(t *testing.T) {
+	var spec policyOpenAPI
+	readAgentResourceJSON(t, "openapi-v1.json", &spec)
+	const project = "/v1/admin/workspaces/{workspace_id}/projects/{project_id}"
+	const assignment = project + "/agents/{agent_id}"
+	for _, route := range []string{
+		"put " + assignment,
+		"patch " + assignment,
+		"post " + assignment + "/drafts/{draft_id}/preflight",
+		"post " + assignment + "/drafts/{draft_id}/approve",
+		"post " + assignment + "/drafts/{draft_id}/reject",
+		"post " + assignment + "/drafts/{draft_id}/publish",
+		"post " + project + "/publication/drafts/{draft_id}/publish",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		var operation struct {
+			Responses map[string]policyWireResponse
+		}
+		if err := json.Unmarshal(spec.Paths[path][method], &operation); err != nil {
+			t.Fatalf("%s: %v", route, err)
+		}
+		response := operation.Responses["409"]
+		if response.Ref != "" {
+			response = spec.Components.Responses[strings.TrimPrefix(response.Ref, "#/components/responses/")]
+		}
+		conflict, ok := response.Content["application/json"]
+		if !ok {
+			t.Errorf("%s has no JSON conflict response", route)
+			continue
+		}
+		for _, code := range []json.RawMessage{json.RawMessage(`"platform_cases_required"`), json.RawMessage(`"platform_cases_failed"`)} {
+			if !spec.permitsErrorCode(conflict.Schema, code) {
+				t.Errorf("%s does not document 409 %s", route, code)
+			}
+		}
+	}
 }
 
 func matchesPolicyRoute(pattern, path string) bool {

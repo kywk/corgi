@@ -55,3 +55,7 @@ Gateway 依案例 ID、輸入、替身、斷言、模型請求上限、資源執
 Project 資源發布預檢與交易內重驗所有必要平台案例。若有案例失敗，`blockers` 或 `409` 錯誤回 `platform_cases_failed`。缺少通過結果或結果已過期時回 `platform_cases_required`。兩者的 `field` 可指向 `/platform_cases/{案例集索引}/cases/{案例索引}`。適用平台案例的草稿需要 Rudy 方案。既有試跑可驗證純文字，必須載入套件或使用工具才能通過的資源無法取得平台通過證據。
 
 新增掛載或切換固定資源版號時，分配與工作台發布會檢查該版對目前政策的通過證據。可使用該版發布時保存的證據，或對最新發布版試跑。後者在試跑請求傳 `baseline_revision` 及 `expected_draft_version:0`，使用同一 Rudy 方案。資源若尚未儲存方案，先開啟草稿以建立方案。政策更新後既有掛載持續生效，發布下一個資源版本或新加掛載時以當時政策重驗。
+
+分配與工作台的掛載阻擋以 `field` 指向該筆引用。分配使用原群組的零起算索引，例如 `/customization/agent_resources/project_skill_refs/1` 或 `/customization/agent_resources/harness_refs/0`。工作台使用該目標與 Agent 的生效資源清單索引，例如 `/resources/3`。預檢在 `target_checks` 記錄阻擋項目。預檢仍有效且有平台案例阻擋時，發布以 `409` 回傳第一筆此類阻擋項目的位置。
+
+分配與工作台的掛載錯誤均附 `platform_case`。`platform_policy` 與 `resource` 各含 `resource_id` 和 `revision`，分別指向平台政策版和本 Project 資源版。`case_ids` 依政策順序列出缺少有效通過證據的案例，未試跑時列出該政策的全部案例。只要其中一案具有效失敗結果，錯誤碼為 `platform_cases_failed`，其餘缺證情形回 `platform_cases_required`。跨 Project 引用回 `not_found`。

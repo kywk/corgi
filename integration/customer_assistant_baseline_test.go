@@ -251,10 +251,13 @@ func verifyCustomerAssistantSkillRelease(t *testing.T, h harness, p project, ass
 	publish := func(check gateway.AgentResourcePreflight, key string) object {
 		return object{"expected_draft_version": check.DraftVersion, "preflight_id": check.PreflightID, "idempotency_key": key}
 	}
-	mount := func(ref agentresources.Ref) {
-		admin.want(t, 200, "PATCH", assignmentPath, object{"agent_resources": agentresources.Customization{
+	mountBody := func(ref agentresources.Ref) object {
+		return object{"agent_resources": agentresources.Customization{
 			HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{ref}, ManualSkills: []agentresources.ManualSkill{},
-		}})
+		}}
+	}
+	mount := func(ref agentresources.Ref) {
+		admin.want(t, 200, "PATCH", assignmentPath, mountBody(ref))
 	}
 	runCustomerAssistantCases(t, admin, sandbox, "initial-project", draft.DraftVersion, projectSelection, "passed")
 	first := preflight(draft.DraftVersion)
@@ -262,6 +265,16 @@ func verifyCustomerAssistantSkillRelease(t *testing.T, h harness, p project, ass
 		t.Fatalf("initial Skill preflight blockers: %+v", first.Blockers)
 	}
 	baseline := readJSON[agentresources.Ref](t, admin.want(t, 200, "POST", path+"/publish", publish(first, "initial-domain")))
+	mountError := readJSON[struct {
+		Error gateway.AgentResourceProblem `json:"error"`
+	}](t, admin.want(t, 409, "PATCH", assignmentPath, mountBody(baseline))).Error
+	expect(t, "mount error code", mountError.Code, "platform_cases_required")
+	expect(t, "mount error field", mountError.Field, "/customization/agent_resources/project_skill_refs/0")
+	location := mountError.PlatformCase
+	if location == nil || location.Resource != baseline || location.PlatformPolicy.ResourceID != policy.ResourceID ||
+		location.PlatformPolicy.Revision != policy.Revision || !slices.Equal(location.CaseIDs, caseIDs) {
+		t.Fatalf("unexpected first mount location: %+v", location)
+	}
 	baselineSelection := maps.Clone(platformSelection)
 	baselineSelection["baseline_revision"] = baseline.Revision
 	runCustomerAssistantCases(t, admin, sandbox, "first-mount-platform", 0, baselineSelection, "passed")

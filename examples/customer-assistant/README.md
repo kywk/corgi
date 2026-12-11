@@ -32,6 +32,8 @@
 
 `write_domain_instructions` 關閉時，寫入 `domain_instructions` 會回 `403 policy_denied`。發布審查時確認 `customization.domain_instructions` 為空，清冊無額外 Harness 或手寫 Skill，領域內容只從已發布的 Project Skill 載入。若另外發布 Group，其成員同樣採用這份基準，並逐一核對 Group 的生效資源。 [委派契約](../../contracts/agent-resources-v1.md#配置擴充) · [清冊掛載契約](../../contracts/project-workbench-publication.md#掛載優先序與封鎖)
 
+若省略首次掛載前的發布版試跑，分配回 `409 platform_cases_required`，`field` 指向 `/customization/agent_resources/project_skill_refs/0`。可依 `platform_case.resource` 的版號、`platform_case.platform_policy` 與 `platform_case.case_ids` 執行該版的試跑，再重送分配。
+
 ## 更新已掛載的領域 Skill
 
 儲存候選草稿後，先用當前 `expected_draft_version` 分別跑完 Project 必要案例與平台驗收案例。平台案例的試跑本文需加上 `platform_policy`。兩組通過後才做發布預檢與必要覆核，再用該預檢的 `preflight_id` 發布。發布版保留平台政策版號與各案試跑紀錄。

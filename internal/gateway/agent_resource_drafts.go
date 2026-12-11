@@ -54,10 +54,11 @@ type AgentResourceDraft struct {
 }
 
 type AgentResourceProblem struct {
-	Code        string `json:"code"`
-	Field       string `json:"field,omitempty"`
-	LimitBytes  int    `json:"limit_bytes,omitempty"`
-	ActualBytes *int   `json:"actual_bytes,omitempty"`
+	Code         string                     `json:"code"`
+	Field        string                     `json:"field,omitempty"`
+	LimitBytes   int                        `json:"limit_bytes,omitempty"`
+	ActualBytes  *int                       `json:"actual_bytes,omitempty"`
+	PlatformCase *PlatformCaseMountLocation `json:"platform_case,omitempty"`
 }
 
 type agentResourceError struct {

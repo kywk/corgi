@@ -270,7 +270,7 @@ function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoa
         {' · '}<DateTime value={draft.review.at} /></p> : null}
       {action.error ? <Notice message={platformCase ? resourceProblemText(platformCase) : action.error}
         retry={refresh} retryLabel="重新讀取草稿與目前版本" /> : null}
-      {platformCase ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(draft.settings)} field={platformCase.field} /> : null}
+      {platformCase ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(draft.settings)} problem={platformCase} /> : null}
       {canChange && !editing ? <div className="ag-actions">
         {draft.settings ? <Button disabled={action.busy} onClick={() => { setEditing(draft); setExpected(undefined); }}>編輯草稿</Button> : null}
         {staleBase ? <Button disabled={action.busy} onClick={() => invoke(signal => api.rebase(target, draft, base, signal))}>更新草稿基準</Button>
@@ -346,7 +346,7 @@ function Preflight({ preview, scope, settings }: {
         <td><code>{check.agent_id}</code></td>
         <td>{isPlatformCaseProblem(check.reason_code) ? <>
           <p>{resourceProblemText({ code: check.reason_code, field: check.field })}</p>
-          {scope ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(settings, check)} field={check.field} /> : null}
+          {scope ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(settings, check)} problem={check} /> : null}
         </> : <>{releaseReadinessLabel(check.reason_code)}{check.field ? <code className="admin-subline">{check.field}</code> : null}</>}</td>
       </tr>)}</tbody>
     </DataTable> : null}

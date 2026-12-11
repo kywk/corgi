@@ -850,7 +850,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
     <ReleaseIssue action={operation} onRecover={reconcile} />
     <CreationFeedback creation={creation} onRecover={() => creation.recover((_, result, draftPage) => onReadVersions(result, draftPage))} />
     {platformCase && workspace && project ?
-      <PlatformCaseMountLinks scope={{ workspace_id: workspace, project_id: project }} field={platformCase.field}
+      <PlatformCaseMountLinks scope={{ workspace_id: workspace, project_id: project }} problem={platformCase}
         refs={assignmentPlatformCaseRefs(assignmentReleaseSettings(draft?.settings)?.customization.agent_resources)} /> : null}
     {notice && !operation.issue ? <p role="status" className={shownProof?.blocked ? 'release-warning' : 'admin-success'}>{notice}</p> : null}
     {draft?.restored_from_revision != null ? <p>回復自版本 {draft.restored_from_revision}{released ? '。' : '，發布後會取得新的版本。'}</p> : null}

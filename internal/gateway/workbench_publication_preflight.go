@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -11,10 +12,11 @@ import (
 )
 
 type workbenchPublicationCheck struct {
-	Target     WorkbenchTarget `json:"target"`
-	AgentID    string          `json:"agent_id"`
-	ReasonCode string          `json:"reason_code"`
-	Field      string          `json:"field,omitempty"`
+	Target       WorkbenchTarget            `json:"target"`
+	AgentID      string                     `json:"agent_id"`
+	ReasonCode   string                     `json:"reason_code"`
+	Field        string                     `json:"field,omitempty"`
+	PlatformCase *PlatformCaseMountLocation `json:"platform_case,omitempty"`
 }
 
 type workbenchResourceDependency struct {
@@ -160,7 +162,7 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 				out.Blocked, check.ReasonCode = true, fault.Code
 				var problem *agentResourceError
 				if errors.As(resolveErr, &problem) {
-					check.Field = problem.Field
+					check.Field, check.PlatformCase = problem.Field, problem.PlatformCase
 				}
 			}
 			out.TargetChecks = append(out.TargetChecks, check)
@@ -187,5 +189,10 @@ func (op *operation) validateWorkbenchPlatformCaseMounts(project Project, scope 
 		}
 	}
 	return op.validateNewPlatformCaseMounts(scope, before, platformCaseMounts{next.AgentID, next.Capability, manifestRefs(next.Resources)},
-		policies, "/resources")
+		policies, func(ref agentresources.Ref) string {
+			index := slices.IndexFunc(next.Resources.Entries, func(entry agentresources.Entry) bool {
+				return entry.Ref != nil && *entry.Ref == ref
+			})
+			return fmt.Sprintf("/resources/%d", index)
+		})
 }

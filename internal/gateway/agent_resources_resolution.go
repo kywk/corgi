@@ -232,8 +232,15 @@ func (op *operation) validateAssignmentResources(before, next *WorkspaceAgentAss
 	if before != nil && before.Agent.Enabled {
 		prior = platformCaseMounts{before.AgentID, before.Agent.Capability, assignmentLibraryRefs(before)}
 	}
+	settings := assignmentResourceSettings(next)
 	return op.validateNewPlatformCaseMounts(scope, prior, platformCaseMounts{next.AgentID, next.Agent.Capability, refs},
-		cases, "/customization/agent_resources")
+		cases, func(ref agentresources.Ref) string {
+			const base = "/customization/agent_resources"
+			if index := slices.Index(settings.HarnessRefs, ref); index >= 0 {
+				return fmt.Sprintf("%s/harness_refs/%d", base, index)
+			}
+			return fmt.Sprintf("%s/project_skill_refs/%d", base, slices.Index(settings.ProjectSkillRefs, ref))
+		})
 }
 
 func validateAssignmentResourceDelegation(next *WorkspaceAgentAssignment) error {
