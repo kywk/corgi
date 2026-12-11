@@ -180,17 +180,30 @@ func TestPostgresRudyPlatformAcceptanceCases(t *testing.T) {
 		t.Fatalf("preflight should pass: %+v", passed.Blockers)
 	}
 	policyInput.Settings.PlatformCases[1].Title = "更新投資案例"
+	policyInput.Settings.Baseline.AgentIDs = nil
+	policyInput.Settings.Baseline.Capabilities = []string{"support"}
 	policy = publishPolicy(1, "revise-platform-suite")
 	checkFault(t, publish(409, "stale-suite-blocks", passed), "version_conflict")
 	s.releaseWant(200, "GET", path+"/versions/1", "sandbox-peer", nil)
-	s.releaseWant(200, "PATCH", assignment, "sandbox-peer", map[string]any{"agent_resources": agentresources.Customization{
-		HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{}, ManualSkills: []agentresources.ManualSkill{},
-	}})
-	checkFault(t, mount(409, baselineRef), platformCasesRequired)
-	if verified := run("verify-new-mount", &policy, baselineRef.Revision); verified.Evidence != "passed" || !verified.EvidenceCurrent {
-		t.Fatalf("expected current baseline evidence for the new mount: %+v", verified)
+	switchCapability := func(status int) wireResponse {
+		return s.want(status, "PATCH", companyAgentCatalogPath+"/"+agent.ID, testAdmin, "", map[string]string{"capability": "support"})
 	}
-	mount(200, baselineRef)
+	checkFault(t, switchCapability(409), platformCasesRequired)
+	available := unpack[struct {
+		PlatformCases []rudyPlatformCaseResults `json:"platform_cases"`
+	}](t, s.releaseWant(200, "GET", evidence, "sandbox-peer", nil))
+	if len(available.PlatformCases) != 1 || available.PlatformCases[0].Policy != policy || available.PlatformCases[0].Required {
+		t.Fatalf("future capability suite must be available and optional: %+v", available.PlatformCases)
+	}
+	foreignEvidence := strings.Replace(evidence, "/workspaces/alpha/", "/workspaces/beta/", 1)
+	s.releaseWant(404, "POST", foreignEvidence+"/runs", "sandbox-other", map[string]any{
+		"expected_plan_version": 1, "expected_draft_version": 0, "baseline_revision": baselineRef.Revision,
+		"platform_policy": policy, "case_ids": platformIDs, "idempotency_key": "foreign-capability-suite",
+	})
+	if verified := run("verify-capability-switch", &policy, baselineRef.Revision); verified.Evidence != "passed" || !verified.EvidenceCurrent {
+		t.Fatalf("expected current evidence for capability change: %+v", verified)
+	}
+	switchCapability(200)
 	pending := preflight()
 	assertInvestmentBlocker(pending, platformCasesRequired)
 	current := run("current-platform-suite", &policy, 0)

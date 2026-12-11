@@ -141,7 +141,7 @@ func manifestRefs(manifest *agentresources.Manifest) []agentresources.Ref {
 	return refs
 }
 
-// An unmounted resource can try a suite for a future mount. Only suites that
+// A Project can try a suite before assigning a matching capability. Only suites that
 // already share an assignment or published route with this resource block a
 // resource release. New mounts check the fixed version separately.
 func (op *operation) resourcePlatformCasePolicies(r storedAgentResource, onlyRequired bool) ([]platformCasePolicy, error) {
@@ -164,13 +164,12 @@ func (op *operation) resourcePlatformCasePolicies(r storedAgentResource, onlyReq
 	mounted := func(refs []agentresources.Ref) bool {
 		return slices.ContainsFunc(refs, func(ref agentresources.Ref) bool { return ref.ResourceID == r.ResourceID })
 	}
-	applicable := make(map[platformCasePolicyRef]bool, len(policies))
+
 	observe := func(agent CompanyAgent, usesResource bool) {
 		for i := range policies {
 			p := &policies[i]
-			if policyRuleApplies(p.Rule, agent) {
-				applicable[p.Ref] = true
-				p.Required = p.Required || usesResource
+			if usesResource && policyRuleApplies(p.Rule, agent) {
+				p.Required = true
 			}
 		}
 	}
@@ -207,7 +206,7 @@ func (op *operation) resourcePlatformCasePolicies(r storedAgentResource, onlyReq
 			}
 		}
 	}
-	return slices.DeleteFunc(policies, func(p platformCasePolicy) bool { return !applicable[p.Ref] || onlyRequired && !p.Required }), nil
+	return slices.DeleteFunc(policies, func(p platformCasePolicy) bool { return onlyRequired && !p.Required }), nil
 }
 
 func (op *operation) rudyPlatformCases(r storedAgentResource, d, baseline storedAgentResourceDraft,

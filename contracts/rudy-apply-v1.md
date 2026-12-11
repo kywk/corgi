@@ -48,7 +48,7 @@ Gateway 依案例 ID、輸入、替身、斷言、模型請求上限、資源執
 
 ## 平台驗收案例
 
-專案管理者從 `GET /sandbox/evidence` 的 `platform_cases` 取得可用案例集。每組含 `platform_policy:{resource_id,revision}`、`harness_revision`、`required` 與逐案結果。`required:true` 表示當前有分配或已發布路由同時使用該平台 Harness 與此 Project 資源。未掛載的資源也可對 Project 內適用的案例集先行試跑。跨 Project 嘗試讀取原資源的證據或試跑回 `404 not_found`。
+專案管理者從 `GET /sandbox/evidence` 的 `platform_cases` 取得可用案例集。每組含 `platform_policy:{resource_id,revision}`、`harness_revision`、`required` 與逐案結果。`required:true` 表示當前有分配或已發布路由同時使用該平台 Harness 與此 Project 資源。只要該 Project 的生效規則（基準或 Project 例外）為 required，且未受緊急封鎖，即可在分配或路由首次採用目標能力前先行試跑。跨 Project 嘗試讀取原資源的證據或試跑回 `404 not_found`。
 
 在 `POST /sandbox/evidence/runs` 加上取得的 `platform_policy` 並傳入該組 `case_ids`。Gateway 使用該政策的案例輸入與斷言，從原 Rudy 方案取得 Worker、Provider／模型、費用上限與每案請求上限。固定的 Harness 放入 `platform_required` 層，候選資源放入 `standard` 層。平台案例不開放工具，仍須由 Project 確認試跑費用。若政策或固定的 Harness 在啟動前已變更，該次預檢失效。專案案例和平台案例的證據各自核對，即使案例 ID 相同也是獨立結果。
 

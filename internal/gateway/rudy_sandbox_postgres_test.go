@@ -76,6 +76,7 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	f.base = server.URL
 	s := &sandboxFixture{fixture: f, g: g, providerStarted: make(chan struct{}, 1), releaseProvider: make(chan struct{})}
 	policy := basicPolicy()
+	policy.Capabilities = append(policy.Capabilities, "support")
 	policy.MaxConcurrency, policy.ModelRequestBudget = 4, 40
 	policy.ModelIDs = []string{sandboxModelID}
 	f.project(sandboxWorkspace, policy, policy, sandboxProject)
