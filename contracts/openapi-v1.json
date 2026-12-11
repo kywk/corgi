@@ -42946,6 +42946,7 @@
             }
           },
           "platform_cases": {
+            "description": "列出本 Project 生效且未受緊急封鎖的 required 政策案例集，可在首次分配匹配能力前試跑。",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RudyPlatformCaseResults"
