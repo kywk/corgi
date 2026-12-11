@@ -22,7 +22,7 @@ export function platformEvidenceHref(scope: Required<AdminScope>, resourceId: st
   return agentResourcesHref(scope, { resource_id: resourceId, sandbox: '1', platform_cases: '1',
     platform_case_field: !match && platformCasePosition(field) ? field : undefined,
     platform_policy: policy?.resource_id ?? match?.suite.platform_policy.resource_id,
-    platform_policy_revision: policy?.revision.toString(),
+    platform_policy_revision: (policy?.revision ?? match?.suite.platform_policy.revision)?.toString(),
     platform_case_id: match?.item.case_id,
     platform_case_ids: caseIds?.join(','),
     sandbox_revision: revision?.toString(),

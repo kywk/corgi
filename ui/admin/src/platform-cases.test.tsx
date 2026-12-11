@@ -101,6 +101,7 @@ test('預檢與 409 都可解析平台案例位置並產生試跑連結', () => 
   const target = (href: string) => new URLSearchParams(href.split('?')[1]);
   const match = target(platformEvidenceHref(scope, 'project-skill', { match: found, field: blocker.field }));
   assert.equal(match.get('platform_policy'), 'required-harness');
+  assert.equal(match.get('platform_policy_revision'), '3');
   assert.equal(match.get('platform_case_id'), 'handoff');
   assert.equal(match.get('platform_case_field'), null);
   const mount = target(platformEvidenceHref(scope, 'project-skill', { field: blocker.field, revision: 2 }));
