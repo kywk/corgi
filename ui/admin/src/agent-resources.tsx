@@ -57,7 +57,7 @@ function ResourceLibrary({ request, scope, access, session }: ResourceLibraryPro
   const filters = { kind, status, q, cursor, library: ownLibrary };
   const listHref = agentResourcesHref(scope, filters);
   const read = useAdminRead(useCallback(signal => api.list({ kind, status, q, cursor }, signal), [api, kind, status, q, cursor]));
-  const governance = useAdminRead(api.governance, 15000, access === 'manage' && !policyView);
+  const governance = useAdminRead(api.governance, 15000, access === 'manage' && !policyView && query.get('sandbox') !== '1');
   const governed = governance.failure ? undefined : governance.data;
   const needsNamedActor = governed === true && (actor?.kind !== 'human' || !actor.id);
   const canCreate = access === 'manage' && governed !== undefined && !needsNamedActor;
