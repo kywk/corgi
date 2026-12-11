@@ -110,6 +110,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 		p := project{workspace: override.WorkspaceID, id: override.ProjectID, pool: pool}
 		path := projectPath(p.workspace, p.id) + "/agents/" + company.ID
 		h.admin.want(t, 200, "PUT", path, assignmentBody)
+		wantError(t, h.admin, 403, "policy_denied", "PATCH", path, object{"domain_instructions": "客服範例指示。"})
 		if p.id == policyholderID {
 			resources := agentresources.Customization{
 				HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{skill}, ManualSkills: []agentresources.ManualSkill{},
@@ -122,6 +123,10 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 			wantError(t, h.admin, 403, "policy_denied", "PATCH", path, object{"agent_resources": resources})
 		}
 		assigned := readJSON[gateway.WorkspaceAgentAssignment](t, h.admin.want(t, 200, "GET", path, nil))
+		if assigned.ResourceDelegation == nil || *assigned.ResourceDelegation != (agentresources.Delegation{UseProjectSkills: true}) ||
+			assigned.Customization.DomainInstructions != "" {
+			t.Fatalf("%s has unexpected assignment delegation or domain instructions: %+v", p.id, assigned)
+		}
 		preview := readJSON[struct {
 			Resolution agentresources.PolicySnapshot `json:"policy_resolution"`
 		}](t, h.admin.want(t, 200, "POST", path+"/agent-resources/preview", object{

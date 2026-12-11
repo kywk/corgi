@@ -77,4 +77,6 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 
 ## CA-6 平台驗收案例
 
+執行 `go test -count=1 -v ./integration -run '^TestCustomerAssistantBaseline(Schema)?$'` 可驗證[客服設定基準](../examples/customer-assistant/README.md)。三個客服 Project 都拒絕寫入領域指示，且保戶客服可載入已發布的領域 Skill。
+
 執行 `./integration/rudy.sh CA-6`。驗收使用 Flyway 測試資料庫、Rudy Worker 與合成 Provider。測試發布具名雙人覆核的[客服平台案例](../examples/rudy-apply/platform-policy-cases.json)，驗證允許投資建議的 Skill 會被預檢與發布阻擋、全數通過後可發布、政策改版會要求重驗、其他 Project 無法讀取原試跑。此入口只執行 API 與 Worker 流程。

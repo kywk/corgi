@@ -399,7 +399,7 @@ func (op *operation) workbenchPinnedAssignment(scope Scope, agentID string, pin 
 		s.Customization.Skills != nil || s.Customization.Resources != nil) {
 		return current, errPolicy
 	}
-	if s.Customization.Resources != nil {
+	if s.Customization.Resources != nil || s.Customization.DomainInstructions != "" {
 		permitted := s
 		permitted.ResourceDelegation = current.ResourceDelegation
 		if err := validateAssignmentResourceDelegation(&permitted); err != nil {

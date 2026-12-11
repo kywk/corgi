@@ -38,7 +38,7 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
     allow_project_customization: allowed,
     ...(includeDelegation ? { agent_resource_delegation: effective } : {}),
     customization: allowed ? {
-      domain_instructions: domain,
+      domain_instructions: effective.write_domain_instructions ? domain : '',
       skills: inherit ? null : customize && agent ? approved.filter(skill => selected.includes(skill)) : selected,
       ...(resources ? { agent_resources: delegatedResources(resources, effective) } : {}),
     } : inheritedCustomization,
@@ -62,9 +62,9 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
       </label>
       <p id={hintId} role="status" className={clearing ? 'agent-delegation-warning' : 'ag-hint'}>{clearing
         ? `${release ? '發布這份草稿' : apply}後，會清除 Workspace 的領域指示和 Skill 覆寫，並恢復沿用公司 Skill。`
-        : '委派開啟後，Project 可設定領域指示及選用公司核准的 Skill。'}</p>
+        : '開啟後，Project 可選用公司核准的 Skill，並編輯獲分項委派的資源。'}</p>
       {clearingResources ? <p className="agent-delegation-warning" role="status">分項委派也會關閉，並清除 Workspace 的引用與手寫資源。</p> : null}
-      {request ? <ResourceDisclosure label="Harness 與 Skill 分項委派">
+      {request ? <ResourceDisclosure label="資源分項委派">
         <fieldset className="admin-options" disabled={!allowed}>
           <legend>允許 Project 執行</legend>
           {delegationKeys.map(key => <label key={key} className="admin-check">
@@ -81,8 +81,9 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
       </p> : null}
     </div> : null}
     {customize && agent ? <>
-      <TextAreaField label="領域指示" name="domain_instructions" rows={5} maxLength={32768} value={domain}
-        onChange={event => setDomain(event.currentTarget.value)} hint="領域指示與平台 Harness 一同生效。留白可清除領域指示。" />
+      {effective.write_domain_instructions ? <TextAreaField label="領域指示" name="domain_instructions" rows={5}
+        maxLength={32768} value={domain} onChange={event => setDomain(event.currentTarget.value)}
+        hint="領域指示與平台 Harness 一同生效。留白可清除領域指示。" /> : null}
       <Field label="Skill 設定">{control => <select {...control} name="skills_mode" value={inherit ? 'inherit' : 'select'}
         onChange={event => setInherit(event.currentTarget.value === 'inherit')}>
         <option value="inherit">沿用平台 Skill</option>

@@ -107,7 +107,7 @@
 
 ### 配置擴充
 
-以下例子定義公司 Agent 的選項與分配的自訂格式。每個設定物件的欄位均必填，引用及手寫 Skill 清單每欄最多 64 筆。寫入時提供整個物件。寫入可省略擴充物件，更新保留當前的擴充配置。欄位本身不可為 `null`，可用所列的空值清除內容。現行 `harness`、`domain_instructions`、`skills` 的格式、授權及 `null` 語意照舊。Skill 字串為識別碼。
+以下例子定義公司 Agent 的選項與分配的自訂格式。每個設定物件的欄位均必填，引用及手寫 Skill 清單每欄最多 64 筆。寫入時提供整個物件。寫入可省略擴充物件，更新保留當前的擴充配置。欄位本身不可為 `null`，可用所列的空值清除內容。`harness`、`domain_instructions` 與 `skills` 的格式及 `null` 語意見 [HTTP v1](http-v1.md#公司-agent-目錄與-project-agent)。Skill 字串為識別碼。
 
 公司 Agent 與其發布設定都在 `agent_resources` 使用以下物件。
 
@@ -123,7 +123,7 @@
 ```
 
 - 公司 Agent 的所有引用都指向平台資源。`harness_refs` 直接生效。`allowed_harness_refs` 供分配選取。`required_skill_refs` 固定啟用。`allowed_skill_refs` 只授權選用，`default_skill_refs` 是允許清單的精確 `{resource_id,revision}` 子集，並依自身順序當作繼承值。相同的必要 Skill 無需列入允許或預設清單。公司 `manual_skills` 是固定套用的手寫文字。
-- 分配在 `customization.agent_resources` 保存自訂，在分配頂層保存平台設定的 `agent_resource_delegation`。四個分項開關預設皆為 `false`，另受既有 `allow_project_customization` 總開關約束。`harness_supplement` 管 `harness_refs` 及 `manual_harness`，`select_approved_skills` 管 `platform_skill_refs`，`use_project_skills` 管 `project_skill_refs`，`write_manual_skills` 管 `manual_skills`。有分項權限才可新增、替換或重新排序該項自訂。superadmin可依現有 scope 設定開關，Project 管理者只能改獲委派的內容。分配配置生效時亦檢查同一組開關。
+- 分配在 `customization.agent_resources` 保存資源自訂，在分配頂層保存平台設定的 `agent_resource_delegation`。各分項開關預設皆為 `false`，另受 `allow_project_customization` 總開關約束。`harness_supplement` 管 `harness_refs` 及 `manual_harness`，`select_approved_skills` 管 `platform_skill_refs`，`use_project_skills` 管 `project_skill_refs`，`write_domain_instructions` 管 `customization.domain_instructions`，`write_manual_skills` 管 `manual_skills`。只有 `superadmin` 可設定開關。Project 管理者只能變更獲委派的內容。分配配置生效時亦檢查同一組開關。
 - 分配的 `harness_refs` 只可選公司 Agent 明列允許的同版平台 Harness 或本 Project 的 Harness。`platform_skill_refs:null` 繼承公司 Agent 的 `default_skill_refs`，`[]` 明確選擇零個選用平台引用，非空清單須是 `allowed_skill_refs` 的精確子集。`project_skill_refs` 只可選本 Project Skill，另行加在平台選用項目後。`manual_harness:""` 代表無新增的手寫補充。分配的明確零項不移除必要 Skill、公司手寫 Skill、Project 欄位或傳統 Skill ID。
 - 手寫 Skill 為 `{manual_id,name,text_body,required_tools}`。`manual_id` 由呼叫者提供，符合 `Identifier` 且在同一份 `manual_skills` 內唯一。名稱沿用 `Label`。文字與工具欄位沿用資源本文約束，格式固定為 `text/plain`。正文隨設定 revision 保存，只有新建資源並改寫引用後，才取得跨設定可重用的資源 ID。
 
@@ -136,6 +136,7 @@
     "harness_supplement": true,
     "select_approved_skills": true,
     "use_project_skills": true,
+    "write_domain_instructions": true,
     "write_manual_skills": false
   },
   "customization": {
@@ -154,7 +155,7 @@
 
 公司 Agent `POST`、`PATCH` 與 `CatalogReleaseSettingsInput` 接收頂層 `agent_resources`。分配 `PUT` 接收頂層 `agent_resource_delegation`，分配 `PATCH` 接收與傳統自訂欄位同層的 `agent_resources`。分配發布設定接收頂層 `agent_resource_delegation` 與 `customization.agent_resources`。公司 Agent、分配及其版本的讀取投影在同一位置回傳已保存的欄位。配置省略擴充欄位，解析的預設值為空清單、空字串、`platform_skill_refs:null` 及關閉的分項開關。
 
-既有發布流程的基準 revision、預檢、具名作者與審查規則同樣套用。預檢列出新增的能力委派、有效引用、額外手寫項目，以及撤回會清除的欄位。開啟分項委派、新增或更換有效的引用、擴大允許清單或加入手寫 Skill 視為需核准的配置變更。關閉總開關時清除舊、新自訂並關閉四個分項，分項從 `true` 轉為 `false` 時清除對應的自訂。撤回平台 Skill 選擇權使該欄恢復 `null`（由平台設定預設）。省略擴充欄位的直接寫入若會無法表達地清除既有擴充設定，回 `409 version_conflict`。可明確送出 `agent_resource_delegation`，受治理的撤回走草稿並由預檢呈現影響。受管目標如既有契約仍須走發布流程。
+既有發布流程的基準 revision、預檢、具名作者與審查規則同樣套用。預檢列出新增的能力委派、有效引用、額外手寫項目，以及撤回會清除的欄位。開啟分項委派、新增或更換有效的引用、擴大允許清單或加入手寫 Skill 視為需核准的配置變更。關閉總開關會清除全部自訂並關閉各分項。分項從 `true` 轉為 `false` 時清除對應的自訂。撤回領域指示寫入權會將目前分配的領域指示清為空字串。撤回平台 Skill 選擇權使該欄恢復 `null`（由平台設定預設）。直接關閉總開關時，若目前有資源自訂或已啟用的分項，須明確送出 `agent_resource_delegation`，省略時回 `409 version_conflict`。受治理的撤回走草稿並由預檢呈現影響。
 
 ### 解析與預覽
 
@@ -164,7 +165,7 @@
 
 預覽、送件、版本試跑及工作流子任務共用下列解析順序。子任務仍受父任務既有範圍限制，試跑仍受既有受管路由與替身工具限制。
 
-1. 依序合成平台 `harness_refs`、公司 `harness`、分配 `harness_refs`、分配 `domain_instructions`、分配 `manual_harness`。空的傳統文字及手寫補充省略。
+1. 依序合成平台 `harness_refs`、公司 `harness`、分配 `harness_refs`、分配 `domain_instructions`、分配 `manual_harness`。領域指示須同時獲總開關與 `write_domain_instructions` 分項授權才會載入。空的傳統文字及手寫補充省略。
 2. 接續放入必要 Skill、平台繼承或明確選用的 Skill、Project Skill、公司 `manual_skills`、分配 `manual_skills`。各欄按陣列順序。傳統 Skill ID 依原規則在 `skills` 欄下發。相同的固定引用出現多次時使用第一次；有效配置內同一資源選到不同版本時回報 `resource_reference_conflict`，不自動選版。必要性與信任層級由第一次出現的位置決定。允許清單可保存同一資源的多個可選版本，未生效的選項不占執行大小。
 3. 每筆來源記錄 `trust:platform` 或 `trust:project`。公司目錄、必要引用及繼承的預設為 `platform`。Project 設定、明確選項與手寫補充為 `project`，即使明確選項的來源資源屬平台。共同使用現行設定與當前權限驗證引用、工具與大小。`required_tools` 只能核對既有 Agent 核准與 Project 當前政策的交集。新增引用時連同選用清單檢查版號，新增分配繼承舊來源也算新增引用。封存後可保留同一目標、同一配置欄位與相同版號。撤銷版禁止生效。
 

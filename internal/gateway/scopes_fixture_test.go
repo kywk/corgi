@@ -123,6 +123,7 @@ func fixtureResourceSnapshot(op *operation, p Project, snapshot CompanyAgentSnap
 	assignment := WorkspaceAgentAssignment{
 		WorkspaceID: p.WorkspaceID, ProjectID: p.ID, AgentID: snapshot.AgentID, Revision: snapshot.AssignmentRevision,
 		AllowProjectCustomization: snapshot.DomainInstructions != "",
+		ResourceDelegation:        &agentresources.Delegation{WriteDomainInstructions: snapshot.DomainInstructions != ""},
 		Customization:             AgentCustomization{DomainInstructions: snapshot.DomainInstructions},
 		Agent: CompanyAgent{ID: snapshot.AgentID, Revision: snapshot.AgentRevision, companyAgentConfig: companyAgentConfig{
 			Capability: snapshot.Capability, Tools: snapshot.Tools, Harness: snapshot.Harness, Skills: snapshot.Skills,

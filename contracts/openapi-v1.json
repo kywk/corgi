@@ -11712,7 +11712,7 @@
         ],
         "summary": "分配公司 Agent 或更新委派權限",
         "operationId": "putWorkspaceAgent",
-        "description": "僅供 superadmin 使用。關閉委派會清除領域指示及 Skill 自訂。",
+        "description": "僅供 superadmin 使用。關閉總開關會清除全部自訂並關閉各分項。關閉 write_domain_instructions 分項會清除目前分配的領域指示。",
         "security": [
           {}
         ],
@@ -11724,7 +11724,14 @@
                 "$ref": "#/components/schemas/PutWorkspaceAgentRequest"
               },
               "example": {
-                "allow_project_customization": true
+                "allow_project_customization": true,
+                "agent_resource_delegation": {
+                  "harness_supplement": false,
+                  "select_approved_skills": false,
+                  "use_project_skills": false,
+                  "write_domain_instructions": true,
+                  "write_manual_skills": false
+                }
               }
             }
           }
@@ -11936,7 +11943,7 @@
         ],
         "summary": "更新已委派的 Agent 自訂",
         "operationId": "customizeWorkspaceAgent",
-        "description": "啟用委派後，平台或該 Project 的管理者可調整領域指示及核准 Skill 子集。執行權限由 Gateway 根據平台設定與 Project 政策判斷。",
+        "description": "總開關開啟時可編輯核准 Skill 子集與獲委派的資源自訂。寫入 domain_instructions 字串須另開啟 write_domain_instructions，分項關閉時回 403 policy_denied。",
         "security": [
           {}
         ],
@@ -22204,51 +22211,20 @@
         }
       },
       "WorkspaceAgentAssignment": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "project_id",
-          "workspace_id",
-          "agent_id",
-          "allow_project_customization",
-          "customization",
-          "agent",
-          "provider_id",
-          "model_id"
-        ],
-        "properties": {
-          "revision": {
-            "$ref": "#/components/schemas/PositiveInteger",
-            "readOnly": true
+        "description": "Project Agent 的分配設定與生效的委派。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
           },
-          "project_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "workspace_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "agent_id": {
-            "$ref": "#/components/schemas/Identifier"
-          },
-          "allow_project_customization": {
-            "type": "boolean"
-          },
-          "customization": {
-            "$ref": "#/components/schemas/AgentCustomization"
-          },
-          "agent": {
-            "$ref": "#/components/schemas/CompanyAgent"
-          },
-          "agent_resource_delegation": {
-            "$ref": "#/components/schemas/AgentResourceDelegation"
-          },
-          "provider_id": {
-            "$ref": "#/components/schemas/Identifier",
-            "readOnly": true
-          },
-          "model_id": {
-            "$ref": "#/components/schemas/ProviderModelID",
-            "readOnly": true
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/WorkspaceAgentAssignment"
+            }
           }
         }
       },
@@ -26220,6 +26196,7 @@
           "harness_supplement",
           "select_approved_skills",
           "use_project_skills",
+          "write_domain_instructions",
           "write_manual_skills"
         ],
         "properties": {
@@ -26234,6 +26211,11 @@
           "use_project_skills": {
             "type": "boolean",
             "default": false
+          },
+          "write_domain_instructions": {
+            "type": "boolean",
+            "default": false,
+            "description": "允許寫入並載入分配的領域指示，須同時開啟 allow_project_customization。"
           },
           "write_manual_skills": {
             "type": "boolean",
@@ -33747,6 +33729,9 @@
           "agent": {
             "$ref": "#/components/schemas/CompanyAgent"
           },
+          "agent_resource_delegation": {
+            "$ref": "#/components/schemas/AgentResourceDelegation"
+          },
           "provider_id": {
             "$ref": "#/components/schemas/Identifier",
             "readOnly": true
@@ -33976,7 +33961,8 @@
                   {
                     "type": "null"
                   }
-                ]
+                ],
+                "description": "非空字串須獲 write_domain_instructions 委派。撤回分項會清除目前分配的領域指示。"
               },
               "skills": {
                 "$ref": "#/components/schemas/NullableIdentifierList"
@@ -34753,7 +34739,7 @@
                 "type": "null"
               }
             ],
-            "description": "省略或為 null 時沿用。空字串會清除。"
+            "description": "省略或為 null 時沿用。傳送字串須開啟 write_domain_instructions，空字串會清除。"
           },
           "skills": {
             "$ref": "#/components/schemas/NullableIdentifierList",

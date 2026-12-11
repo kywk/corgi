@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,6 +48,41 @@ func TestAgentResourceOpenAPIReferences(t *testing.T) {
 		}
 	}
 	visit(current)
+}
+
+func TestAgentResourceDomainInstructionsDelegationContract(t *testing.T) {
+	var document struct {
+		Components struct {
+			Schemas map[string]struct {
+				Required   []string                   `json:"required"`
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"schemas"`
+		} `json:"components"`
+	}
+	readAgentResourceJSON(t, "openapi-v1.json", &document)
+	schemas := document.Components.Schemas
+	delegation := schemas["AgentResourceDelegation"]
+	const field = "write_domain_instructions"
+	var flag struct {
+		Type    string `json:"type"`
+		Default *bool  `json:"default"`
+	}
+	if err := json.Unmarshal(delegation.Properties[field], &flag); err != nil {
+		t.Fatalf("invalid schema for %s: %v", field, err)
+	}
+	if !slices.Contains(delegation.Required, field) || flag.Type != "boolean" || flag.Default == nil || *flag.Default {
+		t.Fatalf("%s must be explicit in the delegation object and default to false: %+v", field, flag)
+	}
+	for _, name := range []string{"PutWorkspaceAgentRequest", "WorkspaceAgentAssignment", "AssignmentReleaseSettingsInput",
+		"AssignmentReleaseSettings", "AgentResourcePreviewAssignmentSettings"} {
+		var property struct {
+			Ref string `json:"$ref"`
+		}
+		if err := json.Unmarshal(schemas[name].Properties["agent_resource_delegation"], &property); err != nil ||
+			property.Ref != "#/components/schemas/AgentResourceDelegation" {
+			t.Errorf("%s does not reference AgentResourceDelegation: %q (%v)", name, property.Ref, err)
+		}
+	}
 }
 
 func agentResourcePointerExists(document map[string]any, pointer string) bool {

@@ -36,7 +36,9 @@ def run(browser, base, credential, screenshots):
             "tools": [], "harness": "用條列整理輸入。", "skills": ["outline"],
             "pricing": {"kind": "free", "amount_minor": 0, "currency": ""},
         }, 201)
-        api("PUT", target, {"allow_project_customization": True})
+        delegation = {"harness_supplement": False, "select_approved_skills": False, "use_project_skills": False,
+                      "write_domain_instructions": True, "write_manual_skills": False}
+        api("PUT", target, {"allow_project_customization": True, "agent_resource_delegation": delegation})
         api("PATCH", target, {"domain_instructions": "優先列出未決事項。", "skills": []})
         assigned = api("GET", target)
         assert assigned["customization"] == {"domain_instructions": "優先列出未決事項。", "skills": []}
@@ -53,9 +55,27 @@ def run(browser, base, credential, screenshots):
         if screenshots:
             page.screenshot(path=screenshots / "agent-customization-390.png", full_page=True)
 
+        page.get_by_role("button", name=f"設定 {agent} 的委派").click()
+        page.get_by_text("資源分項委派", exact=True).click()
+        domain_permission = page.get_by_role("checkbox", name="撰寫領域指示")
+        expect(domain_permission).to_be_checked()
+        domain_permission.uncheck()
+        page.get_by_role("button", name="儲存委派設定").click()
+        expect(page.get_by_text("已儲存「摘要與待辦事項檢查」的委派設定。", exact=True)).to_be_visible()
+        assigned = api("GET", target)
+        assert assigned["allow_project_customization"]
+        assert not assigned["agent_resource_delegation"]["write_domain_instructions"]
+        assert assigned["customization"] == {"domain_instructions": "", "skills": []}
+
+        page.get_by_role("button", name=f"編輯 {agent} 的專案自訂").click()
+        expect(page.get_by_role("textbox", name="領域指示")).to_have_count(0)
+        page.get_by_role("button", name="儲存專案自訂").click()
+        expect(page.get_by_text("已儲存「摘要與待辦事項檢查」的專案自訂。", exact=True)).to_be_visible()
+
         page.goto(base + f"/#projects/{project}/agents?workspace_id={other}", wait_until="networkidle")
         expect(page.get_by_role("heading", name="這個 Workspace 尚未分配 Agent")).to_be_visible()
-        api("PUT", target, {"allow_project_customization": False})
+        api("PUT", target, {"allow_project_customization": False,
+                            "agent_resource_delegation": dict(delegation, write_domain_instructions=False)})
         assert api("GET", target)["customization"] == {"domain_instructions": "", "skills": None}
         api("DELETE", target, status=204)
         api("GET", target, status=404)

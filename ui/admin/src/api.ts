@@ -440,7 +440,7 @@ export function adminResources(request: AdminRequest) {
     assignCompanyAgent: (workspace: string, project: string, agent: string, allow: boolean, delegation?: AgentResourceDelegation) =>
       request<WorkspaceAgentAssignment>(assignmentPath(workspace, project, agent),
         json('PUT', { allow_project_customization: allow, agent_resource_delegation: delegation }), readAgentConfig),
-    customizeCompanyAgent: (workspace: string, project: string, agent: string, body: AgentCustomization) =>
+    customizeCompanyAgent: (workspace: string, project: string, agent: string, body: Partial<AgentCustomization>) =>
       request<WorkspaceAgentAssignment>(assignmentPath(workspace, project, agent), json('PATCH', body), readAgentConfig),
     revokeCompanyAgent: (workspace: string, project: string, agent: string) =>
       request<void>(assignmentPath(workspace, project, agent), { method: 'DELETE' }),

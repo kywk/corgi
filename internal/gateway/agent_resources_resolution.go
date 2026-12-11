@@ -241,12 +241,12 @@ func validateAssignmentResourceDelegation(next *WorkspaceAgentAssignment) error 
 	if !next.AllowProjectCustomization && (next.Customization.Resources != nil || next.ResourceDelegation != nil && *next.ResourceDelegation != (agentresources.Delegation{})) {
 		return referenceProblem(errPolicy, "/allow_project_customization")
 	}
+	if next.Customization.DomainInstructions != "" && !next.allowsDomainInstructions() {
+		return referenceProblem(errPolicy, "/customization/domain_instructions")
+	}
 	if next.Customization.Resources != nil {
 		settings := assignmentResourceSettings(next)
-		delegation := agentresources.Delegation{}
-		if next.ResourceDelegation != nil {
-			delegation = *next.ResourceDelegation
-		}
+		delegation := resourceDelegationValue(next.ResourceDelegation)
 		if !delegation.HarnessSupplement && (len(settings.HarnessRefs) != 0 || settings.ManualHarness != "") ||
 			!delegation.SelectApprovedSkills && settings.PlatformSkillRefs != nil ||
 			!delegation.UseProjectSkills && len(settings.ProjectSkillRefs) != 0 ||
@@ -455,13 +455,13 @@ func (op *operation) resourceManifestWithMounts(p Project, s WorkspaceAgentAssig
 	if err := resolve(effectiveResourceGroup{refs: custom.HarnessRefs, field: "/customization/agent_resources/harness_refs", kind: "harness", trust: "project", allowed: catalog.AllowedHarnessRefs}); err != nil {
 		return empty, err
 	}
-	if s.AllowProjectCustomization {
+	if s.allowsDomainInstructions() {
 		if err := r.addHarness("assignment_domain_instructions", "project", s.Customization.DomainInstructions); err != nil {
 			return empty, err
 		}
-		if err := r.addHarness("assignment_harness", "project", custom.ManualHarness); err != nil {
-			return empty, err
-		}
+	}
+	if err := r.addHarness("assignment_harness", "project", custom.ManualHarness); err != nil {
+		return empty, err
 	}
 	selected := effectiveResourceGroup{refs: catalog.DefaultSkillRefs, field: "/agent_resources/default_skill_refs", kind: "skill", trust: "platform", owner: "platform"}
 	if custom.PlatformSkillRefs != nil {

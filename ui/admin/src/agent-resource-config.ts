@@ -31,6 +31,7 @@ export const delegationLabels = {
   harness_supplement: '補充 Harness',
   select_approved_skills: '選用核准的平台 Skill 版本',
   use_project_skills: '使用 Project Skill 版本',
+  write_domain_instructions: '撰寫領域指示',
   write_manual_skills: '撰寫手寫 Skill',
 };
 export type AgentResourceDelegation = Record<keyof typeof delegationLabels, boolean>;
@@ -40,6 +41,7 @@ export const noResourceDelegation: AgentResourceDelegation = {
   harness_supplement: false,
   select_approved_skills: false,
   use_project_skills: false,
+  write_domain_instructions: false,
   write_manual_skills: false,
 };
 

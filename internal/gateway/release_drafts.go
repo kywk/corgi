@@ -332,6 +332,9 @@ func (op *operation) releaseCandidateGrant(target ReleaseTarget, active, candida
 }
 
 func checkDraftResourceDelegation(assignment *WorkspaceAgentAssignment) error {
+	if assignment.Customization.DomainInstructions != "" && !assignment.allowsDomainInstructions() {
+		return referenceProblem(errPolicy, "/settings/customization/domain_instructions")
+	}
 	c := assignment.Customization.Resources
 	if c == nil {
 		return nil

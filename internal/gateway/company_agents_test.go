@@ -2,8 +2,11 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
+
+	"github.com/whippet/corgi/internal/agentresources"
 )
 
 const companyAgentCatalogPath = "/admin/company-agents"
@@ -74,7 +77,8 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	agentPath := companyAgentCatalogPath + "/" + a.ID
 	const collection = "/admin/workspaces/alpha/projects/qa/agents"
 	assignmentPath := collection + "/" + a.ID
-	delegate := map[string]bool{"allow_project_customization": true}
+	delegate := map[string]any{"allow_project_customization": true,
+		"agent_resource_delegation": agentresources.Delegation{WriteDomainInstructions: true}}
 	customize := map[string]any{"domain_instructions": "Use the project vocabulary.", "skills": []string{"review"}}
 
 	for _, attempt := range []struct {
@@ -102,6 +106,8 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 	checkFault(t, f.want(400, "PUT", assignmentPath, testAdmin, "", map[string]bool{}), "invalid_request")
 	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": false})
 	checkFault(t, f.want(403, "PATCH", assignmentPath, projectAdmin, "", customize), "forbidden")
+	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": true})
+	checkFault(t, f.want(403, "PATCH", assignmentPath, projectAdmin, "", customize), "policy_denied")
 	f.want(200, "PUT", assignmentPath, testAdmin, "", delegate)
 	checkFault(t, f.want(404, "GET", "/admin/workspaces/alpha/projects/ops/agents/"+a.ID, projectAdmin, "", nil), "not_found")
 	checkFault(t, f.want(404, "PATCH", assignmentPath, otherAdmin, "", customize), "not_found")
@@ -128,7 +134,8 @@ func TestPostgresCompanyAgentManagement(t *testing.T) {
 		t.Fatalf("revoked skill selection was restored or inherited: %+v", item.Customization)
 	}
 	f.want(200, "PATCH", assignmentPath, projectAdmin, "", customize)
-	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": false})
+	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": false,
+		"agent_resource_delegation": agentresources.Delegation{}})
 	item = unpack[WorkspaceAgentAssignment](t, f.want(200, "PUT", assignmentPath, testAdmin, "", delegate))
 	if item.Customization.Skills != nil || item.Customization.DomainInstructions != "" {
 		t.Fatalf("revoking delegation did not reset customization: %+v", item.Customization)
@@ -162,7 +169,8 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	assignmentPath := collection + "/" + a.ID
 	agentPath := companyAgentCatalogPath + "/" + a.ID
 	f.want(201, "POST", companyAgentCatalogPath, testAdmin, "", a)
-	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]bool{"allow_project_customization": true})
+	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true,
+		"agent_resource_delegation": agentresources.Delegation{WriteDomainInstructions: true}})
 
 	g := &Gateway{db: db}
 	call := func(projectID string, handle func(*operation, Project) (reply, error)) (reply, error) {
@@ -224,6 +232,26 @@ func TestPostgresCompanyAgentResolution(t *testing.T) {
 	f.want(200, "PATCH", assignmentPath, admin, "", map[string]any{"skills": nil})
 	if inherited := resolve("qa", nil); !slices.Equal(inherited.Skills, a.Skills) || inherited.DomainInstructions != "Project terms" {
 		t.Fatalf("skills reset affected other settings: %+v", inherited)
+	}
+	pin := workbenchAgentPin{CompanyRevision: snapshot.AgentRevision, AssignmentRevision: snapshot.AssignmentRevision}
+	resolvePin := func() (reply, error) {
+		return call("qa", func(op *operation, p Project) (reply, error) {
+			assignment, err := op.workbenchPinnedAssignment(Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}, a.ID, pin)
+			return respond(200, assignment), err
+		})
+	}
+	if _, err := resolvePin(); err != nil {
+		t.Fatalf("pinned assignment with delegated instructions: %v", err)
+	}
+	f.want(200, "PUT", assignmentPath, testAdmin, "", map[string]any{"allow_project_customization": true,
+		"agent_resource_delegation": agentresources.Delegation{}})
+	if revoked := resolve("qa", nil); revoked.DomainInstructions != "" {
+		t.Fatalf("revoked domain instructions reached the snapshot: %+v", revoked)
+	}
+	_, err := resolvePin()
+	var fault *apiError
+	if !errors.As(err, &fault) || fault.Code != errPolicy.Code {
+		t.Fatalf("pinned assignment bypassed the revoked delegation: %v", err)
 	}
 
 	checkFault(t, f.want(400, "PATCH", agentPath, testAdmin, "", map[string]string{"model_route": routeGateway}), "invalid_request")

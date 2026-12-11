@@ -232,7 +232,14 @@ def run(browser, base, project, evidence):
         create_projects(platform, base, project, other, managed_route="gateway")
         original_company = first_company_draft(platform, reviewer, base, agent, evidence)
 
-        assignment_settings = {"allow_project_customization": True, "customization": {"skills": None, "domain_instructions": ""}}
+        assignment_settings = {
+            "allow_project_customization": True,
+            "agent_resource_delegation": {
+                "harness_supplement": False, "select_approved_skills": False, "use_project_skills": False,
+                "write_domain_instructions": True, "write_manual_skills": False,
+            },
+            "customization": {"skills": None, "domain_instructions": ""},
+        }
         for current, workspace in ((project, "qa"), (project, "demo"), (other, "records")):
             target = f"/admin/workspaces/{workspace}/projects/{current}/agents/{agent}"
             publish_settings(platform, reviewer, base, target, assignment_settings)
