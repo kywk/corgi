@@ -1,0 +1,44 @@
+{
+  "base_revision": 0,
+  "expected_draft_version": 0,
+  "settings": {
+    "baseline": { "state": "blocked" },
+    "project_overrides": [
+      {
+        "workspace_id": "sample-support",
+        "project_id": "policyholder-support",
+        "rule": {
+          "state": "required",
+          "resource_revision": 1,
+          "agent_ids": [],
+          "capabilities": [],
+          "tool_allowlist": []
+        }
+      },
+      {
+        "workspace_id": "sample-support",
+        "project_id": "agent-portal-support",
+        "rule": {
+          "state": "required",
+          "resource_revision": 1,
+          "agent_ids": [],
+          "capabilities": [],
+          "tool_allowlist": []
+        }
+      },
+      {
+        "workspace_id": "sample-support",
+        "project_id": "staff-dashboard-support",
+        "rule": {
+          "state": "required",
+          "resource_revision": 1,
+          "agent_ids": [],
+          "capabilities": [],
+          "tool_allowlist": []
+        }
+      }
+    ],
+    "clear_emergency_disable_ids": []
+  },
+  "reason": "customer-support-baseline"
+}

@@ -1,0 +1,9 @@
+{
+  "allow_project_customization": true,
+  "agent_resource_delegation": {
+    "harness_supplement": false,
+    "select_approved_skills": false,
+    "use_project_skills": true,
+    "write_manual_skills": false
+  }
+}
