@@ -37,6 +37,28 @@ function validLabel(value: string, bytes: number) {
   return /[^\p{White_Space}]/u.test(value) && !value.includes('\0') && encoder.encode(value).length <= bytes;
 }
 
+// Compare decimal values across the same parse/stringify round trip used by the request.
+function decimalKey(token: string) {
+  const [mantissa, exponent = '0'] = token.toLowerCase().split('e');
+  const [integer, fraction = ''] = mantissa.replace('-', '').split('.');
+  const digits = (integer + fraction).replace(/^0+/, '');
+  const sign = mantissa.startsWith('-') ? '-' : '';
+  if (!digits) return sign + '0';
+  const coefficient = digits.replace(/0+$/, '');
+  return sign + coefficient + 'e' + (Number(exponent) - fraction.length + digits.length - coefficient.length);
+}
+
+function hasLossyNumber(source: string) {
+  // Consume whole JSON strings so numbers in keys and string values remain text.
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  for (const [token] of source.matchAll(tokens)) {
+    if (token.startsWith('"')) continue;
+    const value = Number(token);
+    if (!Number.isFinite(value) || decimalKey(token) !== decimalKey(String(value))) return true;
+  }
+  return false;
+}
+
 export function writePlatformCases(cases: PlatformCaseFields[]): PlatformAcceptanceCase[] | undefined {
   if (!cases.length) return undefined;
   if (cases.length > maxCases) throw new Error('平台驗收案例最多 10 項。');
@@ -46,6 +68,7 @@ export function writePlatformCases(cases: PlatformCaseFields[]): PlatformAccepta
     if (!isIdentifier(case_id) || ids.has(case_id)) throw new Error(`${label}的案例 ID 必須使用有效且不重複的代碼。`);
     ids.add(case_id);
     if (!validLabel(title, 256)) throw new Error(`${label}的標題必填，最多 256 位元組，且不可含空字元。`);
+    if (hasLossyNumber(source)) throw new Error('合成輸入含無法無損儲存的數值，請修改後再儲存。');
     let input: unknown;
     try {
       input = JSON.parse(source);

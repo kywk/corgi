@@ -39,6 +39,12 @@ test('平台案例編輯支援強制基準或 Project 例外，移除最後一�
   assert.doesNotMatch(hidden, /新增平台驗收案例|合成輸入/);
   assert.deepEqual(writePlatformCases(readPlatformCases([example])), [example]);
   assert.equal(writePlatformCases([]), undefined);
+  const [row] = readPlatformCases([example]);
+  for (const token of ['9007199254740993', '1e400', '1e-400', '0.10000000000000001', '-0']) {
+    assert.throws(() => writePlatformCases([{ ...row, input: '{"values":[' + token + ']}' }]), /無法無損/);
+  }
+  assert.deepEqual(writePlatformCases([{ ...row, input: '{"1e400":["9007199254740993",1.2300e2]}' }])?.[0].input,
+    { '1e400': ['9007199254740993', 123] });
 });
 
 test('平台案例檢核識別碼、合成 JSON、斷言格式與 Gateway 大小上限', () => {
