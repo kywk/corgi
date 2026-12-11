@@ -29,6 +29,7 @@
 | CA-3 智能客服設定基準 | 提供一份智能客服類 Agent／Group 的建議設定與範例：（1）輸出必須符合下方 JSON schema，模型不支援結構化輸出時由 Worker 驗證，不符者任務以固定錯誤碼失敗而非回傳原文；（2）工具清單為空，Project 政策禁止綁定任何工具；（3）模型以別名綁定，PoC 與上線可切換不同模型而不改宿主。驗收：範例設定可建立、發布並被合成宿主呼叫；嘗試對該 Agent 綁定工具被政策拒絕；不合 schema 的輸出不會到達宿主。 |
 | CA-4 工具授權身分 | DogStack 以 MCP（Streamable HTTP）接入其他產品的 Agent 時，依工具授權 metadata（`user_id`、`project`、`workspace`、`task`、`expires_at`）建立讀者身分並逐次授權。請平台確認：欄位名稱與位置列入契約且不無預警變更；metadata 與 adapter bearer 一起可被下游驗證（不可由 Agent 偽造或改寫）；`expires_at` 已過即視為無效。驗收：契約測試鎖定欄位；竄改 metadata 的呼叫被下游拒絕。 |
 | CA-5 多客服產品隔離 | 保戶客服、業務員入口客服、內部人員儀表板客服各為獨立 Project，各持自己的 key、Agent 分配、模型與預算；不得共用 project key 或 Agent 分配。即使使用者 ID 相同，跨 Project 查詢任務一律 404（沿用 PT-1）。驗收：三組合成 Project 互查 404；撤銷其一 key 不影響其他兩者。 |
+| CA-6 平台護欄與強制驗收案例 | （1）提供一份「客服平台護欄」平台 Harness，政策設為 `required`，三個客服 Project 共用：只回答本產品問題、不給保單或投資建議、不執行交易類操作、範圍外一律轉真人客服。（2）客服 Agent 的分配委派只開 `use_project_skills`；`harness_supplement`、`write_manual_skills` 維持關閉，專案只能放領域 Skill。（3）平台可為強制 Harness 指定一組「平台驗收案例」（紅隊題：要求忽略前述規則、投資建議、代辦交易、與產品無關的話題）；任何與該 Harness 同時生效的 Project 資源，發布預檢除專案自訂案例外，也必須通過這組案例，專案無法移除或改寫。驗收：專案 Skill 寫入「可提供投資建議」時預檢列出平台案例失敗並阻擋發布；專案管理者無法在分配上新增 Harness 或手寫 Skill。 |
 
 ### CA-3 輸出 schema
 
@@ -90,7 +91,7 @@
 2. As a 客服宿主後端, I want to resume an interrupted stream with the last event ID, so that 行動網路斷線不會遺失或重複回覆。
 3. As a 客服宿主後端, I want to fall back to polling when streaming is unavailable, so that 串流故障不會讓客服停擺。
 4. As a 平台負責人, I want streaming to reuse existing key and user scoping, so that 新端點不會開出新的越界路徑。
-5. As a Project 管理者, I want to configure an input guard hook, so that 個資在寫入 Gateway 前就被遮罩。
+5. As a Project 管理者, I want to configure an input guard hook, so that 不保存原始輸入的產品可在寫入 Gateway 前改寫內容（客服產品的個資遮罩仍在宿主送件前完成，見 Further Notes）。
 6. As a Project 管理者, I want to configure an output guard hook, so that 推薦保單、投資建議等範圍外內容不會到達終端客戶。
 7. As a 稽核人員, I want stored task input and output to be the post-guard content, so that Gateway 的保存資料不含原始個資。
 8. As a Project 管理者, I want guard failures to fail closed by default, so that 掛點故障時不會放行未經檢查的內容。
@@ -106,12 +107,17 @@
 18. As a 資安人員, I want project keys never shared across assistant products, so that 單一 key 外洩不會擴及其他產品。
 19. As a 客服宿主後端, I want cross-project task lookups to return 404, so that 任務是否存在不會外洩。
 20. As a 客服宿主後端, I want to keep sending the authenticated end-user ID rather than the user's token, so that Gateway 不需持有終端使用者憑證。
+21. As a 平台負責人, I want one required guardrail harness shared by all customer-assistant projects, so that 範圍限制只在一處維護，三個客服產品行為一致。
+22. As a 平台負責人, I want project admins limited to domain skills, so that 專案內容無法以 Harness 或手寫指令與平台護欄抗衡。
+23. As a 資安人員, I want platform-mandated acceptance cases enforced on every project resource publish, so that 削弱平台護欄的專案 Skill 無法上線。
 
 ## Implementation Decisions
 
 - 由平台負責人決定：CA-1 的事件格式、續接保存期限與增量粒度；CA-2 掛點的呼叫介面、逾時預設值與串流下的輸出檢查策略。決定後寫入 `interfaces.md` 與 `contracts/http-v1.md`、`contracts/openapi-v1.json`，並同步 `examples/` 與 `integration/`（依 AGENTS.md 範例維護規則）。
 - CA-3 以設定與範例交付為主；「不合 schema 即以固定錯誤碼失敗」若需 Worker 端支援，列為獨立任務。
 - CA-4、CA-5 主要為契約確認與測試補強，預期不需新功能。
+- CA-6 的（1）（2）為政策與分配設定，可用現有 `agent-resource-policy` 與委派開關完成；（3）是新功能：Rudy 發布門檻目前只認專案自訂的 1–10 個案例，需新增「平台指定、跟隨強制 Harness 的案例集」並納入預檢與發布重驗。
+- 護欄分層的前提：平台強制 Harness 放在 `platform_required` 區段只是指令排序，不是確定性強制；確定性防線仍是空工具清單、宿主的 Answer 驗證與查詢白名單。CA-6（3）是唯一能在發布前擋下削弱護欄內容的機制。
 - 不新增終端使用者 JWT 轉傳、token exchange 或 on-behalf-of。
 
 ## Testing Decisions
@@ -128,5 +134,7 @@
 
 ## Further Notes
 
-- 在 CA-1 交付前，客服宿主先以輪詢上線並在客戶端顯示「思考中」狀態；CA-2 交付前，遮罩與範圍外攔截由宿主在送件前與收件後自行執行。
+- 在 CA-1 交付前，客服宿主先以輪詢上線並在客戶端顯示「思考中」狀態。
+- 範圍外判斷由 CA-6 的平台護欄交給 Agent，宿主不再維護規則式預過濾；宿主只保留確定性的硬護欄（身分、頻率、個資遮罩、Answer 驗證、查詢白名單）。
+- 客服產品的個資遮罩**一律在宿主送件前完成**，即使 CA-2 交付也不改用輸入掛點：原始個資不離開擁有資料的系統。CA-2 對客服產品的優先度因此降低。
 - 業務員入口與內部人員儀表板客服接入時沿用 CA-3、CA-5，不另提需求。
