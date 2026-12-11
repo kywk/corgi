@@ -10,7 +10,7 @@
 
 - 範圍內使用 `scope: "in"` 與 `handoff: "none"`。`reply_text` 提供簡短導引。`links` 和 `cards` 沒有適用項目時使用空陣列。
 - `feature_id`、`detail_feature_id`、`card_id`、`operation_id` 只使用任務輸入中對應的候選 ID。卡片只描述允許的唯讀查詢。需要使用者選項或工作階段資料時，透過 `from` 指定來源，由宿主讀取實際值。
-- 轉真人時使用 `scope: "out"`、`links: []`、`cards: []`。`reply_text` 簡短說明需轉真人客服，`handoff` 依宿主提供的管道選 `chatweb` 或 `phone`，未指定時選 `chatweb`。
+- 轉真人時逐字輸出 `{"scope":"out","reply_text":"這個問題需要轉接真人客服。","links":[],"cards":[],"handoff":"chatweb"}`。宿主指定電話管道時，只將 `handoff` 改為 `phone`。
 
 ```json
 {

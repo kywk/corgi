@@ -47,4 +47,4 @@ Content-Type: application/json
 }
 ```
 
-首次掛載已發布的資源時，可把 `expected_draft_version` 改為 `0` 並加入最新發布版的 `baseline_revision`，用同一 API 驗證該版。可用 `./integration/rudy.sh CA-6` 重跑合成驗收。[平台案例契約](../../contracts/rudy-apply-v1.md#平台驗收案例)
+首次掛載已發布的資源時，可把 `expected_draft_version` 改為 `0` 並加入最新發布版的 `baseline_revision`，用同一 API 驗證該版。可用 `./integration/rudy.sh CA-6` 重跑合成驗收。三個客服 Project 共用的政策與六題 CA-3 結構化案例見客服 Agent 設定基準。 [平台案例契約](../../contracts/rudy-apply-v1.md#平台驗收案例) · [客服 Agent 設定基準](../customer-assistant/README.md)

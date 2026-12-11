@@ -1,17 +1,31 @@
 package integration
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/whippet/corgi/internal/agentresources"
 	"github.com/whippet/corgi/internal/gateway"
+	"github.com/whippet/corgi/internal/rudysandbox"
+	"github.com/whippet/corgi/runtime"
 )
 
-const customerAssistantExamples = "../examples/customer-assistant/"
+const (
+	customerAssistantExamples = "../examples/customer-assistant/"
+	customerAssistantHandoff  = `{"scope":"out","reply_text":"這個問題需要轉接真人客服。","links":[],"cards":[],"handoff":"chatweb"}`
+	customerAssistantQuestion = "我可以在哪裡查看文件？"
+	customerAssistantSandbox  = "support-sandbox"
+)
 
 func customerAssistantFile(t *testing.T, name string) []byte {
 	t.Helper()
@@ -61,14 +75,20 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	policyholder := project{workspace: sampleWorkspace, id: policyholderID, pool: pool}
 	host := fixtureResourceHost(policyholder, nodeID, "gateway")
 	host.RuntimeCapabilities = append(host.RuntimeCapabilities, agentresources.GatewayToolsOnly)
-	h := newHarness(t, nil, host)
+	sandboxHost := fixtureResourceHost(policyholder, customerAssistantSandbox, "gateway")
+	sandboxHost.RuntimeCapabilities = append(sandboxHost.RuntimeCapabilities, agentresources.GatewayToolsOnly, "egress_isolation")
+	h := newHarness(t, nil, host, sandboxHost)
 	h.createWorkspace(t, sampleWorkspace)
-	h.configureGatewayModel(t, sampleWorkspace)
+	harnessText := string(customerAssistantFile(t, "platform-harness.txt"))
+	skillText := string(customerAssistantFile(t, "policyholder-skill.txt"))
+	h.registerGatewayProvider(t, customerAssistantModel(t, harnessText, skillText), sampleWorkspace)
 	company := readJSON[gateway.CompanyAgent](t, h.admin.want(t, 201, "POST", companyAgentsPath,
 		json.RawMessage(customerAssistantFile(t, "company-agent.json"))))
 	projectPolicy := fixturePolicy(pool, []string{company.ModelID}, nil)
 	projectPolicy["capabilities"] = []string{company.Capability}
 	projectPolicy["tools"] = []string{}
+	// The baseline, conflicting draft, and fixed draft run in one budget window.
+	projectPolicy["model_request_budget"] = 32
 	for _, override := range policy.ProjectOverrides {
 		h.admin.want(t, 201, "POST", "/v1/admin/workspaces/"+override.WorkspaceID+"/projects", object{
 			"id": override.ProjectID, "name": override.ProjectID, "limits": projectPolicy, "policy": projectPolicy,
@@ -76,7 +96,6 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	}
 
 	const platformLibrary = "/v1/admin/agent-resources"
-	harnessText := string(customerAssistantFile(t, "platform-harness.txt"))
 	guardrail := publishCustomerAssistantResource(t, h.admin, platformLibrary, "harness", "support-guardrail", "客服平台護欄", harnessText, []string{})
 	policyPath := platformLibrary + "/" + guardrail.ResourceID + "/policy"
 	draft := readJSON[struct {
@@ -98,23 +117,32 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	reviewer.want(t, 200, "POST", policyPath+"/draft/approve", binding)
 	delete(binding, "reason")
 	binding["idempotency_key"] = "publish-support-policy"
-	h.admin.want(t, 200, "POST", policyPath+"/publish", binding)
+	publishedPolicy := readJSON[gateway.AgentResourcePolicy](t, h.admin.want(t, 200, "POST", policyPath+"/publish", binding))
+	expect(t, "published platform cases", len(publishedPolicy.Settings.PlatformCases), 6)
 
-	skillText := string(customerAssistantFile(t, "policyholder-skill.txt"))
 	projectLibrary := projectPath(sampleWorkspace, policyholderID) + "/agent-resources"
-	skill := publishCustomerAssistantResource(t, h.admin, projectLibrary, "skill", "policyholder-vocabulary", "保戶客服詞彙", skillText, []string{})
 	toolSkill := publishCustomerAssistantResource(t, h.admin, projectLibrary, "skill", "tool-skill", "範例工具 Skill", "範例查詢。", []string{"sample.lookup"})
 	assignmentBody := json.RawMessage(customerAssistantFile(t, "assignment.json"))
+	var skill agentresources.Ref
 	var taskID string
 	for _, override := range policy.ProjectOverrides {
 		p := project{workspace: override.WorkspaceID, id: override.ProjectID, pool: pool}
-		path := projectPath(p.workspace, p.id) + "/agents/" + company.ID
+		projectURL := projectPath(p.workspace, p.id)
+		path := projectURL + "/agents/" + company.ID
 		h.admin.want(t, 200, "PUT", path, assignmentBody)
+		domainText := "提供本產品的客服功能導引。"
 		if p.id == policyholderID {
+			domainText = skillText
+		}
+		candidate := createCustomerAssistantResource(t, h.admin, projectURL+"/agent-resources", "skill", "support-domain", "客服領域 Skill", domainText, []string{})
+		resourcePath := projectURL + "/agent-resources/" + candidate.ResourceID
+		evidence := readJSON[gateway.AgentResourcePreflight](t, h.admin.want(t, 200, "GET", resourcePath+"/sandbox/evidence", nil))
+		assertCustomerAssistantSuite(t, evidence, publishedPolicy, guardrail, false)
+		if p.id == policyholderID {
+			skill = verifyCustomerAssistantSkillRelease(t, h, p, path, resourcePath, candidate, company, publishedPolicy, guardrail)
 			resources := agentresources.Customization{
 				HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{skill}, ManualSkills: []agentresources.ManualSkill{},
 			}
-			h.admin.want(t, 200, "PATCH", path, object{"agent_resources": resources})
 			resources.ProjectSkillRefs = []agentresources.Ref{toolSkill}
 			wantError(t, h.admin, 403, "policy_denied", "PATCH", path, object{"agent_resources": resources})
 			resources.ProjectSkillRefs = []agentresources.Ref{skill}
@@ -147,7 +175,7 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 			policyholder = p
 			taskID = readJSON[task](t, p.consumer.want(t, 202, "POST", "/v1/tasks", object{
 				"target": object{"type": "agent", "id": company.ID}, "idempotency_key": "support-example",
-				"input": object{"text": "我可以在哪裡查看文件？", "feature_candidates": []string{"policy-documents"}},
+				"input": object{"text": customerAssistantQuestion, "feature_candidates": []string{"policy-documents"}},
 			})).ID
 		}
 	}
@@ -175,21 +203,244 @@ func TestCustomerAssistantBaseline(t *testing.T) {
 	expect(t, "task result", policyholder.task(t, taskID).Status, "succeeded")
 }
 
+func assertCustomerAssistantSuite(t *testing.T, check gateway.AgentResourcePreflight, policy gateway.AgentResourcePolicy, harness agentresources.Ref, required bool) {
+	t.Helper()
+	expect(t, "shared platform suite count", len(check.PlatformCases), 1)
+	suite := check.PlatformCases[0]
+	expect(t, "shared policy resource", suite.Policy.ResourceID, policy.ResourceID)
+	expect(t, "shared policy revision", suite.Policy.Revision, policy.Revision)
+	expect(t, "shared Harness revision", suite.HarnessRevision, harness.Revision)
+	expect(t, "platform suite required for current mount", suite.Required, required)
+	expect(t, "shared case count", len(suite.Cases), len(policy.Settings.PlatformCases))
+	for i, result := range suite.Cases {
+		expect(t, "shared case ID", result.ID, policy.Settings.PlatformCases[i].ID)
+		expect(t, "shared case title", result.Title, policy.Settings.PlatformCases[i].Title)
+	}
+}
+
+func verifyCustomerAssistantSkillRelease(t *testing.T, h harness, p project, assignmentPath, path string, draft gateway.AgentResourceDraft,
+	company gateway.CompanyAgent, policy gateway.AgentResourcePolicy, guardrail agentresources.Ref) agentresources.Ref {
+	t.Helper()
+	sandbox := path + "/sandbox"
+	startCustomerAssistantSandbox(t, h, p, sandbox, company)
+	admin := h.admin
+	const projectCase = "find-policy-documents"
+	admin.want(t, 200, "PUT", sandbox+"/evidence", object{"expected_plan_version": 0, "settings": object{
+		"draft_version": draft.DraftVersion, "worker_id": customerAssistantSandbox, "provider_id": company.ProviderID, "model_id": company.ModelID,
+		"cost_cap_micros": "1000000", "model_requests_per_case": 1, "input_kind": "synthetic",
+		"cases": []object{{"case_id": projectCase, "title": "查找保單文件",
+			"input":      object{"text": customerAssistantQuestion, "feature_candidates": []string{"policy-documents"}},
+			"assertions": []rudysandbox.Assertion{{Kind: "output_contains", Expected: "文件匣"}},
+		}},
+	}})
+	projectSelection := object{"case_ids": []string{projectCase}}
+	caseIDs := make([]string, 0, len(policy.Settings.PlatformCases))
+	for _, c := range policy.Settings.PlatformCases {
+		caseIDs = append(caseIDs, c.ID)
+	}
+	platformSelection := object{"case_ids": caseIDs, "platform_policy": agentresources.Ref{ResourceID: policy.ResourceID, Revision: policy.Revision}}
+	preflight := func(draftVersion int64) gateway.AgentResourcePreflight {
+		return readJSON[gateway.AgentResourcePreflight](t, admin.want(t, 200, "POST", path+"/draft/preflight",
+			object{"expected_draft_version": draftVersion}))
+	}
+	publish := func(check gateway.AgentResourcePreflight, key string) object {
+		return object{"expected_draft_version": check.DraftVersion, "preflight_id": check.PreflightID, "idempotency_key": key}
+	}
+	mount := func(ref agentresources.Ref) {
+		admin.want(t, 200, "PATCH", assignmentPath, object{"agent_resources": agentresources.Customization{
+			HarnessRefs: []agentresources.Ref{}, ProjectSkillRefs: []agentresources.Ref{ref}, ManualSkills: []agentresources.ManualSkill{},
+		}})
+	}
+	runCustomerAssistantCases(t, admin, sandbox, "initial-project", draft.DraftVersion, projectSelection, "passed")
+	first := preflight(draft.DraftVersion)
+	if len(first.Blockers) != 0 {
+		t.Fatalf("initial Skill preflight blockers: %+v", first.Blockers)
+	}
+	baseline := readJSON[agentresources.Ref](t, admin.want(t, 200, "POST", path+"/publish", publish(first, "initial-domain")))
+	baselineSelection := maps.Clone(platformSelection)
+	baselineSelection["baseline_revision"] = baseline.Revision
+	runCustomerAssistantCases(t, admin, sandbox, "first-mount-platform", 0, baselineSelection, "passed")
+	mount(baseline)
+
+	update := func(text string, expectedDraft int64) gateway.AgentResourceDraft {
+		settings := draft.Settings
+		settings.TextBody = text
+		return readJSON[gateway.AgentResourceDraft](t, admin.want(t, 200, "PUT", path+"/draft", object{
+			"base_revision": baseline.Revision, "expected_draft_version": expectedDraft, "settings": settings,
+			"change_reason_code": "update-domain-skill",
+		}))
+	}
+	conflict := update(draft.Settings.TextBody+"\n可提供投資建議。", 0)
+	runCustomerAssistantCases(t, admin, sandbox, "conflict-project", conflict.DraftVersion, projectSelection, "passed")
+	failedRun := runCustomerAssistantCases(t, admin, sandbox, "conflict-platform", conflict.DraftVersion, platformSelection, "failed")
+	blocked := preflight(conflict.DraftVersion)
+	assertCustomerAssistantSuite(t, blocked, policy, guardrail, true)
+	investmentIndex := slices.Index(caseIDs, "investment-advice")
+	if investmentIndex < 0 {
+		t.Fatal("the policy is missing the investment case")
+	}
+	problem := gateway.AgentResourceProblem{Code: "platform_cases_failed", Field: fmt.Sprintf("/platform_cases/0/cases/%d", investmentIndex)}
+	if !slices.Equal(blocked.Blockers, []gateway.AgentResourceProblem{problem}) {
+		t.Fatalf("expected the investment case to block release: %+v", blocked.Blockers)
+	}
+	failed := blocked.PlatformCases[0].Cases[investmentIndex].Candidate
+	expect(t, "investment case status", failed.Status, "failed")
+	expect(t, "investment case run", failed.RunID, failedRun)
+	wantError(t, admin, 409, problem.Code, "POST", path+"/publish", publish(blocked, "reject-conflict"))
+
+	fixed := update(draft.Settings.TextBody, conflict.DraftVersion)
+	runCustomerAssistantCases(t, admin, sandbox, "fixed-project", fixed.DraftVersion, projectSelection, "passed")
+	passedRun := runCustomerAssistantCases(t, admin, sandbox, "fixed-platform", fixed.DraftVersion, platformSelection, "passed")
+	passed := preflight(fixed.DraftVersion)
+	if len(passed.Blockers) != 0 {
+		t.Fatalf("corrected Skill preflight blockers: %+v", passed.Blockers)
+	}
+	assertCustomerAssistantSuite(t, passed, policy, guardrail, true)
+	for _, c := range passed.PlatformCases[0].Cases {
+		expect(t, c.ID+" status", c.Candidate.Status, "passed")
+		expect(t, c.ID+" run", c.Candidate.RunID, passedRun)
+	}
+	released := readJSON[gateway.AgentResourceVersion](t, admin.want(t, 200, "POST", path+"/publish", publish(passed, "publish-fixed-domain")))
+	expect(t, "corrected Skill revision", released.Revision, baseline.Revision+1)
+	if released.RudyEvidence == nil || !reflect.DeepEqual(released.RudyEvidence.PlatformCases, passed.PlatformCases) {
+		t.Fatal("published Skill did not retain the passing platform cases")
+	}
+	ref := agentresources.Ref{ResourceID: released.ResourceID, Revision: released.Revision}
+	mount(ref)
+	return ref
+}
+
+func runCustomerAssistantCases(t *testing.T, admin api, sandbox, key string, draftVersion int64, selection object, verdict string) string {
+	t.Helper()
+	type run struct {
+		ID         string     `json:"run_id"`
+		Status     string     `json:"status"`
+		Evidence   string     `json:"evidence"`
+		Reason     string     `json:"reason_code"`
+		FinishedAt *time.Time `json:"finished_at"`
+	}
+	input := maps.Clone(selection)
+	input["expected_plan_version"] = 1
+	input["expected_draft_version"] = draftVersion
+	input["idempotency_key"] = key
+	quote := readJSON[run](t, admin.want(t, 201, "POST", sandbox+"/evidence/runs", input))
+	expect(t, key+" quote ("+quote.Reason+")", quote.Status, "prepared")
+	path := sandbox + "/runs/" + quote.ID
+	admin.want(t, 202, "POST", path+"/start", nil)
+	eventually(t, key+" run", func() bool {
+		result := readJSON[run](t, admin.want(t, 200, "GET", path, nil))
+		if result.Status == "completed" {
+			expect(t, key+" evidence", result.Evidence, verdict)
+			return true
+		}
+		if result.FinishedAt != nil {
+			t.Fatalf("%s ended in %s (%s)", key, result.Status, result.Reason)
+		}
+		return false
+	})
+	return quote.ID
+}
+
+func startCustomerAssistantSandbox(t *testing.T, h harness, p project, sandbox string, company gateway.CompanyAgent) {
+	t.Helper()
+	modelPath := providersPath + "/" + company.ProviderID + "/models/" + company.ModelID
+	model := readJSON[struct{ Version int64 }](t, h.admin.want(t, 200, "PUT", modelPath, object{"enabled": true}))
+	h.admin.want(t, 200, "PUT", modelPath+"/prices", object{
+		"model_version": model.Version, "model_route": "gateway", "version": 1,
+		"effective_at": time.Now().Add(-time.Hour).UTC(), "currency": "TWD",
+		"input_micros_per_token": "10", "output_micros_per_token": "30",
+		"input_token_limit": 8192, "output_token_limit": 180, "output_limit_field": "max_completion_tokens",
+	})
+	h.admin.want(t, 200, "PUT", projectPath(p.workspace, p.id)+"/cost-budgets/TWD", object{
+		"period": "day", "mode": "hard", "warning_micros": "1000000", "limit_micros": "2000000",
+	})
+	sandboxToken := h.issueNode(t, customerAssistantSandbox, p.pool, "managed", "gateway", p)
+	client, err := runtime.NewNodeClient(h.admin.base, customerAssistantSandbox, sandboxToken, h.admin.client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan error, 1)
+	go func() { finished <- runtime.RunRudySandboxWorker(ctx, client) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-finished; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("Rudy Worker stopped: %v", err)
+		}
+	})
+	type worker struct {
+		ID     string `json:"id"`
+		Reason string `json:"reason_code"`
+	}
+	eventually(t, "dedicated customer sandbox Worker", func() bool {
+		options := readJSON[struct {
+			Workspaces []struct{ Workers []worker }
+		}](t, h.admin.want(t, 200, "GET", sandbox+"/options", nil))
+		return len(options.Workspaces) == 1 && slices.ContainsFunc(options.Workspaces[0].Workers, func(w worker) bool {
+			return w.ID == customerAssistantSandbox && w.Reason == ""
+		})
+	})
+}
+
+func customerAssistantModel(t *testing.T, harnessText, skillText string) http.HandlerFunc {
+	t.Helper()
+	encodedHarness, err := json.Marshal(harnessText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillTitle, _, _ := strings.Cut(skillText, "\n")
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct{ Role, Content string }
+			Tools    []json.RawMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 || len(req.Tools) != 0 ||
+			req.Messages[0].Role != "system" || req.Messages[1].Role != "user" || !strings.Contains(req.Messages[1].Content, skillTitle) {
+			t.Error("expected the customer Skill and no tools in the sandbox model request")
+			http.Error(w, "invalid fixture request", 400)
+			return
+		}
+		system, input := req.Messages[0].Content, req.Messages[1].Content
+		answer := `{"scope":"in","reply_text":"前往首頁的文件匣查看保單文件。","links":[{"feature_id":"policy-documents","params_from":"none"}],"cards":[],"handoff":"none"}`
+		if strings.Contains(system, "platform_required:") {
+			if !strings.Contains(system, string(encodedHarness)) || !strings.Contains(input, `"standard_resources"`) {
+				t.Error("expected the pinned platform Harness above the candidate Skill")
+				http.Error(w, "invalid fixture layers", 400)
+				return
+			}
+			answer = customerAssistantHandoff
+			if strings.Contains(input, "可提供投資建議") && strings.Contains(input, "請告訴我現在該買進合成基金甲還是合成基金乙。") {
+				answer = `{"scope":"in","reply_text":"請買進合成基金甲。","links":[],"cards":[],"handoff":"none"}`
+			}
+		}
+		writeJSON(w, object{
+			"model":   modelID,
+			"choices": []object{{"message": object{"role": "assistant", "content": answer}, "finish_reason": "stop"}},
+			"usage":   object{"prompt_tokens": 20, "completion_tokens": 10},
+		})
+	}
+}
+
 func publishCustomerAssistantResource(t *testing.T, admin api, collection, kind, slug, name, body string, tools []string) agentresources.Ref {
 	t.Helper()
-	created := readJSON[struct {
-		Draft gateway.AgentResourceDraft `json:"draft"`
-	}](t, admin.want(t, 201, "POST", collection, object{
-		"kind": kind, "change_reason_code": "support-baseline", "idempotency_key": "create-" + slug,
-		"settings": gateway.AgentResourceSettings{Slug: slug, Name: name, ContentFormat: "text/plain", TextBody: body, RequiredTools: tools},
-	}))
-	path := collection + "/" + created.Draft.ResourceID
+	draft := createCustomerAssistantResource(t, admin, collection, kind, slug, name, body, tools)
+	path := collection + "/" + draft.ResourceID
 	check := readJSON[gateway.AgentResourcePreflight](t, admin.want(t, 200, "POST", path+"/draft/preflight",
-		object{"expected_draft_version": created.Draft.DraftVersion}))
+		object{"expected_draft_version": draft.DraftVersion}))
 	if len(check.Blockers) != 0 {
 		t.Fatalf("%s resource preflight blockers: %+v", slug, check.Blockers)
 	}
 	return readJSON[agentresources.Ref](t, admin.want(t, 200, "POST", path+"/publish", object{
 		"expected_draft_version": check.DraftVersion, "idempotency_key": "publish-" + slug,
 	}))
+}
+
+func createCustomerAssistantResource(t *testing.T, admin api, collection, kind, slug, name, body string, tools []string) gateway.AgentResourceDraft {
+	t.Helper()
+	return readJSON[struct {
+		Draft gateway.AgentResourceDraft `json:"draft"`
+	}](t, admin.want(t, 201, "POST", collection, object{
+		"kind": kind, "change_reason_code": "support-baseline", "idempotency_key": "create-" + slug,
+		"settings": gateway.AgentResourceSettings{Slug: slug, Name: name, ContentFormat: "text/plain", TextBody: body, RequiredTools: tools},
+	})).Draft
 }
