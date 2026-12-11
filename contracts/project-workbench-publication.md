@@ -48,6 +48,8 @@ Project 發布版本獨立保存。發布清冊、公司版本與分配版本各
 
 直接呼叫解析 Agent 的掛載。Group 呼叫解析所選 Agent 與該 Group。Agent 掛載的 Harness 優先，未配置時取 Group 的 Harness。既有公司／分配 Harness 和平台治理層沿用現行規則。有同一 Skill 識別時取 Agent 的掛載，平台強制使用的版本優先於 Project 掛載。有效資源清單的 `source` 使用 `project_agent_shared`、`project_group_shared`、`project_agent_private`、`project_group_private` 描述 Workbench 來源。公司、分配與平台資源的來源使用原代號。
 
+掛載缺少必要平台案例的通過證據時，`target_checks` 的受阻項目附 `field` 和 `platform_case`。`/resources/{索引}` 採該目標及 Agent 的生效資源清單順序，由零起算。 [平台案例掛載](rudy-apply-v1.md#平台驗收案例)
+
 目前生效的政策與緊急封鎖在解析時檢查。明確掛載的封鎖引用會限制該路徑，即使其內容因 Agent 優先序而未載入。封鎖回 `409 resource_policy_emergency_disabled`，撤銷固定版回 `409 resource_revoked`。封鎖可透過既有資源政策草稿、第二位具名覆核與發布解除；解除後的新工作恢復。已被圍阻的排隊工作、租約與結果沿用既有防護。移除清冊目標或 Group 成員會阻擋後續嘗試。公司的停止服務、分配解除與 Workspace 停用也會限制後續解析。
 
 同一 Project 內，`/v1/tasks` 與 A2A 的直接呼叫會套用目前清冊中同名直接目標的資源封鎖。執行與結算使用送件時解析的任務快照，冪等重送使用原任務。共用的版本撤銷與緊急政策同時約束實際載入該資源的任務。

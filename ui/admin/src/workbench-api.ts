@@ -161,6 +161,7 @@ export interface PublicationCheck {
   agent_id: string;
   reason_code: string;
   field?: string;
+  platform_case?: import('./platform-case-problems').PlatformCaseMountLocation;
 }
 
 export interface EffectiveResources {

@@ -1,4 +1,11 @@
+import type { AgentResourceRef } from './agent-resource-config';
 import type { PlatformCaseResults } from './rudy-sandbox-api';
+
+export interface PlatformCaseMountLocation {
+  platform_policy: PlatformCaseResults['platform_policy'];
+  resource: AgentResourceRef;
+  case_ids: string[];
+}
 
 export const platformCaseMessages = {
   platform_cases_required: '這個版本缺少目前平台政策要求的通過證據。請先執行平台驗收案例。',

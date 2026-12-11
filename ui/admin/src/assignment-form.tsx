@@ -64,7 +64,7 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
       const location = platformCaseLocation(problem.field);
       return <>
         {location ? <p>{location}</p> : null}
-        <PlatformCaseMountLinks scope={{ workspace_id: target.workspace, project_id: target.project }} refs={submittedRefs} field={problem.field} />
+        <PlatformCaseMountLinks scope={{ workspace_id: target.workspace, project_id: target.project }} refs={submittedRefs} problem={problem} />
       </>;
     }}>
     {children}

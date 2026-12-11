@@ -103,6 +103,7 @@ func TestOpenAPIV1MatchesRoutes(t *testing.T) {
 			t.Errorf("OpenAPI is missing a registered route: %s", route)
 		}
 	}
+	t.Run("PlatformCaseMountResponses", testPlatformCaseMountResponses)
 }
 
 func registeredV1Routes(t *testing.T) map[string]string {

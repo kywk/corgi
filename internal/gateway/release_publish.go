@@ -211,6 +211,12 @@ func publishReleaseDraft(op *operation) (reply, error) {
 		return reply{}, err
 	}
 	if d.Preflight.Blocked {
+		for _, check := range d.Preflight.TargetChecks {
+			if check.PlatformCase != nil {
+				return reply{}, platformCaseError(AgentResourceProblem{Code: check.ReasonCode,
+					Field: check.Field, PlatformCase: check.PlatformCase})
+			}
+		}
 		return reply{}, errReleaseBlocked
 	}
 	if d.Preflight.ApprovalRequired || d.Review != nil {

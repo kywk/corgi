@@ -271,9 +271,14 @@ func (s *sandboxFixture) read(id string) rudySandboxRun {
 
 func (s *sandboxFixture) complete(id string) rudySandboxRun {
 	s.t.Helper()
+	return s.completeAt(s.path, id)
+}
+
+func (s *sandboxFixture) completeAt(path, id string) rudySandboxRun {
+	s.t.Helper()
 	until := time.Now().Add(12 * time.Second)
 	for time.Now().Before(until) {
-		run := s.read(id)
+		run := unpack[rudySandboxRun](s.t, s.releaseWant(200, "GET", path+"/runs/"+id, sandboxWriter, nil))
 		if run.Status == "completed" {
 			return run
 		}

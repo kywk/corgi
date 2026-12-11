@@ -59,10 +59,13 @@ export function ResourceDetail({ api, request, id, scope, access, session, gover
   const sandboxView = Boolean(scope && !revision && !policyView && query.get('sandbox') === '1');
   const selectedRun = query.get('sandbox_run') ?? '';
   const sandboxRevision = Number(query.get('sandbox_revision'));
+  const policyRevision = Number(query.get('platform_policy_revision'));
+  const caseIds = query.get('platform_case_ids') ?? query.get('platform_case_id');
   const platformFocus = query.get('platform_cases') === '1' ? {
     field: query.get('platform_case_field') ?? undefined,
     policy: query.get('platform_policy') ?? undefined,
-    caseId: query.get('platform_case_id') ?? undefined,
+    policyRevision: Number.isSafeInteger(policyRevision) && policyRevision > 0 ? policyRevision : undefined,
+    caseIds: caseIds?.split(',').filter(Boolean),
     revision: Number.isSafeInteger(sandboxRevision) && sandboxRevision > 0 ? sandboxRevision : undefined,
   } : undefined;
   const sandboxHref = (run?: string) => `${href()}&sandbox=1${run ? `&sandbox_run=${encodeURIComponent(run)}` : ''}`;

@@ -98,6 +98,7 @@
 | `409 invalid_state` | 缺少當版預檢或有效核准、已駁回、或當前狀態不允許操作。 |
 | `409 idempotency_conflict` | 同一操作鍵與先前接受的內容不符。 |
 | `409 resource_reference_conflict` | 同一有效配置包含同資源的不同版號。 |
+| `409 platform_cases_required`／`409 platform_cases_failed` | 新增 Project 資源掛載或切換固定版號時，該版缺少有效通過證據。`field` 指向確切引用，`platform_case` 標示資源版、政策版及待處理案例。[掛載錯誤格式](rudy-apply-v1.md#平台驗收案例) |
 | `409 resource_archived`／`409 resource_revoked` | 嘗試新增已封存資源的引用或異動封存草稿／引用已撤銷的版號或重做已完成的撤銷。 |
 | `409 stale_lease` | 以不符、過期、取消或已回收的租約取用資產或回報載入。 |
 | `409 resource_digest_mismatch`／`409 resource_attachment_missing` | 上傳或回報摘要不符／已宣告資產尚未驗證或指定資產內容不存在。 |

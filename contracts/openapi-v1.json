@@ -3294,7 +3294,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -3978,7 +3980,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/ReleaseConflict"
+            "$ref": "#/components/responses/ReleaseConflictOrPlatformCaseError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -4208,7 +4210,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -4453,7 +4457,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -4532,7 +4538,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/ReleaseConflict"
+            "$ref": "#/components/responses/ReleaseConflictOrPlatformCaseError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -11915,7 +11921,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -12145,7 +12153,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -13046,7 +13056,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/ReleaseConflict"
+            "$ref": "#/components/responses/ReleaseConflictOrPlatformCaseError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -13282,7 +13292,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -13533,7 +13545,9 @@
                                     "resource_archived",
                                     "resource_revoked",
                                     "resource_digest_mismatch",
-                                    "resource_attachment_missing"
+                                    "resource_attachment_missing",
+                                    "platform_cases_required",
+                                    "platform_cases_failed"
                                   ]
                                 }
                               }
@@ -13618,7 +13632,7 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/ReleaseConflict"
+            "$ref": "#/components/responses/ReleaseConflictOrPlatformCaseError"
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
@@ -16246,7 +16260,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "409": {
-            "$ref": "#/components/responses/ReleaseConflict"
+            "$ref": "#/components/responses/ReleaseConflictOrPlatformCaseError"
           }
         }
       }
@@ -23033,6 +23047,72 @@
           }
         }
       },
+      "ReleaseConflictOrPlatformCaseError": {
+        "description": "發布版本、狀態或依賴衝突，或掛載版本缺少有效的平台案例通過證據。",
+        "headers": {
+          "Cache-Control": {
+            "$ref": "#/components/headers/CacheControl"
+          },
+          "X-Content-Type-Options": {
+            "$ref": "#/components/headers/NoSniff"
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "anyOf": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "version_conflict",
+                                "invalid_state"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/AgentResourceError"
+                    },
+                    {
+                      "properties": {
+                        "error": {
+                          "required": [
+                            "field",
+                            "platform_case"
+                          ],
+                          "properties": {
+                            "code": {
+                              "enum": [
+                                "platform_cases_required",
+                                "platform_cases_failed"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      },
       "ReleaseConflict": {
         "description": "草稿版本、基準版本或預檢依賴改變，或目前狀態無法執行操作。",
         "headers": {
@@ -27530,6 +27610,9 @@
               "message": {
                 "type": "string",
                 "minLength": 1
+              },
+              "platform_case": {
+                "$ref": "#/components/schemas/PlatformCaseMountLocation"
               }
             },
             "if": {
@@ -27738,6 +27821,9 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "platform_case": {
+            "$ref": "#/components/schemas/PlatformCaseMountLocation"
           }
         },
         "if": {
@@ -34551,6 +34637,9 @@
                 },
                 "field": {
                   "type": "string"
+                },
+                "platform_case": {
+                  "$ref": "#/components/schemas/PlatformCaseMountLocation"
                 }
               }
             },
@@ -42688,6 +42777,33 @@
               }
             },
             "description": "方案指定 Worker 與模型，可包含真實工單案例。預檢的冪等鍵由 /evidence/runs 請求提供。"
+          }
+        }
+      },
+      "PlatformCaseMountLocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform_policy",
+          "resource",
+          "case_ids"
+        ],
+        "properties": {
+          "platform_policy": {
+            "$ref": "#/components/schemas/PlatformCasePolicyReference"
+          },
+          "resource": {
+            "$ref": "#/components/schemas/AgentResourceReference"
+          },
+          "case_ids": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Identifier"
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "uniqueItems": true,
+            "description": "依平台政策順序列出缺少有效通過證據的案例 ID。"
           }
         }
       },

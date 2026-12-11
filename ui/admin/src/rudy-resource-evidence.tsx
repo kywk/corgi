@@ -113,7 +113,8 @@ type PrepareEvidence = (body: EvidencePreparation, key: string) => Promise<Sandb
 export interface PlatformEvidenceFocus {
   field?: string;
   policy?: string;
-  caseId?: string;
+  policyRevision?: number;
+  caseIds?: string[];
   revision?: number;
 }
 
@@ -125,8 +126,11 @@ export function RudyPlatformComparison({ comparison, active, draftAvailable, foc
   // The evidence endpoint also shows suites that can be tried before mounting.
   const match = platformCaseAt(suites.filter(suite => suite.required), focus?.field);
   const policy = focus?.policy ?? match?.suite.platform_policy.resource_id;
-  const caseId = focus?.caseId ?? match?.item.case_id;
-  const focusFound = suites.some(suite => suite.platform_policy.resource_id === policy && suite.cases.some(item => item.case_id === caseId));
+  const policyRevision = focus?.policyRevision ?? match?.suite.platform_policy.revision;
+  const caseIds = focus?.caseIds ?? (match ? [match.item.case_id] : undefined);
+  const focusSuite = suites.find(suite => suite.platform_policy.resource_id === policy &&
+    (policyRevision === undefined || suite.platform_policy.revision === policyRevision));
+  const focusFound = focusSuite?.cases.some(item => caseIds?.includes(item.case_id));
   const heading = useRef<HTMLHeadingElement>(null);
   const focusHeading = Boolean(focus && !focusFound);
   const revisionMismatch = Boolean(focus?.revision && focus.revision !== comparison.baseline_revision);
@@ -142,23 +146,23 @@ export function RudyPlatformComparison({ comparison, active, draftAvailable, foc
       {suites.length ? <p className="ag-hint">案例定義由平台政策管理。此處可查結果，並使用 Project 試跑方案重驗。</p> :
         <p className="ag-hint">目前沒有適用於此資源的平台驗收案例。</p>}
       {focus?.revision && revisionMismatch ? <Notice message={`掛載引用 v${focus.revision}。此入口只能重驗最新的發布版，請確認掛載版本。`} /> : null}
-      {(focus?.field || focus?.caseId) && !focusFound ?
+      {(focus?.field || caseIds?.length) && !focusFound ?
         <p className="ag-hint">目前政策回應已無法定位該案例。請核對下列案例或重新預檢。</p> : null}
       {suites.length && !comparison.plan ? <p className="ag-hint">儲存 Project 試跑方案後即可選取平台驗收案例。
         {!comparison.draft_version && active ? <> <a href={releaseHref}>前往版本與管理建立草稿</a></> : null}</p> : null}
       {suites.map(suite => <PlatformEvidenceSuite
-        key={JSON.stringify([suite.platform_policy, focus?.revision, policy, caseId])}
+        key={JSON.stringify([suite.platform_policy, focus?.revision, policy, policyRevision, caseIds])}
         suite={suite} comparison={comparison} publishedOnly={Boolean(focus?.revision)}
         blocked={!active || revisionMismatch}
         draftAvailable={draftAvailable && !focus?.revision} baselineAvailable={baselineAvailable}
-        focusCase={suite.platform_policy.resource_id === policy ? caseId : undefined} prepare={prepare} href={href} />)}
+        focusCases={suite === focusSuite ? caseIds : undefined} prepare={prepare} href={href} />)}
     </div>
   </Panel>;
 }
 
-function PlatformEvidenceSuite({ suite, comparison, blocked, publishedOnly, draftAvailable, baselineAvailable, focusCase, prepare, href }: {
+function PlatformEvidenceSuite({ suite, comparison, blocked, publishedOnly, draftAvailable, baselineAvailable, focusCases, prepare, href }: {
   suite: PlatformCaseResults; comparison: ResourceComparison; blocked: boolean; publishedOnly: boolean;
-  draftAvailable: boolean; baselineAvailable: boolean; focusCase?: string; prepare: PrepareEvidence; href: (id: string) => string;
+  draftAvailable: boolean; baselineAvailable: boolean; focusCases?: string[]; prepare: PrepareEvidence; href: (id: string) => string;
 }) {
   const title = useId();
   const [side, setSide] = useState<EvidenceSide>('candidate');
@@ -170,7 +174,7 @@ function PlatformEvidenceSuite({ suite, comparison, blocked, publishedOnly, draf
   const canPrepare = !blocked && Boolean(plan && (draftAvailable || baselineAvailable));
   const pending = (item: EvidenceCase) => item[selectedSide]?.status === 'pending';
   const selected = suite.cases.filter(item => !pending(item) && (selection ? selection.includes(item.case_id) :
-    focusCase ? focusCase === item.case_id : item[selectedSide]?.status !== 'passed')).map(item => item.case_id);
+    focusCases?.length ? focusCases.includes(item.case_id) : item[selectedSide]?.status !== 'passed')).map(item => item.case_id);
 
   return <form className="ag-stack rudy-platform-suite" method="post" aria-labelledby={title} onSubmit={event => {
     event.preventDefault();
@@ -201,7 +205,7 @@ function PlatformEvidenceSuite({ suite, comparison, blocked, publishedOnly, draf
     </select>}</Field> : canPrepare ?
       <p className="ag-hint">試跑版本 · {selectedSide === 'candidate' ? `草稿 v${comparison.draft_version}` : `最新發布 v${comparison.baseline_revision}`}</p> :
       !blocked && plan ? <p className="ag-hint">目前沒有可重驗的版本。</p> : null}
-    <PlatformEvidenceTable suite={suite} focusCase={focusCase} href={href}
+    <PlatformEvidenceTable suite={suite} focusCases={focusCases} href={href}
       baseline={comparison.baseline_revision ? `發布 v${comparison.baseline_revision}` : undefined}
       candidate={!publishedOnly || !baselineAvailable ? comparison.draft_version ? `草稿 v${comparison.draft_version}` : '草稿證據' : undefined}
       select={canPrepare ? { selected, disabled: item => action.busy || pending(item), toggle: (id, checked) => {
@@ -214,20 +218,22 @@ function PlatformEvidenceSuite({ suite, comparison, blocked, publishedOnly, draf
   </form>;
 }
 
-function PlatformEvidenceTable({ suite, focusCase, candidate, baseline, select, href }: {
-  suite: PlatformCaseResults; focusCase?: string; candidate?: string; baseline?: string; href?: (id: string) => string;
+function PlatformEvidenceTable({ suite, focusCases, candidate, baseline, select, href }: {
+  suite: PlatformCaseResults; focusCases?: string[]; candidate?: string; baseline?: string; href?: (id: string) => string;
   select?: { selected: string[]; disabled: (item: EvidenceCase) => boolean; toggle: (id: string, checked: boolean) => void };
 }) {
   const focused = useRef<HTMLTableRowElement>(null);
-  useEffect(() => { focused.current?.focus(); }, [focusCase]);
+  const firstCase = suite.cases.find(item => focusCases?.includes(item.case_id))?.case_id;
+  useEffect(() => { focused.current?.focus(); }, [firstCase]);
   return <DataTable caption={`平台驗收案例 · ${suite.platform_policy.resource_id}`} className="rudy-evidence-table">
     <thead><tr><th scope="col">平台驗收案例</th>
       {baseline ? <th scope="col">{baseline}</th> : null}
       {candidate ? <th scope="col">{candidate}</th> : null}
     </tr></thead>
     <tbody>{suite.cases.map(item => {
-      const highlight = focusCase === item.case_id;
-      return <tr key={item.case_id} ref={highlight ? focused : undefined} tabIndex={highlight ? -1 : undefined}
+      const highlight = focusCases?.includes(item.case_id);
+      const takeFocus = item.case_id === firstCase;
+      return <tr key={item.case_id} ref={takeFocus ? focused : undefined} tabIndex={takeFocus ? -1 : undefined}
         className={highlight ? 'admin-row-selected' : undefined}>
         <th scope="row">
           {select ? <label className="rudy-evidence-select">
