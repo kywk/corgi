@@ -8,7 +8,8 @@ import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { rudySandboxAPI, sandboxModelValue } from './rudy-sandbox-api';
 import type { SandboxCase, SandboxPlanSettings, SandboxPreparation, SandboxRun, SandboxWorkspace } from './rudy-sandbox-api';
 import { useResourceOperationKey } from './agent-resource-editor';
-import { RudyResourceComparison } from './rudy-resource-evidence';
+import { RudyPlatformComparison, RudyResourceComparison } from './rudy-resource-evidence';
+import type { PlatformEvidenceFocus } from './rudy-resource-evidence';
 import { SandboxExternalTickets, SandboxExternalWriteConfirmation, SandboxTestSiteField, ticketCleanup } from './rudy-sandbox-tickets';
 import './rudy-sandbox.css';
 
@@ -61,22 +62,26 @@ function costCap(text: string) {
   return (BigInt(whole) * 1000000n + BigInt(fragment.padEnd(6, '0'))).toString();
 }
 
-export function RudySandbox({ request, scope, resource, draft, actorId, runId, href, releaseHref, reloadDraft }: {
+export function RudySandbox({ request, scope, resource, active, draft, actorId, runId, href, releaseHref, reloadDraft, platformFocus }: {
   request: AdminRequest;
   scope: Required<AdminScope>;
   resource: string;
+  active: boolean;
   draft?: ResourceDraft;
   actorId?: string;
   runId?: string;
   href: (run?: string) => string;
   releaseHref: string;
   reloadDraft: () => void;
+  platformFocus?: PlatformEvidenceFocus;
 }) {
   const api = useMemo(() => rudySandboxAPI(request, scope, resource), [request, scope, resource]);
   const history = useAdminRead(api.runs, 5000);
-  const compare = useAdminRead(api.evidence, 4000, Boolean(actorId && draft && !runId && !draft.settings.package));
+  const compare = useAdminRead(api.evidence, 4000, Boolean(actorId && !runId));
   const [editing, setEditing] = useState(false);
   const plan = compare.data?.plan;
+  const draftAvailable = Boolean(draft && !draft.settings.package && draft.state !== 'rejected' &&
+    compare.data?.draft_version === draft.draft_version);
   const showForm = Boolean(actorId && draft && !runId && (!plan || editing));
   const options = useAdminRead(api.options, undefined, showForm);
   const readRun = useCallback((signal: AbortSignal) => api.run(runId!, signal), [api, runId]);
@@ -127,10 +132,13 @@ export function RudySandbox({ request, scope, resource, draft, actorId, runId, h
         <div><a className="resource-action-link" href={href()}>返回試跑與歷程</a></div>
       </div>
     </Panel> : <>
-      <ReadFeedback resource={compare} label="發布必要案例" />
+      <ReadFeedback resource={compare} label="試跑證據" />
+      {compare.data && !compare.failure && !editing ? <RudyPlatformComparison comparison={compare.data}
+        active={active} draftAvailable={draftAvailable} focus={platformFocus} href={href} releaseHref={releaseHref}
+        prepare={api.prepareEvidence} /> : null}
       {compare.data && plan && !compare.failure && !editing ? <RudyResourceComparison
         key={`${plan.version}/${compare.data.draft_version}`} comparison={compare.data} workspace={scope.workspace_id} prepare={api.prepareEvidence}
-        href={href} edit={() => setEditing(true)} releaseHref={releaseHref} /> : null}
+        href={href} edit={draftAvailable ? () => setEditing(true) : undefined} releaseHref={releaseHref} /> : null}
       {showForm && draft ? <Panel heading="h3" title={editing ? '編輯發布必要案例' : `試跑草稿第 ${draft.draft_version} 版`} actions={
         <Button disabled={options.loading} onClick={options.reload}>重新整理選項</Button>
       }>
@@ -354,7 +362,8 @@ function SandboxRunDetail({ run, external, confirmation }: { run: SandboxRun; ex
     <dl className="resource-facts">
       <div><dt>Project ／ Workspace</dt><dd>{run.project_id} ／ {run.workspace_id}</dd></div>
       <div><dt>受測版本</dt><dd>{run.baseline_revision ? `發布 v${run.baseline_revision}` : `草稿第 ${run.draft.draft_version} 版`}</dd></div>
-      <div><dt>工具模式</dt><dd>{run.tool_mode === 'test_site' ? '真實測試站' : '工具替身'}</dd></div>
+      {run.platform_policy ? <div><dt>平台驗收案例</dt><dd><code>{run.platform_policy.resource_id}</code> · 政策 v{run.platform_policy.revision}</dd></div> : null}
+      <div><dt>工具模式</dt><dd>{run.platform_policy ? '停用工具' : run.tool_mode === 'test_site' ? '真實測試站' : '工具替身'}</dd></div>
       <div><dt>{run.auto_worker ? '自動選擇的 Worker' : '指定 Worker'}</dt><dd>{run.target_worker_id || '未選出 Worker'}</dd></div>
       <div><dt>實際 Worker</dt><dd>{run.actual_worker_id ?? '尚未領件'}</dd></div>
       <div><dt>{run.auto_model ? '自動選擇的模型' : '測試模型'}</dt><dd>{targetModel || '未選出模型'}</dd></div>

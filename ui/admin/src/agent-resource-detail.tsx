@@ -58,6 +58,13 @@ export function ResourceDetail({ api, request, id, scope, access, session, gover
   const { query } = useRoute();
   const sandboxView = Boolean(scope && !revision && !policyView && query.get('sandbox') === '1');
   const selectedRun = query.get('sandbox_run') ?? '';
+  const sandboxRevision = Number(query.get('sandbox_revision'));
+  const platformFocus = query.get('platform_cases') === '1' ? {
+    field: query.get('platform_case_field') ?? undefined,
+    policy: query.get('platform_policy') ?? undefined,
+    caseId: query.get('platform_case_id') ?? undefined,
+    revision: Number.isSafeInteger(sandboxRevision) && sandboxRevision > 0 ? sandboxRevision : undefined,
+  } : undefined;
   const sandboxHref = (run?: string) => `${href()}&sandbox=1${run ? `&sandbox_run=${encodeURIComponent(run)}` : ''}`;
   const resource = useAdminRead(useCallback(signal => api.get(id, signal), [api, id]));
   const versions = useAdminRead(useCallback(signal => api.versions(id, before, signal), [api, id, before]), undefined, !revision && !policyView && !sandboxView);
@@ -130,9 +137,10 @@ export function ResourceDetail({ api, request, id, scope, access, session, gover
     {item && scope && sandboxView && !resource.failure ? <>
       {namedManager ? <ResourceReadFeedback read={draft} label="資源草稿" /> : null}
       {selectedRun && !isIdentifier(selectedRun) ? <p className="ag-hint">試跑編號格式有誤。</p> : null}
-      <RudySandbox request={request} scope={scope} resource={id} actorId={namedManager ? actor?.id : undefined}
+      <RudySandbox request={request} scope={scope} resource={id} active={item.status === 'active'} actorId={namedManager ? actor?.id : undefined}
         draft={item.status === 'active' && !draft.failure ? draft.data ?? undefined : undefined}
-        runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} releaseHref={href()} reloadDraft={draft.reload} />
+        runId={isIdentifier(selectedRun) ? selectedRun : undefined} href={sandboxHref} releaseHref={href()} reloadDraft={draft.reload}
+        platformFocus={platformFocus} />
     </> : null}
     {item && !revision && !policyView && !sandboxView ? <>
       <dl className="resource-facts">
@@ -142,7 +150,7 @@ export function ResourceDetail({ api, request, id, scope, access, session, gover
       </dl>
       {item.archive ? <p className="ag-hint">封存於 <DateTime value={item.archive.at} /> · <ResourceActor actor={item.archive.actor} />
         {' · '}<code>{item.archive.change_reason_code}</code></p> : null}
-      {access === 'manage' ? <ResourceLifecycle api={api} resource={item} draftRead={draft} governance={governance} actor={actor}
+      {access === 'manage' ? <ResourceLifecycle api={api} resource={item} scope={scope} draftRead={draft} governance={governance} actor={actor}
         sandboxHref={scope ? sandboxHref : undefined}
         reviewExclusions={reviewExclusions}
         fresh={!resource.loading && !resource.failure}

@@ -11,7 +11,8 @@ import { policyNeedsReload, policyProjectLabels, readPolicyProjects, resourcePol
 import type { EmergencyDisable, PolicyDraft, PolicyRules, PublishedPolicy, ResourcePolicyAPI } from './api';
 import { PolicyFailure, PolicyReadFeedback, RuleSummary } from './presentation';
 import { PolicyDraftForm } from './rule-editor';
-import { PolicyHistory, PreflightImpact } from './reviews';
+import { PlatformCaseDiff, PolicyHistory, PreflightImpact } from './reviews';
+import { PlatformCaseDetails, platformCaseAvailability, platformCaseChanges } from './platform-cases';
 import { changedPolicyScope, ProjectPolicyScope } from './scope';
 import { EmergencyDisableAction, EmergencyProgress } from './emergency';
 import { agentResourcesHref, useRoute } from '../routes';
@@ -69,6 +70,12 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
     });
   }
 
+  function openAdvanced() {
+    action.reset();
+    setAdvanced(true);
+    requestAnimationFrame(() => advancedHeading.current?.focus());
+  }
+
   function watchEmergency(disableId: string) {
     window.location.hash = agentResourcesHref(undefined, { ...Object.fromEntries(query), resource_id: id, policy: '1', disable_id: disableId });
   }
@@ -87,15 +94,16 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
             const changes = changedPolicyScope(original, settings);
             setEdits(changes.baseline || changes.ids.length ? settings : undefined);
           },
-          onSave: reason => { if (edits) save(edits, reason); },
+          onSave: reason => {
+            if (edits) save({ ...edits, platform_cases: platformCaseAvailability(resource.kind, edits) ? undefined : edits.platform_cases }, reason);
+          },
           onCancel: () => { setEdits(undefined); if (!needsReload) action.reset(); },
           onReload: needsReload ? reload : undefined,
-          onAdvanced: () => {
-            action.reset();
-            setAdvanced(true);
-            requestAnimationFrame(() => advancedHeading.current?.focus());
-          },
+          onAdvanced: openAdvanced,
         } : undefined} />
+      {pending && edits?.platform_cases?.length && platformCaseAvailability(resource.kind, edits) ?
+        <p className="ag-hint" role="status">這次調整移除了所有強制啟用規則。儲存草稿會一併移除平台驗收案例。</p> : null}
+      <PublishedPlatformCases resource={resource} policy={policy} />
       {namedManager ? <>
         <PolicyReadFeedback read={draft} label="政策草稿" />
         <PolicyReadFeedback read={versions} label="可用資源版本" />
@@ -103,7 +111,7 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
         {!pending ? <PolicyFailure failure={action.failure} reload={needsReload ? reload : undefined} /> : null}
         {staleDraft && !action.failure ? <Notice message="草稿的基準版已更新。請重新載入目前政策與草稿。" retry={reload} /> : null}
         {advanced && canEdit && !draft.failure ? <section className="ag-panel ag-panel-body" aria-label="進階設定">
-          <PolicyDraftForm settings={original} reason={saved?.reason} headingRef={advancedHeading}
+          <PolicyDraftForm settings={original} kind={resource.kind} reason={saved?.reason} headingRef={advancedHeading}
             projects={projects.failure ? [] : projects.data ?? []} versions={versions.data!} disabled={locked || versions.loading}
             onSave={save} onCancel={() => { if (!needsReload) action.reset(); setAdvanced(false); }} />
         </section> : null}
@@ -136,6 +144,20 @@ export function PlatformResourcePolicy({ resource, request, actor, manage }: {
       </div>
     </> : null}
   </div>;
+}
+
+function PublishedPlatformCases({ resource, policy }: { resource: AgentResource; policy: PublishedPolicy }) {
+  const unavailable = platformCaseAvailability(resource.kind, policy.settings);
+  if (unavailable) return <p className="ag-hint">{unavailable}</p>;
+  const cases = policy.settings.platform_cases ?? [];
+  return <Panel title="已發布的平台驗收案例" heading="h3">
+    <div className="ag-stack">
+      <p className="ag-hint">生效政策 v{policy.revision}</p>
+      {cases.length ? <ol className="ag-stack policy-issues">{cases.map(item => <li key={item.case_id}>
+        <PlatformCaseDetails item={item} />
+      </li>)}</ol> : <p className="ag-hint">這一版尚未設定平台驗收案例。</p>}
+    </div>
+  </Panel>;
 }
 
 function DraftWorkspace({ api, draft, policy, actor, action, heading, disabled, projects, reload, onDraftUpdated, onPublished }: {
@@ -210,6 +232,7 @@ function ReviewForm({ disabled, onReview }: {
 function DraftDiff({ before, after, projects }: { before: PolicyRules; after: PolicyRules; projects: ProjectOption[] }) {
   const names = policyProjectLabels(projects);
   const { earlier, candidate, ids: changed, baseline: baseChanged } = changedPolicyScope(before, after);
+  const cases = platformCaseChanges(before, after);
   const clears = after.clear_emergency_disable_ids.filter(id => !before.clear_emergency_disable_ids.includes(id));
   return <section className="ag-stack" aria-label="草稿差異">
     <h4>草稿差異</h4>
@@ -223,8 +246,9 @@ function DraftDiff({ before, after, projects }: { before: PolicyRules; after: Po
         <PolicyDiffValue title="草稿" rule={candidate.get(id)?.rule ?? after.baseline} />
       </div>)}
     </div>
+    {cases.length ? <PlatformCaseDiff changes={cases} /> : null}
     {clears.length ? <p>將解除 {clears.length} 筆緊急封鎖。</p> : null}
-    {!baseChanged && !changed.length && !clears.length ? <p className="ag-hint">規則與目前生效版相同。</p> : null}
+    {!baseChanged && !changed.length && !clears.length && !cases.length ? <p className="ag-hint">設定與目前生效版相同。</p> : null}
   </section>;
 }
 

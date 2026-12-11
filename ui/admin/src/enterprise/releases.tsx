@@ -7,11 +7,13 @@ import { configValueJSON, delegationKeys, delegationLabels, emptyAssignmentResou
 import type { AgentResourceRef, ManualAgentSkill } from '../agent-resource-config';
 import { ManualSkillValues, ReferenceValues } from '../agent-resource-controls';
 import { WorkspaceResourcePreview } from '../agent-resource-preview';
+import { resourceProblemText } from '../agent-resources-api';
 import { AdminError, describeAdminError } from '../api';
 import type { AdminSession } from '../api';
 import { WorkspaceAssignmentForm } from '../assignment-form';
 import { CompanyAgentForm, modelRoutes } from '../company-agents';
 import { AdminForm, DateTime, field, idHint, identifier, IdentifierList, Panel, ReadFeedback, TextField, useAdminRead } from '../components';
+import { assignmentPlatformCaseRefs, PlatformCaseMountLinks, platformCaseProblem } from '../platform-case-links';
 import { adminHref, agentSelectionHref, agentTaskHistoryHref, projectHref, scopeQuery, useRoute } from '../routes';
 import type { AdminRoute } from '../routes';
 import { hasScopedAction } from '../workbench-access';
@@ -81,7 +83,7 @@ export function AuditRevision({ governance, target, revision, linked, session, o
   </>;
 }
 
-type Issue = { message: string; recovery?: 'conflict' | 'unknown' | 'forbidden' };
+type Issue = { message: string; recovery?: 'conflict' | 'unknown' | 'forbidden'; platformCase?: ReturnType<typeof platformCaseProblem> };
 
 const releaseAccessMessage = '目前無法存取這個頁面。請從已授權的 Project 或 Workspace 重新選擇。';
 
@@ -114,7 +116,10 @@ function useReleaseAction(onAccessLost?: () => void) {
       setIssue(undefined);
     } catch (error) {
       if (active.current !== controller) return;
-      if (error instanceof AdminError && [401, 404].includes(error.status)) {
+      const platformCase = platformCaseProblem(error);
+      if (platformCase) {
+        setIssue({ message: resourceProblemText(platformCase), platformCase });
+      } else if (error instanceof AdminError && [401, 404].includes(error.status)) {
         setIssue({ message: releaseAccessMessage, recovery: 'forbidden' });
         if (onAccessLost) onAccessLost();
         else window.location.replace(adminHref('scope'));
@@ -641,6 +646,7 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
   const focused = useRef(false);
   const comparisonId = useId();
   const draft = resource.data;
+  const platformCase = operation.issue?.platformCase ?? creation.action.issue?.platformCase;
   const base = current?.revision ?? 0;
   const proof = draft?.preflight?.draft_id === draft?.draft_id && draft?.preflight?.draft_version === draft?.draft_version &&
     draft?.preflight?.base_revision === draft?.base_revision ? draft?.preflight : undefined;
@@ -843,6 +849,9 @@ function DraftFlow({ lifecycle, id, target, governance, session, edit, preview, 
     <ReadFeedback resource={resource} label="草稿" />
     <ReleaseIssue action={operation} onRecover={reconcile} />
     <CreationFeedback creation={creation} onRecover={() => creation.recover((_, result, draftPage) => onReadVersions(result, draftPage))} />
+    {platformCase && workspace && project ?
+      <PlatformCaseMountLinks scope={{ workspace_id: workspace, project_id: project }} field={platformCase.field}
+        refs={assignmentPlatformCaseRefs(assignmentReleaseSettings(draft?.settings)?.customization.agent_resources)} /> : null}
     {notice && !operation.issue ? <p role="status" className={shownProof?.blocked ? 'release-warning' : 'admin-success'}>{notice}</p> : null}
     {draft?.restored_from_revision != null ? <p>回復自版本 {draft.restored_from_revision}{released ? '。' : '，發布後會取得新的版本。'}</p> : null}
     {removal ? <p>此草稿會移除目前的生效設定。</p> : null}

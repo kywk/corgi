@@ -219,4 +219,4 @@ CA-6 與 CA-3 設定基準已完成（2026-12-11）；其餘待平台評估。�
 | CA-2 內容防護掛點 | CA-0 | Project 層輸入前／輸出後掛點，保存與計費只用處理後內容，預設 fail-closed。 | CA-2 | 未開始 |
 | CA-3 智能客服設定基準 | 無 | 交付建議設定與範例；評估 Worker 端 schema 驗證是否需獨立任務。 | CA-3 | 設定基準完成（`examples/customer-assistant/`）；Worker 端 schema 驗證待部署環境驗證 |
 | CA-4／CA-5 契約確認 | 無 | 鎖定工具授權 metadata 欄位與可驗證性；以合成 Project 驗客服產品隔離。 | CA-4、CA-5 | 未開始 |
-| CA-6 平台護欄與強制驗收案例 | CA-3 | 客服平台護欄（required）、只開 `use_project_skills`、`write_domain_instructions` 預設關閉、平台驗收案例納入專案資源預檢與發布重驗（Flyway V3、V4）。 | CA-6 | 完成；管理台平台案例畫面列後續 |
+| CA-6 平台護欄與強制驗收案例 | CA-3 | 客服平台護欄（required）、只開 `use_project_skills`、`write_domain_instructions` 預設關閉、平台驗收案例納入專案資源預檢與發布重驗（Flyway V3、V4）。管理台支援平台案例草稿、覆核與 Project 隔離試跑。 | CA-6 | 完成 |

@@ -5,6 +5,19 @@ import type { ProjectOption } from '../enterprise/model';
 import { policyProjectKey, policyProjectLabels } from './api';
 import type { PolicyImpact, PolicyPreflight, ResourcePolicyAPI } from './api';
 import { PolicyProblems, PolicyReadFeedback, RuleSummary, policyReason } from './presentation';
+import { PlatformCaseDetails } from './platform-cases';
+import type { platformCaseChanges } from './platform-cases';
+
+export function PlatformCaseDiff({ changes }: { changes: ReturnType<typeof platformCaseChanges> }) {
+  return <section className="ag-stack" aria-label="平台驗收案例差異">
+    <h4>平台驗收案例差異</h4>
+    {changes.map(({ id, earlier, next }) => <div className="policy-diff-row" key={id}>
+      <strong>{!earlier ? '新增案例' : !next ? '移除案例' : '調整案例'} <code>{id}</code></strong>
+      <div><span className="ag-hint">目前</span>{earlier ? <PlatformCaseDetails item={earlier} /> : <p>尚無此案例</p>}</div>
+      <div><span className="ag-hint">草稿</span>{next ? <PlatformCaseDetails item={next} /> : <p>已移除此案例</p>}</div>
+    </div>)}
+  </section>;
+}
 
 const impactLabels: Record<keyof PolicyImpact, string> = {
   added: '新增', removed: '移除', required: '強制', conflicts: '衝突', stale_configurations: '待更新設定',

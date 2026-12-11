@@ -2,12 +2,15 @@ import { useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Field } from '@agent-gateway/ui';
 import { delegatedResources, delegationKeys, delegationLabels, emptyAssignmentResources, noResourceDelegation } from './agent-resource-config';
+import type { AgentResourceRef } from './agent-resource-config';
 import { ResourceDisclosure } from './agent-resource-controls';
 import { WorkspaceResourceFields } from './agent-resource-fields';
 import { WorkspaceResourcePreview } from './agent-resource-preview';
 import type { ResourcePreviewTarget } from './agent-resource-reads';
 import type { AdminRequest, AgentCustomization, CompanyAgent, WorkspaceAssignmentSettings } from './api';
 import { AdminForm, field, identifier, IdentifierList, TextAreaField, TextField } from './components';
+import { assignmentPlatformCaseRefs, PlatformCaseMountLinks, platformCaseProblem } from './platform-case-links';
+import { platformCaseLocation } from './platform-case-problems';
 
 const inheritedCustomization: AgentCustomization = { domain_instructions: '', skills: null };
 const noSkills: string[] = [];
@@ -28,6 +31,7 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
   const [selected, setSelected] = useState(customization.skills ?? noSkills);
   const [domain, setDomain] = useState(customization.domain_instructions);
   const [resources, setResources] = useState(customization.agent_resources);
+  const [submittedRefs, setSubmittedRefs] = useState<AgentResourceRef[]>([]);
   const hintId = useId();
 
   const effective = allowed ? delegation : noResourceDelegation;
@@ -51,7 +55,18 @@ export function WorkspaceAssignmentForm({ title, submit, mode, target, request, 
   const apply = release ? '發布草稿' : '儲存設定';
 
   return <AdminForm title={title} submit={submit} focusOnMount onCancel={onCancel}
-    onSave={data => onSave(candidate, field(data, 'change_reason_code'))}>
+    onSave={data => {
+      setSubmittedRefs(assignmentPlatformCaseRefs(candidate.customization.agent_resources));
+      return onSave(candidate, field(data, 'change_reason_code'));
+    }} failureDetails={failure => {
+      const problem = platformCaseProblem(failure);
+      if (!problem) return null;
+      const location = platformCaseLocation(problem.field);
+      return <>
+        {location ? <p>{location}</p> : null}
+        <PlatformCaseMountLinks scope={{ workspace_id: target.workspace, project_id: target.project }} refs={submittedRefs} field={problem.field} />
+      </>;
+    }}>
     {children}
     {release ? <TextField label="變更原因代碼" name="change_reason_code" required defaultValue={release.reason} {...identifier} /> : null}
     {mode !== 'customization' ? <div className="ag-stack">
