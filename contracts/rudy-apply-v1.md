@@ -45,3 +45,13 @@ Gateway 依案例 ID、輸入、替身、斷言、模型請求上限、資源執
 草稿讀取以 `rudy_evidence_required:true` 標示門檻。缺少方案時，原 `/draft/preflight` 列出 `rudy_plan_required`。有方案時回傳 `rudy_evidence`，必要候選案例缺少目前的通過證據則列出 `rudy_evidence_required`。使用 `/publish` 時一併傳 `preflight_id` 與 `expected_draft_version`。Gateway 重新核對方案、版本與每筆證據，預檢後依賴變更回 `409 version_conflict`，缺少預檢、必要證據或核准回 `409 invalid_state`。
 
 啟用原發布治理或草稿增加必要工具時，另一位具名管理者須在同一預檢上核准。草稿作者、草稿編輯者及該草稿的案例方案編輯者均無法自批。更新案例方案會重置預檢及覆核，未受影響的案例證據可沿用。發布版本保留 `rudy_evidence` 快照、確認者、覆核與原試跑編號，並以稽核事件關聯預檢。 [整合驗收](../integration/README.md#rudy-04-依證據套用草稿)
+
+## 平台驗收案例
+
+專案管理者從 `GET /sandbox/evidence` 的 `platform_cases` 取得可用案例集。每組含 `platform_policy:{resource_id,revision}`、`harness_revision`、`required` 與逐案結果。`required:true` 表示當前有分配或已發布路由同時使用該平台 Harness 與此 Project 資源。未掛載的資源也可對 Project 內適用的案例集先行試跑。跨 Project 嘗試讀取原資源的證據或試跑回 `404 not_found`。
+
+在 `POST /sandbox/evidence/runs` 加上取得的 `platform_policy` 並傳入該組 `case_ids`。Gateway 使用該政策的案例輸入與斷言，從原 Rudy 方案取得 Worker、Provider／模型、費用上限與每案請求上限。固定的 Harness 放入 `platform_required` 層，候選資源放入 `standard` 層。平台案例不開放工具，仍須由 Project 確認試跑費用。若政策或固定的 Harness 在啟動前已變更，該次預檢失效。專案案例和平台案例的證據各自核對，即使案例 ID 相同也是獨立結果。
+
+Project 資源發布預檢與交易內重驗所有必要平台案例。若有案例失敗，`blockers` 或 `409` 錯誤回 `platform_cases_failed`。缺少通過結果或結果已過期時回 `platform_cases_required`。兩者的 `field` 可指向 `/platform_cases/{案例集索引}/cases/{案例索引}`。適用平台案例的草稿需要 Rudy 方案。既有試跑可驗證純文字，必須載入套件或使用工具才能通過的資源無法取得平台通過證據。
+
+新增掛載或切換固定資源版號時，分配與工作台發布會檢查該版對目前政策的通過證據。可使用該版發布時保存的證據，或對最新發布版試跑。後者在試跑請求傳 `baseline_revision` 及 `expected_draft_version:0`，使用同一 Rudy 方案。資源若尚未儲存方案，先開啟草稿以建立方案。政策更新後既有掛載持續生效，發布下一個資源版本或新加掛載時以當時政策重驗。

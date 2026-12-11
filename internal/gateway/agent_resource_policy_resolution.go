@@ -79,7 +79,7 @@ func (op *operation) loadResourcePolicyResolution(scope Scope, agent CompanyAgen
 
 func (op *operation) loadApplicableResourcePolicy(scope Scope, agent CompanyAgent, item *resolutionPolicyRule) (bool, error) {
 	if item.revision != 0 {
-		published, err := op.loadAgentResourcePolicyRevision(item.id, item.revision)
+		published, err := op.loadAgentResourcePolicyRevision(item.id, item.revision, false)
 		if err != nil {
 			return false, err
 		}
@@ -103,7 +103,7 @@ func (op *operation) loadApplicableResourcePolicy(scope Scope, agent CompanyAgen
 		if revision == 0 || revision == item.revision {
 			continue
 		}
-		frozen, err := op.loadAgentResourcePolicyRevision(item.id, revision)
+		frozen, err := op.loadAgentResourcePolicyRevision(item.id, revision, false)
 		if err != nil {
 			return false, err
 		}

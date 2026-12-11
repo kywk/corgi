@@ -54,7 +54,7 @@ func agentResourcePolicyTestResource(f fixture, collection, kind, key, text stri
 }
 
 func agentResourcePolicyTestDraft(base, expected int64, overrides ...agentresources.PlatformPolicyProjectOverride) map[string]any {
-	rules := implicitAgentResourcePolicy("").Settings
+	rules := implicitAgentResourcePolicy("").Settings.PlatformPolicyRules
 	rules.ProjectOverrides = append(rules.ProjectOverrides, overrides...)
 	return map[string]any{"base_revision": base, "expected_draft_version": expected, "reason": "scope-change", "settings": rules}
 }

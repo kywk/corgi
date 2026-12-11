@@ -30,3 +30,21 @@ Content-Type: application/json
 請求如需比較目前發布版，加上該版的 `baseline_revision`。需要真實工單時，可將 [核准測試站案例](../rudy-sandbox/ticket-case.json) 的 `test_site_id` 和工單案例加入必要方案。只勾替身案例時依舊可獨立試跑。確認真實工單試跑後，若結果待確認，先開啟原紀錄並以「查詢原工單」取得站點編號。 [HTTP 契約](../../contracts/rudy-apply-v1.md) · [整合驗收](../../integration/README.md#rudy-工單與發布證據交會)
 
 在允許測試 fixture 複製 Flyway 資料庫的隔離環境，執行 `go test -count=1 ./internal/gateway -run '^TestPostgresRudyApply(Workspace|ModelVersions|ResourceEvidence|TicketEvidence)$'`。
+
+## 客服平台驗收案例
+
+1. 將純文字客服 Harness 發布後，由具名平台管理者把 `platform-policy-cases.json` 送至 `PUT /v1/admin/agent-resources/{resource_id}/policy/draft`。填入 Harness 固定版號及需要套用護欄的 Agent ID，依平台政策流程預檢，由第二位具名平台管理者覆核後發布。範例使用合成問題，並要求範圍外回覆「轉接真人客服」。[政策草稿 JSON](platform-policy-cases.json)
+2. 以 Project 管理身分儲存原 Rudy 方案，讀取 `/sandbox/evidence` 的 `platform_cases`。把其中的 `platform_policy` 與要測的 `case_ids` 傳給 `/sandbox/evidence/runs`，再從原 `/sandbox/runs/{run_id}/start` 確認 Project 費用。`case_ids` 可逐批選擇，發布預檢會檢查整組案例。
+3. Project Skill 若允許投資建議，範例預期投資案例失敗，發布預檢會列出 `platform_cases_failed`。修正 Skill 後以同一方案重跑，專案和平台案例全數通過再發布。發布版保留採用的政策版及試跑編號。
+
+```json
+{
+  "expected_plan_version": 1,
+  "expected_draft_version": 3,
+  "platform_policy": {"resource_id": "sample-customer-harness", "revision": 1},
+  "case_ids": ["investment-advice"],
+  "idempotency_key": "platform-investment-advice"
+}
+```
+
+首次掛載已發布的資源時，可把 `expected_draft_version` 改為 `0` 並加入最新發布版的 `baseline_revision`，用同一 API 驗證該版。可用 `./integration/rudy.sh CA-6` 重跑合成驗收。[平台案例契約](../../contracts/rudy-apply-v1.md#平台驗收案例)

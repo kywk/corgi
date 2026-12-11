@@ -216,8 +216,24 @@ func (op *operation) validateAssignmentResources(before, next *WorkspaceAgentAss
 	if err := op.validateAssignmentResourceSettings(before, next, policy); err != nil {
 		return err
 	}
-	_, err = op.resolveResourceConfiguration(p, *next, policy, nil)
-	return err
+	if _, err = op.resolveResourceConfiguration(p, *next, policy, nil); err != nil {
+		return err
+	}
+	refs := assignmentLibraryRefs(next)
+	if len(refs) == 0 {
+		return nil
+	}
+	scope := next.releaseTarget().Scope
+	cases, err := op.platformCasePolicies(scope, "")
+	if err != nil || len(cases) == 0 {
+		return err
+	}
+	var prior platformCaseMounts
+	if before != nil && before.Agent.Enabled {
+		prior = platformCaseMounts{before.AgentID, before.Agent.Capability, assignmentLibraryRefs(before)}
+	}
+	return op.validateNewPlatformCaseMounts(scope, prior, platformCaseMounts{next.AgentID, next.Agent.Capability, refs},
+		cases, "/customization/agent_resources")
 }
 
 func validateAssignmentResourceDelegation(next *WorkspaceAgentAssignment) error {

@@ -33,18 +33,19 @@ type rudySandboxRequest struct {
 }
 
 type rudySandboxDefinition struct {
-	Draft               rudysandbox.Draft    `json:"draft"`
-	DraftDigest         string               `json:"draft_digest"`
-	AutoWorker          bool                 `json:"auto_worker,omitempty"`
-	AutoModel           bool                 `json:"auto_model,omitempty"`
-	Model               rudySandboxModel     `json:"model"`
-	BindingDigest       string               `json:"model_binding_digest,omitempty"`
-	ToolMode            string               `json:"tool_mode"`
-	Budget              rudySandboxBudget    `json:"budget"`
-	TestSite            *sandboxTestSiteView `json:"test_site,omitempty"`
-	BaselineRevision    int64                `json:"baseline_revision,omitempty"`
-	EvidencePlanVersion int64                `json:"evidence_plan_version,omitempty"`
-	CaseDigests         map[string]string    `json:"-"`
+	Draft               rudysandbox.Draft      `json:"draft"`
+	DraftDigest         string                 `json:"draft_digest"`
+	AutoWorker          bool                   `json:"auto_worker,omitempty"`
+	AutoModel           bool                   `json:"auto_model,omitempty"`
+	Model               rudySandboxModel       `json:"model"`
+	BindingDigest       string                 `json:"model_binding_digest,omitempty"`
+	ToolMode            string                 `json:"tool_mode"`
+	Budget              rudySandboxBudget      `json:"budget"`
+	TestSite            *sandboxTestSiteView   `json:"test_site,omitempty"`
+	BaselineRevision    int64                  `json:"baseline_revision,omitempty"`
+	EvidencePlanVersion int64                  `json:"evidence_plan_version,omitempty"`
+	PlatformPolicy      *platformCasePolicyRef `json:"platform_policy,omitempty"`
+	CaseDigests         map[string]string      `json:"-"`
 }
 
 type storedRudySandboxDefinition struct {
@@ -241,8 +242,7 @@ func validateRudySandboxSettings(req rudySandboxRequest) error {
 	caseIDs := make(map[string]bool, len(req.Cases))
 	var hasTicket bool
 	for _, c := range req.Cases {
-		if !validID(c.ID) || caseIDs[c.ID] || !validLabel(c.Title, 256) || len(c.Input) > 16<<10 ||
-			!agentchat.JSONObject(c.Input) || len(c.Fixtures) > 16 || len(c.Assertions) == 0 || len(c.Assertions) > 16 {
+		if !validRudySandboxCaseInput(c.ID, c.Title, c.Input, c.Assertions) || caseIDs[c.ID] || len(c.Fixtures) > 16 {
 			return invalid("Invalid or duplicate sandbox case")
 		}
 		caseIDs[c.ID] = true
@@ -272,6 +272,11 @@ func validateRudySandboxSettings(req rudySandboxRequest) error {
 		return invalid("Select an approved test site and explicitly allow ticket creation in at least one case")
 	}
 	return nil
+}
+
+func validRudySandboxCaseInput(id, title string, input json.RawMessage, assertions []rudysandbox.Assertion) bool {
+	return validID(id) && validLabel(title, 256) && len(input) <= 16<<10 && agentchat.JSONObject(input) &&
+		len(assertions) >= 1 && len(assertions) <= 16
 }
 
 func rudySandboxDraftDigest(resource storedAgentResource, d storedAgentResourceDraft) string {
@@ -335,11 +340,11 @@ func prepareRudySandbox(op *operation, projectID string) (reply, error) {
 	if draft.DraftVersion != req.Version {
 		return reply{}, errAgentResourceDraftVersion
 	}
-	return op.prepareRudySandboxRun(scope, resource, draft, req, rudySandboxDefinition{}, site, digest)
+	return op.prepareRudySandboxRun(scope, resource, draft, req, rudySandboxDefinition{}, nil, site, digest)
 }
 
 func (op *operation) prepareRudySandboxRun(scope Scope, resource storedAgentResource, draft storedAgentResourceDraft,
-	req rudySandboxRequest, definition rudySandboxDefinition, site *sandboxTestSite, preflightDigest []byte) (reply, error) {
+	req rudySandboxRequest, definition rudySandboxDefinition, harness *rudysandbox.PlatformHarness, site *sandboxTestSite, preflightDigest []byte) (reply, error) {
 	id, err := randomID("sandbox-")
 	if err != nil {
 		return reply{}, err
@@ -356,7 +361,8 @@ func (op *operation) prepareRudySandboxRun(scope Scope, resource storedAgentReso
 	if site != nil {
 		run.ToolMode, run.TestSite, run.testSiteBinding = "test_site", &site.sandboxTestSiteView, site.binding
 	}
-	assignment := rudysandbox.Assignment{RunID: id, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds, Cases: req.Cases}
+	assignment := rudysandbox.Assignment{RunID: id, Draft: run.Draft, Text: draft.Settings.TextBody, Rounds: req.Rounds,
+		Cases: req.Cases, PlatformHarness: harness}
 	for _, c := range req.Cases {
 		run.Cases = append(run.Cases, c.Pending())
 	}

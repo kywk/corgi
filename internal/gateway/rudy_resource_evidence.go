@@ -40,23 +40,25 @@ type rudyRequiredCase struct {
 }
 
 type rudyResourceComparison struct {
-	Plan             *rudyResourcePlan  `json:"plan"`
-	DraftVersion     int64              `json:"draft_version"`
-	BaselineRevision int64              `json:"baseline_revision"`
-	DraftSHA256      string             `json:"draft_sha256,omitempty"`
-	BaselineSHA256   string             `json:"baseline_sha256,omitempty"`
-	Cases            []rudyRequiredCase `json:"cases"`
+	Plan             *rudyResourcePlan         `json:"plan"`
+	DraftVersion     int64                     `json:"draft_version"`
+	BaselineRevision int64                     `json:"baseline_revision"`
+	DraftSHA256      string                    `json:"draft_sha256,omitempty"`
+	BaselineSHA256   string                    `json:"baseline_sha256,omitempty"`
+	Cases            []rudyRequiredCase        `json:"cases"`
+	PlatformCases    []rudyPlatformCaseResults `json:"platform_cases,omitempty"`
 }
 
 // The release retains this summary even after the draft or test plan changes.
 type rudyResourceReleaseEvidence struct {
 	Scope
 	ProviderModelRef
-	PlanVersion int64              `json:"plan_version"`
-	WorkerID    string             `json:"worker_id"`
-	TestSiteID  string             `json:"test_site_id,omitempty"`
-	PreflightID string             `json:"preflight_id,omitempty"`
-	Cases       []rudyRequiredCase `json:"cases"`
+	PlanVersion   int64                     `json:"plan_version"`
+	WorkerID      string                    `json:"worker_id"`
+	TestSiteID    string                    `json:"test_site_id,omitempty"`
+	PreflightID   string                    `json:"preflight_id,omitempty"`
+	Cases         []rudyRequiredCase        `json:"cases"`
+	PlatformCases []rudyPlatformCaseResults `json:"platform_cases,omitempty"`
 }
 
 func (g *Gateway) rudyResourceEvidenceRoutes() {
@@ -195,19 +197,24 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		return reply{}, errForbidden
 	}
 	var body struct {
-		PlanVersion      int64    `json:"expected_plan_version"`
-		DraftVersion     int64    `json:"expected_draft_version"`
-		BaselineRevision int64    `json:"baseline_revision,omitempty"`
-		CaseIDs          []string `json:"case_ids"`
-		Key              string   `json:"idempotency_key"`
+		PlanVersion      int64                  `json:"expected_plan_version"`
+		DraftVersion     int64                  `json:"expected_draft_version"`
+		BaselineRevision int64                  `json:"baseline_revision,omitempty"`
+		CaseIDs          []string               `json:"case_ids"`
+		Key              string                 `json:"idempotency_key"`
+		PlatformPolicy   *platformCasePolicyRef `json:"platform_policy,omitempty"`
 	}
 	if err := decode(op.request, &body, false); err != nil {
 		return reply{}, err
 	}
 	selected, err := ids(body.CaseIDs)
 	if err != nil || len(selected) != len(body.CaseIDs) || len(selected) < 1 || len(selected) > rudysandbox.MaxCases ||
-		body.DraftVersion < 1 || body.PlanVersion < 1 || body.BaselineRevision < 0 {
+		body.DraftVersion < 0 || body.DraftVersion == 0 && (body.PlatformPolicy == nil || body.BaselineRevision == 0) ||
+		body.PlanVersion < 1 || body.BaselineRevision < 0 {
 		return reply{}, invalid("Expected the plan, draft and selected cases")
+	}
+	if p := body.PlatformPolicy; p != nil && (!validID(p.ResourceID) || p.Revision < 1) {
+		return reply{}, invalidAgentResourceField("/platform_policy", "Expected a platform resource ID and positive policy revision")
 	}
 	scope := Scope{WorkspaceID: op.request.PathValue("workspace_id"), ProjectID: projectID}
 	r, err := op.requestedRudyResource(scope, false)
@@ -225,34 +232,59 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 		if r.Archive != nil {
 			return reply{}, errAgentResourceArchived
 		}
-		draft, err := op.openAgentResourceDraft(r, false)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && draft.DraftVersion != body.DraftVersion {
-			return reply{}, errAgentResourceDraftVersion
-		}
-		if err != nil {
-			return reply{}, err
-		}
-		if body.BaselineRevision > 0 {
-			draft, err = op.rudySandboxVersion(r, body.BaselineRevision)
-			if errors.Is(err, sql.ErrNoRows) {
-				return reply{}, errVersion
+		if body.DraftVersion > 0 {
+			open, err := op.openAgentResourceDraft(r, false)
+			if errors.Is(err, sql.ErrNoRows) || err == nil && open.DraftVersion != body.DraftVersion {
+				return reply{}, errAgentResourceDraftVersion
 			}
 			if err != nil {
 				return reply{}, err
 			}
 		}
+		draft, err := op.rudySandboxVersion(r, body.BaselineRevision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return reply{}, errVersion
+		}
+		if err != nil {
+			return reply{}, err
+		}
 		req := plan.Request
+		available := req.Cases
+		var harness *rudysandbox.PlatformHarness
+		if body.PlatformPolicy != nil {
+			policies, err := op.resourcePlatformCasePolicies(r, false)
+			if err != nil {
+				return reply{}, err
+			}
+			i := slices.IndexFunc(policies, func(p platformCasePolicy) bool { return p.Ref.ResourceID == body.PlatformPolicy.ResourceID })
+			if i < 0 {
+				return reply{}, errNotFound
+			}
+			policy := policies[i]
+			if policy.Ref != *body.PlatformPolicy {
+				return reply{}, errVersion
+			}
+			harness, err = op.platformCaseHarness(policy)
+			if err != nil {
+				return reply{}, err
+			}
+			if harness == nil {
+				return reply{}, errReleaseDependencies
+			}
+			available = policy.Cases
+			req.TestSiteID = ""
+		}
 		req.Version = draft.DraftVersion
 		req.Cases = make([]rudysandbox.Case, 0, len(selected))
 		digests := make(map[string]string, len(selected))
-		for _, c := range plan.Request.Cases {
+		for _, c := range available {
 			if slices.Contains(selected, c.ID) {
 				req.Cases = append(req.Cases, c)
 				digests[c.ID] = rudyCaseDigest(c, req.Rounds)
 			}
 		}
 		if len(req.Cases) != len(selected) {
-			return reply{}, invalid("Selected cases must belong to this plan")
+			return reply{}, invalid("Selected cases must belong to the selected suite")
 		}
 		var site *sandboxTestSite
 		if slices.ContainsFunc(req.Cases, func(c rudysandbox.Case) bool { return c.CreateTicket }) {
@@ -262,8 +294,8 @@ func prepareRudyResourceEvidence(op *operation, projectID string) (reply, error)
 			}
 		}
 		return op.prepareRudySandboxRun(scope, r, draft, req, rudySandboxDefinition{
-			BaselineRevision: body.BaselineRevision, EvidencePlanVersion: plan.Version, CaseDigests: digests,
-		}, site, nil)
+			BaselineRevision: body.BaselineRevision, EvidencePlanVersion: plan.Version, CaseDigests: digests, PlatformPolicy: body.PlatformPolicy,
+		}, harness, site, nil)
 	})
 }
 
@@ -300,7 +332,7 @@ func (op *operation) rudySandboxVersion(r storedAgentResource, baseline int64) (
 func (op *operation) rudyResourceComparison(r storedAgentResource) (rudyResourceComparison, error) {
 	result := rudyResourceComparison{BaselineRevision: r.LatestRevision, Cases: []rudyRequiredCase{}}
 	plan, err := op.rudyResourcePlan(r)
-	if err != nil || plan == nil {
+	if err != nil {
 		return result, err
 	}
 	result.Plan = plan
@@ -319,7 +351,13 @@ func (op *operation) rudyResourceComparison(r storedAgentResource) (rudyResource
 		}
 		result.BaselineSHA256 = baseline.TextSHA256
 	}
-	result.Cases, err = op.rudyRequiredCases(r, d, baseline, *plan, true)
+	if plan != nil {
+		result.Cases, err = op.rudyRequiredCases(r, d, baseline, *plan, true, nil)
+		if err != nil {
+			return result, err
+		}
+	}
+	result.PlatformCases, err = op.rudyPlatformCases(r, d, baseline, plan, true)
 	return result, err
 }
 
@@ -334,7 +372,7 @@ type rudyCaseReceipt struct {
 }
 
 func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline storedAgentResourceDraft, plan rudyResourcePlan,
-	compare bool) ([]rudyRequiredCase, error) {
+	compare bool, platformPolicy *platformCasePolicyRef) ([]rudyRequiredCase, error) {
 	req := plan.Request
 	target := rudySandboxRun{Scope: plan.Scope, WorkerID: req.WorkerID, ProviderID: req.ProviderID, ModelID: req.ModelID}
 	binding, reason, err := op.rudySandboxBinding(target.Scope, req.ProviderModelRef)
@@ -361,6 +399,13 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 	if compare {
 		revision = r.LatestRevision
 	}
+	var policyJSON []byte
+	if platformPolicy != nil {
+		policyJSON, err = json.Marshal(platformPolicy)
+		if err != nil {
+			return nil, err
+		}
+	}
 	rows, err := op.rows(`SELECT DISTINCT ON (c->>'case_id', side.revision)
 		c->>'case_id',side.revision,r.id,r.worker_id,r.provider_id,r.model_id,r.status,r.reason_code,
 		c,r.definition->'case_digests'->>(c->>'case_id'),
@@ -373,8 +418,9 @@ func (op *operation) rudyRequiredCases(r storedAgentResource, d, baseline stored
 		LEFT JOIN gateway_rudy_sandbox_tickets t ON t.run_id=r.id AND t.case_id=c->>'case_id'
 		WHERE r.project_id=$1 AND r.resource_id=$2 AND r.workspace_id=$3 AND r.definition ? 'case_digests'
 		AND c->>'case_id'=ANY($4::text[]) AND side.revision IN (0,$5)
+		AND r.definition->'platform_policy' IS NOT DISTINCT FROM $6::jsonb
 		ORDER BY c->>'case_id',side.revision,r.reserved_at DESC NULLS LAST,r.created_at DESC,r.id DESC`,
-		plan.ProjectID, r.ResourceID, plan.WorkspaceID, pq.Array(caseIDs), revision)
+		plan.ProjectID, r.ResourceID, plan.WorkspaceID, pq.Array(caseIDs), revision, nullableReleaseJSON(policyJSON))
 	if err != nil {
 		return nil, err
 	}
@@ -464,18 +510,14 @@ func (e rudyCaseReceipt) check(r storedAgentResource, d storedAgentResourceDraft
 	return out
 }
 
-func (op *operation) rudyReleaseEvidence(r storedAgentResource, d storedAgentResourceDraft) (*rudyResourceReleaseEvidence, []AgentResourceProblem, error) {
-	plan, err := op.rudyResourcePlan(r)
-	if err != nil {
-		return nil, nil, err
-	}
+func (op *operation) rudyReleaseEvidence(r storedAgentResource, d storedAgentResourceDraft, plan *rudyResourcePlan) (*rudyResourceReleaseEvidence, []AgentResourceProblem, error) {
 	if plan == nil {
 		if r.rudyEvidence {
 			return nil, []AgentResourceProblem{{Code: "rudy_plan_required"}}, nil
 		}
 		return nil, nil, nil
 	}
-	cases, err := op.rudyRequiredCases(r, d, storedAgentResourceDraft{}, *plan, false)
+	cases, err := op.rudyRequiredCases(r, d, storedAgentResourceDraft{}, *plan, false, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -502,6 +544,13 @@ func (op *operation) rudySandboxCasesCurrent(run rudySandboxRun) (bool, error) {
 	req := plan.Request
 	if plan.Scope != run.Scope || req.WorkerID != run.WorkerID || req.ProviderModelRef != run.targetModel() {
 		return false, nil
+	}
+	if run.PlatformPolicy != nil {
+		policy, err := op.rudySandboxPlatformPolicy(run)
+		if err != nil || policy == nil {
+			return false, err
+		}
+		req.Cases = policy.Cases
 	}
 	matched := 0
 	for _, c := range req.Cases {

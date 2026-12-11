@@ -4,7 +4,7 @@
 
 - 單軌重建已完成並合併回 `develop`，整合分支與 ticket 分支都已刪除，沒有 push。
 - 平台只剩 Workspace ⊃ Project 一種範圍模型。legacy 模式、舊版基線、升級重播、退回演練與轉移工具都已刪除。
-- Schema 由 Flyway 管理，目前為 `V1__baseline.sql` 與 `V2__worker_pool_provider.sql`。已合併的版本檔凍結，新的 schema 變更從 `V3__…` 起新增（見 `AGENTS.md`）。
+- Schema 由 Flyway 管理，目前為 `V1__baseline.sql`、`V2__worker_pool_provider.sql` 與 `V3__platform_acceptance_cases.sql`。已合併的版本檔凍結，新的 schema 變更使用下一號版本檔（見 `AGENTS.md`）。
 - 已完成的 ticket：單軌 01–18、03b、06b、10b、10c；對外常駐連線 01–03。狀態以各 ticket 檔案為準。
 - 測試環境已依 `develop` 重建並常駐試行一個外部 Manager：Provider 在線、四個 Agent 發布、OIDC 具名覆核、消費端送件到回寫皆通過。上線時踩到的設定缺漏整理在[部署指南的外部 Manager 上線檢查](../guides/outbound-sessions-deploy.md#外部-manager-上線檢查)；環境實際資料只存於 Git 忽略的 `local/`。
 - 消費端串接說明見[消費端串接指南](../guides/consumer-integration.md)。

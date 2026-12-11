@@ -201,14 +201,7 @@ func (op *operation) pinWorkbenchAttemptResources(taskID string, config Workbenc
 }
 
 func workbenchEffectiveRefs(resources resolvedResourceConfiguration) []agentresources.Ref {
-	var refs []agentresources.Ref
-	if resources.manifest != nil {
-		for _, entry := range resources.manifest.Entries {
-			if entry.Ref != nil {
-				refs = append(refs, *entry.Ref)
-			}
-		}
-	}
+	refs := manifestRefs(resources.manifest)
 	if resources.policy != nil {
 		for _, decision := range resources.policy.Decisions {
 			if decision.Included || decision.HardControls {

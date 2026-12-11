@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: integration/rudy.sh [RUDY-01|RUDY-02|RUDY-03|all]'
+  printf '%s\n' 'Usage: integration/rudy.sh [RUDY-01|RUDY-02|RUDY-03|CA-6|all]'
 }
 
 if (( $# > 1 )); then
@@ -11,8 +11,8 @@ if (( $# > 1 )); then
 fi
 case "${1-all}" in
   -h|--help) usage; exit 0 ;;
-  all) journeys=(RUDY-01 RUDY-02 RUDY-03) ;;
-  RUDY-01|RUDY-02|RUDY-03) journeys=("$1") ;;
+  all) journeys=(RUDY-01 RUDY-02 RUDY-03 CA-6) ;;
+  RUDY-01|RUDY-02|RUDY-03|CA-6) journeys=("$1") ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -20,6 +20,11 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 if [[ -z ${GATEWAY_TEST_DATABASE_URL:-} ]]; then
   printf '%s\n' 'Set GATEWAY_TEST_DATABASE_URL to a dedicated PostgreSQL test database.' >&2
   exit 2
+fi
+
+if [[ ${journeys[*]} == CA-6 ]]; then
+  go test -race -count=1 -v ./internal/gateway -run '^TestPostgresRudyPlatformAcceptanceCases$'
+  exit
 fi
 
 export GATEWAY_TEST_RUDY_ADMIN_DIR="$PWD/ui/admin/dist"
@@ -47,6 +52,7 @@ for journey in "${journeys[@]}"; do
     RUDY-01) tests='ModelDiagnosis|Browser' ;;
     RUDY-02) tests='Gateway(FirstConnection|QuotaAndReplay|Browser)|Chat(Browser|DraftContexts|DraftBrowser)?' ;;
     RUDY-03) tests='Sandbox(Timeout|Browser|Routing)?' ;;
+    CA-6) tests='PlatformAcceptanceCases' ;;
   esac
   printf '[%s] Gateway API and admin UI\n' "$journey"
   go test -race -count=1 -v ./internal/gateway -run "^TestPostgresRudy(${tests})$"

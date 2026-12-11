@@ -21,6 +21,7 @@ type AgentResourcePreflight struct {
 	ReviewRequired bool                         `json:"review_required"`
 	Blockers       []AgentResourceProblem       `json:"blockers"`
 	RudyEvidence   *rudyResourceReleaseEvidence `json:"rudy_evidence,omitempty"`
+	PlatformCases  []rudyPlatformCaseResults    `json:"platform_cases,omitempty"`
 }
 
 type AgentResourceReview struct {
@@ -109,13 +110,21 @@ func (op *operation) computeAgentResourcePreflight(r storedAgentResource, d stor
 		}
 		p.Blockers = problems
 	}
+	plan, err := op.rudyResourcePlan(r)
+	if err != nil {
+		return p, nil, err
+	}
 	var evidenceBlockers []AgentResourceProblem
-	var err error
-	p.RudyEvidence, evidenceBlockers, err = op.rudyReleaseEvidence(r, d)
+	p.RudyEvidence, evidenceBlockers, err = op.rudyReleaseEvidence(r, d, plan)
 	if err != nil {
 		return p, nil, err
 	}
 	p.Blockers = append(p.Blockers, evidenceBlockers...)
+	p.PlatformCases, err = op.rudyPlatformCases(r, d, storedAgentResourceDraft{}, plan, false)
+	if err != nil {
+		return p, nil, err
+	}
+	p.Blockers = append(p.Blockers, platformCaseBlockers(p.PlatformCases)...)
 	deps := struct {
 		ResourceID                 string
 		BaseRevision, DraftVersion int64
@@ -123,7 +132,8 @@ func (op *operation) computeAgentResourcePreflight(r storedAgentResource, d stor
 		Settings                   AgentResourceSettings
 		PackageBlockers            []AgentResourceProblem       `json:",omitempty"`
 		RudyEvidence               *rudyResourceReleaseEvidence `json:",omitempty"`
-	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings, p.Blockers, p.RudyEvidence}
+		PlatformCases              []rudyPlatformCaseResults    `json:",omitempty"`
+	}{d.ResourceID, d.BaseRevision, d.DraftVersion, g, d.Settings, p.Blockers, p.RudyEvidence, p.PlatformCases}
 	return p, jsonHash(deps), nil
 }
 
@@ -377,16 +387,22 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		if err != nil {
 			return reply{}, err
 		}
-		if (d.ReviewRequired || r.rudyEvidence) && d.Preflight == nil {
+		evidenceRequired := r.rudyEvidence || len(p.PlatformCases) != 0
+		if (d.ReviewRequired || evidenceRequired) && d.Preflight == nil {
 			return reply{}, errReleasePreflight
 		}
-		if r.rudyEvidence && body.PreflightID != d.Preflight.PreflightID {
+		if evidenceRequired && body.PreflightID != d.Preflight.PreflightID {
 			return reply{}, errReleaseDependencies
 		}
 		if d.Preflight != nil && !bytes.Equal(hash, d.dependencyHash) {
 			return reply{}, errReleaseDependencies
 		}
 		if len(p.Blockers) > 0 {
+			for _, problem := range p.Blockers {
+				if problem.Code == platformCasesRequired || problem.Code == platformCasesFailed {
+					return reply{}, platformCaseError(problem)
+				}
+			}
 			return reply{}, errReleaseBlocked
 		}
 		if d.ReviewRequired || d.Review != nil {
@@ -403,6 +419,7 @@ func publishAgentResource(op *operation, projectID string) (reply, error) {
 		}
 		if p.RudyEvidence != nil {
 			p.RudyEvidence.PreflightID = d.Preflight.PreflightID
+			p.RudyEvidence.PlatformCases = p.PlatformCases
 			op.event.RequestID = p.RudyEvidence.PreflightID
 		}
 		return op.commitAgentResourceVersion(r, d, p.RudyEvidence)

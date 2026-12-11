@@ -21988,7 +21988,9 @@
                             "resource_archived",
                             "resource_revoked",
                             "resource_digest_mismatch",
-                            "resource_attachment_missing"
+                            "resource_attachment_missing",
+                            "platform_cases_required",
+                            "platform_cases_failed"
                           ]
                         }
                       }
@@ -25465,6 +25467,47 @@
             "items": {
               "$ref": "#/components/schemas/RudySandboxExternalTicket"
             }
+          },
+          "platform_policy": {
+            "$ref": "#/components/schemas/PlatformCasePolicyReference"
+          }
+        }
+      },
+      "RudySandboxPlatformHarness": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "resource_revision",
+          "policy_revision",
+          "policy_source",
+          "text_body",
+          "text_sha256"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "resource_revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "policy_revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "policy_source": {
+            "enum": [
+              "baseline",
+              "project_override"
+            ]
+          },
+          "text_body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32768
+          },
+          "text_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         }
       },
@@ -25511,6 +25554,9 @@
             },
             "minItems": 1,
             "maxItems": 10
+          },
+          "platform_harness": {
+            "$ref": "#/components/schemas/RudySandboxPlatformHarness"
           }
         }
       },
@@ -27480,6 +27526,8 @@
                   "resource_digest_mismatch",
                   "resource_attachment_missing",
                   "resource_content_too_large",
+                  "platform_cases_required",
+                  "platform_cases_failed",
                   "internal_error"
                 ]
               },
@@ -27653,6 +27701,13 @@
           },
           "rudy_evidence": {
             "$ref": "#/components/schemas/RudyResourceReleaseEvidence"
+          },
+          "platform_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyPlatformCaseResults"
+            },
+            "minItems": 1
           }
         }
       },
@@ -27683,7 +27738,9 @@
               "resource_content_too_large",
               "rudy_evidence_required",
               "rudy_plan_required",
-              "internal_error"
+              "internal_error",
+              "platform_cases_required",
+              "platform_cases_failed"
             ]
           },
           "field": {
@@ -37100,6 +37157,56 @@
         ],
         "description": "Agent 與能力選擇器兩者皆須符合，各自的空陣列表示全部。步驟 ID 須在規則內唯一。"
       },
+      "PlatformAcceptanceCase": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "case_id",
+          "title",
+          "input",
+          "assertions"
+        ],
+        "properties": {
+          "case_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "input": {
+            "type": "object",
+            "description": "合成輸入，JSON 上限 16 KiB。"
+          },
+          "assertions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "kind",
+                "expected"
+              ],
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "output_contains",
+                    "output_equals"
+                  ]
+                },
+                "expected": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 2048
+                }
+              }
+            }
+          }
+        }
+      },
       "AgentResourcePolicySettings": {
         "type": "object",
         "additionalProperties": false,
@@ -37145,6 +37252,15 @@
             },
             "maxItems": 64,
             "uniqueItems": true
+          },
+          "platform_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlatformAcceptanceCase"
+            },
+            "minItems": 1,
+            "maxItems": 10,
+            "description": "僅用於具有 required 規則的平台 Harness 政策。case_id 不可重複。"
           }
         }
       },
@@ -42589,6 +42705,23 @@
           }
         }
       },
+      "PlatformCasePolicyReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource_id",
+          "revision"
+        ],
+        "properties": {
+          "resource_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/PositiveInteger",
+            "description": "平台資源政策的發布版號。"
+          }
+        }
+      },
       "RudyResourceEvidencePreparation": {
         "type": "object",
         "additionalProperties": false,
@@ -42603,7 +42736,8 @@
             "$ref": "#/components/schemas/PositiveInteger"
           },
           "expected_draft_version": {
-            "$ref": "#/components/schemas/PositiveInteger"
+            "type": "integer",
+            "minimum": 0
           },
           "baseline_revision": {
             "type": "integer",
@@ -42621,6 +42755,27 @@
           },
           "idempotency_key": {
             "$ref": "#/components/schemas/Identifier"
+          },
+          "platform_policy": {
+            "$ref": "#/components/schemas/PlatformCasePolicyReference"
+          }
+        },
+        "if": {
+          "properties": {
+            "expected_draft_version": {
+              "const": 0
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "platform_policy",
+            "baseline_revision"
+          ],
+          "properties": {
+            "baseline_revision": {
+              "minimum": 1
+            }
           }
         }
       },
@@ -42644,7 +42799,9 @@
                 "additionalProperties": false,
                 "required": [
                   "version",
-                  "settings"
+                  "settings",
+                  "workspace_id",
+                  "project_id"
                 ],
                 "properties": {
                   "version": {
@@ -42652,6 +42809,12 @@
                   },
                   "settings": {
                     "$ref": "#/components/schemas/RudyResourcePlanRequest/properties/settings"
+                  },
+                  "workspace_id": {
+                    "$ref": "#/components/schemas/Identifier"
+                  },
+                  "project_id": {
+                    "$ref": "#/components/schemas/Identifier"
                   }
                 }
               }
@@ -42679,6 +42842,43 @@
             "items": {
               "$ref": "#/components/schemas/RudyRequiredCase"
             }
+          },
+          "platform_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyPlatformCaseResults"
+            },
+            "minItems": 1
+          }
+        }
+      },
+      "RudyPlatformCaseResults": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "platform_policy",
+          "harness_revision",
+          "required",
+          "cases"
+        ],
+        "properties": {
+          "platform_policy": {
+            "$ref": "#/components/schemas/PlatformCasePolicyReference"
+          },
+          "harness_revision": {
+            "$ref": "#/components/schemas/PositiveInteger"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "在本 Project 有已發布分配或路由同時生效時為 true。"
+          },
+          "cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyRequiredCase"
+            },
+            "minItems": 1,
+            "maxItems": 10
           }
         }
       },
@@ -42761,7 +42961,9 @@
           "workspace_id",
           "worker_id",
           "model_id",
-          "cases"
+          "cases",
+          "project_id",
+          "provider_id"
         ],
         "properties": {
           "plan_version": {
@@ -42789,6 +42991,19 @@
             "items": {
               "$ref": "#/components/schemas/RudyRequiredCase"
             }
+          },
+          "project_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "provider_id": {
+            "$ref": "#/components/schemas/Identifier"
+          },
+          "platform_cases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RudyPlatformCaseResults"
+            },
+            "minItems": 1
           }
         }
       },
