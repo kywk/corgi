@@ -210,12 +210,13 @@ PW06 調度（t1c2）、PW08 營運投影（t1c4）、PW09 前端接線（t1c3�
 
 ## 終端客戶智能客服消費端
 
-需求提出，待平台評估。宿主先以輪詢與宿主端遮罩／攔截上線，不阻擋本需求排程。 [需求與驗收](../requirements/customer-assistant-consumer/spec.md) · [分工](delegation.md#終端客戶智能客服消費端)
+CA-6 與 CA-3 設定基準已完成（2026-12-11）；其餘待平台評估。宿主先以輪詢上線，個資遮罩一律在宿主送件前完成，範圍判斷交給 CA-6 平台護欄。 [需求與驗收](../requirements/customer-assistant-consumer/spec.md) · [分工](delegation.md#終端客戶智能客服消費端)
 
 | 工作 | 前置 | 實作順序與完成條件 | 驗收 | 狀態 |
 | --- | --- | --- | --- | --- |
 | CA-0 介面設計 | 無 | 平台負責人決定串流事件格式、續接期限、掛點介面、逾時預設與串流下輸出檢查策略，寫成 `interfaces.md` 並更新契約。 | 契約審閱 | 待評估 |
 | CA-1 消費端串流 | CA-0 | 新增 SSE 訂閱端點，沿用 key 與使用者範圍，支援續接與退回輪詢。 | CA-1 | 未開始 |
 | CA-2 內容防護掛點 | CA-0 | Project 層輸入前／輸出後掛點，保存與計費只用處理後內容，預設 fail-closed。 | CA-2 | 未開始 |
-| CA-3 智能客服設定基準 | 無 | 交付建議設定與範例；評估 Worker 端 schema 驗證是否需獨立任務。 | CA-3 | 未開始 |
+| CA-3 智能客服設定基準 | 無 | 交付建議設定與範例；評估 Worker 端 schema 驗證是否需獨立任務。 | CA-3 | 設定基準完成（`examples/customer-assistant/`）；Worker 端 schema 驗證待部署環境驗證 |
 | CA-4／CA-5 契約確認 | 無 | 鎖定工具授權 metadata 欄位與可驗證性；以合成 Project 驗客服產品隔離。 | CA-4、CA-5 | 未開始 |
+| CA-6 平台護欄與強制驗收案例 | CA-3 | 客服平台護欄（required）、只開 `use_project_skills`、`write_domain_instructions` 預設關閉、平台驗收案例納入專案資源預檢與發布重驗（Flyway V3、V4）。 | CA-6 | 完成；管理台平台案例畫面列後續 |
