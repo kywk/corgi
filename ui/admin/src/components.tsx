@@ -104,11 +104,11 @@ export function Panel({ title, actions, flush, heading: Heading = 'h2', headingR
   </section>;
 }
 
-export function AdminForm({ title, submit, children, onSave, onCancel, onConflictReload, success, className, danger, focusOnMount, disabled }: {
+export function AdminForm({ title, submit, children, onSave, onCancel, onConflictReload, failureDetails, success, className, danger, focusOnMount, disabled }: {
   title: string; submit: string; children: ReactNode;
   onSave: (data: FormData, element: HTMLFormElement) => Promise<void>;
   onCancel?: () => void; success?: string; className?: string; danger?: boolean; focusOnMount?: boolean;
-  onConflictReload?: () => void; disabled?: boolean;
+  onConflictReload?: () => void; disabled?: boolean; failureDetails?: (failure: unknown) => ReactNode;
 }) {
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -128,6 +128,7 @@ export function AdminForm({ title, submit, children, onSave, onCancel, onConflic
     {error ? <Notice message={error}
       retry={failure instanceof AdminError && failure.code === 'version_conflict' ? onConflictReload : undefined}
       retryLabel="查閱伺服器版本" /> : null}
+    {failure ? failureDetails?.(failure) : null}
     <fieldset className="ag-stack admin-fields" disabled={busy} aria-labelledby={id}>
       {children}
       <div className="ag-actions">

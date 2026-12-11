@@ -3,6 +3,7 @@ import type { AdminActor, AdminRequest, AdminScope } from './api';
 import { downloadPackageAttachment, resourcePackageAPI, selectedPackageFiles } from './agent-resource-package-api';
 import type { PackageDownload } from './agent-resource-package-api';
 import type { PackageFiles, ResourcePackage } from './agent-resource-package';
+import { isPlatformCaseProblem, platformCaseLocation, platformCaseMessages } from './platform-case-problems';
 
 export type ResourceKind = 'harness' | 'skill';
 export type ResourceStatus = 'active' | 'archived';
@@ -53,6 +54,7 @@ interface ResourcePreflight {
   review_required: boolean;
   blockers: ResourceProblem[];
   rudy_evidence?: import('./rudy-sandbox-api').ResourceEvidence;
+  platform_cases?: import('./rudy-sandbox-api').PlatformCaseResults[];
 }
 
 export interface ResourceReview extends ResourceEvent {
@@ -123,6 +125,7 @@ export const resourceKindLabel: Record<ResourceKind, string> = { harness: 'Harne
 export const resourceStatusLabel: Record<ResourceStatus, string> = { active: '使用中', archived: '已封存' };
 
 const resourceErrors: Record<string, string> = {
+  ...platformCaseMessages,
   invalid_request: '欄位格式有誤。請檢查輸入或篩選條件。',
   version_conflict: '資源或草稿已被更新。請重新載入並核對目前版本。',
   invalid_state: '目前狀態無法進行這項操作。請重新載入並確認草稿與覆核狀態。',
@@ -137,7 +140,12 @@ const resourceErrors: Record<string, string> = {
   rudy_plan_required: '請先在隔離試跑儲存發布必要案例。',
 };
 
-export function resourceProblemText({ code, field, limit_bytes, actual_bytes }: ResourceProblem) {
+export function resourceProblemText({ code, field, limit_bytes, actual_bytes }: ResourceProblem,
+  suites?: import('./rudy-sandbox-api').PlatformCaseResults[]) {
+  if (isPlatformCaseProblem(code)) {
+    const location = platformCaseLocation(field, suites);
+    return location ? `${location}。 ${platformCaseMessages[code]}` : platformCaseMessages[code];
+  }
   const fieldName = resourceSettingField(field);
   const label = fieldName ? resourceFieldLabel(fieldName) : field === '/change_reason_code' ? '變更原因代碼' : field;
   const message = resourceErrors[code] ?? code;

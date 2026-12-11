@@ -3,11 +3,13 @@ import type { Ref } from 'react';
 import { Button, Field } from '@agent-gateway/ui';
 import { field, idHint, identifier, isIdentifier, TextField } from '../components';
 import type { ResourceOption } from '../agent-resource-reads';
+import type { ResourceKind } from '../agent-resources-api';
 import type { ProjectOption } from '../enterprise/model';
 import { policyProject, policyProjectKey, policyProjectLabels } from './api';
 import { hostCapabilityLabels } from './api';
 import type { HostCapability, PolicyRule, PolicyRules, PolicyState, RequiredStep } from './api';
 import { PolicyStateBadge, stateLabels } from './presentation';
+import { PlatformCaseEditor, platformCaseAvailability, readPlatformCases, writePlatformCases } from './platform-cases';
 
 const policyStates = Object.keys(stateLabels) as PolicyState[];
 const statesHelp: Record<PolicyState, string> = {
@@ -65,8 +67,8 @@ function writeRule(rule: RuleFields, versions: ResourceOption[]): PolicyRule {
   };
 }
 
-export function PolicyDraftForm({ settings, reason, projects, versions, headingRef, disabled, onSave, onCancel }: {
-  settings: PolicyRules; reason?: string; projects: ProjectOption[]; versions: ResourceOption[]; disabled: boolean;
+export function PolicyDraftForm({ settings, kind, reason, projects, versions, headingRef, disabled, onSave, onCancel }: {
+  settings: PolicyRules; kind: ResourceKind; reason?: string; projects: ProjectOption[]; versions: ResourceOption[]; disabled: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
   onSave: (settings: PolicyRules, reason: string) => void; onCancel: () => void;
 }) {
@@ -74,6 +76,7 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
   const errorRef = useRef<HTMLParagraphElement>(null);
   const [baseline, setBaseline] = useState(() => readRule(settings.baseline));
   const [overrides, setOverrides] = useState(() => settings.project_overrides.map(({ rule, ...scope }) => ({ ...scope, rule: readRule(rule) })));
+  const [platformCases, setPlatformCases] = useState(() => readPlatformCases(settings.platform_cases));
   const [choice, setChoice] = useState('');
   const [editing, setEditing] = useState('');
   const [clears, setClears] = useState(() => settings.clear_emergency_disable_ids.join(', '));
@@ -83,6 +86,7 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
   const current = overrides.find(override => policyProjectKey(override) === editing);
   const names = policyProjectLabels(projects);
   const projectName = (id: string) => names.get(id) ?? id;
+  const casesUnavailable = platformCaseAvailability(kind, { baseline, project_overrides: overrides });
 
   function validate(rule: RuleFields, project?: string) {
     try {
@@ -109,8 +113,15 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
     try {
       const base = validate(baseline);
       const rules = overrides.map(({ rule, ...scope }) => ({ ...scope, rule: validate(rule, policyProjectKey(scope)) }));
+      let platform_cases: PolicyRules['platform_cases'];
+      try {
+        platform_cases = casesUnavailable ? undefined : writePlatformCases(platformCases);
+      } catch (cause) {
+        setError((cause as Error).message);
+        throw cause;
+      }
       setError(undefined);
-      onSave({ baseline: base, project_overrides: rules, clear_emergency_disable_ids }, reason);
+      onSave({ baseline: base, project_overrides: rules, clear_emergency_disable_ids, platform_cases }, reason);
     } catch {
       requestAnimationFrame(() => errorRef.current?.focus());
     }
@@ -155,6 +166,10 @@ export function PolicyDraftForm({ settings, reason, projects, versions, headingR
           }}>新增例外</Button>
         </div> : null}
       </fieldset>
+      <PlatformCaseEditor cases={platformCases} unavailable={casesUnavailable} onChange={cases => {
+        setError(undefined);
+        setPlatformCases(cases);
+      }} />
       <TextField label="解除緊急封鎖的紀錄 ID" name="clear_emergency_disable_ids" hint="選填，使用逗號分隔。發布前會驗證原封鎖範圍及替代規則。"
         value={clears} onChange={event => setClears(event.currentTarget.value)} autoCapitalize="none" spellCheck={false} />
       <TextField label="變更原因代碼" name="reason" hint={idHint} defaultValue={reason} required {...identifier} />

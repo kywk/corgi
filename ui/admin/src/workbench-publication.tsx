@@ -3,6 +3,7 @@ import { Button, DataTable, EmptyState, Field, Notice, StatusBadge, TaskStatusBa
 import type { AdminRequest, AdminScope, AdminSession } from './api';
 import { adminResources } from './api';
 import { PolicyResolutionView } from './agent-resource-policy/runtime';
+import { resourceProblemText } from './agent-resources-api';
 import { AdminForm, DateTime, field, isIdentifier, Panel, ReadFeedback, useAdminAction, useAdminRead } from './components';
 import { ScopedEvaluation } from './enterprise/agent-evaluation';
 import type { ReleaseDraft, ReleasePreflight, ReleaseRevision, ReleaseTarget } from './enterprise/model';
@@ -10,11 +11,13 @@ import { releaseReadinessLabel } from './enterprise/model';
 import { gatewayEnterprise } from './enterprise/scoped-client';
 import { ResourceEntry } from './enterprise/task-agent-configuration';
 import { utcBoundary } from './enterprise/overview-links';
+import { PlatformCaseMountLinks, platformCaseProblem } from './platform-case-links';
+import { isPlatformCaseProblem } from './platform-case-problems';
 import type { AdminRoute } from './routes';
 import { projectHref, scopedHref } from './routes';
 import { RudyEntry, useRudyPageContext } from './rudy-context';
 import { isSuperadmin, workbenchAction } from './workbench-auth';
-import type { EffectiveResources, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
+import type { EffectiveResources, PublicationCheck, PublicationMount, PublicationMounts, PublicationSettings, PublicationTarget } from './workbench-api';
 import { providerAPI, publicationAPI } from './workbench-api';
 import { emptyPublication, PublicationEditor } from './workbench-publication-editor';
 import { canReadRehearsals } from './workbench-access';
@@ -229,6 +232,7 @@ function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoa
   const [expected, setExpected] = useState<Draft>();
   const action = useAdminAction();
   const draft = read.data;
+  const platformCase = platformCaseProblem(action.failure);
   const base = current?.revision ?? 0;
   const canChange = Boolean(canEdit && draft?.state !== 'published' && !read.loading && !read.error && !versionLoading);
   const staleBase = Boolean(draft && draft.base_revision !== base);
@@ -261,10 +265,12 @@ function PublicationDraft({ id, api, target, scope, current, canEdit, versionLoa
           <section><h3>草稿 v{draft.draft_version}</h3><PublicationTargets settings={draft.settings} /></section>
         </div>
       </details> : null}
-      {draft.preflight ? <Preflight preview={draft.preflight} /> : null}
+      {draft.preflight ? <Preflight preview={draft.preflight} scope={scope} settings={draft.settings} /> : null}
       {draft.review ? <p>覆核 {draft.review.reason_code === 'approved' ? '已核准' : '已駁回'} · <code>{draft.review.actor_id}</code>
         {' · '}<DateTime value={draft.review.at} /></p> : null}
-      {action.error ? <Notice message={action.error} retry={refresh} retryLabel="重新讀取草稿與目前版本" /> : null}
+      {action.error ? <Notice message={platformCase ? resourceProblemText(platformCase) : action.error}
+        retry={refresh} retryLabel="重新讀取草稿與目前版本" /> : null}
+      {platformCase ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(draft.settings)} field={platformCase.field} /> : null}
       {canChange && !editing ? <div className="ag-actions">
         {draft.settings ? <Button disabled={action.busy} onClick={() => { setEditing(draft); setExpected(undefined); }}>編輯草稿</Button> : null}
         {staleBase ? <Button disabled={action.busy} onClick={() => invoke(signal => api.rebase(target, draft, base, signal))}>更新草稿基準</Button>
@@ -318,7 +324,17 @@ function PublicationRevision({ api, target, revision, currentRevision, canEdit, 
   </Panel>;
 }
 
-function Preflight({ preview }: { preview: ReleasePreflight }) {
+function publicationCaseRefs(settings?: PublicationSettings | null, check?: PublicationCheck) {
+  if (!settings) return [];
+  const { agents, groups } = settings;
+  const mounts = check ? [agents[check.agent_id], check.target.type === 'group' ? groups[check.target.id] : undefined]
+    : [...Object.values(agents), ...Object.values(groups)];
+  return mounts.flatMap(item => [item?.resources?.harness, ...(item?.resources?.skills ?? [])].flatMap(mount => mount?.ref ?? []));
+}
+
+function Preflight({ preview, scope, settings }: {
+  preview: ReleasePreflight; scope?: Required<AdminScope>; settings?: PublicationSettings | null;
+}) {
   return <div className="ag-stack">
     <h3>預檢結果</h3>
     <p><StatusBadge tone={preview.blocked ? 'danger' : 'success'}>{preview.blocked ? '有阻擋項目' : '檢查通過'}</StatusBadge>
@@ -328,7 +344,10 @@ function Preflight({ preview }: { preview: ReleasePreflight }) {
       <tbody>{preview.target_checks.map(check => <tr key={JSON.stringify([check.target.type, check.target.id, check.agent_id, check.field, check.reason_code])}>
         <th scope="row">{check.target.type === 'group' ? 'Group' : 'Agent'} <code>{check.target.id}</code></th>
         <td><code>{check.agent_id}</code></td>
-        <td>{releaseReadinessLabel(check.reason_code)}{check.field ? <code className="admin-subline">{check.field}</code> : null}</td>
+        <td>{isPlatformCaseProblem(check.reason_code) ? <>
+          <p>{resourceProblemText({ code: check.reason_code, field: check.field })}</p>
+          {scope ? <PlatformCaseMountLinks scope={scope} refs={publicationCaseRefs(settings, check)} field={check.field} /> : null}
+        </> : <>{releaseReadinessLabel(check.reason_code)}{check.field ? <code className="admin-subline">{check.field}</code> : null}</>}</td>
       </tr>)}</tbody>
     </DataTable> : null}
     {preview.changes?.length ? <details className="admin-details"><summary>查看 {preview.changes.length} 項設定差異</summary>

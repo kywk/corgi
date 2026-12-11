@@ -72,6 +72,7 @@ export interface SandboxRun {
   draft: { draft_version: number; text_sha256: string };
   baseline_revision?: number;
   evidence_plan_version?: number;
+  platform_policy?: PlatformCasePolicyRef;
   mounted_draft?: SandboxRun['draft'];
   evidence: Verdict;
   evidence_current: boolean;
@@ -134,6 +135,18 @@ export interface EvidenceCase {
   baseline?: EvidenceResult;
 }
 
+export interface PlatformCasePolicyRef {
+  resource_id: string;
+  revision: number;
+}
+
+export interface PlatformCaseResults {
+  platform_policy: PlatformCasePolicyRef;
+  harness_revision: number;
+  required: boolean;
+  cases: EvidenceCase[];
+}
+
 export interface ResourceEvidence extends ProviderModelRef {
   plan_version: number;
   workspace_id: string;
@@ -141,6 +154,7 @@ export interface ResourceEvidence extends ProviderModelRef {
   test_site_id?: string;
   preflight_id?: string;
   cases: EvidenceCase[];
+  platform_cases?: PlatformCaseResults[];
 }
 
 export interface ResourceComparison {
@@ -150,6 +164,7 @@ export interface ResourceComparison {
   draft_sha256?: string;
   baseline_sha256?: string;
   cases: EvidenceCase[];
+  platform_cases?: PlatformCaseResults[];
 }
 
 export interface EvidencePreparation {
@@ -157,6 +172,7 @@ export interface EvidencePreparation {
   expected_draft_version: number;
   baseline_revision?: number;
   case_ids: string[];
+  platform_policy?: PlatformCasePolicyRef;
 }
 
 export function rudySandboxAPI(request: AdminRequest, scope: Required<AdminScope>, resource: string) {

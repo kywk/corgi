@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button, StatusBadge } from '@agent-gateway/ui';
 import { AdminError } from './api';
-import type { AdminActor } from './api';
+import type { AdminActor, AdminScope } from './api';
 import { DateTime, field, Panel, useAdminAction, useAdminRead } from './components';
 import { ResourceActor, ResourceContent, ResourceFailure, ResourceReadFeedback, ReviewRecord } from './agent-resource-content';
 import type { ResourceRead } from './agent-resource-content';
@@ -10,6 +10,8 @@ import { ResourceDraftAttachments } from './agent-resource-package-attachments';
 import { resourceFieldLabel, resourceNeedsReload, resourceProblemText, resourceSettingField } from './agent-resources-api';
 import type { AgentResource, AgentResourcesAPI, ResourceDraft, ResourceSettings, ResourceVersion } from './agent-resources-api';
 import { RudyReleaseEvidence } from './rudy-resource-evidence';
+import { platformEvidenceHref, platformCaseProblem } from './platform-case-links';
+import { isPlatformCaseProblem, platformCaseAt } from './platform-case-problems';
 
 interface DraftEditor {
   settings: ResourceSettings;
@@ -20,9 +22,10 @@ interface DraftEditor {
 
 const draftState = { draft: '草稿', approved: '已核准', rejected: '已駁回' } as const;
 
-export function ResourceLifecycle({ api, resource, draftRead, governance, actor, reviewExclusions, fresh, reload, updated, archived, published, announce, sandboxHref }: {
+export function ResourceLifecycle({ api, resource, scope, draftRead, governance, actor, reviewExclusions, fresh, reload, updated, archived, published, announce, sandboxHref }: {
   api: AgentResourcesAPI;
   resource: AgentResource;
+  scope?: Required<AdminScope>;
   draftRead: ResourceRead<ResourceDraft | null>;
   governance: boolean | undefined;
   actor?: AdminActor;
@@ -63,6 +66,8 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
     preflight.base_revision === draft.base_revision && preflight.review_required === reviewRequired &&
     (!evidenceRequired || preflight.rudy_evidence || preflight.blockers.some(problem => problem.code === 'rudy_plan_required')) ? preflight : undefined;
   const blockers = currentPreflight?.blockers ?? [];
+  const platformSuites = currentPreflight?.platform_cases ?? [];
+  const platformFailure = platformCaseProblem(failure);
   const otherBlockers = blockers.filter(problem => problem.code !== 'rudy_evidence_required' || !currentPreflight?.rudy_evidence);
   const review = draft?.review;
   const approved = Boolean(draft?.state === 'approved' && currentPreflight && review?.decision === 'approved' &&
@@ -132,7 +137,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
   function publish(candidate: ResourceDraft) {
     const origin = window.location.hash;
     void run(async () => {
-      const preflightID = candidate.rudy_evidence_required ? candidate.preflight?.preflight_id : undefined;
+      const preflightID = currentPreflight?.preflight_id;
       const version = await api.publish(id, candidate.draft_version, publishKey([candidate.draft_version, preflightID]), preflightID);
       api.packages.clearFiles(id);
       draftRead.replace(null);
@@ -206,7 +211,11 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
                 const needsUpload = problem.code === 'resource_attachment_missing';
                 const attachmentIndex = needsUpload ? problem.field?.match(/^\/settings\/package\/attachments\/(\d+)(?:\/|$)/)?.[1] : undefined;
                 const path = attachmentIndex === undefined ? undefined : manifest?.attachments[Number(attachmentIndex)]?.path;
-                return <li key={index}>{path ? <><code className="resource-preserve">{path}</code>{' · '}</> : null}{resourceProblemText(problem)}
+                const match = platformCaseAt(platformSuites, problem.field);
+                return <li key={index}>{path ? <><code className="resource-preserve">{path}</code>{' · '}</> : null}{resourceProblemText(problem, platformSuites)}
+                  {scope && isPlatformCaseProblem(problem.code) ? <> <a href={platformEvidenceHref(scope, id, { match, field: problem.field })}>
+                    {match ? `前往試跑「${match.item.title}」` : '前往平台驗收案例試跑'}
+                  </a></> : null}
                   {!needsUpload && canEdit && !busy && !archiving && name ? <Button compact variant="quiet" onClick={() => openEditor(name)}>
                     編輯{resourceFieldLabel(name)}
                   </Button> : null}
@@ -221,6 +230,7 @@ export function ResourceLifecycle({ api, resource, draftRead, governance, actor,
           {pendingReview && !canReview ? <p className="ag-hint">等待另一位具名管理者覆核。</p> : null}
           {reviewRequired && approved && !publisher ? <p className="ag-hint">草稿已核准，請由作者或核准這版的管理者發布。</p> : null}
           <ResourceFailure failure={failure} retry={mustReload ? () => { reset(); reload(); } : undefined} retryLabel="重新載入資源" />
+          {scope && platformFailure ? <p><a href={platformEvidenceHref(scope, id, { field: platformFailure.field })}>前往平台驗收案例試跑</a></p> : null}
           {draft && (canCheck || canReview || canPublish) && !archiving ? <div className="ag-actions">
             {canPublish ? <Button variant="primary" disabled={busy || mustReload} onClick={() => publish(draft)}>
               {evidenceRequired ? '確認發布' : '發布'} v{resource.latest_revision + 1}

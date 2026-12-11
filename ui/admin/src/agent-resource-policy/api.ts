@@ -54,10 +54,18 @@ export interface ProjectOverride extends PolicyProject {
   rule: PolicyRule;
 }
 
+export interface PlatformAcceptanceCase {
+  case_id: string;
+  title: string;
+  input: Record<string, unknown>;
+  assertions: { kind: 'output_contains' | 'output_equals'; expected: string }[];
+}
+
 export interface PolicyRules {
   baseline: PolicyRule;
   project_overrides: ProjectOverride[];
   clear_emergency_disable_ids: string[];
+  platform_cases?: PlatformAcceptanceCase[];
 }
 
 export interface PolicyProblem {

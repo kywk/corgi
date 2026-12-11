@@ -3,6 +3,7 @@ import type { AgentResourceDelegation, AssignmentAgentResources, CatalogAgentRes
 import type { WorkbenchAssignment, WorkbenchWorkspace } from './workbench-auth';
 import type { AttemptTrace, WorkerPool } from './outbound-sessions';
 import type { GovernanceSettings } from './governance-settings';
+import { platformCaseMessages } from './platform-case-problems';
 
 export interface Policy {
   capabilities: string[];
@@ -258,6 +259,7 @@ export class AdminError extends Error {
 }
 
 const errors: Record<string, string> = {
+  ...platformCaseMessages,
   unauthenticated: '管理身分無效或登入已過期。',
   forbidden: '目前身分無權執行這項操作。',
   not_found: '找不到這筆資料。請確認識別碼或重新載入。',

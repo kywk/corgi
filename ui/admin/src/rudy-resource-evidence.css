@@ -10,6 +10,8 @@
   min-block-size: 44px;
 }
 .rudy-evidence-select input { flex: none; inline-size: 20px; block-size: 20px; margin: 0; }
+.rudy-platform-suite + .rudy-platform-suite { border-block-start: 1px solid var(--line); padding-block-start: 16px; }
+.rudy-evidence-table tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 
 @media (max-width: 560px) {
   .rudy-evidence-table :is(th, td) { padding-inline: 8px; }

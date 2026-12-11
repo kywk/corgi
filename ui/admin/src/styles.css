@@ -188,6 +188,12 @@ select.ag-input:not([multiple], [size]) {
   select.ag-input:not([multiple], [size]) { appearance: auto; background-image: none; padding-inline-end: 12px; }
   .admin-nav-group a[aria-current="page"] { border-color: Highlight; }
 }
+.ag-ui select.ag-input.admin-native-select:not([multiple], [size]) {
+  appearance: auto;
+  block-size: var(--admin-control-height);
+  background-image: none;
+  padding-inline-end: 12px;
+}
 .ag-table th { background: var(--ground); }
 .ag-table tbody tr:hover { background: var(--ground); }
 .ag-table tbody tr.admin-row-selected { background: var(--subtle); }
