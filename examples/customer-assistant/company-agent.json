@@ -1,0 +1,14 @@
+{
+  "id": "sample-support-agent",
+  "name": "範例客服 Agent",
+  "enabled": true,
+  "capability": "customer.support",
+  "provider_id": "fixture-gateway",
+  "model_id": "assistant",
+  "model_route": "gateway",
+  "model_requests": 1,
+  "tools": [],
+  "harness": "",
+  "skills": [],
+  "pricing": { "kind": "free", "amount_minor": 0, "currency": "" }
+}

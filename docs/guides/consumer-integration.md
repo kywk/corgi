@@ -13,6 +13,8 @@
 
 `GET /v1/targets` 回 revision `0` 與空陣列代表 Project 尚未發布；清單少了某個目標，通常是未發布、已停用，或 Project 政策、Provider 授權不允許其模型。這些都要請平台方處理，消費端無法自行修正。
 
+客服產品各用獨立的 Project、Agent 分配與 Project Key。請平台方發布強制載入的客服平台 Harness，停用所有工具，並只委派使用 Project 領域 Skill。宿主送件前先遮罩個資，收到結果後依 CA-3 schema 和查詢候選白名單驗證，再顯示回覆或依 `handoff` 轉真人客服。 [客服設定範例](../../examples/customer-assistant/README.md)
+
 ## 呼叫流程
 
 每次請求都帶兩個標頭：`Authorization: Bearer <project_key>` 與 `X-Gateway-User-ID`（你的後端已驗證的終端使用者 ID）。同一任務的後續查詢、續行與取消必須使用同一使用者，否則回 `404`。
