@@ -97,6 +97,12 @@ func (op *operation) rudySandboxNodeRun(claimID string) (rudySandboxRun, error) 
 }
 
 func (op *operation) checkRudySandboxDispatch(run rudySandboxRun) (rudySandboxBinding, string, error) {
+	if run.PlatformPolicy != nil {
+		policy, err := op.rudySandboxPlatformPolicy(run)
+		if err != nil || policy == nil {
+			return rudySandboxBinding{}, "platform_policy_changed", err
+		}
+	}
 	b, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	if err != nil || reason != "" {
 		return b, reason, err

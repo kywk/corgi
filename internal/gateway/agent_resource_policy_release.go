@@ -78,7 +78,7 @@ func preflightAgentResourcePolicyDraft(op *operation, resource storedAgentResour
 	if d.State == "rejected" {
 		return reply{}, errReleaseRejected
 	}
-	report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings, d)
+	report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings.PlatformPolicyRules, d)
 	if err != nil {
 		return reply{}, err
 	}
@@ -155,7 +155,7 @@ func (op *operation) reviewAgentResourcePolicyDraft(resource storedAgentResource
 		}
 		return reply{}, errState
 	}
-	report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings, d)
+	report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings.PlatformPolicyRules, d)
 	if err != nil {
 		return reply{}, err
 	}
@@ -229,7 +229,7 @@ func publishAgentResourcePolicy(op *operation, resource storedAgentResource) (re
 		if err := d.verifyPreflightBinding(body.agentResourcePolicyDecisionInput); err != nil {
 			return reply{}, err
 		}
-		report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings, d)
+		report, err := op.computeAgentResourcePolicyPreflight(resource, p.Settings.PlatformPolicyRules, d)
 		if err != nil {
 			return reply{}, err
 		}
@@ -290,18 +290,25 @@ func (op *operation) commitAgentResourcePolicy(prior storedAgentResourcePolicy, 
 	if err != nil {
 		return reply{}, err
 	}
+	var cases []byte
+	if len(d.Settings.PlatformCases) != 0 {
+		cases, err = json.Marshal(d.Settings.PlatformCases)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	if _, err := op.exec(`INSERT INTO gateway_agent_resource_policy_versions
 		(resource_id,revision,previous_revision,draft_version,baseline,author,published_by,published_at,
-		reason,clear_emergency_disable_ids,preflight,review)
-		SELECT resource_id,$2,base_revision,$3,$4,author,$5,$6,reason,$7,preflight,review
+		reason,clear_emergency_disable_ids,preflight,review,platform_cases)
+		SELECT resource_id,$2,base_revision,$3,$4,author,$5,$6,reason,$7,preflight,review,$8
 		FROM gateway_agent_resource_policy_drafts WHERE resource_id=$1`,
-		d.ResourceID, revision, d.DraftVersion, baseline, publisher, op.now, pq.Array(d.Settings.ClearEmergencyDisableIDs)); err != nil {
+		d.ResourceID, revision, d.DraftVersion, baseline, publisher, op.now, pq.Array(d.Settings.ClearEmergencyDisableIDs), nullableReleaseJSON(cases)); err != nil {
 		return reply{}, err
 	}
 	if _, err := op.exec(`UPDATE gateway_agent_resource_policy_current SET revision=$2 WHERE resource_id=$1`, d.ResourceID, revision); err != nil {
 		return reply{}, err
 	}
-	if err := op.resetAgentResourcePolicySelections(prior.Settings, d, revision, publisher); err != nil {
+	if err := op.resetAgentResourcePolicySelections(prior.Settings.PlatformPolicyRules, d, revision, publisher); err != nil {
 		return reply{}, err
 	}
 	if len(d.Settings.ClearEmergencyDisableIDs) > 0 {
@@ -314,7 +321,7 @@ func (op *operation) commitAgentResourcePolicy(prior storedAgentResourcePolicy, 
 	if _, err := op.exec(`DELETE FROM gateway_agent_resource_policy_drafts WHERE resource_id=$1`, d.ResourceID); err != nil {
 		return reply{}, err
 	}
-	p, err := op.loadAgentResourcePolicyRevision(d.ResourceID, revision)
+	p, err := op.loadAgentResourcePolicyRevision(d.ResourceID, revision, true)
 	op.event.ReasonCode, op.event.ChangeReasonCode, op.event.Revision = "published", d.Reason, revision
 	return agentResourcePolicyVersionReply(p), err
 }

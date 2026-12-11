@@ -432,6 +432,12 @@ func (op *operation) recheckRudySandboxQuote(run rudySandboxRun, resource stored
 			return "evidence_plan_changed", nil
 		}
 	}
+	if run.PlatformPolicy != nil {
+		policy, err := op.rudySandboxPlatformPolicy(run)
+		if err != nil || policy == nil {
+			return "platform_policy_changed", err
+		}
+	}
 	binding, reason, err := op.rudySandboxBinding(run.Scope, run.targetModel())
 	if err != nil || reason != "" {
 		return reason, err

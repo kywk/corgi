@@ -121,6 +121,10 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 		archived[dep.Ref] = dep.Archived
 	}
 	deps := workbenchPublicationDependencies{PolicyVersion: project.PolicyVersion, WorkspaceVersion: version}
+	platformCases, err := op.platformCasePolicies(scope, "")
+	if err != nil {
+		return out, nil, err
+	}
 	var effective []agentresources.Ref
 	for _, target := range targets {
 		for _, agentID := range settings.members(target) {
@@ -135,6 +139,10 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 				var model workbenchDispatchModel
 				if resolveErr == nil {
 					model, resolveErr = (workbenchDispatchOwners{}).binding(op, scope, config.Snapshot)
+				}
+				if resolveErr == nil && len(platformCases) != 0 && (target.Type == "agent" || !settings.Groups[target.ID].Disabled) {
+					resolveErr = op.validateWorkbenchPlatformCaseMounts(project, scope, before.publication, d.BaseRevision, target,
+						agentID, config.Snapshot, platformCases)
 				}
 				if resolveErr == nil {
 					deps.Models = append(deps.Models, model)
@@ -164,4 +172,20 @@ func (op *operation) computeWorkbenchPublicationPreflight(d ReleaseDraft, before
 		return out, nil, err
 	}
 	return out, jsonHash(deps), nil
+}
+
+func (op *operation) validateWorkbenchPlatformCaseMounts(project Project, scope Scope, prior *workbenchPublicationSettings,
+	priorRevision int64, target WorkbenchTarget, agentID string, next CompanyAgentSnapshot, policies []platformCasePolicy) error {
+	var before platformCaseMounts
+	if prior != nil && slices.Contains(prior.members(target), agentID) && (target.Type == "agent" || !prior.Groups[target.ID].Disabled) {
+		config, err := op.workbenchConfiguration(project, scope, prior, priorRevision, target, agentID, time.Time{})
+		if err == nil {
+			s := config.Snapshot
+			before = platformCaseMounts{s.AgentID, s.Capability, manifestRefs(s.Resources)}
+		} else if _, known := previewResourceProblem(err, ""); !known {
+			return err
+		}
+	}
+	return op.validateNewPlatformCaseMounts(scope, before, platformCaseMounts{next.AgentID, next.Capability, manifestRefs(next.Resources)},
+		policies, "/resources")
 }

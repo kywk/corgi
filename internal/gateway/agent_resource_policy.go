@@ -16,17 +16,17 @@ import (
 )
 
 type AgentResourcePolicy struct {
-	ResourceID       string                             `json:"resource_id"`
-	Revision         int64                              `json:"revision"`
-	PreviousRevision int64                              `json:"previous_revision"`
-	DraftVersion     int64                              `json:"draft_version,omitempty"`
-	ETag             string                             `json:"etag"`
-	Settings         agentresources.PlatformPolicyRules `json:"settings"`
-	Author           *Actor                             `json:"author,omitempty"`
-	PublishedBy      *Actor                             `json:"published_by,omitempty"`
-	PublishedAt      *time.Time                         `json:"published_at,omitempty"`
-	Reason           string                             `json:"reason,omitempty"`
-	Review           *agentResourcePolicyReview         `json:"review,omitempty"`
+	ResourceID       string                      `json:"resource_id"`
+	Revision         int64                       `json:"revision"`
+	PreviousRevision int64                       `json:"previous_revision"`
+	DraftVersion     int64                       `json:"draft_version,omitempty"`
+	ETag             string                      `json:"etag"`
+	Settings         agentResourcePolicySettings `json:"settings"`
+	Author           *Actor                      `json:"author,omitempty"`
+	PublishedBy      *Actor                      `json:"published_by,omitempty"`
+	PublishedAt      *time.Time                  `json:"published_at,omitempty"`
+	Reason           string                      `json:"reason,omitempty"`
+	Review           *agentResourcePolicyReview  `json:"review,omitempty"`
 }
 
 func (p AgentResourcePolicy) RuleForProject(scope Scope) agentresources.PlatformPolicyRule {
@@ -41,15 +41,16 @@ type storedAgentResourcePolicy struct {
 }
 
 func implicitAgentResourcePolicy(resourceID string) AgentResourcePolicy {
-	return AgentResourcePolicy{ResourceID: resourceID, Settings: agentresources.PlatformPolicyRules{
+	rules := agentresources.PlatformPolicyRules{
 		Baseline:                 agentresources.PlatformPolicyRule{State: agentresources.PlatformPolicyBlocked},
 		ProjectOverrides:         []agentresources.PlatformPolicyProjectOverride{},
 		ClearEmergencyDisableIDs: []string{},
-	}}
+	}
+	return AgentResourcePolicy{ResourceID: resourceID, Settings: agentResourcePolicySettings{PlatformPolicyRules: rules}}
 }
 
 // loadAgentResourcePolicy reads governance state in the caller's transaction.
-func (op *operation) loadAgentResourcePolicy(resourceID string) (storedAgentResourcePolicy, error) {
+func (op *operation) loadAgentResourcePolicy(resourceID string, includeCases bool) (storedAgentResourcePolicy, error) {
 	p := storedAgentResourcePolicy{AgentResourcePolicy: implicitAgentResourcePolicy(resourceID)}
 	var revision int64
 	err := op.row(`SELECT COALESCE(c.revision,0),COALESCE(c.draft_version,0)
@@ -59,7 +60,7 @@ func (op *operation) loadAgentResourcePolicy(resourceID string) (storedAgentReso
 		return p, missing(err)
 	}
 	if revision != 0 {
-		p.AgentResourcePolicy, err = op.loadAgentResourcePolicyRevision(resourceID, revision)
+		p.AgentResourcePolicy, err = op.loadAgentResourcePolicyRevision(resourceID, revision, includeCases)
 	}
 	return p, err
 }
@@ -71,9 +72,9 @@ const agentResourcePolicyVersionFields = `v.resource_id,v.revision,COALESCE(v.pr
 
 func scanAgentResourcePolicyVersion(row scanner) (AgentResourcePolicy, error) {
 	var p AgentResourcePolicy
-	var baseline, overrides, author, publisher, review []byte
+	var baseline, overrides, author, publisher, review, cases []byte
 	err := row.Scan(&p.ResourceID, &p.Revision, &p.PreviousRevision, &p.DraftVersion,
-		&baseline, pq.Array(&p.Settings.ClearEmergencyDisableIDs), &author, &publisher, &p.PublishedAt, &p.Reason, &review, &overrides)
+		&baseline, pq.Array(&p.Settings.ClearEmergencyDisableIDs), &author, &publisher, &p.PublishedAt, &p.Reason, &review, &overrides, &cases)
 	if err != nil {
 		return p, missing(err)
 	}
@@ -84,12 +85,13 @@ func scanAgentResourcePolicyVersion(row scanner) (AgentResourcePolicy, error) {
 		policyJSONColumn{author, &p.Author},
 		policyJSONColumn{publisher, &p.PublishedBy},
 		policyJSONColumn{review, &p.Review},
+		policyJSONColumn{cases, &p.Settings.PlatformCases},
 	)
 }
 
-func (op *operation) loadAgentResourcePolicyRevision(resourceID string, revision int64) (AgentResourcePolicy, error) {
-	return scanAgentResourcePolicyVersion(op.row(`SELECT `+agentResourcePolicyVersionFields+`
-		FROM gateway_agent_resource_policy_versions v WHERE v.resource_id=$1 AND v.revision=$2`, resourceID, revision))
+func (op *operation) loadAgentResourcePolicyRevision(resourceID string, revision int64, includeCases bool) (AgentResourcePolicy, error) {
+	return scanAgentResourcePolicyVersion(op.row(`SELECT `+agentResourcePolicyVersionFields+`,CASE WHEN $3 THEN v.platform_cases END
+		FROM gateway_agent_resource_policy_versions v WHERE v.resource_id=$1 AND v.revision=$2`, resourceID, revision, includeCases))
 }
 
 type policyJSONColumn struct {
@@ -169,7 +171,7 @@ func (op *operation) agentResourcePolicyReadGrant() (RoleAssignment, error) {
 }
 
 func getAgentResourcePolicy(op *operation, resource storedAgentResource) (reply, error) {
-	p, err := op.loadAgentResourcePolicy(resource.ResourceID)
+	p, err := op.loadAgentResourcePolicy(resource.ResourceID, true)
 	return agentResourcePolicyVersionReply(p.AgentResourcePolicy), err
 }
 
@@ -178,7 +180,7 @@ func getAgentResourcePolicyRevision(op *operation, resource storedAgentResource)
 	if err != nil {
 		return reply{}, err
 	}
-	p, err := op.loadAgentResourcePolicyRevision(resource.ResourceID, revision)
+	p, err := op.loadAgentResourcePolicyRevision(resource.ResourceID, revision, true)
 	return agentResourcePolicyVersionReply(p), err
 }
 
@@ -198,7 +200,7 @@ func listAgentResourcePolicyRevisions(op *operation, resource storedAgentResourc
 			return reply{}, err
 		}
 	}
-	rows, err := op.rows(`SELECT `+agentResourcePolicyVersionFields+` FROM gateway_agent_resource_policy_versions v
+	rows, err := op.rows(`SELECT `+agentResourcePolicyVersionFields+`,v.platform_cases FROM gateway_agent_resource_policy_versions v
 		WHERE v.resource_id=$1 AND ($2::bigint=0 OR v.revision<$2) ORDER BY v.revision DESC LIMIT $3`, resource.ResourceID, before, limit+1)
 	if err != nil {
 		return reply{}, err
@@ -245,12 +247,12 @@ func decodeAgentResourcePolicy(r *http.Request, value any) error {
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	return checkAgentResourcePolicyJSON(d, 0)
+	return checkAgentResourcePolicyJSON(d, 0, false)
 }
 
-func checkAgentResourcePolicyJSON(d *json.Decoder, depth int) error {
+func checkAgentResourcePolicyJSON(d *json.Decoder, depth int, syntheticInput bool) error {
 	token, err := d.Token()
-	if err != nil || token == nil || depth > 16 {
+	if err != nil || token == nil && !syntheticInput || depth > 16 {
 		return invalid("Invalid policy JSON value")
 	}
 	switch token {
@@ -259,17 +261,17 @@ func checkAgentResourcePolicyJSON(d *json.Decoder, depth int) error {
 		for d.More() {
 			key, err := d.Token()
 			field, ok := key.(string)
-			if err != nil || !ok || field != strings.ToLower(field) || fields[field] {
+			if err != nil || !ok || !syntheticInput && field != strings.ToLower(field) || fields[field] {
 				return invalid("Invalid or repeated policy JSON field")
 			}
 			fields[field] = true
-			if err := checkAgentResourcePolicyJSON(d, depth+1); err != nil {
+			if err := checkAgentResourcePolicyJSON(d, depth+1, syntheticInput || field == "input"); err != nil {
 				return err
 			}
 		}
 	case json.Delim('['):
 		for d.More() {
-			if err := checkAgentResourcePolicyJSON(d, depth+1); err != nil {
+			if err := checkAgentResourcePolicyJSON(d, depth+1, syntheticInput); err != nil {
 				return err
 			}
 		}

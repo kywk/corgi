@@ -110,7 +110,7 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	if err := readAgentResourcePolicyImpactSelections(rows, projects); err != nil {
 		return input, err
 	}
-	rows, err = op.rows(`SELECT `+agentResourcePolicyVersionFields+` FROM gateway_agent_resource_policy_versions v
+	rows, err = op.rows(`SELECT `+agentResourcePolicyVersionFields+`,NULL FROM gateway_agent_resource_policy_versions v
 		JOIN gateway_agent_resource_policy_current c ON c.resource_id=v.resource_id AND c.revision=v.revision
 		WHERE v.resource_id<>$1 ORDER BY v.resource_id`, resourceID)
 	if err != nil {
@@ -118,7 +118,7 @@ func (op *operation) loadAgentResourcePolicyImpactInputs(resourceID string) (age
 	}
 	input.Peers, err = collect(rows, func(row scanner) (agentResourcePolicyPeer, error) {
 		p, err := scanAgentResourcePolicyVersion(row)
-		return agentResourcePolicyPeer{p.ResourceID, p.Revision, p.Settings}, err
+		return agentResourcePolicyPeer{p.ResourceID, p.Revision, p.Settings.PlatformPolicyRules}, err
 	})
 	if err != nil {
 		return input, err

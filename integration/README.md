@@ -74,3 +74,7 @@ PLAYWRIGHT_BROWSERS_PATH="$PWD/ui/.venv/browsers" \
 | GA16 流量限制 | `GATEWAY_TEST_RATE_LIMIT_ADMIN_DIR` |
 
 用 `./integration/rudy.sh` 重跑 Rudy 的 API 與管理台驗收。常駐連線、多實例通知、網路中斷、負載與推論供應服務的入口另見[對外常駐連線驗收工具](outbound-sessions/README.md)。
+
+## CA-6 平台驗收案例
+
+執行 `./integration/rudy.sh CA-6`。驗收使用 Flyway 測試資料庫、Rudy Worker 與合成 Provider。測試發布具名雙人覆核的[客服平台案例](../examples/rudy-apply/platform-policy-cases.json)，驗證允許投資建議的 Skill 會被預檢與發布阻擋、全數通過後可發布、政策改版會要求重驗、其他 Project 無法讀取原試跑。此入口只執行 API 與 Worker 流程。

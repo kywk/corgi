@@ -49,6 +49,8 @@ JSON 沿用 v1 格式，拒絕未知、重複欄位及未宣告的 `null`。原�
 
 `settings` 固定包含 `baseline`、`project_overrides:[{workspace_id,project_id,rule}]` 與 `clear_emergency_disable_ids`。組合時使用一條完整 Project 例外，無例外才使用基準。例外最多 256 個互異 Project，`clear_emergency_disable_ids` 最多 64 個互異 ID。相同 Project 或列表成員重複均回 400。
 
+平台 Harness 的政策只要有一條 `required` 規則，就可在 `settings.platform_cases` 提供 1–10 項平台驗收案例。各項使用互異的 `case_id`、`title`、合成 JSON 物件 `input` 與 1–16 筆 `assertions`。斷言沿用 Rudy 的 `output_contains` 或 `output_equals`，案例不接受工具替身及真實工單欄位。案例集隨政策走具名雙人覆核，並固定在該政策發布版。受 `required` 基準或 Project 例外涵蓋的分配使用同一案例集。可讀取該政策的全域管理或稽核身分可查案例定義。Project 可從各自的資源試跑查閱案例識別與結果，並使用該 Project 的試跑方案執行。更新政策不會撤下既有的資源版本或掛載，後續資源發布以當前政策版重新驗證。[Rudy 平台驗收案例](rudy-apply-v1.md#平台驗收案例)
+
 | 規則 `state` | `inherit` | `on` | `off` |
 | --- | --- | --- | --- |
 | `blocked` | 拒絕直接與繼承的生效引用，從 Project 搜尋與取用移除 | 隱藏 | 隱藏 |

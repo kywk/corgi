@@ -15,17 +15,17 @@ import (
 )
 
 type agentResourcePolicyDraft struct {
-	ResourceID   string                             `json:"resource_id"`
-	BaseRevision int64                              `json:"base_revision"`
-	DraftVersion int64                              `json:"draft_version"`
-	ETag         string                             `json:"etag"`
-	Settings     agentresources.PlatformPolicyRules `json:"settings"`
-	Author       Actor                              `json:"author"`
-	UpdatedAt    time.Time                          `json:"updated_at"`
-	Reason       string                             `json:"reason"`
-	State        string                             `json:"state"`
-	Preflight    *agentResourcePolicyPreflight      `json:"preflight,omitempty"`
-	Review       *agentResourcePolicyReview         `json:"review,omitempty"`
+	ResourceID   string                        `json:"resource_id"`
+	BaseRevision int64                         `json:"base_revision"`
+	DraftVersion int64                         `json:"draft_version"`
+	ETag         string                        `json:"etag"`
+	Settings     agentResourcePolicySettings   `json:"settings"`
+	Author       Actor                         `json:"author"`
+	UpdatedAt    time.Time                     `json:"updated_at"`
+	Reason       string                        `json:"reason"`
+	State        string                        `json:"state"`
+	Preflight    *agentResourcePolicyPreflight `json:"preflight,omitempty"`
+	Review       *agentResourcePolicyReview    `json:"review,omitempty"`
 }
 
 type storedAgentResourcePolicyDraft struct {
@@ -33,6 +33,11 @@ type storedAgentResourcePolicyDraft struct {
 	editorIDs       []string
 	authorAuthority agentResourcePolicyAuthority
 	reviewAuthority agentResourcePolicyAuthority
+}
+
+type agentResourcePolicySettings struct {
+	agentresources.PlatformPolicyRules
+	PlatformCases []platformAcceptanceCase `json:"platform_cases,omitempty"`
 }
 
 type agentResourcePolicyDraftInput struct {
@@ -45,7 +50,8 @@ type agentResourcePolicyDraftInput struct {
 			ProjectID   string                       `json:"project_id"`
 			Rule        agentResourcePolicyRuleInput `json:"rule"`
 		} `json:"project_overrides"`
-		ClearEmergencyDisableIDs []string `json:"clear_emergency_disable_ids"`
+		ClearEmergencyDisableIDs []string                 `json:"clear_emergency_disable_ids"`
+		PlatformCases            []platformAcceptanceCase `json:"platform_cases,omitempty"`
 	} `json:"settings"`
 	Reason string `json:"reason"`
 }
@@ -202,7 +208,7 @@ func (op *operation) loadAgentResourcePolicyDraft(resourceID string, draftVersio
 }
 
 func getAgentResourcePolicyDraft(op *operation, resource storedAgentResource) (reply, error) {
-	p, err := op.loadAgentResourcePolicy(resource.ResourceID)
+	p, err := op.loadAgentResourcePolicy(resource.ResourceID, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -226,7 +232,10 @@ func putAgentResourcePolicyDraft(op *operation, resource storedAgentResource) (r
 	if err != nil {
 		return reply{}, err
 	}
-	p, err := op.loadAgentResourcePolicy(resource.ResourceID)
+	if err := validatePlatformAcceptanceCases(resource.Kind, settings, body.Settings.PlatformCases); err != nil {
+		return reply{}, err
+	}
+	p, err := op.loadAgentResourcePolicy(resource.ResourceID, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -248,7 +257,8 @@ func putAgentResourcePolicyDraft(op *operation, resource storedAgentResource) (r
 		return reply{}, err
 	}
 	d.BaseRevision = p.Revision
-	d.Settings, d.Author, d.Reason, d.UpdatedAt = settings, op.actor.Actor, body.Reason, op.now
+	d.Settings = agentResourcePolicySettings{PlatformPolicyRules: settings, PlatformCases: body.Settings.PlatformCases}
+	d.Author, d.Reason, d.UpdatedAt = op.actor.Actor, body.Reason, op.now
 	d.State, d.Preflight, d.Review = "draft", nil, nil
 	if !slices.Contains(d.editorIDs, d.Author.ID) {
 		d.editorIDs = append(d.editorIDs, d.Author.ID)
@@ -276,9 +286,19 @@ func putAgentResourcePolicyDraft(op *operation, resource storedAgentResource) (r
 		author=excluded.author,author_authority=excluded.author_authority,editor_ids=excluded.editor_ids,
 		updated_at=excluded.updated_at,reason=excluded.reason,preflight=NULL,impacts=NULL,review=NULL,review_authority=NULL`,
 		d.ResourceID, d.BaseRevision, candidate, author, auth, pq.Array(d.editorIDs), d.UpdatedAt, d.Reason)
+	if err != nil {
+		return reply{}, err
+	}
+	if len(d.Settings.PlatformCases) != 0 {
+		// Use the persisted JSON representation for the draft and its ETag.
+		d, err = op.loadAgentResourcePolicyDraft(d.ResourceID, d.DraftVersion)
+		if err != nil {
+			return reply{}, err
+		}
+	}
 	op.auditAgentResourcePolicyDraft(d)
 	op.event.ChangeReasonCode = d.Reason
-	return agentResourcePolicyDraftReply(d.agentResourcePolicyDraft), err
+	return agentResourcePolicyDraftReply(d.agentResourcePolicyDraft), nil
 }
 
 func (op *operation) nextAgentResourcePolicyDraftVersion(resourceID string) (int64, error) {
@@ -294,7 +314,7 @@ func (op *operation) auditAgentResourcePolicyDraft(d storedAgentResourcePolicyDr
 
 func (op *operation) expectedAgentResourcePolicyDraft(resourceID string, expected int64) (storedAgentResourcePolicy, storedAgentResourcePolicyDraft, error) {
 	var d storedAgentResourcePolicyDraft
-	p, err := op.loadAgentResourcePolicy(resourceID)
+	p, err := op.loadAgentResourcePolicy(resourceID, false)
 	if err != nil {
 		return p, d, err
 	}

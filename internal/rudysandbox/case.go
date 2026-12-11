@@ -46,14 +46,24 @@ type Draft struct {
 	SHA256  string `json:"text_sha256"`
 }
 
+type PlatformHarness struct {
+	ResourceID       string `json:"resource_id"`
+	ResourceRevision int64  `json:"resource_revision"`
+	PolicyRevision   int64  `json:"policy_revision"`
+	PolicySource     string `json:"policy_source"`
+	Text             string `json:"text_body"`
+	SHA256           string `json:"text_sha256"`
+}
+
 type Assignment struct {
-	RunID    string    `json:"run_id"`
-	WorkerID string    `json:"worker_id"`
-	Deadline time.Time `json:"deadline"`
-	Draft    Draft     `json:"draft"`
-	Text     string    `json:"text_body"`
-	Rounds   int64     `json:"model_requests_per_case"`
-	Cases    []Case    `json:"cases"`
+	RunID           string           `json:"run_id"`
+	WorkerID        string           `json:"worker_id"`
+	Deadline        time.Time        `json:"deadline"`
+	Draft           Draft            `json:"draft"`
+	Text            string           `json:"text_body"`
+	Rounds          int64            `json:"model_requests_per_case"`
+	Cases           []Case           `json:"cases"`
+	PlatformHarness *PlatformHarness `json:"platform_harness,omitempty"`
 }
 
 type Claim struct {
@@ -88,12 +98,29 @@ type Result struct {
 }
 
 func (a Assignment) VerifyDraft() bool {
-	return a.Draft.Version > 0 && a.Text != "" && a.Draft.SHA256 == agentresources.Digest([]byte(a.Text))
+	h := a.PlatformHarness
+	return a.Draft.Version > 0 && a.Text != "" && a.Draft.SHA256 == agentresources.Digest([]byte(a.Text)) &&
+		(h == nil || h.ResourceRevision > 0 && h.PolicyRevision > 0 && h.Text != "" && h.SHA256 == agentresources.Digest([]byte(h.Text)))
 }
 
 func (a Assignment) Chat(c Case) (agentchat.Request, error) {
 	entry := agentresources.Entry{Kind: a.Draft.Kind, Trust: "project", TextBody: a.Text}
-	request, err := agentchat.NewResourceRequest("", agentchat.Input{Input: c.Input}, &agentresources.Manifest{
+	input := agentchat.Input{Input: c.Input}
+	if h := a.PlatformHarness; h != nil {
+		entry.Source = "project_resource"
+		required := agentresources.PolicyEntry{
+			Entry: agentresources.Entry{Kind: "harness", Source: "platform_resource", Trust: "platform", TextBody: h.Text,
+				Ref: &agentresources.Ref{ResourceID: h.ResourceID, Revision: h.ResourceRevision}},
+			PolicyRevision: h.PolicyRevision, PolicySource: h.PolicySource,
+		}
+		return agentchat.NewPolicyResourceRequest(input, &agentresources.PolicyManifest{PolicyResolution: agentresources.PolicyResolution{
+			InstructionLayers: []agentresources.InstructionLayer{
+				{Layer: agentresources.PlatformRequired, Entries: []agentresources.PolicyEntry{required}},
+				{Layer: agentresources.StandardInstructions, Entries: []agentresources.PolicyEntry{{Entry: entry}}},
+			},
+		}})
+	}
+	request, err := agentchat.NewResourceRequest("", input, &agentresources.Manifest{
 		Entries: []agentresources.Entry{entry},
 	})
 	for _, fixture := range c.Fixtures {

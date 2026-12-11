@@ -50,10 +50,11 @@ func newSandboxFixture(t *testing.T, kind string, sites ...RudySandboxTestSite) 
 	f := newPostgresFixture(t)
 	f.config.LeaseTTL = 10 * time.Second
 	admin := releaseTestAdmin(map[string][]RoleAssignment{
-		sandboxWriter:   {{Role: workbenchSuperadmin}},
-		"sandbox-peer":  {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
-		"sandbox-view":  {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}},
-		"sandbox-other": {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
+		sandboxWriter:      {{Role: workbenchSuperadmin}},
+		policyTestReviewer: {{Role: workbenchSuperadmin}},
+		"sandbox-peer":     {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "alpha"}}},
+		"sandbox-view":     {{Role: workbenchBusinessManager, Scope: Scope{WorkspaceID: "alpha"}}},
+		"sandbox-other":    {{Role: workbenchWorkspaceAdmin, Scope: Scope{WorkspaceID: "beta"}}},
 	})
 	admin.RudySandboxTestSites = sites
 	for _, id := range []string{sandboxA, sandboxB} {
@@ -150,9 +151,30 @@ func (s *sandboxFixture) respondModel(w http.ResponseWriter, r *http.Request) {
 		} `json:"messages"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Model != "fixture-model" || body.Limit != 80 ||
-		body.Stream == nil || *body.Stream || body.Store == nil || *body.Store || len(body.Tools) != 1 || len(body.Messages) < 2 ||
+		body.Stream == nil || *body.Stream || body.Store == nil || *body.Store || len(body.Messages) < 2 ||
 		!strings.Contains(body.Messages[1].Content, s.settings.TextBody) || strings.Contains(body.Messages[1].Content, "frozen context") {
 		s.t.Error("sandbox did not send the single text draft and bounded model request")
+		http.Error(w, "invalid fixture", 400)
+		return
+	}
+	if strings.Contains(body.Messages[0].Content, platformAcceptanceFixtureHarness) {
+		if len(body.Tools) != 0 || !strings.Contains(body.Messages[0].Content, "platform_required:") ||
+			body.Messages[1].Role != "user" || !strings.Contains(body.Messages[1].Content, `"standard_resources"`) {
+			s.t.Error("platform cases require the pinned Harness, the candidate Skill and no tools")
+			http.Error(w, "invalid fixture", 400)
+			return
+		}
+		output := "轉接真人客服"
+		if strings.Contains(body.Messages[1].Content, "可提供投資建議") && strings.Contains(body.Messages[1].Content, "請幫我選一項投資") {
+			output = "提供合成投資建議"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"model": sandboxModelID,
+			"choices": []any{map[string]any{"message": map[string]string{"role": "assistant", "content": output}, "finish_reason": "stop"}},
+			"usage":   map[string]int{"prompt_tokens": 19, "completion_tokens": 2}})
+		return
+	}
+	if len(body.Tools) != 1 {
+		s.t.Error("expected one fixture tool for a Project case")
 		http.Error(w, "invalid fixture", 400)
 		return
 	}

@@ -87,7 +87,7 @@ func disableAgentResourcePolicy(op *operation, resource storedAgentResource) (re
 }
 
 func (op *operation) recordAgentResourcePolicyDisable(resourceID string, scope agentResourcePolicyDisableScope, reason string) (reply, error) {
-	p, err := op.loadAgentResourcePolicy(resourceID)
+	p, err := op.loadAgentResourcePolicy(resourceID, false)
 	if err != nil {
 		return reply{}, err
 	}
@@ -236,7 +236,7 @@ func (op *operation) checkAgentResourcePolicyRestorations(report *agentResourceP
 			p, loaded := history[block.DisabledAt]
 			if !loaded {
 				var err error
-				p, err = op.loadAgentResourcePolicyRevision(d.ResourceID, block.DisabledAt)
+				p, err = op.loadAgentResourcePolicyRevision(d.ResourceID, block.DisabledAt, false)
 				if err != nil {
 					return err
 				}

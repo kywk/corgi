@@ -232,7 +232,7 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 		knownProjects[project.Scope] = true
 		projects = append(projects, project.Scope)
 	}
-	targets := agentResourcePolicyRuleTargets(d.Settings)
+	targets := agentResourcePolicyRuleTargets(d.Settings.PlatformPolicyRules)
 	knownAgents, err := op.agentResourcePolicySelectorAgents(targets)
 	if err != nil {
 		return report, err
@@ -270,12 +270,12 @@ func (op *operation) computeAgentResourcePolicyPreflight(resource storedAgentRes
 	if err := op.checkAgentResourcePolicyRestorations(&report, d, input.Blocks, projects); err != nil {
 		return report, err
 	}
-	if err := report.assessAgentResourcePolicyImpact(before, d.Settings, input, &metadata); err != nil {
+	if err := report.assessAgentResourcePolicyImpact(before, d.Settings.PlatformPolicyRules, input, &metadata); err != nil {
 		return report, err
 	}
 	report.countDetails()
 	report.dependencyHash = jsonHash(struct {
-		Candidate agentresources.PlatformPolicyRules
+		Candidate agentResourcePolicySettings
 		Inputs    agentResourcePolicyImpactInputs
 		Profiles  []agentResourcePolicyProfileDependency
 		Pins      []agentResourcePolicyPin

@@ -95,6 +95,7 @@ type policyWireSchema struct {
 	AllOf                []policyWireSchema          `json:"allOf"`
 	AnyOf                []policyWireSchema          `json:"anyOf"`
 	OneOf                []policyWireSchema          `json:"oneOf"`
+	Items                json.RawMessage             `json:"items"`
 }
 
 type policyWireResponse struct {
@@ -162,6 +163,62 @@ func (spec policyOpenAPI) permitsErrorCode(schema policyWireSchema, code json.Ra
 		(len(value.Enum) == 0 || slices.ContainsFunc(value.Enum, func(item json.RawMessage) bool {
 			return string(item) == string(code)
 		}))
+}
+
+func TestAgentResourcePolicyPlatformAcceptanceContract(t *testing.T) {
+	var spec policyOpenAPI
+	readAgentResourceJSON(t, "openapi-v1.json", &spec)
+	var example struct {
+		Settings json.RawMessage `json:"settings"`
+	}
+	readAgentResourceJSON(t, "../examples/rudy-apply/platform-policy-cases.json", &example)
+	schemas := spec.Components.Schemas
+	settings := schemas["AgentResourcePolicySettings"]
+	spec.schemaFields(t, settings, example.Settings)
+	var suites struct {
+		Cases []json.RawMessage `json:"platform_cases"`
+	}
+	if err := json.Unmarshal(example.Settings, &suites); err != nil || len(suites.Cases) != 4 {
+		t.Fatalf("expected four synthetic platform cases: %v", err)
+	}
+	item := func(schema policyWireSchema) policyWireSchema {
+		t.Helper()
+		var out policyWireSchema
+		if err := json.Unmarshal(schema.Items, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	caseItem := item(settings.Properties["platform_cases"])
+	if caseItem.Ref != "#/components/schemas/PlatformAcceptanceCase" {
+		t.Fatal("policy must use the platform-owned synthetic case shape")
+	}
+	for _, c := range suites.Cases {
+		spec.schemaFields(t, caseItem, c)
+	}
+	caseSchema := schemas["PlatformAcceptanceCase"]
+	for _, field := range []string{"tool_fixtures", "create_test_ticket"} {
+		if _, ok := caseSchema.Properties[field]; ok {
+			t.Errorf("platform case schema exposes %s", field)
+		}
+	}
+	for _, name := range []string{"RudyResourceComparison", "AgentResourcePreflight", "RudyResourceReleaseEvidence"} {
+		if item(schemas[name].Properties["platform_cases"]).Ref != "#/components/schemas/RudyPlatformCaseResults" {
+			t.Errorf("%s does not expose scoped platform case results", name)
+		}
+	}
+	for _, name := range []string{"RudyResourceEvidencePreparation", "RudySandboxRun", "RudyPlatformCaseResults"} {
+		if schemas[name].Properties["platform_policy"].Ref != "#/components/schemas/PlatformCasePolicyReference" {
+			t.Errorf("%s does not bind the platform policy revision", name)
+		}
+	}
+	blocked := spec.Components.Responses["AgentResourceError409"].Content["application/json"].Schema
+	for _, code := range []json.RawMessage{json.RawMessage(`"platform_cases_required"`), json.RawMessage(`"platform_cases_failed"`)} {
+		if !spec.permitsErrorCode(blocked, code) || !slices.ContainsFunc(schemas["AgentResourceProblem"].Properties["code"].Enum,
+			func(item json.RawMessage) bool { return string(item) == string(code) }) {
+			t.Errorf("missing platform gate code %s", code)
+		}
+	}
 }
 
 func matchesPolicyRoute(pattern, path string) bool {

@@ -45,6 +45,8 @@
 
 逐輪摘要以共用 `rudysandbox.RequestDigest` 計算。Gateway 重播先前模型回應、固定替身回覆與已保存的工單工具收據，核對當輪摘要後才送出模型請求。相同工作、案例與回合的相同摘要會沿用收據，處理中回 `409 model_request_pending`，摘要不同回 `409 idempotency_conflict`。未知的模型結果保留費用預留。Worker 在程序記憶體中處理文字、合成輸入與工具收據。
 
+[平台案例](rudy-apply-v1.md#平台驗收案例)的領件回應另帶 `platform_harness`，包含固定的資源版、政策版、來源及正文摘要。Worker 驗證兩份文字的摘要，將 Harness 放入 `platform_required` 層並將 Project 資源放入 `standard` 層。Gateway 依同一層次重建模型請求，核對摘要後送出。平台案例政策已改版或固定 Harness 無法取得時，試跑回 `platform_policy_changed`。
+
 ## 模型上游
 
 Sandbox 使用 OpenAI 相容 Provider、inbound MCP Manager 或 outbound 推論 Provider 的模型。Gateway 依完整 Workspace／Project 範圍核對 Provider／Model 的授權與 Project 模型政策。所有模型都須有當期有效費率且符合 Project 的硬預算。Manager 模型繫結包含清冊 revision。revision 變更時，舊預檢回報 `model_binding_changed`，已產生的試跑證據須重驗。 [Provider 與模型](workbench-providers-v1.md)
