@@ -162,7 +162,7 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	settings.NonProdMaxDays = 12
 	settings.RotationOverlapDefaultDays = 92
 	settings.RotationOverlapMaxDays = 100
-	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, settings)
+	governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{frozen.Settings, settings})
 	delete(nonProd, "expires_at")
 	nonProd["environment"] = keyEnvironmentNonProd
 	short := governanceKeyResult(t, governanceRequest(t, app, 201, "project", "POST", route, nonProd))
@@ -180,6 +180,23 @@ func TestPostgresKeyMetadataGA6(t *testing.T) {
 	}
 }
 
+func TestGovernanceSettingsValidation(t *testing.T) {
+	settings := loadKeyGovernanceFixture(t).Settings
+	settings.RotationOverlapDefaultDays = settings.RotationOverlapMaxDays
+	if err := settings.validate(); err != nil {
+		t.Fatalf("overlap at the limit: %v", err)
+	}
+	settings.RotationOverlapDefaultDays++
+	if settings.validate() == nil {
+		t.Fatal("accepted overlap above the limit")
+	}
+	settings.RotationOverlapDefaultDays--
+	settings.IdleNonProdSuspendDays = 0
+	if settings.validate() == nil {
+		t.Fatal("accepted incomplete settings")
+	}
+}
+
 func TestPostgresGovernanceSettings(t *testing.T) {
 	_, app, _ := keyGovernanceGateway(t)
 	defaults := loadKeyGovernanceFixture(t).Settings
@@ -192,15 +209,25 @@ func TestPostgresGovernanceSettings(t *testing.T) {
 	}
 	governanceRequest(t, app, 401, "", "GET", governanceSettingsPath, nil)
 	governanceRequest(t, app, 403, "project", "GET", governanceSettingsPath, nil)
-	governanceRequest(t, app, 403, "project", "PUT", governanceSettingsPath, defaults)
+	governanceRequest(t, app, 403, "project", "PUT", governanceSettingsPath, governanceSettingsUpdate{defaults, defaults})
 	governanceRequest(t, app, 400, "platform", "PUT", governanceSettingsPath, map[string]int{"non_prod_max_days": 9})
+	governanceRequest(t, app, 400, "platform", "PUT", governanceSettingsPath, map[string]GovernanceSettings{"settings": defaults})
+	invalidOverlap := defaults
+	invalidOverlap.RotationOverlapDefaultDays = defaults.RotationOverlapMaxDays + 1
+	governanceRequest(t, app, 400, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{defaults, invalidOverlap})
 	invalidDays := defaults
 	invalidDays.ReviewGraceDays = 0
-	governanceRequest(t, app, 400, "platform", "PUT", governanceSettingsPath, invalidDays)
+	governanceRequest(t, app, 400, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{defaults, invalidDays})
 	next := defaults
 	next.ReviewGraceDays = 11
 	next.HandoverRevokeDays = 39
-	got := governanceResult[GovernanceSettings](t, governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, next))
+	got := governanceResult[GovernanceSettings](t, governanceRequest(t, app, 200, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{defaults, next}))
+	stale := defaults
+	stale.NonProdMaxDays++
+	conflict := governanceRequest(t, app, 409, "platform", "PUT", governanceSettingsPath, governanceSettingsUpdate{defaults, stale})
+	if !bytes.Contains(conflict.Body.Bytes(), []byte("version_conflict")) {
+		t.Fatal("missing settings conflict code")
+	}
 	if got != next || read() != next {
 		t.Fatal("governance settings did not persist")
 	}

@@ -313,7 +313,7 @@ Project Key 包含 `id`、`workspace_id`、`project_id`、`name`、`created_at`�
 | POST `P/key-reviews/{review_id}/attest` | `outcome`（`keep`、`revoke`）、`note` | 200 KeyReview | `key.review` 且涵蓋所屬範圍 |
 | POST `/security/leaked-tokens` | 待比對的憑證欄位 `token`、`source` | 200 `{matched:true,key_id,project_id}` 或 `{matched:false}` | `key.leak.report` |
 | GET `/governance-settings` | | 200 GovernanceSettings | `settings.read` |
-| PUT `/governance-settings` | GovernanceSettings | 200 GovernanceSettings | `governance.settings.write` |
+| PUT `/governance-settings` | GovernanceSettingsUpdate | 200 GovernanceSettings | `governance.settings.write` |
 
 事件訂閱、投遞與重送使用[消費端事件 v1](consumer-events-v1.md)。
 
@@ -374,7 +374,7 @@ KeyRequest 含 `id`、`workspace_id`、`project_id`、`name`、固定 `environme
 
 #### 治理設定
 
-治理設定變更寫入稽核。天數為正整數。完整設定的預設值如下。
+PUT 本文 `{"expected": <GET 取得的完整 GovernanceSettings>, "settings": <完整新 GovernanceSettings>}`。兩份設定皆必填，天數為正整數，輪替重疊期預設不得超過上限，違反回 `400 invalid_request`。寫入時原子比對全部舊值，不符回 `409 version_conflict` 且不更新。衝突時重新 GET 比較後再確認。成功或回應遺失時先 GET 核對生效值，不自動重送。治理設定變更寫入稽核。完整設定的預設值如下。
 
 | 欄位 | 預設值 |
 | --- | --- |

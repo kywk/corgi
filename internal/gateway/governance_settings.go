@@ -54,14 +54,49 @@ func getGovernanceSettings(op *operation) (reply, error) {
 	return respond(200, settings), err
 }
 
+type governanceSettingsUpdate struct {
+	Expected GovernanceSettings `json:"expected"`
+	Settings GovernanceSettings `json:"settings"`
+}
+
 func putGovernanceSettings(op *operation) (reply, error) {
 	if err := op.authorizeGovernanceSettings(workbenchGovernanceSettingsWrite); err != nil {
 		return reply{}, err
 	}
-	var settings GovernanceSettings
-	if err := decode(op.request, &settings, false); err != nil {
+	var update governanceSettingsUpdate
+	if err := decode(op.request, &update, false); err != nil {
 		return reply{}, err
 	}
+	if err := update.Expected.validate(); err != nil {
+		return reply{}, err
+	}
+	if err := update.Settings.validate(); err != nil {
+		return reply{}, err
+	}
+	expected, err := json.Marshal(update.Expected)
+	if err != nil {
+		return reply{}, err
+	}
+	raw, err := json.Marshal(update.Settings)
+	if err != nil {
+		return reply{}, err
+	}
+	result, err := op.exec(`UPDATE gateway_governance_settings SET settings=$1 WHERE singleton AND settings=$2::jsonb`, string(raw), string(expected))
+	if err != nil {
+		return reply{}, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return reply{}, err
+	}
+	if count == 0 {
+		return reply{}, errVersion
+	}
+	op.event.ReasonCode = "settings_updated"
+	return respond(200, update.Settings), nil
+}
+
+func (settings GovernanceSettings) validate() error {
 	for _, days := range [...]int{
 		settings.NonProdMaxDays, settings.RotationOverlapDefaultDays, settings.RotationOverlapMaxDays,
 		settings.RequestTTLDays, settings.HandoverSuspendDays, settings.HandoverRevokeDays,
@@ -69,21 +104,13 @@ func putGovernanceSettings(op *operation) (reply, error) {
 		settings.IdleProdNotifyDays, settings.IdleProdSuspendDays, settings.IdleNonProdNotifyDays, settings.IdleNonProdSuspendDays,
 	} {
 		if days < 1 {
-			return reply{}, invalid("Governance day settings must be positive integers")
+			return invalid("Governance day settings must be positive integers")
 		}
 	}
 	if settings.RotationOverlapDefaultDays > settings.RotationOverlapMaxDays {
-		return reply{}, invalid("The default rotation overlap exceeds the maximum")
+		return invalid("The default rotation overlap exceeds the maximum")
 	}
-	raw, err := json.Marshal(settings)
-	if err != nil {
-		return reply{}, err
-	}
-	if _, err := op.exec(`UPDATE gateway_governance_settings SET settings=$1 WHERE singleton`, string(raw)); err != nil {
-		return reply{}, err
-	}
-	op.event.ReasonCode = "settings_updated"
-	return respond(200, settings), nil
+	return nil
 }
 
 func governanceDeadline(now time.Time, days int) (time.Time, error) {

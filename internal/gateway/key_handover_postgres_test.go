@@ -119,9 +119,10 @@ func TestPostgresGA11Offboarding(t *testing.T) {
 
 func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	f, app, clock, start := keyRotationFixture(t)
-	settings := loadKeyGovernanceFixture(t).Settings
+	expected := loadKeyGovernanceFixture(t).Settings
+	settings := expected
 	settings.HandoverSuspendDays, settings.HandoverRevokeDays = 2, 5
-	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, settings)
+	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, governanceSettingsUpdate{expected, settings})
 	const owner = "departing-operator"
 	issueOwned := func() issuedKey {
 		return f.scopeKey("alpha", "qa", func(m map[string]any) {
@@ -172,8 +173,9 @@ func TestPostgresGA11HandoverDeadlines(t *testing.T) {
 	}
 	expectSuspensionView(t, unpack[ProjectKey](t, rotationRequest(f, 200, "POST", keyPath(claimed.Key)+"/resume", testAdmin, reason)), "active", "")
 
+	expected = settings
 	settings.HandoverRevokeDays = 3
-	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, settings)
+	rotationRequest(f, 200, "PUT", "/admin/governance-settings", testAdmin, governanceSettingsUpdate{expected, settings})
 	revokeAt := due.AddDate(0, 0, 3)
 	sweepAt(revokeAt.Add(-time.Second))
 	expectSuspensionView(t, listedRotationKey(f, abandoned.Key.ID), "suspended", keyHandoverOverdue)

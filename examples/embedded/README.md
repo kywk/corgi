@@ -26,7 +26,7 @@ Key 過期後，宿主送件或查詢會收到 401 `unauthenticated`。換用同
 
 ## 輪替 Project Key
 
-核發非正式環境 Key 時，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys`。以實際的 Workspace、Project、負責人 ID、團隊與用途取代範例值。省略期限時使用平台的 `non_prod_max_days`。管理者可用 `GET /v1/admin/governance-settings` 讀取目前值，修改後用 `PUT` 送回整份設定。 [核發範例](key-issue.json)
+核發非正式環境 Key 時，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys`。以實際的 Workspace、Project、負責人 ID、團隊與用途取代範例值。省略期限時使用平台的 `non_prod_max_days`。管理者可用 `GET /v1/admin/governance-settings` 讀取目前值，保留原值 `current`，例如以 `JSON.stringify({ expected: current, settings: { ...current, non_prod_max_days: 21 } })` 作為同一路徑的 `PUT` 本文。成功後再 GET 核對。收到 `409 version_conflict` 時，重新 GET 比較並再次確認變更。 [核發範例](key-issue.json)
 
 使用具核發權限的管理身分，將範例本文送到 `POST /v1/admin/workspaces/{workspace_id}/projects/{project_id}/keys/{key_id}/rotate`。`overlap_days` 可省略以套用治理預設。初始預設為 14 天，初始上限為 90 天。管理台可預覽指定天數的撤銷時間，Key 清單的 `revoke_after` 欄位會顯示舊 Key 實際排定的 UTC 時間。 [7 天重疊期範例](key-rotation.json)
 
