@@ -55,6 +55,8 @@ func (g *Gateway) scopeRoutes() {
 	g.route("GET "+w+"/projects", workbenchProjectWrite, "", listProjects)
 	g.route("POST "+w+"/projects", workbenchProjectWrite, "project.create", createProject)
 	g.route("GET "+p, gateSession, "", getProject)
+	g.route("GET "+p+"/setup", workbenchSettingsRead, "", getProjectSetup)
+	g.route("PUT "+p+"/setup", workbenchProjectWrite, "project.setup.update", updateProjectSetup)
 	g.route("PATCH "+p, gateSession, "project.update", updateProject)
 }
 
