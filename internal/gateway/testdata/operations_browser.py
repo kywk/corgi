@@ -42,6 +42,13 @@ def exercise(browser, base):
     field.fill(str(int(original) + 1 if int(original) < maximum else maximum - 1))
     page.get_by_role("button", name="還原未儲存變更").click()
     expect(field).to_have_value(original)
+    page.goto(base + "#providers/atlas")
+    for action in ("啟用", "停用"):
+        page.get_by_role("checkbox", name="atlas / summary-preview").check()
+        page.get_by_role("button", name=f"預檢{action} 1 個模型").click()
+        page.get_by_role("button", name=f"確認{action} 1 個模型").click()
+        expect(page.get_by_text("已讀回", exact=False)).to_be_visible()
+        page.reload()
     assert not errors, errors
     page.close()
 
