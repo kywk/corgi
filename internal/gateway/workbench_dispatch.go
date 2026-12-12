@@ -2,11 +2,9 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"slices"
 	"time"
 )
@@ -43,88 +41,6 @@ type workbenchDispatchSource interface {
 var (
 	errWorkbenchDispatchUnavailable = &apiError{503, "workbench_dispatch_unavailable", "Workbench dispatch dependencies are unavailable"}
 )
-
-func listTargets(op *operation) (reply, error) {
-	if op.request.URL.RawQuery != "" {
-		return reply{}, invalid("Targets lookup does not accept query parameters")
-	}
-	p, err := op.consumerProject()
-	if err != nil {
-		return reply{}, err
-	}
-	scope := Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}
-	revision, routes, err := op.workbenchCatalog(scope)
-	if errors.Is(err, errNotFound) {
-		revision, routes, err = 0, nil, nil
-	}
-	if err != nil {
-		return reply{}, err
-	}
-	targets := make([]workbenchTargetRoute, 0, len(routes))
-	for _, route := range routes {
-		_, _, err := op.selectWorkbenchCandidate(scope, route.WorkbenchTaskTarget,
-			0, time.Time{}, route.Agents, 0)
-		if err == nil {
-			targets = append(targets, route)
-		} else if !workbenchCandidateDenied(err) {
-			return reply{}, err
-		}
-	}
-	return respond(http.StatusOK, struct {
-		PublicationRevision int64                  `json:"publication_revision"`
-		Targets             []workbenchTargetRoute `json:"targets"`
-	}{revision, targets}), nil
-}
-
-func createTask(op *operation) (reply, error) {
-	if op.request.URL.RawQuery != "" {
-		return reply{}, invalid("Task submission does not accept query parameters")
-	}
-	var body WorkbenchTaskSubmission
-	if err := decode(op.request, &body, false); err != nil {
-		return reply{}, err
-	}
-	p, err := op.consumerProject()
-	if err != nil {
-		return reply{}, err
-	}
-	id, err := op.enqueueWorkbenchTask(p, body)
-	if err != nil {
-		return reply{}, err
-	}
-	return accepted(id), nil
-}
-
-// SubmitWorkbenchTask accepts a replacement identity already verified by the
-// embedding host. Gateway verifies the live source Key and its Project scope.
-func (g *Gateway) SubmitWorkbenchTask(ctx context.Context, identity WorkbenchConsumerIdentity, body WorkbenchTaskSubmission) (string, error) {
-	tx, now, err := g.transaction(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback()
-	op := operation{ctx: ctx, tx: tx, now: now, gateway: g}
-	p, err := op.consumerKeyProject(identity)
-	if err != nil {
-		return "", err
-	}
-	if err := op.expire(); err != nil {
-		return "", err
-	}
-	op.event.At, op.event.Action, op.event.Outcome = now, "task.create", "ok"
-	op.event.UserID, op.event.CredentialID, op.event.Actor = op.actor.UserID, op.actor.credentialID, &op.actor.Actor
-	id, err := op.enqueueWorkbenchTask(p, body)
-	if err != nil {
-		return "", err
-	}
-	if err := op.audit(op.event); err != nil {
-		return "", err
-	}
-	if err := op.commit(); err != nil {
-		return "", err
-	}
-	return id, nil
-}
 
 func (op *operation) consumerKeyProject(identity WorkbenchConsumerIdentity) (Project, error) {
 	if !validID(identity.SourceKeyID) || !validID(identity.UserID) {

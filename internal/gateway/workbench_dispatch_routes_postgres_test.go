@@ -35,7 +35,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	f = f.withReleaseAdmin(admin)
 	policy := basicPolicy()
 	policy.ModelIDs = []string{testModel, externalModel}
-	policy.ModelRequestBudget = 3
+	policy.ModelRequestBudget = 4
 	f.project(scope.WorkspaceID, policy, policy, scope.ProjectID, "sibling-project")
 	key := f.key(scope.WorkspaceID, scope.ProjectID).Token
 	siblingKey := f.key(scope.WorkspaceID, "sibling-project").Token
@@ -92,7 +92,10 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		DirectAgentIDs: routes, Agents: make(map[string]workbenchAgentPin),
 		Groups: map[string]workbenchGroup{"mixed-routes": {WorkbenchGroupRoute: WorkbenchGroupRoute{"ordered", []string{routeGateway, routeExternal}}}},
 	}
+	contract := aliasTestContract()
+	settings.Aliases = []publicationBinding{{WorkbenchTarget{"group", "mixed-routes"}, "mixed", "mixed", contract}}
 	for _, route := range routes {
+		settings.Aliases = append(settings.Aliases, publicationBinding{WorkbenchTarget{"agent", route}, route, route, contract})
 		snapshot := consumerFixtureSnapshot(route, "work", 1)
 		snapshot.ModelRoute, snapshot.ProviderID = route, openAI
 		if route == routeExternal {
@@ -101,30 +104,20 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		}
 		f.addConsumerAgent(snapshot)
 		f.assignAgent(scope.WorkspaceID, scope.ProjectID, route)
-		settings.Agents[route] = workbenchAgentPin{CompanyRevision: 1, AssignmentRevision: 1}
+		settings.Agents[route] = workbenchAgentPin{CompanyRevision: 1, AssignmentRevision: 1, Contract: &contract}
 	}
 	path := pw07PublicationPath(scope)
 	draft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(0, "routes", settings)))
 	revision := pw07Publish(t, f, draft, path, policyTestAuthor, policyTestReviewer).Revision
-	catalog := unpack[struct {
-		Revision int64                  `json:"publication_revision"`
-		Targets  []workbenchTargetRoute `json:"targets"`
-	}](t, f.want(200, "GET", "/targets", key, "alice", nil))
-	var visible []string
-	for _, target := range catalog.Targets {
-		visible = append(visible, target.ID)
-	}
-	if catalog.Revision != revision || !slices.Equal(visible, append(slices.Clone(routes), "mixed-routes")) {
-		t.Fatalf("published target list: %+v", catalog)
-	}
+	queue := pw06Gateway(f, workbenchDispatchOwners{})
 	request := func(kind, name, id string) WorkbenchTaskSubmission {
 		return WorkbenchTaskSubmission{Target: WorkbenchTaskTarget{Type: kind, ID: name}, Input: json.RawMessage(`{"text":"fixture"}`), IdempotencyKey: id}
 	}
-	checkFault(t, f.want(404, "POST", "/tasks", siblingKey, "alice", request("agent", routeNodeDirect, "sibling")), "not_found")
+	pw06Denied(t, queue, siblingKey, request("agent", routeNodeDirect, "sibling"), "not_found")
 
 	checkManagedCosts := func(taskID, attemptID, route, backupKey string) {
 		t.Helper()
-		view := pw06Trace(f, key, taskID)
+		view := pw06Trace(t, queue, taskID)
 		if view.Task.Status != "succeeded" || view.Dispatch.PendingReconciliation || len(view.Dispatch.Attempts) != 1 ||
 			view.Dispatch.Attempts[0].ProviderID != openAI || view.Dispatch.Attempts[0].ModelVersion != model.Version {
 			t.Fatalf("managed dispatch: %+v", view.Dispatch)
@@ -142,8 +135,26 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	}
 
 	gatewayToken := stNodeWithReady(f, gatewayNode, routeGateway, []string{testModel}, projectNode)
-	gatewayTask := pw06Submit(f, key, request("agent", routeGateway, "gateway-route"))
-	checkFault(t, f.want(404, "GET", "/tasks/"+gatewayTask, siblingKey, "alice", nil), "not_found")
+	invoke := func(actor principal, alias, message string) string {
+		t.Helper()
+		var id string
+		if err := queue.evaluationTx(t.Context(), func(op *operation) error {
+			var err error
+			if actor.consumerID == "" {
+				actor, err = op.resolveConsumer(key)
+				if err != nil {
+					return err
+				}
+			}
+			op.actor = actor
+			id, err = op.invokePublished(invocationMessage{Alias: alias, Action: "send", MessageID: message, Input: json.RawMessage(`{"text":"fixture"}`)})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	gatewayTask := invoke(principal{}, routeGateway, "gateway-route")
 	gatewayAttempt := f.claimLoaded(gatewayNode, gatewayToken, "gateway-route")
 	call := modelCall{Version: gatewayAttempt.LeaseVersion, RequestID: "model-0",
 		Request: json.RawMessage(`{"messages":[{"role":"user","content":"fixture"}],"max_completion_tokens":5}`)}
@@ -156,14 +167,14 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		WHERE workspace_id=$1 AND project_id=$2 AND provider_id=$3 AND model_route='gateway' AND route_key='primary'`,
 		scope.WorkspaceID, scope.ProjectID, openAI)
 	rejectGatewayBackup.Store(true)
-	failedTask := pw06Submit(f, key, request("agent", routeGateway, "backup-http-failure"))
+	failedTask := pw06Submit(t, queue, key, request("agent", routeGateway, "backup-http-failure"))
 	failedAttempt := f.claimLoaded(gatewayNode, gatewayToken, "backup-http-failure")
 	call.Version = failedAttempt.LeaseVersion
 	failedPath := "/nodes/" + gatewayNode + "/attempts/" + failedAttempt.AttemptID + "/model"
 	checkFault(t, f.want(502, "POST", failedPath, gatewayToken, "", call), errModelProvider.Code)
 	checkFault(t, f.want(502, "POST", failedPath, gatewayToken, "", call), errModelProvider.Code)
 	f.finish(200, gatewayNode, gatewayToken, failedAttempt, "failed", "")
-	if view := pw06Trace(f, key, failedTask); view.Task.Status != "failed" {
+	if view := pw06Trace(t, queue, failedTask); view.Task.Status != "failed" {
 		t.Fatalf("backup HTTP failure: status=%s", view.Task.Status)
 	}
 
@@ -192,7 +203,7 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	directTask := pw06Submit(f, key, request("agent", routeNodeDirect, "direct-route"))
+	directTask := pw06Submit(t, queue, key, request("agent", routeNodeDirect, "direct-route"))
 	f.want(204, "POST", "/nodes/"+gatewayNode+"/claim", gatewayToken, "", map[string]string{"request_id": "wrong-route", "task_id": directTask})
 	work := f.awaitRuntimeWork(startFixtureRuntime(t, client, runtime.ManagerConfig{
 		Kind: "worker", ModelRoute: runtime.ModelRouteNodeDirect, ReadyModels: models.ReadyModels(),
@@ -238,11 +249,11 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		}
 		return a
 	}
-	externalTask := pw06Submit(f, key, request("agent", routeExternal, "external-route"))
+	externalTask := pw06Submit(t, queue, key, request("agent", routeExternal, "external-route"))
 	claimExternal(204, externalTask, "wrong")
 	hostAttempt := claimExternal(200, externalTask, "host")
 	f.finish(200, externalNode, externalToken, hostAttempt, "succeeded", "fixture-external-summary")
-	externalView := pw06Trace(f, key, externalTask)
+	externalView := pw06Trace(t, queue, externalTask)
 	if externalView.Task.Status != "succeeded" || len(externalView.Dispatch.Attempts) != 1 {
 		t.Fatalf("external dispatch: %+v", externalView)
 	}
@@ -263,9 +274,23 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 		t.Fatalf("external accounting: %+v", page.Entries)
 	}
 
-	groupTask := pw06Submit(f, key, request("group", "mixed-routes", "advance-to-external"))
+	// Start at the authenticated principal boundary. A disabled OAuth client must
+	// stop the queued task before either member gets a lease.
+	releaseExec(t, queue.db, `INSERT INTO gateway_consumers(id,workspace_id,project_id,enabled,actions,targets)
+ VALUES ('service',$1,$2,true,'{invoke}','{mixed}')`, scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, queue.db, `INSERT INTO gateway_principals VALUES ($1,$2,'service','principal','service','service','service')`, scope.WorkspaceID, scope.ProjectID)
+	releaseExec(t, queue.db, `INSERT INTO gateway_oauth_clients VALUES ('issuer','client',$1,$2,'service',true)`, scope.WorkspaceID, scope.ProjectID)
+	oauth := principal{Identity: Identity{WorkspaceID: scope.WorkspaceID, ProjectID: scope.ProjectID, UserID: "principal"}, consumerID: "service", principalID: "principal", consumerActions: []string{"invoke"}, consumerTargets: []string{"mixed"}}
+	denied := invoke(oauth, "mixed", "disabled")
+	releaseExec(t, queue.db, `UPDATE gateway_oauth_clients SET enabled=false WHERE consumer_id='service'`)
+	f.want(204, "POST", "/nodes/"+gatewayNode+"/claim", gatewayToken, "", map[string]string{"request_id": "disabled", "task_id": denied})
+	if v := pw06Trace(t, queue, denied); v.Task.Status != "cancelled" || len(v.Dispatch.Attempts) != 0 {
+		t.Fatalf("OAuth revocation: %+v", v)
+	}
+	releaseExec(t, queue.db, `UPDATE gateway_oauth_clients SET enabled=true WHERE consumer_id='service'`)
+	groupTask := invoke(oauth, "mixed", "advance-to-external")
 	f.want(200, "PUT", "/admin/workspaces/"+scope.WorkspaceID+"/provider-grants/"+openAI, testAdmin, "", map[string]bool{"enabled": false})
-	checkFault(t, f.want(403, "POST", "/tasks", key, "alice", request("agent", routeNodeDirect, "revoked")), "policy_denied")
+	pw06Denied(t, queue, key, request("agent", routeNodeDirect, "revoked"), "policy_denied")
 	blockedDraft := unpack[ReleaseDraft](t, f.releaseWant(201, "POST", path+"/drafts", policyTestAuthor, releaseBody(revision, "recheck", settings)))
 	blocked := unpack[ReleasePreflight](t, f.releaseWant(200, "POST", path+"/drafts/"+blockedDraft.DraftID+"/preflight", policyTestAuthor, releaseExpected(1)))
 	if !blocked.Blocked || !slices.ContainsFunc(blocked.TargetChecks, func(check workbenchPublicationCheck) bool {
@@ -275,8 +300,8 @@ func TestPostgresPW06bModelRoutes(t *testing.T) {
 	}
 	advanced := claimExternal(200, groupTask, "host")
 	f.finish(200, externalNode, externalToken, advanced, "succeeded", "fixture-group-summary")
-	groupView := pw06Trace(f, key, groupTask)
-	if groupView.Task.Status != "succeeded" || len(groupView.Dispatch.Skipped) != 1 || len(groupView.Dispatch.Attempts) != 1 ||
+	groupView := pw06Trace(t, queue, groupTask)
+	if groupView.Dispatch.PublicationRevision != revision || groupView.Task.Status != "succeeded" || len(groupView.Dispatch.Skipped) != 1 || len(groupView.Dispatch.Attempts) != 1 ||
 		groupView.Dispatch.Skipped[0].AgentID != routeGateway || groupView.Dispatch.Attempts[0].ProviderID != manager {
 		t.Fatalf("mixed-route dispatch: %+v", groupView.Dispatch)
 	}

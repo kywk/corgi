@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"database/sql"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
@@ -159,32 +158,6 @@ func scanResourceStepEvidence(row scanner) (resourceStepEvidence, error) {
 	return e, err
 }
 
-func getVerifiedTaskResult(op *operation) (reply, error) {
-	t, _, err := op.ownedTask()
-	if err != nil {
-		return reply{}, err
-	}
-	if t.Status != "succeeded" || !wantsVerifiedResult(taskDeliveryPolicy(t)) && !strings.HasPrefix(t.ResultRef, gatewayResultPrefix) {
-		return reply{}, errNotFound
-	}
-	purged, err := op.taskDeliveryPurged(t)
-	if err != nil {
-		return reply{}, err
-	}
-	if purged {
-		return reply{}, errNotFound
-	}
-	if err := op.checkTaskResourcePolicy(t); err != nil {
-		return reply{}, err
-	}
-	result, err := op.readVerifiedTaskResult(t)
-	if err != nil {
-		return reply{}, err
-	}
-	return respond(http.StatusOK, result), nil
-}
-
-// Existing result consumers call this after authorizing the task's scope.
 func (op *operation) checkTaskResultReference(t taskState) error {
 	if t.ResultRef == "" {
 		return nil

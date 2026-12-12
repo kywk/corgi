@@ -143,6 +143,7 @@ func TestPW06OnlyConfirmedNonDeliveryCanRetry(t *testing.T) {
 		{"confirmed", workbenchDeliveryEvidence{providerNotSent: true}, true, modelNotSent},
 		{"lost response", workbenchDeliveryEvidence{unresolvedModel: true}, false, modelUnknown},
 		{"consumed grant", workbenchDeliveryEvidence{providerNotSent: true, toolUsed: true}, true, modelUnknown},
+		{"execution already started", workbenchDeliveryEvidence{providerNotSent: true, executionEvidence: true}, true, modelUnknown},
 		{"earlier model round sent", workbenchDeliveryEvidence{providerNotSent: true, possiblySent: true}, true, modelFailed},
 		{"no Gateway evidence", workbenchDeliveryEvidence{}, true, modelFailed},
 		{"no worker confirmation", workbenchDeliveryEvidence{providerNotSent: true}, false, modelFailed},

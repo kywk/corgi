@@ -93,6 +93,9 @@ func (op *operation) invokePublished(m invocationMessage) (string, error) {
 		if !bytes.Equal(hash, prior) {
 			return "", errConflict
 		}
+		if err = op.checkTaskResourcePolicyByID(id); err != nil {
+			return "", err
+		}
 		op.event.TaskID = id
 		return id, nil
 	}
@@ -147,7 +150,7 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if err != nil {
 		return "", missing(err)
 	}
-	snapshot, remote, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{})
+	member, err := op.invocationMember(p, pub, "", pub.Revision, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -155,10 +158,11 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(snapshot)
+	raw, err := json.Marshal(member.Snapshot)
 	if err != nil {
 		return "", err
 	}
+	snapshot, remote := member.Snapshot, member.remote
 	var model any
 	if !remote {
 		model = snapshot.managedModelID()
@@ -177,7 +181,10 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 		if _, err = op.exec(`INSERT INTO gateway_task_model_bindings(task_id,provider_id,model_id) VALUES($1,$2,$3)`, id, snapshot.ProviderID, snapshot.ModelID); err != nil {
 			return "", err
 		}
-		if err = op.checkTaskResourcePolicyByID(id); err != nil {
+		if err = op.recordWorkbenchDispatch(id, pub.scope, member.strategy, member.members, member.workbenchCandidate, member.skipped); err != nil {
+			return "", err
+		}
+		if err = op.pinWorkbenchAttemptResources(id, member.WorkbenchAttemptConfiguration); err != nil {
 			return "", err
 		}
 		if err = op.notifyQueuedTask(p.ID, p.WorkspaceID, snapshot.Capability, snapshot.ModelRoute); err != nil {
@@ -187,64 +194,77 @@ func (op *operation) startInvocation(p Project, pub invocationPublication, m inv
 	return id, nil
 }
 
+type invocationSelection struct {
+	workbenchCandidate
+	remote   bool
+	strategy string
+	members  []string
+	skipped  []workbenchSkippedAgent
+}
+
 // Continuations check current membership but keep the original revision and never rotate.
-func (op *operation) invocationMember(p Project, pub invocationPublication, selected string, revision int64, admitted time.Time) (CompanyAgentSnapshot, bool, error) {
-	var empty CompanyAgentSnapshot
+func (op *operation) invocationMember(p Project, pub invocationPublication, selected string, revision int64, admitted time.Time) (invocationSelection, error) {
+	var empty invocationSelection
 	_, settings, err := op.workbenchPublishedSettings(pub.scope, pub.Revision)
 	if err != nil {
-		return empty, false, err
+		return empty, err
 	}
 	members := settings.members(pub.Target)
 	if selected != "" {
 		if !slices.Contains(members, selected) {
-			return empty, false, errNotFound
+			return empty, errNotFound
 		}
 		members = []string{selected}
 		if revision != pub.Revision {
 			_, settings, err = op.workbenchPublishedSettings(pub.scope, revision)
 			if err != nil {
-				return empty, false, err
+				return empty, err
 			}
 			if !slices.Contains(settings.members(pub.Target), selected) {
-				return empty, false, errNotFound
+				return empty, errNotFound
 			}
 		}
 	} else if pub.Target.Type == "group" {
 		members, err = op.workbenchCandidateOrder(pub.scope, revision, workbenchTargetRoute{WorkbenchTaskTarget: pub.Target, Strategy: settings.Groups[pub.Target.ID].Strategy, Agents: members})
 		if err != nil {
-			return empty, false, err
+			return empty, err
 		}
 	}
+	selection := invocationSelection{strategy: settings.Groups[pub.Target.ID].Strategy, members: members, skipped: []workbenchSkippedAgent{}}
 	last := error(errNotFound)
-	for _, id := range members {
+	for i, id := range members {
 		pin := settings.Agents[id]
 		grant, err := op.checkPublicationMember(pub.scope, id, pin)
 		if err != nil {
-			return empty, false, err
+			return empty, err
 		}
 		if grant == 0 {
-			continue
-		}
-		if pin.RemoteRevision != 0 {
-			return CompanyAgentSnapshot{AgentID: id, AssignmentRevision: pin.AssignmentRevision, Capability: pin.Contract.capability(), PolicyVersion: p.PolicyVersion, Tools: []string{}}, true, nil
-		}
-		config, err := op.workbenchConfiguration(p, pub.scope, settings, revision, pub.Target, id, admitted)
-		if err == nil {
-			_, err = (workbenchDispatchOwners{}).binding(op, pub.scope, config.Snapshot)
-		}
-		if err == nil {
-			if !budgetFits(p, config.Snapshot.ModelRequests) {
-				last = errBudget
-				continue
+			err = errNotFound
+		} else if pin.RemoteRevision != 0 {
+			selection.remote = true
+			selection.Snapshot = CompanyAgentSnapshot{AgentID: id, AssignmentRevision: pin.AssignmentRevision, Capability: pin.Contract.capability(), PolicyVersion: p.PolicyVersion, Tools: []string{}}
+			return selection, nil
+		} else {
+			candidate := workbenchCandidate{index: i}
+			candidate.WorkbenchAttemptConfiguration, err = op.workbenchConfiguration(p, pub.scope, settings, revision, pub.Target, id, admitted)
+			if err == nil {
+				candidate.Model, err = (workbenchDispatchOwners{}).binding(op, pub.scope, candidate.Snapshot)
 			}
-			return config.Snapshot, false, nil
+			if err == nil && !budgetFits(p, candidate.Snapshot.ModelRequests) {
+				err = errBudget
+			}
+			if err == nil {
+				selection.workbenchCandidate = candidate
+				return selection, nil
+			}
 		}
-		if !workbenchCandidateDenied(err) {
-			return empty, false, err
+		if !workbenchCandidateDenied(err) && err != errBudget {
+			return empty, err
 		}
+		selection.skipped = append(selection.skipped, workbenchSkippedAgent{id, err.Error()})
 		last = err
 	}
-	return empty, false, last
+	return empty, last
 }
 
 type invocationTask struct {
@@ -297,12 +317,21 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	if !slices.Contains(p.Policy.Capabilities, t.Capability) {
 		return errPolicy
 	}
-	_, remote, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt)
+	member, err := op.invocationMember(p, pub, t.AgentID, t.revision, t.CreatedAt)
 	if err != nil {
 		return err
 	}
-	if remote != t.remote {
+	if member.remote != t.remote {
 		return errPolicy
+	}
+	if !t.remote {
+		d, err := op.workbenchDispatchState(t.ID)
+		if err != nil {
+			return err
+		}
+		if d.Revision != t.revision || d.Target != pub.Target || !matchesWorkbenchCandidate(t.taskState, d, member.workbenchCandidate) {
+			return errPolicy
+		}
 	}
 	if err = op.checkTaskResourcePolicyByID(t.ID); err != nil {
 		return err
@@ -318,7 +347,7 @@ func (op *operation) resumeInvocation(p Project, pub invocationPublication, m in
 	_, err = op.exec(`UPDATE gateway_tasks SET status='queued',reason_code='',prior_result_ref=result_ref,
  result_ref='',resume_input=$2,queue_order=nextval('gateway_queue_order'),updated_at=$3,
  queue_observed_at=NULL,queue_observed_reason=NULL WHERE id=$1`, t.ID, []byte(m.Input), op.now)
-	if err != nil || remote {
+	if err != nil || t.remote {
 		return err
 	}
 	return op.notifyQueuedTask(p.ID, p.WorkspaceID, t.Capability, t.ModelRoute)

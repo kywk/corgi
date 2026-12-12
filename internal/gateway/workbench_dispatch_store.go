@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"encoding/json"
-	"net/http"
 
 	"github.com/lib/pq"
 )
@@ -91,6 +90,10 @@ func (op *operation) projectWorkbenchCandidate(taskID string, c workbenchCandida
 	if err != nil {
 		return err
 	}
+	if _, err = op.exec(`UPDATE gateway_task_model_bindings SET provider_id=$2,model_id=$3 WHERE task_id=$1`,
+		taskID, s.ProviderID, s.ModelID); err != nil {
+		return err
+	}
 	return op.notifyQueuedTask(c.scope.ProjectID, c.scope.WorkspaceID, s.Capability, s.ModelRoute)
 }
 
@@ -141,89 +144,4 @@ func (op *operation) loadWorkbenchAttemptSnapshot(a attemptState, t *taskState) 
 	t.attemptResourceManifestSHA256 = a.resourceManifestSHA256
 	t.setAgentSnapshot(&s)
 	return nil
-}
-
-type workbenchAttemptView struct {
-	AttemptID             string `json:"attempt_id"`
-	AgentID               string `json:"agent_id"`
-	ProviderID            string `json:"provider_id"`
-	ProviderModelID       string `json:"model_id"`
-	ModelVersion          int64  `json:"model_version"`
-	CompanyRevision       int64  `json:"company_revision"`
-	AssignmentRevision    int64  `json:"assignment_revision"`
-	PolicyVersion         int64  `json:"policy_version"`
-	Outcome               string `json:"outcome"`
-	ReasonCode            string `json:"reason_code,omitempty"`
-	PendingReconciliation bool   `json:"pending_reconciliation"`
-}
-
-type workbenchDispatchTrace struct {
-	Target                WorkbenchTaskTarget     `json:"target"`
-	PublicationRevision   int64                   `json:"publication_revision"`
-	CandidateAgentIDs     []string                `json:"candidate_agent_ids"`
-	Skipped               []workbenchSkippedAgent `json:"skipped"`
-	Attempts              []workbenchAttemptView  `json:"attempts"`
-	PendingReconciliation bool                    `json:"pending_reconciliation"`
-}
-
-type workbenchDispatchTaskView struct {
-	Task     Task                    `json:"task"`
-	Dispatch *workbenchDispatchTrace `json:"dispatch,omitempty"`
-}
-
-func scanWorkbenchAttemptView(row scanner) (workbenchAttemptView, error) {
-	var view workbenchAttemptView
-	err := row.Scan(&view.AttemptID, &view.AgentID, &view.ProviderID, &view.ProviderModelID, &view.ModelVersion,
-		&view.CompanyRevision, &view.AssignmentRevision, &view.PolicyVersion, &view.Outcome, &view.ReasonCode, &view.PendingReconciliation)
-	return view, err
-}
-
-func getTask(op *operation) (reply, error) {
-	if op.request.URL.RawQuery != "" {
-		return reply{}, invalid("Task lookup does not accept query parameters")
-	}
-	t, p, err := op.ownedTask()
-	if err != nil {
-		return reply{}, err
-	}
-	view, err := op.taskWithResult(t, p)
-	if err != nil {
-		return reply{}, err
-	}
-	if !t.workbench {
-		return respond(http.StatusOK, workbenchDispatchTaskView{Task: view}), nil
-	}
-	d, err := op.workbenchDispatchState(t.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	if d.Scope != (Scope{WorkspaceID: p.WorkspaceID, ProjectID: p.ID}) {
-		return reply{}, errNotFound
-	}
-	rows, err := op.rows(`SELECT w.attempt_id,w.agent_snapshot->>'agent_id',w.provider_id,w.provider_model_id,w.model_version,
-		COALESCE((w.agent_snapshot->>'agent_revision')::bigint,0),COALESCE((w.agent_snapshot->>'assignment_revision')::bigint,0),
-		COALESCE((w.agent_snapshot->>'policy_version')::bigint,0),
-		CASE WHEN w.outcome='running' AND l.unresolved THEN 'unknown' ELSE w.outcome END,
-		CASE WHEN w.outcome='running' AND l.unresolved THEN 'outcome_unknown' ELSE w.reason_code END,COALESCE(l.pending,false)
-		FROM gateway_dispatch_attempts w JOIN gateway_attempts a ON a.id=w.attempt_id
-		CROSS JOIN LATERAL (SELECT bool_or(state='pending') AS pending,
-			bool_or(state='pending' AND outcome='unknown') AS unresolved
-			FROM gateway_model_ledger WHERE attempt_id=w.attempt_id) l
-		WHERE w.task_id=$1
-		ORDER BY a.lease_version,a.id`, t.ID)
-	if err != nil {
-		return reply{}, err
-	}
-	attempts, err := collect(rows, scanWorkbenchAttemptView)
-	if err != nil {
-		return reply{}, err
-	}
-	var pending bool
-	for _, attempt := range attempts {
-		pending = pending || attempt.PendingReconciliation
-	}
-	return respond(http.StatusOK, workbenchDispatchTaskView{Task: view, Dispatch: &workbenchDispatchTrace{
-		Target: d.Target, PublicationRevision: d.Revision, CandidateAgentIDs: d.CandidateIDs,
-		Skipped: d.Skipped, Attempts: attempts, PendingReconciliation: pending,
-	}}), nil
 }
